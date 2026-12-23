@@ -10773,6 +10773,7 @@
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_rows_that_run_out_name_the_last_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_spoken_narration_names_its_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_the_log_reuses_the_finding_evidence"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_a_comma_or_a_full_stop_in_the_quote_does_not_guide_routing"
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_a_quote_that_heads_its_phrase_keeps_its_guess"
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_a_single_quote_guess_stays_narration"
     , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_an_unverified_chunk_still_records_its_guesses"
@@ -11003,6 +11004,20 @@
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_is_refused_and_the_checkpoint_kept"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
+  ]
+  , "test_issue_2928_comma_quotes": [
+    "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_book_that_stopped_before_this_change_resumes"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_long_book_keeps_its_cuts_and_is_not_refused"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_reply_that_narrates_the_tagged_line_is_still_refused"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_only_native_auto_has_an_earlier_reading"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_do_not_answer_for_a_system_message"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_never_answer_for_a_quote_they_show_nothing_about"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_split_a_chunk_whose_request_cannot_fit"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_still_settle_the_shapes_with_better_evidence"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_model_decides_a_mention_beside_a_comma_or_a_full_stop"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_model_decides_no_other_quote_of_such_a_chunk"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_quote_before_must_end_with_a_comma_to_bind_the_next_one"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_when_a_request_fits"
   ]
   , "test_issue_2984_nested_quote_pairing": [
     "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_damaged_low_quote_cannot_turn_its_words_into_a_label"

@@ -15,6 +15,8 @@ from generate_script import LLMGenParams
 
 
 MOTTO = "He kept the old motto in mind, “We never close.”"
+# A comma or a full stop leaves the quote to the model (#2928). The exclamation mark and the colon still keep the guess.
+BOUND_MOTTO = "He kept the old motto in mind: “We never close!”"
 HINT = "Nobody in our house could ever say “sorry” and mean it."
 TAG = "“Wait here,” Mara said."
 TAIL = [{"type": "SPOKEN", "text": "Wait here,"}, {"type": "NARRATOR", "text": "Mara said."}]
@@ -317,7 +319,8 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_only_the_chunk_with_a_hint_calls_the_model_and_keeps_its_answer(self):
         client = Mock()
         create = client.chat.completions.create
-        for paragraphs in ((MOTTO,), (MOTTO, HINT)):
+        for paragraphs in ((BOUND_MOTTO,), (BOUND_MOTTO, HINT), (MOTTO,)):
+            create.reset_mock()
             with self.subTest(paragraphs=paragraphs):
                 chunk = "\n\n".join((*paragraphs, TAG))
                 reply = narrated(*paragraphs) + TAIL
@@ -325,13 +328,13 @@ class AutoQuoteGateTests(unittest.TestCase):
                 create.return_value = SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")],
                                                       usage=None)
                 rows = worker.segment_chunk_adaptively(client, "stub", chunk, self.params)
-                if HINT in paragraphs:
+                if paragraphs != (BOUND_MOTTO,):
                     create.assert_called_once()
                     self.assertEqual(reply, rows)
                 else:
                     create.assert_not_called()
-                    self.assertEqual(narrated(MOTTO.split("“")[0].strip()) +
-                                     [{"type": "SPOKEN", "text": "We never close."}] + TAIL, rows)
+                    self.assertEqual(narrated(BOUND_MOTTO.split("“")[0].strip()) +
+                                     [{"type": "SPOKEN", "text": "We never close!"}] + TAIL, rows)
 
     def test_live_and_saved_rows_agree_on_guesses_and_tagged_speech(self):
         chunk = "\n\n".join((MOTTO, HINT, TAG))
@@ -351,7 +354,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assertEqual(codes, [finding["code"] for finding in report["findings"]])
                 if codes:
                     self.assertEqual(3, report["findings"][0]["entry_number"])
-        self.assertIn((start, end, "SPOKEN"), pq.get_auto_quote_reply_spans(chunk, analysis, True))
+        self.assertIn((start, end, None), pq.get_auto_quote_reply_spans(chunk, analysis, True))
 
     def test_live_gate_requires_a_spoken_pause_beside_a_narrated_guess(self):
         rows = narrated(MOTTO, HINT)
@@ -2986,7 +2989,6 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_reopened_single_turn_possessives_and_exact_system_recovery(self):
         import bracket_roles
-        import copy
         import three_pass_generate as worker
 
         def speak(text):
@@ -3440,8 +3442,6 @@ class AutoQuoteGateTests(unittest.TestCase):
             auto_quote_roles=True, model_system=True))
 
     def test_round8_carried_closer_ranking_and_multimask_parity(self):
-        from unittest.mock import patch
-
         def speak(text):
             return {"type": "SPOKEN", "text": text}
 
@@ -4288,7 +4288,8 @@ class AutoQuoteGateTests(unittest.TestCase):
         # The turn can have ended before the third chunk, or run on into the last one. Main's own reading still holds there.
         chunks = ["«…", "—» Then ‘Stay quiet.\n\n‘Meet me there. Idris nodded.", "The door shut. ‘Come in,’ he said.",
                   "‘Look,’ she said."]
-        inside, alone = list(pq.iter_chunk_quote_analyses(chunks))[2], pq.analyze_outer_quote_regions(chunks[2])
+        inside = list(pq.iter_chunk_quote_analyses(chunks))[2]
+        alone = pq.analyze_outer_quote_regions(chunks[2], earlier_reading=False)
         self.assertTrue(alone["auto_quote_spans"])
         self.assertEqual((1, "‘"), (inside["final_depth"], inside.get("final_outer_opener")))
         state = {"chunk_quote_context", "final_depth", "final_outer_opener"}
@@ -5097,9 +5098,11 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_saved_system("He copied, ‘never close’ in blue.", "never close", True)
 
     def test_saved_system_needs_marks_for_a_newly_freed_speech_guess_with_system_off(self):
-        phrase = "He copied the old motto “We never close.” in blue."
-        self.assert_saved_system(phrase, "We never close.", False)
-        self.assert_saved_system(phrase, "“We never close.”", True)
+        phrase = "He copied the old motto “We never close!” in blue."
+        self.assert_saved_system(phrase, "We never close!", False)
+        self.assert_saved_system(phrase, "“We never close!”", True)
+        # With a full stop, the quote is a hint like any other (#2928).
+        self.assert_saved_system(phrase.replace("!", "."), "We never close.", True)
 
     def test_punctuation_does_not_bind_a_guess_or_free_a_rule(self):
         for phrase, default in (
@@ -5113,14 +5116,18 @@ class AutoQuoteGateTests(unittest.TestCase):
                 analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))
                 span = (phrase.index("“"), phrase.index("”"), "SPOKEN")
                 self.assertEqual(default, span in analysis["auto_quote_defaults"])
-                self.assertIn(span, pq.get_auto_quote_reply_spans(chunk, analysis, True))
+                self.assertIn((*span[:2], None) if default else span,
+                              pq.get_auto_quote_reply_spans(chunk, analysis, True))
                 if default:
-                    # Without the hint Auto saves the guess and never calls the model (#2928).
-                    client = Mock()
+                    # The guess alone sends its chunk to the model, and the reply's role is the one that counts (#2928).
                     plain = "\n\n".join((phrase, TAG))
+                    message = SimpleNamespace(content=json.dumps(narrated(phrase) + TAIL, ensure_ascii=False))
+                    client = Mock()
+                    client.chat.completions.create.return_value = SimpleNamespace(
+                        choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
                     rows = worker.segment_chunk_adaptively(client, "stub", plain, self.params)
-                    client.chat.completions.create.assert_not_called()
-                    self.assertIn({"type": "SPOKEN", "text": phrase[span[0] + 1:span[1]]}, rows)
+                    client.chat.completions.create.assert_called_once()
+                    self.assertEqual(narrated(phrase) + TAIL, rows)
 
                 report = worker.validate_segment_for_params(chunk, narrated(phrase, HINT) + TAIL,
                                                             self.params, analysis)
@@ -5129,14 +5136,14 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_mixed_prefix_uses_the_same_defaults_with_or_without_saved_counts(self):
         # The dropped comma in the second chunk requires B1's per-chunk check.
-        first = "Players could pick the ‘Extreme’ mode. " + MOTTO
+        first = "Players could pick the ‘Extreme’ mode. " + BOUND_MOTTO
         second = ("Mira walked along the narrow stone path beside the harbor, watching the brass lanterns sway "
                   "in the evening breeze. She paused beside the wooden gate, adjusted her heavy wool cloak, "
                   "and stepped onto the wet cobblestones.")
         chunks = [first + "\n\n" + TAG, second]
         decisions = worker.get_step1_quote_decisions(chunks, self.params)
         self.assertEqual((pq.QUOTE_PRESEGMENTED, "auto_quote_roles_agree"), decisions[0][1:])
-        self.assertIn({"type": "SPOKEN", "text": "We never close."}, decisions[0][0])
+        self.assertIn({"type": "SPOKEN", "text": "We never close!"}, decisions[0][0])
         self.assertIsNone(decisions[1][1])
         rows = narrated(first) + TAIL + narrated(second.replace("harbor,", "harbor"))
         self.assertFalse(pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))

@@ -1928,7 +1928,8 @@ def _is_quote_reopener(mark, outer_opener, openers):
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
-                                carried_cut_word_roles=False, single_turns=None, closes_later=True):
+                                carried_cut_word_roles=False, single_turns=None, closes_later=True,
+                                earlier_reading=True):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -1937,13 +1938,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nesting level. Quote delimiters are intentionally omitted from speakable
     text; a straight mark after a number is an inch mark, not a delimiter, and
     stays in the region.
+
+    `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate of native Auto asks
+    for the later one. Every other reader of the marks, a saved cut and a saved row keep the earlier one.
     """
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
                    unmarked_start=unmarked_start, enclosing_speech=bool(enclosing_speech),
                    carried_cut_word_roles=carried_cut_word_roles, single_turns=single_turns,
-                   closes_later=closes_later)
+                   closes_later=closes_later, earlier_reading=earlier_reading)
     cut_prefix = cut_leading = ""
     if auto_quote_roles is True:
         if (not initial_depth and previous_tail
@@ -2914,7 +2918,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 hint_options["straight_roles"] = False
             result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
                                                   next_head, abstention_sink=abstentions,
-                                                  **hint_options))
+                                                  soft_marks=not earlier_reading, **hint_options))
             if abstentions:
                 # The quotes the parse gate left to the Step 1 model (#2625), with the reason.
                 result["auto_quote_abstentions"] = abstentions
@@ -2949,6 +2953,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     if outer_closers:
         result["outer_quote_closers"] = outer_closers
     if auto_quote_roles is True:
+        if not earlier_reading:
+            result["later_quote_reading"] = True
         return _get_cut_pause_analysis(text, result, _all_single_spans, can_pair and balanced, context,
                                        enclosing_speech or single_turns)
     return result
@@ -4455,7 +4461,7 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         start, end = 0, min(last + 1, len(text))
         # The filler keeps the offsets and holds no mark, except for the closer before the rest.
         read = "x" * (end - 1) + text[end - 1:] if sure else text
-        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head")}
+        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading")}
         half = len(_get_pause_across_cut(read, context["next_head"])[0]) if sure else 0
         if half:
             # Auto cannot pair a pause that the chunk's end cuts. Main still carries its opener into the next chunk.
@@ -4465,7 +4471,8 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
     else:
         first = next(first for start, first, _, _ in turns if start == opens)
         start, end, last, sure = opens, len(text), len(text), True
-        read, options = " " * cut + text[cut:opens], {"mixed_siblings": context["mixed_siblings"]}
+        read = " " * cut + text[cut:opens]
+        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading")}
     result = dict(_get_original_analysis(analyze_outer_quote_regions(read, auto_quote_roles=True, **options)))
     result.update(runs_on)
     regions, adopted = result["regions"], result["adopted_single_quote_spans"]
@@ -4716,7 +4723,7 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
 
 
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                            label_hints=(), straight_roles=True, content_marks=()):
+                            label_hints=(), straight_roles=True, content_marks=(), soft_marks=True):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -4731,7 +4738,10 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
 
     `auto_quote_defaults` lists the spans whose role no rule decided (#2759).
     Every other span's role, or its None, came from a rule.
+    `auto_quote_marks_agree` says that only a hint of #2928 sends the chunk to the model. The marks settled such a
+    chunk before, so their split still stands when the model fails.
     """
+    soft_hints = [] if soft_marks and auto_quote_roles is True and straight_roles else None
     strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations, content_marks=content_marks)
@@ -4743,24 +4753,18 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             and not _has_inch_or_reopen_mark(text)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
-                                      label_hints=label_hints, continuations=continuations)
+                                      label_hints=label_hints, continuations=continuations,
+                                      soft_hint_sink=soft_hints)
         if spans is None:
             return {"auto_quote_unverified": True}
-        if not spans:
-            # Check an unambiguous literal split in Auto even when every
-            # role was the ordinary paired-quote default (#2745).
-            if auto_quote_roles is not True or not straight_roles or continuations or single_spans:
-                return {}
-            straight = [(a, b) for a, b in paired if text[a] == '"']
-            if any(not (_is_straight_opener_shaped(text, a) and _is_straight_closer_shaped(text, b))
-                   for a, b in straight):
-                return {"auto_quote_unverified": True}
-            if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
-                return {}
-            # Only the literal split checks these defaults. The model,
-            # forecast and recovery keep the ordinary mechanical gate.
-            return {"auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
+        if not spans or soft_hints:
+            literal = _get_literal_quote_reading(
+                text, paired, auto_quote_roles is True and straight_roles and not continuations and not single_spans)
+            if not spans or literal.get("auto_quote_unverified"):
+                return literal
         reading = {"auto_quote_spans": spans}
+        if soft_hints:
+            reading["auto_quote_marks_agree"] = True
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
         if strict_unbalanced:
@@ -4770,9 +4774,26 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
-        default_sink=defaults, label_hints=label_hints)
+        default_sink=defaults, label_hints=label_hints, soft_hint_sink=soft_hints)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
+
+
+def _get_literal_quote_reading(text, paired, checks_straight):
+    """-> the analysis keys of a chunk where every quote keeps the ordinary role of its mark."""
+    # Check an unambiguous literal split in Auto even when every
+    # role was the ordinary paired-quote default (#2745).
+    if not checks_straight:
+        return {}
+    straight = [(a, b) for a, b in paired if text[a] == '"']
+    if any(not (_is_straight_opener_shaped(text, a) and _is_straight_closer_shaped(text, b))
+           for a, b in straight):
+        return {"auto_quote_unverified": True}
+    if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
+        return {}
+    # Only the literal split checks these defaults. The model,
+    # forecast and recovery keep the ordinary mechanical gate.
+    return {"auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
 
 
 def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
@@ -4799,10 +4820,11 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=(), continuations=()):
+                          default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
-    The list is empty when all defaults bind and no rule changes the split.
+    The list is empty when all defaults bind and no rule changes the split. `soft_hint_sink` receives the hints of
+    #2928 when nothing else keeps the list.
     It is None when a single span and a paired one cross.
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
@@ -4812,7 +4834,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     if outer is None:
         return None
     cont_set = set(continuations)
-    result = []
+    result, soft_hints = [], []
     changed = False
     window = _AUTO_BOUND_CONTEXT if auto_quote_roles in _AUTO_BOUND_POLICIES else _AUTO_CONTEXT
     prefix_window = 2 * window if auto_quote_roles in (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES) else window
@@ -4882,12 +4904,18 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         role = None
                     # Keep the whole partition even if every mark agrees with
                     # the literal split. A hint still needs a model decision.
-                    if auto_quote_roles is True and _is_auto_quote_hint(text, start, end):
-                        changed = True
+                    if auto_quote_roles is True:
+                        if _is_auto_quote_hint(text, start, end, soft_marks=False):
+                            changed = True
+                        elif soft_hint_sink is not None and _is_auto_quote_hint(text, start, end):
+                            soft_hints.append((start, end))
                     if default_sink is not None:
                         default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
+    if soft_hints and not changed:
+        soft_hint_sink.extend(soft_hints)
+        changed = True
     return result if changed else []
 
 
@@ -5091,6 +5119,12 @@ _PAUSE_BODY = re.compile(
     r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}|・{2,}|。{2,})+(?:[?!？！]{1,2}|[—–―-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
+# #2928: a comma right before the quote, and a comma or a full stop in it, leave a guess to the model.
+_AUTO_HINT_LEAD_COMMAS = ",，"
+_AUTO_HINT_SOFT_MARKS = re.compile(r"[,，、。]|(?<!\.)\.(?!\.)")
+# `“You said,” he went on, “that …”`: the comma in the quote before shows that this one goes on with its sentence.
+_AUTO_HINT_INTERRUPTED = re.compile(
+    r"[,，][”\"’'»」』](?:[^“”\"„«»‘’'「」『』.!?…。！？]|(?<=\w)['’](?=\w))*[,，]\s*$")
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
 # shapes below build on the same list (Rule 15, #2893).
 _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
@@ -5103,8 +5137,11 @@ _AUTO_HINT_SPEECH_VERB = re.compile(
     r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
 
 
-def _is_auto_quote_hint(text, start, end):
-    """Can the model choose the role of this otherwise undecided mention?"""
+def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
+    """Can the model choose the role of this otherwise undecided mention?
+
+    Without `soft_marks`, a comma or a full stop still binds, as before #2928.
+    """
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
     after = text[end + 1:len(text) if line_end < 0 else line_end]
@@ -5121,10 +5158,14 @@ def _is_auto_quote_hint(text, start, end):
         return False
     # Keep clause endings, interruptions and continuations after a tag
     # bound. A bare word retains its existing exception after a speech verb.
-    if not body or _AUTO_CLAUSE_SHAPED_BODY.search(body) or any(c in body for c in ".；：「」『』~*"):
+    # Invisible characters, such as a byte order mark, are no lead.
+    words = _AUTO_HINT_SOFT_MARKS.sub("", body) if soft_marks and not _is_format_piece(lead) else body
+    if not words or _AUTO_CLAUSE_SHAPED_BODY.search(words) or any(c in words for c in ".；：「」『』~*"):
         return False
-    if len(body.split()) == 1 and "-" not in body:
+    if words == body and len(body.split()) == 1 and "-" not in body:
         return True
+    if soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS:
+        return not _AUTO_HINT_INTERRUPTED.search(before)
     return (lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
             and not _AUTO_HINT_SPEECH_VERB.search(before))
@@ -5140,8 +5181,9 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
         return spans
+    soft_marks = bool(analysis.get("later_quote_reading"))
     hints = {(start, end) for start, end, _ in analysis.get("auto_quote_defaults", ())
-             if _is_auto_quote_hint(text, start, end)}
+             if _is_auto_quote_hint(text, start, end, soft_marks=soft_marks)}
     if not hints:
         return spans
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
@@ -5153,12 +5195,15 @@ def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
     The reply decides guesses except a character's pause (#2791, #3292).
     Rule decisions and older plans retain their roles. Track which
     spans changed so saved SYSTEM rows keep the original hint policy.
+    Where only a hint of #2928 sends the chunk to the model, the marks
+    still settle its other speeches.
     """
     spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
     if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
         return spans, ()
-    defaults = {(start, end) for start, end, _ in analysis["auto_quote_defaults"]
-                if not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
+    marks_agree = analysis.get("auto_quote_marks_agree")
+    defaults = {(start, end) for start, end, role in analysis["auto_quote_defaults"]
+                if not (marks_agree and role == "SPOKEN") and not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
     freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}
     return [(start, end, None if (start, end) in defaults else role) for start, end, role in spans], freed
 
@@ -6671,7 +6716,7 @@ def _get_checkpoint_word_end(rows, cursor, source, model_system):
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
-                              unverified_parent=False, previous_tail="", after_pause=False):
+                              unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `after_pause` says that a pause cut by a chunk edge leads into the quotation that is open where the chunks start.
@@ -6718,7 +6763,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        next_head=chunks[index + 1] if index + 1 < len(chunks) else "",
                        enclosing_speech=enclosing,
                        carried_cut_word_roles=carry_cut_roles, single_turns=chunk_turns,
-                       closes_later=closes_later)
+                       closes_later=closes_later, earlier_reading=earlier_reading)
         analysis = _analyze_chunk_quotes(chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
@@ -6795,16 +6840,31 @@ def _get_expected_resolutions(quote_resolutions, chunks_done):
     return list(quote_resolutions[:chunks_done])
 
 
-def _are_resolutions_consistent(resolutions, expected):
-    """True when each saved resolution agrees with its expected quote decision.
+def is_same_quote_reading(chunk, earlier, now):
+    """Do the Auto reading from before #2928, #3784 and #3803 and the current one agree on this chunk?"""
+    def read(analysis):
+        return {key: value for key, value in analysis.items()
+                if key not in ("chunk_quote_context", "later_quote_reading")}
 
-    The gate path requires a complete list; a short, failed or disagreeing
-    label refuses."""
-    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
-        return False
-    return all(_is_resolution_consistent(resolution, expected_resolution)
-               for resolution, expected_resolution in zip(
-                   resolutions[:len(expected)], expected, strict=True))
+    return read(earlier) == read(now) and (
+        get_auto_quote_reply_spans(chunk, earlier, True) == get_auto_quote_reply_spans(chunk, now, True))
+
+
+def get_earlier_quote_analysis(chunk, analysis):
+    """-> the Auto reading from before #2928, #3784 and #3803 of one chunk, in the context of its current `analysis`."""
+    return _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], "earlier_reading": True}, True,
+                                 analysis.get("html_lines"), analysis.get("html_roles"))
+
+
+def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
+    """-> per chunk of `analyses`, its Auto reading from before #2928, #3784 and #3803, or None where the two agree.
+
+    A book that stopped half way keeps the rows that were accepted with the earlier reading. Each of its chunks is
+    then checked with the reading that accepted it.
+    """
+    earlier = iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles, earlier_reading=True)
+    return [None if is_same_quote_reading(chunk, before, now) else before
+            for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
 def is_segment_quality_accepted(quality, *, allow_near_miss=False):
@@ -6846,7 +6906,8 @@ def validate_segment_for_controls(
             quote_analysis = next(iter_chunk_quote_analyses(
                 [source_text], auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))
         elif quote_analysis is None:
-            quote_analysis = analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+            quote_analysis = analyze_outer_quote_regions(
+                source_text, auto_quote_roles=auto_quote_roles, earlier_reading=False)
         if model_system:
             quote_analysis = get_system_quote_analysis(
                 source_text, entries, quote_analysis, auto_quote_roles=auto_quote_roles)
@@ -8241,10 +8302,12 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     expected = _get_expected_resolutions(quote_resolutions, chunks_done)
     if expected is None:
         return False
-    settled = [value is not None for value in expected]
     # The worker records one resolution per completed chunk. A missing, short
     # or edited list cannot loosen anything; it refuses.
-    if not isinstance(resolutions, list) or not _are_resolutions_consistent(resolutions, expected):
+    if not isinstance(resolutions, list) or len(resolutions) < chunks_done:
+        return False
+    resolutions = resolutions[:chunks_done]
+    if any(not isinstance(resolution, str) or resolution == "fail" for resolution in resolutions):
         return False
 
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
@@ -8253,14 +8316,24 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles), chunks_done))
+    earlier = (_get_earlier_analyses(admitted_chunks, analyses, bracket_roles=bracket_roles)
+               if auto_quote_roles is True and segmentation == "auto" else [None] * chunks_done)
+    # The readings that can have accepted each chunk. The label says how: with a quote-mark label its rows must be the
+    # marks' rows exactly, and with any other label they must pass the gate.
+    settled = [resolution in STEP1_QUOTE_MARK_RESOLUTIONS for resolution in resolutions]
+    readings = [[*([now] if _is_resolution_consistent(resolution, value) else []), *([before] if before else [])]
+                for resolution, value, now, before in zip(resolutions, expected, analyses, earlier, strict=True)]
+    if not all(readings):
+        return False
 
     def check_chunk(index, chunk_rows):
-        return _matches_accepted_segment_chunk(
-            chunk_rows, admitted_chunks[index], analyses[index],
+        return any(_matches_accepted_segment_chunk(
+            chunk_rows, admitted_chunks[index], analysis,
             quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system,
             segmentation=segmentation, quoted_must_be_spoken=quoted,
             unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
+            for analysis in readings[index])
 
     if segment_chunk_counts is not None:
         offset = 0
@@ -8315,10 +8388,11 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         else:
             max_end = len(segmented) - (chunks_done - index - 1)
             if settled[index]:
-                end = _get_exact_chunk_end(
-                    segmented, cursor, admitted_chunks[index], analyses[index],
+                ends = {_get_exact_chunk_end(
+                    segmented, cursor, admitted_chunks[index], analysis,
                     auto_quote_roles=auto_quote_roles, model_system=model_system, segmentation=segmentation)
-                result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
+                    for analysis in readings[index]}
+                result = any(end is not None and cursor < end <= max_end and match_from(index + 1, end) for end in ends)
             else:
                 # Descend before checking: the gate runs on a chunk only once
                 # every later chunk has matched behind it, so a refusal costs
@@ -9034,7 +9108,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     analysis = quote_analysis
     if (get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is True
             and isinstance(entries, list) and entries):
-        analysis = analysis or analyze_outer_quote_regions(source_text)
+        analysis = analysis or analyze_outer_quote_regions(source_text, earlier_reading=False)
         if model_system and any(is_model_system_row(row, True) for row in entries):
             analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=True)
             views = get_system_mask_views(analysis)

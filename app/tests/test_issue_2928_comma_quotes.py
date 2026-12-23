@@ -1,0 +1,242 @@
+"""A comma or a full stop does not make a quoted mention speech: Step 1 asks the model about it (#2928)."""
+import json
+import re
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pass_quality as pq
+import three_pass_generate as worker
+from generate_script import LLMGenParams
+
+TAG = "“Wait here,” Mara said."
+TAIL = [{"type": "SPOKEN", "text": "Wait here,"}, {"type": "NARRATOR", "text": "Mara said."}]
+FILLER = "The road ran on past the mill and the low stone wall, and nobody was out in the fields that day. "
+
+
+def get_client(rows):
+    """A model that always answers with these rows, or with text that is no JSON."""
+    message = SimpleNamespace(content=rows if isinstance(rows, str) else json.dumps(rows, ensure_ascii=False))
+    client = Mock()
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
+    return client
+
+
+def get_part_client(rows_by_part):
+    """A model that answers with the rows of each part it finds in the text that it is asked about."""
+    client = get_client([])
+    parts = re.compile("|".join(map(re.escape, rows_by_part)))
+    client.chat.completions.create.side_effect = lambda **request: get_client(
+        [row for part in parts.findall(request["messages"][-1]["content"]) for row in rows_by_part[part]]
+    ).chat.completions.create()
+    return client
+
+
+def split_rows(paragraph, role):
+    """The rows of a paragraph with one quote, whose text takes `role`."""
+    start = next(i for i, c in enumerate(paragraph) if c in "“\"«「")
+    end = next(i for i, c in enumerate(paragraph) if c in "”\"»」" and i > start)
+    parts = (("NARRATOR", paragraph[:start]), (role, paragraph[start + 1:end]), ("NARRATOR", paragraph[end + 1:]))
+    return [{"type": kind, "text": text.strip()} for kind, text in parts if text.strip(" .")]
+
+
+class CommaQuotesTests(unittest.TestCase):
+    params = LLMGenParams(segmentation="auto")
+
+    def run_step1(self, chunk, reply, params=None):
+        client, labels = reply if isinstance(reply, Mock) else get_client(reply), []
+        rows = worker.segment_chunk_adaptively(client, "stub", chunk, params or self.params, resolution_sink=labels)
+        return rows, labels, client.chat.completions.create.call_count
+
+    def test_the_model_decides_a_mention_beside_a_comma_or_a_full_stop(self):
+        for paragraph in (
+                "Over the door ran the old motto, “We never close” in blue.",
+                "He copied the old motto “We never close,” in blue paint.",
+                "He copied the old motto “We never close.” in blue paint.",
+                "The sign read, in blue, “Closed for the winter, by order.”",
+                "He copied the old price “1,200 marks” in blue paint.",
+                "They all knew the shop of “Mrs. Rose Hale” by the pier.",
+                'Over the door ran the old motto, "We never close" in blue.',
+                "Over the door ran the old motto, «We never close» in blue.",
+                "门上写着旧的格言，「永不打烊」，用蓝色的字。"):
+            chunk = paragraph + "\n\n" + TAG
+            for role in ("NARRATOR", "SPOKEN"):
+                reply = split_rows(paragraph, role) + TAIL
+                with self.subTest(paragraph=paragraph, role=role):
+                    self.assertEqual((reply, ["clean"], 1), self.run_step1(chunk, reply))
+
+    def test_the_model_decides_no_other_quote_of_such_a_chunk(self):
+        motto = "He copied the old motto “We never close.” in blue paint."
+        other = "Then the old man looked up: “The shop is shut, my dear.” He went back in."
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = split_rows(motto, role) + split_rows(other, "SPOKEN")
+            with self.subTest(role=role):
+                self.assertEqual((rows, 1), self.run_step1(motto + "\n\n" + other, rows)[::2])
+        # The marks settled this speech before, so a reply that narrates it is refused, and the marks split the chunk.
+        rows, labels, calls = self.run_step1(motto + "\n\n" + other, split_rows(motto, "NARRATOR") + split_rows(other, "NARRATOR"))
+        self.assertEqual((["We never close.", "The shop is shut, my dear."], ["quote_continuation_fallback"]),
+                         ([row["text"] for row in rows if row["type"] == "SPOKEN"], labels))
+        self.assertGreater(calls, 1)
+        # They say little about a single quote that no speech verb names, so the reply decides that one.
+        quote = "I would rather sit with the old man than with the little master"
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = split_rows(motto, "NARRATOR") + [
+                {"type": "NARRATOR", "text": "He went by."}, {"type": role, "text": quote}, {"type": "NARRATOR", "text": "and his friend."}]
+            with self.subTest(quote=quote, role=role):
+                self.assertEqual((rows, 1), self.run_step1(f"{motto}\n\nHe went by. ‘{quote}’ and his friend.", rows)[::2])
+
+    def test_a_reply_that_narrates_the_tagged_line_is_still_refused(self):
+        paragraph = "Over the door ran the old motto, “We never close” in blue."
+        reply = split_rows(paragraph, "NARRATOR") + [{"type": "NARRATOR", "text": TAIL[0]["text"]}, TAIL[1]]
+        rows, labels, calls = self.run_step1(paragraph + "\n\n" + TAG, reply)
+        self.assertGreater(calls, 1)
+        # The model never gave a usable reply, so the marks decide, as they did before #2928.
+        self.assertEqual((split_rows(paragraph, "SPOKEN") + TAIL, ["quote_continuation_fallback"]), (rows, labels))
+
+    def test_the_marks_still_settle_the_shapes_with_better_evidence(self):
+        for paragraph in (
+                "Over the door ran the old motto: “We never close” in blue.",
+                "Over the door ran the old motto; “We never close” in blue.",
+                "Over the door ran the old motto— “We never close” in blue.",
+                "He copied the old motto “We never close!” in blue paint.",
+                "He copied the old motto “We never close…” in blue paint.",
+                "He copied the old motto “We never; close” in blue paint.",
+                # The invisible mark at the start of a file is no text before the quote.
+                "\ufeff“We never close.” Then he left.",
+                # A speech verb before the comma.
+                "Then the porter added, “We never close” to that.",
+                # The first half ends in a comma, so the sentence of the speaker goes on.
+                "“The rule is,” and the porter shrugged, “that we never close”"):
+            with self.subTest(paragraph=paragraph):
+                rows, labels, calls = self.run_step1(paragraph + "\n\n" + TAG, "no answer")
+                self.assertEqual(([pq.QUOTE_PRESEGMENTED], 0), (labels, calls))
+                self.assertIn("SPOKEN", [row["type"] for row in rows[:-2]])
+
+    def test_the_quote_before_must_end_with_a_comma_to_bind_the_next_one(self):
+        for lead in ("“We rest,” she said. The board, ", "“We rest!” and the porter shrugged, "):
+            chunk = lead + "“that we never close”\n\n" + TAG
+            start = chunk.index("“that")
+            with self.subTest(lead=lead):
+                analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+                self.assertIn((start, chunk.index("”", start), None), pq.get_auto_quote_reply_spans(chunk, analysis, True))
+
+    def test_the_marks_never_answer_for_a_quote_they_show_nothing_about(self):
+        plain = "He copied the old motto “We never close” in blue paint."
+        soft = "Over the door ran the old motto, “We never close” in blue."
+        # The last quote has its closing mark on the wrong side of the space.
+        for chunk in (plain, f"{soft}\n\n{plain}", 'Over the door ran the old motto, "We never close "in blue.'):
+            with self.subTest(chunk=chunk[:40]):
+                self.assertEqual(([], ["fail"]), self.run_step1(chunk, "no answer")[:2])
+
+    def test_the_marks_split_a_chunk_whose_request_cannot_fit(self):
+        # A chunk the marks settled had no length limit. It still has none.
+        paragraph = "Over the door ran the old motto, “We never close” in blue."
+        chunk = paragraph + "\n\n" + FILLER * 80 + "\n\n" + TAG
+        params = LLMGenParams(segmentation="auto", max_tokens=1024, hard_max_tokens=1024, context_length=4096)
+        rows, labels, _ = self.run_step1(chunk, "no answer", params)
+        self.assertEqual(["quote_continuation_fallback"], labels)
+        self.assertEqual(split_rows(paragraph, "SPOKEN")[1], rows[1])
+        self.assertEqual(1, self.run_step1(chunk, split_rows(paragraph, "NARRATOR")
+                                           + [{"type": "NARRATOR", "text": (FILLER * 80).strip()}] + TAIL)[2])
+        # A chunk that can be split is split first, and the model decides.
+        fillers = [f"Day {day}. " + (FILLER * 4).strip() for day in range(60)]
+        chunk = "\n\n".join([paragraph, *fillers, TAG])
+        parts = {paragraph: split_rows(paragraph, "NARRATOR"), TAG: TAIL,
+                 **{filler: [{"type": "NARRATOR", "text": filler}] for filler in fillers}}
+        rows, labels, calls = self.run_step1(chunk, get_part_client(parts), params)
+        self.assertEqual((["adaptive_split"], split_rows(paragraph, "NARRATOR")), (labels, rows[:3]))
+        self.assertGreater(calls, 1)
+
+    def test_the_marks_do_not_answer_for_a_system_message(self):
+        # With model SYSTEM on, the marks never settled a chunk. So its length is still a reason to stop.
+        chunk = "Over the door ran the old motto, “We never close” in blue.\n\n" + FILLER * 80 + "\n\n" + TAG
+        params = LLMGenParams(segmentation="auto", max_tokens=1024, hard_max_tokens=1024, context_length=4096, model_system=True)
+        self.assertEqual(([], ["fail"]), self.run_step1(chunk, "no answer", params)[:2])
+
+    def test_when_a_request_fits(self):
+        def is_fitting(chunk, output, retry, context):
+            params = LLMGenParams(segmentation="auto", max_tokens=output, hard_max_tokens=retry, context_length=context)
+            return worker._does_segment_request_fit(chunk, next(pq.iter_chunk_quote_analyses([chunk])), params)
+
+        story = " ".join([FILLER.strip()] * 40)
+        # A retry gets more room than the first try.
+        self.assertTrue(is_fitting(story, 1024, 4096, 8192))
+        self.assertFalse(is_fitting(story, 1024, 1024, 8192))
+        # The reply has a row for each line, so short lines need more room than their words.
+        self.assertTrue(is_fitting(" ".join(["No."] * 200), 2048, 2048, 8192))
+        self.assertFalse(is_fitting("\n".join(["No."] * 200), 2048, 2048, 8192))
+        # The instructions, the text and the reply share the context.
+        self.assertTrue(is_fitting(story, 4096, 4096, 5600))
+        self.assertFalse(is_fitting(story, 4096, 4096, 4600))
+
+    def test_a_long_book_keeps_its_cuts_and_is_not_refused(self):
+        # Before #2928 the marks settled every chunk here, so only their text set the cuts. A saved book is cut
+        # again when it resumes, and other cuts would refuse it.
+        source = "\n\n".join(["Over the door ran the old motto, “We never close” in blue. " + FILLER * 3, TAG] * 60)
+        params = LLMGenParams(segmentation="auto", max_tokens=2048, hard_max_tokens=2048, context_length=8192)
+        records = worker.get_segment_chunk_records(source, 24000, params, relocate_source_cuts=True)
+        with patch.object(pq, "_AUTO_HINT_LEAD_COMMAS", ""):
+            before = worker.get_segment_chunk_records(source, 24000, params, relocate_source_cuts=True)
+        self.assertEqual(before, records)
+        self.assertLess(len(records), 4)
+        settings = dict(chunk_size=24000, segmentation="auto", max_tokens=2048, hard_max_tokens=2048)
+        chunks, entries, unresolved, _ = worker.get_three_pass_planning_entries(source, settings, params)
+        self.assertEqual([record["text"] for record in records], chunks)
+        self.assertEqual([], unresolved)
+        self.assertEqual(120, sum(row["type"] == "SPOKEN" for row in entries))
+
+    def test_a_book_that_stopped_before_this_change_resumes(self):
+        paragraph = "Over the door ran the old motto, “We never close” in blue."
+        plain = ("Mira walked along the narrow stone path beside the harbor, watching the brass lanterns sway in the "
+                 "evening breeze. She paused beside the wooden gate, and stepped onto the wet cobblestones.")
+        # The model dropped a comma here, so only the gate can accept the row.
+        plain_row = {"type": "NARRATOR", "text": plain.replace("harbor,", "harbor")}
+        chunks = [paragraph + "\n\n" + TAG, plain, paragraph + "\n\n" + TAG]
+        settled = split_rows(paragraph, "SPOKEN") + TAIL
+        rows, labels = [*settled, plain_row], [pq.QUOTE_PRESEGMENTED, "clean"]
+
+        def is_matching(rows, labels, counts, chunks=chunks, done=None):
+            done = done or len(labels)
+            return pq.is_completed_prefix_matching(
+                rows, chunks, done, auto_quote_roles=True, segment_controls=self.params,
+                quote_resolutions=worker.get_step1_quote_resolutions(chunks, self.params, done),
+                resolutions=labels, segment_chunk_counts=counts)
+
+        # The marks also settled this one, because the name of a word is narration for sure.
+        word = "The word “stop” was red. "
+        word_rows = [{"type": "NARRATOR", "text": word + settled[0]["text"]}, *settled[1:], plain_row]
+        for counts in (None, [5, 1]):
+            with self.subTest(counts=counts):
+                self.assertTrue(is_matching(rows, labels, counts))
+                self.assertTrue(is_matching(word_rows, labels, counts, chunks=[word + chunks[0], plain]))
+                # A run that goes on after the update saves the model's role for the same shape.
+                narrated = split_rows(paragraph, "NARRATOR") + TAIL
+                self.assertTrue(is_matching(rows + narrated, [*labels, "clean"], counts and [*counts, 5]))
+                # Rows that the marks gave are the marks' rows. The label can't cover another split, or other words.
+                self.assertFalse(is_matching([*narrated, plain_row], labels, counts))
+                changed = [{"type": "NARRATOR", "text": "Over the door ran the old motto"}, *rows[1:]]
+                self.assertTrue(is_matching(changed, ["clean", "clean"], counts))
+                self.assertFalse(is_matching(changed, labels, counts))
+                self.assertFalse(is_matching(rows, [pq.QUOTE_PRESEGMENTED, "fail"], counts))
+                self.assertFalse(is_matching(rows, ["fail", "clean"], counts))
+                self.assertFalse(is_matching(rows, labels[:1], counts, done=2))
+                # The marks don't settle the plain chunk, before or after this change, so this label is wrong.
+                self.assertFalse(is_matching(rows, [pq.QUOTE_PRESEGMENTED] * 2, counts))
+
+    def test_only_native_auto_has_an_earlier_reading(self):
+        plain = ("Mira walked along the narrow stone path beside the harbor, watching the brass lanterns sway in the "
+                 "evening breeze. She paused beside the wooden gate, and stepped onto the wet cobblestones.")
+        rows = [{"type": "NARRATOR", "text": plain.replace("harbor,", "harbor")}]
+        for options in ({"auto_quote_roles": pq.GROUNDED_AUTO_QUOTE_ROLES}, {"auto_quote_roles": False},
+                        {"auto_quote_roles": True, "segmentation": "llm"}):
+            controls = {"segmentation": "auto", **options}
+            with self.subTest(options=options), patch.object(pq, "_get_earlier_analyses", side_effect=AssertionError):
+                for label, matches in (("clean", True), (pq.QUOTE_PRESEGMENTED, False)):
+                    self.assertEqual(matches, pq.is_completed_prefix_matching(
+                        rows, [plain], 1, auto_quote_roles=options["auto_quote_roles"], segment_controls=controls,
+                        quote_resolutions=[None], resolutions=[label]))
+
+
+if __name__ == "__main__":
+    unittest.main()

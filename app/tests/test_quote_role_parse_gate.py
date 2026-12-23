@@ -441,7 +441,8 @@ class ParseGateChunkTests(unittest.TestCase):
         _, gated = self.get_analysis(PARSED, True)
         _, rules = self.get_analysis(PARSED, worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
         self.assertNotIn("auto_quote_abstentions", gated)
-        self.assertEqual(rules, gated)
+        # Only the native gate reads the marks in the later way (#2928, #3784).
+        self.assertEqual({**rules, "later_quote_reading": True}, gated)
 
     def test_the_job_log_and_manifest_name_each_abstention(self):
         source = f"{UNPARSED}{CARD} {QUOTE} {HEARD}"

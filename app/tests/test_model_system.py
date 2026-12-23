@@ -2018,11 +2018,10 @@ class ModelSystemTests(unittest.TestCase):
             # quote mark is a candidate, including marks inside multi-character
             # word tokens (`Rock'n'`, `rock’n’`). Masking the first mark of an
             # attached or spaced `’n’` / `'n'` elision lets the second close a
-            # span, so Auto refuses flip A under the tie rule.
-            ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}],
-             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
-            ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}],
-             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            # span, so Auto refuses flip A under the tie rule. The comma in the
+            # quote leaves its role to the reply, but not the text outside (#2928).
+            ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}], free),
+            ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}], free),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie),
             ("inline", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
