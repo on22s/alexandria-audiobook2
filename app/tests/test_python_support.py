@@ -17,7 +17,7 @@ from hypothesis import example, given, strategies as st
 import python_support
 from routers import system
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
-from tests.ruff_checks import OLD_PYTHON_PROMISE
+from tests.old_python_start import OLD_PYTHON_PROMISE
 
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
@@ -75,7 +75,7 @@ class PythonSupportTests(unittest.TestCase):
         self.assertEqual('', self.start_app(OLD, 'app'), 'a process that the app starts says nothing')
 
     def test_the_app_still_starts_on_an_old_python(self):
-        """No run of CI covers 3.10 or 3.11. tests/ruff_checks.py finds syntax that they cannot read."""
+        """This pretends. old-python-start.yml starts it on a real 3.10, and tests/ruff_checks.py finds newer syntax."""
         self.assertIn('Python 3.10', self.start_app(OLD, server=True))
 
     def test_the_app_receives_the_versions_for_its_notice(self):
@@ -191,7 +191,9 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
             ('.github/workflows', '*.yml', r"python-version: ['\"]([\d.]+)"), ('tools', '*/run.sh', r'uv venv .*--python ([\d.]+)'))
             for path in (ROOT / folder).glob(pattern) for found in re.findall(version, path.read_text(encoding='utf-8'))}
         self.assertGreater(len(fixed), 15)
-        self.assertEqual([], sorted(row for row in fixed if tuple(map(int, row[1].split('.'))) < python_support.OLDEST_PYTHON))
+        # The one job for the day in python_support.py. Remove it here together with that file.
+        self.assertEqual([('.github/workflows/old-python-start.yml', '3.10')],
+                         sorted(row for row in fixed if tuple(map(int, row[1].split('.'))) < python_support.OLDEST_PYTHON))
         given = json.loads(subprocess.check_output(
             ['node', '-e', 'const file = require(process.argv[1]); console.log(JSON.stringify('
              '[file.OLDER_PYTHON, ...file.computers.map(computer => computer.python)]))', str(ROOT / 'python_environment.js')], text=True))

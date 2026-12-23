@@ -15,15 +15,8 @@ import unittest
 from unittest.mock import patch
 
 import ruff_gate
-from python_support import LAST_DAY_OF_OLDER_PYTHON
+from tests.old_python_start import OLD_PYTHON_PROMISE
 from tests.test_support import get_isolated_git_environment
-
-# test_python_support.py says the same when app.py stops there. No test reads the clock.
-OLD_PYTHON_PROMISE = (
-    f"Up to and including {LAST_DAY_OF_OLDER_PYTHON}, every new version of the app must start on Python 3.10 and 3.11. "
-    "The app tells its users that day. Take this change out, or write it so that Python 3.10 can run it. "
-    "After that day, change this test in the pull request that works through the list in "
-    "https://github.com/on22s/alexandria-audiobook2/issues/3923. Only the owner, on22s, can move the day. ")
 
 
 class RuffGateTests(unittest.TestCase):
@@ -203,7 +196,7 @@ class RuffGateTests(unittest.TestCase):
                 self.assertIn("warn", line.lower())
 
     def test_app_still_starts_on_an_old_python_to_say_what_to_do(self):
-        """No run of CI covers 3.10. Without newer syntax, its user reads the notice of app/python_support.py."""
+        """Without newer syntax, the user of 3.10 reads the notice of app/python_support.py."""
         def get_errors(root, paths):
             # Ruff reports syntax that is too new for the target with any rule set.
             result = subprocess.run(["ruff", "check", "--isolated", "--no-cache", "--target-version", "py310",
