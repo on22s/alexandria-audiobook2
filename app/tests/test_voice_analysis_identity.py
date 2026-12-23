@@ -121,12 +121,14 @@ class LoadedModelBindingTests(unittest.TestCase):
         from types import ModuleType, SimpleNamespace
         from unittest.mock import Mock, patch
         import torch
+        from tests.test_support import get_speechbrain_fetching_modules
         from tests.test_voice_analysis_cache import SOURCE
         source = ast.parse(SOURCE.read_text())
         node = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == 'load_model')
         model = torch.nn.Linear(2, 2)
         constructor = Mock(return_value=model)
         modules = {name: ModuleType(name) for name in ('speechbrain', 'speechbrain.inference', 'speechbrain.inference.speaker')}
+        modules.update(get_speechbrain_fetching_modules())
         modules['speechbrain.inference.speaker'].EncoderClassifier = SimpleNamespace(from_hparams=constructor)
         namespace = {'_EMBEDDING_MODEL_ID': 'fixture-model',
                      'get_voice_analysis_model_state_sha256': get_voice_analysis_model_state_sha256,
@@ -142,7 +144,8 @@ class LoadedModelBindingTests(unittest.TestCase):
                 is_local=[], collect_in=root))
             loaded = namespace['load_model'](root, 'cpu')
             self.assertEqual(root / 'embedding.ckpt', loaded._alexandria_model_files['parameter:embedding'])
-            constructor.assert_called_once_with(source='fixture-model', savedir=str(root), run_opts={'device': 'cpu'})
+            constructor.assert_called_once_with(source='fixture-model', savedir=str(root),
+                                                fetch_config=SimpleNamespace(revision=None), run_opts={'device': 'cpu'})
         self.assertIs(loaded, model)
         self.assertFalse(loaded.training)
         self.assertEqual('cpu', loaded.weight.device.type)

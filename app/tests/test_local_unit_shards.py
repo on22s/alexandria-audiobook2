@@ -52,6 +52,16 @@ class LocalAggregationTests(unittest.TestCase):
                 self.local.run_local_unit_tests(APP.parent, workers=2)
         start.assert_not_called()
 
+    def test_a_test_dependency_for_another_python_is_not_missed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'reqs.txt').write_text(
+                'packaging==0; python_version < "3"  # Old.\n'
+                f'uv==0; python_version >= "{sys.version_info[0]}"\n', encoding='utf-8')
+            with patch.object(self.local, 'UNIT_TEST_REQUIREMENTS', (('reqs.txt', ()),)), \
+                 patch.object(self.local, '__file__', str(Path(tmp, 'local_unit_shards.py'))), \
+                 patch.object(self.local.metadata, 'version', return_value='1'):
+                self.assertEqual(['uv==0 (installed: 1)'], self.local.get_unit_test_dependency_errors())
+
     def test_wrong_test_dependency_version_is_refused(self):
         with patch.object(self.local.metadata, 'version', return_value='0.0.0'):
             errors = self.local.get_unit_test_dependency_errors()

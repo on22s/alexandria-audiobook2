@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from packaging.requirements import Requirement
 
 import model_revisions
 import qwen_tts_compat
+from source_sweep import app_python_files
 import synthesis_recovery_native as srn
 from synthesis_recovery_identity import RecoveryIdentityUnavailable
 import train_lora
@@ -24,7 +26,7 @@ APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
 
 
-def _parse_reqs_for_python(path, python_ver):
+def _parse_reqs_for_python(path, python_ver, **system):
     lines = [line.partition(" #")[0].strip() for line in path.read_text(encoding="utf-8").splitlines()]
     reqs = [Requirement(line) for line in lines if line and not line.startswith(("#", "-"))]
     env = {
@@ -34,6 +36,7 @@ def _parse_reqs_for_python(path, python_ver):
         "platform_system": "Linux",
         "platform_machine": "x86_64",
         "os_name": "posix",
+        **system,
     }
     return {re.sub(r"[-_.]+", "-", r.name).lower(): str(r.specifier)
             for r in reqs if not r.marker or r.marker.evaluate(env)}
@@ -111,16 +114,42 @@ class ModelRevisionsTests(unittest.TestCase):
             self.assertEqual("/snap/older", tts.TTSEngine._resolve_local_model_path(repo_id))
 
         def download(repo_id, allow_patterns, revision=None, local_files_only=False):
-            if revision:
+            if revision or not local_files_only:
                 raise OSError("offline")
             return "/snap/older"
 
         with patch("huggingface_hub.snapshot_download", side_effect=download):
             self.assertEqual(Path("/snap/older"), train_lora.resolve_training_base(repo_id))
 
+    def test_a_failed_training_download_keeps_its_own_error(self):
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        with (patch("huggingface_hub.snapshot_download",
+                    side_effect=[OSError("no space left on device"), LocalEntryNotFoundError("not in the cache")]),
+              self.assertRaisesRegex(OSError, "no space left on device")):
+            train_lora.resolve_training_base("Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+
+    def test_a_download_is_also_found_as_main(self):
+        """An app version without fixed revisions, and mlx-audio, look for `main` when offline."""
+        from huggingface_hub import try_to_load_from_cache
+
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        revision = model_revisions.get_model_revision(repo_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "models--Qwen--Qwen3-TTS-12Hz-1.7B-Base"
+            folder = repo / "snapshots" / revision
+            folder.mkdir(parents=True)
+            (folder / "config.json").write_text("{}", encoding="utf-8")
+            with patch("huggingface_hub.snapshot_download", return_value=str(folder)):
+                self.assertEqual(str(folder), model_revisions.download_model_snapshot(repo_id))
+                self.assertEqual(str(folder / "config.json"), try_to_load_from_cache(repo_id, "config.json", cache_dir=tmp))
+                (repo / "refs" / "main").write_text("0" * 40, encoding="utf-8")
+                model_revisions.download_model_snapshot(repo_id)
+            self.assertEqual("0" * 40, (repo / "refs" / "main").read_text(encoding="utf-8"))
+
     def test_speaker_models_load_a_fixed_revision(self):
         found = 0
-        for path in (ROOT / "alexandria_preparer_rocm_compatible.py", *sorted((ROOT / "tools").rglob("*.py")),
+        for path in (ROOT / "alexandria_preparer_rocm_compatible.py", *app_python_files(ROOT / "tools"),
                      *sorted((APP / "experiments").glob("*.py"))):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 wanted = {"Pipeline.from_pretrained": "revision", "EncoderClassifier.from_hparams": "fetch_config"}.get(
@@ -166,11 +195,14 @@ class ModelRevisionsTests(unittest.TestCase):
         steps = json.loads(output)
         mlx_steps = [s for s in steps if s.get("params", {}).get("venv") == "mlx_env"]
         self.assertEqual(1, len(mlx_steps))
-        download_cmd = mlx_steps[0]["params"]["message"][1]
-        for suffix in ("CustomVoice", "Base", "VoiceDesign"):
-            repo = f"Qwen/Qwen3-TTS-12Hz-1.7B-{suffix}"
-            self.assertIn(repo, download_cmd)
-            self.assertIn(model_revisions.get_model_revision(repo), download_cmd)
+        _python, *arguments = shlex.split(mlx_steps[0]["params"]["message"][1])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "huggingface_hub.py").write_text(
+                "def snapshot_download(repo_id, revision):\n    print(repo_id, revision)\n    return '/none'\n", encoding="utf-8")
+            downloads = subprocess.check_output([sys.executable, *arguments], cwd=ROOT, text=True,
+                                                env={**os.environ, "PYTHONPATH": tmp}).splitlines()
+        repos = [f"Qwen/Qwen3-TTS-12Hz-1.7B-{name}" for name in ("CustomVoice", "Base", "VoiceDesign")]
+        self.assertEqual([f"{repo} {model_revisions.get_model_revision(repo)}" for repo in repos], downloads)
 
 
 class QwenTtsCompatTests(unittest.TestCase):
@@ -306,6 +338,16 @@ class QwenTtsCompatTests(unittest.TestCase):
         self.assertEqual("==0.23.3", req_314["tokenizers"])
         self.assertEqual("==2.5.0", req_310["gradio-client"])
         self.assertEqual("==2.7.2", req_314["gradio-client"])
+
+        # The last PyTorch for a Mac with an Intel chip is 2.2.2. Transformers 5 and Accelerate 1.16 need 2.6.
+        for path in (APP / "requirements.txt", ROOT / "requirements-preparer.txt"):
+            systems = {machine: _parse_reqs_for_python(path, "3.12", sys_platform="darwin", platform_system="Darwin",
+                                                       platform_machine=machine) for machine in ("x86_64", "arm64")}
+            names = {"transformers", "accelerate", "peft", "huggingface-hub", "tokenizers", "gradio-client"}
+            for name in names & set(systems["arm64"]):
+                with self.subTest(file=path.name, package=name):
+                    self.assertEqual(req_310[name], systems["x86_64"][name])
+                    self.assertEqual(req_314[name], systems["arm64"][name])
 
         prep_310 = _parse_reqs_for_python(ROOT / "requirements-preparer.txt", "3.10")
         prep_314 = _parse_reqs_for_python(ROOT / "requirements-preparer.txt", "3.14")

@@ -43,11 +43,13 @@ UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gra
 
 
 def get_unit_test_dependency_errors():
+    from packaging.markers import Marker
+
     errors = []
     for line in [line for name, _ in UNIT_TEST_REQUIREMENTS
                  for line in Path(__file__).with_name(name).read_text(encoding='utf-8').splitlines()]:
-        requirement = line.partition('#')[0].strip()
-        if not requirement:
+        requirement, _, marker = (part.strip() for part in line.partition('#')[0].partition(';'))
+        if not requirement or marker and not Marker(marker).evaluate():
             continue
         name, separator, expected = requirement.partition('==')
         if not separator or not name or not expected:

@@ -154,7 +154,8 @@ def ensure_every_weight_loaded(model, folder, key_mapping=None):
     from pathlib import Path
     from safetensors import safe_open
 
-    files = sorted(Path(folder).glob("*.safetensors"))
+    single = Path(folder) / "model.safetensors"
+    files = [single] if single.is_file() else sorted(Path(folder).glob("model-*-of-*.safetensors"))
     if not files:
         return
     saved = set()

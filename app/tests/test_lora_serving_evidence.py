@@ -21,7 +21,7 @@ import evaluation_reviews as reviews
 import lora_evidence as evidence
 from routers import lora
 from tests import test_lora_evaluation as fixture
-from tests.test_support import SyntheticEvaluationEngine, write_test_serving_adapter
+from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_serving_adapter
 
 evaluation = fixture.evaluation
 
@@ -70,7 +70,7 @@ class ServingEvidenceTests(unittest.TestCase):
 
     def run_main(self, root, engine_type=PcmEngine, *, writer=None):
         classifier = SimpleNamespace(from_hparams=lambda **kwargs: SimpleNamespace(eval=lambda: None))
-        modules = {'speechbrain': ModuleType('speechbrain'),
+        modules = {**get_speechbrain_fetching_modules(), 'speechbrain': ModuleType('speechbrain'),
                    'speechbrain.inference': ModuleType('speechbrain.inference'),
                    'speechbrain.inference.speaker': SimpleNamespace(EncoderClassifier=classifier)}
         argv = ['evaluate_lora.py', '--manifest', str(root / 'manifest.json'),

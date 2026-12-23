@@ -5,7 +5,9 @@ steps before it, or that a weight stays random. The expected codes below come fr
 transformers 4.57.3. A new transformers version must give the same ones.
 """
 import ast
+from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,18 +18,15 @@ from unittest.mock import patch
 import zlib
 
 import qwen_tts_compat
+from source_sweep import app_python_files
 
-try:
-    import torch
-    from safetensors.torch import load_file, save_file
-    qwen_tts_compat.ensure_qwen_tts_compat()
-    from qwen_tts.core.models.configuration_qwen3_tts import Qwen3TTSConfig
-    from qwen_tts.core.models.modeling_qwen3_tts import Qwen3TTSForConditionalGeneration
-    from qwen_tts.core.tokenizer_12hz.modeling_qwen3_tts_tokenizer_v2 import (
-        Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
-    MISSING = None
-except ImportError as error:
-    MISSING = str(error)
+import torch
+from safetensors.torch import load_file, save_file
+qwen_tts_compat.ensure_qwen_tts_compat()
+from qwen_tts.core.models.configuration_qwen3_tts import Qwen3TTSConfig  # noqa: E402
+from qwen_tts.core.models.modeling_qwen3_tts import Qwen3TTSForConditionalGeneration  # noqa: E402
+from qwen_tts.core.tokenizer_12hz.modeling_qwen3_tts_tokenizer_v2 import (  # noqa: E402
+    Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
 
 APP = Path(__file__).resolve().parent.parent
 PREDICTOR = dict(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
@@ -85,7 +84,6 @@ def save_weights(model, folder, config):
     save_file(weights, folder / "model.safetensors", metadata={"format": "pt"})
 
 
-@unittest.skipIf(MISSING, f"needs qwen-tts: {MISSING}")
 class RealQwenTtsCodeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -126,8 +124,6 @@ class RealQwenTtsCodeTests(unittest.TestCase):
                 self.assertTrue(torch.equal(value, loaded[name]), name)
 
     def test_a_weight_that_is_missing_or_unknown_stops_the_load(self):
-        if not qwen_tts_compat.is_transformers_v5():
-            self.skipTest("transformers 4 loads qwen-tts without the compatibility layer")
         for part in ("model.safetensors", "speech_tokenizer/model.safetensors"):
             path = self.folder / part
             original = path.read_bytes()
@@ -136,10 +132,18 @@ class RealQwenTtsCodeTests(unittest.TestCase):
             weights["renamed." + name] = weights.pop(name)
             try:
                 save_file(weights, path, metadata={"format": "pt"})
-                with self.subTest(part=part), self.assertRaisesRegex(RuntimeError, "2 voice model weights"):
+                # Transformers 4 loads qwen-tts without the compatibility layer, and only warns.
+                with self.subTest(part=part), (self.assertRaisesRegex(RuntimeError, "2 voice model weights")
+                                               if qwen_tts_compat.is_transformers_v5() else nullcontext()):
                     self.load(self.folder)
             finally:
                 path.write_bytes(original)
+
+    def test_another_file_beside_the_weights_does_not_stop_the_load(self):
+        extra = self.folder / "adapter_model.safetensors"
+        self.addCleanup(extra.unlink)
+        save_file({"layer.lora_A": torch.ones(1)}, extra, metadata={"format": "pt"})
+        self.load(self.folder)
 
     def test_one_line_a_batch_and_a_sampled_line_give_the_codes_of_transformers_4(self):
         self.assertEqual(EXPECTED["one"], self.speak(LONG))
@@ -187,12 +191,15 @@ class RealQwenTtsCodeTests(unittest.TestCase):
     def test_transformers_gets_its_own_functions_back(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import transformers.utils as a, transformers.utils.generic as b; "
                 "before = a.auto_docstring, b.check_model_inputs; import qwen_tts_compat as c; "
-                "c.ensure_qwen_tts_compat(); assert before == (a.auto_docstring, b.check_model_inputs)")
-        subprocess.run([sys.executable, "-c", code, str(APP)], check=True, timeout=120)
+                "c.ensure_qwen_tts_compat(); assert before == (a.auto_docstring, b.check_model_inputs); "
+                "import os; assert os.environ['USE_HUB_KERNELS'] == 'YES', 'the choice of the user'")
+        subprocess.run([sys.executable, "-c", code, str(APP)], check=True, timeout=120,
+                       env={**os.environ, "USE_HUB_KERNELS": "YES"})
 
     def test_a_failed_import_can_be_tried_again(self):
         if not qwen_tts_compat.is_transformers_v5():
-            self.skipTest("nothing to apply on transformers 4")
+            self.assertFalse(qwen_tts_compat.ensure_qwen_tts_compat())  # Nothing to apply.
+            return
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import qwen_tts_compat as c; "
                 "name = 'qwen_tts.inference.qwen3_tts_tokenizer'; sys.modules[name] = None\n"
                 "try:\n    c.ensure_qwen_tts_compat(); raise SystemExit('no error')\n"
@@ -200,22 +207,22 @@ class RealQwenTtsCodeTests(unittest.TestCase):
                 "del sys.modules[name]\n"
                 "assert c.ensure_qwen_tts_compat() is True\n"
                 "import qwen_tts.core.models.modeling_qwen3_tts as m\n"
-                "assert hasattr(m.Qwen3TTSTalkerForConditionalGeneration.forward, '__wrapped__')")
+                "forward = m.Qwen3TTSTalkerForConditionalGeneration.forward\nassert hasattr(forward, '__wrapped__')\n"
+                "c.ensure_qwen_tts_compat()\nassert m.Qwen3TTSTalkerForConditionalGeneration.forward is forward")
         subprocess.run([sys.executable, "-c", code, str(APP)], check=True, timeout=120)
 
     def test_the_restore_digest_holds_the_compatibility_layer(self):
-        if not qwen_tts_compat.is_transformers_v5():
-            self.skipTest("transformers 4 does not use the compatibility layer")
         import synthesis_recovery_native as native
         with patch.object(native, "get_live_callable_sha256", return_value="digest") as digest:
             native._get_native_custom_code_sha256()
-        self.assertIn(qwen_tts_compat.__file__, digest.call_args.kwargs["code_files"])
+        self.assertEqual(qwen_tts_compat.is_transformers_v5(),
+                         qwen_tts_compat.__file__ in digest.call_args.kwargs.get("code_files", ()))
 
 
 class ImportOrderTests(unittest.TestCase):
     def test_app_code_calls_the_compatibility_layer_before_it_imports_qwen_tts(self):
         found = 0
-        for path in sorted([*APP.glob("*.py"), *APP.glob("experiments/*.py"), *(APP.parent / "tools").rglob("*.py")]):
+        for path in sorted([*APP.glob("*.py"), *APP.glob("experiments/*.py"), *app_python_files(APP.parent / "tools")]):
             if path.name == "qwen_tts_compat.py":
                 continue
             text = path.read_text(encoding="utf-8")
@@ -236,7 +243,6 @@ class ImportOrderTests(unittest.TestCase):
                             self.assertTrue(any(line < node.lineno for line in calls))
         self.assertGreaterEqual(found, 6)
 
-    @unittest.skipIf(MISSING, f"needs qwen-tts: {MISSING}")
     def test_update_finds_that_the_new_environment_can_use_qwen_tts(self):
         """Update throws a new environment away if this check says that qwen_tts does not load."""
         script = ("const fs = require('fs'), path = require('path'), root = process.argv[1], found = {exports: {}}; "
@@ -247,7 +253,7 @@ class ImportOrderTests(unittest.TestCase):
                   "console.log(found.probe({packages: ['qwen_tts'], user: 'the app', ready: 'ready'}))")
         probe = subprocess.check_output(["node", "-e", script, str(APP.parent)], text=True, timeout=60)
         answer = subprocess.run([sys.executable, "-c", probe, str(APP), "-c", "print('ready')"],
-                                capture_output=True, text=True, timeout=180).stdout
+                                capture_output=True, text=True, timeout=180, cwd=APP.parent).stdout
         last = [line for line in answer.splitlines() if line.startswith('{"version"')][-1]
         self.assertIs(True, json.loads(last)["works"]["qwen_tts"], answer[-2000:])
 

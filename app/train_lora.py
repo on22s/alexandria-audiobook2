@@ -137,24 +137,26 @@ _BASE_SUFFIXES = (".safetensors", ".bin", ".json", ".txt", ".model", ".tiktoken"
 
 def resolve_training_base(model_name):
     from huggingface_hub import snapshot_download
-    from model_revisions import get_model_revision
+    from huggingface_hub.errors import LocalEntryNotFoundError
+    from model_revisions import download_model_snapshot, get_model_revision
 
     folder = Path(model_name)
     if not folder.is_dir():
-        revision = get_model_revision(model_name)
-        kwargs = {"revision": revision} if revision else {}
         # user-chosen base; known repos use the pinned revision, and the resolved
         # snapshot commit is recorded in training_meta.
         patterns = [f"*{ext}" for ext in _BASE_SUFFIXES]
         try:
-            folder = Path(snapshot_download(  # nosec B615
-                repo_id=model_name, allow_patterns=patterns, **kwargs))
-        except Exception:
-            if not revision:
+            folder = Path(download_model_snapshot(model_name, allow_patterns=patterns))
+        except Exception as error:
+            if not get_model_revision(model_name):
                 raise
-            # Offline with a download from before the revision was fixed: same weights.
-            folder = Path(snapshot_download(  # nosec B615
-                repo_id=model_name, allow_patterns=patterns, local_files_only=True))
+            try:
+                # Offline with a download from before the revision was fixed: same weights.
+                folder = Path(snapshot_download(  # nosec B615
+                    repo_id=model_name, allow_patterns=patterns, local_files_only=True))
+            except LocalEntryNotFoundError:
+                # Such as a full disk: it says more than "not found in the cache".
+                raise error from None
     return folder
 
 

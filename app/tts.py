@@ -1994,12 +1994,8 @@ class TTSEngine:
                 proposal = None
                 print(f"  Warning: Failed to load from local cache: {get_exception_evidence(e)}")
                 print(f"  Retrying with model ID (may download missing files)...")
-                revision = model_revisions.get_model_revision(model_id)
-                if revision:
-                    from huggingface_hub import snapshot_download
-                    download_source = snapshot_download(repo_id=model_id, revision=revision)
-                else:
-                    download_source = model_id
+                download_source = (model_revisions.download_model_snapshot(model_id)
+                                   if model_revisions.get_model_revision(model_id) else model_id)
                 model = model_cls.from_pretrained(download_source, **load_kwargs)
             if proposal is not None:
                 try:
@@ -2008,12 +2004,8 @@ class TTSEngine:
                     print(f"  Recovery loaded model is unproven: {type(error).__name__}")
         else:
             print(f"  Model not cached locally, downloading {get_safe_file_name(model_id)}...")
-            revision = model_revisions.get_model_revision(model_id)
-            if revision:
-                from huggingface_hub import snapshot_download
-                download_source = snapshot_download(repo_id=model_id, revision=revision)
-            else:
-                download_source = model_id
+            download_source = (model_revisions.download_model_snapshot(model_id)
+                               if model_revisions.get_model_revision(model_id) else model_id)
             model = model_cls.from_pretrained(download_source, **load_kwargs)
         codec = getattr(getattr(model, "model", None), "speech_tokenizer", None)
         codec_model = getattr(codec, "model", None)

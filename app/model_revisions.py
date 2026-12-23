@@ -31,5 +31,27 @@ def get_model_revision(repo_id):
     return get_model_revisions().get(repo_id)
 
 
+def download_model_snapshot(repo_id, **options):
+    """Download `repo_id` at its fixed revision and return its folder.
+
+    Offline, an app version without fixed revisions and mlx-audio look for the revision that
+    the cache calls `main`. A download by commit does not write that name, so this does.
+    """
+    from huggingface_hub import snapshot_download
+
+    revision = get_model_revision(repo_id)
+    # A repo without a fixed revision gets its newest one, as from_pretrained does.
+    folder = snapshot_download(repo_id=repo_id, **({"revision": revision} if revision else {}), **options)  # nosec B615
+    snapshots = Path(folder).parent
+    main = snapshots.parent / "refs" / "main"
+    if revision and snapshots.name == "snapshots" and not main.exists():
+        try:
+            main.parent.mkdir(exist_ok=True)
+            main.write_text(revision, encoding="utf-8")
+        except OSError as error:
+            print(f"  Could not name the downloaded model revision: {type(error).__name__}")
+    return folder
+
+
 from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
 _LOADED_RECOVERY_CODE_SHA256 = _save_loaded_module_code()
