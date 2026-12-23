@@ -169,7 +169,7 @@ class RealQwenTtsCodeTests(unittest.TestCase):
                 self.speak(LONG, max_new_tokens=4)
             finally:
                 hook.remove()
-            for before, after in zip(steps, steps[1:]):
+            for before, after in zip(steps, steps[1:], strict=False):
                 if after[1] == 1:
                     self.assertEqual(before[0] + before[1], after[0], steps)
 
