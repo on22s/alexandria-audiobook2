@@ -6779,6 +6779,7 @@
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_pip_may_change_the_python_of_the_image"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_runs_todays_cards_and_a_setting_chooses_the_one_for_older_cards"
   ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"

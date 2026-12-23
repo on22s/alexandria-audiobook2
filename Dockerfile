@@ -1,6 +1,9 @@
-# Python 3.12 and CUDA 12.6 (supports GTX 900/1000 Pascal sm_61 through Hopper sm_90;
-# RTX 50 sm_120 requires a cuda13.0 image instead).
-FROM pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime
+# Python 3.12. The default runs every card from the Titan V to the RTX 50, also with
+# an older driver. No image of PyTorch 2.14.1 does: CUDA 12.6 has no RTX 50, and 13.0
+# has no Titan V and needs driver 580. PyTorch 2.11 and 2.12 refuse the setuptools of
+# requirements.txt. A GTX 900 or GTX 10 needs 2.14.1-cuda12.6 (see README.md).
+ARG ALEXANDRIA_PYTORCH=2.10.0-cuda12.8
+FROM pytorch/pytorch:${ALEXANDRIA_PYTORCH}-cudnn9-runtime
 
 WORKDIR /alexandria
 

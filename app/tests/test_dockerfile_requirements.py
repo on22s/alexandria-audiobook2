@@ -6,6 +6,8 @@ import re
 import shlex
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENT_FLAG = r"(?:-r|-c|--requirement|--constraint)[ =]\s*(\S+)"
 IGNORE_TOKENS = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
@@ -128,8 +130,18 @@ class DockerfileRequirementTests(unittest.TestCase):
     def test_pip_may_change_the_python_of_the_image(self):
         """This image has the Python 3.12 of Ubuntu, and pip installs nothing into it without the setting."""
         before = self.dockerfile.partition("RUN pip install")[0]
-        self.assertIn("\nFROM pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime\n", before)
+        self.assertIn("\nFROM pytorch/pytorch:${ALEXANDRIA_PYTORCH}-cudnn9-runtime\n", before)
         self.assertIn("\nENV PIP_BREAK_SYSTEM_PACKAGES=1\n", before)
+
+    def test_the_image_runs_todays_cards_and_a_setting_chooses_the_one_for_older_cards(self):
+        """No image of PyTorch 2.14.1 runs both an RTX 50 and the cards and drivers of CUDA 12.8."""
+        before = self.dockerfile.partition("\nFROM ")[0]
+        self.assertEqual(["ARG ALEXANDRIA_PYTORCH=2.10.0-cuda12.8"], [line for line in before.splitlines() if line.startswith("ARG ")])
+        build = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["alexandria"]["build"]
+        self.assertEqual({"context": ".", "args": {"ALEXANDRIA_PYTORCH": "${ALEXANDRIA_PYTORCH:-2.10.0-cuda12.8}"}}, build)
+        for name in ("README.md", "README_CN.md", "README_ES.md", "README_JA.md"):
+            with self.subTest(name=name):
+                self.assertIn("`ALEXANDRIA_PYTORCH=2.14.1-cuda12.6`", (ROOT / name).read_text(encoding="utf-8"))
 
     def test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile(self):
         apt_runs = [text for inst, text, _, _ in get_dockerfile_steps(self.dockerfile, ROOT, self.ignore)
