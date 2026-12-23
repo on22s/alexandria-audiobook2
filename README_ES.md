@@ -1163,8 +1163,7 @@ de fallo y los códigos de salida.
 
 Cada acción de la interfaz es una llamada HTTP. La lista completa y generada está en la
 [referencia de la API](README.md#api-reference) del README en inglés, construida a partir de
-`app/api_contract/routes.json` y las docstrings de `app/routers/`. Las tablas de abajo son un
-extracto en español para consulta rápida; no son la lista autoritativa.
+`app/api_contract/routes.json` y las docstrings de `app/routers/`.
 
 ### Autenticación (opcional)
 
