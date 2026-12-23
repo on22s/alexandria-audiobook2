@@ -97,11 +97,12 @@ números, los fallos y las recetas están todos en este repositorio.
 | **Apple Silicon** | macOS | solo CPU | El dispositivo TTS `auto` usa CPU. MPS se puede seleccionar explícitamente, pero en un M4 fue más lento y menos preciso (#1650); whisper.cpp se compila con Metal |
 | **Intel** | macOS | solo CPU | |
 
-Desarrollamos y probamos la aplicación en Linux con una tarjeta gráfica AMD, y también corregimos
+Desarrollamos y probamos la app en Linux con una tarjeta gráfica AMD, y también corregimos
 problemas en Windows con una tarjeta NVIDIA. Para cualquier otro sistema necesitamos la ayuda de
-alguien que lo tenga, porque no podemos pagar un ordenador para cada uno. Si la aplicación no te
+alguien que lo tenga, porque no podemos pagar un ordenador para cada uno. Si la app no te
 funciona, [abre un issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose) con tu sistema, tu tarjeta gráfica, los pasos que seguiste
-y el mensaje de error completo. La [página de estado](https://github.com/on22s/alexandria-audiobook2/issues/3775) (en inglés) explica cómo puedes
+y el mensaje de error completo. Antes, quita de él los datos privados, el texto de libros y las rutas de
+archivos. La [página de estado](https://github.com/on22s/alexandria-audiobook2/issues/3775) (en inglés) explica cómo puedes
 ayudarnos a depurar.
 
 > **Más documentación:** la documentación del proyecto explica los [tipos de voz](docs/wiki/Voice-Types-ES.md),
