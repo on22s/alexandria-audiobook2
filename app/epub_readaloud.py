@@ -521,7 +521,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
                 block = tag in _FLOW_BLOCKS
-                if block or _is_xhtml_break(child.tag, excluded):
+                if block or tag == 'option' or _is_xhtml_break(child.tag, excluded):
                     yield " "
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
@@ -533,7 +533,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                         yield spoken
                 else:
                     yield from walk(child, excluded, depth + 1, in_svg)
-                if block:
+                if block or tag == 'option':
                     yield " "
             yield from pieces(child.tail)
         labels.end_element(depth)
@@ -2574,9 +2574,13 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
                             child, excluded, skip_titles=skip_titles, in_svg=in_svg))
                     if space:
                         events.append(("space", None))
+                if tag == 'option':
+                    events.append(("space", None))
                 events.append(("open", child))
                 walk(child, depth + 1, in_ruby or ruby, in_svg)
                 events.append(("close", child))
+                if tag == 'option':
+                    events.append(("space", None))
             if child.tail:
                 add_text(child.tail, in_ruby)
         if not in_ruby:
@@ -2775,7 +2779,8 @@ _SPAN_WRAP_REFUSED_TAGS = {'li', 'dt', 'dd', 'tr', 'td', 'th', 'caption', 'thead
 _SPAN_SPLIT_TAGS = {'div', 'section', 'article', 'main', 'aside', 'blockquote'}
 # Containers whose content model accepts a <div> wrapper.
 _SPAN_WRAP_PARENT_TAGS = {'body', 'div', 'section', 'article', 'main', 'header', 'footer',
-                          'aside', 'blockquote', 'figure', 'nav', 'fieldset'}
+                          'aside', 'blockquote', 'figure', 'nav', 'fieldset',
+                          'center', 'details', 'form', 'search'}
 
 
 def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTML_EXCLUDE):

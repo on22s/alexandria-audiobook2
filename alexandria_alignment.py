@@ -1441,10 +1441,12 @@ class Html5CommentMixin:
 HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
 HTML_BLOCKS = HTML_HEADINGS | {
     'p', 'li', 'blockquote', 'dt', 'dd', 'figcaption', 'pre', 'td', 'th', 'address',
+    'summary', 'legend', 'listing',
 }
 HTML_CONTAINERS = frozenset({
     'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'figure',
     'ul', 'ol', 'dl', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'fieldset', 'nav', 'hgroup',
+    'center', 'details', 'dir', 'form', 'menu', 'search',
 })
 HTML_VOID_TAGS = frozenset({
     'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
@@ -1493,7 +1495,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     }
     # HTML lets an author leave out the end tags of these.
     _OPTIONAL_ENDS = _TABLE | set(_HTML_RULES) | {'html', 'head', 'body', 'p'}
-    _P_END = HTML_BLOCKS | HTML_CONTAINERS | {'hr', 'details', 'summary', 'form'}
+    _P_END = HTML_BLOCKS | HTML_CONTAINERS | {'hr'}
     # A start tag that ends a paragraph, or a list item, leaves one outside
     # these elements open. '#html' is an HTML part of a graphic or a formula.
     # A wrong end can lose text only where something is hidden. So malformed
@@ -1537,8 +1539,10 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         self._hidden_depth = None
         self._hidden_by_aria = False
         # Whether a tag has the ``hidden`` attribute, whether that took words
-        # from the chapter, and whether a start tag ended a part of a ruby.
+        # from the chapter, whether a start tag ended a part of a ruby, and
+        # whether a mismatched heading end tag closed an open heading.
         self.has_hidden = self.hidden_text_removed = self.ruby_part_ended = False
+        self.heading_mismatched = False
         # For the import report: the outermost hidden elements.
         self.hidden_elements, self.first_hidden_location = 0, None
         self._labels = ForeignLabelSpacing(html=True)
@@ -1701,10 +1705,11 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         if self._xhtml:
             self.on_end(tag)
             return
-        # In HTML5 any heading's end tag ends the innermost open heading.
-        hides = self._hidden_depth is not None and not self._hidden_by_aria
-        depth = self._get_open_depth(HTML_HEADINGS if hides and tag in HTML_HEADINGS else {tag})
+        # In HTML5 any heading's end tag ends the innermost open heading (#3707).
+        depth = self._get_open_depth(HTML_HEADINGS if tag in HTML_HEADINGS else {tag})
         if depth >= 0:
+            if tag in HTML_HEADINGS and self._open[depth] != tag:
+                self.heading_mismatched = True
             self._close_from(depth)
 
     def unknown_decl(self, data):
@@ -4940,12 +4945,14 @@ def load_epub(path: str | BinaryIO) -> str:
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
-            if projected or html and ('hidden' in folded or '<ruby' in folded):
+            if projected or html and ('hidden' in folded or '<ruby' in folded or '</h' in folded):
                 chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
                 # A chapter that only mentions the word keeps EbookLib's own
                 # reading. EbookLib's parser would nest the next part of a ruby
-                # in the one before it, and drop it with a reading.
-                if projected or chapter.has_hidden or chapter.ruby_part_ended:
+                # in the one before it, and drop it with a reading, and would
+                # leave a mismatched heading open (#3707).
+                if (projected or chapter.has_hidden or chapter.ruby_part_ended
+                        or chapter.heading_mismatched):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)

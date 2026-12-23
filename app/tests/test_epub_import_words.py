@@ -123,5 +123,61 @@ class TemplateSkippedTests(unittest.TestCase):
             _load_bytes(raw_hidden_only)
 
 
+class BlockElementsAndHeadingTests(unittest.TestCase):
+    """#3702 and #3707: block elements, <option>, and mismatched heading end tags."""
+
+    def test_block_elements_separate_words_across_all_readers(self):
+        cases = (
+            ('<center>One.</center><center>Two.</center>', ['One.', 'Two.']),
+            ('<details><summary>Head</summary>Body.</details>', ['Head', 'Body.']),
+            ('<form><fieldset><legend>Title</legend>Input</fieldset></form><search>Find</search>',
+             ['Title', 'Input', 'Find']),
+            ('<dir>A</dir><menu>B</menu><listing>C</listing>', ['A', 'B', 'C']),
+        )
+        for media in (HTML, XHTML):
+            for body, expected_parts in cases:
+                with self.subTest(media=media, body=body):
+                    raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', expected_parts[0])])
+                    expected_imp = '\n\n'.join(expected_parts)
+                    expected_words = ' '.join(expected_parts)
+                    self.assertEqual(expected_imp, extract_epub_text('t.epub', archive_bytes=raw))
+                    self.assertEqual(expected_words, ' '.join(_load_bytes(raw).split()))
+                    self.assertEqual(
+                        expected_words,
+                        ' '.join(reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].split()),
+                    )
+                    for qwen in (False, True):
+                        output, _ = _build(raw, expected_parts, qwen=qwen)
+                        reader.validate_epub_readaloud(output)
+
+    def test_select_options_separate_words_in_readalong_and_export(self):
+        for media in (HTML, XHTML):
+            with self.subTest(media=media):
+                raw = make_epub(
+                    '<select><option>One</option><option>Two</option></select>',
+                    media_type=media,
+                    toc_links=[('ch1.xhtml', 'One')],
+                )
+                self.assertEqual('One\nTwo', extract_epub_text('t.epub', archive_bytes=raw))
+                self.assertEqual('One Two', ' '.join(_load_bytes(raw).split()))
+                self.assertEqual('One Two', reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                for qwen in (False, True):
+                    output, _ = _build(raw, ['One\nTwo'], qwen=qwen)
+                    reader.validate_epub_readaloud(output)
+
+    def test_mismatched_heading_end_tag_closes_open_heading_in_text_html(self):
+        cases = (
+            ('<h1>One</h2>Two<p>Three</p>', 'One\n\nTwo\n\nThree', 'One Two Three'),
+            ('<h3>Alpha</h1>Beta', 'Alpha\n\nBeta', 'Alpha Beta'),
+            ('<h2>First</h4>Second<h3>Third</h5>Fourth',
+             'First\n\nSecond\n\nThird\n\nFourth', 'First Second Third Fourth'),
+        )
+        for body, expected_imp, expected_aln in cases:
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type=HTML, toc_links=[])
+                self.assertEqual(expected_imp, extract_epub_text('t.epub', archive_bytes=raw))
+                self.assertEqual(expected_aln, ' '.join(_load_bytes(raw).split()))
+
+
 if __name__ == '__main__':
     unittest.main()

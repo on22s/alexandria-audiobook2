@@ -7651,7 +7651,10 @@
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_well_formed_text_html_hidden_is_omitted_by_every_reader"
   ]
   , "test_epub_import_words": [
-    "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_accessor_and_feed_only_controls"
+    "tests.test_epub_import_words.BlockElementsAndHeadingTests.test_block_elements_separate_words_across_all_readers"
+    , "tests.test_epub_import_words.BlockElementsAndHeadingTests.test_mismatched_heading_end_tag_closes_open_heading_in_text_html"
+    , "tests.test_epub_import_words.BlockElementsAndHeadingTests.test_select_options_separate_words_in_readalong_and_export"
+    , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_accessor_and_feed_only_controls"
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_at_eof_preserves_trailing_words"
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_hidden_element_stays_hidden"
     , "tests.test_epub_import_words.CutEntityAtEofTests.test_cut_entity_inside_unclosed_ruby_stays_in_ruby"
