@@ -179,5 +179,53 @@ class BlockElementsAndHeadingTests(unittest.TestCase):
                 self.assertEqual(expected_aln, ' '.join(_load_bytes(raw).split()))
 
 
+class AlignmentXhtmlQuirksTests(unittest.TestCase):
+    """#3704, #3705, #3706: load_epub preserves leading body text, inline words, and skips XHTML head."""
+
+    def test_malformed_xhtml_keeps_leading_loose_body_text(self):
+        x = reader.XHTML_NS
+        cases = (
+            (f'<html xmlns="{x}"><body>A & B w1</body></html>', 'A & B w1'),
+            (f'<html xmlns="{x}"><body>Loose<br> text.<p>Para.</p></body></html>', 'Loose text. Para.'),
+        )
+        for doc, expected in cases:
+            with self.subTest(doc=doc):
+                raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+                self.assertEqual(expected, ' '.join(extract_epub_text('t.epub', archive_bytes=raw).split()))
+                self.assertEqual(expected, ' '.join(_load_bytes(raw).split()))
+
+    def test_adjacent_inline_tags_do_not_split_words_in_alignment(self):
+        x = reader.XHTML_NS
+        for media in (XHTML, HTML):
+            doc = f'<html xmlns="{x}"><body><p><span>O</span><span>nce upon a time.</span></p></body></html>'
+            with self.subTest(media=media):
+                raw = make_epub('', media_type=media, raw_document=doc.encode('utf-8'), toc_links=[])
+                self.assertEqual('Once upon a time.', extract_epub_text('t.epub', archive_bytes=raw))
+                self.assertEqual('Once upon a time.', ' '.join(_load_bytes(raw).split()))
+                self.assertEqual('Once upon a time.', reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+
+    def test_xhtml_head_paragraph_is_omitted_by_alignment_while_head_body_fallback_works(self):
+        x = reader.XHTML_NS
+        stray = f'<html xmlns="{x}"><head><p>Stray.</p></head><body><p>Alpha.</p></body></html>'
+        raw_stray = make_epub('', media_type=XHTML, raw_document=stray.encode('utf-8'), toc_links=[])
+        self.assertEqual('Alpha.', extract_epub_text('t.epub', archive_bytes=raw_stray))
+        self.assertEqual('Alpha.', ' '.join(_load_bytes(raw_stray).split()))
+        self.assertEqual('Alpha.', reader.get_xhtml_segments(raw_stray, 'OEBPS/ch1.xhtml')[2])
+
+        head_body = f'<html xmlns="{x}"><head><p>Stray.</p><body><p>Alpha.</p></body></head></html>'
+        raw_hb = make_epub('', media_type=XHTML, raw_document=head_body.encode('utf-8'), toc_links=[])
+        self.assertEqual('Alpha.', extract_epub_text('t.epub', archive_bytes=raw_hb))
+        self.assertEqual('Alpha.', ' '.join(_load_bytes(raw_hb).split()))
+        self.assertEqual('Alpha.', reader.get_xhtml_segments(raw_hb, 'OEBPS/ch1.xhtml')[2])
+
+        raw_html = make_epub(
+            '', media_type=HTML,
+            raw_document=b'<html><head><p>Stray.</p></head><body><p>Alpha.</p></body></html>',
+            toc_links=[],
+        )
+        self.assertEqual('Stray. Alpha.', ' '.join(extract_epub_text('t.epub', archive_bytes=raw_html).split()))
+        self.assertEqual('Stray. Alpha.', ' '.join(_load_bytes(raw_html).split()))
+
+
 if __name__ == '__main__':
     unittest.main()

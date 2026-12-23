@@ -2152,10 +2152,26 @@ def _get_epub_item_content(item):
     the comment (#2707). A space after ``<!--`` keeps such a comment whole;
     elsewhere (CDATA, a PI or a DOCTYPE) lxml still ends the construct at
     the same ``>`` and reads the same text after it.
+    Serialize ``body`` directly with ``pretty_print=False`` and
+    ``with_tail=False`` instead of calling ``EpubHtml.get_content()``:
+    EbookLib's method drops ``body.text`` (#3704) and inserts pretty-print
+    newlines between adjacent inline tags (#3705).
     """
     if isinstance(item, epub.EpubHtml) and isinstance(item.content, bytes):
-        item = copy.copy(item)
-        item.content = _HTML5_SHORT_COMMENT_RE.sub(rb'<!-- \1>', item.content)
+        from ebooklib.utils import parse_html_string
+        from lxml import etree
+        raw = _HTML5_SHORT_COMMENT_RE.sub(rb'<!-- \1>', item.content)
+        try:
+            html_tree = parse_html_string(raw)
+        except Exception:
+            return b''
+        body = html_tree.find('body')
+        if body is None:
+            return b''
+        return etree.tostring(
+            body, pretty_print=False, encoding='utf-8',
+            xml_declaration=True, with_tail=False,
+        )
     return item.get_content()
 
 
@@ -4433,7 +4449,14 @@ def strip_hidden_xml(content):
                 if _ensure_head_body_decision(content, cut.visible):
                     return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start, project_foreign=True)
             return cut
-        return cut_xml_subtrees(content, project_foreign=True)
+        cut = cut_xml_subtrees(content, project_foreign=True, omit_xhtml_head=True)
+        if cut.head_body_start is not None:
+            if _ensure_head_body_decision(content, cut.visible):
+                return cut_xml_subtrees(
+                    content, project_foreign=True, omit_xhtml_head=True,
+                    keep_subtree_at=cut.head_body_start,
+                )
+        return cut
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,
             LookupError):
         return None
@@ -4955,6 +4978,8 @@ def load_epub(path: str | BinaryIO) -> str:
                         or chapter.heading_mismatched):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
+            if not html and '<!DOCTYPE' in decoded_text:
+                decoded_text = get_tolerant_xhtml_markup(decoded_text)
         item.content = _utf8_markup(decoded_text)
         if hidden_applies and hidden_scan.omitted:
             item_hidden = hidden_scan.saw_hidden
@@ -4966,7 +4991,7 @@ def load_epub(path: str | BinaryIO) -> str:
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
                 visible_xml = hidden_scan.visible
-                if (item_hidden and declared_usable and '\ufffd' in visible_xml
+                if (item_hidden and declared_usable and '\ufffd' in decoded_text
                         and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
                     # The ASCII decode preserves markup syntax. Retry the
                     # hidden cut for visible UTF-8 text, and keep the checked
