@@ -141,6 +141,39 @@ class SynthesisWindowTests(unittest.TestCase):
                 self.assertTrue(all(not w.text.lstrip().startswith(('」', '』', '»', '”', '’'))
                                     for w in plan.windows[1:]))
 
+    def test_the_spaces_beside_a_quote_tell_whether_it_closes(self):
+        """A closing quote started the next window, and » or ” ended the one before its words (#3909)."""
+        for text, cap, first in [
+                # A straight quote whose opening quote is in the line before.
+                ('Well, that was the end of it," she said, and closed the door behind her.', 31,
+                 'Well, that was the end of it," '),
+                ('He was late. "Well, that was the end of it," she said, and closed the door.', 45,
+                 'He was late. '),
+                ('and then he simply left the house—" she said, and closed the door.', 36,
+                 'and then he simply left the house—" '),
+                # The mark that opens in English and French closes in German.
+                ('„Das ist gut.“ Er ging nach Hause.', 14, '„Das ist gut.“'),
+                ('»Das ist gut.« Er ging nach Hause.', 14, '»Das ist gut.«'),
+                ('›Das ist gut.‹ Er ging nach Hause.', 14, '›Das ist gut.‹'),
+                ('Er rief: ‚Das ist gut.‘ Dann ging er.', 24, 'Er rief: ‚Das ist gut.‘ '),
+                ('Er sagte: „Sie rief: ‚Das ist gut!‘“ Dann ging er.', 37, 'Er sagte: „Sie rief: ‚Das ist gut!‘“ '),
+                ('„Das ist sehr gut“, sagte er.', 17, '„Das ist sehr '),
+                ('„Das ist (sehr) gut (ja)“ Er ging nach Hause.', 26, '„Das ist (sehr) gut (ja)“ '),
+                # The mark that closes in English and French opens in German and Swedish.
+                ('Er rief laut: »Das ist gut.«', 15, 'Er rief laut: '),
+                ('Hon ropade: ”Det är bra.”', 13, 'Hon ropade: '),
+                ('It was late, ’tis gone now.', 14, 'It was late, '),
+                # Nothing changes where a quote opened its words before.
+                ('Hi, he said. “Next.” Again.', 14, 'Hi, he said. '),
+                ('He said—“...no.” Again.', 9, 'He said—'),
+                ('Il a lu l’« Avare » hier.', 11, 'Il a lu l’'),
+                ('« Oui, bien sûr », dit-il hier.', 19, '« Oui, bien sûr », '),
+                ('Il a lu cela (« Avare » hier).', 15, 'Il a lu cela '),
+                ('“這倒是了。 ”遂令他回去。', 9, '“這倒是了。 ”'),
+                ('他說：“ 這倒是了。”', 5, '他說：')]:
+            with self.subTest(text=text):
+                self.assertEqual(first, self.check_plan(text, cap).windows[0].text)
+
     def test_repeated_ascii_openers_in_multiline_dialogue_belong_to_the_next_words(self):
         text = '"First paragraph.\n\n"Second paragraph ends."'
         plan = self.check_plan(text, 26)

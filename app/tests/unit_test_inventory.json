@@ -16115,6 +16115,11 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_overlap_user_names_never_split_origin_main_hosts"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
   ]
+  , "test_property_quote_seams": [
+    "tests.test_property_quote_seams.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+    , "tests.test_property_quote_seams.QuoteSeamTests.test_a_cut_never_parts_a_quote_from_its_words"
+    , "tests.test_property_quote_seams.QuoteSeamTests.test_a_straight_quote_after_words_closes_without_its_opening_quote"
+  ]
   , "test_property_recovery_boundaries": [
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
@@ -22914,6 +22919,7 @@
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_sentence_preferences_only_choose_a_feasible_remaining_partition"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_small_ascii_partitions_match_independent_exhaustive_feasibility_oracle"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_the_point_of_a_decimal_without_a_zero_stays_with_its_digits"
+    , "tests.test_synthesis_windows.SynthesisWindowTests.test_the_spaces_beside_a_quote_tell_whether_it_closes"
   ]
   , "test_synthesis_windows_controls_js": [
     "tests.test_synthesis_windows_controls_js.SynthesisWindowControlsTests.test_server_policy_roundtrip_disabled_preservation_errors_and_labels"
