@@ -1,4 +1,5 @@
 """Regression and property tests for EPUB word-extraction parity and speed."""
+import time
 import unittest
 
 import epub_readaloud as reader
@@ -225,6 +226,53 @@ class AlignmentXhtmlQuirksTests(unittest.TestCase):
         )
         self.assertEqual('Stray. Alpha.', ' '.join(extract_epub_text('t.epub', archive_bytes=raw_html).split()))
         self.assertEqual('Stray. Alpha.', ' '.join(_load_bytes(raw_html).split()))
+
+
+class ReadaloudRefusalSpeedTests(unittest.TestCase):
+    """#3763: repetitive read-along refusal hint stays fast without changing normal scores."""
+
+    def test_repetitive_alignment_score_stays_bounded_and_matches_normal_prose(self):
+        import difflib
+
+        a250, b250 = ['v'] * 250, ['v', 's'] * 250
+        a1000, b1000 = ['v'] * 1000, ['v', 's'] * 1000
+        t0 = time.perf_counter()
+        s250 = reader.get_word_alignment_score(a250, b250)
+        t250 = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        s1000 = reader.get_word_alignment_score(a1000, b1000)
+        t1000 = time.perf_counter() - t1
+        self.assertAlmostEqual(2 / 3, s250, places=2)
+        self.assertAlmostEqual(2 / 3, s1000, places=2)
+        self.assertLess(t250, 0.5)
+        self.assertLess(t1000, 0.5)
+        # Normal prose keeps the exact difflib autojunk=False ratio.
+        for a, b in (
+            (
+                'it was the best of times it was the worst of times'.split(),
+                'it was the best of times it was the age of wisdom'.split(),
+            ),
+            (
+                'the quick brown fox jumps over the lazy dog and the dog sleeps'.split() * 3,
+                'the quick brown fox leaps over the sleepy dog while the dog rests'.split() * 3,
+            ),
+            ([], []),
+            (['one'], []),
+            (['same', 'words'], ['same', 'words']),
+        ):
+            expected = 1.0 if (not a and not b) else difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+            self.assertEqual(expected, reader.get_word_alignment_score(a, b))
+
+    def test_repetitive_chapter_refusal_end_to_end_finishes_promptly(self):
+        # Exact shape from #3763: repetitive paragraph with hidden words still in script.
+        repeats = 300
+        body = '<p>' + 'v <b hidden="">s</b> ' * repeats + '</p>'
+        raw = make_epub(body, media_type=XHTML, toc_links=[('ch1.xhtml', 'Ch1')])
+        stale_script = ['v s ' * repeats]
+        t0 = time.perf_counter()
+        with self.assertRaisesRegex(ValueError, r'partial hint 0\.67'):
+            _build(raw, stale_script, qwen=False)
+        self.assertLess(time.perf_counter() - t0, 1.0)
 
 
 if __name__ == '__main__':
