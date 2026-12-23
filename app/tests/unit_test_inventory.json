@@ -14985,6 +14985,7 @@
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_name_without_a_voice_gets_its_own_and_not_that_of_another_spelling"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_name_without_lines_keeps_its_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_new_voice_of_a_card_with_an_old_link_is_saved"
+    , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_run_for_somebody_else_adds_no_link_to_a_shared_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_state_that_the_user_adds_during_the_run_is_no_skipped_change"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_state_that_the_user_deletes_during_the_run_stays_deleted"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_voice_that_the_user_gives_a_speaker_during_the_run_does_not_stop_the_save"
@@ -16109,6 +16110,12 @@
   , "test_property_recovery_boundaries": [
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
+  ]
+  , "test_property_shared_voice": [
+    "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_cards_speak_for_a_spelling_when_they_have_one_voice"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_the_resolved_line_names_the_same_card"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_speaker_identity": [
     "tests.test_property_speaker_identity.CanonicalEquivalenceTests.test_canonical_re_encodings_share_one_key"
@@ -23094,7 +23101,8 @@
     , "tests.test_take_publication.TakePublicationTests.test_versioned_validator_reads_legacy_and_refuses_unknown"
   ]
   , "test_take_restoration": [
-    "tests.test_take_restoration.TakeRestorationTests.test_a_release_stops_a_restore_only_when_it_changes_audio_code"
+    "tests.test_take_restoration.TakeRestorationTests.test_a_line_of_a_third_spelling_restores_when_its_shared_voice_changes_later"
+    , "tests.test_take_restoration.TakeRestorationTests.test_a_release_stops_a_restore_only_when_it_changes_audio_code"
     , "tests.test_take_restoration.TakeRestorationTests.test_actual_process_death_during_restore_keeps_one_coherent_selection_and_retries"
     , "tests.test_take_restoration.TakeRestorationTests.test_cancelled_or_replaced_owner_at_final_capture_cannot_select"
     , "tests.test_take_restoration.TakeRestorationTests.test_capacity_refuses_before_loading_engine"
@@ -25466,6 +25474,7 @@
     "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_clearing_the_alias_in_the_tab_clears_it_in_the_file"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_renderer_resolves_the_saved_alias"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_saved_file_keeps_the_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_a_third_spelling_speaks_with_the_one_voice_of_the_others"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_an_ordinary_exact_alias_control_still_resolves"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_invisible_only_legacy_alias_is_ignored_by_render_but_still_invalid"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_narrator_script_variant_selects_the_configured_voice"
@@ -25474,6 +25483,7 @@
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_separately_configured_voices_keep_their_own_entries"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_stored_alias_and_member_names_never_use_script_fallback"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_the_saved_config_path_resolves_the_script_spelling_after_a_save"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_two_voices_are_never_chosen_between"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_variant_roots_preserve_ambiguity_cycles_and_corrupt_entries"
   ]
   , "test_voice_analysis_cache": [
@@ -25743,6 +25753,14 @@
     , "tests.test_voice_collisions.SameVoiceTests.test_damage_in_another_entry_changes_nothing"
     , "tests.test_voice_collisions.SameVoiceTests.test_narrator_spellings_follow_the_renderer"
     , "tests.test_voice_collisions.SameVoiceTests.test_only_the_setting_a_voice_renders_from_counts"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_clip_belongs_to_the_line_when_a_saved_position_is_old"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_save_that_changes_no_voice_of_the_line_keeps_its_audio"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_whispered_line_is_no_second_voice"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_each_part_of_the_book_uses_its_own_version"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_every_line_that_audio_starts_with_is_rendered"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_the_page_shows_the_voice_that_the_line_gets"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_the_pronunciation_audition_speaks"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_two_voices_are_still_refused"
   ]
   , "test_voice_config_remap": [
     "tests.test_voice_config_remap.VoiceConfigRemapTests.test_cycles_raise_value_error_naming_the_cycle"

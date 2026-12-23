@@ -89,6 +89,7 @@ import functools
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from itertools import groupby
 
 from english_noun_heads import HUMAN_ROLE_NOUNS
 from silent_word_characters import remove_silent_word_characters
@@ -769,6 +770,19 @@ def get_main_speaker_identity_key(value):
     `get_speaker_identity_key`; it is not persisted.
     """
     return _main_identity_key(value)
+
+
+@functools.lru_cache(maxsize=4096)
+def get_person_key(name):
+    """The words of a name without case and accents, and the text between them unchanged.
+
+    `get_speaker_identity_key` alone also drops spaces and punctuation, so it reads
+    ANNA BELL and ANN ABELL as one name. An empty key names nobody.
+    """
+    runs = groupby(get_normalized_speaker_label(name),
+                   lambda char: char.isalnum() or unicodedata.category(char)[0] in "MC")
+    return tuple(get_speaker_identity_key("".join(run)) if is_word else "".join(run)
+                 for is_word, run in runs)
 
 
 def _get_speaker_resolution_indexes(labels):

@@ -333,14 +333,88 @@ class VoiceAliasResolutionError(ValueError):
     """An alias chain is cyclic or exceeds the supported depth."""
 
 
+def get_voice_change_lines(voices):
+    """Line 0 and each line where some entry changes to another saved version.
+
+    A delivery clip is another take of the same voice, so a line that uses one is no change.
+    """
+    from delivery_clips import get_spoken_version_id
+    lines = {0}
+    for entry in voices.values():
+        timeline = entry.get("version_timeline") if isinstance(entry, dict) else None
+        points = []
+        for point in timeline if isinstance(timeline, (list, tuple)) else ():
+            try:
+                points.append((get_style_timeline_index(point), get_spoken_version_id(point.get("version_id"))))
+            except (AttributeError, ValueError):
+                continue  # Generation reports a damaged point to its own speaker.
+        current = None
+        for line, version_id in sorted(points, key=lambda point: point[0]):
+            if version_id != current:
+                lines.add(line)
+            current = version_id
+    return sorted(lines)
+
+
+def get_voice_sound(voices, name, line):
+    """What the saved name renders with at `line`, or None when its entry cannot be used.
+
+    The renderer's own resolver follows aliases, versions and narrator spellings. Each
+    voice type renders from one setting: a delivery clip counts as the recording it was
+    made for. Style and seed are not part of it, because the app gives every speaker
+    their own.
+    """
+    try:
+        name, voices, _ = get_chunk_render_voice_selection(voices, name, {}, line)
+    except (TypeError, ValueError):
+        return None  # Generation reports a damaged entry or an alias cycle itself.
+    entry = voices.get(name)
+    if not entry or not isinstance(entry, dict):
+        return None
+    category = voice_category(entry)
+    if category == "lora":
+        setting = entry.get("adapter_id") or os.path.basename(str(entry.get("adapter_path")))
+    elif category == "ensemble":
+        setting = sorted(get_ensemble_member_names(entry))
+    elif category == "custom":
+        setting = entry.get("voice") or "Ryan"
+    elif category == "design":
+        setting = entry.get("description")
+    else:
+        clips = entry.get("delivery_clips")
+        clip = clips.get(str(entry.get("delivery_clip"))) if isinstance(clips, dict) else None
+        setting = clip.get("for_ref_audio") if isinstance(clip, dict) else entry.get("ref_audio")
+    return category, str(setting)
+
+
+def get_shared_voice_name(voices, speaker, names):
+    """The one of these saved names that speaks for `speaker`, or None if they have two voices (#3698).
+
+    They must sound the same on every line, as `voice_collisions.is_one_voice` asks before
+    audio starts. An entry that cannot be used has no say. The answer depends only on the
+    names, so every line gets the same card: a spelling of the same person first, then the
+    first in alphabetical order. A renamed adapter counts as two voices here. Its new name
+    is in a file that another program can hold, and a wait must not change a line's voice.
+    """
+    from speaker_identity import get_person_key
+    usable = set(names)
+    for line in get_voice_change_lines(voices):
+        sounds = {name: get_voice_sound(voices, name, line) for name in names}
+        if len(set(sounds.values()) - {None}) > 1:
+            return None
+        usable.difference_update(name for name in names if sounds[name] is None)
+    person = get_person_key(speaker)
+    return min(usable, key=lambda name: (get_person_key(name) != person, name), default=None)
+
+
 def get_voice_config_key(speaker, voice_config):
     """Return the stored key a script spelling names, or the spelling itself.
 
     Exact keys win. The pre-#2378 identity key handles case, punctuation
     and spacing variants of a script spelling. The #2378 accent fold is a
-    fallback only when exactly one stored key shares that identity: two
-    independently configured voices that the fold would join are left
-    unresolved instead of one being chosen for the other (#2497).
+    fallback. Several stored keys with that identity speak for the spelling
+    only if they have one voice (#3698): of two independently configured
+    voices, neither is chosen for the other (#2497).
 
     An invisible-only spelling has an empty identity key and never matches a
     stored key (#2408).
@@ -350,17 +424,12 @@ def get_voice_config_key(speaker, voice_config):
         return speaker
     from speaker_identity import (get_main_speaker_identity_key,
                                   get_speaker_identity_key)
-    main_key = get_main_speaker_identity_key(speaker)
-    if main_key:
-        matches = [name for name in voice_config
-                   if get_main_speaker_identity_key(name) == main_key]
-        if len(matches) == 1:
-            return matches[0]
-    folded_key = get_speaker_identity_key(speaker)
-    if folded_key:
-        matches = [name for name in voice_config
-                   if get_speaker_identity_key(name) == folded_key]
-        if len(matches) == 1:
+    for get_key in (get_main_speaker_identity_key, get_speaker_identity_key):
+        key = get_key(speaker)
+        matches = [name for name in voice_config if get_key(name) == key] if key else []
+        if len(matches) > 1:
+            matches = [get_shared_voice_name(voice_config, speaker, matches)]
+        if matches and matches[0] is not None:
             return matches[0]
     return speaker
 
@@ -389,6 +458,15 @@ def get_resolved_speaker(speaker, voice_config, *, match_script_spelling=True):
             return name
         name = alias
     raise VoiceAliasResolutionError(f"Alias chain for '{speaker}' exceeded 16 iterations")
+
+
+def get_render_speaker(speaker, voices, resolved):
+    """The name whose card in `resolved` speaks a line of `speaker`.
+
+    `resolved` holds the cards as they are on one line. Only the saved `voices` tell
+    whether two spellings have one voice in the whole book (#3698).
+    """
+    return get_resolved_speaker(get_voice_config_key(speaker, voices), resolved)
 
 
 def get_ensemble_member_names(voice_data):
