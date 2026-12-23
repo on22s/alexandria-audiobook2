@@ -6,7 +6,7 @@
 
 [![Tests](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/on22s/alexandria-audiobook2/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/github/license/on22s/alexandria-audiobook2?style=flat-square)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python&logoColor=white)](#requirements)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue?style=flat-square&logo=python&logoColor=white)](#requirements)
 [![Hugging Face Adapters](https://img.shields.io/badge/Hugging%20Face-Adapters-yellow?style=flat-square&logo=huggingface)](https://huggingface.co/Om22s/alexandria-qwen3-attribution)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)
 
@@ -122,14 +122,14 @@ explains how you can help us debug.
    - builds llama-cpp-python and whisper.cpp for your GPU.
 4. Click **Start**, then **Open Web UI**.
 
-Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. If your installation has an older Python, the next **Update** moves it:
+Pinokio installations use Python 3.14, or 3.12 on a Mac with an Intel chip. Python 3.10 and 3.11 are no longer tested or supported. The app still starts with them and shows a notice, but a later version will need Python 3.12 or newer. If your installation has an older Python, the next **Update** moves it:
 
 - The installer builds a new environment beside the old one, checks it, and then swaps the two. The check starts the app and calculates on your GPU. If the update stops or the check fails, the app keeps the old environment. Start the app as usual, or run **Update** again.
 - Linux with an AMD card has a second environment, `preparer_env`, for the Preparer. The update moves it in the same way, after the app. If this part fails, the app works, and the Preparer keeps its old environment. The old one stays in `.preparer_env-previous` until the next update. Before you install an older version of the app, go back to this one too: delete `preparer_env`, and rename `.preparer_env-previous` to `preparer_env`.
 - The move downloads up to 5 GB, or up to 8 GB on Linux with an AMD card. It needs 20% more free disk space than `app/env` and `preparer_env` use together. Without that space, the update keeps your current Python and says how much space it needs.
 - Your books, voices, and settings are not part of the environment, so the move does not touch them.
 - The old environment stays in `app/.env-previous` until the next update. To go back to it, stop the app, delete `app/env`, and rename `app/.env-previous` to `app/env`. Go back to it before you install an older version of the app, because older versions cannot install on Python 3.14. The next **Update** moves the app to the newer Python again. To stay on the old Python for 30 days, create an empty file named `app/.env-wait` first.
-- If the new environment cannot use your GPU or `llama_cpp` and the old one can, the app keeps the old one. Updates then wait 30 days before they try again.
+- If the new environment cannot use your GPU or `llama_cpp` and the old one can, the app keeps the old one. Updates then wait 30 days before they try again. If the old one has Python 3.10 or 3.11, the same update first tries once more, with Python 3.12 and an older PyTorch. This can download PyTorch again.
 - Packages that you installed in `app/env` yourself are not in the new environment. Install them again after the move.
 - The new Python is in the `.python` folder of the app. Do not delete that folder.
 
@@ -166,7 +166,7 @@ docker compose up --build
 
 ### Windows without Pinokio: move to Python 3.14
 
-This section is for an installation that you made yourself with `python -m venv`. Python 3.10 keeps working after `git pull`, and nothing moves your installation for you.
+This section is for an installation that you made yourself with `python -m venv`. Nothing moves it for you. Python 3.10 and 3.11 still start the app after `git pull`, but they are no longer tested or supported, and a later version will need Python 3.12 or newer. On Linux or a Mac, make the new environment in the same way. The table in `python_environment.js` has the PyTorch versions for each kind of computer.
 
 1. Install Python 3.14 from [python.org](https://www.python.org/downloads/windows/). Do not use 3.14.1, because torchvision does not support it.
 2. Stop the app.

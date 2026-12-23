@@ -12,7 +12,7 @@ inputs. CI does not install that file and does not run this script: the
 committed fixture is the reviewed artifact.
 
 Regenerate or check, from the root of the checkout or worktree to update, with
-any Python 3.10+ interpreter that has the pin installed::
+any Python 3.12+ interpreter that has the pin installed::
 
     python -m pip install -r app/requirements-fixtures.txt
     python tools/generate_faker_names.py          # rewrite the fixture

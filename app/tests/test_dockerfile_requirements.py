@@ -125,6 +125,12 @@ class DockerfileRequirementTests(unittest.TestCase):
         self.assertIn("-r app/requirements.txt", self.dockerfile)
         self.assertEqual([], get_missing_requirement_files(self.dockerfile, ROOT, self.ignore))
 
+    def test_pip_may_change_the_python_of_the_image(self):
+        """This image has the Python 3.12 of Ubuntu, and pip installs nothing into it without the setting."""
+        before = self.dockerfile.partition("RUN pip install")[0]
+        self.assertIn("\nFROM pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime\n", before)
+        self.assertIn("\nENV PIP_BREAK_SYSTEM_PACKAGES=1\n", before)
+
     def test_a_late_or_missing_copy_is_reported(self):
         install = "RUN pip install -r app/requirements.txt\n"
         requirements = "WORKDIR /alexandria\nCOPY app/requirements.txt /alexandria/app/requirements.txt\n"

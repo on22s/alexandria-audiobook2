@@ -2,7 +2,7 @@
 
 These harnesses live under tools/fuzz/ (outside app/tests/) so unittest
 discovery never collects or runs them. They are Linux-only and require
-`app/requirements-fuzz.txt` (`atheris==2.3.0`).
+`app/requirements-fuzz.txt` (`atheris==3.1.0`).
 """
 from __future__ import annotations
 

@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Verify native exclusive publication and process-death boundaries
         run: python -S -m unittest tests.test_source_upload_publication tests.test_book_exchange_primitive tests.test_source_upload_stage tests.test_book_state_transaction_1660_compensation_race.BookStateTransaction1660RecoveryCauseTests tests.test_book_state_transaction_1660_compensation_race.BookStateTransaction1660MoveExpectationTests -v
       - name: Verify POSIX book move compensation fence (stdlib only)

@@ -896,6 +896,7 @@
             if (handler.includes("'chapter-preset-import'")) { return t('help.item.chapter-preset-import', 'Choose a JSON file containing chapter filename presets to import.', {}, locale); }
             if (handler.includes("'lora-comparison-panel'")) { return t('help.item.lora-comparison-close', 'Close the adapter comparison or listening-review panel.', {}, locale); }
             if (handler.includes("'stale-build-banner'")) { return t('help.item.stale-build-dismiss', 'Dismiss the notice about changed app files without reloading the page.', {}, locale); }
+            if (handler.includes("'unsupported-python-banner'")) { return t('help.item.unsupported-python-dismiss', 'Close the notice about the old Python version until the page loads again.', {}, locale); }
             if (control.hasAttribute('data-config-save-action')) { return t('help.item.config-save-action', 'Save the current app configuration.', {}, locale); }
             if (control.dataset.bsDismiss === 'modal') { return t('help.item.modal-dismiss', 'Close this dialog without confirming its pending action.', {}, locale); }
             if (control.dataset.bsDismiss === 'toast') { return t('help.item.toast-dismiss', 'Dismiss this notification.', {}, locale); }
@@ -905,6 +906,7 @@
             if (control.tagName === 'TEXTAREA' && control.closest('#manual-llm-retained-replies')) { return t('help.item.manual-retained-reply', 'Read-only copy of an earlier model reply, retained so an unsent response is not lost.', {}, locale); }
             if (control.tagName === 'BUTTON' && control.disabled && (control.getAttribute('aria-label') || '').startsWith('Candidate ') && (control.getAttribute('aria-label') || '').endsWith(' is in use')) { return t('help.item.candidate-in-use', 'This saved voice candidate is already assigned to the character.', {}, locale); }
             if (control.tagName === 'A' && control.closest('.toast-body')) { return t('help.item.toast-undo', 'Undo the recently deleted script line while this undo action remains available.', {}, locale); }
+            if (control.tagName === 'A' && (control.getAttribute('href') || '').startsWith('https://github.com/')) { return t('help.item.github-steps', 'Open the page with these steps on GitHub in a new tab. It needs an internet connection and changes nothing in the app.', {}, locale); }
             if (control.tagName === 'A' && (control.getAttribute('href') || '').startsWith('/api/logs/')) { return t('help.item.task-log-download', 'Download the full task log for troubleshooting.', {}, locale); }
             if (control.dataset.bsToggle === 'collapse') {
                 return control.dataset.bsTarget === '#navbarNav' ? t('help.item.navbar-collapse', 'Show or hide the app navigation menu.', {}, locale) : t('help.item.section-collapse', 'Show or hide this section’s additional settings.', {}, locale);

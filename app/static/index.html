@@ -1614,6 +1614,11 @@
         <i class="fas fa-rotate me-1"></i><span data-i18n="safety.shell.new_build_available">A newer version of Alexandria is available. Save your work before reloading; reloading this page may discard unsaved changes.</span> <button type="button" class="btn btn-sm btn-warning ms-2" onclick="reloadPageAfterConfirmation()"><i class="fas fa-rotate-right me-1"></i><span data-i18n="shell.stale-build-banner.reload">Reload page</span></button>
         <button data-i18n-attr="aria-label:shell.stale-build-banner.aria-label" type="button" class="btn-close" onclick="document.getElementById('stale-build-banner').style.display='none'" aria-label="Dismiss"></button>
     </div>
+    <!-- Shown if the backend runs on a Python that is no longer supported. The system poll fills it. -->
+    <div id="unsupported-python-banner" class="alert alert-warning alert-dismissible mb-0 rounded-0 text-center" style="display:none;" role="alert">
+        <i class="fas fa-triangle-exclamation me-1"></i><span id="unsupported-python-text"></span> <a class="fw-bold text-reset" href="https://github.com/on22s/alexandria-audiobook2#windows-without-pinokio-move-to-python-314" target="_blank" rel="noopener" data-i18n="shell.unsupported-python-banner.steps">Open the steps</a>
+        <button data-i18n-attr="aria-label:shell.unsupported-python-banner.aria-label" type="button" class="btn-close" onclick="document.getElementById('unsupported-python-banner').style.display='none'" aria-label="Dismiss"></button>
+    </div>
     <nav data-i18n-attr="aria-label:shell.main.aria-label" class="navbar navbar-expand-lg navbar-dark bg-dark mb-4" aria-label="Main navigation">
         <div class="container">
             <a data-i18n-skip class="navbar-brand" href="#"><i class="fas fa-book-open me-2"></i>Alexandria <span data-i18n-attr="title:shell.app-build-badge.app-build-badge.title" id="app-build-badge" class="badge bg-secondary fw-normal ms-1" style="font-size: 0.6em;" title="Running build"></span></a>

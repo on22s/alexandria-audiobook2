@@ -603,6 +603,21 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(2, result.returncode, result.stderr)
         self.assertIn('nothing was verified', result.stderr)
 
+    def test_the_junction_checks_find_their_modules_the_way_ci_starts_them(self):
+        # CI runs `python tests/<script>` in app/ with PYTHONPATH=. and no repository folder on the path.
+        # Only the Windows check of the script is taken out, so its imports run on every system.
+        script = REPO / 'app/tests/native_windows_junction_checks.py'
+        probe = ("import sys; from pathlib import Path; script=Path(sys.argv[1]); sys.path[0]=str(script.parent); "
+                 "source=script.read_text(encoding='utf-8'); guard=\"if sys.platform != 'win32':\"; "
+                 "assert source.count(guard) == 1; "
+                 "names={'__name__': 'loaded', '__file__': str(script)}; "
+                 "exec(compile(source.replace(guard, 'if False:'), str(script), 'exec'), names); "
+                 "print(names['run_manifest'].__name__, names['NATIVE_TEST_COUNT'])")
+        result = subprocess.run([sys.executable, '-B', '-c', probe, str(script)], cwd=REPO / 'app',
+                                env={**os.environ, 'PYTHONPATH': '.'}, capture_output=True, text=True, timeout=120)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('alexandria_run_manifest 6', result.stdout.strip().splitlines()[-1])
+
 
 if __name__ == '__main__':
     unittest.main()

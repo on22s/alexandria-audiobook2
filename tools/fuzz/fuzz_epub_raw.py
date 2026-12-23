@@ -45,6 +45,8 @@ _EXPECTED_REFUSALS = (
     lzma.LZMAError,
     NotImplementedError,
     ET.ParseError,
+    # Python 3.14 also reads Zstandard members.
+    *((zipfile.zstd.ZstdError,) if getattr(zipfile, "zstd", None) else ()),
 )
 
 

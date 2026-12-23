@@ -45,7 +45,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         self.assertIn('python_version:\n        type: string\n        default: "3.14"\n', tests)
         caller = (workflows / 'oldest-python.yml').read_text(encoding='utf-8')
         # The job name keeps these checks apart from the required ones, and main always runs them.
-        self.assertRegex(caller, r'\n  oldest-python:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.10"\n(?!    )')
+        self.assertRegex(caller, r'\n  oldest-python:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"\n(?!    )')
         self.assertIn('\n  push:\n    branches: [main]\n', caller)
         self.assertIn('\npermissions:\n  contents: read\n', caller)
         self.assertRegex(caller, r"\nconcurrency:\n  group: oldest-python-\$\{\{ github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.ref != 'refs/heads/main' \}\}\n")

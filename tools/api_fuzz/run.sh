@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
             shift 2 ;;
         --setup)
             command -v uv >/dev/null || { echo "api_fuzz: --setup needs uv" >&2; exit 2; }
-            uv venv --python 3.10 "$VENV"
+            uv venv --python 3.14 "$VENV"
             VIRTUAL_ENV="$VENV" uv pip install -r "$REQS"
             exit 0 ;;
         --selftest)

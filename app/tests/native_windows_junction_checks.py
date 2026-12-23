@@ -11,9 +11,14 @@ if sys.platform != 'win32':
     raise SystemExit(2)
 
 import os
+from pathlib import Path
 import shutil
 import unittest
 from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
 import alexandria_run_manifest as run_manifest
 import direct_path_admission as admission

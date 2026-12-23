@@ -93,5 +93,5 @@ setuptools>=84.1.0
 # ALEXANDRIA_ABS_API_KEY env fallback only) when it is missing, so the app
 # still starts without it — but delivery config must not be assumed usable.
 keyring>=24.3.0
-# Seekable, pre-write bounded muxing for mixed M4B delivery (Python 3.10).
+# Seekable, pre-write bounded muxing for mixed M4B delivery.
 av==17.0.0

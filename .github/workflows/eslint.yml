@@ -21,7 +21,7 @@ jobs:
           node-version: '26'
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: '3.14'
       - name: Install pinned ESLint only
         working-directory: tools/eslint
         run: npm ci --ignore-scripts --no-audit --no-fund
