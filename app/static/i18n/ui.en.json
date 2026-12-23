@@ -3786,7 +3786,7 @@
   "safety.script.snapshot_book_changed": "The book changed. Review it before saving a snapshot.",
   "safety.setup.unmanaged_fields": "{count} additional saved fields are outside the supported form and would not be retained by the existing Save. Review the saved file before saving.",
   "safety.shell.new_build_available": "A newer version of Alexandria is available. Save your work before reloading; reloading this page may discard unsaved changes.",
-  "safety.shell.unsupported_python": "Alexandria runs on Python {version} here, which is no longer tested or supported. The app still works, but a later version will need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.",
+  "safety.shell.unsupported_python": "Alexandria runs on Python {version} here, which is no longer tested or supported. The version that you have now keeps working. Only an update after {last_day} may need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.",
   "safety.single_voice.apply-confirm": "Use the {speaker} voice ({asset}) for all {speakers} speakers ({lines} lines)?\n{detail}\n\nReady approvals are cleared for every affected speaker on this apply. Changed-voice lines become pending for re-render; already rendered take files are retained, not deleted. Voice approvals are reset for speakers whose effective voice changes.",
   "safety.single_voice.apply-confirm.action": "Use this voice for all speakers",
   "safety.single_voice.apply-confirm.title": "Use one voice for the book?",

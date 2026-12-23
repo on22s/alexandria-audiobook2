@@ -71,7 +71,7 @@ LLM にも独自のメモリーが必要です。16 GB の GPU では、9–13 G
 3. **Install** をクリックします。`app/env` を作成し、環境に合う torch を導入・固定して、llama-cpp-python と whisper.cpp を GPU 向けにビルドします。
 4. **Start** → **Open Web UI** をクリックします。
 
-Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では 3.12）。Python 3.10 と 3.11 は、テストとサポートの対象外になりました。これらのバージョンでもアプリはまだ起動し、通知を表示しますが、今後のバージョンには Python 3.12 以降が必要です。古い Python の環境は、次の **Update** で新しい Python に移行します。
+Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では 3.12）。Python 3.10 と 3.11 は、テストとサポートの対象外になりました。これらのバージョンでもアプリはまだ起動し、通知を表示します。今お使いのバージョンは、これからも起動します。Python 3.12 以降が必要になる可能性があるのは、2027年2月28日より後に公開されるバージョンだけです。古い Python の環境は、次の **Update** で新しい Python に移行します。
 
 - インストーラーは新しい環境を古い環境の隣に作成し、確認してから入れ替えます。確認では、アプリを起動し、GPU で計算を行います。更新が途中で止まった場合や確認に失敗した場合、アプリは古い環境を使い続けます。いつもどおりアプリを起動するか、もう一度 **Update** を実行してください。
 - AMD カード搭載の Linux には、Preparer 用の 2 つ目の環境 `preparer_env` があります。更新は、アプリの後に、同じ方法でこの環境も移行します。この部分が失敗しても、アプリは動作し、Preparer は古い環境を使い続けます。古い環境は、次の更新まで `.preparer_env-previous` に残ります。古いバージョンのアプリをインストールする前に、この環境も古い環境に戻してください。`preparer_env` を削除してから、`.preparer_env-previous` の名前を `preparer_env` に変更します。
@@ -84,7 +84,7 @@ Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では
 
 新規インストールで確認に失敗した場合、インストーラーは Python 3.12 と以前の PyTorch でもう一度だけ試します。Intel チップの Mac では、2 回目も 1 回目と同じバージョンを使用します。
 
-Pinokio を使わずに Windows にインストールした場合は、[Python 3.14 へ移行するコマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を参照してください。`git pull` の後も Python 3.10 と 3.11 でアプリは起動しますが、テストとサポートの対象外です。
+Pinokio を使わずに Windows にインストールした場合は、[Python 3.14 へ移行するコマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を参照してください。`git pull` の後も Python 3.10 と 3.11 でアプリは起動しますが、テストとサポートの対象外です。2027年2月28日より後に公開されるバージョンには、Python 3.12 以降が必要になる可能性があります。
 
 ### B：Google Colab
 

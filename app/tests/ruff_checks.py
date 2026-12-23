@@ -15,7 +15,15 @@ import unittest
 from unittest.mock import patch
 
 import ruff_gate
+from python_support import LAST_DAY_OF_OLDER_PYTHON
 from tests.test_support import get_isolated_git_environment
+
+# test_python_support.py says the same when app.py stops there. No test reads the clock.
+OLD_PYTHON_PROMISE = (
+    f"Up to and including {LAST_DAY_OF_OLDER_PYTHON}, every new version of the app must start on Python 3.10 and 3.11. "
+    "The app tells its users that day. Take this change out, or write it so that Python 3.10 can run it. "
+    "After that day, change this test in the pull request that works through the list in "
+    "https://github.com/on22s/alexandria-audiobook2/issues/3923. Only the owner, on22s, can move the day. ")
 
 
 class RuffGateTests(unittest.TestCase):
@@ -203,9 +211,12 @@ class RuffGateTests(unittest.TestCase):
                                     cwd=root, capture_output=True, text=True)
             self.assertEqual("", result.stderr)
             return [line for line in result.stdout.splitlines() if "invalid-syntax" in line]
-        self.script.write_text('print(f"{chr(10)} {"new"}")\n', encoding="utf-8")
-        self.assertIn("added in Python 3.12", "".join(get_errors(self.root, ["tools/new file.py"])))
-        self.assertEqual([], get_errors(ruff_gate.ROOT, ["."]))
+        for version, source in (("3.11", "try:\n    print()\nexcept* OSError:\n    raise\n"),
+                                ("3.12", 'print(f"{chr(10)} {"new"}")\n')):
+            self.script.write_text(source, encoding="utf-8")
+            self.assertIn(f"added in Python {version}", "".join(get_errors(self.root, ["tools/new file.py"])),
+                          OLD_PYTHON_PROMISE + "This check must find newer syntax.")
+        self.assertEqual([], get_errors(ruff_gate.ROOT, ["."]), OLD_PYTHON_PROMISE)
 
     def test_repository_matches_baseline(self):
         result = ruff_gate.main()

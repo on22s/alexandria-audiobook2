@@ -1,21 +1,32 @@
 """An unsupported Python still starts the app, and its user reads what to do."""
+from datetime import date
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import python_support
 from routers import system
+from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
+from tests.ruff_checks import OLD_PYTHON_PROMISE
 
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
 OLD, OLDEST = (3, 10, 20), (3, 12, 0)
+LAST_DAY = python_support.LAST_DAY_OF_OLDER_PYTHON
+# Minutes from local time to UTC, from the last place on Earth where a day ends to the first where it starts.
+ZONES = {'Etc/GMT+12': 720, 'America/Phoenix': 420, 'Etc/UTC': 0, 'Asia/Tokyo': -540, 'Etc/GMT-14': -840}
+MONTHS = ('January February March April May June July August September October November December'.split(),
+          'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split())
 
 
 class PythonSupportTests(unittest.TestCase):
@@ -24,13 +35,14 @@ class PythonSupportTests(unittest.TestCase):
                                 (OLDEST, None), ((3, 14, 8), None), ((4, 0, 0), None)):
             with self.subTest(version=version), patch.object(sys, 'version_info', version):
                 unsupported = python_support.get_unsupported_python()
-                self.assertEqual(answer and {'version': answer, 'oldest': '3.12'}, unsupported)
+                self.assertEqual(answer and {'version': answer, 'oldest': '3.12', 'last_day': LAST_DAY}, unsupported)
                 self.assertEqual(answer is None, python_support.get_unsupported_python_notice() is None)
 
     def test_the_notice_says_what_to_do_in_each_kind_of_installation(self):
         with patch.object(sys, 'version_info', OLD):
             notice = python_support.get_unsupported_python_notice()
-        for fact in ('Python 3.10', 'no longer tested or supported', 'Python 3.12 or newer',
+        for fact in ('Python 3.10', 'no longer tested or supported', 'The version that you have now keeps starting.',
+                     f'Only an update after {LAST_DAY} may need Python 3.12 or newer.',
                      'With Pinokio: stop the app, then click Update', 'the log of the update says why',
                      'With your own environment', python_support.README_STEPS, 'Your books, voices and settings'):
             self.assertIn(fact, notice)
@@ -40,25 +52,36 @@ class PythonSupportTests(unittest.TestCase):
                   if 'Traceback' in event)
         self.assertIsNone(re.search(stops.replace('\\\\', '\\'), notice, re.IGNORECASE))
 
-    def start_app(self, version, name='__main__'):
-        """Runs app.py like that Python would, with a package that this Python cannot load."""
-        script = ('import runpy, sys\nsys.version_info = %r\nsys.modules["fastapi"] = None\n'
-                  'runpy.run_path("app.py", run_name=%r)' % (version, name))
-        done = subprocess.run([sys.executable, '-c', script], cwd=APP, capture_output=True, text=True, timeout=60)
-        self.assertIn('fastapi', done.stderr)
+    def start_app(self, version, name='__main__', server=False):
+        """Runs app.py like that Python would: up to a package that this Python cannot load, or up to the server.
+
+        Up to the server, its modules are loaded before. FastAPI needs the real version for that.
+        """
+        first, end = 'sys.modules["fastapi"] = None', 'fastapi'
+        if server:
+            first, end = 'import app, uvicorn\nuvicorn.run = lambda *args, **options: sys.exit("the server starts")', 'the server starts'
+        script = 'import runpy, sys\n%s\nsys.version_info = %r\nrunpy.run_path("app.py", run_name=%r)' % (first, version, name)
+        with tempfile.TemporaryDirectory() as data:
+            done = subprocess.run([sys.executable, '-c', script], cwd=APP, env={**os.environ, 'ALEXANDRIA_DATA_DIR': data},
+                                  capture_output=True, text=True, timeout=60)
+        self.assertIn(end, done.stderr.rstrip().rpartition('\n')[2], OLD_PYTHON_PROMISE + done.stdout + done.stderr)
         return done.stdout
 
     def test_the_app_prints_the_notice_once_and_before_anything_can_fail(self):
-        with patch.object(sys, 'version_info', OLD):
-            notice = python_support.get_unsupported_python_notice()
-        self.assertEqual(notice + '\n', self.start_app(OLD))
+        for version in (OLD, (3, 11, 13)):
+            with self.subTest(version=version), patch.object(sys, 'version_info', version):
+                self.assertEqual(python_support.get_unsupported_python_notice() + '\n', self.start_app(version))
         self.assertEqual('', self.start_app(OLDEST))
         self.assertEqual('', self.start_app(OLD, 'app'), 'a process that the app starts says nothing')
+
+    def test_the_app_still_starts_on_an_old_python(self):
+        """No run of CI covers 3.10 or 3.11. tests/ruff_checks.py finds syntax that they cannot read."""
+        self.assertIn('Python 3.10', self.start_app(OLD, server=True))
 
     def test_the_app_receives_the_versions_for_its_notice(self):
         app = FastAPI()
         app.include_router(system.router)
-        for answer in ({'version': '3.10', 'oldest': '3.12'}, None):
+        for answer in ({'version': '3.10', 'oldest': '3.12', 'last_day': LAST_DAY}, None):
             with self.subTest(answer=answer), patch.object(system, 'get_unsupported_python', return_value=answer), \
                     patch.object(system, 'get_gpu_stats', return_value=None), \
                     patch.object(system, 'system_has_gpu', return_value=(False, None)):
@@ -73,7 +96,7 @@ const document = {getElementById: id => elements[id] = elements[id] || {style: {
 let unsupported_python = null, language = '';
 const context = {document, console: {error(error) { throw error; }}, checkStaleBuild() {},
   t: (key, text, values = {}) => language + key + ': ' + text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
-  API: {get: async () => ({runtime: {}, gpu: null, disk: {free_gb: 1, low_space: false}, unsupported_python})}};
+  API: {get: async () => ({runtime: {}, gpu: null, disk: {free_gb: 1, low_space: false}, unsupported_python})}, getIntlUiLocale: () => 'en'};
 vm.createContext(context);
 const start = source.indexOf('function applySystemStatusText(');
 vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start)), context);
@@ -83,8 +106,14 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
   assert.deepStrictEqual([bar.style.display, text.textContent], ['none', '']);
   unsupported_python = {version: '3.10', oldest: '3.12'};
   await context.updateSystemStats();
+  assert.strictEqual(bar.style.display, 'none', 'a server from before the update gives no day');
+  assert.notStrictEqual(document.getElementById('sys-build-val').textContent, '', 'the rest of the page goes on');
+  assert.notStrictEqual(document.getElementById('sys-disk-val').textContent, '', 'the rest of the page goes on');
+  unsupported_python.last_day = '2027-02-28';
+  await context.updateSystemStats();
   assert.strictEqual(bar.style.display, 'block');
-  for (const fact of ['safety.shell.unsupported_python: ', 'Python 3.10', 'Python 3.12 or newer', 'click Update']) {
+  for (const fact of ['safety.shell.unsupported_python: ', 'Python 3.10', 'The version that you have now keeps working.',
+                      'Only an update after February 28, 2027 may need Python 3.12 or newer.', 'click Update']) {
     assert(text.textContent.includes(fact), text.textContent);
   }
   bar.style.display = 'none';
@@ -97,6 +126,40 @@ vm.runInContext(source.slice(start, source.indexOf('// Format a duration', start
         done = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-workbench.js')],
                               capture_output=True, text=True, timeout=20)
         self.assertEqual('"done"\n', done.stdout, done.stderr)
+
+    def get_dates_on_the_bar(self, day, zone):
+        """Returns that day of the server's answer as the bar writes it in each language, in a browser in that time zone."""
+        script = r'''const fs = require('fs'), vm = require('vm'), source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('let _unsupportedPythonShown'), dates = {};
+for (const language of ['en', 'es-419', 'zh-CN', 'ja']) {
+  const context = {document: {getElementById: () => ({style: {}})}, getIntlUiLocale: () => language,
+    t: (key, text, values) => values.last_day, applySystemStatusText: (id, text) => { dates[language] = text; }};
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, source.indexOf('let _systemStatsPending', start)), context);
+  context.renderUnsupportedPython({version: '3.10', oldest: '3.12', last_day: process.argv[2]});
+}
+console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
+        offset, dates = json.loads(subprocess.check_output(
+            ['node', '-e', script, str(APP / 'static/js/app-workbench.js'), day], env={**os.environ, 'TZ': zone}, timeout=20))
+        self.assertEqual(ZONES[zone], offset, 'node must use the time zone')
+        return dates
+
+    @given(st.dates(date(2026, 1, 1), date(2099, 12, 31)), st.sampled_from(sorted(ZONES)))
+    @example(date.fromisoformat(LAST_DAY), 'Etc/GMT+12')
+    @example(date.fromisoformat(LAST_DAY), 'Etc/GMT-14')
+    def test_the_bar_names_the_day_of_the_server_in_every_time_zone(self, day, zone):
+        dates = self.get_dates_on_the_bar(day.isoformat(), zone)
+        self.assertEqual({'en': f'{MONTHS[0][day.month - 1]} {day.day}, {day.year}',
+                          'es-419': f'{day.day} de {MONTHS[1][day.month - 1]} de {day.year}',
+                          'zh-CN': f'{day.year}年{day.month}月{day.day}日', 'ja': f'{day.year}年{day.month}月{day.day}日'}, dates)
+
+    def test_every_text_names_the_same_last_day(self):
+        dates = self.get_dates_on_the_bar(LAST_DAY, 'Etc/UTC')
+        for name, language, times in (('README.md', 'en', 2), ('README_ES.md', 'es-419', 2), ('README_CN.md', 'zh-CN', 2),
+                                      ('README_JA.md', 'ja', 2), ('.github/CONTRIBUTING.md', 'en', 1)):
+            with self.subTest(name=name):
+                self.assertEqual(times, (ROOT / name).read_text(encoding='utf-8').count(dates[language]),
+                                 f'{name} must name {dates[language]}, the day in app/python_support.py')
 
     def test_the_bar_links_to_the_steps_and_can_be_closed(self):
         page = (APP / 'static/index.html').read_text(encoding='utf-8')

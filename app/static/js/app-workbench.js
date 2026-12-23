@@ -1517,8 +1517,11 @@
         // Once closed, this notice stays closed until the page loads again.
         let _unsupportedPythonShown = false;
         function renderUnsupportedPython(unsupported) {
-            if (!unsupported) { return; }
-            applySystemStatusText('unsupported-python-text', t('safety.shell.unsupported_python', 'Alexandria runs on Python {version} here, which is no longer tested or supported. The app still works, but a later version will need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.', unsupported));
+            // A server from before the update gives no day. After its restart it does.
+            if (!unsupported?.last_day) { return; }
+            // The day has no time, so it is formatted in UTC. West of Greenwich, local time would give the day before.
+            const lastDay = new Intl.DateTimeFormat(getIntlUiLocale(), {dateStyle: 'long', timeZone: 'UTC'}).format(new Date(unsupported.last_day));
+            applySystemStatusText('unsupported-python-text', t('safety.shell.unsupported_python', 'Alexandria runs on Python {version} here, which is no longer tested or supported. The version that you have now keeps working. Only an update after {last_day} may need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.', {...unsupported, last_day: lastDay}));
             if (!_unsupportedPythonShown) {
                 _unsupportedPythonShown = true;
                 document.getElementById('unsupported-python-banner').style.display = 'block';
