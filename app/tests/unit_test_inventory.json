@@ -16302,6 +16302,15 @@
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unsupported_python_gets_the_older_set_if_the_newer_one_cannot_use_the_card"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_what_the_old_environment_could_not_do_does_not_stop_the_move"
   ]
+  , "test_python_support": [
+    "tests.test_python_support.PythonSupportTests.test_one_number_everywhere"
+    , "tests.test_python_support.PythonSupportTests.test_only_versions_below_the_oldest_one_are_unsupported"
+    , "tests.test_python_support.PythonSupportTests.test_the_app_prints_the_notice_once_and_before_anything_can_fail"
+    , "tests.test_python_support.PythonSupportTests.test_the_app_receives_the_versions_for_its_notice"
+    , "tests.test_python_support.PythonSupportTests.test_the_bar_links_to_the_steps_and_can_be_closed"
+    , "tests.test_python_support.PythonSupportTests.test_the_bar_shows_once_and_stays_closed"
+    , "tests.test_python_support.PythonSupportTests.test_the_notice_says_what_to_do_in_each_kind_of_installation"
+  ]
   , "test_question_punctuation_ab": [
     "tests.test_question_punctuation_ab.QuestionExperimentTests.test_adapter_generation_is_frozen_and_changed_declared_generation_refuses"
     , "tests.test_question_punctuation_ab.QuestionExperimentTests.test_cancellation_after_last_partial_record_cannot_publish_complete_metadata"

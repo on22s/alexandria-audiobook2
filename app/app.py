@@ -1,3 +1,9 @@
+if __name__ == "__main__":
+    # Before the other imports: one of them can fail on an old Python.
+    from python_support import get_unsupported_python_notice
+    if notice := get_unsupported_python_notice():
+        print(notice, flush=True)
+
 import asyncio
 import logging
 import os

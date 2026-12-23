@@ -86,6 +86,7 @@ from book_state_transaction import ensure_book_state
 from chunk_status_journal import get_chunk_status_journal_path
 from lora_evidence import get_tts_model_settings
 from pronunciation import get_pronunciation_model_context, is_pronunciation_settings_dependent
+from python_support import get_unsupported_python
 from synthesis_settings import (get_enabled_synthesis_window_settings, get_enabled_synthesis_recovery_settings,
                                 get_synthesis_execution_policy)
 from project import ProjectManager
@@ -714,6 +715,7 @@ def get_system_stats():
 
     return {
         "runtime": get_runtime_info(ROOT_DIR),
+        "unsupported_python": get_unsupported_python(),
         "gpu": gpu,
         "gpu_name": gpu_name,
         "gpu_mismatch": gpu_mismatch,
