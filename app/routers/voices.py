@@ -2710,6 +2710,18 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
     return result
 
 
+def _has_damaged_candidates(entry):
+    """Whether a card's saved candidates field is present and neither null nor a list."""
+    return isinstance(entry, dict) and entry.get("candidates") is not None and not isinstance(entry.get("candidates"), list)
+
+
+def _raise_candidates_damaged(character):
+    file = os.path.basename(VOICE_CONFIG_PATH)
+    raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
+                        f"Restore {file} from a backup, then apply the suggestion again.",
+                   key="error.voice.candidates_damaged", values={"character": character, "file": file})
+
+
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
     with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         if book_token is not None:
@@ -2736,6 +2748,8 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                 if voice_name in current_config and existing is not None and not isinstance(existing, dict):
                     raise ValueError(
                         f"Speaker '{voice_name}' has a malformed voice entry (not an object).")
+                if _has_damaged_candidates(existing):
+                    _raise_candidates_damaged(voice_name)
                 metadata = dict(existing) if isinstance(existing, dict) else {}
                 # Canonical null is the unconfigured equivalent of {}:
                 # a metadata-only update (e.g. ready) must not
@@ -4144,7 +4158,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     storable = True
                     try:
                         ensure_voice_config_storable(cfg)  # the saved copy keeps every field
-                        damaged = not isinstance(cfg.get("candidates") or [], list)
+                        damaged = _has_damaged_candidates(cfg)
                     except ValueError:
                         damaged, storable = True, False
                     if damaged:
@@ -4154,9 +4168,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                             left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
                                             f"Restore {file} from a backup, then apply the suggestion again.")
                             continue
-                        raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
-                                            f"Restore {file} from a backup, then apply the suggestion again.",
-                                       key="error.voice.candidates_damaged", values={"character": character, "file": file})
+                        _raise_candidates_damaged(character)
                     cfg = get_card_with_seeds(character, get_entry_with_current_candidate(
                         cfg, any_preset=has_voice_to_save(cfg)), seed, "global")
                     if override:

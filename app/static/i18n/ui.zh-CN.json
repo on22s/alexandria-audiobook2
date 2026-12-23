@@ -680,7 +680,7 @@
   "core.notify.finished-body": "切回 Alexandria 查看结果。",
   "core.notify.incomplete-body-stage-neutral": "部分审校工作仍未完成，请重新运行以完成。",
   "core.notify.incomplete-title": "{task} 审校未完成",
-    "core.notify.request-failed": "无法请求通知。请检查此站点的浏览器权限，然后重试。",
+  "core.notify.request-failed": "无法请求通知。请检查此站点的浏览器权限，然后重试。",
   "core.notify.requesting": "正在请求通知…",
   "core.notify.status-default": "可选：在任务完成时接收桌面更新。",
   "core.notify.status-denied": "通知已被阻止。请更改此站点的浏览器权限以启用它们。",
@@ -6831,5 +6831,6 @@
   "error.voice.delivery_clip_preview_path": "预览文件必须位于设计器的预览文件夹中。",
   "error.voice.delivery_clip_seed_unknown": "此设计声音没有记录种子，因此其演绎片段无法与之匹配。请从指定种子的预览重新保存该声音。",
   "error.voice.delivery_version_reserved": "以 delivery: 开头的版本 ID 保留给演绎片段使用。",
-  "error.voice.version_not_found": "未找到声音版本。"
+  "error.voice.version_not_found": "未找到声音版本。",
+  "voice.candidate.damaged": "此卡片的已保存声音已损坏。编辑此角色前，请先从备份恢复 voice_config.json。"
 }

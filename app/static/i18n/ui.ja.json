@@ -680,7 +680,7 @@
   "core.notify.finished-body": "Alexandria に戻って結果を確認してください。",
   "core.notify.incomplete-body-stage-neutral": "レビューの一部が未完了です。再実行して完了してください。",
   "core.notify.incomplete-title": "{task} のレビューが未完了です",
-    "core.notify.request-failed": "通知を要求できませんでした。このサイトのブラウザー権限を確認して再試行してください。",
+  "core.notify.request-failed": "通知を要求できませんでした。このサイトのブラウザー権限を確認して再試行してください。",
   "core.notify.requesting": "通知を要求中…",
   "core.notify.status-default": "任意: タスク完了時にデスクトップ通知を受け取ります。",
   "core.notify.status-denied": "通知がブロックされています。このサイトのブラウザー権限を変更して有効にしてください。",
@@ -6831,5 +6831,6 @@
   "error.voice.delivery_clip_preview_path": "プレビューファイルはデザイナーのプレビューフォルダー内にある必要があります。",
   "error.voice.delivery_clip_seed_unknown": "このデザインした声にはシードが記録されていないため、演技クリップを声に合わせられません。シードを指定したプレビューから声を保存し直してください。",
   "error.voice.delivery_version_reserved": "delivery: で始まるバージョン ID は演技クリップ用に予約されています。",
-  "error.voice.version_not_found": "声のバージョンが見つかりません。"
+  "error.voice.version_not_found": "声のバージョンが見つかりません。",
+  "voice.candidate.damaged": "このカードの保存済みの声が壊れています。このキャラクターを編集する前に voice_config.json をバックアップから復元してください。"
 }

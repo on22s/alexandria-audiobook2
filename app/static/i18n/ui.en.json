@@ -5969,6 +5969,7 @@
   "voice.audit.reason-label": "Suggestion reason (optional)",
   "voice.audit.save-action": "Save audit",
   "voice.audit.updated": "Persona-to-voice audit updated for {speaker}.",
+  "voice.candidate.damaged": "Saved voices on this card are damaged. Restore voice_config.json from a backup before editing this character.",
   "voice.candidate.delete-aria": "Delete candidate {candidate}",
   "voice.candidate.favorite_failed": "Candidate favorite update failed",
   "voice.candidate.favourite-aria": "Favourite candidate {candidate}",

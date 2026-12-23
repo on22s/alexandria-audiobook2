@@ -6487,6 +6487,9 @@
         const AVAILABLE_VOICES = ["Aiden", "Dylan", "Eric", "Ono_anna", "Ryan", "Serena", "Sohee", "Uncle_fu", "Vivian"];
 
         function getVoiceCandidateMarkup(candidates, activeCandidate) {
+            if (candidates !== undefined && candidates !== null && !Array.isArray(candidates)) {
+                return `<div class="small text-warning mt-2" role="status">${escapeHtml(t('voice.candidate.damaged', 'Saved voices on this card are damaged. Restore voice_config.json from a backup before editing this character.'))}</div>`;
+            }
             return Array.isArray(candidates) && candidates.length ? `<div class="small mt-2"><strong>${t('voice.candidate.saved-title', 'Saved candidates')}</strong>${getCandidatesNewestFirst(candidates).map(candidate => `<div class="d-flex align-items-center gap-1 mt-1"><span class="text-truncate" title="${escapeHtml(candidate.candidate_id || '')}">${escapeHtml(getCandidateLabel(candidate))}${candidate.rank ? ` · #${candidate.rank}` : ''}${candidate.type === 'clone' && candidate.ref_text ? ` · “${escapeHtml(String(candidate.ref_text).slice(0, 40))}${String(candidate.ref_text).length > 40 ? '…' : ''}”` : ''}</span>${getCandidateAudioUrl(candidate) ? `<button class="btn btn-sm btn-outline-primary py-0 candidate-play" type="button" data-label="${escapeHtml(getCandidateLabel(candidate))}" aria-label="${escapeHtml(t('voice.candidate.play-aria', 'Play candidate {candidate}', {candidate: getCandidateLabel(candidate)}))}" onclick="toggleCandidatePlayback(this, ${getInlineStringArgument(candidate.candidate_id || '')})"><i class="fas fa-play"></i></button>` : ''}<button class="btn btn-sm ${candidate.favorite ? 'btn-warning' : 'btn-outline-warning'} py-0" type="button" data-voice-focus-key="${escapeHtml('candidate-favorite:' + (candidate.candidate_id || ''))}" aria-label="${escapeHtml(candidate.favorite ? t('voice.candidate.unfavourite-aria', 'Unfavourite candidate {candidate}', {candidate: candidate.candidate_id || ''}) : t('voice.candidate.favourite-aria', 'Favourite candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="favoriteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')}, ${candidate.favorite ? 'false' : 'true'})">★</button>${candidate.candidate_id && candidate.candidate_id === activeCandidate ? `<button class="btn btn-sm btn-success py-0" type="button" disabled aria-label="${escapeHtml(t('voice.candidate.in-use-aria', 'Candidate {candidate} is in use', {candidate: candidate.candidate_id}))}">${t('voice.candidate.in-use', 'In use')}</button>` : `<button class="btn btn-sm btn-outline-success py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.use-aria', 'Use candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="selectVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">${t('voice.candidate.use', 'Use')}</button>`}<button class="btn btn-sm btn-outline-danger py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.delete-aria', 'Delete candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="deleteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">×</button></div>`).join('')}</div>` : '';
         }
 
@@ -9314,6 +9317,7 @@
             // serialized entry, not invoke the Object.prototype __proto__
             // setter and silently drop the assignment.
             const config = Object.create(null);
+            const skippedDamaged = new Set();
             const modelsById = getLoraModelsById();
 
             cards.forEach(card => {
@@ -9425,7 +9429,8 @@
                 // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
                 // (#3674). After an edit the page's values count until the next redraw, because an edit
                 // that was saved and then undone has to be saved again.
-                if (!card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name])) {
+                const voiceUnedited = !card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name]);
+                if (voiceUnedited) {
                     for (const key of getVoiceFormKeys(type)) {
                         delete config[name][key];
                         // A save replaces a whole state version, so that one carries its saved values.
@@ -9434,26 +9439,124 @@
                 } else {
                     card.dataset.voiceEdited = '1';
                 }
+                const cardUnedited = voiceUnedited && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);
+                if (cardUnedited && !card.dataset.version) {
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'voice_presentation')) {
+                        delete config[name].voice_presentation;
+                    }
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'alias_of')) {
+                        delete config[name].alias_of;
+                    }
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'ready')) {
+                        delete config[name].ready;
+                    }
+                }
+                if (cardUnedited && !isCardMetadataSendable(metadata)) {
+                    skippedDamaged.add(name);
+                } else if (hasUnsendableVoiceCandidates(metadata)) {
+                    // Leave malformed candidates out of the JSON body so an explicit edit to this
+                    // card reaches _apply_voice_save and gets error.voice.candidates_damaged (#3866).
+                    delete config[name].candidates;
+                }
             });
             const merged = Object.create(null);
             cards.forEach(card => {
                 const name = card.dataset.voice;
-                if (!card.dataset.version) { merged[name] = config[getVoiceCardKey(card)]; }
+                if (!card.dataset.version) {
+                    const key = getVoiceCardKey(card);
+                    if (skippedDamaged.has(key)) { return; }
+                    merged[name] = config[key];
+                }
             });
             cards.forEach(card => {
                 if (!card.dataset.version) { return; }
                 const name = card.dataset.voice;
-                const fields = config[getVoiceCardKey(card)];
+                const key = getVoiceCardKey(card);
+                const fields = config[key];
                 fields.description ??= getVoiceCardDescription(card);
                 delete fields.alias_of;
                 const metadata = getVoiceCardMetadata(card);
                 // Pending cards must not become generated voices merely by rendering.
                 const source = window._voicesByName?.[name]?.persona_states?.find(state => state.version_id === card.dataset.version);
                 if (!metadata.persona_state || (source && source.current !== true)) { return; }
-                merged[name] ||= {...(window._voicesByName?.[name]?.config || {})};
+                if (!merged[name]) {
+                    if (skippedDamaged.has(name) && !card.dataset.voiceEdited) { return; }
+                    const base = {...(window._voicesByName?.[name]?.config || {})};
+                    if (hasUnsendableVoiceCandidates(base)) { delete base.candidates; }
+                    merged[name] = base;
+                }
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
             return merged;
+        }
+
+        function isPlainVoiceObject(value) {
+            return !!value && typeof value === 'object' && !Array.isArray(value);
+        }
+
+        function hasUnsendableVoiceCandidates(metadata) {
+            if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, 'candidates') || metadata.candidates === undefined) {
+                return false;
+            }
+            if (!Array.isArray(metadata.candidates)) {
+                return true;
+            }
+            return metadata.candidates.some(item => !isPlainVoiceObject(item));
+        }
+
+        function isCardMetadataSendable(metadata) {
+            if (hasUnsendableVoiceCandidates(metadata)) {
+                return false;
+            }
+            if (Object.prototype.hasOwnProperty.call(metadata, 'versions') && metadata.versions !== undefined) {
+                if (!isPlainVoiceObject(metadata.versions) || Object.values(metadata.versions).some(v => !isPlainVoiceObject(v))) {
+                    return false;
+                }
+            }
+            for (const key of ['style_timeline', 'version_timeline']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== null && metadata[key] !== undefined) {
+                    if (!Array.isArray(metadata[key]) || metadata[key].some(item => item !== null && !isPlainVoiceObject(item))) {
+                        return false;
+                    }
+                }
+            }
+            if (Object.prototype.hasOwnProperty.call(metadata, 'adapter_generation_sha256')
+                    && metadata.adapter_generation_sha256 !== null && metadata.adapter_generation_sha256 !== undefined) {
+                if (typeof metadata.adapter_generation_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(metadata.adapter_generation_sha256)) {
+                    return false;
+                }
+            }
+            for (const key of ['persona_status', 'voice_status']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== undefined && typeof metadata[key] !== 'string') {
+                    return false;
+                }
+            }
+            for (const key of ['active_version', 'active_candidate', 'age_group']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== null && metadata[key] !== undefined && typeof metadata[key] !== 'string') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        function isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox) {
+            if (presentation) {
+                const savedPresentation = typeof metadata.voice_presentation === 'string' ? metadata.voice_presentation.trim() : '';
+                if (presentation.value.trim() !== savedPresentation) {
+                    return false;
+                }
+            }
+            if (!card.dataset.version && card.querySelector('.alias-select')) {
+                const rawAlias = metadata.alias_of || metadata.alias || '';
+                const savedAlias = (typeof rawAlias === 'string' && rawAlias.trim()) ? rawAlias : '';
+                if ((alias || '') !== savedAlias) {
+                    return false;
+                }
+            }
+            if (readyBox && !!readyBox.checked !== !!metadata.ready) {
+                return false;
+            }
+            return true;
         }
 
         // The fields that make a card's voice. Only Voice Design speaks its description.
