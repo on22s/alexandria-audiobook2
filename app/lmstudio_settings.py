@@ -756,6 +756,11 @@ def _validate_ssh_alias(ssh_alias):
         raise OSError(f"Invalid SSH host alias: {ssh_alias!r}")
 
 
+def _get_command_error(result, fallback):
+    """Return the reason that lms or ssh gave. On Windows, an unreadable stream is None."""
+    return (result.stderr or "").strip() or (result.stdout or "").strip() or fallback
+
+
 def _ssh_run(ssh_alias, remote_cmd, timeout, connect_timeout=10):
     """Run remote_cmd on ssh_alias via `bash -lc`, returning the CompletedProcess.
 
@@ -766,12 +771,15 @@ def _ssh_run(ssh_alias, remote_cmd, timeout, connect_timeout=10):
     spaces and hands the result to the remote shell as one line, so 3 separate
     elements would let that join split remote_cmd's own `;`-separated
     statements apart, breaking any command after the first.
+
+    lms and a remote shell write UTF-8, so every lms and ssh call here names it.
+    Windows would decode the output in its ANSI code page (#3814).
     """
     _validate_ssh_alias(ssh_alias)
     return subprocess.run(
         ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={connect_timeout}",
          ssh_alias, "bash -lc " + shlex.quote(remote_cmd)],
-        capture_output=True, text=True, timeout=timeout,
+        capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
     )
 
 
@@ -838,7 +846,7 @@ def get_lmstudio_status(model_name):
 
     try:
         result = subprocess.run([lms, "ps", "--json"], capture_output=True,
-                                 text=True, timeout=15)
+                                 encoding="utf-8", errors="replace", timeout=15)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
         return {"available": False, "loaded": False, "context_length": None,
                 "parallel": None, "optimized": False}
@@ -904,8 +912,7 @@ def ensure_remote_server_running(ssh_alias, port, timeout=30):
     except (subprocess.TimeoutExpired, OSError) as e:
         return False, f"SSH to '{ssh_alias}' failed: {e}"
     if result.returncode != 0:
-        return False, (result.stderr.strip() or result.stdout.strip()
-                       or f"ssh exited {result.returncode}")
+        return False, _get_command_error(result, f"ssh exited {result.returncode}")
     return True, f"Started server on 0.0.0.0:{port}"
 
 
@@ -1216,7 +1223,7 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
         unload_failed = False
         try:
             unload_result = subprocess.run([lms, "unload", model_name], capture_output=True,
-                                            text=True, timeout=60)
+                                            encoding="utf-8", errors="replace", timeout=60)
             unload_failed = unload_result.returncode != 0
         except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
             unload_failed = True
@@ -1230,13 +1237,13 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
                  "--identifier", model_name,
                  "--ttl", str(ttl),
                  "-y"],
-                capture_output=True, text=True, timeout=180
+                capture_output=True, encoding="utf-8", errors="replace", timeout=180
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, FileNotFoundError) as e:
             return False, _SettingsFailure(f"Failed to run lms load: {e}", f"lms_load_error:{type(e).__name__}")
 
         if result.returncode != 0:
-            msg = result.stderr.strip() or result.stdout.strip() or "lms load failed"
+            msg = _get_command_error(result, "lms load failed")
             if unload_failed:
                 msg += (" (unloading the previously-loaded model also failed - "
                         "it may still be running with different settings)")
@@ -1284,7 +1291,7 @@ def apply_remote_lmstudio_settings(ssh_alias, model_name, ideal=True, port=1234)
     except (subprocess.TimeoutExpired, OSError) as e:
         return False, _SettingsFailure(f"SSH to '{ssh_alias}' failed: {e}", f"ssh_error:{type(e).__name__}")
     if result.returncode != 0:
-        message = result.stderr.strip() or result.stdout.strip() or f"ssh exited {result.returncode}"
+        message = _get_command_error(result, f"ssh exited {result.returncode}")
         return False, _SettingsFailure(message, f"ssh_exit_{result.returncode}")
     label = f"best ({REMOTE_IDEAL_SETTINGS['context_length']} ctx)" if ideal else "default"
     invalidate_remote_status_cache(ssh_alias)
@@ -1419,7 +1426,7 @@ def get_lmstudio_management_binding(base_url, ssh_alias=None):
             if is_local_llm_endpoint(base_url):
                 return False, None, "forwarded loopback API has no verified SSH transport binding"
             config = subprocess.run(["ssh", "-G", ssh_alias], capture_output=True,
-                                    text=True, timeout=5)
+                                    encoding="utf-8", errors="replace", timeout=5)
             proxies = [line.split(None, 1)[1].strip() for line in config.stdout.splitlines()
                        if line.lower().startswith("proxycommand ")]
             if any(proxy != "none" for proxy in proxies):
@@ -1437,7 +1444,7 @@ def get_lmstudio_management_binding(base_url, ssh_alias=None):
             if not binary:
                 return False, None, "local lms CLI unavailable"
             result = subprocess.run([binary, "server", "status", "--json", "--quiet"],
-                                    capture_output=True, text=True, timeout=5)
+                                    capture_output=True, encoding="utf-8", errors="replace", timeout=5)
         if result.returncode != 0:
             return False, None, "CLI server status failed"
         try:

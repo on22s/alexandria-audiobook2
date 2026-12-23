@@ -51,7 +51,7 @@ from voicelab_settings import get_deduped_zip_name
 from voice_dataset_merge import merge_voice_datasets
 from voice_clustering import cluster_voices, load_cluster_overrides
 from utils import atomic_json_write
-from review_startup import get_safe_file_name, install_path_free_excepthook
+from review_startup import ensure_stdout_prints_all_text, get_safe_file_name, install_path_free_excepthook
 from lora_evidence import get_file_sha256
 from voice_analysis_cache import (get_voice_analysis_model_state_sha256,
                                  get_voice_analysis_model_files,
@@ -191,7 +191,7 @@ def get_dedup_narrator_evidence(source_zips, outputs, expected_sources):
 def get_completed_analysis_phase(path):
     import json
     try:
-        document = json.loads(path.read_text())
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         if path.exists():
             print(f"Warning: unreadable phase evidence {get_safe_file_name(path)}: {type(exc).__name__}")
@@ -893,7 +893,7 @@ def write_pipeline_summary(zips2_root, dedup_dir, analyze_dir):
     ]
 
     log_path = dedup_dir / "pipeline_summary.log"
-    log_path.write_text("\n".join(lines) + "\n")
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\nPipeline summary written → {get_safe_file_name(log_path)}")
 
 
@@ -971,4 +971,5 @@ def main():
 
 if __name__ == "__main__":
     install_path_free_excepthook()
+    ensure_stdout_prints_all_text()
     sys.exit(main())
