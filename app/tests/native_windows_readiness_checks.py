@@ -22,6 +22,7 @@ SUITES = (
     'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_hard_exit_recovers_both_artifacts_before_commit_and_keeps_both_after_commit',
     'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_manifest_and_adapter_recovery_remain_repeatable_after_recovery_hard_exit',
     'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_changed_live_manifest_or_corrupt_snapshot_refuses_recovery_before_adapter_moves',
+    'tests.test_legacy_text_encoding',
     'tests.test_dataset_delta_queue_http',
     'tests.test_cors_auth_order',
     'tests.test_fidelity_seed_completion',

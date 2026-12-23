@@ -40,7 +40,7 @@ import time
 from device_utils import (enable_rocm_optimizations, is_oom_failure,
                           normalize_device, resolve_device)
 from dataset_metadata import get_training_metadata, get_training_reference_path, get_training_reference_text
-from review_startup import get_safe_error, get_safe_file_name
+from review_startup import ensure_stdout_prints_all_text, get_safe_error, get_safe_file_name
 from voice_manifest import validate_adapter_training_output
 from utils import is_path_inside
 from adapter_checkpoint_transaction import save_adapter_checkpoint, validate_adapter_checkpoint_generation
@@ -278,15 +278,17 @@ def save_training_checkpoint(model, output_dir, ref_audio_path, ref_sample_text,
                 'evaluation_candidates':[
                     {key:record[key] for key in ('id', 'epoch', 'loss', 'sha256')}
                     for record in records], 'evaluation_candidate_skips':skipped}
+        # JSON escapes keep both files plain ASCII. The checkpoint check reads them in
+        # the default encoding of its process, which is not UTF-8 on Windows (#3806).
         with open(os.path.join(staging, 'training_meta.json'), 'w', encoding='utf-8') as handle:
-            json.dump(meta, handle, indent=2, ensure_ascii=False, allow_nan=False)
+            json.dump(meta, handle, indent=2, allow_nan=False)
         for record in records:
             shutil.copy2(ref_dest, os.path.join(record['path'], 'ref_sample.wav'))
             candidate_meta = {**meta, 'candidate_id':record['id'], 'candidate_epoch':record['epoch'],
                               'candidate_loss':record['loss'], 'checkpoint_sha256':record['sha256'],
                               'production_checkpoint_sha256':production_hash}
             with open(os.path.join(record['path'], 'training_meta.json'), 'w', encoding='utf-8') as handle:
-                json.dump(candidate_meta, handle, indent=2, ensure_ascii=False, allow_nan=False)
+                json.dump(candidate_meta, handle, indent=2, allow_nan=False)
             validate_adapter_checkpoint_generation(record['path'])
         published = [{**record, 'path':os.path.join(output_dir, 'candidates', record['id'])}
                      for record in records]
@@ -1120,6 +1122,7 @@ def train(args):
 
 
 if __name__ == "__main__":
+    ensure_stdout_prints_all_text()
     args = parse_args()
     try:
         train(args)

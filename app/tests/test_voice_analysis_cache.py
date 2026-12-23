@@ -57,7 +57,7 @@ def load_analysis_functions():
                  "load_wav_from_zip": Mock(return_value=(np.ones(16), 16000)),
                  "extract_embedding": Mock(return_value=np.array([1.0, 2.0])),
                  "extract_prosody": Mock(return_value={"duration": 0.001})}
-    namespace["install_path_free_excepthook"] = Mock()
+    namespace["install_path_free_excepthook"] = namespace["ensure_stdout_prints_all_text"] = Mock()
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
     return namespace
 
