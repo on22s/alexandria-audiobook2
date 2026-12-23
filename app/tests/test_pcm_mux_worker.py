@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -243,13 +244,14 @@ class PCMMuxWorkerTests(unittest.TestCase):
                 self.assertEqual(expected, [p.discard for p in out])
 
     def test_every_python_installs_the_pyav_its_mux_profile_names(self):
-        from packaging.requirements import Requirement
+        # The sound-assets job runs this module with a short package list, so no "packaging" here.
         import m4b_mux_profile
 
         text = (Path(__file__).parent.parent / 'requirements.txt').read_text(encoding='utf-8')
-        pins = [Requirement(line) for line in text.splitlines() if line.startswith('av==')]
+        pins = [re.fullmatch(r'av==(\S+); python_version (<|>=) "3\.(\d+)"', line)
+                for line in text.splitlines() if line.startswith('av==')]
+        self.assertTrue(pins and all(pins), 'every av line needs a version and one Python limit')
         for minor in range(10, 15):
             with self.subTest(python=f'3.{minor}'), patch.object(m4b_mux_profile.sys, 'version_info', (3, minor, 0)):
-                chosen = [str(pin.specifier) for pin in pins
-                          if pin.marker is None or pin.marker.evaluate({'python_version': f'3.{minor}'})]
-                self.assertEqual(['==' + m4b_mux_profile.get_m4b_mux_profile()['muxer'].removeprefix('pyav-')], chosen)
+                chosen = [pin[1] for pin in pins if (minor < int(pin[3])) == (pin[2] == '<')]
+                self.assertEqual([m4b_mux_profile.get_m4b_mux_profile()['muxer'].removeprefix('pyav-')], chosen)
