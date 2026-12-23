@@ -76,7 +76,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
-                          get_range_reach, get_system_quote_analysis, get_undecided_speech_ranges,
+                          get_range_reach, get_system_quote_analysis, is_apostrophe_shaped,
                           get_earlier_quote_analysis, is_same_quote_reading, is_segment_quality_accepted,
                           validate_segment_for_controls, is_turn_after_pause,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
@@ -1761,22 +1761,48 @@ def _strip_kept_speech_marks(chunk, entries, reading):
     The source shows which marks are delimiters: the opener and the closer of an outer quotation, and a mark that opens
     a later paragraph of it. An apostrophe at the edge of a row is none of them, so it stays. So do the marks of a
     pause, which the gate compares. A row inside one pair of other marks has its own repair.
+
+    Where the marks leave the end of a speech open, the reply shows whether it means a delimiter. It keeps the opener
+    too, and no speech follows directly. A last mark that can be an apostrophe stays, because the closer can be lost.
     """
-    undecided = get_undecided_speech_ranges(reading)
-    openers, closers, get_reach = {start for start, _ in undecided}, set(), get_range_reach(undecided)
+    openers, closers, open_ends, open_ranges = set(), set(), {}, []
+    for start, end, reopened in reading.get("single_speeches", ()):
+        openers.update((start, *reopened))
+        closers.add(end)
+    for start, stop, ends, runs_on, _ in reading.get("open_single_ranges", ()):
+        openers.add(start)
+        open_ranges.append((start, stop - 1))
+        if runs_on and ends and not chunk[ends[-1] + 1:stop].strip() and is_apostrophe_shaped(chunk, ends[-1]):
+            ends = ends[:-1]
+        open_ends.update(dict.fromkeys(ends, start))
+    get_reach = get_range_reach((start, end) for start, end, _ in reading.get("single_speeches", ()))
+    get_open_reach = get_range_reach(open_ranges)
+    later = {}
     for start, end, reopened in reading.get("outer_quote_pairs", ()):
-        # A quotation inside a speech keeps its marks, also where the marks don't prove that speech's end.
-        if not is_nonverbal_text(chunk[start + 1:end]) and start >= get_reach(start):
-            openers.update((start, *reopened))
-            closers.add(end)
-    rows, numbers, cursor = [], set(), 0
+        # A quotation inside a longer speech keeps its marks.
+        if not is_nonverbal_text(chunk[start + 1:end]) and start >= get_reach(start + 1):
+            if start < get_open_reach(start + 1):
+                later.update({start: end})  # It is a speech of its own only where the reply has ended the one before.
+            else:
+                openers.update((start, *reopened))
+                closers.add(end)
+    rows, numbers, kept, narrated, cursor = [], set(), set(), -1, 0
     for number, entry in enumerate(entries, 1):
         text = str(entry.get("text") or "").strip()
         at = chunk.find(text, cursor) if text else -1
         if at >= 0:
             cursor = at + len(text)
+            if entry.get("type") == "NARRATOR":
+                narrated = get_open_reach(cursor)
+            elif at in later and at < narrated:
+                openers.add(at)
+                closers.add(later[at])
             if entry.get("type") == "SPOKEN" and (text[0], text[-1]) not in PAIRED:
-                body = text[at in openers:len(text) - (cursor - 1 in closers)].strip()
+                kept.update({at} & openers)
+                is_delimiter = cursor - 1 in closers or (
+                    open_ends.get(cursor - 1) in kept
+                    and not any(row.get("type") == "SPOKEN" for row in entries[number:number + 1]))
+                body = text[at in openers:len(text) - is_delimiter].strip()
                 if body != text:
                     entry = {**entry, "text": body}
                     numbers.add(number)
@@ -1851,7 +1877,9 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         keep_roles = (spans and is_attached_auto_quote_policy(policy)) or reading.get("html_attributes")
         if keep_roles and policy is not True:
             return repaired
-        adopted = reading.get("adopted_single_quote_spans", ())
+        adopted = [*((start, end) for _, start, end, _ in reading.get("adopted_single_quote_spans", ())),
+                   *((start, end) for start, end, *_ in (*reading.get("single_speeches", ()),
+                                                         *reading.get("open_single_ranges", ())))]
         cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
@@ -1863,7 +1891,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 at = chunk.find(text, cursor)
                 if at >= 0:
                     cursor = at + len(text)
-                    nested = any(start <= at and cursor <= end for _, start, end, _ in adopted)
+                    nested = any(start <= at and cursor <= end for start, end in adopted)
             if is_model_system_row(entry, is_model_system_allowed(params)):
                 quote_split.append(entry)
                 continue
