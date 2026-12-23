@@ -200,12 +200,15 @@ def get_speaker_trait_summary(lines):
 
 def is_possible_gender_reveal(previous, current):
     """A known gender change without an established large age jump needs review."""
-    return (previous.get("gender") in {"male", "female"}
-            and current.get("gender") in {"male", "female"}
-            and previous["gender"] != current["gender"]
-            and previous.get("age_group") in AGE_GROUP_NAMES[:-1]
-            and current.get("age_group") in AGE_GROUP_NAMES[:-1]
-            and get_age_distance(previous["age_group"], current["age_group"]) < STATE_CHANGE_BANDS)
+    if (previous.get("gender") not in {"male", "female"}
+            or current.get("gender") not in {"male", "female"}
+            or previous["gender"] == current["gender"]):
+        return False
+    prev_age = previous.get("age_group")
+    curr_age = current.get("age_group")
+    if prev_age in AGE_GROUP_NAMES[:-1] and curr_age in AGE_GROUP_NAMES[:-1]:
+        return get_age_distance(prev_age, curr_age) < STATE_CHANGE_BANDS
+    return True
 
 
 def get_state_timeline(script_entries, *, exact_speakers=False):

@@ -157,6 +157,24 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual("adult", st.get_speaker_trait_summary(brief_child_mid)["current"]["age_group"])
         self.assertEqual({}, st.get_state_timeline(brief_child_mid))
 
+    def test_possible_gender_reveal_flags_unknown_age_but_not_large_age_jump(self):
+        for first, second in (
+            (("male", "unknown"), ("female", "unknown")),
+            (("male", "unknown"), ("female", "adult")),
+            (("female", "unknown"), ("male", "unknown")),
+            (("male", "adult"), ("female", "unknown")),
+        ):
+            with self.subTest(first=first, second=second):
+                script = [_line(*first)] * st.PERSIST_LINES + [_line(*second)] * st.PERSIST_LINES
+                before, after = st.get_state_timeline(script)["X"]
+                self.assertTrue(st.is_possible_gender_reveal(before, after))
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": None}, {"gender": "female"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "child"}, {"gender": "female", "age_group": "adult"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "unknown"}, {"gender": "genderless", "age_group": "unknown"}))
+
 
 class PromptTest(unittest.TestCase):
     def test_off_sends_the_builtin(self):

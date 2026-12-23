@@ -1,6 +1,9 @@
 """Property tests for per-line speaker trait settling and gender-reveal hints.
 
-Covers #3902 (gender and age settle independently).
+Covers #3902 (gender and age settle independently), #3903 (a sustained change
+beginning inside the first PERSIST_LINES lines settles at its true start), and
+#3911 (a binary gender flip flags a possible reveal unless both ages are known
+and at least STATE_CHANGE_BANDS apart).
 
 Deterministic and bounded for CI via ``tests.hypothesis_profile``. All inputs
 are synthetic.
@@ -133,6 +136,32 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
             ],
             timeline["TOBY"],
         )
+
+    @given(
+        prev_gender=st.sampled_from((*ALL_GENDERS, "", None)),
+        curr_gender=st.sampled_from((*ALL_GENDERS, "", None)),
+        prev_age=st.sampled_from((*ALL_AGES, "", None)),
+        curr_age=st.sampled_from((*ALL_AGES, "", None)),
+    )
+    @example(prev_gender="male", curr_gender="female", prev_age="unknown", curr_age="unknown")
+    @example(prev_gender="male", curr_gender="female", prev_age="unknown", curr_age="adult")
+    @example(prev_gender="male", curr_gender="female", prev_age="child", curr_age="unknown")
+    @example(prev_gender="male", curr_gender="female", prev_age="child", curr_age="adult")
+    def test_gender_reveal_hint_contract(self, prev_gender, curr_gender, prev_age, curr_age):
+        previous = {"gender": prev_gender, "age_group": prev_age}
+        current = {"gender": curr_gender, "age_group": curr_age}
+        binary_flip = (
+            prev_gender in {"male", "female"}
+            and curr_gender in {"male", "female"}
+            and prev_gender != curr_gender
+        )
+        both_ages_known = prev_age in KNOWN_AGES and curr_age in KNOWN_AGES
+        large_age_jump = (
+            both_ages_known
+            and traits.get_age_distance(prev_age, curr_age) >= traits.STATE_CHANGE_BANDS
+        )
+        expected = binary_flip and not large_age_jump
+        self.assertEqual(expected, traits.is_possible_gender_reveal(previous, current))
 
 
 if __name__ == "__main__":

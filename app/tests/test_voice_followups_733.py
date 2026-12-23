@@ -304,10 +304,11 @@ class VoiceTimelineAudioTests(unittest.TestCase):
 class RevealReviewTests(unittest.TestCase):
     def test_only_known_gender_changes_with_small_age_differences_are_flagged(self):
         previous = {'gender': 'male', 'age_group': 'child'}
-        for age in ('child', 'young_child'):
+        # #3911: an unknown age does not establish a large age jump, so keep the hint.
+        for age in ('child', 'young_child', 'unknown'):
             self.assertTrue(is_possible_gender_reveal(previous, {'gender': 'female', 'age_group': age}))
         for current in ({'gender': 'male', 'age_group': 'child'}, {'gender': 'unknown', 'age_group': 'child'},
-                        {'gender': 'female', 'age_group': 'unknown'}, {'gender': 'female', 'age_group': 'adult'}):
+                        {'gender': 'female', 'age_group': 'adult'}):
             self.assertFalse(is_possible_gender_reveal(previous, current))
 
     def test_reveal_panel_and_main_choice_never_save_before_apply(self):
