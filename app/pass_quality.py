@@ -2335,7 +2335,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
      _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
         text, mixed_siblings=mixed_siblings)
-    single_speeches, open_ranges = [], []
+    closed, single_speeches, open_ranges = {}, [], []
     if (auto_quote_roles is True and not initial_depth and not earlier_reading
             and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))):
         found = {span[0]: span[3] for span in _all_single_spans}
@@ -3005,10 +3005,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if (not result.get("exact_displayed_object") and unadopted_single_spans
-            and any(_is_title_shaped_single_span(text, span) for span in opened_single_spans)):
+            and any(_is_title_shaped_single_span(text, span) for span in opened_single_spans if span[0] not in closed)):
         # The adopted span can be a quoted title or exhibit (`holding up
         # 'Exhibit «Q»'`), while complete single-quoted spans the analysis did
         # not adopt can be the speech. The marks settle neither (#2902).
+        # Where the search has found the end of the span, its role is a question for the model (#3784).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if uncertain_start is not None:
@@ -4242,9 +4243,13 @@ _WORDED_SINGLE_MARK = re.compile(r"[‘'](?=[^\w‘’']*\w)")
 
 
 def _get_single_turn_source(chunks, padded=False):
-    """Join `chunks` at `_CHUNK_EDGE` without the marks of each single-quoted pause, also one a chunk edge cuts in two."""
+    """Join `chunks` at `_CHUNK_EDGE` without the marks of each single-quoted pause, also one a chunk edge cuts in two.
+
+    With `padded`, a closer and the next opener with nothing but space between them are no pause (`"No."'`, then `'Go.'`).
+    """
     return _SINGLE_PAUSE.sub(
-        lambda match: match[0] if padded and _PADDED_SINGLE_OPENER.match(match.string, match.start())
+        lambda match: match[0] if padded and (not match[0][1:-1].strip()
+                                              or _PADDED_SINGLE_OPENER.match(match.string, match.start()))
         else f" {match[0][1:-1]} ", _CHUNK_EDGE.join(chunks))
 
 
@@ -5028,7 +5033,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         known = {at for start, _, reopened in speeches for at in (start, *reopened)} | {start for start, *_ in open_ranges}
         single_spans = [*(span for span in single_spans if span[0] not in known),
                         *((start, start + 1, end, end) for start, end, _ in speeches)]
-        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges, single_spans),
+        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges),
                               spoken_openers=known.union(_get_settled_nested_openers(text, adopted)))
     reopened_marks = [at for *_, reopened in speeches for at in reopened]
     strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
@@ -5222,11 +5227,11 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     return result if changed else []
 
 
-def _get_open_speech_roles(text, open_ranges, single_spans):
+def _get_open_speech_roles(text, open_ranges):
     """-> [(start, stop, OpenSpeech)] for the `open_ranges` of `_get_single_speeches`.
 
-    `single_spans` are the other single-quoted spans. The ones inside a range count behind the speech, as the paired
-    quotations there do. A rule can settle that such a quotation is speech. All other ones are left to the reply.
+    The quotations inside a range count behind the speech. A rule can settle that one is speech. All other ones are
+    left to the reply.
     """
     if not open_ranges:
         return []
@@ -5242,7 +5247,9 @@ def _get_open_speech_roles(text, open_ranges, single_spans):
         return {span[:2] for span in spans if span[2] == "SPOKEN"}.difference(span[:2] for span in guesses)
 
     paired = [pair for pair in _paired_quote_intervals(text, 0, len(text), []) or () if is_inside(*pair)]
-    singles = [span for span in single_spans if is_inside(span[0], span[3])]
+    singles = [(begin + first, begin + first + 1, begin + end, begin + end)
+               for begin, stop in ((start + 1, stop) for start, stop, *_ in open_ranges)
+               for first, end, _, sure in _get_single_turns([text[begin:stop]], scanned={}) if sure]
     outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
     settled = get_settled_speeches(paired, singles)
     nearest = get_settled_speeches([], [(start, start + 1, ends[0], ends[0]) for start, _, ends, *_ in open_ranges if ends])
