@@ -16,6 +16,9 @@ import windows_export_staging_directory as windows
 import windows_read_only_file as read_only
 
 
+_chmod, _unlink = os.chmod, os.unlink   # The real ones, also while a test refuses them.
+
+
 class FakeWindowsError(PermissionError):
     def __init__(self, code):
         super().__init__(13, f'error {code}')
@@ -61,7 +64,9 @@ class FakeKernel:
             return self.refuse(5)
         if self.delete_error is not None:
             return self.refuse(self.delete_error)
-        self.path.unlink()
+        if os.name == 'nt':
+            _chmod(self.path, stat.S_IWRITE)     # Or real Windows refuses the unlink below.
+        _unlink(self.path)
         return 1
 
 
@@ -124,9 +129,6 @@ class ReadOnlyDeleteTests(unittest.TestCase):
         self.assertEqual(5, raised.exception.winerror)
         self.assertEqual([4], self.requests)
         self.assertTrue(self.path.exists())
-
-
-_unlink = os.unlink   # The real one, also while the test below refuses it.
 
 
 class SyntheticHandle:

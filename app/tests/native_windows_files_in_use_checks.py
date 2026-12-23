@@ -9,10 +9,12 @@ if sys.platform != 'win32':
     print('Native Windows checks of files in use require Windows; nothing was verified.', file=sys.stderr)
     raise SystemExit(2)
 
+import ctypes
 import stat
 import unittest
 from unittest.mock import patch
 
+import windows_export_staging_directory as windows
 import windows_read_only_file as read_only
 from tests import test_files_in_use as app_cases
 from tests import test_windows_read_only_file as delete_cases
@@ -50,11 +52,29 @@ class NativeWindowsMergeTests(app_cases.MergeStatusTests):
         self.assertEqual('done', self.merge()['status'])
 
 
+class OldWindows:
+    """The real API without the request that only newer systems know."""
+
+    def __init__(self):
+        self.api, self.requests = windows._api(), []
+
+    def __getattr__(self, name):
+        return getattr(self.api, name)
+
+    def SetFileInformationByHandle(self, handle, kind, buffer, size):
+        self.requests.append(kind)
+        if kind == 21:
+            ctypes.set_last_error(87)
+            return 0
+        return self.api.SetFileInformationByHandle(handle, kind, buffer, size)
+
+
 class NativeWindowsDeleteTests(delete_cases.ReadOnlyBackupTests):
     def test_the_fallback_deletes_through_real_handles(self):
-        # Windows refuses these flags, as an old system refuses the whole request.
-        with patch.object(read_only, '_DELETE_READ_ONLY', 0xFFFF0000):
+        api = OldWindows()
+        with patch.object(windows, '_api', return_value=api):
             read_only.unlink_read_only_file(self.backup)
+        self.assertEqual([4, 21, 4], api.requests)
         self.assertFalse(self.backup.exists())
 
 

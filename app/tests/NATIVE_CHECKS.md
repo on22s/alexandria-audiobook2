@@ -88,8 +88,9 @@ pin the seven test names, required workflow step, count and zero-skip guards.
 
 The fixtures preserve swapped-in files and nonempty directories, reject unadmitted
 children, and remove both independent manifests even when a payload is locked.
-Real read-only and no-delete-sharing files verify loud refusal, preserved bytes,
-released cleanup handles and successful retry after removing the obstruction.
+Real no-delete-sharing files verify loud refusal, preserved bytes, released
+cleanup handles and successful retry after removing the obstruction. An admitted
+read-only file is removed, and an unadmitted one is refused.
 Portable dialogue workflow and cleanup tests remain in Linux unit discovery.
 
 ## Adapter publication file flushing

@@ -68,7 +68,13 @@ class WindowsAnswers(unittest.TestCase):
 
     def test_a_replacement_names_the_file_that_blocks_it(self):
         self.open_files.add(BOOK)
-        self.assert_problem(IN_USE, BOOK, build_error(PermissionError, 13, BOOK + '.tmp', 5, BOOK))
+        refused = build_error(PermissionError, 13, BOOK + '.tmp', 5, BOOK)
+        self.assert_problem(IN_USE, BOOK, refused)
+        # export_file_io then tries ReplaceFileW, which gives a number and no name.
+        for kind, number, winerror in ((PermissionError, 13, 32), (OSError, 22, 1175)):
+            unnamed = build_error(kind, number, winerror=winerror)
+            unnamed.__cause__ = refused
+            self.assert_problem(IN_USE, BOOK, unnamed)
 
     def test_a_sharing_violation_is_in_use_after_the_other_program_let_go(self):
         self.assert_problem(IN_USE, BOOK, build_error(PermissionError, 13, BOOK, 32))

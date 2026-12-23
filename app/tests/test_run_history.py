@@ -176,7 +176,10 @@ class RunHistoryTests(unittest.TestCase):
                 [run] = list_runs(history_dir)
         finally:
             core.process_state.pop(key, None)
-        self.assertEqual(("failed", "PermissionError (Permission denied)"), (run["status"], run["error"]))
+        # Windows has a sentence for the user. Linux and macOS keep the short reason.
+        reason = ("The system did not let the app change audiobook.mp3. Check the permissions of the file, "
+                  "then try again.") if os.name == "nt" else "PermissionError (Permission denied)"
+        self.assertEqual(("failed", reason), (run["status"], run["error"]))
 
     def test_startup_marks_only_running_records_interrupted(self):
         with tempfile.TemporaryDirectory() as history_dir:

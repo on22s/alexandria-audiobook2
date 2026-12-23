@@ -200,7 +200,7 @@ class ReadOnlyBookTests(RealAppCase):
         """The state that the reported bug left: the switch is done, its cleanup never was."""
         self.save(name, 'The old text.')
         set_read_only(self.get_book(name))
-        self.save(name, 'The new text.', 409 if WINDOWS else 500, stop_cleanup=True)
+        self.save(name, 'The new text.', 500, stop_cleanup=True)
         self.assertTrue([path for path in self.get_pending_switches() if path.name == JOURNAL])
         backups = [path for path in self.data.rglob('.book-switch-*/*')
                    if not path.stat().st_mode & stat.S_IWRITE]
@@ -263,15 +263,20 @@ class NativeRunnerTests(unittest.TestCase):
         source = script.read_text(encoding='utf-8')
         self.assertIn(f"NATIVE_TEST_COUNT = {source.count('    def test_')}", source)
         workflow = (APP_DIR.parent / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8')
-        # PowerShell would report only the last command, so a failed first one would pass.
-        step = ('      - name: Verify the app with Windows files in use, read-only files and a long folder\n'
-                '        shell: bash\n        env:\n          PYTHONPATH: .\n        run: |\n'
-                '          python -m unittest tests.test_files_in_use tests.test_windows_read_only_file '
-                'tests.test_file_access -v\n          python tests/native_windows_files_in_use_checks.py\n')
-        self.assertIn(step, workflow)
-        before = workflow[:workflow.index(step)]
+        # One command per step, and each step runs after a failed one, so one push shows every failure.
+        steps = ''.join(
+            f"      - name: {name}\n        if: ${{{{ !cancelled() }}}}\n        env:\n          PYTHONPATH: .\n"
+            f"        run: python {command}\n" for name, command in (
+                ('Verify the app with Windows files in use, read-only files and a long folder',
+                 '-m unittest tests.test_files_in_use tests.test_windows_read_only_file tests.test_file_access -v'),
+                ('Verify the app with Windows files in use that have no Linux counterpart',
+                 'tests/native_windows_files_in_use_checks.py')))
+        self.assertIn(steps + '      - name: ', workflow)     # Nothing follows `run`, such as continue-on-error.
+        before = workflow[:workflow.index(steps)]
         # The merge checks need FFmpeg, which this job must install first.
-        self.assertIn('install_ffmpeg_windows.ps1', before[before.rindex('\n  windows-'):])
+        self.assertIn('        if: ${{ !cancelled() }}\n        run: pwsh -NoProfile -ExecutionPolicy Bypass -File '
+                      '"${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"\n',
+                      before[before.rindex('\n  windows-'):])
         probe = "import runpy,sys; sys.platform='darwin'; runpy.run_path(sys.argv[1],run_name='__main__')"
         result = subprocess.run([sys.executable, '-B', '-c', probe, str(script)],
                                 capture_output=True, text=True, timeout=20)

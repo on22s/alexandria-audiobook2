@@ -172,13 +172,16 @@ def get_file_problem(error, *paths):
     """
     if not isinstance(error, OSError):
         return None
-    named = [os.fsdecode(path) for path in (error.filename, error.filename2, *paths)
+    # ReplaceFileW gives only a number. Its cause, the refusal of os.replace, has the names (#3840).
+    unnamed = error.filename is None and isinstance(error.__cause__, PermissionError)
+    refused = error.__cause__ if unnamed else error
+    named = [os.fsdecode(path) for path in (refused.filename, refused.filename2, *paths)
              if isinstance(path, (str, bytes, os.PathLike))]
     first = named[0] if named else None
     too_long = _find_too_long_path(error, named)
     if too_long is not None:
         return too_long
-    if os.name == 'nt' and (_get_winerror(error) in _IN_USE_ERRORS or isinstance(error, PermissionError)):
+    if os.name == 'nt' and (_get_winerror(error) in _IN_USE_ERRORS or isinstance(refused, PermissionError)):
         for path in named:
             blocking = _find_open_file(path)
             if blocking is not None:
