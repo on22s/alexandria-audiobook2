@@ -47,6 +47,24 @@ _COMPACT_IDENTIFIER_RE = re.compile(
     r"(?=[a-z0-9._:/-]*\d)[a-z0-9]+(?:[._:/-][a-z0-9]+)+\b",
     re.IGNORECASE)
 
+_COMPACT_TOKEN_RE = re.compile(r"\b[a-z0-9]+(?:[._:/-][a-z0-9]+)+\b", re.IGNORECASE)
+_COMPACT_RUN_RE = re.compile(r"[a-z0-9._:/-]+", re.IGNORECASE)
+
+
+def _has_compact_identifier(text):
+    """Whether _COMPACT_IDENTIFIER_RE matches anywhere in text, with one try for each run of its characters.
+
+    Its conditions look ahead to the end of the run, so a later start in the
+    same run never meets one that the first start does not.
+    """
+    run_end = 0
+    for token in _COMPACT_TOKEN_RE.finditer(text):
+        if token.start() >= run_end:
+            if _COMPACT_IDENTIFIER_RE.match(text, token.start()):
+                return True
+            run_end = _COMPACT_RUN_RE.match(text, token.start()).end()
+    return False
+
 
 def get_speech_risks(text):
     """Return evidence-backed categories that merit review, without mutation."""
@@ -54,7 +72,7 @@ def get_speech_risks(text):
     risks = []
     if _URL_RE.search(value):
         risks.append("url")
-    if (_LABELLED_IDENTIFIER_RE.search(value) or _COMPACT_IDENTIFIER_RE.search(value)
+    if (_LABELLED_IDENTIFIER_RE.search(value) or _has_compact_identifier(value)
             or _ISBN_RE.search(value)):
         risks.append("identifier")
     structural = re.sub(r"(?<!\w)(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?!\w)", r"\2", value)

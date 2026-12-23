@@ -12,6 +12,7 @@ Most of these tests therefore check that normal text is left alone.
 """
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -285,6 +286,21 @@ class TestSpeechEvidence(unittest.TestCase):
             self.assertIn("identifier", get_speech_risks(text), text)
         for text in urls:
             self.assertIn("url", get_speech_risks(text), text)
+
+    def test_a_compact_identifier_is_found_from_any_start(self):
+        for text in ("-ab-123", ".ab-123", "foo--ab-123", "ab-c--12", "a..b-123", "a-b--c-d--123", "éab-cde-12", "ab-cd-٣", "x-y z-12345",
+                     "Kab-12", "ab-cd-e1é"):
+            with self.subTest(text=text):
+                self.assertEqual(["identifier"], get_speech_risks(text))
+        for text in ("a-1", "ab--1234", "well-known", "1-234567", "ab-cd ٣", "abc-é12", "ab_cd-ef-é1", "12--ab-cd"):
+            with self.subTest(text=text):
+                self.assertEqual([], get_speech_risks(text))
+
+    def test_the_time_for_a_long_identifier_does_not_grow_with_its_square(self):
+        started = time.perf_counter()
+        for text in ("a:" * 8000 + "!", "a:b::" * 8000):  # "-" costs _URL_RE more
+            self.assertEqual([], get_speech_risks(text))
+        self.assertLess(time.perf_counter() - started, 2)
 
 
 
