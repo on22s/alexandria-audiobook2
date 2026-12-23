@@ -107,6 +107,33 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
         self.assertIsNotNone(summary)
         self.assertEqual(target_age, summary["current"]["age_group"])
 
+    @given(
+        ages=_distant_age_pairs(),
+        early_count=st.integers(min_value=5, max_value=traits.PERSIST_LINES - 1),
+        later_count=st.integers(min_value=traits.PERSIST_LINES, max_value=20),
+    )
+    @example(ages=("child", "adult"), early_count=5, later_count=14)
+    @example(ages=("child", "adult"), early_count=9, later_count=10)
+    def test_early_time_skip_inside_initial_window_settles_at_transition(
+        self, ages, early_count, later_count
+    ):
+        initial_age, target_age = ages
+        lines = (
+            [_line("male", initial_age, speaker="TOBY")] * early_count
+            + [_line("male", target_age, speaker="TOBY")] * later_count
+        )
+        summary = traits.get_speaker_trait_summary(lines)
+        timeline = traits.get_state_timeline(lines)
+        self.assertEqual(target_age, summary["current"]["age_group"])
+        self.assertIn("TOBY", timeline)
+        self.assertEqual(
+            [
+                {"from_entry": 0, "gender": "male", "age_group": initial_age},
+                {"from_entry": early_count, "gender": "male", "age_group": target_age},
+            ],
+            timeline["TOBY"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

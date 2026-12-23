@@ -108,17 +108,18 @@ def _get_modal_state(states):
 
 
 def _get_settled_trait(known, getter, is_diff):
-    """Settle one trait (gender or age) across known lines (#3902).
+    """Settle one trait (gender or age) across all known lines (#3902, #3903).
 
     Starts from the most common known value in the first PERSIST_LINES known
-    lines, skips lines where this trait is unknown, and records each change
-    confirmed by PERSIST_LINES consecutive known values of this trait.
+    lines, skips lines where this trait is unknown, and scans all known lines
+    so a sustained change beginning inside the initial window still settles at
+    its true first line after PERSIST_LINES consecutive confirmations.
     """
     first_values = [val for _, entry in known[:PERSIST_LINES] if (val := getter(entry)) != "unknown"]
     initial = collections.Counter(first_values).most_common(1)[0][0] if first_values else "unknown"
     settled = [(initial, known[0][0])]
     candidate: list[tuple[str, int]] = []
-    for index, entry in known[PERSIST_LINES:]:
+    for index, entry in known:
         value = getter(entry)
         if value == "unknown":
             continue

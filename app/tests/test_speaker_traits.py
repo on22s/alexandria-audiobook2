@@ -134,6 +134,29 @@ class SummaryTest(unittest.TestCase):
             [_line("male", "child")] * st.PERSIST_LINES + with_unknown_age)
         self.assertEqual({"gender": "male", "age_group": "adult"}, age_with_unknown["current"])
 
+    def test_early_time_skip_inside_first_persist_window_settles_at_change_start(self):
+        for child_n, adult_n in ((5, 14), (9, 10), (9, 11)):
+            with self.subTest(child=child_n, adult=adult_n):
+                lines = [_line("male", "child")] * child_n + [_line("male", "adult")] * adult_n
+                summary = st.get_speaker_trait_summary(lines)
+                self.assertEqual({"gender": "male", "age_group": "adult"}, summary["current"])
+                timeline = st.get_state_timeline(lines)["X"]
+                self.assertEqual(
+                    [{"from_entry": 0, "gender": "male", "age_group": "child"},
+                     {"from_entry": child_n, "gender": "male", "age_group": "adult"}],
+                    timeline,
+                )
+        # Near cases that must not create a false early split or accept <PERSIST_LINES.
+        short_adult = [_line("male", "child")] * 6 + [_line("male", "adult")] * 9
+        self.assertEqual("child", st.get_speaker_trait_summary(short_adult)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(short_adult))
+        three_child = [_line("male", "child")] * 3 + [_line("male", "adult")] * 30
+        self.assertEqual("adult", st.get_speaker_trait_summary(three_child)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(three_child))
+        brief_child_mid = [_line("male", "adult")] * 30 + [_line("male", "child")] * 9 + [_line("male", "adult")] * 30
+        self.assertEqual("adult", st.get_speaker_trait_summary(brief_child_mid)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(brief_child_mid))
+
 
 class PromptTest(unittest.TestCase):
     def test_off_sends_the_builtin(self):
