@@ -13200,6 +13200,7 @@
   , "test_m4b_cover_admission": [
     "tests.test_m4b_cover_admission.CoverToolTimeoutTests.test_budget_adds_the_measured_encode_up_to_the_cap"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_accepted_covers_survive_actual_m4b_mux_as_attached_picture"
+    , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_damaged_png_avif_and_eps_uploads_return_400_and_preserve_prior_cover"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_decoder_pixel_limits_and_publication_failure_preserve_prior_cover"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_finished_cover_probe_rejects_duplicate_nonfinite_and_wrong_typed_data"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_invalid_and_truncated_uploads_preserve_prior_cover_and_remove_owned_stage"
@@ -13208,7 +13209,9 @@
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_validation_does_not_block_same_event_loop_http"
   ]
   , "test_m4b_cover_bytes": [
-    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_bad_or_truncated_bytes_cannot_become_cover_candidates"
+    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_arbitrary_or_damaged_bytes_never_escape_cover_validation"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_bad_or_truncated_bytes_cannot_become_cover_candidates"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_damaged_png_avif_and_eps_decoder_errors_become_cover_validation_error"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_non_png_image_is_normalized_as_rgb_jpeg"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_pure_normalization_strips_payload_preserves_png_pixels_and_hashes_result"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_small_output_budget_refuses_before_returning_a_cover"
@@ -16994,7 +16997,9 @@
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_wrong_char_scope_fails"
   ]
   , "test_qwen_tts_without_gradio": [
-    "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
+    "tests.test_qwen_tts_without_gradio.QwenAsrInstallTests.test_every_qwen_asr_install_command_leaves_out_its_dependencies"
+    , "tests.test_qwen_tts_without_gradio.QwenAsrInstallTests.test_requirements_qwen_names_only_what_the_aligner_needs"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_only_python_310_keeps_the_older_pillow"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_readmes_install_the_requirements_first_and_remove_gradio_on_an_update"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_requirements_name_what_qwen_tts_needs_except_gradio"
@@ -25256,6 +25261,7 @@
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_normalization_memory_failure_is_service_unavailable"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_normalization_runs_off_event_loop"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_storage_failure_is_not_reported_as_bad_input"
+    , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_with_damaged_png_avif_or_eps_cover_imports_without_cover"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_failure_after_publication_and_failed_selection_retain_visible_provenance"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_failure_before_duplicate_provenance_write_preserves_prior_bytes"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_invalid_epub_publication_filename_is_a_controlled_refusal"

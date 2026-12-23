@@ -469,6 +469,7 @@ semantic sentence.
   (transformers 4.57.3); nothing downloads during a build. To enable
   Qwen: create a Python 3.12 venv (`qwen-env/`), install per-platform
   torch, then `pip install -r app/requirements-qwen.txt`, then
+  `pip install --no-deps qwen-asr==0.0.6`, then
   download the model ONCE with the hf CLI:
   `pip install -U "huggingface_hub[cli]"` +
   `hf download Qwen/Qwen3-ForcedAligner-0.6B --local-dir models/Qwen3-ForcedAligner-0.6B`,

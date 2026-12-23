@@ -1,12 +1,21 @@
 # Isolated Qwen alignment environment (#1844) — NOT part of app/requirements.txt.
 #
 # The main app pins transformers==4.57.3 and installs torch per-platform via
-# torch.js. The Qwen stack needs transformers 4.57.6 (pulled by qwen-asr),
-# so it lives in its own interpreter and is never installed into the app env:
+# torch.js. The Qwen stack needs transformers 4.57.6, so it lives in its own
+# interpreter and is never installed into the app env.
+#
+# qwen-asr 0.0.6 asks for gradio, flask, pytz, qwen-omni-utils and sox, which
+# only its demo CLIs use, and gradio pulls orjson and keeps Pillow below 13.
+# Install these requirements first, then add qwen-asr with --no-deps:
 #
 #   py -3.12 -m venv qwen-env
 #   qwen-env\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 #   qwen-env\Scripts\python -m pip install -r app/requirements-qwen.txt
+#   qwen-env\Scripts\python -m pip install --no-deps qwen-asr==0.0.6
+#
+# In an existing qwen-env, remove the unused demo packages first:
+#
+#   qwen-env\Scripts\python -m pip uninstall -y gradio orjson flask pytz qwen-omni-utils sox
 #
 # Pick the PyTorch wheel for your platform (CUDA/ROCm/MPS builds differ).
 # Then download the model ONCE with the hf CLI (not deprecated huggingface-cli):
@@ -17,7 +26,14 @@
 # Or pass ALEXANDRIA_QWEN_PYTHON / ALEXANDRIA_QWEN_MODEL to the server.
 # A build never downloads: the parent enforces HF_HUB_OFFLINE=1 and the
 # worker loads with local_files_only=True.
-qwen-asr==0.0.6
+#
+# Runtime dependencies imported by qwen_asr.Qwen3ForcedAligner and its audio/language helpers:
+transformers==4.57.6
+accelerate==1.12.0
+nagisa==0.2.11
+soynlp==0.0.493
+librosa==0.11.0
+soundfile==0.14.0
 # Official NVIDIA NVML Python bindings: context-free CUDA device
 # enumeration (name/capability/free memory) for the capability
 # probe, so status/admission never initializes a CUDA context.

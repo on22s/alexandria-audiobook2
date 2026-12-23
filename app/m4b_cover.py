@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 
 MAX_COVER_BYTES = 25 * 1024**2
 
@@ -80,7 +81,8 @@ def _get_cover_image(raw):
                 finally:
                     converted.close()
                 converted = rgb
-    except (UnidentifiedImageError, OSError, ValueError,
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
+            RuntimeError, subprocess.CalledProcessError,
             Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
         raise CoverValidationError('Cover must contain a complete, decodable image') from error
     return converted, cover_format, source_format

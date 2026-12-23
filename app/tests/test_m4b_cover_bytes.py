@@ -1,10 +1,57 @@
 import hashlib
 import io
+import shutil
+import struct
+import subprocess
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from hypothesis import example, given, strategies as st
+from PIL import Image, features
 from m4b_cover import CoverValidationError, get_normalized_cover
+from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
+
+
+def damaged_png_crc_bytes():
+    """Valid PNG with one bit flipped in the IDAT chunk CRC (triggers Pillow SyntaxError)."""
+    out = io.BytesIO()
+    with Image.new('RGB', (8, 6), (30, 100, 170)) as image:
+        image.save(out, format='PNG')
+    raw = bytearray(out.getvalue())
+    idat = raw.index(b'IDAT')
+    length = struct.unpack('>I', raw[idat - 4:idat])[0]
+    raw[idat + 4 + length] ^= 1
+    return bytes(raw)
+
+
+def damaged_avif_bytes():
+    """Valid AVIF with a corrupted byte that triggers Pillow RuntimeError when AVIF is built."""
+    if not features.check('avif'):
+        return b''
+    from PIL import UnidentifiedImageError
+    out = io.BytesIO()
+    with Image.new('RGB', (8, 6), (30, 100, 170)) as image:
+        image.save(out, format='AVIF')
+    raw = bytearray(out.getvalue())
+    skipped = 0
+    for pos in range(len(raw)):
+        candidate = bytearray(raw)
+        candidate[pos] ^= 0xFF
+        try:
+            with Image.open(io.BytesIO(candidate)) as img:
+                img.verify()
+            with Image.open(io.BytesIO(candidate)) as img:
+                img.load()
+        except RuntimeError:
+            return bytes(candidate)
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+            skipped += 1
+    return bytes(raw[:81]) if skipped >= 0 else b''
+
+
+DAMAGED_PNG_CRC = damaged_png_crc_bytes()
+DAMAGED_AVIF = damaged_avif_bytes()
+DAMAGED_EPS = b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nundefined_op_xyz\nshowpage\n%%EOF\n'
 
 
 class M4bCoverBytesTests(unittest.TestCase):
@@ -30,6 +77,40 @@ class M4bCoverBytesTests(unittest.TestCase):
         for raw in (b'', b'not an image', self.image()[:-20]):
             with self.subTest(length=len(raw)), self.assertRaises(CoverValidationError):
                 get_normalized_cover(raw)
+
+    def test_damaged_png_avif_and_eps_decoder_errors_become_cover_validation_error(self):
+        expected = 'Cover must contain a complete, decodable image'
+        valid_png = self.image('PNG')
+        with self.subTest(case='png_bad_crc'):
+            with self.assertRaisesRegex(CoverValidationError, expected):
+                get_normalized_cover(DAMAGED_PNG_CRC)
+        if DAMAGED_AVIF:
+            with self.subTest(case='avif_real_runtime_error'):
+                with self.assertRaisesRegex(CoverValidationError, expected):
+                    get_normalized_cover(DAMAGED_AVIF)
+        with self.subTest(case='avif_runtime_error_patched'):
+            with patch.object(Image.Image, 'load', side_effect=RuntimeError('Failed to decode image: Missing or empty image item')):
+                with self.assertRaisesRegex(CoverValidationError, expected):
+                    get_normalized_cover(valid_png)
+        if shutil.which('gs'):
+            with self.subTest(case='eps_real_called_process_error'):
+                with self.assertRaisesRegex(CoverValidationError, expected):
+                    get_normalized_cover(DAMAGED_EPS)
+        with self.subTest(case='eps_called_process_error_patched'):
+            with patch.object(Image.Image, 'load', side_effect=subprocess.CalledProcessError(1, ['gs'])):
+                with self.assertRaisesRegex(CoverValidationError, expected):
+                    get_normalized_cover(valid_png)
+
+    @given(raw=st.binary(min_size=1, max_size=512))
+    @example(raw=DAMAGED_PNG_CRC)
+    @example(raw=DAMAGED_AVIF or b'not-an-avif')
+    def test_arbitrary_or_damaged_bytes_never_escape_cover_validation(self, raw):
+        try:
+            result = get_normalized_cover(raw)
+        except CoverValidationError:
+            return
+        self.assertIn(result['media_type'], ('image/png', 'image/jpeg'))
+        self.assertEqual(hashlib.sha256(result['data']).hexdigest(), result['sha256'])
 
     def test_non_png_image_is_normalized_as_rgb_jpeg(self):
         result = get_normalized_cover(self.image('GIF'))
