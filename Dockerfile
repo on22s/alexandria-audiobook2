@@ -9,11 +9,12 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies. The image uses the Python of Ubuntu, and pip
-# changes that one only with this setting.
+# changes that one only with this setting. requirements.txt has what qwen-tts
+# needs. Without --no-deps, it brings gradio and an older Pillow.
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 COPY app/requirements.txt app/constraints-fastapi.txt /alexandria/app/
 RUN pip install --no-cache-dir -r app/requirements.txt && \
-    pip install --no-cache-dir qwen-tts==0.1.1
+    pip install --no-cache-dir --no-deps qwen-tts==0.1.1
 
 # Copy application code
 COPY app/ /alexandria/app/

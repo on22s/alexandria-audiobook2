@@ -25,9 +25,12 @@ const environments = {
     venv: "env",
     get_constraints: () => "torch-constraints.txt",
     commands: [
-      "uv pip uninstall google-genai",
+      // An older version of the app installed gradio, and gradio brought orjson.
+      "uv pip uninstall google-genai gradio orjson",
       "uv pip install -r requirements.txt",
-      "uv pip install qwen-tts==0.1.1"
+      // requirements.txt has what it needs. Without --no-deps, it brings gradio
+      // back, and gradio brings an older Pillow.
+      "uv pip install --no-deps qwen-tts==0.1.1"
     ],
     errorsStop: "{{!local.fallback}}"
   },

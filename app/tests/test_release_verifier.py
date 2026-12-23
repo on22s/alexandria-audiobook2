@@ -90,13 +90,13 @@ class CiEnvParityTests(unittest.TestCase):
                                 self.assertNotRegex(install.group(1), requirement)
 
     def test_local_unit_shards_reads_shared_unit_test_requirements(self):
-        expected = Path(__file__).resolve().parent.parent / "requirements-test.txt"
-        self.assertTrue(expected.is_file())
+        app = Path(__file__).resolve().parent.parent
+        expected = [app / "requirements-test.txt", app / "requirements-test-gradio.txt"]
+        self.assertTrue(all(path.is_file() for path in expected))
         with patch.object(Path, "read_text", autospec=True, return_value="") as read_manifest:
             self.assertEqual([], local_unit_shards.get_unit_test_dependency_errors())
-        read_manifest.assert_called_once()
-        self.assertEqual(expected.resolve(), read_manifest.call_args.args[0].resolve())
-        self.assertEqual({"encoding": "utf-8"}, read_manifest.call_args.kwargs)
+        self.assertEqual(expected, [call.args[0].resolve() for call in read_manifest.call_args_list])
+        self.assertTrue(all(call.kwargs == {"encoding": "utf-8"} for call in read_manifest.call_args_list))
 
     def test_ci_runs_the_shared_release_verifier(self):
         workflow = self._workflow()

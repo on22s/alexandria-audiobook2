@@ -86,6 +86,8 @@ Pinokio 環境は Python 3.14 を使用します（Intel チップの Mac では
 
 Pinokio を使わずに Windows にインストールした場合は、[Python 3.14 へ移行するコマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を参照してください。`git pull` の後も Python 3.10 と 3.11 でアプリは起動しますが、テストとサポートの対象外です。
 
+その後に `git pull` を実行するたびに、アプリを停止し、[同じ節の最後にある更新コマンド](README.md#windows-without-pinokio-move-to-python-314)（英語）を実行してください。
+
 ### B：Google Colab
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)

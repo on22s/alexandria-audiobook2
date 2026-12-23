@@ -10,57 +10,13 @@
 # package==version    advisory    review date    reason
 # A deferral leaves the risk open. See #3285. The workflow retains the full JSON.
 
-# Pillow 13 requires Python 3.11. Gradio 6.17.3 requires Pillow below 13.
-# editor.upload_m4b_cover and epub_publication pass bytes to m4b_cover._get_cover_image.
-# Image.open detects the format before pixel checks. verify, load and exif_transpose
-# process the first frame. get_normalized_cover writes only JPEG or PNG.
-# Deferred decoder risks apply to untrusted covers even with byte and pixel limits.
-pillow==12.3.0	PYSEC-2026-4327	2026-12-20	Covers do not request raw P;2L or P;4L buffers. PCX uses its own decoder.
-pillow==12.3.0	PYSEC-2026-4328	2026-12-20	Cover output skips the libtiff memory encoder.
-pillow==12.3.0	PYSEC-2026-4326	2026-12-20	Cover processing skips rank filters.
-pillow==12.3.0	PYSEC-2026-4339	2026-12-20	Cover loading does not iterate to a wider frame.
-pillow==12.3.0	PYSEC-2026-4340	2026-12-20	Cover processing skips PILfont text measurement.
-pillow==12.3.0	PYSEC-2026-4343	2026-12-20	Windows cover loading can invoke the WMF and EMF renderer.
-pillow==12.3.0	PYSEC-2026-4334	2026-12-20	Cover output skips TIFF ColorMap encoding.
-pillow==12.3.0	PYSEC-2026-4337	2026-12-20	Cover loading does not seek later MPO or DCX frames.
-pillow==12.3.0	PYSEC-2026-4341	2026-12-20	Cover processing skips TarIO.
-pillow==12.3.0	PYSEC-2026-4330	2026-12-20	FlashPix cover decoding can reach JPEG tiles if olefile is installed.
-pillow==12.3.0	PYSEC-2026-4338	2026-12-20	Cover loading does not seek later Spider frames.
-pillow==12.3.0	PYSEC-2026-4335	2026-12-20	Image.open can parse an XBM cover header before size checks.
-pillow==12.3.0	PYSEC-2026-4336	2026-12-20	Covers do not export pixels to Arrow.
-pillow==12.3.0	PYSEC-2026-4331	2026-12-20	EXIF transpose does not use affine scaling or EXTENT.
-pillow==12.3.0	PYSEC-2026-4332	2026-12-20	Cover loading does not request JPEG draft scaling.
-pillow==12.3.0	PYSEC-2026-4329	2026-12-20	Cover processing skips ImageMorph operations.
-pillow==12.3.0	PYSEC-2026-4333	2026-12-20	IPTC cover loading can invoke Image.merge on decoded bands.
-pillow==12.3.0	PYSEC-2026-4342	2026-12-20	EXIF transpose can parse repeated markers in a PNG cover.
-pillow==12.3.0	PYSEC-2026-4363	2026-12-20	Cover output skips libtiff tag encoding.
-pillow==12.3.0	GHSA-p4wg-p73j-c528	2026-12-20	Cover output skips PDF append.
-pillow==12.3.0	GHSA-65qm-jvmh-6pqg	2026-12-20	Cover loading stops on a bomb error without seeking another GIF frame.
-pillow==12.3.0	GHSA-q45j-58j2-45rg	2026-12-20	Cover loading can decode short JPEG strips in TIFF.
-pillow==12.3.0	GHSA-462x-pgg6-55fp	2026-12-20	Cover loading can allocate TIFF tile buffers.
-pillow==12.3.0	GHSA-c6hw-5grf-ff96	2026-12-20	Cover loading can reach the TIFF tile and RGBA decoders.
-pillow==12.3.0	GHSA-vx6w-vv9f-6gvg	2026-12-20	Cover loading requests no EPS enlargement.
-pillow==12.3.0	GHSA-w889-685w-c8fh	2026-12-20	Cover input uses BytesIO without a user filename for Ghostscript.
-pillow==12.3.0	GHSA-j4m9-6w36-pw47	2026-12-20	Cover processing skips FreeType stroke drawing.
-pillow==12.3.0	GHSA-fc9g-5qg7-mf45	2026-12-20	Cover output skips GIF comment encoding.
-pillow==12.3.0	GHSA-22hg-r758-rrw9	2026-12-20	Cover loading does not count MIC frames.
-pillow==12.3.0	GHSA-74r2-7ff9-mjj2	2026-12-20	Image.open can concatenate GIF comments before size checks.
-pillow==12.3.0	GHSA-254f-3936-288h	2026-12-20	Cover output skips PDF object parsing for append.
-pillow==12.3.0	GHSA-jg86-v3jv-hrpm	2026-12-20	Cover output skips PDF save_all.
-pillow==12.3.0	GHSA-f2g6-542v-9j58	2026-12-20	Cover output skips PDF page tree rewriting.
-pillow==12.3.0	GHSA-5xm2-6676-qcp9	2026-12-20	Image.open can allocate the APNG disposal canvas before size checks.
-pillow==12.3.0	GHSA-gg2r-wvfm-q9rx	2026-12-20	Cover loading can expand MSP runs beyond the declared dimensions.
-pillow==12.3.0	GHSA-332p-7hrc-92wf	2026-12-20	Cover output skips TIFF writes to BytesIO.
-pillow==12.3.0	GHSA-24rc-8hj2-v98c	2026-12-20	Cover loading can expand BMP runs beyond the declared dimensions.
-pillow==12.3.0	GHSA-mrfp-p49p-3hf2	2026-12-20	Cover output skips the PDF append parser.
-pillow==12.3.0	GHSA-g7cr-3p24-7wf7	2026-12-20	JPEG cover output does not pass the ICC profile required with the comment.
-pillow==12.3.0	GHSA-78g4-xqwv-q3g8	2026-12-20	JPEG 2000 cover loading can invoke the bundled OpenJPEG decoder.
-pillow==12.3.0	GHSA-xcvg-w56q-r89m	2026-12-20	Cover output skips libtiff encoding.
-pillow==12.3.0	GHSA-wqgw-9xfh-qf2g	2026-12-20	Image.open and EXIF handling can parse overlapping TIFF tag data.
-pillow==12.3.0	GHSA-rr9w-vmjp-9cg9	2026-12-21	AA2 does not use ImageMath.
+# This audit uses Python 3.14. Python 3.10 can start the app until 2027-02-28 (#3923).
+# It keeps Pillow 12.3.0, because Pillow 13 requires Python 3.11, and filelock 4.1.0.
+# The open findings for both stay open there. A row for them would be stale here.
+pillow==13.0.0	GHSA-rr9w-vmjp-9cg9	2026-12-23	AA2 does not use ImageMath.
 
 # qwen-tts 0.1.1 pins Transformers 4.57.3 and Accelerate 1.12.0.
-# Qualify a new Qwen, Hub and Gradio stack on GPU before moving to Transformers 5.
+# Qualify a new Qwen and Hub stack on GPU before moving to Transformers 5.
 # Use trusted model repositories and training checkpoints.
 transformers==4.57.3	PYSEC-2025-217	2026-12-20	AA2 does not run the X-CLIP conversion script.
 transformers==4.57.3	PYSEC-2026-2290	2026-12-20	Qwen uses its own config. Generic AutoModel experiments could load LightGlue nested configs from a supplied model.
@@ -70,10 +26,3 @@ transformers==4.57.3	PYSEC-2026-3929	2026-12-20	distill_train saves tokenizer ch
 transformers==4.57.3	PYSEC-2026-4174	2026-12-20	from_pretrained can cache custom generation code before consent when loading a generative model.
 transformers==4.57.3	GHSA-p9cj-vqc4-6qf6	2026-12-21	AA2 does not run the transformers serve command.
 accelerate==1.12.0	PYSEC-2026-3804	2026-12-20	Qwen and PEFT use Transformers loading. No call found to Accelerate load_checkpoint_in_model or load_checkpoint_and_dispatch. No fix listed.
-
-# Gradio depends on orjson. external_tts_client uses gradio_client without Gradio server routes.
-# AA2 uses FastAPI without ORJSONResponse. PyPI lists no fix for these four findings.
-orjson==3.13.0	PYSEC-2026-4404	2026-12-20	No compact orjson.dumps list or tuple serialization found on the client path.
-orjson==3.13.0	PYSEC-2026-4405	2026-12-20	No released memoryview passed to orjson.loads on the client path.
-orjson==3.13.0	PYSEC-2026-4403	2026-12-20	No orjson.loads object key cache on the client path.
-orjson==3.13.0	PYSEC-2026-4406	2026-12-20	No compact orjson.dumps nested array serialization found on the client path.

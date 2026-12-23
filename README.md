@@ -177,7 +177,7 @@ This section is for an installation that you made yourself with `python -m venv`
    py -3.14 -m venv env
    env\Scripts\python -m pip install torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu126
    env\Scripts\python -m pip install -r requirements.txt
-   env\Scripts\python -m pip install qwen-tts==0.1.1
+   env\Scripts\python -m pip install --no-deps qwen-tts==0.1.1
    env\Scripts\python ..\tools\prepare_librosa_cache.py
    ```
 
@@ -196,6 +196,16 @@ To go back at any time, stop the app and run these commands in the `app` folder:
 rmdir /s /q env
 ren .env-previous env
 ```
+
+To update the packages after a later `git pull`, stop the app and run these commands in the `app` folder. They work with every Python that starts the app:
+
+```bat
+env\Scripts\python -m pip uninstall -y gradio orjson
+env\Scripts\python -m pip install -r requirements.txt
+env\Scripts\python -m pip install --no-deps qwen-tts==0.1.1
+```
+
+Always install `qwen-tts` with `--no-deps`. Without it, `pip` also installs `gradio`, which the app does not use, and an older Pillow with known security problems. `pip` can report that `qwen-tts` requires `gradio`, which is not installed. You can ignore that message.
 
 ## First launch: what to expect
 

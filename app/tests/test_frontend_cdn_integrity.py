@@ -99,7 +99,7 @@ class FrontendCdnIntegrityTests(unittest.TestCase):
         self.assertEqual([
             '/static/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js',
             '/static/vendor/marked-12.0.2/marked.umd.min.js',
-            '/static/vendor/dompurify-3.4.16/purify.min.js',
+            '/static/vendor/dompurify-3.5.2/purify.min.js',
         ], [s['src'] for s in vendors])
         for script in vendors:
             with self.subTest(src=script['src']):

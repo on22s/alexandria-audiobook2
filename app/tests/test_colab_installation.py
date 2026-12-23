@@ -47,26 +47,27 @@ class ColabInstallationTests(unittest.TestCase):
                 return calls, output.getvalue(), error
         return calls, output.getvalue(), None
 
-    def test_fresh_clone_installs_one_joint_requirement_set_in_kernel_python(self):
+    def test_fresh_clone_installs_the_requirements_then_qwen_tts_alone_in_kernel_python(self):
         calls, output, error = self.run_installer(False)
         self.assertIsNone(error)
         self.assertEqual(['git', 'clone', 'https://github.com/on22s/alexandria-audiobook2.git',
                           '/content/Alexandria'], calls[0][0])
         self.assertEqual([sys.executable, '-m', 'pip', 'install', '-r',
                           os.path.join('/content/Alexandria', 'app', 'requirements.txt'),
-                          'qwen-tts==0.1.1', 'pyngrok'], calls[1][0])
-        self.assertEqual(2, len(calls))
+                          'pyngrok'], calls[1][0])
+        self.assertEqual([sys.executable, '-m', 'pip', 'install', '--no-deps', 'qwen-tts==0.1.1'], calls[2][0])
+        self.assertEqual(3, len(calls))
         self.assertTrue(all(kwargs == {'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT,
                                       'encoding': 'utf-8', 'errors': 'replace'}
                             for argv, kwargs in calls))
         self.assertIn('Installation complete.', output)
-        self.assertEqual(2, output.count('command diagnostic'))
+        self.assertEqual(3, output.count('command diagnostic'))
 
     def test_existing_checkout_updates_before_installing(self):
         calls, output, error = self.run_installer(True)
         self.assertIsNone(error)
         self.assertEqual(['git', '-C', '/content/Alexandria', 'pull', '--ff-only'], calls[0][0])
-        self.assertEqual(2, len(calls))
+        self.assertEqual(3, len(calls))
         self.assertIn('Installation complete.', output)
 
     def test_git_failure_stops_before_pip_and_completion(self):
@@ -79,13 +80,14 @@ class ColabInstallationTests(unittest.TestCase):
                 self.assertNotIn('Installation complete.', output)
 
     def test_pip_failure_is_not_followed_by_other_installs_or_success(self):
-        for existing in (False, True):
-            with self.subTest(existing=existing):
-                calls, output, error = self.run_installer(existing, fail_at=2)
+        for existing, step, argument in ((False, 2, '-r'), (True, 2, '-r'),
+                                         (False, 3, '--no-deps'), (True, 3, '--no-deps')):
+            with self.subTest(existing=existing, step=step):
+                calls, output, error = self.run_installer(existing, fail_at=step)
                 self.assertIsInstance(error, subprocess.CalledProcessError)
-                self.assertEqual(2, len(calls))
-                self.assertIn('-r', error.cmd)
-                self.assertEqual(2, output.count('command diagnostic'))
+                self.assertEqual(step, len(calls))
+                self.assertIn(argument, error.cmd)
+                self.assertEqual(step, output.count('command diagnostic'))
                 self.assertNotIn('Installation complete.', output)
 
     def get_checked_install_command(self):

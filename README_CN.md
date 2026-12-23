@@ -85,6 +85,8 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 
 如果你在 Windows 上没有用 Pinokio 安装，请看[换到 Python 3.14 的命令](README.md#windows-without-pinokio-move-to-python-314)（英文）。`git pull` 之后，应用仍能用 Python 3.10 和 3.11 启动，但这两个版本已不再测试，也不再受支持。
 
+以后每次 `git pull` 之后，请停止应用，再运行[同一节末尾的更新命令](README.md#windows-without-pinokio-move-to-python-314)（英文）。
+
 ### 方式 B：Google Colab（无需安装）
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb)

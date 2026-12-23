@@ -697,6 +697,19 @@ receipts, and process ownership are this project's own design.
 
 ---
 
+## Libraries for the web page
+
+The page loads these files from `app/static/vendor/`. `app/static/vendor/provenance.json` has the address and the hash of each file.
+
+| Library | Version | Licence | Licence text |
+|---|---|---|---|
+| [Bootstrap](https://github.com/twbs/bootstrap) | 5.3.0 | MIT | `app/static/vendor/bootstrap-5.3.0/LICENSE` |
+| [DOMPurify](https://github.com/cure53/DOMPurify) | 3.5.2 | Apache-2.0 or MPL-2.0, used under Apache-2.0 | `app/static/vendor/dompurify-3.5.2/LICENSE` |
+| [Font Awesome Free](https://github.com/FortAwesome/Font-Awesome) | 6.0.0 | CC BY 4.0 for the icons, SIL OFL 1.1 for the fonts, MIT for the code | `app/static/vendor/font-awesome-6.0.0/LICENSE.txt` |
+| [marked](https://github.com/markedjs/marked) | 12.0.2 | MIT | `app/static/vendor/marked-12.0.2/LICENSE.md` |
+
+---
+
 ## Fonts for the PC-98 themes
 
 The PC-98 Light and PC-98 Dark themes (#3490) bundle two 16-dot bitmap-based fonts locally under `app/static/vendor/`, recorded in `app/static/vendor/provenance.json`.
