@@ -13,10 +13,9 @@
 [English](README.md) | [中文](README_CN.md) | [日本語](README_JA.md) | Español · [**Escucha una muestra (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 convierte un libro en un audiolibro con una voz distinta para
-cada personaje. Le das un archivo `.txt`, `.md`, `.epub` o un `.docx` compatible
-(el modo por lotes acepta `.txt`, `.md` y `.epub`); un modelo de lenguaje
-determina quién dice cada línea y cómo debería sonar; un modelo de texto a voz
-la lee; y obtienes un MP3 o un M4B con capítulos.
+cada personaje. Le das un archivo `.txt`, `.md`, `.epub` o un `.docx` compatible.
+Un modelo de lenguaje determina quién dice cada línea y cómo debería sonar, un modelo
+de texto a voz la lee, y obtienes un MP3 o un M4B con capítulos.
 
 - Anotación y revisión del guion con LLM en tres pasadas, con puntos de control, pausa y reanudación.
 - Qwen3-TTS local para voces CustomVoice, Clone, Voice Design y LoRA, además de grupos externos de Gradio para CustomVoice y Clone.
@@ -438,7 +437,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
   las decisiones de extracción sin cambiar el texto importado. Ver la
   [guía del informe de extracción de EPUB](docs/epub-extraction-report.md).
 - **First-person narrator**.
-- **Batch Mode** para varios archivos: ordena A→Z / Z→A / 1→10 / 10→1 / inverso, y elige
+- **Batch Mode** para varios archivos `.txt`, `.md` o `.epub` (los lotes no admiten `.docx`): ordena A→Z / Z→A / 1→10 / 10→1 / inverso, y elige
   qué pasa **When a saved script already exists**.
 - **Generate Annotated Script**, **Start over**, **Pause**, **Save snapshot**, **Cancel**,
   **Resume failed run**.
@@ -918,7 +917,7 @@ se indique otra cosa:
 | puerta de identidad, un adaptador | 2.0-2.7 min |
 | atribución de tres pasadas de un corte de novela de 40 ventanas, A3B local IQ2/IQ3 con razonamiento bajo | unos 30-50 min por novela |
 | Qwen3-14B Q4_K_M en llama.cpp, totalmente en la tarjeta | unos 32 tokens/s |
-| suite completa de pruebas unitarias (CPU, 23,124 pruebas en 1,842 módulos) | se ejecuta en 6 fragmentos de CI |
+| suite completa de pruebas unitarias (CPU, más de 23,000 pruebas) | se ejecuta en 6 fragmentos de CI |
 
 **Ajustes de lote:** sube Parallel Workers tanto como permita la memoria, Sub-batching activado y
 Compile Codec activado para libros largos (calentamiento de 30-60 s, luego decodificación 3-4× más rápida). Medido en la
@@ -1520,7 +1519,7 @@ Los cuerpos de solicitud son modelos Pydantic en `app/routers/*.py`: `GenerateSc
 alexandria-audiobook2/
 ├── app/
 │   ├── app.py                       # FastAPI app: routers, auth, static mount
-│   ├── routers/                     # 19 routers: system, script, scripts_library, voices,
+│   ├── routers/                     # routers: system, script, scripts_library, voices,
 │   │                                #   voice_library, voice_design, editor, lora, dataset_builder,
 │   │                                #   preparer, voicelab, benchmark, casting, character_roster,
 │   │                                #   project_scope, pronunciation_panel, sound_design,
@@ -1535,11 +1534,11 @@ alexandria-audiobook2/
 │   ├── project.py                   # chunks, batch rendering, merge, M4B, chapter export
 │   ├── train_lora.py, voice_reference.py, speaker_identity.py
 │   ├── verify_release.py            # release verifier
-│   ├── experiments/                 # 353 measurement scripts (lora_serving_eval, voice_drift,
+│   ├── experiments/                 # measurement scripts (lora_serving_eval, voice_drift,
 │   │                                #   aligned_japanese_accent, quote_segmenter, …)
 │   ├── tests/                       # unit tests; inventory in unit_test_inventory.json
 │   ├── static/index.html            # the single-page app (no build step)
-│   ├── static/js/*.js               # 46 frontend modules (app-core, app-scripts, app-workbench, …)
+│   ├── static/js/*.js               # frontend modules (app-core, app-scripts, app-workbench, …)
 │   └── requirements.txt, constraints-fastapi.txt
 ├── review_prompts.txt               # prompt template for the review pass
 ├── ab_test_runtime/experiments/     # every artifact cited in GOALS/RECIPES (indexed)

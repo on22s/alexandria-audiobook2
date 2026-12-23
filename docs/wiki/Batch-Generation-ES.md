@@ -4,6 +4,8 @@
 
 Cómo renderiza la app muchas líneas a la vez y cómo ajustarlo.
 
+Si generas guiones para varios libros a la vez con el **Modo por lotes** de la pestaña **Guion**, ten en cuenta que un lote acepta archivos `.txt`, `.md` y `.epub` y no admite `.docx` (sube los archivos `.docx` de uno en uno).
+
 ## Qué ruta toma tu renderizado
 
 | Modo TTS (Configuración) | qué hacen **Renderizar pendientes** / **Regenerar todo** |

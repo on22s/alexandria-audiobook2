@@ -12,7 +12,7 @@ Web 界面做的每一件事都是一次 HTTP 调用，所以应用可以被脚�
 - **认证：**默认关闭。如果你设置了 `ALEXANDRIA_AUTH_PASSWORD`，每个请求都需要 HTTP Basic 凭据——见 README 的 [Authentication](../../README.md#authentication-optional) 一节。
 - **后台任务：**长任务在后台启动。轮询 `GET /api/status/<task>` 直到 `running` 为 false，或用 `GET /api/status/eta` 查看正在运行的任务的进度和剩余时间。
 
-可以轮询的任务名（调用 `GET /api/status` 可动态列出全部 30 个已注册任务名）：
+可以轮询的任务名（调用 `GET /api/status` 可动态列出所有已注册任务名）：
 
 | task | 由什么启动 |
 |---|---|

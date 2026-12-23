@@ -26,7 +26,7 @@ OpenAPI schema at `/openapi.json` on a running app.
   `GET /api/status/<task>` until `running` is false, or `GET /api/status/eta` for the progress and
   time left of whatever is running.
 
-Task names you can poll (call `GET /api/status` to list all 30 registered task names dynamically):
+Task names you can poll (call `GET /api/status` to list all registered task names dynamically):
 
 | task | started by |
 |---|---|

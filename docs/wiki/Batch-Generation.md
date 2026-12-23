@@ -2,6 +2,8 @@
 
 How the app renders many lines at once, and how to tune it.
 
+If you are generating scripts for several books at once in the **Script** tab's **Batch Mode**, note that a batch accepts `.txt`, `.md`, and `.epub` files and does not take `.docx` (upload `.docx` files one book at a time).
+
 ## Which path your render takes
 
 | TTS mode (Setup) | what **Render Pending** / **Regenerate All** do |

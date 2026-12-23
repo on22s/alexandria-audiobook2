@@ -12,7 +12,7 @@
 
 [English](README.md) | [中文](README_CN.md) | 日本語 | [Español](README_ES.md) · [**音声サンプルを聴く (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
-Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上げるオーディオブックに変換します。`.txt`、`.md`、`.epub`、または対応する `.docx` ファイル（一括処理は `.txt`、`.md`、`.epub`）を読み込み、言語モデル（LLM）が話者と読み方を指定した台本を作成し、音声合成モデルが読み上げます。完成した音声は MP3 や章付きの M4B として書き出せます。
+Alexandria Audiobook2 は、本を登場人物ごとに異なる声で読み上げるオーディオブックに変換します。入力できる形式は `.txt`、`.md`、`.epub`、および対応する `.docx` ファイルです。言語モデル（LLM）が話者と読み方を決めた台本を作り、音声合成モデルが読み上げて、MP3 や章付きの M4B として書き出します。
 
 - チェックポイント、一時停止、再開に対応した 3 パスの LLM 台本作成・レビュー。
 - CustomVoice・Clone・Voice Design・LoRA 音声向けのローカル Qwen3-TTS と、CustomVoice・Clone 用の外部 Gradio プールに対応。

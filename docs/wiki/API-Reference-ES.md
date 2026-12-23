@@ -29,7 +29,7 @@ en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
   `GET /api/status/<task>` hasta que `running` sea false, o `GET /api/status/eta` para el progreso y el
   tiempo restante de lo que esté en ejecución.
 
-Nombres de tarea que puedes sondear (llama a `GET /api/status` para listar dinámicamente los 30 nombres registrados):
+Nombres de tarea que puedes sondear (llama a `GET /api/status` para listar dinámicamente todos los nombres registrados):
 
 | tarea | la inicia |
 |---|---|

@@ -13,10 +13,9 @@
 English | [中文](README_CN.md) | [日本語](README_JA.md) | [Español](README_ES.md) · [**Listen to a sample (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 turns a book into an audiobook with a different voice for
-every character. You give it a `.txt`, `.md`, `.epub`, or supported `.docx` file
-(batch mode accepts `.txt`, `.md`, and `.epub`); a language model
-works out who says each line and how it should sound; a text-to-speech model
-reads it; and you get an MP3 or a chaptered M4B.
+every character. You give it a `.txt`, `.md`, `.epub`, or supported `.docx` file.
+A language model works out who says each line and how it should sound, a
+text-to-speech model reads it, and you get an MP3 or a chaptered M4B.
 
 - Three-pass LLM script annotation and review with checkpoints, pause, and resume.
 - Local Qwen3-TTS for CustomVoice, Clone, Voice Design, and LoRA voices, plus external Gradio pools for CustomVoice and Clone.
@@ -496,7 +495,7 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
   extraction decisions without changing imported text. See the
   [EPUB extraction report guide](docs/epub-extraction-report.md).
 - **First-person narrator**.
-- **Batch Mode** for several files: sort A to Z / Z to A / 1 to 10 / 10 to 1 / reverse, and choose
+- **Batch Mode** for several `.txt`, `.md`, or `.epub` files (batches do not take `.docx`): sort A to Z / Z to A / 1 to 10 / 10 to 1 / reverse, and choose
   what happens **When a saved script already exists**.
 - **Generate Annotated Script**, **Start over**, **Pause**, **Save snapshot**, **Cancel**,
   **Resume failed run**.
@@ -980,7 +979,7 @@ stated otherwise:
 | identity gate, one adapter | 2.0–2.7 min |
 | three-pass attribution of a 40-window novel slice, local A3B IQ2/IQ3 at reasoning low | about 30–50 min per novel |
 | Qwen3-14B Q4_K_M in llama.cpp, fully on the card | about 32 tokens/s |
-| full unit-test suite (CPU, 23,124 tests across 1,842 modules) | runs across 6 CI shards |
+| full unit-test suite (CPU, more than 23,000 tests) | runs across 6 CI shards |
 
 **Batch settings:** raise Parallel Workers as far as memory allows, Sub-batching on, and
 Compile Codec on for long books (30–60 s warm-up, then 3–4× faster decoding). Measured on the
@@ -1802,7 +1801,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 alexandria-audiobook2/
 ├── app/
 │   ├── app.py                       # FastAPI app: routers, auth, static mount
-│   ├── routers/                     # 19 routers: system, script, scripts_library, voices,
+│   ├── routers/                     # routers: system, script, scripts_library, voices,
 │   │                                #   voice_library, voice_design, editor, lora, dataset_builder,
 │   │                                #   preparer, voicelab, benchmark, casting, character_roster,
 │   │                                #   project_scope, pronunciation_panel, sound_design,
@@ -1817,11 +1816,11 @@ alexandria-audiobook2/
 │   ├── project.py                   # chunks, batch rendering, merge, M4B, chapter export
 │   ├── train_lora.py, voice_reference.py, speaker_identity.py
 │   ├── verify_release.py            # release verifier
-│   ├── experiments/                 # 353 measurement scripts (lora_serving_eval, voice_drift,
+│   ├── experiments/                 # measurement scripts (lora_serving_eval, voice_drift,
 │   │                                #   aligned_japanese_accent, quote_segmenter, …)
 │   ├── tests/                       # unit tests; inventory in unit_test_inventory.json
 │   ├── static/index.html            # the single-page app (no build step)
-│   ├── static/js/*.js               # 46 frontend modules (app-core, app-scripts, app-workbench, …)
+│   ├── static/js/*.js               # frontend modules (app-core, app-scripts, app-workbench, …)
 │   └── requirements.txt, constraints-fastapi.txt
 ├── review_prompts.txt               # prompt template for the review pass
 ├── ab_test_runtime/experiments/     # every artifact cited in GOALS/RECIPES (indexed)
