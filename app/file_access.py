@@ -30,9 +30,10 @@ _MAX_WINDOWS_FOLDER = 247
 # Linux and macOS count bytes, and limit one name as well as the whole path.
 _MAX_POSIX_PATH = 4095 if sys.platform.startswith('linux') else 1023
 _MAX_POSIX_NAME = 255
-# The longest name that the app itself makes in the data folder:
-# designed_voices/previews/preview_<32 digits>.wav.pending.<32 digits>
-_LONGEST_DATA_NAME = 110
+# The longest name of a fixed length that the app makes in the data folder:
+# annotated_script.json.generation_checkpoint.json.parts-<32 digits>/.tmp_<8 characters>.json
+# The notes of an advanced persona run have longer names, with two digests of 64.
+_LONGEST_DATA_NAME = 106
 _MAX_FOLDER_ENTRIES = 1000
 
 # tools/i18n/extract_ui_catalog.py reads the English catalog from this table.

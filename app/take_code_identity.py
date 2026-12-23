@@ -79,6 +79,7 @@ _BOUNDARIES = {
         'speaker_identity.get_main_speaker_identity_key',
         'speaker_identity.get_normalized_speaker_label',
         'speaker_identity.get_speaker_identity_key',
+        'tts.get_shared_voice_name',
     ),
     'Reads, locks or saves the book around the render. It never opens the samples.': (
         'audio_generation_owner.ensure_audio_generation_book',

@@ -19,7 +19,7 @@ import gc
 import math
 import unicodedata
 import uuid
-from itertools import takewhile
+from itertools import pairwise, takewhile
 from review_startup import get_safe_error, get_safe_file_name
 from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pronunciation_context,
                            get_occurrence_pronunciation_inputs, get_pronunciation_text_digest,
@@ -85,7 +85,7 @@ from tts import (
     DEFAULT_PAUSE_MS,
     SAME_SPEAKER_PAUSE_MS,
                  voice_config_for_chunk, resolve_narrator_voice_config, get_resolved_speaker,
-                 get_chunk_render_voice_selection, get_seeded_batch_voice_config, get_chunk_voice_inputs)
+                 get_render_speaker, get_chunk_render_voice_selection, get_seeded_batch_voice_config, get_chunk_voice_inputs)
 from pydub import AudioSegment
 from render_failure_reason import get_render_failure_reason
 from timeline_anchors import ambiguous_uids, build_uid_index, full_uid_index_context, resolve_timeline_anchors
@@ -2981,7 +2981,7 @@ class ProjectManager:
                                  if type(batch_seed_value) is int and batch_seed_value >= 0 else None)
             chunk_voice_config = self.get_chunk_render_voice_config(
                 voice_config, speaker, chunk, index, batch_seed=render_batch_seed)
-            speaker_to_use = self._resolve_alias(speaker, chunk_voice_config)
+            speaker_to_use = get_render_speaker(speaker, voice_config, chunk_voice_config)
             if speaker_to_use != speaker:
                 print(f"Resolving alias: '{speaker}' -> '{speaker_to_use}'")
             if retry_budget is not None and retry_budget.requested_seed is None:
@@ -3836,7 +3836,7 @@ class ProjectManager:
         """
         positions = {id(row): position for position, row in enumerate(book)}
         located = [positions.get(id(row)) for row in chunks]
-        if None in located or any(b <= a for a, b in zip(located, located[1:])):
+        if None in located or any(b <= a for a, b in pairwise(located)):
             raise ValueError("Chapter rows changed during export. Retry the export.")
         present = set(located)
         groups, cursor = [], 0

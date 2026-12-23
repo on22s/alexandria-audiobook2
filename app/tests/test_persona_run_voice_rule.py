@@ -412,10 +412,11 @@ class PersonaRunCaseTests(unittest.TestCase):
                 with self.subTest(card=card, arguments=arguments):
                     saved = self.check((new,), {card: TRAINED}, [linked, new], arguments)
                     self.assertEqual(card, saved[linked]["alias_of"])
-        for outcome, kind in (("works", "clone"), ("preview", "design")):  # pip has a card of its own
+        # pip has a card of its own. Pip speaks with the one voice of both cards, and keeps it when its preview fails (#3698).
+        for outcome, new, field in (("works", ("Pip",), ("type", "clone")), ("preview", (), ("alias_of", "Pip."))):
             with self.subTest(outcome=outcome):
-                saved = self.check(("Pip",), {"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), outcomes=[outcome])
-                self.assertEqual(("Pip.", kind), (saved["pip"]["alias_of"], saved["Pip"]["type"]))
+                saved = self.check(new, {"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), outcomes=[outcome])
+                self.assertEqual(("Pip.", field[1]), (saved["pip"]["alias_of"], saved["Pip"][field[0]]))
         for target in ({}, "text"):  # the run links Mr Smith to a card without a voice, and makes one for MR. SMITH
             with self.subTest(target=target):
                 saved = self.check(("MR. SMITH",), {"Mr Smith": TRAINED, "Mr. Smith": target}, ("Mr Smith", "MR. SMITH"))
@@ -491,6 +492,10 @@ class PersonaRunCaseTests(unittest.TestCase):
     def test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice(self):
         saved = self.check(("Narrator",), {"NARRATOR": TRAINED}, ["Narrator"], ["--speaker", "Narrator"], renamed={3: "narrator"})
         self.assertEqual({"alias_of": "NARRATOR", "seed": -1}, saved["narrator"])
+
+    def test_a_run_for_somebody_else_adds_no_link_to_a_shared_voice(self):
+        saved = self.check(("ANN",), {"PIP": TRAINED, "Pip": TRAINED}, ["pip", "ANN"], ["--speaker", "ANN"])
+        self.assertEqual({"PIP", "Pip", "ANN"}, set(saved))
 
     def test_a_name_without_lines_keeps_its_voice(self):
         cards, speakers = {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ["Pip", "pip"]

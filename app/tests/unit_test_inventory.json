@@ -87,7 +87,8 @@
     , "tests.test_adapter_artifacts.PromotionArtifactTests.test_valid_promotion_preserves_original_backup_gate_and_receipt"
   ]
   , "test_adapter_checkpoint_transaction": [
-    "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation"
+    "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_a_voice_from_another_system_is_read_as_utf8_on_every_windows_code_page"
+    , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_failed_or_incomplete_staging_preserves_original_bundle_bytes"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_generation_identity_includes_each_serving_file_and_excludes_auxiliary_notes"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_hard_exit_before_commit_restores_original_after_commit_keeps_new_on_fresh_cli"
@@ -9340,6 +9341,7 @@
     , "tests.test_file_access.PosixAnswers.test_a_worker_that_cannot_write_its_checkpoint_gives_the_limit"
     , "tests.test_file_access.PosixAnswers.test_another_checkpoint_failure_is_not_changed"
     , "tests.test_file_access.PosixAnswers.test_other_failures_keep_their_reason_without_a_folder"
+    , "tests.test_file_access.ShortNames.test_the_copy_of_a_long_external_line_fits"
     , "tests.test_file_access.ShortNames.test_the_limit_counts_the_longest_name"
     , "tests.test_file_access.ShortNames.test_the_preview_of_an_external_voice_is_not_the_longest_name"
     , "tests.test_file_access.ShortNames.test_the_stage_of_an_upload_fits"
@@ -9364,7 +9366,8 @@
     , "tests.test_file_lock_ownership.FileLockOwnershipTests.test_waiting_threads_preserve_all_read_modify_write_updates"
   ]
   , "test_files_in_use": [
-    "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
+    "tests.test_files_in_use.LineFailureTests.test_no_answer_with_a_failed_line_names_a_folder"
+    , "tests.test_files_in_use.LongDataFolderTests.test_a_book_is_uploaded_saved_and_loaded"
     , "tests.test_files_in_use.LongDataFolderTests.test_a_name_that_is_still_too_long_is_refused_with_the_limit"
     , "tests.test_files_in_use.LongDataFolderTests.test_the_start_names_the_limit_and_no_folder"
     , "tests.test_files_in_use.MergeStatusTests.test_a_merge_in_a_folder_without_permission_names_no_folder"
@@ -9886,14 +9889,14 @@
     , "tests.test_gold_set_builder.ValidationTest.test_unanswered_rows_are_reported"
   ]
   , "test_gold_set_merge_evidence": [
-    "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_build_and_rejudge_preserve_prior_output_on_partial_serialization"
+    "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_a_failed_merge_write_preserves_prior_fixture_and_creates_no_partial_new_file"
+    , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_build_and_rejudge_preserve_prior_output_on_partial_serialization"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_fallback_fsync_failure_is_not_success"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_fallback_records_a_diagnostic"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_cross_device_merge_refusal_preserves_fixture_without_copy_fallback"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_custom_build_run_is_inferred_at_merge_and_root_provides_book_evidence"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_explicit_source_accepts_whole_book_name_and_preserves_custom_run"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_full_multiword_name_is_required_and_rejection_preserves_prior_artifact"
-    , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_partial_merge_serialization_preserves_prior_fixture_and_creates_no_partial_new_file"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_run_conflicts_and_unreadable_explicit_source_do_not_publish"
     , "tests.test_gold_set_merge_evidence.GoldMergeEvidenceTests.test_shared_writer_default_cross_device_fallback_still_publishes"
   ]
@@ -11820,10 +11823,12 @@
     , "tests.test_junction_guards.TrainingFolderTests.test_the_list_of_old_files_stops_at_a_junction"
     , "tests.test_junction_guards.VoiceFolderTests.test_a_batch_registration_refuses_its_folders"
     , "tests.test_junction_guards.VoiceFolderTests.test_a_naming_recovery_refuses_its_folders"
+    , "tests.test_junction_guards.VoiceFolderTests.test_a_new_version_of_a_voice_refuses_its_folders"
     , "tests.test_junction_guards.VoiceFolderTests.test_a_promoted_candidate_does_not_take_another_one_with_it"
     , "tests.test_junction_guards.VoiceFolderTests.test_a_rename_or_deletion_refuses_a_linked_voice"
     , "tests.test_junction_guards.VoiceFolderTests.test_deleting_the_old_version_of_one_voice_keeps_that_of_another"
     , "tests.test_junction_guards.VoiceFolderTests.test_the_evaluation_cleanup_keeps_the_best_candidate"
+    , "tests.test_junction_guards.VoiceFolderTests.test_the_first_version_of_a_voice_does_not_replace_a_link"
   ]
   , "test_label_graphify_opencode": [
     "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_bidirectional_calls_both_survive_degree_count_and_labeling"
@@ -13500,7 +13505,8 @@
     , "tests.test_mlx_reference_cache.ReferenceCacheTests.test_transcript_change_reencodes_but_keeps_prepared_audio_and_embedding"
   ]
   , "test_mlx_tts_backend": [
-    "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_lora_lines_go_through_the_worker_not_torch"
+    "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_a_designed_preview_is_written_under_a_short_name"
+    , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_lora_lines_go_through_the_worker_not_torch"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_batch_renders_each_line_through_the_worker"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_clone_reports_worker_cache_counts_to_diagnostics_and_custom_does_not"
     , "tests.test_mlx_tts_backend.MLXEngineDispatchTests.test_clone_voice_sends_the_resolved_reference"
@@ -13699,7 +13705,8 @@
     , "tests.test_morning_chain.MorningChainTests.test_success_commits_only_each_generated_output_preserving_other_sessions_index_and_work"
   ]
   , "test_mp3_backpressure": [
-    "tests.test_mp3_backpressure.Mp3BackpressureTests.test_custom_sources_keep_legacy_compatibility_path"
+    "tests.test_mp3_backpressure.Mp3BackpressureTests.test_a_layout_with_a_missing_field_is_refused"
+    , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_custom_sources_keep_legacy_compatibility_path"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_mastering_uses_final_encoded_file_and_preserves_old_file_on_failure"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_mp3_cancel_reaps_real_encoder_tree_and_preserves_previous_output"
     , "tests.test_mp3_backpressure.Mp3BackpressureTests.test_pcm_artifact_matches_native_promotion_trimming_and_pause_rules"
@@ -14162,18 +14169,23 @@
     , "tests.test_normalize_for_speech.SpeechEvidenceRegressionTests.test_inline_emphasis_is_not_list_evidence_but_bullets_and_tables_are"
     , "tests.test_normalize_for_speech.SpeechFormattingEvidenceTests.test_each_formatting_change_has_specific_evidence_and_second_pass_is_clean"
     , "tests.test_normalize_for_speech.TestIdempotence.test_applying_twice_changes_nothing"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_a_decimal_point_without_a_zero_reaches_the_voice"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_authored_repetition_reaches_the_shared_tts_normalizer_intact"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_dialogue_with_dashes_survives"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_dots_that_are_no_decimal_point_are_still_removed"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_ellipsis_is_preserved"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_empty_and_none_are_safe"
+    , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_other_numbers_with_a_point_stay_as_they_were"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_plain_sentence_is_unchanged"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_symbol_only_text_does_not_become_a_bare_period"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_terminal_punctuation_is_not_duplicated"
     , "tests.test_normalize_for_speech.TestLeavesProseAlone.test_typographic_quotes_are_preserved"
+    , "tests.test_normalize_for_speech.TestSpeechEvidence.test_a_compact_identifier_is_found_from_any_start"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_classifier_covers_locked_empirical_identifier_and_url_probes"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_identifiers_and_dates_are_preserved"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_result_reports_transformations_without_mutating_input"
     , "tests.test_normalize_for_speech.TestSpeechEvidence.test_risk_classifier_is_selective"
+    , "tests.test_normalize_for_speech.TestSpeechEvidence.test_the_time_for_a_long_identifier_does_not_grow_with_its_square"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_already_spelled_word_is_not_doubled"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_ampersand_is_spoken"
     , "tests.test_normalize_for_speech.TestSpokenSymbols.test_copyright_sign_is_spoken"
@@ -14186,9 +14198,12 @@
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_runs_of_marks_collapse"
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_standalone_asterisk_and_underscore_scene_breaks_still_work"
     , "tests.test_normalize_for_speech.TestStructuralMarks.test_the_measured_defect"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_a_damaged_line_that_ends_in_an_opening_mark_goes_by_its_words"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_authored_terminal_marks_survive_with_closing_marks_and_second_pass_is_clean"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_existing_full_stop_is_retained_and_not_reported_as_new"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_marks_that_close_speech_in_one_language_and_open_it_in_another"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_prepared_tts_input_preserves_measured_source_fragments"
+    , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_these_marks_do_not_change_how_a_book_is_cut_into_lines"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_clause_separator_with_whitespace_is_trimmed_without_period"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_colon_remains_an_authored_continuation"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_comma_and_semicolon_remain_authored_continuations"
@@ -14205,6 +14220,7 @@
   ]
   , "test_numbered_chapter_boundaries": [
     "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_a_heading_inside_an_open_single_quote_still_stays_joined"
+    , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_an_export_refuses_rows_that_moved_or_were_read_again"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_apostrophes_before_a_heading_do_not_block_the_split"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_balanced_context_away_from_heading_keeps_its_boundary"
     , "tests.test_numbered_chapter_boundaries.NumberedChapterBoundariesTests.test_balanced_single_quotes_before_a_heading_still_split"
@@ -14480,6 +14496,9 @@
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_failed_second_replace_restores_prior_files_or_absence_and_cleans_own_artifacts"
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_interrupt_between_replacements_restores_pair_and_propagates"
     , "tests.test_paired_json_recovery.PairedJsonRecoveryTests.test_serialization_failure_leaks_no_stage_and_never_changes_targets"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_a_save_does_not_write_each_value_on_its_own"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_a_value_that_cannot_be_saved_keeps_the_old_file"
+    , "tests.test_paired_json_recovery.SavedBytesTests.test_the_bytes_of_a_save"
   ]
   , "test_paragraph_followups": [
     "tests.test_paragraph_followups.ParagraphFollowupTests.test_cancel_after_skipped_whitespace_preserves_old_cast"
@@ -14774,7 +14793,7 @@
   ]
   , "test_pdnc_config_atomic_write": [
     "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_edit_stops_campaign_before_next_operation"
-    , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_serialization_preserves_original_valid_config"
+    , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_interrupted_save_preserves_original_valid_config"
     , "tests.test_pdnc_config_atomic_write.PdncConfigAtomicWriteTests.test_success_changes_both_models_and_preserves_unrelated_settings"
   ]
   , "test_pdnc_context_completion": [
@@ -14976,6 +14995,7 @@
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_name_without_a_voice_gets_its_own_and_not_that_of_another_spelling"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_name_without_lines_keeps_its_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_new_voice_of_a_card_with_an_old_link_is_saved"
+    , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_run_for_somebody_else_adds_no_link_to_a_shared_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_state_that_the_user_adds_during_the_run_is_no_skipped_change"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_state_that_the_user_deletes_during_the_run_stays_deleted"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_voice_that_the_user_gives_a_speaker_during_the_run_does_not_stop_the_save"
@@ -16097,9 +16117,20 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_overlap_user_names_never_split_origin_main_hosts"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
   ]
+  , "test_property_quote_seams": [
+    "tests.test_property_quote_seams.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+    , "tests.test_property_quote_seams.QuoteSeamTests.test_a_cut_never_parts_a_quote_from_its_words"
+    , "tests.test_property_quote_seams.QuoteSeamTests.test_a_straight_quote_after_words_closes_without_its_opening_quote"
+  ]
   , "test_property_recovery_boundaries": [
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
+  ]
+  , "test_property_shared_voice": [
+    "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_cards_speak_for_a_spelling_when_they_have_one_voice"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_the_resolved_line_names_the_same_card"
+    , "tests.test_property_shared_voice.SharedVoiceTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_speaker_identity": [
     "tests.test_property_speaker_identity.CanonicalEquivalenceTests.test_canonical_re_encodings_share_one_key"
@@ -16130,6 +16161,15 @@
     , "tests.test_property_speaker_identity_differential.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_split_review_reasons"
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
+  ]
+  , "test_property_speech_punctuation": [
+    "tests.test_property_speech_punctuation.ClosingMarkTests.test_quotes_never_decide_whether_a_full_stop_is_added"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_long_line_is_never_cut_after_the_point"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_point_directly_before_a_digit_stays"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_a_second_pass_changes_nothing_and_no_digit_is_lost"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_text_without_a_decimal_point_is_prepared_as_before"
+    , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
+    , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_prune_chain": [
     "tests.test_prune_chain.PruneChainTests.test_cached_report_without_metadata_fails_package_and_blocks_training"
@@ -20801,6 +20841,7 @@
     , "tests.test_sign_context.SignContextTests.test_a_whole_line_in_italics_or_quotation_marks_leaves_no_pause"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_line_is_read_like_a_divider"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_with_stars_makes_a_frame"
+    , "tests.test_sign_context.SignContextTests.test_emoji_and_arrows_make_a_frame"
     , "tests.test_sign_context.SignContextTests.test_emoji_rows_make_no_list"
     , "tests.test_sign_context.SignContextTests.test_every_mark_that_sets_a_star_off_makes_a_frame"
     , "tests.test_sign_context.SignContextTests.test_every_sign_in_a_frame_is_left_out_of_the_title"
@@ -20990,8 +21031,8 @@
     , "tests.test_single_voice_js.SingleVoiceJsTests.test_zero_line_speaker_modal_copy_is_honest"
   ]
   , "test_snapshot_atomic_write": [
-    "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_failed_replacement_preserves_old_snapshot_and_cleans_temporary_file"
-    , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_partial_serialization_failure_preserves_old_snapshot"
+    "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_a_full_disk_preserves_old_snapshot"
+    , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_failed_replacement_preserves_old_snapshot_and_cleans_temporary_file"
     , "tests.test_snapshot_atomic_write.SnapshotAtomicWriteTests.test_snapshot_bytes_preserve_deterministic_format"
   ]
   , "test_snapshot_publication_source": [
@@ -22895,6 +22936,8 @@
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_repeated_ascii_openers_in_multiline_dialogue_belong_to_the_next_words"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_sentence_preferences_only_choose_a_feasible_remaining_partition"
     , "tests.test_synthesis_windows.SynthesisWindowTests.test_small_ascii_partitions_match_independent_exhaustive_feasibility_oracle"
+    , "tests.test_synthesis_windows.SynthesisWindowTests.test_the_point_of_a_decimal_without_a_zero_stays_with_its_digits"
+    , "tests.test_synthesis_windows.SynthesisWindowTests.test_the_spaces_beside_a_quote_tell_whether_it_closes"
   ]
   , "test_synthesis_windows_controls_js": [
     "tests.test_synthesis_windows_controls_js.SynthesisWindowControlsTests.test_server_policy_roundtrip_disabled_preservation_errors_and_labels"
@@ -23100,7 +23143,8 @@
     , "tests.test_take_publication.TakePublicationTests.test_versioned_validator_reads_legacy_and_refuses_unknown"
   ]
   , "test_take_restoration": [
-    "tests.test_take_restoration.TakeRestorationTests.test_a_release_stops_a_restore_only_when_it_changes_audio_code"
+    "tests.test_take_restoration.TakeRestorationTests.test_a_line_of_a_third_spelling_restores_when_its_shared_voice_changes_later"
+    , "tests.test_take_restoration.TakeRestorationTests.test_a_release_stops_a_restore_only_when_it_changes_audio_code"
     , "tests.test_take_restoration.TakeRestorationTests.test_actual_process_death_during_restore_keeps_one_coherent_selection_and_retries"
     , "tests.test_take_restoration.TakeRestorationTests.test_cancelled_or_replaced_owner_at_final_capture_cannot_select"
     , "tests.test_take_restoration.TakeRestorationTests.test_capacity_refuses_before_loading_engine"
@@ -25472,6 +25516,7 @@
     "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_clearing_the_alias_in_the_tab_clears_it_in_the_file"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_renderer_resolves_the_saved_alias"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_saved_file_keeps_the_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_a_third_spelling_speaks_with_the_one_voice_of_the_others"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_an_ordinary_exact_alias_control_still_resolves"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_invisible_only_legacy_alias_is_ignored_by_render_but_still_invalid"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_narrator_script_variant_selects_the_configured_voice"
@@ -25480,6 +25525,7 @@
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_separately_configured_voices_keep_their_own_entries"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_stored_alias_and_member_names_never_use_script_fallback"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_the_saved_config_path_resolves_the_script_spelling_after_a_save"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_two_voices_are_never_chosen_between"
     , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_variant_roots_preserve_ambiguity_cycles_and_corrupt_entries"
   ]
   , "test_voice_analysis_cache": [
@@ -25749,6 +25795,14 @@
     , "tests.test_voice_collisions.SameVoiceTests.test_damage_in_another_entry_changes_nothing"
     , "tests.test_voice_collisions.SameVoiceTests.test_narrator_spellings_follow_the_renderer"
     , "tests.test_voice_collisions.SameVoiceTests.test_only_the_setting_a_voice_renders_from_counts"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_clip_belongs_to_the_line_when_a_saved_position_is_old"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_save_that_changes_no_voice_of_the_line_keeps_its_audio"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_a_whispered_line_is_no_second_voice"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_each_part_of_the_book_uses_its_own_version"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_every_line_that_audio_starts_with_is_rendered"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_the_page_shows_the_voice_that_the_line_gets"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_the_pronunciation_audition_speaks"
+    , "tests.test_voice_collisions.ThirdSpellingTests.test_two_voices_are_still_refused"
   ]
   , "test_voice_config_remap": [
     "tests.test_voice_config_remap.VoiceConfigRemapTests.test_cycles_raise_value_error_naming_the_cycle"

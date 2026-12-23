@@ -293,6 +293,27 @@ class TakeRestorationTests(unittest.TestCase):
             self.assertEqual(restored[KEY],origin[KEY])
 
     @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_a_line_of_a_third_spelling_restores_when_its_shared_voice_changes_later(self):
+        """#3698: two cards with one voice speak for `narrator`, and the book changes that voice on line 1."""
+        from publication_chunks import _matches_publication
+        card={'type':'custom','voice':'Eric','seed':42,'versions':{'older':{'type':'custom','voice':'Ryan'}},
+              'version_timeline':[{'from_index':0,'version_id':'older'},{'from_index':1,'version_id':None}]}
+        with self.prepared(chunk_changes={'speaker':'narrator'}) as args:
+            root,manager,_,request,origin,original,_,_,_=args
+            for spelling,same in (('Eric',True),('Dylan',False)):
+                voices={'NARRATOR':card,'Narrator':{**card,'voice':spelling}}
+                Path(manager.voice_config_path).write_text(json.dumps(voices))
+                with self.subTest(same=same):
+                    self.assertIs(same,_matches_publication(manager,origin,0,voices,origin[KEY]))
+                    if same:
+                        target=capture_restore_target(manager,0,request)
+                        try:
+                            restored=restore_editor_take(manager,0,request,target)
+                        except ValueError as refusal:
+                            self.fail(f'The restore was refused: {refusal}')
+                        self.assertEqual((root/restored['audio_path']).read_bytes(),original)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
     def test_legacy_v1_take_restores_when_current_evidence_matches(self):
         with self.prepared() as args:
             root,manager,_,request,_,original,_,_,saved=args
@@ -327,7 +348,7 @@ class TakeRestorationTests(unittest.TestCase):
                 return NativeRecoveryServingIdentity(take_code_identity.get_take_code_sha256(),'c'*64,'d'*64)
 
         saving=get_release()
-        ends="has_trailing_punctuation(text, '.!?。！？')"
+        ends="has_trailing_punctuation(text, '.!?。！？', also_closing)"
         audio_edit=get_release(('speech_policy',ends,ends.replace('？','？…')))
         other_edits=get_release(
             ('speech_policy','def is_sentence_terminated','# A new comment.\ndef get_new_value():\n    return 1\n\n\n'

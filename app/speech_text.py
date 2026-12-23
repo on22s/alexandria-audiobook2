@@ -12,7 +12,7 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            get_spoken_text_spacing, get_scene_break_text, get_inline_sign_text,
                            extract_delivery_cues, SCENE_BREAK_MARKER,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
-                           REPLACEMENT_CHARACTER, has_trailing_punctuation,
+                           REPLACEMENT_CHARACTER, TWO_WAY_QUOTES, has_trailing_punctuation,
                            is_sentence_terminated)
 
 # Unicode categories with no spoken form at all: symbols, private use,
@@ -29,7 +29,10 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
 _UNSPEAKABLE_CATEGORIES = UNSPEAKABLE_CATEGORIES
 
 _SPACE_RE = re.compile(r"[ \t]{2,}")
-_ORPHAN_PUNCT_RE = re.compile(r"(?:\.\s*){2,}")
+# A dot with a space before it and a digit right after it is a decimal point, as in
+# "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
+_ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
+_LEADING_DOTS_RE = re.compile(r"\A(?:[ \t\r\n]|\.(?!\d))+")
 _URL_RE = re.compile(
     r"(?:https?://|https?//|www\.)\S+|\b(?:[a-z0-9-]+\.)+"
     r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)(?![a-z0-9-])"
@@ -47,6 +50,24 @@ _COMPACT_IDENTIFIER_RE = re.compile(
     r"(?=[a-z0-9._:/-]*\d)[a-z0-9]+(?:[._:/-][a-z0-9]+)+\b",
     re.IGNORECASE)
 
+_COMPACT_TOKEN_RE = re.compile(r"\b[a-z0-9]+(?:[._:/-][a-z0-9]+)+\b", re.IGNORECASE)
+_COMPACT_RUN_RE = re.compile(r"[a-z0-9._:/-]+", re.IGNORECASE)
+
+
+def _has_compact_identifier(text):
+    """Whether _COMPACT_IDENTIFIER_RE matches anywhere in text, with one try for each run of its characters.
+
+    Its conditions look ahead to the end of the run, so a later start in the
+    same run never meets one that the first start does not.
+    """
+    run_end = 0
+    for token in _COMPACT_TOKEN_RE.finditer(text):
+        if token.start() >= run_end:
+            if _COMPACT_IDENTIFIER_RE.match(text, token.start()):
+                return True
+            run_end = _COMPACT_RUN_RE.match(text, token.start()).end()
+    return False
+
 
 def get_speech_risks(text):
     """Return evidence-backed categories that merit review, without mutation."""
@@ -54,7 +75,7 @@ def get_speech_risks(text):
     risks = []
     if _URL_RE.search(value):
         risks.append("url")
-    if (_LABELLED_IDENTIFIER_RE.search(value) or _COMPACT_IDENTIFIER_RE.search(value)
+    if (_LABELLED_IDENTIFIER_RE.search(value) or _has_compact_identifier(value)
             or _ISBN_RE.search(value)):
         risks.append("identifier")
     structural = re.sub(r"(?<!\w)(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?!\w)", r"\2", value)
@@ -203,11 +224,12 @@ def get_speech_normalization(text):
         # A broken lexicon must never stop a book generating.
         logging.getLogger(__name__).warning(
             "Pronunciation processing failed; continuing without substitutions: %s", error)
-    stripped = normalized.strip(" \t\r\n").lstrip(" .\t\r\n")
+    stripped = _LEADING_DOTS_RE.sub("", normalized.strip(" \t\r\n"))
     # A clause separator is an authored continuation cue. Adding a full stop
-    # after it creates malformed TTS input (",." / ";." / ":.").
-    appended_period = (bool(stripped) and not is_sentence_terminated(stripped)
-                       and not has_trailing_punctuation(stripped, ',;:…'))
+    # after it creates malformed TTS input (",." / ";." / ":."). At the end of a damaged
+    # line a two-way quote opens nothing, so the words before it decide here too.
+    appended_period = (bool(stripped) and not is_sentence_terminated(stripped, TWO_WAY_QUOTES)
+                       and not has_trailing_punctuation(stripped, ',;:…', TWO_WAY_QUOTES))
     bounded = stripped + "." if appended_period else stripped
     if bounded != normalized:
         transformations.append({"type": "normalized_sentence_boundary",

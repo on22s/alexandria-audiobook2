@@ -12,11 +12,13 @@ Most of these tests therefore check that normal text is left alone.
 """
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tts import normalize_for_speech
+from speech_policy import is_sentence_terminated
 from speech_text import get_speech_normalization, get_speech_preparation, get_speech_risks
 
 
@@ -131,6 +133,33 @@ class TestLeavesProseAlone(unittest.TestCase):
         self.assertEqual("I thought…", normalize_for_speech("I thought…"))
         self.assertEqual('“I thought…”', normalize_for_speech('“I thought…”'))
 
+    def test_a_decimal_point_without_a_zero_reaches_the_voice(self):
+        """#3904: `.45 caliber` was read as `45 caliber`."""
+        for text, spoken in (
+                (".45 caliber", ".45 caliber."), (" .45 caliber", ".45 caliber."), (".45-caliber rounds.", ".45-caliber rounds."),
+                (".45", ".45."), (".45 or .22?", ".45 or .22?"), ("Colt. .45 caliber, I think.", "Colt. .45 caliber, I think."),
+                ("Rates: 1. .5 percent 2. .25 percent", "Rates: 1. .5 percent 2. .25 percent."),
+                ("... .45 caliber", ".45 caliber."), ("He waited... .45 caliber.", "He waited. .45 caliber."),
+                ("***\n.45 caliber", ".45 caliber."), ("one ■■■ .45 caliber", "one. .45 caliber."),
+                (".٤٥ ملم", ".٤٥ ملم."), (".५ प्रतिशत", ".५ प्रतिशत.")):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+                self.assertEqual(spoken, normalize_for_speech(spoken))
+
+    def test_dots_that_are_no_decimal_point_are_still_removed(self):
+        for text, spoken in (
+                ("...45 men", "45 men."), ("..45 men", "45 men."), (". . . 45 men", "45 men."), (". . .45 men", "45 men."),
+                (". 45 men", "45 men."), (". . 45 men", "45 men."), ("He waited...45 men.", "He waited. 45 men."),
+                ("He waited. . .45 men.", "He waited. 45 men."), ("... and then", "and then."), ("...and then", "and then."),
+                (".and then", "and then."), (".NET is old.", "NET is old."), ("*** ...45 men", "45 men."), ("...", "")):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+
+    def test_other_numbers_with_a_point_stay_as_they_were(self):
+        for text in ("0.45 caliber.", "-.5 degrees.", "“.45 caliber.”", "….45 caliber.", "．４５ caliber.", "Version 1.2.3."):
+            with self.subTest(text=text):
+                self.assertEqual(text, normalize_for_speech(text))
+
     def test_empty_and_none_are_safe(self):
         self.assertEqual(normalize_for_speech(""), "")
         self.assertEqual(normalize_for_speech(None), None)
@@ -158,6 +187,32 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
                 self.assertFalse(first['changed'])
                 self.assertEqual([], first['transformations'])
                 self.assertEqual(first, get_speech_normalization(first['text']))
+
+    def test_marks_that_close_speech_in_one_language_and_open_it_in_another(self):
+        """#3905: German, Danish and Swiss closing quotes were read as text, and a full stop was added."""
+        for text in ('„Wirklich?“', '‚Wirklich?‘', '»Wirklich?«', '›Wirklich!‹', '‹Vraiment ?›', '„Er sagte: ‚Komm!‘“',
+                     '»Ich gehe,«', '„Ich gehe …“', '„Wer sagt: ‚Ja‘?“', '„Ja.“ '):
+            with self.subTest(text=text):
+                result = get_speech_normalization(text)
+                self.assertEqual(text.strip(), result['text'])
+                self.assertFalse(any(change.get('appended_period') for change in result['transformations']))
+        for text in ('„Ein Titel“', '‚Ja‘', '»Ein Titel«', '›Ja‹', '‹Oui›', '„Wer?“, fragte er'):
+            with self.subTest(text=text):
+                self.assertEqual(text + '.', normalize_for_speech(text))
+
+    def test_a_damaged_line_that_ends_in_an_opening_mark_goes_by_its_words(self):
+        """The mark itself is silent. What stands before it says whether a full stop is missing."""
+        for text, spoken in (('Wait. “', 'Wait. “'), ('She said, “', 'She said, “'), ('Attends ! «', 'Attends ! «'),
+                             ('Wait “', 'Wait “.'), ('Attends «', 'Attends «.'), ('Er rief „', 'Er rief „.')):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, normalize_for_speech(text))
+
+    def test_these_marks_do_not_change_how_a_book_is_cut_into_lines(self):
+        """A line cut in another place would lose its finished audio. `is_sentence_terminated` decides that."""
+        from project import _is_structural_text
+        for text in ('„Wirklich?“', '»Wirklich?«', '›Wirklich?‹'):
+            with self.subTest(text=text):
+                self.assertEqual((False, True), (is_sentence_terminated(text), _is_structural_text(text)))
 
     def test_whitespace_trim_reports_no_added_period_for_terminated_question(self):
         result = get_speech_normalization('  Why? \n')
@@ -285,6 +340,21 @@ class TestSpeechEvidence(unittest.TestCase):
             self.assertIn("identifier", get_speech_risks(text), text)
         for text in urls:
             self.assertIn("url", get_speech_risks(text), text)
+
+    def test_a_compact_identifier_is_found_from_any_start(self):
+        for text in ("-ab-123", ".ab-123", "foo--ab-123", "ab-c--12", "a..b-123", "a-b--c-d--123", "éab-cde-12", "ab-cd-٣", "x-y z-12345",
+                     "Kab-12", "ab-cd-e1é"):
+            with self.subTest(text=text):
+                self.assertEqual(["identifier"], get_speech_risks(text))
+        for text in ("a-1", "ab--1234", "well-known", "1-234567", "ab-cd ٣", "abc-é12", "ab_cd-ef-é1", "12--ab-cd"):
+            with self.subTest(text=text):
+                self.assertEqual([], get_speech_risks(text))
+
+    def test_the_time_for_a_long_identifier_does_not_grow_with_its_square(self):
+        started = time.perf_counter()
+        for text in ("a:" * 8000 + "!", "a:b::" * 8000):  # "-" costs _URL_RE more
+            self.assertEqual([], get_speech_risks(text))
+        self.assertLess(time.perf_counter() - started, 2)
 
 
 

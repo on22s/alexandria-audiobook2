@@ -953,15 +953,12 @@ class AtomicInventoryWriterTests(unittest.TestCase):
         from unittest.mock import patch
         import update_test_inventory as updater
         import utils
-        def broken_dump(data, handle, **kwargs):
-            handle.write('{"partial":')
-            raise ValueError("serialization interrupted")
         for operation, error in (("serialize", ValueError), ("replace", OSError)):
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp, "inventory.json")
                 prior = b'{"prior": ["retained"]}'
                 path.write_bytes(prior)
-                fault = (patch.object(utils.json, "dump", side_effect=broken_dump)
+                fault = (patch.object(utils.json, "dumps", side_effect=ValueError("serialization interrupted"))
                          if operation == "serialize" else
                          patch.object(utils.os, "replace", side_effect=OSError("disk failure")))
                 with patch.object(updater, "get_unit_test_inventory", return_value={"new": ["complete"]}), fault:
