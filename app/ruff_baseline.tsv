@@ -46,7 +46,7 @@ app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f
 app/attribution_prompt_variants.py	BLE001	013c84685fc6df3f	rolling_summary - Summary failure warns and keeps the previous context.
 app/audio_export.py	BLE001	c798ec1f4771b99a	write_pcm_wav - Close failure retained for the caller.
 app/audio_export_plan.py	B905	439c2154b9c3694d	Preserve zip truncation until input lengths are checked.
-app/audio_pcm_producer.py	B905	eddd7b6a5256c959 e17690274bc1e16b b6b536a6e8840432 01563af95d616476	Preserve zip truncation until input lengths are checked.
+app/audio_pcm_producer.py	B905	e17690274bc1e16b b6b536a6e8840432	Preserve zip truncation until input lengths are checked.
 app/audio_pcm_producer.py	BLE001	1251679a05209b31 1251679a05209b31	__exit__ - Best-effort cleanup preserves the primary outcome.
 app/audio_pcm_producer.py	BLE001	9e6fc951cdd0d139 9e6fc951cdd0d139	append - Best-effort cleanup preserves the primary outcome.
 app/audio_pcm_producer.py	S110	c4e1e0d565621634 c4e1e0d565621634	__exit__ - Best-effort cleanup preserves the primary outcome.
@@ -405,7 +405,7 @@ app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existi
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
 app/project.py	B904	ecc4f923a1d6c0b7 f9aa2ac281cb34b7	Preserve exception chains and existing error reporting.
-app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c d43cd50b9f0ad9d1	Preserve zip truncation until input lengths are checked.
+app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c	Preserve zip truncation until input lengths are checked.
 app/project.py	BLE001	c22772a344ba041c	_finalize_completed_chunk - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	72c5ca24171cda14	_finish_speech_retry_failure - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	7a9b54e5bc60eab9 fbb91829de637ae2	_generate_captured_chunk_audio - Boundary reports failure or records an unavailable result.

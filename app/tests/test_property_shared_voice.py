@@ -76,7 +76,7 @@ class SharedVoiceTests(unittest.TestCase):
         closest = [name for name in candidates if get_main_speaker_identity_key(name) == get_main_speaker_identity_key(speaker)]
         usable = [[name for name in names if all(tts.get_voice_sound(voices, name, line) for line in LINES)]
                   for names in (closest, candidates)]
-        expected = next((names for names, group in zip(usable, (closest, candidates))
+        expected = next((names for names, group in zip(usable, (closest, candidates), strict=True)
                          if names and is_one_voice(voices, group)), [speaker])
         self.assertIn(found, expected)
 

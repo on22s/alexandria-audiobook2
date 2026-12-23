@@ -1003,7 +1003,7 @@ class ThirdSpellingTests(RouteCase):
         requests = []
         engine = get_engine()
         engine._init_local_custom = lambda: SimpleNamespace(generate_custom_voice=lambda **request: (
-            requests.extend(zip(request["text"], request["speaker"])) or [np.full(4000, .1, dtype="float32")] * len(request["text"]), 16000))
+            requests.extend(zip(request["text"], request["speaker"], strict=True)) or [np.full(4000, .1, dtype="float32")] * len(request["text"]), 16000))
         manager.save_chunks([{**row, "status": "pending"} for row in manager.load_chunks()])
         self.replace(manager, engine=engine)
         with apply_test_module_providers({"torch": get_torch()}), contextlib.redirect_stdout(io.StringIO()):

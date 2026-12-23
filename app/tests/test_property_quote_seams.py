@@ -38,7 +38,7 @@ class QuoteSeamTests(unittest.TestCase):
             except ValueError:
                 continue
             for window in windows[:-1]:
-                for (start, end), closes in zip(inside, (False, True) * len(parts)):
+                for (start, end), closes in zip(inside, (False, True) * len(parts), strict=True):
                     parted = start < window.end <= end if not closes else start <= window.end < end
                     self.assertFalse(parted, (text[:window.end], text[window.end:], cap))
 
