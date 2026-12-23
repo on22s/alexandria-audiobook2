@@ -44,7 +44,7 @@ UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gra
 
 
 def _test_requirement_marker_matches(marker):
-    match = re.fullmatch(r'python_version\s*(==|!=|<=|>=|<|>)\s*["\'](\d+(?:\.\d+)*)["\']', marker.strip())
+    match = re.fullmatch(r'python_version\s*(==|!=|<=|>=|<|>)\s*["\'](\d+\.\d+)["\']', marker.strip())
     if not match:
         raise ValueError(f'Unsupported unit test dependency marker: {marker}')
     op, raw = match.groups()
