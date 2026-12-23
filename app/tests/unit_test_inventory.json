@@ -7165,6 +7165,7 @@
     "tests.test_editor_review_regressions.ConfigDefaultsRace.test_actual_configuration_loader_preserves_edits_during_both_fetches"
     , "tests.test_editor_review_regressions.EditorReviewRegressions.test_batch_staging_and_failed_preflight_do_not_select_an_active_book"
     , "tests.test_editor_review_regressions.EditorReviewRegressions.test_delete_receipt_binds_book_and_is_consumed_once"
+    , "tests.test_editor_review_regressions.EditorReviewRegressions.test_undo_restores_deleted_failed_line_with_path_in_error"
   ]
   , "test_editor_review_repairs": [
     "tests.test_editor_review_repairs.EditorReviewRepairTests.test_drawer_isolates_background_and_restores_existing_attributes"
@@ -15919,6 +15920,16 @@
     , "tests.test_promotion_receipt_provenance.PromotionReceiptProvenanceTests.test_receipt_identifies_selected_campaign_source_gate_and_installed_files"
     , "tests.test_promotion_receipt_provenance.PromotionReceiptProvenanceTests.test_unseen_comparison_evidence_keeps_original_rollback_score"
   ]
+  , "test_prompt_brace_validation": [
+    "tests.test_prompt_brace_validation.PromptBracePropertyTests.test_accepted_template_never_crashes_str_format"
+    , "tests.test_prompt_brace_validation.PromptBracePropertyTests.test_property_tests_use_the_shared_profile"
+    , "tests.test_prompt_brace_validation.PromptBracePropertyTests.test_unescaped_json_example_is_always_refused"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_all_four_languages_define_both_prompt_brace_error_keys"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_already_saved_bad_prompt_still_loads_and_fails_clearly_at_generation_start"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_canonical_step2_preset_with_json_braces_is_refused"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_doubled_braces_and_builtin_passage_instructions_are_accepted"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_prompt_config_and_save_endpoint"
+  ]
   , "test_prompt_defaults_recovery_js": [
     "tests.test_prompt_defaults_recovery_js.PromptDefaultsRecoveryJsTests.test_failed_load_retry_and_edits_preserved"
   ]
@@ -16174,7 +16185,9 @@
     , "tests.test_property_speaker_identity_differential.RecordedBaselineTests.test_tag_proof_and_gate_with_separate_accent_siblings"
   ]
   , "test_property_speaker_traits": [
-    "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_ages_never_block_gender_settling"
+    "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_early_time_skip_inside_initial_window_settles_at_transition"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_gender_reveal_hint_contract"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_ages_never_block_gender_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_genders_and_unknown_ages_never_block_age_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_property_tests_use_the_shared_profile"
   ]
@@ -21955,10 +21968,12 @@
     , "tests.test_speaker_traits.SummaryTest.test_a_time_skip_is_a_state_change"
     , "tests.test_speaker_traits.SummaryTest.test_ageless_is_a_flag_beside_the_age"
     , "tests.test_speaker_traits.SummaryTest.test_children_get_no_age_anchor_adults_and_teens_do"
+    , "tests.test_speaker_traits.SummaryTest.test_early_time_skip_inside_first_persist_window_settles_at_change_start"
     , "tests.test_speaker_traits.SummaryTest.test_established_traits_are_the_settled_current_state"
     , "tests.test_speaker_traits.SummaryTest.test_no_per_line_data_means_no_summary"
     , "tests.test_speaker_traits.SummaryTest.test_noisy_or_missing_other_trait_does_not_block_settling"
     , "tests.test_speaker_traits.SummaryTest.test_persistent_known_traits_fill_initial_unknowns_without_accepting_short_noise"
+    , "tests.test_speaker_traits.SummaryTest.test_possible_gender_reveal_flags_unknown_age_but_not_large_age_jump"
     , "tests.test_speaker_traits.SummaryTest.test_stray_labels_never_become_a_state"
     , "tests.test_speaker_traits.SummaryTest.test_unknowns_do_not_break_or_start_states"
     , "tests.test_speaker_traits.ValuesTest.test_age_is_the_voice_age_and_ageless_covers_appearance"
@@ -23224,6 +23239,7 @@
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_512_old_bundles_do_not_hide_newest_bundle"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_ensure_book_state_recovers_committed_and_aborted_pending_retired_bundles"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_hf_survivor_boundaries_and_rollback_invariants"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_list_ordering_pagination_multibook_filter_and_find_retired_validation"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_load_script_with_malformed_prior_state_does_not_crash_or_archive"
