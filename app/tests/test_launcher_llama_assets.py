@@ -33,7 +33,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
             script="""const d=require(process.argv[1]);const platform=process.argv[2],gpu=process.argv[3],input={};const out=d.run.filter(s=>!s.when||eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
             run=subprocess.run(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],capture_output=True,text=True,check=True)
             active=json.loads(run.stdout);self.assertEqual(1,len(active),(platform,gpu))
-            self.assertIn('llama-cpp-python[server]==0.3.23',active[0]['params']['message'])
+            self.assertIn('llama-cpp-python[server]==0.3.38',active[0]['params']['message'])
             self.assertIn('--no-binary llama-cpp-python',active[0]['params']['message'])
             intended='HIP' if (platform,gpu)==('linux','amd') else 'CUDA' if gpu=='nvidia' else 'METAL' if platform=='darwin' else None
             flags=str(active[0]['params'].get('env',{}))+active[0]['params']['message']
@@ -83,14 +83,14 @@ class LauncherLlamaAssetTests(unittest.TestCase):
                 env.update({k:v.replace('{{args.constraints}}','retained-constraints.txt') for k,v in selected['env'].items()})
                 result=run_bash_fixture(['-c',selected['message']],cwd=root,env=env,capture_output=True,text=True,check=True)
                 captured=json.loads(result.stdout.splitlines()[0])
-                self.assertEqual(['pip','install','llama-cpp-python[server]==0.3.23','--no-binary','llama-cpp-python'],captured['args'])
+                self.assertEqual(['pip','install','llama-cpp-python[server]==0.3.38','--no-binary','llama-cpp-python'],captured['args'])
                 self.assertEqual('retained-constraints.txt',captured['uv_constraint']);self.assertEqual(captured['uv_constraint'],captured['pip_constraint'])
                 if flag:self.assertIn('GGML_'+flag+'=ON',captured['cmake'])
                 else:self.assertEqual('-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',captured['cmake'])
                 if flag=='HIP':self.assertIn('AMDGPU_TARGETS=gfx1201',captured['cmake']);self.assertNotIn('gfx1100',captured['cmake'])
 
     # What users without an AMD card get, word for word (#3805 must not change it).
-    COMMAND='uv pip install llama-cpp-python[server]==0.3.23 --no-binary llama-cpp-python'
+    COMMAND='uv pip install llama-cpp-python[server]==0.3.38 --no-binary llama-cpp-python'
     OTHER_BACKENDS={('linux','nvidia'):'-DGGML_CUDA=ON',('win32','nvidia'):'-DGGML_CUDA=ON',('darwin','apple'):'-DGGML_METAL=ON',
                     ('linux','cpu'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',('win32','amd'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF'}
 

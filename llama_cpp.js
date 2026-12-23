@@ -1,5 +1,5 @@
 // Backend selection is shared by the app and the isolated AMD preparer.
-const command = "uv pip install llama-cpp-python[server]==0.3.23 --no-binary llama-cpp-python"
+const command = "uv pip install llama-cpp-python[server]==0.3.38 --no-binary llama-cpp-python"
 const step = (when, env, message = command) => ({
   when,
   method: "shell.run",
