@@ -306,7 +306,11 @@ class TakeRestorationTests(unittest.TestCase):
                 with self.subTest(same=same):
                     self.assertIs(same,_matches_publication(manager,origin,0,voices,origin[KEY]))
                     if same:
-                        restored=restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+                        target=capture_restore_target(manager,0,request)
+                        try:
+                            restored=restore_editor_take(manager,0,request,target)
+                        except ValueError as refusal:
+                            self.fail(f'The restore was refused: {refusal}')
                         self.assertEqual((root/restored['audio_path']).read_bytes(),original)
 
     @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')

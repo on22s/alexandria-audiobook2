@@ -1054,7 +1054,11 @@ class ThirdSpellingTests(RouteCase):
                        {"versions": {"delivery:old": {}}, "version_timeline": [{"from_index": 0, "version_id": "delivery:old"}]}):
             with self.subTest(damage=damage):
                 cast = editor._EditorDeliveryCast({"Jose": clip, "JOSE": {**clip, **damage}, "x": None})
-                self.assertIn("clone_ignores_delivery", cast.ensure_chunk_views(manager.load_chunks())[0])
+                try:
+                    view = cast.ensure_chunk_views(manager.load_chunks())[0]
+                except (AttributeError, IndexError, TypeError) as error:
+                    self.fail(f"The damaged card stopped the page: {error!r}")
+                self.assertIn("clone_ignores_delivery", view)
 
     def test_a_clip_belongs_to_the_line_when_a_saved_position_is_old(self):
         """The voices change at the row `u1`. One card still has the position from before a row was added."""

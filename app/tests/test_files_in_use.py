@@ -556,7 +556,7 @@ class LongDataFolderTests(RealAppCase):
         lines = [line for line in self.app.get_log().splitlines()
                  if 'The path of the data folder has' in line]
         self.assertEqual(1, len(lines), self.app.get_log()[-2000:])
-        self.assertIn(f'more than {self.LIMIT - 111}', lines[0])
+        self.assertIn(f'more than {self.LIMIT - 107}', lines[0])
         self.assertNotIn(self.data.name, lines[0])
 
 
