@@ -90,6 +90,33 @@ class BookPreflightApiTests(unittest.TestCase):
                 self.assertFalse(captured['private'].exists())
                 self.assertEqual(b'active book', active.read_bytes())
 
+    def test_a_worker_failure_names_no_folder(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            source = root / 'book.txt'; source.write_text('Original source.')
+            (root / 'config.json').write_text('{"llm_local":{"model_name":"fixture"}}')
+            (root / 'state.json').write_text(json.dumps({'input_file_path': str(source)}))
+            captured = {}
+            def schedule(tasks, name, callback, task, worker):
+                captured['worker'] = worker
+                return 'owned-claim'
+            for name, value in [('DATA_DIR', tmp), ('CONFIG_PATH', str(root / 'config.json')),
+                                ('get_active_book_id', lambda: 'fixture'),
+                                ('schedule_claimed_background_task', schedule)]:
+                stack.enter_context(patch.object(script, name, value))
+            app = FastAPI(); app.include_router(script.router); client = TestClient(app)
+            started = client.post('/api/generate_script/preflight', json={})
+            self.assertEqual(200, started.status_code, started.text)
+            state = {'logs': [], 'cancel': False}
+            failure = PermissionError(13, 'Permission denied', '/srv/PrivateShelf/python')
+            with patch.object(script, '_stream_subprocess_to_logs', side_effect=failure), \
+                    patch.dict(script.process_state, {'script': state}):
+                captured['worker']()
+            final = client.get('/api/generate_script/preflight/' + started.json()['job_id']).json()
+            self.assertEqual('failed', final['status'])
+            self.assertEqual('PermissionError (Permission denied)', final['error'])
+            self.assertEqual('Preflight failed: ' + final['error'], state['logs'][-1])
+
     def test_http_freezes_source_and_config_without_touching_full_book(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)

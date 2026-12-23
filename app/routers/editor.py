@@ -1,6 +1,7 @@
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
+from file_access import get_task_failure_text
 from review_startup import get_exception_evidence, get_path_free_text, get_safe_error, get_safe_file_name
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
@@ -269,8 +270,8 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             except Exception as error:
                 logger.error("Saved take restoration failed: %s", get_exception_evidence(error))
                 state['status'] = 'failed'
-                state['error'] = str(error)
-                state['logs'].append('Restoration refused: ' + get_path_free_text(error))
+                state['error'] = get_task_failure_text(error)
+                state['logs'].append('Restoration refused: ' + state['error'])
             finally:
                 state['running'] = False
 
@@ -1384,8 +1385,8 @@ async def outlier_check_endpoint(request: OutlierCheckRequest, background_tasks:
             state.update(status='cancelled', error=None)
             state['logs'].append(get_path_free_text(exc))
         except OutlierCheckError as exc:
-            state.update(status='failed', error=str(exc))
-            state['logs'].append(get_path_free_text(exc))
+            state.update(status='failed', error=get_task_failure_text(exc))
+            state['logs'].append(state['error'])
         except Exception as exc:
             logger.error("Outlier check failed: %s", get_exception_evidence(exc))
             state.update(status='failed', error='Outlier check failed; no results saved. Refresh and try again.')
@@ -1499,14 +1500,14 @@ async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks,
                 cancelled = not success and message == AUDIO_GENERATION_CANCELLED
                 _set_audio_task_state(
                     status="cancelled" if cancelled else ("done" if success else "failed"),
-                    error=None if success or cancelled else message)
+                    error=None if success or cancelled else _get_render_error(message))
                 if success:
                     log(f"Generation complete: {get_safe_file_name(message)}")
                 else:
                     log(f"Generation failed: {_get_render_log_reason(message)}")
             except Exception as exc:
                 logger.error("Single-chunk generation error: %s", get_exception_evidence(exc))
-                _set_audio_task_state(status="failed", error=str(exc))
+                _set_audio_task_state(status="failed", error=get_task_failure_text(exc))
                 log(f"Generation failed: {type(exc).__name__}")
             finally:
                 _set_audio_task_state(running=False)
@@ -1982,15 +1983,16 @@ def _start_merge_audio(background_tasks, request):
                     _set_audio_task_state(status="cancelled",
                                               logs_append="Merge cancelled")
                 else:
-                    _set_audio_task_state(status="failed", error=msg,
-                                              logs_append=f"Merge failed: {get_path_free_text(msg)}")
+                    reason = get_path_free_text(msg)
+                    _set_audio_task_state(status="failed", error=reason,
+                                              logs_append=f"Merge failed: {reason}")
             except Exception as e:
                 record_export_quality_error(quality_attempt, e)
                 cancelled = isinstance(e, (ExportCancelled, AudioGenerationCancelled))
+                reason = None if cancelled else get_task_failure_text(e)
                 _set_audio_task_state(
-                    status="cancelled" if cancelled else "failed",
-                    error=None if cancelled else str(e),
-                    logs_append='Merge cancelled' if cancelled else f"Merge error: {get_safe_error(e)}")
+                    status="cancelled" if cancelled else "failed", error=reason,
+                    logs_append='Merge cancelled' if cancelled else f"Merge error: {reason}")
                 if isinstance(e, WindowsOwnerCleanupError):
                     raise
             finally:
@@ -2036,6 +2038,17 @@ _FIXED_RENDER_REASONS = frozenset({
 })
 
 
+def _get_render_error(message):
+    """-> a render failure for the status: its fixed advice as written, the rest without folders."""
+    message = str(message)
+    if message in _RENDER_ACTIONS:
+        return message
+    for action in _RENDER_ACTIONS:
+        if message.endswith(" " + action):
+            return f"{get_path_free_text(message[:-len(action) - 1])} {action}"
+    return get_path_free_text(message)
+
+
 def _get_render_log_reason(message):
     if message in _FIXED_RENDER_REASONS:
         return message
@@ -2066,13 +2079,13 @@ def _set_audio_task_state(*, logs_append=None, **fields):
 def get_export_task_result(success, message):
     """Adapt the project's success flag and exact cancellation sentinel, not logs."""
     return {"status": "done" if success else ("cancelled" if message == "Export cancelled" else "failed"),
-            "message": str(message)}
+            "message": str(message) if success else get_path_free_text(message)}
 
 
 def get_export_task_error(error):
     if isinstance(error, (ExportCancelled, AudioGenerationCancelled)):
         return {'status': 'cancelled', 'message': 'Export cancelled'}
-    return {'status': 'failed', 'message': str(error)}
+    return {'status': 'failed', 'message': get_task_failure_text(error)}
 
 
 @router.post("/api/export_audacity")
@@ -2101,7 +2114,7 @@ async def export_audacity_endpoint(background_tasks: BackgroundTasks):
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["audacity_export"]["result"] = get_export_task_error(e)
-            process_state["audacity_export"]["logs"].append(f"Export error: {get_safe_error(e)}")
+            process_state["audacity_export"]["logs"].append(f"Export error: {get_task_failure_text(e)}")
         finally:
             process_state["audacity_export"]["running"] = False
 
@@ -2320,7 +2333,7 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["m4b_export"]["result"] = get_export_task_error(e)
-            process_state["m4b_export"]["logs"].append(f"Export error: {get_safe_error(e)}")
+            process_state["m4b_export"]["logs"].append(f"Export error: {get_task_failure_text(e)}")
             if isinstance(e, WindowsOwnerCleanupError):
                 raise
         finally:
@@ -2436,7 +2449,7 @@ async def export_chapters(request: ChapterExportRequest, background_tasks: Backg
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             publish(result=get_export_task_error(e))
-            log(f"Export error: {get_safe_error(e)}")
+            log(f"Export error: {get_task_failure_text(e)}")
             if isinstance(e, WindowsOwnerCleanupError):
                 raise
         finally:
@@ -2881,7 +2894,7 @@ def _is_current_readalong_generation(task_name, generation):
 def _readalong_task_error(error):
     if isinstance(error, (ExportCancelled, AudioGenerationCancelled)):
         return {'status': 'cancelled', 'message': 'Export cancelled'}
-    return {'status': 'failed', 'message': str(error)}
+    return {'status': 'failed', 'message': get_task_failure_text(error)}
 
 
 def _start_readalong_sidecar(background_tasks, request):
@@ -2935,7 +2948,7 @@ def _start_readalong_sidecar(background_tasks, request):
                     state["result"] = _readalong_task_error(e)
                     state["logs"].append('Read-along sidecar cancelled' if isinstance(
                         e, (ExportCancelled, AudioGenerationCancelled))
-                        else f"Read-along sidecar error: {get_safe_error(e)}")
+                        else f"Read-along sidecar error: {get_task_failure_text(e)}")
                 if isinstance(e, WindowsOwnerCleanupError):
                     raise
             finally:
@@ -3392,7 +3405,7 @@ def _start_readaloud_epub(background_tasks, request):
                         state["result"] = _readalong_task_error(e)
                         state["logs"].append('EPUB read-aloud cancelled' if isinstance(
                             e, (ExportCancelled, AudioGenerationCancelled))
-                            else f"EPUB read-aloud error: {get_safe_error(e)}")
+                            else f"EPUB read-aloud error: {get_task_failure_text(e)}")
                     if isinstance(e, WindowsOwnerCleanupError):
                         raise
                 finally:
@@ -3791,7 +3804,7 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
                 # Each batch owns its terminal status: a prior cancelled merge
                 # must not linger once this operation succeeds (R6).
                 status = "failed" if failed else ("cancelled" if cancelled else "done")
-                error = results["failed"][0][1] if results["failed"] else None
+                error = _get_render_error(results["failed"][0][1]) if results["failed"] else None
                 _set_audio_task_state(status=status, error=error,
                                           logs_append=msg)
                 if results["failed"]:
@@ -3799,7 +3812,7 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
                         _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
                 logger.error("Batch generation error: %s", get_exception_evidence(e))
-                _set_audio_task_state(status="failed", error=str(e),
+                _set_audio_task_state(status="failed", error=get_task_failure_text(e),
                                           logs_append=f"Batch generation error: {type(e).__name__}")
             finally:
                 _set_audio_task_state(running=False, cancel=False)
@@ -3861,7 +3874,7 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
                 if cancelled:
                     msg += f", {cancelled} cancelled"
                 status = "failed" if failed else ("cancelled" if cancelled else "done")
-                error = results["failed"][0][1] if results["failed"] else None
+                error = _get_render_error(results["failed"][0][1]) if results["failed"] else None
                 _set_audio_task_state(status=status, error=error,
                                           logs_append=msg)
                 if results["failed"]:
@@ -3869,7 +3882,7 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
                         _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
                 logger.error("Batch generation error: %s", get_exception_evidence(e))
-                _set_audio_task_state(status="failed", error=str(e),
+                _set_audio_task_state(status="failed", error=get_task_failure_text(e),
                                           logs_append=f"Batch generation error: {type(e).__name__}")
             finally:
                 _set_audio_task_state(running=False, cancel=False)
@@ -4034,7 +4047,7 @@ async def explain_report(filename: str, background_tasks: BackgroundTasks):
             state["status"] = "cancelled"
         except Exception as exc:
             state["status"] = "failed"
-            state["error"] = str(exc)
+            state["error"] = get_task_failure_text(exc)
             state["logs"].append(f"Report explanation failed: {type(exc).__name__}")
 
     run_id = schedule_claimed_background_task(background_tasks, "report_explanation", run)

@@ -30,6 +30,7 @@ from core import (
 )
 from dataset_metadata import get_sample_log_summary
 from dataset_publication import apply_dataset_publication
+from file_access import get_task_failure_text
 from review_startup import get_exception_evidence, get_safe_error, get_safe_file_name
 from utils import atomic_json_write
 from task_ownership import ensure_task_resources_available, TaskOwnershipBusy
@@ -743,7 +744,7 @@ def _generate_dataset_sample_sync(request: DatasetSampleGenRequest):
             state = _load_builder_state_for_generation(safe_name)
             samples = state.get("samples", [])
             if index < len(samples) and isinstance(samples[index], dict):
-                samples[index] = {**samples[index], "status": "error", "error": str(e)}
+                samples[index] = {**samples[index], "status": "error", "error": get_task_failure_text(e)}
                 state["samples"] = samples
                 _save_builder_state(safe_name, state)
                 committed, revision = samples[index], get_dataset_row_revision(samples[index])
@@ -907,7 +908,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
                     process_state["dataset_builder"]["logs"].append(
                         f"[ERROR] Sample {idx + 1} generation failed."
                     )
-                    samples_state[idx] = {**samples_state[idx], "status": "error", "error": str(e), "text": text, "emotion": emotion}
+                    samples_state[idx] = {**samples_state[idx], "status": "error", "error": get_task_failure_text(e), "text": text, "emotion": emotion}
 
                 state["samples"] = samples_state
                 _save_builder_state(safe_name, state)

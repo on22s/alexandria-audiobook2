@@ -65,7 +65,7 @@ def _write_design_preview(audio, previews_dir, target_rate=DESIGN_PREVIEW_RATE):
     _require_finite_samples(audio)
     filename = f"preview_{uuid.uuid4().hex}.wav"
     target_path = os.path.join(previews_dir, filename)
-    staging_path = os.path.join(previews_dir, f".{filename}.{uuid.uuid4().hex}.tmp.wav")
+    staging_path = os.path.join(previews_dir, f".{uuid.uuid4().hex}.tmp.wav")
     try:
         os.makedirs(previews_dir, exist_ok=True)
         try:

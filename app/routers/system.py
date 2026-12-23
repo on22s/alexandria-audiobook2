@@ -6,7 +6,7 @@ import math
 import os
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -19,6 +19,7 @@ from config_settings import (AppConfig, GenerationConfig, LLMConfig, PromptConfi
                              TTSConfig, backup_damaged_app_config, load_app_config,
                              load_app_config_result)
 from export_limits import MAX_PAUSE_MS
+import file_access
 from external_tts_client import (ExternalTTSClient, get_clone_delivery_state, get_external_tts_urls,
                                  get_external_tts_settings)
 from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
@@ -29,7 +30,7 @@ from llm_provider import (get_effective_authorization, is_api_key_reference,
 from device_utils import get_available_gpu_device, normalize_device
 from review_prompts import load_review_prompts
 from diagnostics import redact_text
-from review_startup import get_path_free_text, record_failure, redact_known_tokens
+from review_startup import get_path_free_text, get_safe_error, record_failure, redact_known_tokens
 from persona_prompts import load_persona_prompts
 from lmstudio_settings import (get_lmstudio_status, apply_lmstudio_settings, is_remote_llm,
                                get_failover_llm_config,
@@ -1116,6 +1117,9 @@ async def get_config():
     # unusable. The shared loader returns safe data plus warnings; merging here
     # supplies required sections without rewriting the damaged file during GET.
     load_result = load_app_config_result(CONFIG_PATH)
+    if load_result.read_error is not None:
+        # Defaults on the page would replace the real settings at the next save.
+        raise_unreadable_settings(load_result.read_error)
     loaded_config = load_result.data
     config = {**default_config, **loaded_config}
     configured_presets = config.get("prompt_presets") or []
@@ -1574,6 +1578,8 @@ async def preview_config(proposed: Any = Body(...)):
     try:
         config = AppConfig.model_validate(proposed)
         return await asyncio.to_thread(_get_config_preview_sync, config)
+    except AppError:
+        raise   # the saved settings could not be read; the form is not at fault
     except (ValidationError, HTTPException) as error:
         # Validation errors can include submitted credentials or URL text.
         raise HTTPException(status_code=400, detail=(
@@ -1585,21 +1591,77 @@ def _get_config_preview_sync(config):
     from config_change_preview import get_config_change_preview
     with file_lock(CONFIG_PATH):
         existing = load_app_config_result(CONFIG_PATH)
+        if existing.read_error is not None:
+            raise_unreadable_settings(existing.read_error)
         proposal = get_config_to_save(config, existing.data)
         return get_config_change_preview(existing, proposal, get_config_local_profile,
                                          exists=os.path.isfile(CONFIG_PATH))
 
 
+def raise_unreadable_settings(error):
+    """Report settings that could not be read, without calling them damaged."""
+    refusal = file_access.get_file_refusal(error, CONFIG_PATH)
+    if refusal is not None:
+        failure = AppError(409, refusal.message, key=refusal.key, values=refusal.values)
+        raise failure from error
+    name = os.path.basename(CONFIG_PATH)
+    raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
+                   key="error.settings.unreadable", values={"name": name}) from error
+
+
+def raise_settings_not_saved(problem, error=None):
+    """Say why the settings file could not be read or replaced, and that nothing was saved."""
+    name = os.path.basename(CONFIG_PATH)
+    if problem.kind == file_access.IN_USE:
+        raise AppError(409, f"The settings were not saved, because another program has the settings file {name} open. "
+                       "Close that program, then save again.",
+                       key="error.settings.file_in_use", values={"name": name}) from error
+    if problem.kind == file_access.READ_ONLY:
+        raise AppError(409, f"The settings were not saved, because the settings file {name} is read-only. "
+                       'Clear "Read-only" in the properties of the file, then save again.',
+                       key="error.settings.file_read_only", values={"name": name}) from error
+    raise AppError(409, "The settings were not saved, because the system did not let the app read or change the "
+                   f"settings file {name}. Check the permissions of the file and its folder, then save again.",
+                   key="error.settings.file_denied", values={"name": name}) from error
+
+
+@contextmanager
+def translate_settings_file_errors():
+    """Only a file problem becomes a refusal; a full disk and other faults stay as they are."""
+    try:
+        yield
+    except OSError as error:
+        problem = file_access.get_file_problem(error, CONFIG_PATH)
+        if problem is None:
+            raise
+        raise_settings_not_saved(problem, error)
+
+
+def load_config_for_save():
+    """The saved settings, for a save. The caller holds the config lock.
+
+    Unreadable settings refuse the save: a replacement would lose them.
+    """
+    existing = load_app_config_result(CONFIG_PATH)
+    if existing.read_error is not None:
+        with translate_settings_file_errors():
+            raise existing.read_error
+    return existing
+
+
 def apply_config_save(existing, normalized_config):
     """The caller holds the config lock; preserve existing damaged-file backup policy."""
-    if existing.needs_backup:
-        try:
-            backup_damaged_app_config(CONFIG_PATH)
-        except OSError as exc:
-            raise HTTPException(status_code=500,
-                                detail=f"Could not preserve damaged config before saving: {exc}") from exc
-    document = get_document_with_retained_cache(normalized_config.model_dump(), existing.data)
-    atomic_json_write(document, CONFIG_PATH, allow_nonatomic_fallback=False)
+    with translate_settings_file_errors():
+        if existing.needs_backup:
+            try:
+                backup_damaged_app_config(CONFIG_PATH)
+            except OSError as exc:
+                if file_access.get_file_problem(exc, CONFIG_PATH) is not None:
+                    raise
+                raise HTTPException(status_code=500, detail=(
+                    f"Could not preserve damaged config before saving: {get_safe_error(exc)}")) from exc
+        document = get_document_with_retained_cache(normalized_config.model_dump(), existing.data)
+        atomic_json_write(document, CONFIG_PATH, allow_nonatomic_fallback=False)
 
 
 def is_pronunciation_config_change(before, after):
@@ -1630,7 +1692,7 @@ def save_config_document(config):
     bound = (isinstance(manager, ProjectManager) and
              os.path.abspath(manager.config_path) == os.path.abspath(CONFIG_PATH))
     with file_lock(CONFIG_PATH):
-        existing = load_app_config_result(CONFIG_PATH)
+        existing = load_config_for_save()
         normalized = get_config_to_save(config, existing.data)
         if not bound:
             apply_config_save(existing, normalized)
@@ -1652,7 +1714,7 @@ def apply_pronunciation_config_change(config, manager):
     # approval from racing the configuration write and reset.
     with ensure_book_state(root, recover=False):
         with manager._chunks_lock, file_lock(manager.chunks_path), file_lock(CONFIG_PATH):
-            existing = load_app_config_result(CONFIG_PATH)
+            existing = load_config_for_save()
             normalized = get_config_to_save(config, existing.data)
             rows = []
             if (os.path.exists(manager.chunks_path) or
@@ -1671,7 +1733,7 @@ def apply_pronunciation_config_change(config, manager):
                 isinstance(active_policy, dict) and active_policy.get("enabled") is True)
         before = manager.get_pronunciation_preview_settings()["settings"] if dependent or windows_relevant else None
         with file_lock(CONFIG_PATH):
-            existing = load_app_config_result(CONFIG_PATH)
+            existing = load_config_for_save()
             normalized = get_config_to_save(config, existing.data)
             after = get_tts_model_settings(normalized.model_dump())
             requires_fence = (
@@ -1692,7 +1754,7 @@ def apply_pronunciation_config_change(config, manager):
             before = manager.get_pronunciation_preview_settings()["settings"]
             try:
                 with manager._chunks_lock, file_lock(manager.chunks_path), file_lock(CONFIG_PATH):
-                    existing = load_app_config_result(CONFIG_PATH)
+                    existing = load_config_for_save()
                     normalized = get_config_to_save(config, existing.data)
                     after = get_tts_model_settings(normalized.model_dump())
                     if get_pronunciation_model_context(before) != get_pronunciation_model_context(after):
@@ -1700,6 +1762,11 @@ def apply_pronunciation_config_change(config, manager):
                                 if os.path.exists(manager.chunks_path) or
                                 os.path.exists(get_chunk_status_journal_path(manager.chunks_path)) else [])
                         if any(is_pronunciation_settings_dependent(row) for row in rows):
+                            # The lines lose their audio first, so refuse here if
+                            # the settings cannot be saved after that (#3838).
+                            problem = file_access.get_change_problem(CONFIG_PATH)
+                            if problem is not None:
+                                raise_settings_not_saved(problem)
                             manager._apply_pronunciation_settings_invalidation_locked(before, after)
                     apply_config_save(existing, normalized)
             except OSError as error:

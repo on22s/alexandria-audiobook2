@@ -2,6 +2,7 @@ from book_state_transaction import ensure_saved_book_state, reuse_book_state
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from script_recovery_facts import get_saved_script_recovery_manifest
 from review_report import save_review_report
+from file_access import get_task_failure_text
 from book_state_transaction import (ensure_book_state, apply_book_input_selection,
                                      apply_book_state_locked, get_book_operation_token,
                                      book_operator_locked, cancel_book_worker_handoff_locked,
@@ -3357,7 +3358,7 @@ def start_book_preflight(background_tasks, request):
                     result["summary"] = summary
                     result["status"] = "complete" if code == 0 and summary["status"] == "complete" else "failed"
             except Exception as exc:
-                result.update(status="failed", error=redact_text(str(exc)))
+                result.update(status="failed", error=redact_text(get_task_failure_text(exc)))
                 state["logs"].append(f"Preflight failed: {result['error']}")
             finally:
                 state["status"] = result["status"]

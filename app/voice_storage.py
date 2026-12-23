@@ -19,7 +19,7 @@ def raise_book_fault(error):
     if fault is None:
         return
     if fault.key:
-        raise AppError(fault.status_code, fault.detail, key=fault.key) from error
+        raise AppError(fault.status_code, fault.detail, key=fault.key, values=fault.values) from error
     logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
                    values={'detail': fault.detail}) from error

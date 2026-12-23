@@ -239,7 +239,7 @@ class DatasetBuilderRegressionTests(unittest.TestCase):
     def test_generation_failure_preserves_row_and_prior_audio(self):
         old_audio = self.root / "voice/sample_000.wav"
         old_audio.write_bytes(b"prior audio")
-        engine = SimpleNamespace(generate_voice_design=Mock(side_effect=RuntimeError("generation failed")))
+        engine = SimpleNamespace(generate_voice_design=Mock(side_effect=RuntimeError("generation failed for /srv/PrivateShelf/voice.pt")))
         manager = SimpleNamespace(get_engine=lambda: engine)
         request = dataset_builder.DatasetSampleGenRequest(
             dataset_name="voice", sample_index=0, description="new voice", text="New text", seed=9)
@@ -256,7 +256,7 @@ class DatasetBuilderRegressionTests(unittest.TestCase):
             if key != "status":
                 self.assertEqual(value, updated.get(key), key)
         self.assertEqual("error", updated["status"])
-        self.assertEqual("generation failed", updated["error"])
+        self.assertEqual("generation failed for voice.pt", updated["error"])
         self.assertEqual(b"prior audio", old_audio.read_bytes())
         self.assertFalse(dataset_builder.process_state["dataset_builder"]["running"])
 

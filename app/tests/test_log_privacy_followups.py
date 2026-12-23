@@ -42,6 +42,7 @@ PRIVATE = "PrivateShelf"
 PATH = f"/srv/{PRIVATE} Books/voice.pt"
 URL = "https://tts.invalid:7860/privateEndpoint"
 MESSAGE = f"Cannot open {PATH} at {URL}"
+SAFE_MESSAGE = 'Cannot open voice.pt at <redacted>'
 SENTENCE = "A synthetic private sentence slipped into this reply."
 
 
@@ -1430,12 +1431,13 @@ class EditorLogs(unittest.TestCase):
     def run_job(self, task):
         self.jobs.pop()()
         state = self.states[task]
-        self.assertNotIn(PRIVATE, str(state['logs']))
-        self.assertNotIn('tts.invalid', str(state['logs']))
-        self.assertNotIn('privateEndpoint', str(state['logs']))
+        # The page shows the status and the log, so neither names a folder (#3840).
+        self.assertNotIn(PRIVATE, str(state))
+        self.assertNotIn('tts.invalid', str(state))
+        self.assertNotIn('privateEndpoint', str(state))
         return state
 
-    def test_render_workers_keep_raw_error_only_in_status(self):
+    def test_render_workers_keep_the_reason_in_status_without_its_folder(self):
         for endpoint, method in [(editor.generate_chunk_endpoint, 'generate_chunk_audio'),
                                  (editor.generate_batch_endpoint, 'generate_chunks_parallel'),
                                  (editor.generate_batch_fast_endpoint, 'generate_chunks_batch')]:
@@ -1450,7 +1452,7 @@ class EditorLogs(unittest.TestCase):
                     with self.assertLogs(editor.logger, 'ERROR') if raised else nullcontext() as captured:
                         state = self.run_job('audio')
                     self.assertEqual('failed', state['status'])
-                    self.assertEqual(MESSAGE, state['error'])
+                    self.assertEqual(SAFE_MESSAGE, state['error'])
                     if raised:
                         self.assertNotIn(PRIVATE, str(captured.output))
                         self.assertIn('RuntimeError', str(captured.output))
@@ -1482,7 +1484,8 @@ class EditorLogs(unittest.TestCase):
                     state = self.run_job('audio')
                     cancelled = single and message == editor.AUDIO_GENERATION_CANCELLED
                     self.assertEqual('cancelled' if cancelled else 'failed', state['status'])
-                    self.assertEqual(None if cancelled else message, state['error'])
+                    # The advice stays as written, also "voice/model asset".
+                    self.assertEqual(None if cancelled else message.replace(MESSAGE, SAFE_MESSAGE), state['error'])
                     self.assertIn('failed: ' + expected, state['logs'][-1])
                     self.assertNotIn(SENTENCE, str(state['logs']))
 
@@ -1536,8 +1539,8 @@ class EditorLogs(unittest.TestCase):
              self.assertLogs(editor.logger, 'ERROR') as captured:
             asyncio.run(editor.restore_take_snapshot(0, Mock(), None))
             state = self.run_job('audio')
-        self.assertIn(PATH, state['error'])
-        self.assertIn('Restoration refused:', state['logs'][-1])
+        self.assertEqual('PermissionError (denied)', state['error'])
+        self.assertEqual('Restoration refused: PermissionError (denied)', state['logs'][-1])
         self.assertIn('PermissionError', str(captured.output))
         self.assertIn('editor.py', str(captured.output))
         self.assertNotIn('Traceback (most recent', str(captured.output))
@@ -1570,7 +1573,9 @@ class EditorLogs(unittest.TestCase):
                     self.assertIn('Reading voice.pt', state['logs'])
                     if key == 'chapter_export':
                         self.assertIn('Writing chapter 3 (1/12)', state['logs'])
-                    self.assertIn(PATH, state['error'] if key == 'audio' else state['result']['message'])
+                    reason = 'PermissionError (denied)' if raised else SAFE_MESSAGE
+                    self.assertEqual(reason, state['error'] if key == 'audio' else state['result']['message'])
+                    self.assertTrue(state['logs'][-1].endswith(': ' + reason), state['logs'][-1])
 
     def test_epub_progress_is_safe_in_live_and_saved_logs(self):
         def build(manager, cancel, progress, **kwargs):
@@ -1583,7 +1588,7 @@ class EditorLogs(unittest.TestCase):
             editor._start_readaloud_epub(None, None)
             state = self.run_job('readaloud_epub')
             self.assertIn('Reading voice.pt', state['logs'])
-            self.assertEqual(MESSAGE, state['result']['message'])
+            self.assertEqual(SAFE_MESSAGE, state['result']['message'])
             saved = Path(tmp, 'readaloud_epub-latest.log').read_text(encoding='utf-8')
             self.assertIn('Reading voice.pt', saved)
             self.assertNotIn(PRIVATE, saved)
@@ -1636,6 +1641,7 @@ class EditorLogs(unittest.TestCase):
                     self.assertIn('Cannot open voice.pt at <redacted>', state['logs'])
                 else:
                     self.assertEqual('failed', state['status'])
+                    self.assertEqual(state['logs'][-1], state['error'])
                 if captured:
                     self.assertNotIn(PRIVATE, str(captured.output))
 
@@ -1644,7 +1650,7 @@ class EditorLogs(unittest.TestCase):
                 return_value={'incomplete': False, 'content': ''}), patch.object(editor, '_llm_summarize_report',
                 side_effect=RuntimeError(MESSAGE)):
             asyncio.run(editor.explain_report('report.md', None))
-            self.assertEqual(MESSAGE, self.run_job('report_explanation')['error'])
+            self.assertEqual(SAFE_MESSAGE, self.run_job('report_explanation')['error'])
 
 
 class RouteRedactionTests(unittest.TestCase):

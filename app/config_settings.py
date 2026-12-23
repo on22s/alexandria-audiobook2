@@ -32,7 +32,11 @@ class ConfigWarning:
 class AppConfigLoadResult:
     data: dict
     warnings: tuple[ConfigWarning, ...]
+    # Damaged: the contents were read and they are bad.
     needs_backup: bool = False
+    # The file is there but it could not be read, so nothing is known about
+    # its contents. It must not be replaced or called damaged (#3838).
+    read_error: OSError | None = None
 
 
 class LLMConfig(BaseModel):
@@ -499,8 +503,13 @@ def load_app_config_result(path: str) -> AppConfigLoadResult:
     try:
         with open(path, "r", encoding="utf-8") as config_file:
             loaded = json.load(config_file)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        logger.warning("Corrupted/unreadable JSON at %s, using defaults: %s", path, exc)
+    except OSError as exc:
+        logger.warning("Could not read %s, using defaults: %s", os.path.basename(path), exc.strerror)
+        return AppConfigLoadResult(
+            {}, (ConfigWarning("$", "Configuration file could not be read"),), read_error=exc
+        )
+    except ValueError as exc:
+        logger.warning("Damaged JSON in %s, using defaults: %s", os.path.basename(path), exc)
         return AppConfigLoadResult(
             {}, (ConfigWarning("$", "Configuration file could not be read"),), True
         )
@@ -581,8 +590,8 @@ def load_app_config(path: str, *, for_update=False) -> dict:
     The result is JSON-native, so a caller may write it back unchanged.
     """
     result = load_app_config_result(path)
-    if for_update and result.needs_backup:
-        raise ValueError(f"Cannot update unreadable or damaged configuration: {path}")
+    if for_update and (result.needs_backup or result.read_error is not None):
+        raise ValueError(f"Cannot update unreadable or damaged configuration: {os.path.basename(path)}")
     return _to_plain(result.data)
 
 

@@ -165,6 +165,22 @@ class RunHistoryTests(unittest.TestCase):
                     update_run(history_dir, run_id, {"stages": [{"status": "failed"}]})
             self.assertEqual(before, get_run(history_dir, run_id))
 
+    def test_a_failed_run_keeps_its_reason_without_a_folder(self):
+        key = "test_run_history_path"
+        failure = PermissionError(13, "Permission denied", "/srv/PrivateShelf/audiobook.mp3")
+        core.process_state[key] = {"running": True, "logs": [], "process": None}
+        try:
+            with tempfile.TemporaryDirectory() as history_dir, \
+                 patch.object(core, "RUN_HISTORY_DIR", history_dir):
+                core._run_claimed_background_task(key, Mock(side_effect=failure))
+                [run] = list_runs(history_dir)
+        finally:
+            core.process_state.pop(key, None)
+        # Windows has a sentence for the user. Linux and macOS keep the short reason.
+        reason = ("The system did not let the app change audiobook.mp3. Check the permissions of the file, "
+                  "then try again.") if os.name == "nt" else "PermissionError (Permission denied)"
+        self.assertEqual(("failed", reason), (run["status"], run["error"]))
+
     def test_startup_marks_only_running_records_interrupted(self):
         with tempfile.TemporaryDirectory() as history_dir:
             running_id = start_run(history_dir, "voicelab")

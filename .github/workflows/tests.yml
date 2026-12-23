@@ -478,6 +478,24 @@ jobs:
           PYTHONUTF8: '1'
           PYTHONIOENCODING: utf-8
         run: python tests/native_windows_readiness_checks.py --json-report native_windows_readiness_result.json
+      - name: Install FFmpeg for the native checks of the real app
+        if: ${{ !cancelled() }}
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"
+      - name: Verify the FFmpeg executables for the native checks of the real app
+        if: ${{ !cancelled() }}
+        run: python -c "import subprocess; subprocess.run(['ffmpeg', '-version'], check=True); subprocess.run(['ffprobe', '-version'], check=True)"
+      # The real app in a process of its own, with files that are read-only,
+      # open in another program or deep in a long folder (#3836 to #3840).
+      - name: Verify the app with Windows files in use, read-only files and a long folder
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: .
+        run: python -m unittest tests.test_files_in_use tests.test_windows_read_only_file tests.test_file_access -v
+      - name: Verify the app with Windows files in use that have no Linux counterpart
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: .
+        run: python tests/native_windows_files_in_use_checks.py
       - name: Verify checkpoint symlink containment without privilege waivers
         if: ${{ !cancelled() }}
         env:
