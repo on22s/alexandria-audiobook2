@@ -18,8 +18,9 @@ const get_rocm_torch = (index, torch, torchaudio, triton) =>
 
 // The one table for the installer. The first row that fits the computer counts.
 // - python, torch: what a new environment gets.
-// - older: the PyTorch for an environment with another Python. A new
-//   installation gets it with OLDER_PYTHON if the first choice does not work.
+// - older: the PyTorch for an environment with another Python. It comes with
+//   OLDER_PYTHON if the first choice does not work: in a new installation, and
+//   in one with an unsupported Python (app/python_support.py has the same number).
 // - gpu: PyTorch must find a GPU.
 // - gigabytes: the download of an update that moves to the new environments.
 // It is in this file because Pinokio reloads a file only if that file changed.
@@ -73,6 +74,9 @@ const computers = [{
   gigabytes: 1
 }]
 const get_computer = kernel => computers.find(computer => computer.fits(kernel))
+// A test version, such as "3.14 candidate", is older than 3.14.
+const get_minor = version => parseInt(version.split(".")[1])
+const is_older = (version, other) => version !== other && get_minor(version) <= get_minor(other)
 
 // Windows also takes this form of a path.
 const get_relative = (from, folder) => path.relative(from, folder).split(path.sep).join("/")
@@ -82,6 +86,10 @@ const get_venv = folder => get_relative(app, folder)
 const get_name = folder => get_relative(__dirname, folder)
 
 const WAIT_DAYS = 30
+const get_wait_days = ({ wait }) => fs.existsSync(wait)
+  ? Math.max(0, Math.ceil(WAIT_DAYS - (Date.now() - fs.statSync(wait).mtimeMs) / 86400000)) : 0
+// A new environment needs a little more room than the one that it replaces.
+const get_needed = ({ size }) => size * 1.2
 const get_environment = (folder, name, rest) => ({
   folder,
   live: path.join(folder, name),
@@ -314,8 +322,8 @@ class PythonEnvironment {
       return move
     }
     const keep = get_plan(computer, get_venv(live), current.version, false)
-    // If the app has an older Python, there is nothing better for the Preparer.
-    if (current.version === wanted || wanted !== computer.python) {
+    // If the app has an older Python, it is the newest that the Preparer can get.
+    if (current.version === wanted || wanted !== computer.python && !is_older(current.version, wanted)) {
       await remove_folder(previous, ondata)
       return keep
     }
@@ -326,13 +334,13 @@ class PythonEnvironment {
       show_result(stay + `To move to Python ${wanted}, delete the folder ${get_name(stuck)} and run Update again.`, ondata)
       return keep
     }
-    const days = fs.existsSync(wait) ? WAIT_DAYS - (Date.now() - fs.statSync(wait).mtimeMs) / 86400000 : 0
-    if (days > 0) {
+    const days = get_wait_days(place)
+    if (days) {
       show_result(stay + `The last move to Python ${wanted} did not work, so the update tries again in ` +
-        `${Math.ceil(days)} days. To try now, delete the file ${get_name(wait)} and run Update again.`, ondata)
+        `${days} days. To try now, delete the file ${get_name(wait)} and run Update again.`, ondata)
       return keep
     }
-    const needed = current.size * 1.2
+    const needed = get_needed(current)
     if (current.free < needed) {
       show_result(stay + `Python ${wanted} needs ${get_gigabytes(needed)} GB of free disk space, and ` +
         `${Math.floor(current.free / 1e9)} GB are free. Free some space and run Update again.`, ondata)
@@ -419,9 +427,7 @@ class PythonEnvironment {
       }
     }
     if (problem) {
-      return this.give_up(place, plan, problem, waits
-        ? `Check the log. The update tries again in ${WAIT_DAYS} days. To try sooner, delete the file ${get_name(wait)} and run Update again.`
-        : "Check the log, then run Update again.", ondata, kernel)
+      return this.give_up(place, plan, problem, "Check the log, then run Update again.", ondata, kernel, waits)
     }
     if (before) {
       show_result(`${capitalize(user)} now uses Python ${python}. Your books, voices and settings are the same. ` +
@@ -433,20 +439,33 @@ class PythonEnvironment {
   // The new environment is not good enough. Its user keeps the old one. Without
   // an old one, there is one more try with the older set. On a Mac with an Intel
   // chip that is the same set, and a stopped download can work the second time.
-  async give_up(place, plan, problem, advice, ondata, kernel) {
+  // "waits" means that this computer cannot use the new set. The older one can
+  // still replace a Python that is no longer supported.
+  async give_up(place, plan, problem, advice, ondata, kernel, waits = false) {
     const computer = get_computer(kernel)
-    await remove_folder(place.next, ondata)
+    const cleared = await remove_folder(place.next, ondata)
     const current = await get_current(place)
+    const try_older = fallback => {
+      show_result(`${problem}The ${current ? "update" : "installer"} tries once more, with Python ${OLDER_PYTHON}. ` +
+        "This can download PyTorch again.", ondata)
+      return get_plan(computer, get_venv(place.next), OLDER_PYTHON, fallback, true)
+    }
     if (current && current.torch) {
+      if (waits && cleared && plan.python !== OLDER_PYTHON && is_older(current.version, OLDER_PYTHON) &&
+          current.free >= get_needed(current)) {
+        return try_older(true)
+      }
+      const days = get_wait_days(place)
+      if (days) {
+        advice = `Check the log. The update tries again in ${days} days. To try sooner, delete the file ${get_name(place.wait)} and run Update again.`
+      }
       show_result(`${capitalize(place.user)} keeps Python ${current.version} and works as before. ${problem}${advice}`, ondata)
       return get_plan(computer, get_venv(place.live), current.version, false)
     }
     if (!plan.fallback) {
       throw new Error(`${problem}${place.failed}Check the log above, then run ${place.button} again.`)
     }
-    show_result(`${problem}The installer tries once more, with Python ${OLDER_PYTHON}. ` +
-      "This can download PyTorch again.", ondata)
-    return get_plan(computer, get_venv(place.next), OLDER_PYTHON, false, true)
+    return try_older(false)
   }
 
   async replace_live({ live, next, previous }, ondata) {
