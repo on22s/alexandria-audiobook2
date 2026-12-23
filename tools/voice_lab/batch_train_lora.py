@@ -50,6 +50,7 @@ from adapter_artifacts import AdapterValidationError, validate_adapter_artifacts
 from archive_utils import validate_zip_members
 from device_utils import normalize_device
 from dataset_metadata import get_training_dataset_preflight
+from link_check import is_link_or_junction
 from training_preflight import get_selected_interpreter_preflight, get_training_disk_error
 from utils import file_lock, is_path_inside
 from review_startup import (WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text, get_path_free_text,
@@ -174,12 +175,12 @@ def extract_zip(zip_path: str, dest_dir: str, expected=None):
     with file_lock(destination + ".extract"):
         if is_path_inside(zip_path, destination):
             raise ValueError("Source archive is inside the extraction destination")
-        if os.path.islink(destination):
-            raise ValueError("dataset extraction destination is a symlink")
+        if is_link_or_junction(destination):
+            raise ValueError("dataset extraction destination is a symlink or junction")
         for root, directories, files in os.walk(destination):
             for name in directories + files:
-                if os.path.islink(os.path.join(root, name)):
-                    raise ValueError("dataset extraction destination contains a symlink")
+                if is_link_or_junction(os.path.join(root, name)):
+                    raise ValueError("dataset extraction destination contains a symlink or junction")
         staging = tempfile.mkdtemp(prefix=".batch-dataset-stage-", dir=parent)
         backup = None
         try:
@@ -195,8 +196,8 @@ def extract_zip(zip_path: str, dest_dir: str, expected=None):
                             shutil.move(os.path.join(nested, item), os.path.join(staging, item))
                         os.rmdir(nested)
                         break
-            if os.path.islink(destination):
-                raise ValueError("dataset extraction destination changed to a symlink")
+            if is_link_or_junction(destination):
+                raise ValueError("dataset extraction destination changed to a symlink or junction")
             if os.path.exists(destination):
                 backup = tempfile.mkdtemp(prefix=".batch-dataset-backup-", dir=parent)
                 os.rmdir(backup)

@@ -9,6 +9,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections import Counter
 from functools import lru_cache
 from heapq import heappop, heappush
+from itertools import pairwise
 
 from dialogue_spans import (BLANK_LINE, PAIRED, classify_german_high_marks,
                             is_inch_mark, spoken_spans)
@@ -1267,7 +1268,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             return is_numeral(token_spans[index][0], tokens[index][0])
 
         for index, ((_, previous_stop), (start, _stop)) in enumerate(
-                zip(token_spans, token_spans[1:]), start=1):
+                pairwise(token_spans), start=1):
             gap = comparison[previous_stop:start]
             gaps.append(_fused_run_gap_joins(gap))
             paragraphs.append(_gap_is_one_paragraph(gap))
@@ -1422,7 +1423,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         if source_adjacent_body_starts is None:
             source_adjacent_body_starts = {
                 begin for (_previous_begin, previous_stop), (begin, _stop)
-                in zip(source_quotation_ranges, source_quotation_ranges[1:])
+                in pairwise(source_quotation_ranges)
                 if previous_stop == begin}
         return source_adjacent_body_starts
 

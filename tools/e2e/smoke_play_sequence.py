@@ -18,6 +18,7 @@ Usage: python tools/e2e/smoke_play_sequence.py [--app-python PATH] [--keep]
 Exit 0 when every check passes, 1 when one fails, 2 when it could not run.
 """
 import argparse
+from itertools import pairwise
 import json
 import os
 import shutil
@@ -143,7 +144,7 @@ def get_gap_checks(media, plan):
     """-> list of (row, next_row, planned_ms, measured_ms, ok) from recorded media events."""
     plays = [(index, event) for index, event in enumerate(media) if event["event"] == "playing"]
     checks = []
-    for (play_index, current), (next_index, following) in zip(plays, plays[1:]):
+    for (play_index, current), (next_index, following) in pairwise(plays):
         planned = plan[current["id"]]
         # A trimmed row is paused at end_ms and never fires 'ended'. Use the
         # last completion-ish event for that row before the next row starts.

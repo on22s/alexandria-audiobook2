@@ -2214,6 +2214,17 @@ class MemberSpellingListTests(unittest.TestCase):
                 self.assertIn(points, labels[1])
         self.assertEqual('"Mira", "Mıra"', core_module.get_member_spelling_list(["Mira", "Mıra"]))
 
+    def test_the_first_difference_needs_no_deprecated_path_function(self):
+        # Python 3.15 deprecates os.path.commonprefix(), which gave these positions before.
+        for names, position in (({"abc", "abd", "abca"}, 2), (["Sam", "S\u200bam"], 1), (["Mira", "Mirabel"], 4),
+                                (["x", "a"], 0), ({"same"}, 4), (["", "a"], 0)):
+            with self.subTest(names=names):
+                self.assertEqual(position, core_module._get_first_difference(names))
+        with patch.object(os.path, "commonprefix", side_effect=AssertionError("deprecated")):
+            self.assertIn("U+0131", core_module.get_member_spelling_list(["Mira", "M\u0131\u0307ra"]))
+            self.assertIn("123=U+0307", core_module.get_member_spelling_list(
+                ["Mi" + "\u0307" * count for count in (120, 121)]))
+
     def test_cut_members_show_differences_far_apart_and_missing_suffixes(self):
         first = "A" * 85 + "x" + "B" * 60
         names = [first, first.replace("x", "X"), first[:129] + "b" + first[130:]]

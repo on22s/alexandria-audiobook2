@@ -1,6 +1,7 @@
 """Selected literal policy with explicit immutable retained-marker lineage."""
 import copy
 import hashlib
+from itertools import pairwise
 from dialogue_spans import get_source_span_fragments
 from literal_fidelity import _words
 from literal_policy import (SCRIPT_POLICY_KEY, CHUNK_POLICY_KEY, ensure_literal_narration,
@@ -18,7 +19,7 @@ class ScopeSpanUnavailable(ValueError):
 
 
 def _ordered_spans(spans):
-    if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
+    if any(left[1] > right[0] for left, right in pairwise(spans)):
         raise ScopeSpanContradiction('Parent source spans are out of order or overlap')
     return spans
 

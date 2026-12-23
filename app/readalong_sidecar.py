@@ -5,6 +5,7 @@ existing ExportSourceSnapshot / PCMSourceStore / iter_timeline / write_combined_
 frame clock (#1379). Word timings are reuse-only (no ASR run).
 """
 import hashlib
+from itertools import pairwise
 import json
 import math
 import re
@@ -126,7 +127,7 @@ def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chu
             return None, "ambiguous"
     if not words:
         return None, "missing"
-    for prev, cur in zip(words, words[1:]):
+    for prev, cur in pairwise(words):
         if cur["start_frame"] < prev["end_frame"]:
             return None, "ambiguous"
     return words, "aligned-estimated"

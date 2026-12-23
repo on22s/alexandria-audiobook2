@@ -15,6 +15,7 @@ Only whole paragraphs count: the paragraph is nothing but spans of one shape
 and punctuation, and it lies outside every quotation. Brackets inside a
 sentence or a quotation keep today's handling. The brackets stay in the text.
 """
+from itertools import pairwise
 import re
 
 from dialogue_spans import BLANK_LINE
@@ -310,7 +311,7 @@ def _get_paragraph_rows(chunk, spans, paragraph):
     holder = first if first == last and spans[first][0] <= start and end <= spans[last][1] else None
     if spans[first][0] != start or spans[last][1] != end:
         return holder, []
-    for left, right in zip(indices, indices[1:]):
+    for left, right in pairwise(indices):
         if right != left + 1 or not chunk[spans[left][1]:spans[right][0]].isspace():
             return None, []
     return holder, indices
