@@ -26,6 +26,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
 from itertools import pairwise
 import logging
+import math
 import re
 import unicodedata
 
@@ -1587,6 +1588,33 @@ def is_opener_shaped(text, position):
     return before.isspace() and not after.isspace()
 
 
+# A reply begins with a word. Marks may stand before it, but no stop or closing
+# bracket, except an ellipsis. A reply can also be an ellipsis alone.
+_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_)*(?:[^\W_]|(?<=[.…])[\"＂])")
+_UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
+_INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
+
+
+def _get_quote_spacing(text, positions):
+    """-> how many more straight quotes have a space inside than have none.
+
+    Only a mark at the edge of a line counts: it opens at the start and closes
+    at the end, in every language. 0 when the edges don't tell.
+    """
+    spaced = 0
+    for at in positions:
+        before, after = at, at + 1
+        while before and text[before - 1].isspace() and text[before - 1] not in "\r\n":
+            before -= 1
+        while after < len(text) and text[after].isspace() and text[after] not in "\r\n":
+            after += 1
+        starts = not before or text[before - 1] in "\r\n"
+        ends = after == len(text) or text[after] in "\r\n"
+        if starts != ends:
+            spaced += 1 if (after > at + 1 if starts else before < at) else -1
+    return spaced
+
+
 def _is_glued_opener_shaped(text, position):
     """Is the mark at `position` glued to the reply it starts, not a closer?
 
@@ -2391,7 +2419,7 @@ def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
             and _is_independent_quote_turn(text, pairs, index + 1, corroborated_names))
 
 
-def _paired_spans(text, *, release_mixed=True, speaker_names=None):
+def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True):
     corroborated_names = _get_corroborated_names(speaker_names) if release_mixed else frozenset()
     spans = []
     split_pairs = {}
@@ -2474,6 +2502,38 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
             blank_lines = [at for at, _after in prepare()[0]]
             runs = narration_breaks(opener)
 
+            spacing = _get_quote_spacing(text, positions)
+
+            def can_be_stray(position, *, spacing=spacing, blank_lines=blank_lines, positions=positions):
+                # A mark with a reply right behind it opens. With a space inside
+                # every quotation, each mark has the shape of the other kind, so
+                # shape proves nothing. Where the lines don't show the spacing,
+                # a stray mark leaves an odd count of marks in its paragraph.
+                if _REPLY_START.match(text, position + 1):
+                    return False
+                if spacing:
+                    return spacing < 0
+                paragraph = bisect_right(blank_lines, position)
+                start = blank_lines[paragraph - 1] if paragraph else 0
+                end = blank_lines[paragraph] if paragraph < len(blank_lines) else len(text)
+                return (bisect_left(positions, end) - bisect_left(positions, start)) % 2 == 1
+
+            def ends_speech(position):
+                # A mark glued to a colon or a dash looks like a closer too.
+                # So does one after a colon or an opening bracket.
+                return (_is_closer_shaped(text, position) and not _is_glued_opener_shaped(text, position)
+                        and text[position - 1] not in ":([{：（［｛")
+
+            def begins_speech(position):
+                # A mark before a stop or a closing bracket ends a speech, also after a space.
+                return is_opener_shaped(text, position) and _REPLY_START.match(text, position + 1)
+
+            def has_inner_spaces(start, end):
+                # Chinese and Japanese put no space between words, so a space
+                # after one mark and before the next lies inside the marks.
+                return (text[start + 1] in _INNER_SPACE and text[end - 1] in _INNER_SPACE
+                        and _UNSPACED.match(text, end + 1))
+
             def pair(positions, reopens, stops, narration):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
@@ -2488,9 +2548,17 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                     next_plain[candidate_index] = last
                     if positions[candidate_index] not in reopens:
                         last = candidate_index
-                pairs, index = [], 0
+                pairs, index, nested = [], 0, False
                 while index + 1 < len(positions):
                     start = positions[index]
+                    if (by_shape and not nested and index + 2 < len(positions) and ends_speech(start)
+                            and begins_speech(positions[index + 1])
+                            and not has_inner_spaces(start, positions[index + 1])
+                            and ends_speech(positions[index + 2]) and can_be_stray(start)):
+                        # A stray closing mark before a whole quotation. Pairing
+                        # it would swap speech and narration from here on (#3691).
+                        index += 1
+                        continue
                     candidate_index = next_plain[index]
                     while candidate_index < len(positions) and positions[candidate_index] - start <= 1:
                         candidate_index = next_plain[candidate_index]
@@ -2501,8 +2569,9 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                     if not _is_unbroken(narration, start, end):
                         # Every later mark crosses that same break too.
                         index += 1
-                        if (index + 1 < len(positions)
-                                and _is_closer_shaped(text, end) and is_opener_shaped(text, positions[index + 1])
+                        if (index + 1 < len(positions) and _is_closer_shaped(text, end)
+                                and not (by_shape and _is_glued_opener_shaped(text, end))
+                                and is_opener_shaped(text, positions[index + 1])
                                 and text[end + 1:positions[index + 1]].strip()):
                             # This mark closes the speech and the next one opens
                             # another. The text between them is a reporting tag
@@ -2518,6 +2587,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
                         index += 1
                         continue
                     pairs.append((start + 1, end))
+                    # That mark may open a quotation inside this speech instead.
+                    nested = is_speech_opener_shaped(text, end)
                     index = candidate_index + 1
                 return pairs
 
@@ -2768,7 +2839,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None):
 
 def _count_convention_pairs(text):
     """Give each outer speech one vote in detection and the weak dash veto."""
-    return sum(1 for _ in _get_convention_pairs(_paired_spans(text, release_mixed=False)))
+    return sum(1 for _ in _get_convention_pairs(_paired_spans(text, release_mixed=False, by_shape=False)))
 
 
 def detect_convention(text):
@@ -3423,8 +3494,12 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True, spe
     if convention is None:
         return []
     if convention == "paired_quotes":
-        spans = (_paired_spans(text, speaker_names=speaker_names)
-                 if speaker_names else _paired_spans(text))
+        if not strip_edges:
+            # Chunk cuts, saved checkpoints and preflight read the raw bounds.
+            spans = _paired_spans(text, speaker_names=speaker_names, by_shape=False)
+        else:
+            spans = (_paired_spans(text, speaker_names=speaker_names)
+                     if speaker_names else _paired_spans(text))
     elif convention == "dash_lines":
         spans = _dash_line_spans(text, convention, weak_dash)
     elif convention == "label_lines":
@@ -3477,7 +3552,10 @@ def _unclosed_opener_spans(text, pairs, inside_primary):
     # them per opener, which made well-formed books quadratic. The mark that
     # CLOSES a real pair is skipped: `“` closes `„…“`, so without this every
     # German speech ended in a phantom "unclosed opener".
-    closed = {stop for _begin, stop in pairs}
+    # A “ that closes a „ is no opener either, even when that pair was refused
+    # (#3692). One that begins a paragraph still opens a speech.
+    closed = {stop for _begin, stop in pairs} | {
+        at for at in _ambiguous_mark_roles(text)[0] if text[_paragraph_start(text, at):at].strip()}
     spans = []
     # Openers are ordered: reuse this paragraph's end, including the absence
     # of another break, as _paired_spans does.
@@ -3666,18 +3744,52 @@ def _is_spaced_guillemet_opener(text, pos):
     return lead.endswith(":") or _has_reporting_clause(lead)
 
 
+def _has_foreign_mark(body):
+    """Does the body hold a mark that plain speech would not?"""
+    # Ignore only the apostrophes accounted for by a contracted progressive.
+    punctuation = _DROPPED_G_PROGRESSIVE.sub(
+        lambda match: " " if _is_dropped_g_progressive(match) else match.group(),
+        body,
+    )
+    return bool(_CONTINUATION_BREAK.search(punctuation) or DASH_LINE.search(body)
+                or _has_quote_punctuation(punctuation))
+
+
+def _has_only_word_marks(body, paragraphs):
+    """Do its apostrophes and colons belong to the words (#3710)?"""
+    # pass_quality imports this module for the shared quote and tag rules.
+    from pass_quality import get_single_quoted_speech_spans
+
+    # A colon at the end of a paragraph, or after a printed name, introduces
+    # what comes next.
+    return not (get_single_quoted_speech_spans(body) or LABEL_LINE.search(body)
+                or any(_normalize(paragraph).endswith((":", "：")) for paragraph in paragraphs)
+                or _has_foreign_mark(re.sub("['’:：]", " ", body)))
+
+
+def _get_spoken_paragraphs(body):
+    return [body[a:b] for a, b in iter_source_paragraph_ranges(body) if _normalize(body[a:b])]
+
+
+def _is_blank_or_tag(tail):
+    return not tail.strip() or is_quote_reporting_tag(tail)
+
+
 def _get_unreopened_spans(text, primary_delimiters, inside_primary):
-    """Find plain paragraph-bound pairs for the row check in mark_entries (#3048)."""
+    """Find paragraph-bound pairs for the row check in mark_entries (#3048).
+
+    A pair may hold whole primary pairs. The row check decides whether they
+    are quotations inside the speech (#3692).
+    """
     guillemet_opener = get_guillemet_direction(text)[0]
-    marks = (match.start() for match in _PAIRED_MARK_RE.finditer(text))
-    previous = None
-    for start, end in pairwise(marks):
-        prior, previous = previous, start
+    marks = [match.start() for match in _PAIRED_MARK_RE.finditer(text)]
+    loose = [index for index, at in enumerate(marks) if at not in primary_delimiters]
+    for first, last in pairwise(loose):
+        start, end = marks[first], marks[last]
+        prior = marks[first - 1] if first else None
         if text[start] in ("«", "»") and text[start] != guillemet_opener:
             continue
-        if text[end] not in _closer_marks(text[start]):
-            continue
-        if start in primary_delimiters or end in primary_delimiters or inside_primary(start, start):
+        if text[end] not in _closer_marks(text[start]) or inside_primary(start, start):
             continue
         # A repeat opener belongs to the preceding damaged speech. Do not
         # take its last two paragraphs as a new, clean pair.
@@ -3691,23 +3803,22 @@ def _get_unreopened_spans(text, primary_delimiters, inside_primary):
             continue
         if not _has_word_character(text, _paragraph_start(text, end), end):
             continue
-        # A reporting tag may follow the closing mark (#3667). Any other text
-        # there still refuses the pair.
-        tail = text[end + 1:_paragraph_end(text, end)]
-        if (text[_paragraph_start(text, start):start].strip()
-                or (tail.strip() and not is_quote_reporting_tag(tail))):
+        # A reporting tag (#3667) or another whole speech (#3692) may follow
+        # the closing mark. Any other text there still refuses the pair.
+        stop = _paragraph_end(text, end)
+        if last + 1 < len(marks) and marks[last + 1] in primary_delimiters:
+            stop = min(stop, marks[last + 1])
+        if text[_paragraph_start(text, start):start].strip() or not _is_blank_or_tag(text[end + 1:stop]):
             continue
         body = text[start + 1:end]
         if text[end] in '"＂“”' and is_number_char(body.rstrip()[-1]):
             continue
-        # Ignore only the apostrophes accounted for by a contracted progressive.
-        punctuation = _DROPPED_G_PROGRESSIVE.sub(
-            lambda match: " " if _is_dropped_g_progressive(match) else match.group(),
-            body,
-        )
-        if not (_CONTINUATION_BREAK.search(punctuation) or DASH_LINE.search(body)
-                or _has_quote_punctuation(punctuation)):
-            yield start + 1, end
+        body = _PAIRED_MARK_RE.sub(" ", body)
+        if last > first + 1 or _has_foreign_mark(body):
+            paragraphs = _get_spoken_paragraphs(body)
+            if _has_one_short_middle(paragraphs) or not _has_only_word_marks(body, paragraphs):
+                continue
+        yield start + 1, end
 
 
 _GERMAN_INDEFINITE = r"(?:niemand|(?:irgend)?jemand|irgendwer|(?:kein|jed)(?:er|es|e)|alle)"
@@ -3864,10 +3975,13 @@ _REPORTING_CLAUSE_COLUMNS = 40
 _REPORTING_LINE_COLUMNS = 60
 
 
-def _is_short_line(paragraph):
+_KANA_OR_HANGUL = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
+
+
+def _is_short_line(paragraph, wide):
     """Is this paragraph short enough to be nothing but a reporting line?"""
     def get_columns(text):
-        return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+        return sum(wide if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
 
     line = unicodedata.normalize("NFC", _normalize(paragraph))
     if get_columns(line) >= _REPORTING_LINE_COLUMNS:
@@ -3881,6 +3995,58 @@ def _is_short_line(paragraph):
     return True
 
 
+def _has_one_short_middle(paragraphs, wide=None):
+    """Is this one short line between two paragraphs?
+
+    Two quotes that lost the marks around a short report look the same as one
+    speech of three paragraphs. The marks and the voice cannot settle that shape.
+    """
+    if len(paragraphs) != 3:
+        return False
+    if wide is None:
+        wide = 2 if _KANA_OR_HANGUL.search("".join(paragraphs)) else 3
+    return _is_short_line(paragraphs[1], wide)
+
+
+# Below this many words on either side, a book cannot say how its speech or its
+# narration reads. Measured on 1,572 cases from public-domain books.
+_MIN_VOICE_WORDS = 1000
+_VOICE_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _get_voice_words(text):
+    """-> the words of the text, in pairs of characters where a script has no word spaces."""
+    for word in _VOICE_WORD.findall(unicodedata.normalize("NFC", _normalize(text)).casefold()):
+        if unicodedata.east_asian_width(word[0]) in "WF":
+            yield from (word[at:at + 2] for at in range(max(1, len(word) - 1)))
+        else:
+            yield word
+
+
+def _count_voice_words(text, spoken, unknown):
+    """-> (words the book quotes, words it tells), leaving out the ranges in `unknown`."""
+    said, told = Counter(), Counter()
+    for start, end in spoken:
+        said.update(_get_voice_words(text[start:end]))
+    at = 0
+    for start, end in [*_merge_sorted_ranges(sorted([*spoken, *unknown])), (len(text), len(text))]:
+        told.update(_get_voice_words(text[at:start]))
+        at = end
+    return said, told
+
+
+def _reads_as_narration(paragraphs, said, told):
+    """Are these paragraphs more like the book's narration than its speech?"""
+    totals = said.total(), told.total()
+    if min(totals) < _MIN_VOICE_WORDS:
+        return False
+    size = len(said.keys() | told.keys())
+    odds = sum(math.log((said[word] + 1) / (totals[0] + size)) - math.log((told[word] + 1) / (totals[1] + size))
+               for paragraph in paragraphs for word in _get_voice_words(paragraph)
+               if word in said or word in told)
+    return odds < 0
+
+
 def _names_speaker(text, speaker):
     """Does the text name the character who would say it?"""
     # pass_quality imports this module for the shared quote and tag rules.
@@ -3891,7 +4057,7 @@ def _names_speaker(text, speaker):
     return get_name_attestation_verdict(speaker, text, 1) != NAME_ATTESTATION_UNATTESTED
 
 
-def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
+def _get_lexical_speech_ranges(text, normalized_source, raw_offsets, quoted):
     """Locate consecutive spoken regions without guessing across missing text."""
     # pass_quality imports this module for the shared quote and tag rules.
     from pass_quality import analyze_outer_quote_regions
@@ -3927,7 +4093,7 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
                             cursor = after_label
         if not normalized_source.startswith(needle, cursor):
             break
-        if region["type"] == "SPOKEN":
+        if region["type"] == "SPOKEN" or raw_offsets[cursor] in quoted:
             if start is None:
                 start = raw_offsets[cursor]
         elif start is not None:
@@ -3938,7 +4104,7 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets):
         yield start, raw_offsets[cursor - 1] + 1
 
 
-def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offsets):
+def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offsets, spans, other_speech):
     """Require one assigned voice and complete row evidence across the pair.
 
     The marks balance and the model gave every row to one character, so the
@@ -3950,7 +4116,9 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
         return
     located = sorted((*row["source_span"], i) for i, row in enumerate(marked)
                      if "source_span" in row)
-    speech = _get_lexical_speech_ranges(text, normalized_source, raw_offsets)
+    starts = [start for start, _end in spans]
+    speech = _get_lexical_speech_ranges(text, normalized_source, raw_offsets, frozenset(starts))
+    words = None
     spoken_start, spoken_end = 0, 0
     for start, end in candidates:
         first = bisect_left(located, (start,))
@@ -3959,20 +4127,11 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
             continue
         # A sentence split can add a row without adding a paragraph.
         body = text[start:end]
-        paragraphs = [body[a:b] for a, b in iter_source_paragraph_ranges(body) if _normalize(body[a:b])]
+        paragraphs = _get_spoken_paragraphs(body)
         if len(paragraphs) < 3:
             continue
-        # Two quotes that lost the marks around a short report look the same
-        # as one speech of three paragraphs. The marks and the voice cannot
-        # settle that shape, so every row must then read as plain speech.
-        doubtful = len(paragraphs) == 3 and _is_short_line(paragraphs[1])
-        while spoken_end <= start:
-            span = next(speech, None)
-            if span is None:
-                return
-            spoken_start, spoken_end = span
-        if spoken_start > located[first][0] or spoken_end < located[stop - 1][1]:
-            continue
+        # Every row must then read as plain speech.
+        doubtful = _has_one_short_middle(paragraphs)
         cursor = start
         speaker = marked[located[first][2]].get("speaker")
         # All rows must match this exact label. A reserved label cannot
@@ -3984,6 +4143,7 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
             row = marked[index]
             if (index != expected or left < cursor or right > end or _normalize(text[cursor:left])
                     or row.get("speaker") != speaker or row.get("type") == "NARRATOR"
+                    or any(a <= left or b >= right for a, b in spans[bisect_left(starts, left):bisect_left(starts, right)])
                     or BLANK_LINE.search(text, left, right)
                     or _has_reporting_clause(text[left:right])
                     or (not _is_plain_speech_row(text[left:right])
@@ -3991,8 +4151,24 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
                 break
             cursor = right
         else:
-            if not _normalize(text[cursor:end]):
-                yield from range(located[first][2], located[stop - 1][2] + 1)
+            if _normalize(text[cursor:end]):
+                continue
+            # A mark, a length or a speech right after it adds doubt that only
+            # the book's own words can settle.
+            if (_has_foreign_mark(body) or (not doubtful and _has_one_short_middle(paragraphs, 2))
+                    or not _is_blank_or_tag(text[end + 1:_paragraph_end(text, end)])):
+                if words is None:
+                    words = _count_voice_words(text, spans, [*other_speech, *candidates])
+                if _reads_as_narration(paragraphs[1:-1], *words):
+                    continue
+            while spoken_end <= start:
+                span = next(speech, None)
+                if span is None:
+                    return
+                spoken_start, spoken_end = span
+            if spoken_start > located[first][0] or spoken_end < located[stop - 1][1]:
+                continue
+            yield from range(located[first][2], located[stop - 1][2] + 1)
 
 
 def _other_speech_spans(text, convention, weak_dash=None):
@@ -4326,7 +4502,8 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                     row["source_speaker"] = printed
         marked.append(row)
     # Only now do we know which input voices cover an unreopened pair.
-    for index in _get_continuation_rows(source_text, marked, candidates, normalized_source, raw_offsets):
+    for index in _get_continuation_rows(
+            source_text, marked, candidates, normalized_source, raw_offsets, spans, other_speech):
         row = marked[index]
         if row.get("spoken") is False:
             del row["spoken"]

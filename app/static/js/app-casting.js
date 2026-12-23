@@ -551,12 +551,19 @@
             for (const member of (s.collections.find(item => item.name === cast)?.members || [])) {
                 if (!member.generic || member.book_id === snapshot.book_id) { pool.set(member.key, member); }
             }
+            // The server names the damaged voices in a warning, and it refuses to apply one.
+            const choices = [...pool].filter(([, member]) => !member.damaged).map(([key, member]) => [key, member.name]);
+            const getNote = warning => {
+                const note = node('div', warning, 'alert alert-warning py-1 px-2 small mt-1 mb-0');
+                note.setAttribute('role', 'status');
+                return note;
+            };
             const rows = [], table = node('table', undefined, 'table table-sm');
             const head = node('tr'); head.append(node('th', t('casting.saved.character', 'Character')), node('th', t('casting.saved.voice-column', 'Saved cast voice (skip unless confirmed)'))); table.append(head);
             for (const proposal of matched.proposals) {
                 const row = node('tr'); row.append(node('td', proposal.character));
                 const cell = node('td');
-                const target = select([['', t('casting.saved.skip', 'Skip')], ...[...pool].map(([key, member]) => [key, member.name])],
+                const target = select([['', t('casting.saved.skip', 'Skip')], ...choices],
                     proposal.match?.key || '', t('casting.saved.voice-aria', 'Saved cast voice for {character}', {character: proposal.character}), () => {});
                 rows.push({character: proposal.character, target}); cell.append(target);
                 if (proposal.match && !proposal.match.exact) { cell.append(node('span', t('safety.casting.fuzzy_guess', 'Fuzzy guess: review'), 'badge bg-warning text-dark')); }
@@ -573,11 +580,6 @@
                     const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token});
                     const warnings = result.warnings || [];
                     // The notes stay in the panel, as on the Voices tab. A toast closes before they can be read.
-                    const getNote = warning => {
-                        const note = node('div', warning, 'alert alert-warning py-1 px-2 small mt-1 mb-0');
-                        note.setAttribute('role', 'status');
-                        return note;
-                    };
                     if (current()) {
                         panel.replaceChildren(node('p', result.count === 1 ? t('casting.saved.applied.one', 'Applied {count} voice.', {count: result.count}) : t('casting.saved.applied.many', 'Applied {count} voices.', {count: result.count})),
                             ...warnings.map(getNote));
@@ -588,7 +590,7 @@
                 } catch (error) { showActionError(t('casting.saved.apply-action', 'Apply collection'), error); }
                 finally { apply.disabled = false; }
             });
-            panel.replaceChildren(table, apply);
+            panel.replaceChildren(...(matched.warnings || []).map(getNote), table, apply);
         } catch (error) {
             if (current()) { panel.replaceChildren(node('p', t('casting.saved.match-failed', 'Could not match this collection. Try again.'), 'text-warning')); showActionError(t('casting.saved.review-action', 'Review collection'), error); }
         }

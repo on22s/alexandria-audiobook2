@@ -303,6 +303,8 @@ module.download_model()
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/'download_model.py').write_text((ROOT/'download_model.py').read_text())
+            (root/'app').mkdir()
+            (root/'app/windows_file_identity.py').write_text((ROOT/'app/windows_file_identity.py').read_text())
             (root/'transformers.py').write_text('''from pathlib import Path
 class Model:
     def save_pretrained(self,path):

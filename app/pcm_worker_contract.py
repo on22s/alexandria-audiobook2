@@ -9,7 +9,8 @@ from audio_mastering_filter import MasteringOptions, get_mastering_options
 MAX_PCM_BYTES = 4 * 1024**3
 MAX_PCM_SECONDS = 86400
 Filename = Annotated[StrictStr, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')]
-VersionPart = Annotated[StrictInt, Field(ge=0, le=2**64-1)]
+# A file ID has up to 128 bits (Windows ReFS).
+VersionPart = Annotated[StrictInt, Field(ge=0, le=2**128-1)]
 
 
 class WorkerFileIdentity(BaseModel):

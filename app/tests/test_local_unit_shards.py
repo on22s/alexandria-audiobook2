@@ -388,7 +388,7 @@ class LocalWorktreeTests(unittest.TestCase):
         tests = app / 'tests'
         tests.mkdir(parents=True)
         for name in ('ci_env.py', 'skip_registry.py', 'unit_test_sharding.py', 'utils.py',
-                     'loaded_module_code.py'):
+                     'loaded_module_code.py', 'windows_file_identity.py'):
             shutil.copyfile(APP / name, app / name)
         shutil.copyfile(APP.parent / 'gpu_stats.py', self.repo / 'gpu_stats.py')
         (tests / '__init__.py').write_text('', encoding='utf-8')
