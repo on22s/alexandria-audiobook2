@@ -14759,6 +14759,7 @@
   ]
   , "test_pcm_mux_worker": [
     "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_diagnostic_reader_failure_stops_real_native_child_without_hanging"
+    , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_iter_mux_packets_aligns_trailing_discards_across_lavf_versions"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_native_packets_full_pcm_and_gapless_metadata_match_for_raw_and_mastered"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_output_guard_refuses_before_allowance_is_crossed"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_request_refuses_untrusted_shape_and_settings_before_capture_or_spawn"
