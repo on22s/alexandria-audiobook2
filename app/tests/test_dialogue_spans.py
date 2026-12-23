@@ -9370,6 +9370,13 @@ class HardWrappedSpacedCjkIssue3871Tests(unittest.TestCase):
             [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
         )
 
+    def test_spaced_cjk_quote_after_cjk_colon_before_latin_note_stays_spoken(self):
+        text = '他说：" 男子需要的\n很少。 "（note）\n她答，" 好的。 "（ok）'
+        self.assertEqual(
+            ["男子需要的\n很少。", "好的。"],
+            [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
 
 class StraightQuoteDepthIssues3868And3870Tests(unittest.TestCase):
     """#3868 (missing closer) and #3870 (nested closer "") via paragraph nesting depth."""

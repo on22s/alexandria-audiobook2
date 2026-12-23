@@ -2578,9 +2578,9 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 if after < len(text) and _UNSPACED.match(text, after):
                     return True
                 prev = start - 1
-                if prev >= 0 and text[prev] in "\r\n":
-                    prev -= 2 if prev >= 1 and text[prev - 1:prev + 1] == "\r\n" else 1
-                if prev >= 0 and _UNSPACED.match(text, prev):
+                while prev >= 0 and (text[prev] in "\r\n" or (not text[prev].isalnum() and not text[prev].isspace())):
+                    prev -= 1
+                if prev >= 0 and _UNSPACED.match(text[prev]):
                     pos = left
                     while pos < right and (_is_inner_space(text[pos]) or text[pos] in "\r\n"):
                         pos += 1

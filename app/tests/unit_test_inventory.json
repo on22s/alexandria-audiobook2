@@ -6386,6 +6386,7 @@
     , "tests.test_dialogue_spans.GuillemetEllipsisDirectionIssue3908Tests.test_stray_guillemet_does_not_flip_ellipsis_or_punctuation_speech"
     , "tests.test_dialogue_spans.HardWrappedSpacedCjkIssue3871Tests.test_hard_wrapped_spaced_cjk_quotes_do_not_swap_roles"
     , "tests.test_dialogue_spans.HardWrappedSpacedCjkIssue3871Tests.test_short_title_above_spaced_cjk_quotes_does_not_swap_roles"
+    , "tests.test_dialogue_spans.HardWrappedSpacedCjkIssue3871Tests.test_spaced_cjk_quote_after_cjk_colon_before_latin_note_stays_spoken"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_chinese_sentence_is_longer_than_its_characters"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_keeps_the_voice_that_every_row_agrees_on"
     , "tests.test_dialogue_spans.MarkEntriesTest.test_a_long_speech_may_hold_a_quotation_and_come_before_another_speech"
