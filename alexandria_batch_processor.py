@@ -407,7 +407,7 @@ def get_existing_run_manifest_audio(temp_dir) -> tuple[bool, str | None]:
 
 
 class BatchProcessor:
-    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.flac', '.ogg'}
+    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.m4b', '.flac', '.ogg'}
 
     def __init__(self, model_path, chunk_size=10.0, language="en", force=False,
                  fallback_model=None, source_folder=None, source_path=None,
@@ -1035,7 +1035,7 @@ def main():
     parser.add_argument(
         "--folder",
         metavar="DIR",
-        help="Folder to scan for audio files (.wav .mp3 .m4a .flac .ogg); "
+        help="Folder to scan for audio files (.wav .mp3 .m4a .m4b .flac .ogg); "
              "combined with any individually listed files"
     )
     parser.add_argument(

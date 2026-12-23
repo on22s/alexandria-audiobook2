@@ -407,6 +407,50 @@ def _wav_overflow_info(path):
     return is_oversized, true_dur if is_oversized else header_dur, header_dur
 
 
+def _is_riff_wav(path) -> bool:
+    """True when the file begins with a RIFF/WAVE header where -ignore_length applies."""
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(12)
+        return len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
+    except OSError:
+        return False
+
+
+def _ffmpeg_input_args(src_path) -> list[str]:
+    """Build ffmpeg input flags, passing WAV-only -ignore_length only for RIFF WAVs."""
+    if _is_riff_wav(src_path):
+        return ["-ignore_length", "1", "-i", src_path]
+    return ["-i", src_path]
+
+
+def _probe_audio_with_ffprobe(path) -> tuple[int, float, int]:
+    """Probe containers soundfile cannot read (such as M4A/M4B) via ffprobe."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=sample_rate,channels,duration:format=duration",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    data = json.loads(result.stdout)
+    streams = data.get("streams") if isinstance(data, dict) else None
+    if not streams or not isinstance(streams[0], dict):
+        raise ValueError("No audio stream found")
+    stream = streams[0]
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    sample_rate = int(stream["sample_rate"])
+    channels = int(stream["channels"])
+    if sample_rate <= 0 or not 1 <= channels <= 65535:
+        raise ValueError("Invalid audio stream sample rate or channel count")
+    raw_duration = stream.get("duration") or fmt.get("duration")
+    duration = float(raw_duration)
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Invalid audio duration")
+    return sample_rate, duration, channels
+
+
 def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel="mix"):
     """Decode an audio file to a 16-bit PCM WAV via ffmpeg, ignoring any
     bogus WAV chunk-size header. Returns the resulting file's on-disk size.
@@ -414,8 +458,8 @@ def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel=
     """
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1",
-        "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-vn",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
@@ -431,8 +475,8 @@ def decode_audio_to_memmap(src_path, target_sr, output_path, mono=True, channel=
     """Decode to a file-backed float32 array without capturing the full PCM."""
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1",
-        "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-vn",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
@@ -457,10 +501,12 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     """Decode once into independently resampled scratch and ASR streams."""
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1", "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-vn",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "24000",
         "-c:a", "pcm_s16le", scratch_path,
+        "-vn",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "16000",
         "-f", "f32le", "-acodec", "pcm_f32le", asr_path,
@@ -537,10 +583,15 @@ def validate_inputs(args):
             return true_dur
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
         return info.duration
-    except Exception as e:
-        logger.error(f"Invalid audio file: {e}")
-        logger.debug(traceback.format_exc())
-        sys.exit(1)
+    except Exception as sf_err:
+        try:
+            samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as probe_err:
+            logger.error(f"Invalid audio file: {sf_err} (ffprobe: {probe_err})")
+            logger.debug(traceback.format_exc())
+            sys.exit(1)
+        logger.info(f"Audio file: {samplerate}Hz, {duration:.2f}s, {channels}ch (via ffmpeg)")
+        return duration
 
 def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") -> tuple:
     """Transcribe using WhisperX on CPU (stable, no GPU conflicts)."""
@@ -3598,8 +3649,8 @@ def main():
             load_t0 = time.monotonic()
             is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
 
-            if is_oversized or input_duration > 600 or args.audio_channel != "mix":
-                logger.info("  Using file-backed ffmpeg loader for long audio")
+            if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+                logger.info("  Using file-backed ffmpeg loader for audio")
                 decode_temp_dir = tempfile.TemporaryDirectory(
                     prefix="alexandria_asr_", dir=temp_dir)
                 audio_16k = decode_audio_to_asr_streams(
@@ -3867,8 +3918,8 @@ def main():
             if not os.path.exists(audio_24k_path):
                 logger.info(f"▶ Scratch audio not found at {audio_24k_path}, recreating from source...")
                 is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
-                if is_oversized or input_duration > 600 or args.audio_channel != "mix":
-                    logger.info("  Using file-backed ffmpeg loader for long audio")
+                if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+                    logger.info("  Using file-backed ffmpeg loader for audio")
                     _ffmpeg_decode_to_wav(args.audio, audio_24k_path, 24000, mono=True,
                                           **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))
                 else:
