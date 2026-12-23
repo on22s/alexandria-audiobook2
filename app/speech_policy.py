@@ -241,12 +241,15 @@ _CONTEXT_CHARS = 64
 _SPEECH_MARKS = STOP_MARKS + "\"'“”‘’«»„‚‹›「」『』"
 _COMMA_RE = re.compile("[,;!?…，、；。！？]")
 _NUMBER_RE = re.compile(r"\d|第[一二三四五六七八九十百千]")
-# "3.", "III." and "Chapter 3." are titles. "Not I." is speech.
-_NUMBERED_TITLE_RE = re.compile(r"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{2,}|第\w+)|[IVXLC])[.。]")
+# "3.", "III.", "Chapter 3." and "第三章。" are titles. "Not I." and "第二天他就走了。" are speech.
+_NUMBERED_TITLE_RE = re.compile(r"(?:(?:[^\W\d_]+\s+)?(?:\d+|[IVXLC]{2,}|第[\d〇零一二三四五六七八九十百千两兩]+\w)|[IVXLC])[.。]")
 _EMOJI_PAIR_RE = re.compile(_EMOJI * 2)
 _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
-# "*Emma", "_“Emma”_" and "(*Emma*)" are italics, but "~*~Emma~*~" is set off.
-_ITALIC_TEXT_RE = re.compile(r"""["'“‘«„¿¡(\[「『….—─]*[^\W_]""")
+# What sets a star or an underscore off from the text: a space, a sign, or a bracket around it alone, as in "* 3 *",
+# "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
+_FRAME_SIGN = rf"[-~～〜=+:|]|{_EMOJI}|{_SIGN}"
+_FRAME_START_RE = re.compile(rf"{_FRAME_SIGN}|[)\]}}>】]|[—–]*\s")
+_FRAME_END_RE = re.compile(rf"(?:{_FRAME_SIGN}|[(\[{{<【]|\s[—–]*)$")
 
 
 def _is_dash_run(run):
@@ -275,16 +278,19 @@ def _get_title_dashes(line):
 
 
 def _get_title_signs(line):
-    """Return where the two runs of other signs around a title start, or nothing: "[◆ The Gate ◆]", "~*~ 3 ~*~"."""
-    runs = [run for run in _SIGN_RUN_RE.finditer(line) if not _is_dash_run(run)]
+    """Return where the runs in the frame of a title start, or nothing: "[◆ The Gate ◆]", "~*~ 3 ~*~", "─*─ 3 ─*─"."""
+    every_run = list(_SIGN_RUN_RE.finditer(line))
+    runs = [run for run in every_run if not _is_dash_run(run)]
     if len(runs) < 2:
         return ()
     first, last = runs[0], runs[-1]
-    around = line[:first.start(2)] + line[last.end(2):]
+    around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
     if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
-            or first[2][-1] in "*_" and _ITALIC_TEXT_RE.match(line, first.end(2))):
+            or first[2][-1] in "*_" and not _FRAME_START_RE.match(title)
+            or last[2][0] in "*_" and not _FRAME_END_RE.search(title)):
         return ()
-    return first.start(2), last.start(2)
+    letters = [index for index, char in enumerate(line) if char.isalnum()]
+    return tuple(run.start(2) for run in every_run if not letters[0] < run.start(2) < letters[-1])
 
 
 def _has_opener(line, marks, end):

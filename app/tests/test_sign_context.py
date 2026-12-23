@@ -247,17 +247,46 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual([None], [pause for _, pause in get_takes(f"He left. {text} She stayed.")])
         self.assertEqual([None], [pause for _, pause in get_takes("He left.\n(*“Emma”*)\n*…sigh…*\nShe stayed.")])
 
+    def test_every_mark_that_sets_a_star_off_makes_a_frame(self):
+        frames = [f"*{sign}* {{}} *{sign}*" for sign in "-~～〜=+:|•─☆"]
+        frames += ["[*] {} [*]", "(*) {} (*)", "{{*}} {} {{*}}", "<*> {} <*>", "【*】{}【*】", "—*— {} —*—", "–_– {} –_–", "* {} *", "◆ {} *"]
+        for frame in frames:
+            with self.subTest(frame=frame):
+                pauses = [pause for _, pause in get_takes(f"He left.\n{frame.format('The Gate!')}\nShe stayed.")]
+                self.assertLessEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
+                self.assertIsNone(pauses[-1])
+
+    def test_every_sign_in_a_frame_is_left_out_of_the_title(self):
+        for frame in ("*-* {} *-*", "─*─ {} ─*─", "◆─◆ {} ◆─◆"):
+            with self.subTest(frame=frame):
+                takes = get_takes(f"He left.\n{frame.format('The Gate')}\nShe stayed.")
+                self.assertEqual(["He left.", "The Gate", "She stayed."], [take for take, _ in takes])
+        self.assertEqual([("He left. [", EXPLICIT_SILENCE_MS), ("A B C", EXPLICIT_SILENCE_MS), ("] She stayed.", None)],
+                         get_takes("He left.\n[◆ A·B·C ◆]\nShe stayed."))  # a sign inside the title is no divider
+
+    def test_a_whole_line_in_italics_or_quotation_marks_leaves_no_pause(self):
+        for text in ("*»Nein!«*", "_« Non ! »_", "_— Нет!_", "*– Nej!*", "*—No!—*", "*”Nej!”*", "*♪ La la! ♪*", "*$5!*", "*-5 Health!*", "*~No!*",
+                     "*<No!>*", "*【停！】*", "(*´ω｀*)", "[• He said, *“No!”*]",
+                     "“●●さんと●●”", "“○○ and ○○.”", "Jean·Luc met Anne·Marie", "(◆Emma and Jean·Luc)"):
+            with self.subTest(text=text):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{text}\nShe stayed.")])
+        for text in ("• He said, *“No!”*", "■ Status: *Poisoned!*", "* Strength *(+3)*", "*“No!”* ◆"):
+            with self.subTest(text=text):  # the bullet or the ◆ divides, and the italic marks do not
+                self.assertEqual([EXPLICIT_SILENCE_MS, None], [pause for _, pause in get_takes(f"He left.\n{text}\nShe stayed.")])
+
     def test_a_numbered_title_with_a_stop_keeps_its_pauses(self):
         for title in ("3.", "III.", "I.", "Chapter 3.", "CHAPTER III.", "第三章。", "Глава 3."):
             for frame in ("──{}──", "― {} ―"):
                 takes = get_takes(f"He left.\n{frame.format(title)}\nShe stayed.")
                 self.assertEqual(["He left.", title, "She stayed."], [take for take, _ in takes])
-        for speech in ("Not I.", "Stop.", "He was 3."):
+        for speech in ("Not I.", "Stop.", "He was 3.", "第二天他就走了。", "第一印象は悪くない。"):
             self.assertEqual(1, len(get_takes(f"He left.\n──{speech}──\nShe stayed.")), speech)
 
     def test_stars_and_halfwidth_marks_are_read_as_before(self):
-        for text in ("He was a ★·★·★ hero.", "He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed."):
+        for text in ("He was a ★·★·★ hero.", "He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed.", "He left.\n*｡ﾞ*\nShe stayed."):
             self.assertEqual(get_takes(text, contextual_breaks=False), get_takes(text), text)
+        for text in ("The hotel has ★─★ on its door.", "She got ★·3 for it."):
+            self.assertEqual(1, len(get_takes(text)), text)
 
     def test_nested_marks_leave_no_pause_in_any_order(self):
         for depth in (1, 2, 3):
