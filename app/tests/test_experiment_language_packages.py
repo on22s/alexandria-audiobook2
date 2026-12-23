@@ -82,6 +82,7 @@ class RequirementFilesTest(unittest.TestCase):
 
         for python, scipy_v, sklearn_v in (("3.10", "==1.15.3", "==1.7.2"),
                                            ("3.12", "==1.15.3", "==1.7.2"),
+                                           ("3.13", "==1.15.3", "==1.7.2"),
                                            ("3.14", "==1.18.1", "==1.10.0")):
             with self.subTest(python=python):
                 exp = resolved(APP / "requirements-experiments.txt", python)

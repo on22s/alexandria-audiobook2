@@ -6,7 +6,8 @@
 # installing both files resolves fsspec to exactly 2026.6.0.
 # tools/deptry/deptry_check.py reads this file in its full scan; production code
 # that imports one of these is still reported by the production scan.
-# 1.15.3 / 1.7.2 have no Python 3.14 wheels; 1.18.1 / 1.10.0 match app/requirements.txt on 3.14.
+# 1.15.3 / 1.7.2 have no Python 3.14 wheels. app/requirements.txt pins neither package;
+# in December 2026 it brought 1.18.1 / 1.10.0 on 3.14.
 scipy==1.15.3; python_version < "3.14"
 scipy==1.18.1; python_version >= "3.14"
 scikit-learn==1.7.2; python_version < "3.14"
