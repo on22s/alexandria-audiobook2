@@ -92,7 +92,8 @@ def get_job_failures(lines):
         line = redact(line)
         header = TEST_HEADER.match(line)
         if header:
-            key = (header.group(2), header.group(3))
+            # Python 3.11 and later repeat the test name after the class.
+            key = (header.group(2), header.group(3).removesuffix("." + header.group(2)))
             entry = failures.setdefault(key, {"kind": header.group(1), "subtests": [], "detail": ""})
             if header.group(4):
                 entry["subtests"].append(header.group(4))
