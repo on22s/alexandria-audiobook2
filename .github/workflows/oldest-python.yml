@@ -27,9 +27,10 @@ permissions:
   contents: read
 
 # A newer push covers the older one, so only the newest run on a branch goes on.
+# On main the current run finishes first. Frequent merges would stop every run.
 concurrency:
   group: oldest-python-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   oldest-python:
