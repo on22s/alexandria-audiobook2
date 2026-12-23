@@ -111,6 +111,8 @@ DEP002 = [
     "mutagen",
     # FastAPI imports it to parse form uploads.
     "python-multipart",
+    # pydub imports it on Python 3.13 and later.
+    "audioop-lts",
     # requirements-qwen.txt: imported only inside the probe source string in
     # qwen_runtime.py, which deptry does not parse.
     "nvidia-ml-py",

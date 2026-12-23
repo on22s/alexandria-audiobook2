@@ -45,7 +45,7 @@ Each fixture's measured levels cover the constructed pause and up to one second 
 
 ## Validation
 
-Requires Node.js and Python 3.10+ (the independent reference uses only the standard library; set `PYTHON` to choose the interpreter).
+Requires Node.js and Python 3.12+ (the independent reference uses only the standard library; set `PYTHON` to choose the interpreter).
 
 ```sh
 node verify-lab.cjs

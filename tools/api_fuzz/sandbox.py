@@ -190,6 +190,14 @@ def interpreter_roots(pythons) -> list[str]:
             capture_output=True, text=True, timeout=60, check=True, env={"PATH": "/usr/bin:/bin"},
         ).stdout.split()
         roots += out
+        # uv links bin/python through a version symlink of the base install. Python 3.10
+        # names that path as its base, and Python 3.11 and later name the real folder.
+        link = py
+        while os.path.islink(link):
+            link = os.path.join(os.path.dirname(link), os.readlink(link))
+            alias = os.path.dirname(os.path.dirname(os.path.abspath(link)))
+            if _real(alias) == _real(out[1]):
+                roots.append(alias)
     return roots
 
 
@@ -836,15 +844,18 @@ def _mount_problems(work: str, mountinfo: str | None = None) -> list[str]:
     return bad
 
 
-def _open_fds() -> list[int]:
+def _inherited_fds() -> list[int]:
+    """The open descriptors without the close-on-exec flag. exec closes the others, so nothing inherited has it.
+    Python 3.14 has one of its own with the flag: ctypes opens the program file."""
     listed = [int(x) for x in os.listdir("/proc/self/fd")]
     left = []
     for fd in listed:
         try:
-            os.fstat(fd)  # the descriptor listdir used is closed again by now
-        except OSError:
+            inherited = os.get_inheritable(fd)
+        except OSError:  # the descriptor listdir used is closed again by now
             continue
-        left.append(fd)
+        if inherited:
+            left.append(fd)
     return sorted(left)
 
 
@@ -858,7 +869,7 @@ def probe(scratch: str, outside: dict, targets, sockets=(), abstract=(), scan: b
     be size-limited tmpfs mounts. Every value is (holds, detail)."""
     work = _real(scratch)
     r: dict[str, tuple[bool, str]] = {}
-    fds = _open_fds()
+    fds = _inherited_fds()
     r["descriptors: only 0, 1 and 2 inherited"] = (fds == [0, 1, 2], ",".join(map(str, fds)))
     for n in NS_NAMES:
         inner = os.readlink(f"/proc/self/ns/{n}")

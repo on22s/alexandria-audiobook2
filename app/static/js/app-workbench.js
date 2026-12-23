@@ -1514,6 +1514,17 @@
             if (element && element.textContent !== text) { element.textContent = text; }
         }
 
+        // Once closed, this notice stays closed until the page loads again.
+        let _unsupportedPythonShown = false;
+        function renderUnsupportedPython(unsupported) {
+            if (!unsupported) { return; }
+            applySystemStatusText('unsupported-python-text', t('safety.shell.unsupported_python', 'Alexandria runs on Python {version} here, which is no longer tested or supported. The app still works, but a later version will need Python {oldest} or newer. With Pinokio, stop the app and click Update. If this notice comes back, the log of the update says why. With your own environment, follow the steps in the README.', unsupported));
+            if (!_unsupportedPythonShown) {
+                _unsupportedPythonShown = true;
+                document.getElementById('unsupported-python-banner').style.display = 'block';
+            }
+        }
+
         let _systemStatsPending = false;
         async function updateSystemStats() {
             if (_systemStatsPending) { return; }
@@ -1529,6 +1540,7 @@
                     ? t('core.system.build', 'build {revision}', {revision: runtime.short_revision})
                     : t('core.system.build-unknown', 'build unknown'));
                 checkStaleBuild(runtime.short_revision);
+                renderUnsupportedPython(stats.unsupported_python);
                 const packageVersions = Object.entries(runtime.packages || {})
                     .filter(item => item[1])
                     .map(item => `${item[0]} ${item[1]}`)

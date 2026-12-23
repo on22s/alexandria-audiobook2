@@ -1,6 +1,6 @@
 # Atheris Fuzzing for EPUB and TXT Importers
 
-Linux-only, coverage-guided fuzz harnesses using [Atheris](https://github.com/google/atheris) (`atheris==2.3.0`, prebuilt `cp310` `manylinux` wheel pinned in `app/requirements-fuzz.txt`).
+Linux-only, coverage-guided fuzz harnesses using [Atheris](https://github.com/google/atheris) (`atheris==3.1.0`, pinned in `app/requirements-fuzz.txt`, with prebuilt wheels for Python 3.12, 3.13 and 3.14).
 
 These harnesses live outside `app/tests/` so `unittest discover` never collects or runs them.
 
@@ -11,7 +11,7 @@ These harnesses live outside `app/tests/` so `unittest discover` never collects 
 3. **`fuzz_txt_import.py`** — Raw-byte fuzzing of the TXT decoding, newline/invisible normalization, and preflight pipeline (`source_encoding.get_decoded_source_text`, `get_normalized_source_newlines`, `routers.script.normalize_extracted_text`, `three_pass_generate.prepare_source_text`).
 4. **`fuzz_epub_alignment_parity.py`** — Structure-aware parity fuzzing comparing `alexandria_alignment.load_epub` against `routers.script.extract_epub_text` on navigation-document skipping decisions (PR #2348 parity).
 
-## Running locally (Linux, Python 3.10)
+## Running locally (Linux, Python 3.12 or newer)
 
 Install the pinned fuzz dependency into `app/env` (never into `app/requirements.txt`):
 
@@ -87,9 +87,11 @@ as malformed-input refusals; everything else crashes the run:
 `regression_2370_nav_multibyte_xml_encoding.epub` (#2370), plus
 `regression_2368_embedded_null_encoding.epub` (NUL inside the declared codec
 name), `regression_2377_ipv6_manifest_href.epub` (a manifest `href` of
-`http://[`, which makes `urlsplit` raise `ValueError: Invalid IPv6 URL`), and
+`http://[`, which makes `urlsplit` raise `ValueError: Invalid IPv6 URL`),
 `seed_corrupt_zip_central_directory.epub` (a ZIP member offset that makes
-stdlib `BytesIO.seek` refuse with `ValueError`).
+stdlib `BytesIO.seek` refuse with `ValueError`), and
+`seed_corrupt_zstandard_member.epub` (a damaged Zstandard member, which Python
+3.14 refuses with `ZstdError`, and older versions with `NotImplementedError`).
 
 `tools/fuzz/corpus/epub_structured/` includes `seed_05_chapter_decode.bin`, a
 synthetic input whose generated EPUB has a spine chapter that reaches the XHTML

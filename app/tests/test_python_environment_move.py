@@ -236,7 +236,7 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
         self.assertEqual({'env': '3.10'}, self.versions(), 'a package can be half copied')
 
     def test_new_environment_that_lost_something_is_refused(self):
-        self.environment('env', '3.10')
+        self.environment('env', '3.12')
         incomplete = 'is not complete. A download that stopped is the usual cause'
         for why, broken in (('could not use the GPU', NO_GPU),
                             ('could not use fastapi, the GPU', dict(WORKING, fastapi=False, **{'the GPU': False})),
@@ -245,9 +245,9 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                 self.environment('.env-next', '3.14', broken)
                 kept = self.activate()
                 for text in (kept['log'], kept['shown']):
-                    for fact in (why, 'keeps Python 3.10', 'Update again'):
+                    for fact in (why, 'keeps Python 3.12', 'Update again'):
                         self.assertIn(fact, text)
-                self.assertEqual({'env': '3.10'}, self.versions())
+                self.assertEqual({'env': '3.12'}, self.versions())
 
     def test_each_main_package_the_app_and_the_gpu_count(self):
         self.real_environment('env', STUBS)
@@ -372,7 +372,7 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
                 shutil.rmtree(self.app / 'env')
 
     def test_move_that_lost_something_waits_before_it_downloads_again(self):
-        self.environment('env', '3.10')
+        self.environment('env', '3.12')
         for stopped in (None, dict(WORKING, fastapi=False), dict(WORKING, fastapi=False, **{'the GPU': False})):
             self.environment('.env-next', '3.14', stopped)
             self.assertNotIn('30 days', self.activate()['shown'], 'a stopped download can work the next time')
@@ -383,11 +383,121 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
         for fact in ('could not use the GPU', '30 days', 'app/.env-wait'):
             self.assertIn(fact, shown)
         chosen = self.select()
-        self.assertEqual(self.plan('env', '3.10'), chosen['value'])
-        for fact in ('keeps Python 3.10', '30 days', 'app/.env-wait'):
+        self.assertEqual(self.plan('env', '3.12'), chosen['value'])
+        for fact in ('keeps Python 3.12', '30 days', 'app/.env-wait'):
             self.assertIn(fact, chosen['shown'])
         os.utime(wait, (time.time() - 31 * 86400,) * 2)
         self.assertEqual('.env-next', self.select()['value']['venv'])
+        self.environment('.env-next', '3.14', None)
+        self.assertNotIn('30 days', self.activate()['shown'], 'the wait is over, and a stopped download starts no other one')
+
+    def test_unsupported_python_gets_the_older_set_if_the_newer_one_cannot_use_the_card(self):
+        """Without it, a card that PyTorch 2.14 does not support keeps its owner on Python 3.10."""
+        for version, lacking in (('3.10', NO_GPU), ('3.11', dict(WORKING, llama_cpp=False)), ('3.9', NO_GPU),
+                                 ('3.12 candidate', NO_GPU)):
+            with self.subTest(version=version):
+                self.environment('env', version)
+                self.environment('.env-next', '3.14', lacking)
+                chosen = self.activate()
+                self.assertEqual(self.plan('.env-next', '3.12', fallback=True, again=True), chosen['value'])
+                for text in (chosen['log'], chosen['shown']):
+                    self.assertIn('The update tries once more, with Python 3.12 for the app.', text)
+                    self.assertNotIn('keeps', text)
+                self.assertEqual({'env': version}, self.versions())
+                self.environment('.env-next', '3.12')
+                self.assertEqual(self.plan('.env-next', '3.12', fallback=True), self.confirm(python='3.12')['value'])
+                done = self.activate(python='3.12')
+                self.assertEqual(self.plan('env', '3.12'), done['value'])
+                self.assertIn('The app now uses Python 3.12', done['shown'])
+                self.assertEqual({'env': '3.12', '.env-previous': version}, self.versions())
+                later = self.select()
+                self.assertEqual(self.plan('env', '3.12'), later['value'])
+                self.assertIn('The last move to Python 3.14 did not work, so the update tries again in 30 days', later['shown'])
+                for name in ('env', '.env-previous'):
+                    shutil.rmtree(self.app / name, ignore_errors=True)
+                (self.app / '.env-wait').unlink()
+
+    def test_try_with_the_older_set_that_fails_keeps_the_environment_and_says_when_it_goes_on(self):
+        self.environment('env', '3.10')
+        for why, broken in (('could not use the GPU', NO_GPU), ('is not complete', dict(WORKING, torch=False)),
+                            ('could not use fastapi', dict(WORKING, fastapi=False)), ('could not be downloaded', None)):
+            with self.subTest(why=why):
+                self.environment('.env-next', '3.14', NO_GPU)
+                self.assertTrue(self.activate()['value']['again'])
+                self.environment('.env-next', '3.12', broken)
+                kept = (self.activate if broken else self.confirm)(python='3.12')
+                self.assertEqual(self.plan('env', '3.10'), kept['value'])
+                for fact in (why, 'keeps Python 3.10 and works as before', 'Update again'):
+                    self.assertIn(fact, kept['shown'])
+                self.assertEqual({'env': '3.10'}, self.versions())
+                # Only a finished 3.12 that cannot use the card has to wait.
+                waits = why == 'could not use the GPU'
+                self.assertEqual(waits, 'tries again in 30 days' in kept['shown'] and 'delete the file app/.env-wait' in kept['shown'])
+                self.assertEqual(not waits, 'Each update tries Python 3.12 again and can download PyTorch again. To keep Python 3.10 '
+                                 'for 30 days, create an empty file named app/.env-wait.' in kept['shown'])
+                self.assertEqual(self.plan('env', '3.10') if waits else self.plan('.env-next', '3.12', fallback=True), self.select()['value'])
+
+    def test_stop_in_the_second_try_costs_no_wait_and_no_other_download_of_the_newer_set(self):
+        self.environment('env', '3.10')
+        self.environment('.env-next', '3.14', NO_GPU)
+        self.assertTrue(self.activate()['value']['again'])
+        self.environment('.env-next', '3.12', None)
+        later = self.select()
+        self.assertEqual(self.plan('.env-next', '3.12', fallback=True), later['value'])
+        self.assertIn('moves the app from Python 3.10 to Python 3.12', later['shown'])
+        self.assertEqual({'env': '3.10'}, self.versions(), 'half an environment is never used')
+        wait = self.app / '.env-wait'
+        failed = wait.read_text()
+        self.environment('.env-next', '3.12')
+        self.assertEqual(self.plan('env', '3.12'), self.activate(python='3.12')['value'])
+        shutil.rmtree(self.app / 'env')
+        (self.app / '.env-previous').rename(self.app / 'env')
+        self.assertEqual(self.plan('env', '3.10'), self.select()['value'], 'the user went back to the old Python')
+        wait.write_text(failed)
+        os.utime(wait, (time.time() - 31 * 86400,) * 2)
+        self.assertEqual(self.plan('.env-next', '3.14', fallback=True), self.select()['value'], 'the newer set gets its next try')
+
+    def test_wait_file_of_the_user_keeps_the_old_python(self):
+        """An empty one is in the README. The others are what a user, a tool or a damaged disk can make of it."""
+        self.environment('env', '3.10')
+        wait = self.app / '.env-wait'
+
+        def touch():
+            self.environment('.env-next', '3.14', NO_GPU)
+            self.assertTrue(self.activate()['value']['again'])
+            self.assertEqual(self.plan('.env-next', '3.12', fallback=True), self.select()['value'], 'nobody touched the file')
+            os.utime(wait, (time.time() - 60,) * 2)
+        for why, make in (('empty', wait.touch), ('touched', touch), ('text', lambda: wait.write_text('ECHO is on.')),
+                          ('a version only', lambda: wait.write_text('3.14')), ('damaged', lambda: wait.write_bytes(b'\xff\xfe\0\0')),
+                          ('cannot be read', wait.mkdir)):
+            with self.subTest(why=why):
+                make()
+                kept = self.select()
+                self.assertEqual(self.plan('env', '3.10'), kept.get('value'))
+                self.assertIn('tries again in 30 days', kept['shown'])
+                if why != 'cannot be read':
+                    wait.unlink()
+
+    def test_older_set_is_no_help_for_these(self):
+        fits = {'size': 10, 'free': 12}
+        for why, version, lacking, disk in (
+                ('a supported Python stays', '3.12', NO_GPU, fits), ('a supported Python stays', '3.13', NO_GPU, fits),
+                ('a download may have stopped', '3.10', dict(NO_GPU, fastapi=False), fits),
+                ('no room for it', '3.10', NO_GPU, {'size': 10, 'free': 11})):
+            with self.subTest(why=why, version=version):
+                self.environment('env', version, **disk)
+                self.environment('.env-next', '3.14', lacking)
+                kept = self.activate()
+                self.assertEqual(self.plan('env', version), kept['value'])
+                self.assertIn(f'keeps Python {version}', kept['shown'])
+                self.assertEqual(why == 'no room for it', 'Python 3.12 may work, but it needs 12 GB of free disk space' in kept['shown'])
+                shutil.rmtree(self.app / 'env')
+        self.environment('env', '3.10', **fits)
+        self.environment('.env-next', '3.14', NO_GPU)
+        self.assertTrue(self.activate()['value']['again'], 'exactly enough disk space is enough')
+        self.environment('.env-next', '3.14', NO_GPU)
+        locked = "fs.promises.rm = async () => { throw new Error('in use') };"
+        self.assertEqual(self.plan('env', '3.10'), self.activate(locked)['value'], 'the next try needs the same folder')
 
     def test_what_the_old_environment_could_not_do_does_not_stop_the_move(self):
         lacking = dict(WORKING, llama_cpp=False)
@@ -805,24 +915,49 @@ class PreparerEnvironmentMoveTests(EnvironmentCase):
     def test_preparer_never_gets_another_python_than_the_app(self):
         """Its PyTorch would then be one more download, and the app has just refused the newer one."""
         self.assertEqual(self.plan(self.NEXT, '3.12'), self.select('3.12')['value'], 'the app got the second try')
-        for version, app in (('3.10', '3.10'), ('3.10', '3.12'), ('3.14', '3.10')):
+        for version, app in (('3.10', '3.10'), ('3.12', '3.12'), ('3.14', '3.10'), ('3.14', '3.12')):
             with self.subTest(preparer=version, app=app):
                 self.environment(self.LIVE, version)
                 self.assertEqual({'value': self.plan(self.LIVE, version), 'log': '', 'shown': ''}, self.select(app))
                 self.assertEqual({'preparer_env': version}, self.versions())
                 shutil.rmtree(self.root / 'preparer_env')
 
-    def test_move_that_fails_keeps_the_old_preparer_and_says_so(self):
+    def test_preparer_follows_an_app_that_got_the_older_set(self):
+        for version in ('3.10', '3.11'):
+            with self.subTest(preparer=version):
+                self.environment(self.LIVE, version)
+                chosen = self.select('3.12')
+                self.assertEqual(self.plan(self.NEXT, '3.12'), chosen['value'])
+                self.assertIn(f'moves the Preparer from Python {version} to Python 3.12', chosen['shown'])
+                self.environment(self.NEXT, '3.12', dict(self.working, llama_cpp=False))
+                kept = self.activate(python='3.12', fallback=False)
+                self.assertEqual(self.plan(self.LIVE, version), kept['value'], 'there is no third set')
+                self.assertIn('delete the file .preparer_env-wait', kept['shown'])
+                (self.root / '.preparer_env-wait').unlink()
+                self.environment(self.NEXT, '3.12')
+                self.assertEqual(self.plan(self.LIVE, '3.12'), self.activate(python='3.12', fallback=False)['value'])
+                self.assertEqual({'preparer_env': '3.12', '.preparer_env-previous': version}, self.versions())
+                for name in self.versions():
+                    shutil.rmtree(self.root / name)
+
+    def test_unsupported_preparer_gets_the_older_set_too(self):
         self.environment(self.LIVE, '3.10')
+        self.environment(self.NEXT, '3.14', dict(self.working, llama_cpp=False))
+        self.assertEqual(self.plan(self.NEXT, '3.12', fallback=True, again=True), self.activate()['value'])
+        self.assertEqual((True, False), ((self.root / '.preparer_env-wait').exists(), (self.app / '.env-wait').exists()))
+        self.assertEqual(self.plan(self.LIVE, '3.10'), self.select('3.10')['value'], 'the user went back to the old Python of the app')
+
+    def test_move_that_fails_keeps_the_old_preparer_and_says_so(self):
+        self.environment(self.LIVE, '3.12')
         for why, broken in (('is not complete', dict(self.working, torch=False)), ('could not use llama_cpp', {'llama_cpp': False}),
                             ('could not use the Preparer', {'the Preparer': False})):
             with self.subTest(why=why):
                 self.environment(self.NEXT, '3.14', dict(self.working, **broken))
                 kept = self.activate()
-                self.assertEqual(self.plan(self.LIVE, '3.10'), kept['value'])
-                for fact in (why, 'The Preparer keeps Python 3.10 and works as before', 'Update again'):
+                self.assertEqual(self.plan(self.LIVE, '3.12'), kept['value'])
+                for fact in (why, 'The Preparer keeps Python 3.12 and works as before', 'Update again'):
                     self.assertIn(fact, kept['shown'])
-                self.assertEqual({'preparer_env': '3.10'}, self.versions())
+                self.assertEqual({'preparer_env': '3.12'}, self.versions())
                 # Only a missing llama_cpp or GPU waits, and only for the Preparer.
                 waits = 'llama_cpp' in why
                 self.assertEqual((waits, False), ((self.root / '.preparer_env-wait').exists(), (self.app / '.env-wait').exists()))
