@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import sync_run_directory
+from alexandria_run_manifest import MANIFEST_NAME, sync_run_directory
 from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_archive_readable, ZipPublicationError
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -391,6 +391,21 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
             return volumes
         return []
 
+def get_existing_run_manifest_audio(temp_dir) -> tuple[bool, str | None]:
+    """Return (manifest_present, recorded_audio_path) for an unfinished run dir."""
+    manifest_path = Path(temp_dir) / MANIFEST_NAME
+    if not (manifest_path.exists() or manifest_path.is_symlink()):
+        return False, None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        audio = (data.get("identity") or {}).get("audio") if isinstance(data, dict) else None
+        if isinstance(audio, dict) and isinstance(audio.get("path"), str):
+            return True, audio["path"]
+    except (OSError, ValueError, TypeError):
+        pass
+    return True, None
+
+
 class BatchProcessor:
     SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.flac', '.ogg'}
 
@@ -652,10 +667,20 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
-        # Pass --resume unless --force was set; the preparer's source-marker check
-        # ensures we won't accidentally resume into a different file's partial work.
+        # Pass --resume only when dataset_temp holds an unfinished run manifest
+        # (#3901). New books start fresh; if a manifest belongs to another book,
+        # the preparer refuses instead of deleting that book's unfinished work.
+        work_temp_dir = os.path.join(os.getcwd(), "dataset_temp")
+        has_run_manifest, prev_audio_path = get_existing_run_manifest_audio(work_temp_dir)
         if not self.force:
-            cmd.append("--resume")
+            if has_run_manifest:
+                cmd.append("--resume")
+        elif has_run_manifest:
+            prev_label = os.path.basename(prev_audio_path) if prev_audio_path else "an earlier run"
+            logger.warning(
+                f"  ⚠ --force starting fresh without --resume: existing unfinished work "
+                f"in {work_temp_dir} ({prev_label}) will be discarded"
+            )
 
         # ── Source-guided mode: per-file source lookup ────────────────────────
         # `--source` takes precedence (single source applied to every file).

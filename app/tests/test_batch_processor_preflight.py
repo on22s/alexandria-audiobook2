@@ -628,6 +628,110 @@ class BatchProcessorPreflightTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual("launch failed", processor.results["failed"][0]["reason"])
 
+    def test_batch_resume_flag_handles_new_interrupted_and_different_books(self):
+        import alexandria_run_manifest as run_manifest
+        from types import SimpleNamespace
+
+        book_a = self.root / "book_a.wav"
+        book_b = self.root / "book_b.wav"
+        self.write_synthetic_wav(book_a, 1)
+        self.write_synthetic_wav(book_b, 2)
+        previous_cwd = os.getcwd()
+        os.chdir(self.root)
+        try:
+            work_dir = self.root / "dataset_temp"
+
+            def run_with_real_manifest(processor, audio_path, *, keep_temp=False):
+                seen_cmd = []
+                out_zip = self.root / f"{audio_path.stem}.zip"
+
+                class Child:
+                    pid = 99999999
+                    stdout = io.StringIO("")
+                    returncode = 0
+
+                    def poll(self):
+                        return self.returncode
+
+                    def wait(self):
+                        return self.returncode
+
+                def spawn(cmd, **kwargs):
+                    seen_cmd.append(list(cmd))
+                    child = Child()
+                    identity = run_manifest.get_run_identity(SimpleNamespace(
+                        audio=str(audio_path), source=None, chunk_size=10.0,
+                        phase=None, resume="--resume" in cmd, hf_token=None,
+                        output=str(out_zip),
+                    ))
+                    try:
+                        run_manifest.ensure_run_manifest(
+                            work_dir, identity, fresh="--resume" not in cmd)
+                    except run_manifest.RunStateError as err:
+                        child.stdout = io.StringIO(f"error: {err}\n")
+                        child.returncode = 2
+                        return child
+                    if keep_temp:
+                        (work_dir / "asr_segments.json").write_text('{"partial": true}', encoding="utf-8")
+                        child.returncode = 1
+                        return child
+                    with zipfile.ZipFile(out_zip, "w") as archive:
+                        archive.writestr("metadata.jsonl", '{"audio_filepath":"train/clip.wav"}\n')
+                        archive.writestr("train/clip.wav", b"RIFF-sample")
+                    run_manifest.cleanup_run_artifacts(work_dir, identity)
+                    return child
+
+                with patch.object(batch, "get_output_name", return_value=str(out_zip)), \
+                     patch.object(batch, "start_owned_subprocess", side_effect=spawn):
+                    processor.process_file(str(audio_path), 1, 1)
+                return seen_cmd[0]
+
+            # 1. New book without --force: no manifest exists -> no --resume -> succeeds.
+            proc_new = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+            cmd_new = run_with_real_manifest(proc_new, book_a)
+            self.assertNotIn("--resume", cmd_new)
+            self.assertEqual(1, len(proc_new.results["succeeded"]))
+            self.assertEqual([], proc_new.results["failed"])
+
+            # 2. Interrupted run of book_a leaves manifest + partial artifact.
+            proc_interrupted = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+            cmd_int = run_with_real_manifest(proc_interrupted, book_a, keep_temp=True)
+            self.assertNotIn("--resume", cmd_int)
+            self.assertTrue((work_dir / run_manifest.MANIFEST_NAME).is_file())
+            self.assertTrue((work_dir / "asr_segments.json").is_file())
+
+            # 3. Different book (book_b) after interrupted book_a without --force:
+            #    passes --resume so preparer refuses and preserves book_a's unfinished work.
+            proc_other = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+            cmd_other = run_with_real_manifest(proc_other, book_b)
+            self.assertIn("--resume", cmd_other)
+            self.assertEqual([], proc_other.results["succeeded"])
+            self.assertEqual(1, len(proc_other.results["failed"]))
+            self.assertTrue((work_dir / "asr_segments.json").is_file())
+
+            # 4. Resuming the interrupted book_a without --force: passes --resume -> succeeds.
+            proc_resume = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+            cmd_resume = run_with_real_manifest(proc_resume, book_a)
+            self.assertIn("--resume", cmd_resume)
+            self.assertEqual(1, len(proc_resume.results["succeeded"]))
+            self.assertEqual([], proc_resume.results["failed"])
+
+            # 5. Interrupted book_a followed by book_b WITH --force: logs warning before discarding.
+            run_with_real_manifest(
+                batch.BatchProcessor(str(self.model), skip_disk_check=True),
+                book_a, keep_temp=True,
+            )
+            proc_force = batch.BatchProcessor(str(self.model), force=True, skip_disk_check=True)
+            with self.assertLogs(batch.logger, "WARNING") as logs:
+                cmd_force = run_with_real_manifest(proc_force, book_b)
+            self.assertNotIn("--resume", cmd_force)
+            self.assertEqual(1, len(proc_force.results["succeeded"]))
+            joined_logs = "\n".join(logs.output)
+            self.assertIn("unfinished work", joined_logs)
+            self.assertIn("book_a.wav", joined_logs)
+        finally:
+            os.chdir(previous_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()
