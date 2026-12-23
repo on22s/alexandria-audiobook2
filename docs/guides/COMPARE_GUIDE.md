@@ -43,7 +43,7 @@ You should now have a folder with `metadata.jsonl` and many `sample_NNNN.wav` fi
 Copy and paste this command (replace paths with your actual paths):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -60,7 +60,7 @@ The tool will show you each chunk where the AI's transcription differs from the 
 ```
 
 **What each key does:**
-- **`a` (accept):** The AI was right — keep the AI's version
+- **`a` (accept):** Replace the AI's text with the plain original book text. This strips all voice direction markers; use **`m`** to keep markers or **`k`** to keep the AI's version unchanged.
 - **`m` (merge):** Combine both versions — this is usually the best choice because it keeps the book's correct spelling AND any voice direction markers the AI added
 - **`k` (keep):** Keep the AI's version unchanged
 - **`e` (edit):** Type a custom correction
@@ -143,7 +143,7 @@ python alexandria_compare.py \
 
 If your dataset is already zipped, extract `metadata.jsonl` from it first:
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## Options

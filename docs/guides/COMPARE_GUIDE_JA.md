@@ -43,7 +43,7 @@ unzip alexandria_dataset.zip -d my_dataset/
 次のコマンドをコピーして貼り付けます（パスは実際のものに置き換えてください）。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -61,7 +61,7 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 **各キーの動作：**
 
-- **`a`（accept）：** AI が正しい。AI の版をそのまま使う
+- **`a`（accept）：** AI のテキストを元の本のプレーンテキストに置き換え、演技指示マーカーをすべて削除します（マーカーを残すなら **`m`**、AI の版をそのまま残すなら **`k`** を使います）
 - **`m`（merge）：** 両方の版を合わせる。本の正しい綴りと、AI が付けた演技の指示の両方を残せるので、通常はこれが最良の選択
 - **`k`（keep）：** AI の版を変えずに残す
 - **`e`（edit）：** 自分で修正を入力する
@@ -136,7 +136,7 @@ python alexandria_compare.py \
 データセットがすでに ZIP なら、先に `metadata.jsonl` を取り出します。
 
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## オプション

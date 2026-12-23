@@ -31,7 +31,7 @@
 処理したいオーディオブックの WAV ファイルをすべて 1 つのフォルダーに入れます。たとえば：
 
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -48,7 +48,7 @@
 次のコマンドをコピーして貼り付けます（フォルダーのパスは実際のパスに置き換えてください）。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -152,7 +152,7 @@ python alexandria_batch_processor.py \
 
 ### 位置引数
 
-- `audio_files` - 処理する音声ファイル（1 つ以上、必須、空白区切り）
+- `audio_files` - 処理する音声ファイル（1 つ以上、空白区切り、`--folder` を指定する場合は省略可）
 
 ### 任意の引数
 
@@ -162,15 +162,17 @@ python alexandria_batch_processor.py \
 - `--chunk-size SIZE` - チャンクごとの目標の長さ（秒、既定：10.0）
 - `--lang CODE` - 文字起こしの言語コード（既定：en）
 - `--force` - `alexandria_dataset_<name>.zip` がすでにあってもファイルを再処理する（既定：スキップ）
+- `--skip-disk-check` - バッチの空きディスク容量チェックをスキップする（容量は検証しない）
 
 ### ソースに導かれたモード（任意）
 
 有効にすると、バッチプロセッサーはソースに導かれたチャンク分割のフラグを各 Preparer のサブプロセスに転送します。モードの詳しい動作は `PREPARER_GUIDE_JA.md` を参照してください。バッチ全体での要点は、登場人物の名前が（EPUB から）正しい綴りで出て、音声だけの箇所（クレジット、章の導入）が自動で捨てられることです。
 
-- `--source-folder DIR` - ソースの `.epub` か `.txt` のフォルダー。各音声ファイルはベース名でソースと対応付けられます。`audio/Book1.wav` は `<source-folder>/Book1.epub`（優先）か `<source-folder>/Book1.txt` を探します。対応するソースがない音声ファイルは、警告を出して従来の ASR だけのモードで動きます。`--source` とは同時に使えません。
+- `--source-folder DIR` - ソースの `.epub` か `.txt` のフォルダー。各音声ファイルはベース名でソースと対応付けられます。`audio/Book1.wav` は `<source-folder>/Book1.epub`（優先）か `<source-folder>/Book1.txt` を探します。対応するソースがない音声ファイルを ASR のみで処理するには、`--allow-no-source` か対話確認が必要です。`--source` とは同時に使えません。
 - `--source PATH` - バッチの**すべての**音声ファイルに適用する 1 つのソースファイル。同じ本の複数の録音（別のナレーターなど）を処理するときに便利です。`--source-folder` とは同時に使えません。
 - `--source-threshold N` - チャンクを残すための最小の整列比（既定：0.65）。Preparer の `--source-threshold` に転送されます。
 - `--keep-unaligned` - 信頼度の低いチャンクを捨てず、ASR のテキストを使う。Preparer の `--keep-unaligned` に転送されます。
+- `--allow-no-source` - `--source-folder` で対応するソースがないファイルを、対話確認なしで ASR のみのモードで実行することを許可します。
 
 バッチの開始時に、どのファイルが対応付けられ、何件が対応付けられなかったかを表示するので、60 時間の音声を処理し始める前に名前の付け間違いに気づけます。
 
@@ -265,12 +267,12 @@ python alexandria_batch_processor.py \
 
 ### ソースに導かれた処理：オーディオブックごとに 1 つの EPUB
 
-各音声ファイルは、ベース名で同じ階層のソースと対応付けられます。`audio/MyHappyMarriage.wav` は `books/MyHappyMarriage.epub` と組になり、以下同様です。対応するソースがない音声ファイルも処理されます。従来の ASR だけのモードになり、起動時に警告が出ます。
+各音声ファイルは、ベース名で同じ階層のソースと対応付けられます。たとえば `audio/Book1.wav` は `books/Book1.epub` と組になります。対応するソースがない音声ファイルを ASR のみで処理するには、`--allow-no-source` か対話確認が必要です。
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -281,7 +283,7 @@ app/env/bin/python alexandria_batch_processor.py \
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 

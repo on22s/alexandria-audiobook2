@@ -12,8 +12,6 @@ Preparer は音声ファイル（オーディオブック）を受け取り、�
 - テキストの注釈、長さ、時間範囲を含む `metadata.jsonl`
 - TTS の学習データセットとしてそのまま使える形
 
-# Alexandria Preparer ガイド
-
 ## このツールの役割（とても簡単な説明）
 
 Preparer はオーディオブック（音声ファイル）を、Alexandria の TTS エンジン用の学習データセットに変換します。やることは 3 つです。
@@ -53,7 +51,7 @@ Preparer を実行する前に、次を確認してください。
 次のコマンドを入力して Enter を押します。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 Alexandria を別の場所に入れた場合は、そのパスを使ってください。
@@ -92,14 +90,13 @@ Preparer は次の処理をします。
 
 ### ステップ 5：出力を使う
 
-1. `alexandria_dataset.zip` を展開します。WAV ファイルと `metadata.jsonl` が入っています。
-2. Alexandria の Web UI で **Dataset** タブを開きます。
-3. `metadata.jsonl` と WAV ファイルをアップロードします。
-4. **Training** タブでカスタムボイスの学習に使います。
+1. Alexandria の Web UI で**詳細**から**トレーニング**を開きます。
+2. **ZIP をアップロード**をクリックし、`alexandria_dataset.zip` を展開せずにそのまま選びます。
+3. **トレーニング設定**でアップロードしたデータセットを選び、**トレーニングを開始**をクリックします。
 
 ---
 
-## このツールの役割（とても簡単な説明）
+## 仕組みの詳しい説明
 
 長いオーディオブックがあるとします。誰かが小説全体を声に出して読んでいて、60 分か 6 時間かもしれません。コンピューターにそのナレーターのように話す方法を教えるには、その人が話している**短いクリップ**がたくさん必要で、それぞれに**実際に話した正確な単語**のラベルが付いている必要があります。このツールがそのクリップを自動で作ります。
 
@@ -130,13 +127,13 @@ Preparer は次の処理をします。
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 これがやること（やさしい言葉で）：
 
-- `/home/fakemitch/Desktop/audiobook.wav` のオーディオブックを読みます。
+- `/path/to/audiobook.wav` のオーディオブックを読みます。
 - `models/Qwen2.5-14B-Instruct-Q6_K.gguf` の AI ヘルパーでクリップにラベルを付けます。
 - 結果を現在のフォルダーに `alexandria_dataset.zip` として保存します。
 
@@ -144,9 +141,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 違いは最後の行だけです。本の場所をツールに伝えています。名前は正しい綴りで出てきて、音声だけの部分（クレジット、導入）は捨てられます。
@@ -155,9 +152,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -171,7 +168,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
@@ -373,7 +370,7 @@ python alexandria_preparer_rocm_compatible.py \
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### ログに表示されるもの
@@ -438,7 +435,7 @@ LLM の注釈が始まる前に、Preparer は最初の約 30 個の ASR チャ�
 
 1. **入力の検証** — 音声ファイルとモデルが存在するか確認
 2. **音声の読み込み** — 元のサンプルレートで 1 回だけ読み、16 kHz（ASR 用）と 24 kHz（出力用）にリサンプリング
-3. **24 kHz をディスクへ退避** — `.alexandria_audio_24k.wav` を書き、RAM を解放
+3. **24 kHz をディスクへ退避** — `dataset_temp/audio_24k.wav` を書き、RAM を解放
 4. **音声の文字起こし**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 は音声を 30 秒のチャンクに 3 秒の重なりで処理
    - 各チャンクは真の CTC フレーム整列のために `output_word_offsets=True` でデコード
@@ -600,7 +597,7 @@ Error: Model file not found: ...
 
 ### ディスクの空きがない
 
-- `du -sh dataset_temp/ .alexandria_audio_24k.wav` で確認します。
+- `du -sh dataset_temp/ dataset_temp/audio_24k.wav` で確認します。
 - 空きを増やしてから、`--resume` で再実行します。
 
 ### 大きすぎる WAV（4 GiB 超） — ヘッダーがごく短い長さを報告する

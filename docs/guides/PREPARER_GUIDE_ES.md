@@ -11,8 +11,6 @@ El preparer toma un archivo de audio (audiolibro) y produce un archivo ZIP que c
 - `metadata.jsonl` con anotaciones de texto, duraciones y rangos de tiempo
 - Listo para usarse como conjunto de datos de entrenamiento TTS
 
-# Guía del Preparer de Alexandria
-
 ## Qué hace esta herramienta (versión muy sencilla)
 
 El Preparer convierte un audiolibro (archivo de audio) en un conjunto de datos de entrenamiento para el motor TTS de Alexandria. Hace tres cosas:
@@ -52,7 +50,7 @@ Antes de ejecutar el Preparer, asegúrate de que:
 Escribe este comando y pulsa Enter:
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 Si instalaste Alexandria en otra ubicación, usa esa ruta en su lugar.
@@ -88,14 +86,13 @@ Cuando termine, verás:
 
 ### Paso 5: usa la salida
 
-1. Descomprime `alexandria_dataset.zip`: contiene archivos WAV y un archivo `metadata.jsonl`
-2. En la interfaz web de Alexandria, ve a la pestaña **Dataset**
-3. Sube el archivo `metadata.jsonl` y los archivos WAV
-4. Úsalo para entrenar una voz personalizada en la pestaña **Training**
+1. En la interfaz web de Alexandria, abre **Avanzado** y ve a **Entrenamiento**.
+2. Haz clic en **Subir ZIP** y selecciona `alexandria_dataset.zip` directamente (no lo descomprimas).
+3. Selecciona el conjunto de datos subido en **Configuración del entrenamiento** y haz clic en **Empezar el entrenamiento**.
 
 ---
 
-## Qué hace esta herramienta (versión muy sencilla)
+## Cómo funciona en detalle
 
 Imagina que tienes un audiolibro largo: alguien leyendo una novela entera en voz alta,
 quizá 60 minutos o 6 horas. Para enseñar a una computadora a hablar como ese
@@ -141,12 +138,12 @@ o cualquier otro trozo que no coincida con la historia real.
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 Qué hace esto, en palabras sencillas:
-- Lee el audiolibro en `/home/fakemitch/Desktop/audiobook.wav`.
+- Lee el audiolibro en `/path/to/audiobook.wav`.
 - Usa el asistente de IA de `models/Qwen2.5-14B-Instruct-Q6_K.gguf` para etiquetar los clips.
 - Guarda el resultado como `alexandria_dataset.zip` en la carpeta actual.
 
@@ -154,9 +151,9 @@ Qué hace esto, en palabras sencillas:
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 La única diferencia: esa última línea le dice a la herramienta dónde está el libro. Los nombres
@@ -167,9 +164,9 @@ descartará.
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -185,7 +182,7 @@ anterior dejó basura, se limpia automáticamente.
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
@@ -399,7 +396,7 @@ sigue intentando alinearse desde donde se sabía por última vez que coincidía 
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### Qué verás en los logs
@@ -486,7 +483,7 @@ WAV resultantes son utilizables para el entrenamiento TTS con una edición manua
 
 1. **Valida las entradas** — Comprueba que existen el archivo de audio y el modelo
 2. **Carga el audio** — Una sola lectura a la frecuencia nativa, remuestreo a 16 kHz (para ASR) y 24 kHz (para salida)
-3. **Vuelca 24 kHz a disco** — Escribe `.alexandria_audio_24k.wav` y libera RAM
+3. **Vuelca 24 kHz a disco** — Escribe `dataset_temp/audio_24k.wav` y libera RAM
 4. **Transcribe el audio** (Wav2Vec2 → IFW → WhisperX-CPU):
    - Wav2Vec2 procesa el audio en fragmentos de 30 s con 3 s de solape
    - Cada fragmento se decodifica con `output_word_offsets=True` para una alineación real de tramas CTC
@@ -631,7 +628,7 @@ Error: Model file not found: ...
 - Si quieres forzar un inicio limpio de todos modos, borra `dataset_temp/` a mano u omite `--resume`.
 
 ### Sin espacio en disco
-- Comprueba con `du -sh dataset_temp/ .alexandria_audio_24k.wav`.
+- Comprueba con `du -sh dataset_temp/ dataset_temp/audio_24k.wav`.
 - Libera espacio y vuelve a ejecutar con `--resume`.
 
 ### WAV sobredimensionado (>4 GiB): la cabecera informa de una duración minúscula

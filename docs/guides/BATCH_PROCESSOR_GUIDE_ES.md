@@ -29,7 +29,7 @@ El procesador por lotes es solo un envoltorio alrededor del Preparer. Hace lo si
 
 Pon todos los archivos WAV de audiolibro que quieres procesar en una carpeta. Por ejemplo:
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -46,7 +46,7 @@ Pon todos los archivos WAV de audiolibro que quieres procesar en una carpeta. Po
 Copia y pega este comando (sustituye la ruta de la carpeta por la tuya):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -141,7 +141,7 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 ## Opciones de línea de comandos
 
 ### Argumentos posicionales
-- `audio_files` - Uno o más archivos de audio a procesar (obligatorio, separados por espacios)
+- `audio_files` - Uno o más archivos de audio a procesar (separados por espacios; opcional si se indica `--folder`)
 
 ### Argumentos opcionales
 - `--folder DIR` - Escanea una carpeta en busca de todos los archivos de audio compatibles (`.wav .flac .ogg`), ordenados alfabéticamente; se puede combinar con archivos listados individualmente
@@ -150,6 +150,7 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
 - `--lang CODE` - Código de idioma para la transcripción (por defecto: en)
 - `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>.zip` (por defecto: saltar)
+- `--skip-disk-check` - Omite las comprobaciones de espacio en disco del lote sin verificar la capacidad
 
 ### Modo guiado por la fuente (opcional)
 
@@ -162,8 +163,7 @@ introducciones de capítulo) se descartan automáticamente.
 - `--source-folder DIR` - Carpeta de archivos fuente `.epub` o `.txt`. Cada
   archivo de audio se empareja con una fuente por su nombre base: `audio/Book1.wav` busca
   `<source-folder>/Book1.epub` (preferido) o `<source-folder>/Book1.txt`.
-  Los archivos de audio sin fuente correspondiente se ejecutan en el modo heredado solo-ASR con un
-  aviso. Mutuamente excluyente con `--source`.
+  Los archivos de audio sin fuente correspondiente requieren `--allow-no-source` o confirmación interactiva para ejecutarse en modo solo-ASR. Mutuamente excluyente con `--source`.
 - `--source PATH` - Un único archivo fuente aplicado a **todos** los archivos de audio
   del lote. Útil cuando procesas varias grabaciones del
   mismo libro (por ejemplo, distintos narradores). Mutuamente excluyente con
@@ -172,6 +172,7 @@ introducciones de capítulo) se descartan automáticamente.
   (por defecto: 0.65). Se reenvía al `--source-threshold` del preparer.
 - `--keep-unaligned` - No descartes los fragmentos de baja confianza; usa el texto
   del ASR en su lugar. Se reenvía al `--keep-unaligned` del preparer.
+- `--allow-no-source` - Permite que los archivos de `--source-folder` sin fuente correspondiente se ejecuten en modo solo-ASR sin preguntar de forma interactiva.
 
 Al inicio del lote, el procesador imprime qué archivos coincidieron y
 cuántos no, para que puedas detectar problemas de nombres antes de que la ejecución avance
@@ -263,15 +264,13 @@ python alexandria_batch_processor.py \
 
 ### Guiado por la fuente: lote con un EPUB por audiolibro
 
-Cada archivo de audio se empareja con una fuente vecina por su nombre base. Así,
-`audio/MyHappyMarriage.wav` se empareja con `books/MyHappyMarriage.epub`,
-etc. Los archivos de audio que no tienen una fuente correspondiente también se procesan,
-solo que en el modo heredado solo-ASR (con un aviso al arrancar).
+Cada archivo de audio se empareja con una fuente vecina por su nombre base. Por ejemplo,
+`audio/Book1.wav` se empareja con `books/Book1.epub`. Los archivos de audio sin fuente correspondiente requieren `--allow-no-source` o confirmación interactiva para ejecutarse en modo solo-ASR.
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -284,7 +283,7 @@ el mismo archivo fuente a todas ellas:
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 

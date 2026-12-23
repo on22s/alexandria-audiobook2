@@ -18,9 +18,9 @@ LoRA (Low-Rank Adaptation) es una forma de **enseñar al modelo TTS una voz nuev
 
 ### ¿Cómo se relaciona esto con el resto de Alexandria?
 
-1. **Pestaña Dataset Builder** — donde creas el conjunto de datos de entrenamiento (clips de audio + texto)
-2. **Pestaña Training** — donde ejecutas el entrenamiento LoRA
-3. **Pestaña Voices** — donde usas el adaptador LoRA entrenado seleccionando "LoRA Voice" y apuntando al archivo del adaptador
+1. **Conjunto de datos** (en **Avanzado**): crea muestras sintéticas de VoiceDesign (clips de audio y texto) y las guarda como conjunto de entrenamiento.
+2. **Entrenamiento** (en **Avanzado**): sube archivos ZIP grabados y ejecuta el entrenamiento LoRA.
+3. **3. Voces**: asigna el adaptador entrenado eligiendo **Voz LoRA** y seleccionándolo en el desplegable.
 
 ### Inicio rápido: entrena tu primera voz
 
@@ -33,31 +33,28 @@ Necesitas **30-120 clips de audio cortos** (de 2-10 segundos cada uno) de la voz
 
 #### Paso 2: crea un conjunto de datos
 
-En la interfaz web de Alexandria:
-1. Ve a la pestaña **Dataset**
-2. Sube tus clips de audio uno a uno
-3. Para cada clip, escribe el texto que se dijo
-4. Haz clic en **Save Dataset** cuando termines
+- **Con tus propios clips grabados:** empaqueta tus clips WAV, `ref.wav` y `metadata.jsonl` en un archivo `.zip`. Abre **Avanzado**, ve a **Entrenamiento** y haz clic en **Subir ZIP**.
+- **Con muestras sintéticas de VoiceDesign:** abre **Avanzado**, ve a **Conjunto de datos**, agrega o importa filas de muestra (`.json`), genera el audio y haz clic en **Guardar como conjunto de entrenamiento**.
 
 #### Paso 3: entrena el adaptador LoRA
 
-1. Ve a la pestaña **Training**
-2. Selecciona tu conjunto de datos
-3. Usa estos ajustes para tu primer entrenamiento:
-   - **Epochs:** 9-10 (para ~60 muestras)
-   - **Learning Rate:** 1e-6 (el valor por defecto de la app)
+1. Abre **Avanzado** y ve a **Entrenamiento**.
+2. Selecciona tu conjunto de datos en **Configuración del entrenamiento**.
+3. Los valores por defecto de la interfaz son Epochs 5, Learning Rate `1e-6`, Batch Size 1, LoRA Rank 32, LoRA Alpha 128 y Grad Accum Steps 8. Abre **Ajuste del entrenamiento** para ajustar Learning Rate, Batch Size, LoRA Rank, LoRA Alpha y Grad Accum Steps. Para un primer entrenamiento con unas 60 muestras, prueba:
+   - **Epochs:** 9-10
+   - **Learning Rate:** `1e-6` (valor por defecto de la app)
    - **LoRA Rank:** 64
    - **LoRA Alpha:** 128
-   - **Gradient Accumulation:** 4
-4. Haz clic en **Start Training**
-5. Observa el número de **Loss**: detén el entrenamiento cuando llegue a **4.1-4.2**
+   - **Grad Accum Steps:** 4
+4. Haz clic en **Empezar el entrenamiento**.
+5. Observa el número de **Loss**: detén el entrenamiento cuando llegue a **4.1-4.2**.
 
 #### Paso 4: usa tu nueva voz
 
-1. Ve a la pestaña **Voices**
-2. Selecciona **LoRA Voice** como tipo de voz
-3. Apunta a tu archivo de adaptador entrenado
-4. ¡Tu nueva voz está lista para usarse!
+1. Ve a la pestaña **3. Voces**.
+2. Selecciona **Voz LoRA** como tipo de voz.
+3. Elige tu adaptador entrenado en el desplegable.
+4. Previsualiza y usa tu nueva voz.
 
 ### Entender el número de Loss
 

@@ -45,7 +45,7 @@ Ahora deberías tener una carpeta con `metadata.jsonl` y muchos archivos `sample
 Copia y pega este comando (sustituye las rutas por las tuyas):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -62,7 +62,7 @@ La herramienta te mostrará cada fragmento donde la transcripción de la IA difi
 ```
 
 **Qué hace cada tecla:**
-- **`a` (accept):** la IA tenía razón; conserva la versión de la IA
+- **`a` (accept):** reemplaza el texto de la IA por el texto original sin formato del libro y elimina todas las marcas de dirección vocal (usa **`m`** para conservarlas o **`k`** para conservar la versión de la IA sin cambios)
 - **`m` (merge):** combina ambas versiones; suele ser la mejor opción porque mantiene la ortografía correcta del libro Y las marcas de dirección vocal que añadió la IA
 - **`k` (keep):** conserva la versión de la IA sin cambios
 - **`e` (edit):** escribe una corrección propia
@@ -145,7 +145,7 @@ python alexandria_compare.py \
 
 Si tu conjunto de datos ya está comprimido, extrae primero `metadata.jsonl`:
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## Opciones

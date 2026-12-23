@@ -42,7 +42,7 @@ unzip alexandria_dataset.zip -d my_dataset/
 复制粘贴这条命令（把路径换成你实际的路径）：
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -59,7 +59,7 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 ```
 
 **每个键做什么：**
-- **`a` (accept)：** AI 是对的——保留 AI 的版本
+- **`a` (accept)：** 用纯原文替换 AI 的文本，并移除所有演绎标记（保留演绎标记请按 **`m`**，原样保留 AI 版本请按 **`k`**）
 - **`m` (merge)：** 合并两个版本——通常这是最好的选择，因为它既保留书里正确的拼写，又保留 AI 加上去的演绎标记
 - **`k` (keep)：** 原样保留 AI 的版本
 - **`e` (edit)：** 自己输入修正
@@ -130,7 +130,7 @@ python alexandria_compare.py \
 
 如果你的数据集已经被打成 zip，先从里面解出 `metadata.jsonl`：
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## 选项

@@ -11,8 +11,6 @@ Preparer 接受一个音频文件（有声书），产出一个 ZIP 归档，里
 - `metadata.jsonl`，带文本标注、时长和时间区间
 - 可以直接当作 TTS 训练数据集使用
 
-# Alexandria Preparer 指南
-
 ## 这个工具做什么（极简版）
 
 Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的训练数据集。它做三件事：
@@ -52,7 +50,7 @@ Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的�
 输入这条命令并回车：
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 如果你把 Alexandria 装在别的位置，就换成那个路径。
@@ -88,14 +86,13 @@ Preparer 会：
 
 ### 第 5 步：使用输出
 
-1. 解压 `alexandria_dataset.zip`——里面有 WAV 文件和 `metadata.jsonl`
-2. 在 Alexandria 的 Web UI 里打开 **Dataset** 页
-3. 上传 `metadata.jsonl` 和那些 WAV 文件
-4. 在 **Training** 页用它训练一个自定义声音
+1. 在 Alexandria 的 Web UI 里打开**高级**菜单，进入**训练**页。
+2. 点击**上传 ZIP**，直接选择 `alexandria_dataset.zip`（不要解压）。
+3. 在**训练配置**下选择上传好的数据集，然后点击**开始训练**。
 
 ---
 
-## 这个工具做什么（极简版）
+## 详细工作原理
 
 想象你有一本很长的有声书——有人把一整本小说读了出来，
 可能有 60 分钟，也可能有 6 小时。要教计算机像那位朗读者一样说话，
@@ -135,12 +132,12 @@ Preparer 会：
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 用大白话说，它做了这些：
-- 读取 `/home/fakemitch/Desktop/audiobook.wav` 这本有声书。
+- 读取 `/path/to/audiobook.wav` 这本有声书。
 - 用 `models/Qwen2.5-14B-Instruct-Q6_K.gguf` 这个 AI 助手给片段打标签。
 - 把结果存成当前文件夹下的 `alexandria_dataset.zip`。
 
@@ -148,9 +145,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 唯一的区别：最后那一行告诉工具书在哪里。名字会拼对，
@@ -160,9 +157,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -176,7 +173,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
@@ -366,7 +363,7 @@ python alexandria_preparer_rocm_compatible.py \
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### 日志里会看到什么
@@ -429,7 +426,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 1. **校验输入**——检查音频文件和模型是否存在
 2. **加载音频**——按原生采样率只读一次，重采样到 16 kHz（给 ASR）和 24 kHz（给输出）
-3. **把 24 kHz 落盘**——写出 `.alexandria_audio_24k.wav` 并释放内存
+3. **把 24 kHz 落盘**——写出 `dataset_temp/audio_24k.wav` 并释放内存
 4. **转写音频**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 以 30 秒为单位处理音频，重叠 3 秒
    - 每个分块用 `output_word_offsets=True` 解码，得到真正的 CTC 帧对齐
@@ -574,7 +571,7 @@ Error: Model file not found: ...
 - 如果你无论如何都想强制从头开始，手动删掉 `dataset_temp/`，或者不加 `--resume`。
 
 ### 磁盘空间不足
-- 用 `du -sh dataset_temp/ .alexandria_audio_24k.wav` 检查。
+- 用 `du -sh dataset_temp/ dataset_temp/audio_24k.wav` 检查。
 - 腾出空间，然后用 `--resume` 重跑。
 
 ### 超大 WAV（>4 GiB）——文件头报出的时长很小
