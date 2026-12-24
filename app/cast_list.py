@@ -1051,7 +1051,8 @@ def _get_lost_names(cast, rows, text):
     Two descriptions can claim one name: THE GUARD [TOBY] and THE TALL MAN [TOBY]. The merge drops it from both, and
     nothing in the book tells if they are one person. So the name gets a row, and the descriptions stay apart. A name
     that only people with another name claim gets no row: MISS HART in MABEL [MISS HART] and CLARA [MISS HART]. The same
-    for HART if TOBY HART has a row. But a name that led a row of a reply always gets one (#3828).
+    for HART if TOBY HART has a row, and for the second name of a person whose first name gets a row here. But a name
+    that led a row of a reply always gets one (#3828).
     """
     from pass_quality import _has_cased_letter
 
@@ -1063,11 +1064,14 @@ def _get_lost_names(cast, rows, text):
     lost = {}
     for row in rows:
         own = {get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])}
+        has_row = any(key in known and _get_label_kind(label, text) == "name" for key, label in own.items())
         for key, alias in own.items():
-            if key not in known and is_name(alias) and (alias == row["name"] or not any(other != key and (
-                    _get_label_kind(label, text) == "name" or _is_part_of(alias, label) and (other in known or is_name(label)))
-                    for other, label in own.items())):
+            if key in known or not is_name(alias):
+                continue
+            if alias == row["name"] or not has_row and not any(
+                    _is_part_of(alias, label) and (other in known or is_name(label)) for other, label in own.items() if other != key):
                 lost.setdefault(key, alias)
+                has_row = True
     return list(lost.values())
 
 

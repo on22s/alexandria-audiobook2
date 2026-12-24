@@ -251,6 +251,12 @@ PARTS = {
 # reply: rows of the cast. The first group is the cast of the build before #3826, the second has the names that it lost.
 WHOLE = {
     "#3826 two descriptions with one name": (ENGLISH, [(GUARD, ["TOBY"]), (TALL, ["TOBY"])], [GUARD, TALL], ["TOBY"]),
+    "two descriptions with two names of one person": (
+        ENGLISH, [(GUARD, ["TOBY", "MR. HART"]), (TALL, ["TOBY", "MR. HART"])], [GUARD, TALL], ["TOBY"]),
+    "two descriptions with a short name and a full name": (
+        ENGLISH, [(GUARD, ["TOBY", "TOBY HART"]), (TALL, ["TOBY", "TOBY HART"])], [GUARD, TALL], ["TOBY HART"]),
+    "#3798 two men in the crowd who have two names each": (
+        ENGLISH, [(CROWD, ["TOBY", "TOBY HART"]), (CROWD, ["MILES", "MILES VANE"])], [CROWD + "|TOBY|TOBY HART"], ["MILES VANE"]),
     "a couple with one family name": (ENGLISH, [("THE OLD MAN", ["HART"]), ("THE OLD WOMAN", ["HART"])], ["THE OLD MAN", "THE OLD WOMAN"], ["HART"]),
     "a German couple": (write_text("Keller, der alte Mann, die alte Frau", "Nun sprach {}. "),
                         [("DER ALTE MANN", ["KELLER"]), ("DIE ALTE FRAU", ["KELLER"])], ["DER ALTE MANN", "DIE ALTE FRAU"], ["KELLER"]),
@@ -414,6 +420,13 @@ class CastPropertyTests(unittest.TestCase):
         self.assertEqual(len(model.questions), len({json.dumps(sides) for sides in model.questions}), model.questions)
         said = {label for rows, window in zip(windows, report, strict=True) if window["status"] == "completed" for name, aliases in rows for label in (name, *aliases)}
         self.assertEqual(set(), said - {*labels} - {alias for alias, _, _ in dropped})
+        self.assert_each_row_keeps_a_name([row for rows, window in zip(windows, report, strict=True) if window["status"] == "completed" for row in rows], cast)
+
+    def assert_each_row_keeps_a_name(self, rows, cast):
+        labels = {get_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+        for name, aliases in rows:
+            names = {get_key(label) for label in (name, *aliases) if cast_list._get_label_kind(label, ENGLISH) == "name"}
+            self.assertFalse(names and names.isdisjoint(labels), (name, aliases, cast))
 
     @given(windows=st.lists(true_rows_strategy, min_size=2, max_size=4), clear=st.booleans())
     @example(windows=[[["THE OLD MAN", "MABEL", "HART"]], [["MABEL"], ["THE OLD MAN", "TOBY HART"]]], clear=False)
@@ -450,6 +463,7 @@ class CastPropertyTests(unittest.TestCase):
 
     @given(rows=rows_strategy)
     @example(rows=[(GUARD, ["TOBY"]), (TALL, ["TOBY"])])
+    @example(rows=[(CROWD, ["TOBY", "TOBY HART"]), (CROWD, ["MILES", "EDWARD"])])
     @example(rows=[("THE OLD MAN", ["HART"]), (GUARD, ["HART"]), ("TOBY", ["HART"])])
     def test_a_whole_book_build_only_adds_lost_names(self, rows):
         reply = [{"name": name, "aliases": aliases} for name, aliases in rows]
@@ -461,6 +475,7 @@ class CastPropertyTests(unittest.TestCase):
             self.assertEqual([], row["aliases"])
             self.assertEqual("name", cast_list._get_label_kind(row["name"], ENGLISH))
             self.assertTrue(any(row["name"] in item["aliases"] for item in reply))
+        self.assert_each_row_keeps_a_name(rows, cast)
 
     @given(shared=st.sampled_from(OTHERS[:4]), names=st.lists(st.sampled_from(NAMES[:4]), min_size=2, max_size=2, unique=True),
            flips=st.tuples(st.booleans(), st.booleans()), whole=st.booleans())
