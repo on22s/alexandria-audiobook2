@@ -4123,6 +4123,7 @@
     , "tests.test_check_pr_text.PullRequestTextTests.test_the_exit_code_blocks_only_on_a_missing_part"
     , "tests.test_check_pr_text.PullRequestTextTests.test_the_guidelines_name_the_same_limits"
     , "tests.test_check_pr_text.PullRequestTextTests.test_the_template_has_every_section_and_does_not_pass_unfilled"
+    , "tests.test_check_pr_text.PullRequestTextTests.test_the_text_can_be_in_any_language"
     , "tests.test_check_pr_text.PullRequestTextTests.test_the_workflow_reports_on_every_pull_request"
   ]
   , "test_checked_download_js": [
