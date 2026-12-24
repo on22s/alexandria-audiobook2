@@ -16184,6 +16184,7 @@
   ]
   , "test_property_voices_page_unedited_save": [
     "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_loading_and_saving_without_edits_returns_exact_same_file"
+    , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_the_file_holds_what_the_card_shows_after_any_saved_edits"
     , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_prune_chain": [
@@ -26386,6 +26387,12 @@
     , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_narrator_legacy_spelling_and_non_damaged_vs_network_errors"
     , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_new_locale_keys_exist_in_all_supported_catalogs"
     , "tests.test_voices_page_cards_fixes.DamagedVoiceChangesTests.test_other_speaker_corruption_or_backup_failure_refuses_clear_safely"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_a_state_version_keeps_saved_voices_beside_a_bad_row"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_an_undone_detail_is_undone_in_the_file"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_edits_of_a_character_with_damaged_saved_voices_are_refused_until_undone"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_falsy_candidates_allow_suggest_and_edits"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_one_voice_for_the_book_ignores_damaged_saved_voices"
+    , "tests.test_voices_page_cards_fixes.EditedDetailsTests.test_state_card_detail_edits_with_damaged_base_refuse_until_undone"
     , "tests.test_voices_page_cards_fixes.SuggestedTrainedAdapterTests.test_suggested_trained_adapter_renders_on_first_use_without_duplicate_after_save"
     , "tests.test_voices_page_cards_fixes.SuggestedTrainedAdapterTests.test_use_fills_missing_adapter_path_on_already_saved_trained_candidate_and_refuses_bad_id"
   ]

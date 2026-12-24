@@ -3,6 +3,7 @@
 Every test runs the real app-core.js code in Node and the real FastAPI routes in
 app/routers/voices.py against synthetic books in temporary directories.
 """
+import errno
 import json
 from pathlib import Path
 import shutil
@@ -127,7 +128,7 @@ class DamagedCandidatesSaveTests(FinishedBookCase):
         script = r"""
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const ctx = {window: null, escapeHtml: v => String(v), getLocalAudioUrl: String, getLoraModelsById: () => new Map()};
+const ctx = {window: null, escapeHtml: v => String(v), getLocalAudioUrl: String, getLoraModelsById: () => new Map(), getInlineStringArgument: JSON.stringify};
 ctx.window = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'app-i18n.js'), 'utf8'), ctx);
@@ -136,15 +137,25 @@ const b = src.indexOf('function getLibraryVoiceReference(', a);
 vm.runInContext(src.slice(a, b), ctx);
 console.log(JSON.stringify({
     damaged: ctx.getVoiceCandidateMarkup(5, null),
+    damaged_map: ctx.getVoiceCandidateMarkup({a: {candidate_id: 'x'}}, null),
+    falsy_empty_map: ctx.getVoiceCandidateMarkup({}, null),
+    falsy_zero: ctx.getVoiceCandidateMarkup(0, null),
+    falsy_false: ctx.getVoiceCandidateMarkup(false, null),
+    falsy_str: ctx.getVoiceCandidateMarkup('', null),
     empty: ctx.getVoiceCandidateMarkup([], null),
     nil: ctx.getVoiceCandidateMarkup(null, null),
+    null_row: ctx.getVoiceCandidateMarkup([null], null),
+    mixed_rows: ctx.getVoiceCandidateMarkup([{candidate_id: 'c1', type: 'custom', voice: 'Ryan'}, null, 5], null),
 }));
 """
         out = json.loads(subprocess.check_output(["node", "-e", script, str(CORE_JS)], text=True))
         self.assertIn("voice_config.json", out["damaged"])
         self.assertIn("damaged", out["damaged"].lower())
-        self.assertEqual("", out["empty"])
-        self.assertEqual("", out["nil"])
+        self.assertIn("damaged", out["damaged_map"].lower())
+        for key in ("falsy_empty_map", "falsy_zero", "falsy_false", "falsy_str", "empty", "nil", "null_row"):
+            self.assertEqual("", out[key], key)
+        self.assertIn("c1", out["mixed_rows"])
+        self.assertNotIn("damaged", out["mixed_rows"].lower())
 
     def test_editing_damaged_card_refuses_with_candidates_damaged_naming_character(self):
         for edit_name, edit in (
@@ -164,7 +175,7 @@ console.log(JSON.stringify({
                 })
                 body = resp.json()
                 self.assertEqual(409, resp.status_code, resp.text)
-                self.assertEqual("error.voice.candidates_damaged", body.get("message_key"))
+                self.assertEqual("error.voice.candidates_damaged_save", body.get("message_key"))
                 self.assertEqual({"character": "ANNA", "file": "voice_config.json"}, body.get("message_values"))
                 self.assertIn('"ANNA"', body.get("detail", ""))
                 self.assertEqual(before, (self.root / "voice_config.json").read_bytes())
@@ -202,9 +213,94 @@ console.log(JSON.stringify({
             "voices": payload, "revision": snapshot["revision"], "book_token": snapshot["book_token"],
         })
         self.assertEqual(409, resp.status_code, resp.text)
-        self.assertEqual("error.voice.candidates_damaged", resp.json().get("message_key"))
+        self.assertEqual("error.voice.candidates_damaged_save", resp.json().get("message_key"))
         self.assertEqual("ARTHUR", resp.json().get("message_values", {}).get("character"))
         self.assertEqual(before, (self.root / "voice_config.json").read_bytes())
+
+
+class EditedDetailsTests(VoicesPageCase):
+    """An edit that was saved and then undone is saved again, and no edit is dropped without a refusal."""
+    rewrites = False
+
+    def test_an_undone_detail_is_undone_in_the_file(self):
+        voice = {"type": "custom", "voice": "Ryan", "seed": 7}
+        for control, key, value, undone in (("alias-select", "alias_of", "BOB", ""), ("voice-presentation", "voice_presentation", "Warm", ""),
+                                            ("voice-ready", "ready", [""], [])):
+            with self.subTest(control):
+                self.open_book({"ALICE": voice, "BOB": voice}, ["BOB"])
+                self.save_page({"ALICE": {control: value}}, {"ALICE": {control: undone}})
+                self.assertFalse(self.get_card().get(key))
+
+    def test_edits_of_a_character_with_damaged_saved_voices_are_refused_until_undone(self):
+        clone = {**DESIGNED, "candidates": 5}
+        self.open_book({"ALICE": clone, "BOB": {"type": "custom", "voice": "Ryan"}}, ["BOB"])
+        snapshot = self.client.get("/api/voice_config/snapshot").json()
+        steps = [{"ALICE": {"persona-description": "New"}}, {"ALICE": {"persona-description": clone["description"]}, "BOB": {"character-style": "Calm"}}]
+        edited, undone = run_node_page(snapshot["voices"], [], steps)
+        self.assertEqual([], edited["ALICE"]["candidates"])
+        self.assertEqual({"BOB"}, set(undone))
+
+    def test_a_state_version_keeps_saved_voices_beside_a_bad_row(self):
+        targets, _ = state_book(self.root)
+        self.speaker, self.version = "ARTHUR", targets[1]["version_id"]
+        config = json.loads((self.root / "voice_config.json").read_text())
+        saved = config["ARTHUR"]["versions"][self.version]["candidates"] = [{"candidate_id": "a", "type": "custom", "voice": "Vivian"}, 5]
+        (self.root / "voice_config.json").write_text(json.dumps(config))
+        self.save_page({self.version: {"ref-text": "New words."}})
+        self.assertEqual(("New words.", saved), (self.get_card()["ref_text"], self.get_card()["candidates"]))
+
+    def test_one_voice_for_the_book_ignores_damaged_saved_voices(self):
+        self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": 5}, "BOB": {"type": "custom", "voice": "Serena"}}, ["BOB"])
+        snapshot = self.client.get("/api/voice_config/snapshot").json()
+        guards = {"revision": snapshot["revision"], "book_token": snapshot["book_token"]}
+        proposal = self.request("post", "/api/voice_config/single-voice-preview", json={"source_speaker": "BOB", **guards})
+        self.request("post", "/api/voice_config/save", json={"voices": proposal["voices"], **guards})
+        self.assertEqual(("Serena", 5), (self.get_card()["voice"], self.get_card()["candidates"]))
+
+    def test_falsy_candidates_allow_suggest_and_edits(self):
+        self.app.add_exception_handler(AppError, handle_app_error)
+        for falsy in ({}, "", 0, False):
+            with self.subTest(candidates=falsy):
+                self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": falsy}, "BOB": PRESET}, ["BOB"])
+                (self.root / "chunks.json").write_text(json.dumps([
+                    {"id": 0, "uid": "1" * 32, "speaker": "ALICE", "text": LINES[0], "instruct": "", "status": "pending", "audio_path": None},
+                ]))
+                self.save_page({"ALICE": {"character-style": "Warm"}})
+                self.assertEqual("Warm", self.get_card()["character_style"])
+                with patch.object(voices, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")), \
+                     patch.object(voices, "_script_line_counts", return_value={"ALICE": 3, "BOB": 3}), \
+                     patch.object(voices, "_build_lora_candidates", lambda **k: [
+                         {"adapter_id": "warm", "type": "lora", "name": "Warm", "gender": "female", "description": "", "age_group": "adult"}
+                     ]):
+                    resp = self.client.post("/api/suggest_voices/apply", json={
+                        "character": "ALICE", "suggestion": {"adapter_id": "warm", "book_id": ""},
+                    })
+                self.assertEqual(200, resp.status_code, resp.text)
+                self.assertEqual("lora", self.get_card()["type"])
+                self.assertEqual("warm", self.get_card()["adapter_id"])
+
+    def test_state_card_detail_edits_with_damaged_base_refuse_until_undone(self):
+        targets, _ = state_book(self.root)
+        version_id = targets[1]["version_id"]
+        config = json.loads((self.root / "voice_config.json").read_text())
+        config["ARTHUR"]["candidates"] = 5
+        config["NARRATOR"] = PRESET
+        (self.root / "voice_config.json").write_text(json.dumps(config))
+        snap = self.client.get("/api/voice_config/snapshot").json()
+        orig_desc = config["ARTHUR"]["versions"][version_id]["description"]
+        for control, edited, restored in (
+            ("voice-ready", [""], []),
+            ("voice-presentation", "Warm", ""),
+            ("persona-description", "Changed persona", orig_desc),
+        ):
+            with self.subTest(control=control):
+                p_edit, p_undo = run_node_page(snap["voices"], [], [
+                    {version_id: {control: edited}},
+                    {version_id: {control: restored}, "NARRATOR": {"character-style": "Calm"}},
+                ])
+                self.assertEqual([], p_edit["ARTHUR"]["candidates"])
+                self.assertNotIn("ARTHUR", p_undo)
+                self.assertIn("NARRATOR", p_undo)
 
 
 class SuggestedTrainedAdapterTests(VoicesPageCase):
@@ -469,27 +565,71 @@ class DamagedVoiceChangesTests(unittest.TestCase):
                 self.assertNotIn("Check that Alexandria is running", ui["html"])
                 self.assertIn("voice_config.json", ui["html"])
 
-        # Backup I/O failure leaves voice_config.json and chunks untouched.
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = {"ANNA": {"type": "custom", "voice": "Ryan",
-                            "version_timeline": [{"from_index": "x", "version_id": "older"}]}}
-            manager = self._setup_book(root, cfg, speakers=("ANNA",))
-            before_cfg = (root / "voice_config.json").read_bytes()
-            before_chunks = (root / "chunks.json").read_bytes()
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(voices, "project_manager", manager), \
-                 self._client() as client:
-                rev = client.get("/api/voices/ANNA/state_timeline").json()["data"]["timeline_revision"]
-                snap = client.get("/api/voice_config/snapshot").json()
-                with patch.object(shutil, "copy2", side_effect=OSError("disk full")):
-                    resp = client.delete("/api/voices/ANNA/version_timeline", params={
-                        "book_token": snap["book_token"], "expected_timeline_revision": rev,
-                    })
-                self.assertGreaterEqual(resp.status_code, 400)
-                self.assertEqual(before_cfg, (root / "voice_config.json").read_bytes())
-                self.assertEqual(before_chunks, (root / "chunks.json").read_bytes())
+        # Backup I/O failure cleans up partial backups, returns a clear error,
+        # and leaves voice_config.json and chunks untouched.
+        for label, exc, expected_status, expected_key in (
+            ("permission", PermissionError(errno.EACCES, "denied"), 409, "error.voice.timeline_backup_failed"),
+            ("disk_full", OSError(errno.ENOSPC, "disk full"), 507, "error.voice.disk_full"),
+        ):
+            with self.subTest(backup_error=label), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                cfg = {"ANNA": {"type": "custom", "voice": "Ryan",
+                                "version_timeline": [{"from_index": "x", "version_id": "older"}]}}
+                manager = self._setup_book(root, cfg, speakers=("ANNA",))
+                before_cfg = (root / "voice_config.json").read_bytes()
+                before_chunks = (root / "chunks.json").read_bytes()
+
+                def partial_copy(src, dst, _exc=exc, **kwargs):
+                    Path(dst).write_bytes(Path(src).read_bytes()[:20])
+                    raise _exc
+
+                with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch.object(voices, "project_manager", manager), \
+                     self._client() as client:
+                    rev = client.get("/api/voices/ANNA/state_timeline").json()["data"]["timeline_revision"]
+                    snap = client.get("/api/voice_config/snapshot").json()
+                    with patch.object(shutil, "copy2", side_effect=partial_copy):
+                        resp = client.delete("/api/voices/ANNA/version_timeline", params={
+                            "book_token": snap["book_token"], "expected_timeline_revision": rev,
+                        })
+                    self.assertEqual(expected_status, resp.status_code, resp.text)
+                    self.assertEqual(expected_key, resp.json().get("message_key"))
+                    self.assertEqual(before_cfg, (root / "voice_config.json").read_bytes())
+                    self.assertEqual(before_chunks, (root / "chunks.json").read_bytes())
+                    self.assertEqual([], list(root.glob("voice_config.json.bak-*")))
+
+        # Clear confirmation tells the user that ALL lines of the character reset when damaged.
+        confirm_script = r"""
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const seen = [];
+const card = {dataset: {voice: 'ANNA'}, isConnected: true, querySelectorAll: () => []};
+const button = {disabled: false, innerHTML: 'Clear', closest: () => card, setAttribute() {}, removeAttribute() {}};
+const ctx = {
+    currentBookFilename: 'book.json', window: null, _voiceSaveSnapshot: {book_token: 'a'.repeat(64)},
+    _voiceStateSuggestions: {ANNA: {timeline_revision: 'b'.repeat(64), damaged: true}},
+    showConfirm: async msg => { seen.push(msg); return false; },
+    showToast() {}, showActionError() {}, flushVoiceSaves: async () => {},
+    API: {del: async () => ({})}, loadVoices: async () => {},
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'app-i18n.js'), 'utf8'), ctx);
+const a = src.indexOf('const pendingVoiceStateSaves =');
+const b = src.indexOf('// Editor: from this line on,', a);
+vm.runInContext(src.slice(a, b), ctx);
+(async () => {
+    await ctx.clearVoiceStates(button);
+    ctx._voiceStateSuggestions.ANNA.damaged = false;
+    await ctx.clearVoiceStates(button);
+    console.log(JSON.stringify(seen));
+})();
+"""
+        prompts = json.loads(subprocess.check_output(["node", "-e", confirm_script, str(CORE_JS)], text=True))
+        self.assertIn("All lines of ANNA", prompts[0])
+        self.assertIn("backup", prompts[0].lower())
+        self.assertIn("Affected lines", prompts[1])
 
     def test_narrator_legacy_spelling_and_non_damaged_vs_network_errors(self):
         with tempfile.TemporaryDirectory() as td:
@@ -535,6 +675,9 @@ class DamagedVoiceChangesTests(unittest.TestCase):
 
     def test_new_locale_keys_exist_in_all_supported_catalogs(self):
         new_keys = (
+            "error.voice.candidates_damaged_save",
+            "error.voice.timeline_backup_failed",
+            "safety.voice.clear_states_damaged",
             "voice.candidate.damaged",
             "voice.card.builtin-other",
             "voice.states.load-damaged-clearable",

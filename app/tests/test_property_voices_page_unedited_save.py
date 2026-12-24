@@ -56,6 +56,7 @@ DAMAGED_METADATA = st.one_of(
     st.just({"candidates": "corrupt"}),
     st.just({"candidates": {"one": 1}}),
     st.just({"candidates": None}),
+    st.just({"candidates": [None]}),
     st.just({"candidates": [5, "x"]}),
     st.just({"candidates": [{"candidate_id": "c1", "type": "custom", "voice": "Ryan"}]}),
     st.just({"adapter_generation_sha256": "not-a-hex-pin"}),
@@ -123,6 +124,13 @@ VOICE_BOOK_STRATEGY = st.dictionaries(
     min_size=1, max_size=4,
 )
 
+# (control, field in the file, what is chosen on the card)
+DETAIL_EDITS = [("alias-select", "alias_of", "BOB"), ("alias-select", "alias_of", ""),
+                ("voice-presentation", "voice_presentation", "Warm"), ("voice-presentation", "voice_presentation", ""),
+                ("voice-ready", "ready", [""]), ("voice-ready", "ready", []),
+                ("voice-select", "voice", "Serena"), ("voice-select", "voice", "Ryan"),
+                ("character-style", "character_style", "Calm"), ("character-style", "character_style", "")]
+
 
 class UneditedVoicesSavePropertyTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
@@ -180,6 +188,41 @@ class UneditedVoicesSavePropertyTests(unittest.TestCase):
                 })
                 self.assertEqual(200, saved.status_code, saved.text)
                 self.assertEqual(before_bytes, config_path.read_bytes())
+
+    @given(edits=st.lists(st.sampled_from(DETAIL_EDITS), min_size=1, max_size=5))
+    @example(edits=[("alias-select", "alias_of", "BOB"), ("alias-select", "alias_of", "")])
+    @example(edits=[("voice-ready", "ready", [""]), ("voice-ready", "ready", [])])
+    @example(edits=[("voice-presentation", "voice_presentation", "Warm"), ("voice-presentation", "voice_presentation", "")])
+    def test_the_file_holds_what_the_card_shows_after_any_saved_edits(self, edits):
+        """The page is not redrawn between the saves, so an undone edit has to be saved too."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            card = {"type": "custom", "voice": "Ryan", "seed": 7}
+            (root / "annotated_script.json").write_text(json.dumps([{"speaker": name, "text": "Hello."} for name in ("ANNA", "BOB")]))
+            config_path = root / "voice_config.json"
+            config_path.write_text(json.dumps({"ANNA": card, "BOB": card}))
+            app = FastAPI()
+            app.include_router(voices.router)
+            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch.object(voices, "VOICE_CONFIG_PATH", str(config_path)), \
+                 patch.object(voices, "project_manager", ProjectManager(td)), \
+                 TestClient(app) as client:
+                snap = client.get("/api/voice_config/snapshot").json()
+                page = subprocess.run(
+                    ["node", str(PAGE_FIXTURE), str(CORE_JS)],
+                    input=json.dumps({"voices": snap["voices"], "models": [], "switched": False,
+                                      "steps": [{"ANNA": {control: value}} for control, _key, value in edits]}),
+                    capture_output=True, text=True, encoding="utf-8", timeout=60)
+                self.assertEqual(0, page.returncode, page.stderr)
+                revision = snap["revision"]
+                for payload in json.loads(page.stdout):
+                    saved = client.post("/api/voice_config/save", json={
+                        "voices": payload, "revision": revision, "book_token": snap["book_token"]})
+                    self.assertEqual(200, saved.status_code, saved.text)
+                    revision = saved.json()["revision"]
+            stored = json.loads(config_path.read_text())["ANNA"]
+            for key, value in {key: value for _control, key, value in edits}.items():
+                self.assertEqual(value or None, ([""] if key == "ready" else stored[key]) if stored.get(key) else None, key)
 
 
 if __name__ == "__main__":
