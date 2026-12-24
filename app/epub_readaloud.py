@@ -96,6 +96,7 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavi
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
 from ruby_text import RUBY_READING_TAG, RUBY_TAG, RubyCollector
+from scene_breaks import is_scene_break_ornament
 from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -1926,7 +1927,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     for label in optional_titles.get(len(segment_words), ()):
         if script_words[cursor:cursor + 1] == [get_spoken_words(label)]:
             cursor += 1  # Only a silent ornament follows this title in its file.
-    if cursor == start and not mapping and len(consumed) == initial_consumed_count and any(segment_words):
+    if (cursor == start and not mapping and len(consumed) == initial_consumed_count
+            and not any(is_scene_break_ornament(segment["text"]) for segment in spine_segments)):
         raise ValueError("No spine text could be synchronized.")
     if require_full_coverage:
         used = {index for row in mapping for index in row["chunk_indexes"]}
@@ -2487,7 +2489,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
     try:
         while True:
             if cancel_check is not None and cancel_check():
-                raise ValueError("EPUB read-aloud cancelled.")
+                raise _ExportCancelledError("EPUB read-aloud cancelled.")
             if not chunk:
                 break
             parser.feed(chunk)
@@ -2527,7 +2529,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
         copied = 0
         while True:
             if cancel_check is not None and cancel_check():
-                raise ValueError("EPUB read-aloud cancelled.")
+                raise _ExportCancelledError("EPUB read-aloud cancelled.")
             block = src.read(1024 * 1024)
             if not block:
                 break
@@ -4300,9 +4302,13 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")
 
 
+class _ExportCancelledError(ValueError):
+    """Cancellation signal that fallback ValueError handlers must never catch."""
+
+
 def _ensure_not_cancelled(cancel_check):
     if cancel_check is not None and cancel_check():
-        raise ValueError("EPUB read-aloud cancelled.")
+        raise _ExportCancelledError("EPUB read-aloud cancelled.")
 
 
 def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_paths,
@@ -4411,10 +4417,14 @@ def build_epub_readaloud(*, script_entries, **inputs):
     """
     try:
         return _build_epub_readaloud(script_entries=script_entries, **inputs)
+    except _ExportCancelledError:
+        raise
     except ValueError as refusal:
         former = _is_former_book.set(True)
         try:
             return _build_epub_readaloud(script_entries=get_former_entries(script_entries), **inputs)
+        except _ExportCancelledError:
+            raise
         except ValueError:
             raise refusal from None
         finally:

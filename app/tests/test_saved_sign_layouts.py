@@ -110,6 +110,11 @@ def get_epub(books):
     return _make_epub(["".join(f"<p>{text}</p>" for text in [*paragraphs, LAST["text"]]) for paragraphs in books])
 
 
+def get_takes(texts):
+    return [{"index": i, "text": text, "prepared_text": get_speech_preparation(text)["text"], "sample_rate": 24000,
+             "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
+
+
 class SavedSignLayoutTests(unittest.TestCase):
     def test_the_saved_layout_is_recognised(self):
         for kind, paragraphs, saved in SAVED:
@@ -141,8 +146,7 @@ class SavedSignLayoutTests(unittest.TestCase):
             for cut in ("saved", "today"):
                 texts = [text for text, _ in saved] if cut == "saved" else [
                     row["text"] for row in group_into_chunks(get_script(kind, paragraphs))]
-                entries = [{"index": i, "text": text, "prepared_text": get_speech_preparation(text)["text"],
-                            "sample_rate": 24000, "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
+                entries = get_takes(texts)
                 with self.subTest(paragraphs=paragraphs, cut=cut):
                     build = {"retained_epub_bytes": get_epub([paragraphs]), "script_entries": entries, **audio}
                     epub_readaloud.build_epub_readaloud(**build)
@@ -152,6 +156,22 @@ class SavedSignLayoutTests(unittest.TestCase):
                         epub_readaloud._build_epub_readaloud(**build)
                     with self.assertRaisesRegex(ValueError, f"^{re.escape(str(refusal.exception))}$"):
                         epub_readaloud.build_epub_readaloud(**build)
+
+    def test_one_cancel_stops_the_export_in_both_readings(self):
+        _, paragraphs, saved = SAVED[0]
+        checks = []
+
+        def build(stop=None):
+            checks.clear()
+            epub_readaloud.build_epub_readaloud(
+                retained_epub_bytes=get_epub([paragraphs]), script_entries=get_takes([text for text, _ in saved]),
+                audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
+                cancel_check=lambda: checks.append(1) or len(checks) == stop)
+
+        build()
+        for stop in range(1, len(checks) + 1):
+            with self.subTest(stop=stop), self.assertRaisesRegex(ValueError, "^EPUB read-aloud cancelled.$"):
+                build(stop)
 
     def test_a_heart_that_ends_a_saved_book_needs_no_audio(self):
         texts = ["He left.", "star", "She stayed."]
