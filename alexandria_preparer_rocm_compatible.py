@@ -529,6 +529,13 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     return get_decoded_audio_memmap(asr_path)
 
 
+def _is_mpeg_audio(path) -> bool:
+    try:
+        return sf.info(str(path)).subtype.startswith("MPEG_LAYER")
+    except (sf.LibsndfileError, OSError, RuntimeError, ValueError):
+        return False
+
+
 def _is_mp3_without_duration_header(path) -> bool:
     """True for an MP3 that lacks Xing/Info/VBRI duration headers.
 
@@ -564,20 +571,25 @@ def _is_mp3_without_duration_header(path) -> bool:
             chunk = handle.read(2048).lstrip(b"\x00")
     except OSError:
         return False
-    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0:
+    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0 or ((chunk[1] >> 1) & 0x03) == 0:
+        return _is_mpeg_audio(path)  # A recorded stream can start inside a frame.
+    if b"VBRI" in chunk[:1500]:
         return False
-    if ((chunk[1] >> 1) & 0x03) == 0:
-        return False
-    return not any(marker in chunk[:1500] for marker in (b"Xing", b"Info", b"VBRI"))
+    at = max(chunk.find(marker, 0, 1500) for marker in (b"Xing", b"Info"))
+    if at < 0:
+        return True
+    has_frame_count = int.from_bytes(chunk[at + 4:at + 8], "big") & 1 and any(chunk[at + 8:at + 12])
+    return not has_frame_count
 
 
 def needs_ffmpeg_loader(path, is_oversized, duration, channel) -> bool:
     """True when libsndfile cannot load this audio completely, or not in memory.
 
-    Without a length header, libsndfile stops at its guess of an MP3's length and drops the rest.
+    libsndfile stops an MP3 at the length in its header, or at a guess if it finds none. Both can be too short.
+    It still reads a short MP3 with a header on a computer without ffmpeg.
     """
     return (is_oversized or duration > 600 or duration <= 0 or channel != "mix"
-            or _is_mp3_without_duration_header(path))
+            or _is_mp3_without_duration_header(path) or (_is_mpeg_audio(path) and shutil.which("ffmpeg") is not None))
 
 
 # A stream written through a pipe, or joined Ogg files, has no length in its
@@ -3663,8 +3675,13 @@ def main():
             needs_work = args.resume or args.phase in ('enrich', 'annotate')
             if args.force and needs_work:
                 parser.error('--force starts from scratch; do not use it with --resume, --phase enrich or --phase annotate')
+            again = args.phase == 'asr'
+            if again:
+                # This phase always transcribes everything, so --resume has nothing to go on with. With it,
+                # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
+                needs_work = args.resume = False
             found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
-                                                   again=args.phase == 'asr' and not args.resume)
+                                                   again=again)
             for message in messages:
                 logger.warning(f"⚠ {message}")
             args.resume = args.resume or found_work

@@ -303,6 +303,25 @@ class PreparerM4aInputTests(unittest.TestCase):
             # libsndfile stops at its guess of the length, so ffmpeg must read this file.
             for path, expected in ((vbr_noxing, True), (ogg, False), (ref, False)):
                 self.assertEqual(expected, preparer.needs_ffmpeg_loader(str(path), False, 10.0, "mix"))
+            # Good files that hide their missing length: a stream recorded from inside a frame, text or
+            # zeros in front, an empty Xing header, and two joined files, where the header covers only the first.
+            subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(ref), "-c:a", "libmp3lame",
+                            "-q:a", "4", "-id3v2_version", "0", str(root / "xing.mp3")], check=True)
+            with_header, bare = (root / "xing.mp3").read_bytes(), vbr_noxing.read_bytes()
+            bare = bare[bare.index(b"\xff\xfb"):]
+            count = with_header.index(b"Xing") + 8
+            for name, data in {"inside a frame": bare[200:], "text": b"downloaded page\r\n" * 4 + bare, "zeros": bytes(3000) + bare,
+                               "empty header": with_header[:count] + bytes(4) + with_header[count + 4:]}.items():
+                with self.subTest(name), patch.object(preparer.logger, "warning") as warning:
+                    path = root / "odd.mp3"
+                    path.write_bytes(data)
+                    self.assertTrue(preparer.needs_ffmpeg_loader(str(path), False, 10.0, "mix"))
+                    preparer.warn_if_audio_is_cut(1000.0, 10.0, str(path))
+                    warning.assert_not_called()
+            (root / "joined.mp3").write_bytes(with_header * 2)
+            self.assertTrue(preparer.needs_ffmpeg_loader(str(root / "joined.mp3"), False, 10.0, "mix"))
+            with patch.object(preparer.shutil, "which", return_value=None):
+                self.assertFalse(preparer.needs_ffmpeg_loader(str(root / "xing.mp3"), False, 10.0, "mix"))
             self.assertFalse(preparer._is_mp3_without_duration_header(str(m4a_elst)))
 
             # Even when libsndfile overestimates the Xing-less VBR MP3, warn_if_audio_is_cut stays silent.

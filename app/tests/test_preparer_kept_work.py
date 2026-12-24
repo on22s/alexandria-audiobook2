@@ -335,6 +335,14 @@ class KeptWorkTests(KeptWorkCase):
         self.assertFalse((self.folder / "dataset_temp/sample_0000.wav").exists())
         self.assertEqual(b"clip of one", (self.get_kept(self.one) / "sample_0000.wav").read_bytes())
         self.assertIn("also holds unfinished work of this book (clips: 1)", self.log)
+        # run_with_restart.sh repeats a killed run with --resume.
+        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+            self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr", "--resume"))
+        self.assertFalse((self.folder / "dataset_temp/sample_0000.wav").exists())
+        self.assertEqual(b"clip of one", (self.get_kept(self.one) / "sample_0000.wav").read_bytes())
+        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+            self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr", "--force"))
+        self.assertEqual([], list(self.folder.glob("dataset_temp_kept*")))
 
     def test_several_folders_of_one_book_get_their_own_names_and_the_right_one_goes_on(self):
         for snr in ("1", "2", "3"):
@@ -412,8 +420,10 @@ class KeptWorkTests(KeptWorkCase):
         page, real_rename, real_copy = self.project / "app", os.rename, shutil.copytree
 
         def rename(source, target):
+            if stop_at_the_name and Path(source).name.endswith("copying"):
+                raise SystemExit("power cut")
             if Path(source).parent != Path(target).parent:
-                raise OSError(errno.EXDEV, "Invalid cross-device link")
+                raise error
             real_rename(source, target)
 
         def stop(*args, **kwargs):
@@ -424,16 +434,37 @@ class KeptWorkTests(KeptWorkCase):
             real_copy(*args, **kwargs)
             raise shutil.Error("No space left on device")
 
+        def fill_every_file(*args, **kwargs):
+            real_copy(*args, **kwargs)
+            raise shutil.Error([("a", "b", "No space left on device")] * 3000)
+
+        synced, real_sync, stop_at_the_name = [], os.fsync, False
+        error = PermissionError(errno.EACCES, "open in another program")
         self.stop_book(self.one, "clip of one", folder=page)
+        (page / "dataset_temp/alexandria_asr_x1").mkdir()
+        (page / "dataset_temp/my notes.txt").touch(mode=0o444)
+        (page / "dataset_temp/audio_24k_scratch.wav").write_bytes(b"large, and made again from the audio")
         (self.folder / "dataset_temp_copy").mkdir()  # A user's own backup.
         (self.folder / "dataset_temp_copy/clip.txt").write_text("mine")
         with patch.object(os, "rename", rename):
-            for copytree, expected in ((stop, "power cut"), (fill, 2)):
+            self.assertEqual(2, self.run_alone(self.one))  # Only work on another drive is copied.
+            self.assertEqual({"clip of one"}, self.get_clips(page))
+            error, stop_at_the_name = OSError(errno.EXDEV, "Invalid cross-device link"), True
+            self.assertEqual("power cut", self.run_alone(self.one))
+            self.assertEqual({"clip of one"}, self.get_clips(page))
+            stop_at_the_name = False
+            for copytree, expected in ((stop, "power cut"), (fill, 2), (fill_every_file, 2)):
                 with patch.object(shutil, "copytree", copytree):
                     self.assertEqual(expected, self.run_alone(self.one))
                 self.assertEqual({"clip of one"}, self.get_clips(page))
             self.assertIn("No space left on device", self.log)
-            self.assertEqual(1, self.run_alone(self.one, outcome=LATE))
+            self.assertIn("3000 files could not be copied", self.log)
+            self.assertLess(len(self.log), 5000)
+            with patch.object(os, "fsync", lambda fd: (synced.append(os.fstat(fd).st_ino), real_sync(fd))[1]):
+                self.assertEqual(1, self.run_alone(self.one, outcome=LATE))
+            self.assertIn((self.folder / "dataset_temp/sample_0000.wav").stat().st_ino, synced)
+            for name in ("alexandria_asr_x1", "audio_24k_scratch.wav"):
+                self.assertFalse((self.folder / "dataset_temp" / name).exists(), name)
             self.assertEqual([("annotate", True)], self.phases)
             self.assertEqual(({"clip of one"}, set()), (self.get_clips(), self.get_clips(page)))
             self.assertEqual([], list(self.folder.glob(".dataset_temp*copying")))

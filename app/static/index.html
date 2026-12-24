@@ -3704,11 +3704,11 @@
                                             </div>
                                             <div class="col-md-4 d-flex align-items-end">
                                                 <div class="form-check">
-                                                    <input class="form-check-input" type="checkbox" id="prep-resume">
+                                                    <input class="form-check-input" type="checkbox" id="prep-resume" onchange="if (this.checked) { document.getElementById('prep-force').checked = false; }">
                                                     <label class="form-check-label" for="prep-resume" data-i18n="preparer.resume.label">Resume from dataset_temp/</label>
                                                 </div>
                                                 <div class="form-check ms-3">
-                                                    <input class="form-check-input" type="checkbox" id="prep-force">
+                                                    <input class="form-check-input" type="checkbox" id="prep-force" onchange="if (this.checked) { document.getElementById('prep-resume').checked = false; }">
                                                     <label class="form-check-label" for="prep-force" data-i18n="preparer.force.label">Start over</label>
                                                 </div>
                                             </div>

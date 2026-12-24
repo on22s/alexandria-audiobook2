@@ -407,12 +407,22 @@ def _clear_run_folder(directory):
 def _copy_run_folder(source, target):
     """Bring work from another drive. A stop leaves the source complete, and an unfinished copy that is not used."""
     partial = target.with_name(f'.{target.name}_alexandria_copying')  # Not a name that a user gives to a backup.
+    unneeded = shutil.ignore_patterns('audio_24k_scratch.wav', *(prefix + '*' for prefix in STALE_FOLDER_PREFIXES))
     try:
         shutil.rmtree(partial, ignore_errors=True)
-        shutil.copytree(source, partial, ignore=shutil.ignore_patterns('audio_24k_scratch.wav'))
+        shutil.copytree(source, partial, ignore=unneeded)
+        for folder, _, names in os.walk(partial):  # Wait until the disk has it all: the original is deleted next.
+            for name in names:
+                with suppress(PermissionError), open(os.path.join(folder, name), 'rb+') as stream:
+                    os.fsync(stream.fileno())  # A read-only file is a user's own, and its original stays.
+            sync_run_directory(folder)
         os.rename(partial, target)
-    except OSError:
+        sync_run_directory(target.parent)
+    except OSError as error:
         shutil.rmtree(partial, ignore_errors=True)
+        if isinstance(error, shutil.Error) and isinstance(error.args[0], list) and error.args[0]:
+            # copytree() goes on after an error and lists every file: 1 MB of text for a book on a full disk.
+            raise OSError(f'{len(error.args[0])} files could not be copied, the first one: {error.args[0][0][-1]}') from None
         raise
     with suppress(RunStateError, OSError):
         _clear_run_folder(source)
