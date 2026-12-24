@@ -6845,7 +6845,7 @@
   "error.voice.version_not_found": "声のバージョンが見つかりません。",
   "help.field.vl-language.what": "言語が分からないデータセット（文字の少ない古いデータセットなど）だけに使います。ほかのデータセットは「各データセットの言語」に表示された言語のままです。1つだけ変えるときは、そこで言語を選んでください。",
   "language.auto": "自動（言語トークンなし）",
-  "training.language.detected": "書き起こしから検出: {language}",
+  "training.language.detected": "文字起こしから検出: {language}",
   "training.language.recorded": "データセットの言語: {language}",
   "training.language.uncertain": "開始前にこのデータセットの言語を選んでください（{problem}）。",
   "voicelab.language.detected": "データセットの言語: {summary}",

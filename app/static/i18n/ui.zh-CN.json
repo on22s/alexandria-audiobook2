@@ -6894,7 +6894,7 @@
   "language.unknown": "未知",
   "error.lora.language_needed": "数据集“{dataset}”的语言未知。请选择语言，然后重新开始训练。",
   "training.language.from-dataset": "按数据集确定",
-  "training.language.changed": "数据集语言：{language}。本次训练使用：{chosen}。",
+  "training.language.changed": "数据集语言：{language}。本次训练使用 {chosen}。",
   "training.language.problem.reads-as": "记录为{recorded}，但文本看起来是{detected}",
   "training.language.problem.mismatch": "记录为{recorded}，但文本与之不符",
   "training.language.problem.mixed": "包含多种语言：{languages}",
