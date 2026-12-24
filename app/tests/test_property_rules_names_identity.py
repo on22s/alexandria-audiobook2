@@ -465,6 +465,8 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
             self.assertTrue(_outside_edge_allowed(k, v, role_table), (k, v))
             if flatten:
                 self.assertIn(v, allowed_targets, (k, v, allowed_targets))
+            else:
+                self.assertIn(v, [pm.get(k) for pm in proposals], (k, v, proposals))
 
         combined = dict(existing)
         combined.update(safe)
@@ -725,11 +727,13 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
         self.assertEqual(base, out_roster[0]["speaker"])
         self.assertEqual(base, out_roster[1]["speaker"])
 
-        cast_in = [{"name": base, "aliases": []}, {"name": variant, "aliases": []}] + [
+        cast_in = [{"name": base, "aliases": ["THE FERRYMAN"]}, {"name": variant, "aliases": [others[0].full.upper(), "THE PILOT"]}] + [
             {"name": o.full.upper(), "aliases": []} for o in others
         ]
         cleaned, _ = cl.get_cast_without_refused_aliases(cast_in)
         self.assertEqual(1 + len(others), len(cleaned), (variant_kind, base, variant, cleaned))
+        # Both spellings bring their aliases, and another person's name is no alias.
+        self.assertEqual(["THE FERRYMAN", "THE PILOT"], cleaned[0]["aliases"])
 
     @given(cast_closure_case())
     def test_n6_each_label_ends_at_cast_name_and_cast_name_ends_at_itself(self, case):
@@ -741,6 +745,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
         safe = si.get_safe_alias_proposals(proposals, roster, flatten=True)
         flat = si.get_resolved_speaker_merge_map(safe)
         roster_set = set(roster)
+        self.assertEqual({label: name for name, chain in zip(roster, proposals, strict=True) for label in chain}, flat)
 
         for src, tgt in flat.items():
             self.assertIn(tgt, roster_set, (src, tgt, roster))

@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import FunctionType
 from unittest.mock import patch
 import wave
 
@@ -91,10 +92,15 @@ def _build_path_overrides(data_dir: Path) -> dict[str, str]:
 
 def _app_modules(app_dir: str) -> list:
     prefix = app_dir + os.sep
-    return [
-        mod for mod in list(sys.modules.values())
-        if mod is not None and (getattr(mod, "__file__", None) or "").startswith(prefix)
-    ]
+    found = []
+    for mod in list(sys.modules.values()):
+        try:
+            path = getattr(mod, "__file__", None) or ""
+        except ImportError:  # a lazy speechbrain module, see hypothesis_profile._unreadable_modules
+            path = ""
+        if path.startswith(prefix):
+            found.append(mod)
+    return found
 
 
 class IsolatedAppSession:
@@ -174,6 +180,7 @@ class IsolatedAppSession:
         app_dir = os.path.dirname(os.path.abspath(core.__file__))
         overrides = _build_path_overrides(self.data_dir)
         orig_values = {attr: getattr(core, attr) for attr in _CORE_PATH_ATTRS if hasattr(core, attr)}
+        new_paths = {path: overrides[attr] for attr, path in orig_values.items()}
         orig_manager = core.project_manager
         self.manager = project.ProjectManager(str(self.data_dir))
 
@@ -188,6 +195,12 @@ class IsolatedAppSession:
                     self._stack.enter_context(patch.object(mod, attr, overrides[attr]))
             if "project_manager" in mod_vars and mod_vars["project_manager"] is orig_manager:
                 self._stack.enter_context(patch.object(mod, "project_manager", self.manager))
+            # A default argument keeps its path from import time, e.g. core._script_line_counts(path=SCRIPT_PATH).
+            for function in [value for value in mod_vars.values() if isinstance(value, FunctionType)]:
+                defaults = function.__defaults__ or ()
+                private = tuple(new_paths.get(value, value) if isinstance(value, str) else value for value in defaults)
+                if private != defaults:
+                    self._stack.enter_context(patch.object(function, "__defaults__", private))
 
         self.client = TestClient(app_module.app, base_url="http://127.0.0.1:4200")
         self._stack.callback(self.client.close)

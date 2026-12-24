@@ -6,7 +6,45 @@ symbol, kana, and speaker-role classifications live here outside the app so the
 property tests never read their expected answers from the code under test.
 """
 from dataclasses import dataclass
+import functools
 import unicodedata
+
+from hypothesis import given, strategies as st
+
+
+def known_bug(match: str, error: type[Exception] = AssertionError):
+    """Mark the test of an open bug: only ``error`` with a text that has ``match`` is the bug.
+
+    ``unittest.expectedFailure`` accepts every exception, so a broken setup would hide behind the mark.
+    When the bug is fixed the test turns red, and the mark can go.
+    """
+    def mark(test):
+        @functools.wraps(test)
+        def run(self):
+            try:
+                test(self)
+            except error as exc:
+                if match not in str(exc):
+                    raise
+            else:
+                self.fail(f"This open bug is fixed: remove the mark ({match})")
+        return run
+    return mark
+
+
+def every_kind(cases, kinds: tuple[str, ...]):
+    """Give the test one case of every kind in each input.
+
+    A drawn kind is left to chance, and the 30 inputs of CI are the same each time: a kind that they miss is never tested.
+    """
+    def mark(test):
+        def run(self, drawn):
+            for case in drawn:
+                test(self, case)
+
+        run.__name__, run.__qualname__, run.__doc__ = test.__name__, test.__qualname__, test.__doc__
+        return given(st.tuples(*(cases(kind) for kind in kinds)))(run)
+    return mark
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +284,7 @@ TEST_CHAR_CLASS_TABLE: tuple[tuple[str, str, str | None], ...] = (
 
 TEST_KANA_CHARS: tuple[str, ...] = (
     "あ", "い", "う", "え", "お", "か", "の", "へ", "ん",
-    "ア", "イ", "ウ", "カ", "ソ", "ツ", "ン", "ヲ",
+    "ア", "イ", "ウ", "カ", "ソ", "ツ", "ン", "ヲ", "ー",
 )
 TEST_NON_KANA_CHARS: tuple[str, ...] = (
     "a", "Z", "0", " ", ".", "—", "漢", "é", "!", "?", "ß", "Я", "Ω",

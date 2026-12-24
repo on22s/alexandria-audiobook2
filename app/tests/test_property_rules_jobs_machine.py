@@ -34,6 +34,7 @@ import core
 import routers.editor as editor_router
 import routers.script as script_router
 from tests import hypothesis_profile
+from tests.property_rules_pools import known_bug
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
 
 
@@ -65,6 +66,7 @@ _DUMMY_SCRIPT_WORKER = (
     "sys.stdout.write('worker ready\\n'); sys.stdout.flush()\n"
     "deadline = time.monotonic() + 30.0\n"
     "while time.monotonic() < deadline:\n"
+    "    with open(str(ready) + '.beats', 'ab') as beats: beats.write(b'.')\n"
     "    if finish.exists():\n"
     "        sys.stdout.write('worker done\\n'); sys.stdout.flush()\n"
     "        sys.exit(0)\n"
@@ -186,6 +188,10 @@ class JobsStateMachine(RuleBasedStateMachine):
                 pass
         if worker_pid is not None and sys.platform != "win32":
             _wait_until(lambda: not _pid_alive(worker_pid), timeout=3.0)
+
+    def _count_beats(self) -> int:
+        beats = Path(f"{self.script_ready_path}.beats")
+        return beats.stat().st_size if beats.exists() else 0
 
     def _release_audio_worker(self) -> None:
         if self.audio_release_event is not None:
@@ -353,6 +359,10 @@ class JobsStateMachine(RuleBasedStateMachine):
             return
         assert r.status_code == 200, f"pause_script_job failed: {r.status_code} {r.text}"
         self.script_paused = True
+        time.sleep(0.05)  # a write that had already begun may end
+        beats = self._count_beats()
+        time.sleep(0.15)
+        assert self._count_beats() == beats, "The worker runs on after Pause"
 
     @precondition(lambda self: self.script_running)
     @rule()
@@ -363,6 +373,8 @@ class JobsStateMachine(RuleBasedStateMachine):
             return
         assert r.status_code == 200, f"resume_script_job failed: {r.status_code} {r.text}"
         self.script_paused = False
+        beats = self._count_beats()
+        assert _wait_until(lambda: self._count_beats() > beats), "The worker stands still after Continue"
 
     @precondition(lambda self: not self.script_running)
     @rule(action=st.sampled_from(["pause", "resume", "cancel"]))
@@ -523,6 +535,31 @@ class TestJobsStateMachine(JobsStateMachine.TestCase):
     settings = _stateful_settings(ci_examples=4, step_count=12)
 
 
+class JobsMachineWalkTests(unittest.TestCase):
+    def test_pause_continue_old_page_and_two_stuck_lines(self):
+        """If this breaks, Pause or Continue only changes the label, an old page cancels a newer job, or a restart frees only one line.
+
+        The few examples of CI can miss these steps, so this walk always takes them.
+        """
+        machine = JobsStateMachine()
+        try:
+            machine.init_jobs()
+            machine.start_script_job(start_over=False)
+            machine.pause_script_job()
+            machine.status_and_chunks_match_model()
+            machine.resume_script_job()
+            machine.cancel_script_job(use_claim_id=True)
+            machine.start_script_job(start_over=False)
+            machine.cancel_script_wrong_claim_refused()
+            machine.status_and_chunks_match_model()
+            machine.finish_script_job()
+            machine.start_audio_batch_job(indices=[0, 2])
+            machine.app_stops_in_between_and_restarts()
+            machine.status_and_chunks_match_model()
+        finally:
+            machine.teardown()
+
+
 class JobsOpenBugTests(unittest.TestCase):
     """Open bugs of jobs that stop, are cancelled or are killed."""
 
@@ -533,7 +570,7 @@ class JobsOpenBugTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @unittest.expectedFailure  # #3942: a restart or an idle cancel sets a finished line back to pending
+    @known_bug("'done' != 'pending'")  # #3942: a restart or an idle cancel sets a finished line back to pending
     @given(chunk_idx=st.integers(0, 2), recovery_path=st.sampled_from(["startup_reset", "idle_cancel"]))
     @example(0, "startup_reset")
     def test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942(self, chunk_idx, recovery_path):
@@ -560,7 +597,7 @@ class JobsOpenBugTests(unittest.TestCase):
         finally:
             session.close()
 
-    @unittest.expectedFailure  # #3943: a paused worker that dies leaves paused=True
+    @known_bug('still reports paused=True')  # #3943: a paused worker that dies leaves paused=True
     @given(start_over=st.booleans())
     @example(False)
     def test_paused_worker_death_clears_paused_flag_issue_3943(self, start_over):
@@ -591,7 +628,7 @@ class JobsOpenBugTests(unittest.TestCase):
         finally:
             machine.teardown()
 
-    @unittest.expectedFailure  # #3943: a cancelled single-line render leaves cancel=True
+    @known_bug('still reports cancel=True')  # #3943: a cancelled single-line render leaves cancel=True
     @given(chunk_idx=st.integers(0, 2))
     @example(0)
     def test_single_chunk_cancel_clears_cancel_flag_on_exit_issue_3943(self, chunk_idx):

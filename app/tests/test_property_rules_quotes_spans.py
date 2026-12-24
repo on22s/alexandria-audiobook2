@@ -16,6 +16,8 @@ import dialogue_spans as ds
 import pass_quality as pq
 from tests import hypothesis_profile
 from tests.property_rules_pools import (
+    every_kind,
+    known_bug,
     ACCENTED_PEOPLE,
     DIALECT_APOSTROPHES,
     FIRST_NAMES,
@@ -208,6 +210,8 @@ def span_fragment_cases(draw):
 @st.composite
 def match_position_cases(draw):
     if draw(st.booleans()):
+        if draw(st.booleans()):  # "cd" ends inside two longer needles that both break off after it
+            return draw(st.sampled_from(["abcdz", "abcdabcde"])), ["abcde", "bcdx", "cd"], "xyz"
         pat = draw(st.sampled_from(["aa", "aba", "aaa", "abab"]))
         source = draw(st.sampled_from(["a" * 8, "ababa" * 3, "aaabaaa", "bababab"]))
         needles = [pat] + draw(st.lists(st.sampled_from(["a", "b", "ab", "ba", "aa", "aba"]), min_size=0, max_size=3))
@@ -220,9 +224,13 @@ def match_position_cases(draw):
     return source, needles, extra
 
 
+MARK_ENTRIES_KINDS = (
+    "paired_mixed", "repeated_short", "printed_labels", "unmatchable",
+)
+
+
 @st.composite
-def mark_entries_cases(draw):
-    mode = draw(st.sampled_from(["paired_mixed", "repeated_short", "printed_labels", "unmatchable"]))
+def mark_entries_cases(draw, mode):
     w1, w2, w3, w4 = draw(WORD_ST), draw(WORD_ST), draw(WORD_ST), draw(WORD_ST)
     names = draw(st.lists(NAME_ST, min_size=2, max_size=2, unique=True))
     n1, n2 = names[0], names[1]
@@ -476,6 +484,10 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
             got_words = _WORD_RE.findall(source_text[s:e].replace("\xad", ""))
             self.assertEqual(_WORD_RE.findall(frag), got_words)
             prev_end = e
+        if len(frags) > 1:  # a comma where the text has a gap is no part of either fragment
+            glued = f"{frags[0]},{' '.join(frags[1:])}"
+            with self.assertRaises(ds.SourceSpanError):
+                ds.get_source_span_fragments(glued, glued, [0, len(glued)], [frags[0], " ".join(frags[1:])])
 
     @given(match_position_cases())
     def test_r21_source_match_positions_exact_complete_and_independent(self, case):
@@ -502,7 +514,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
                 cursor = idx + 1
             self.assertEqual(expected, positions)
 
-    @given(mark_entries_cases())
+    @every_kind(mark_entries_cases, MARK_ENTRIES_KINDS)
     def test_r22_mark_entries_exact_speech_text_pure_and_apply_source_speakers(self, case):
         """If this breaks, script lines are mapped to the wrong speech/narration role or printed speaker labels are ignored.
 
@@ -543,6 +555,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
                 self.assertEqual(orig["speaker"], after["speaker"])
         if mode == "printed_labels":
             self.assertEqual(len(entries), len(changes))
+            self.assertEqual({speaker_names[0]}, {row["speaker"] for row in applied})
 
     def test_r23_fixed_german_polish_examples(self):
         """If this breaks, German inch marks close a speech early or Polish quotes misread a closing mark.
@@ -723,7 +736,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         for sent in mp_texts:
             self.assertTrue(any(sent in chunk for chunk in pq_spoken), (sname, n_paras, sent, pq_spoken))
 
-    @unittest.expectedFailure  # Open bug #3784 (fixed on fix/3784-3786-2928-auto-quotes): British single-quoted multi-paragraph speech forced to narration
+    @known_bug('quote_region_misclassified')  # Open bug #3784 (fixed on fix/3784-3786-2928-auto-quotes): British single-quoted multi-paragraph speech forced to narration
     @given(WORD_ST, WORD_ST, WORD_ST, WORD_ST, NAME_ST, VERB_ST)
     @example("harbor", "lantern", "bridge", "corridor", "Clara", "said")
     def test_q6_british_single_multiparagraph_speech_issue_3784(self, w1, w2, w3, w4, speaker, verb):
@@ -771,7 +784,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _assert_q7_gate(self, refuse_all, source, reply, 0, 1, label="refuse_all_stub")
 
-    @unittest.expectedFailure  # Open bug #2928 (fixed on fix/3784-3786-2928-auto-quotes): sign beside comma forced to SPOKEN
+    @known_bug('quote_region_misclassified')  # Open bug #2928 (fixed on fix/3784-3786-2928-auto-quotes): sign beside comma forced to SPOKEN
     @given(DOUBLE_STYLE_ST, SIGN_ST, NAME_ST)
     @example(("curly", "“", "”"), "Harbor Ferry", "Clara")
     def test_q7_sign_beside_comma_in_narration_accepted_issue_2928(self, style, sign, name):
@@ -794,7 +807,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         rep = pq.validate_segment_quality(source, reply, quote_analysis=analysis, auto_quote_roles=True)
         self.assertTrue(rep["passed"], rep.get("findings"))
 
-    @unittest.expectedFailure  # Open bug #3938: non-positional quote gate accepts flipped role when same words appear in other role
+    @known_bug('was wrongly accepted')  # Open bug #3938: non-positional quote gate accepts flipped role when same words appear in other role
     @given(WORD_ST, WORD_ST)
     @example("wait", "here")
     def test_q7_repeated_words_flip_refused_issue_3938(self, w1, w2):
@@ -814,7 +827,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         rep = pq.validate_segment_quality(source, bad_reply)
         self.assertFalse(rep["passed"], "SPOKEN->NARRATOR flip with repeated words was wrongly accepted")
 
-    @unittest.expectedFailure  # Open bug #3914: "said José." before a full stop not matched to ASCII cast name JOSE
+    @known_bug('!= None')  # Open bug #3914: "said José." before a full stop not matched to ASCII cast name JOSE
     @given(st.sampled_from([
         p for p in ACCENTED_PEOPLE
         if _strip_accents(p.first) != p.first

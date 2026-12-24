@@ -16138,7 +16138,8 @@
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
   ]
   , "test_property_rules_jobs_machine": [
-    "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_paused_worker_death_clears_paused_flag_issue_3943"
+    "tests.test_property_rules_jobs_machine.JobsMachineWalkTests.test_pause_continue_old_page_and_two_stuck_lines"
+    , "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_paused_worker_death_clears_paused_flag_issue_3943"
     , "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942"
     , "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_single_chunk_cancel_clears_cancel_flag_on_exit_issue_3943"
     , "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_uses_shared_hypothesis_profile"
@@ -16230,7 +16231,10 @@
     , "tests.test_property_rules_speech_and_text.SpeechPolicyAndTextRuleTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_rules_state_machines": [
-    "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_editor_undo_deleted_failed_line_with_path_error_issue_3940"
+    "tests.test_property_rules_state_machines.CharactersVoicesMachineWalkTests.test_save_a_cast_apply_it_and_undo_a_merge"
+    , "tests.test_property_rules_state_machines.EditorMachineWalkTests.test_edit_finished_lines_and_undo_twice_at_the_end"
+    , "tests.test_property_rules_state_machines.EditorMachineWalkTests.test_the_last_line_stays"
+    , "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_editor_undo_deleted_failed_line_with_path_error_issue_3940"
     , "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_uses_shared_hypothesis_profile"
     , "tests.test_property_rules_state_machines.TestCharactersVoicesStateMachine.runTest"
     , "tests.test_property_rules_state_machines.TestEditorStateMachine.runTest"

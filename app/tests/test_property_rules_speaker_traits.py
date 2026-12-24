@@ -12,7 +12,7 @@ from hypothesis import example, given, strategies as st
 import speaker_identity as si
 import speaker_traits as traits
 from tests import hypothesis_profile
-from tests.property_rules_pools import FULL_NAMES, WORDS
+from tests.property_rules_pools import FULL_NAMES, WORDS, known_bug
 
 GENDERS = ("male", "female", "genderless", "unknown")
 KNOWN_GENDERS = ("male", "female", "genderless")
@@ -39,7 +39,7 @@ WORD_ST = st.sampled_from(WORDS)
 
 
 @st.composite
-def multi_state_script(draw):
+def multi_state_script(draw, min_states=1):
     """Build a script where a drawn speaker has 1-3 settled states plus narration and another speaker."""
     pair = draw(st.lists(NAME_ST, min_size=2, max_size=2, unique=True))
     target, other = pair[0], pair[1]
@@ -47,7 +47,7 @@ def multi_state_script(draw):
         target = target.upper()
     if draw(st.booleans()):
         other = other.upper()
-    num_states = draw(st.integers(1, 3))
+    num_states = draw(st.integers(min_states, 3))
     states = []
     g0 = draw(KNOWN_GENDERS_ST)
     a0 = draw(KNOWN_AGES_ST)
@@ -158,22 +158,14 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         other_in = [i for i in range(start, end) if script[i]["speaker"] == other]
         outside = [i for i in range(n) if i < start or i >= end]
 
-        if own_in:
+        for i in range(n):
             edited = copy.deepcopy(script)
-            edited[own_in[0]]["text"] += " EDITED"
-            self.assertNotEqual(base, traits.get_segment_sha256(edited, target, start, end))
-        if narr_in:
-            edited = copy.deepcopy(script)
-            edited[narr_in[0]]["text"] += " EDITED"
-            self.assertNotEqual(base, traits.get_segment_sha256(edited, target, start, end))
-        if other_in:
-            edited = copy.deepcopy(script)
-            edited[other_in[0]]["text"] += " EDITED"
-            self.assertEqual(base, traits.get_segment_sha256(edited, target, start, end))
-        if outside:
-            edited = copy.deepcopy(script)
-            edited[outside[0]]["text"] += " EDITED"
-            self.assertEqual(base, traits.get_segment_sha256(edited, target, start, end))
+            edited[i]["text"] += " EDITED"
+            check = self.assertNotEqual if i in own_in or i in narr_in else self.assertEqual
+            check(base, traits.get_segment_sha256(edited, target, start, end), (i, start, end))
+        self.assertEqual(set(range(n)), {*own_in, *narr_in, *other_in, *outside})
+        moved = [script[-1], *script]
+        self.assertNotEqual(base, traits.get_segment_sha256(moved, target, start + 1, end + 1))
 
     @given(multi_state_script())
     def test_r09_persona_state_targets_partition_and_preserve_spoken_lines(self, case):
@@ -194,6 +186,10 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         for prev, curr in zip(tlist, tlist[1:], strict=False):
             self.assertEqual(prev["segment_end"], curr["segment_start"])
             self.assertLess(prev["from_entry"], curr["from_entry"])
+        own = [i for i, e in enumerate(script) if e["speaker"] == target]
+        traits_of = [(script[i]["speaker_gender"], script[i]["speaker_age_group"]) for i in own]
+        first_lines = [own[k] for k in range(1, len(own)) if traits_of[k] != traits_of[k - 1]]
+        self.assertEqual(first_lines, [t["from_entry"] for t in tlist[1:]])
         reconstructed = []
         for t in tlist:
             self.assertEqual(
@@ -204,15 +200,13 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         expected = [e["text"] for e in script if e["speaker"] == target]
         self.assertEqual(expected, reconstructed)
 
-    @given(multi_state_script(), st.integers(0, 3), st.integers(0, 3))
+    @given(multi_state_script(min_states=2), st.integers(0, 3), st.integers(0, 3))
     def test_r10_persona_state_entries_exact_speaker_and_window_monotonicity(self, case, w_a, w_b):
         """If this breaks, a character's voice persona is designed from another character's dialogue or drops nearby narration cues.
 
         Promise: app/speaker_traits.py:298-318.
         """
-        target, other, num_states, script = case
-        if num_states < 2:
-            return
+        target, other, _num_states, script = case
         targets = traits.get_persona_state_targets(script).get(target, [])
         self.assertTrue(len(targets) >= 2)
         t = targets[0]
@@ -245,21 +239,22 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertEqual(expected_own, own_s)
         self.assertEqual(expected_own, own_l)
         self.assertEqual(expected_own, own_a)
-        self.assertTrue(narr_s <= narr_l <= narr_a)
-        for ni in narr_s:
-            self.assertTrue(any(abs(ni - oi) <= w_small for oi in own_s), (ni, w_small, own_s))
-        for ni in narr_l:
-            self.assertTrue(any(abs(ni - oi) <= w_large for oi in own_l), (ni, w_large, own_l))
+        in_segment = {
+            i for i in range(t["segment_start"], t["segment_end"])
+            if script[i]["speaker"].upper() in ("NARRATOR", "NARRATION")
+        }
+        self.assertEqual(in_segment, narr_a)
+        for window, got in ((w_small, narr_s), (w_large, narr_l)):
+            near = {i + step for i in expected_own for step in range(-window, window + 1)}
+            self.assertEqual(in_segment & near, got, window)
 
-    @given(multi_state_script(), st.sampled_from(["exact", "merge_within", "merge_across", "repeated_text"]))
+    @given(multi_state_script(min_states=2), st.sampled_from(["exact", "merge_within", "merge_across", "repeated_text"]))
     def test_r11_persona_state_chunk_indices_speaker_order_and_merged_boundary_refusal(self, case, mode):
         """If this breaks, a character's voice-state switch lands on the wrong chunk or on another character's line.
 
         Promise: app/speaker_traits.py:321-369.
         """
-        target, _other, num_states, script = case
-        if num_states < 2:
-            return
+        target, _other, _num_states, script = case
         if mode == "repeated_text":
             script = copy.deepcopy(script)
             for e in script:
@@ -344,6 +339,8 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         t_inter = traits.get_established_traits(interleaved)
         is_settled = sp_a in t_base
         self.assertEqual(not want_unsettled, is_settled)
+        if is_settled:
+            self.assertEqual(any(ageless for _g, _a, ageless in rows), "ageless" in t_base[sp_a], (rows, t_base[sp_a]))
         self.assertEqual(t_base.get(sp_a), t_var.get(sp_a))
         self.assertEqual(t_base.get(sp_a), t_inter.get(sp_a))
 
@@ -357,7 +354,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertEqual(0, traits.get_age_distance("unknown", a1))
         self.assertEqual(0, traits.get_age_distance(a1, "unknown"))
 
-    @unittest.expectedFailure  # Open bug #3902 (fixed on fix/traits-and-editor): one stray age label resets gender settling
+    @known_bug("!= 'unknown'")  # Open bug #3902 (fixed on fix/traits-and-editor): one stray age label resets gender settling
     @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(2, 3))
     @example("Clara Vance", "female", 2)
     def test_issue_3902_stray_age_does_not_prevent_gender_settling(self, name, gender, cycles):
@@ -385,7 +382,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertIsNotNone(summary)
         self.assertEqual(gender, summary["current"]["gender"])
 
-    @unittest.expectedFailure  # Open bug #3903 (fixed on fix/traits-and-editor): early age jump missed inside first 10 lines
+    @known_bug('not found in {}')  # Open bug #3903 (fixed on fix/traits-and-editor): early age jump missed inside first 10 lines
     @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(5, 9))
     @example("Tobias Bramwell", "male", 9)
     def test_issue_3903_early_growth_transition_is_detected(self, name, gender, child_lines):

@@ -16,6 +16,7 @@ from hypothesis import example, given, settings as hyp_settings, strategies as s
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from tests import hypothesis_profile
+from tests.property_rules_pools import known_bug
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
 
 
@@ -919,6 +920,61 @@ class TestSavedBooksStateMachine(SavedBooksMachine.TestCase):
     settings = _stateful_settings(ci_examples=5, step_count=15)
 
 
+class EditorMachineWalkTests(unittest.TestCase):
+    def test_edit_finished_lines_and_undo_twice_at_the_end(self):
+        """If this breaks, an edited line keeps its old recording, or Undo brings a deleted last line back in the wrong place.
+
+        The few examples of CI can miss these steps, so this walk always takes them.
+        """
+        machine = EditorStateMachine()
+        try:
+            machine.init_book(count=5, statuses=["done"] * 5)
+            for i, field in enumerate(("text", "speaker", "instruct", "pause_after", "take")):
+                machine.edit_chunk(idx_seed=i, field=field, val_seed=i + 1)
+                machine.app_matches_model()
+            for _ in range(2):
+                machine.delete_line(idx_seed=len(machine.model) - 1)
+                machine.app_matches_model()
+            machine.undo_out_of_order_refused()
+            for _ in range(2):
+                machine.undo_delete()
+                machine.app_matches_model()
+        finally:
+            machine.teardown()
+
+    def test_the_last_line_stays(self):
+        """If this breaks, Delete empties the whole book."""
+        machine = EditorStateMachine()
+        try:
+            machine.init_book(count=1, statuses=["done"])
+            machine.delete_last_refused()
+            machine.app_matches_model()
+        finally:
+            machine.teardown()
+
+
+class CharactersVoicesMachineWalkTests(unittest.TestCase):
+    def test_save_a_cast_apply_it_and_undo_a_merge(self):
+        """If this breaks, a cast gives a character the wrong voice, or Undo doesn't bring a merged character back.
+
+        The few examples of CI can miss these steps, so this walk always takes them.
+        """
+        machine = CharactersVoicesMachine()
+        try:
+            machine.init_world()
+            machine.assign_voice(speaker="CLARA VANCE", kind="design", val_seed=1)
+            machine.save_and_apply_cast(speaker="CLARA VANCE")
+            machine.app_matches_model()
+            machine.save_and_apply_cast(speaker="ARTHUR PENDLETON")
+            machine.app_matches_model()
+            machine.roster_merge_two(idx_a=0, idx_b=1)
+            machine.app_matches_model()
+            machine.roster_undo()
+            machine.app_matches_model()
+        finally:
+            machine.teardown()
+
+
 class EditorUndoPathErrorTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """The @given regression rule in this module stays on the shared CI profile."""
@@ -927,7 +983,7 @@ class EditorUndoPathErrorTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @unittest.expectedFailure  # Open bug #3940 (fixed on fix/traits-and-editor): Undo returns 409 after deleting failed line with path in error
+    @known_bug('Undo expired')  # Open bug #3940 (fixed on fix/traits-and-editor): Undo returns 409 after deleting failed line with path in error
     @given(clip_name=st.sampled_from(["clara_voice.wav", "arthur_ref.wav", "mara_clip.wav"]))
     @example("clara_voice.wav")
     def test_editor_undo_deleted_failed_line_with_path_error_issue_3940(self, clip_name):

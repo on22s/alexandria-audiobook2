@@ -23,6 +23,8 @@ import take_publication as tp
 from synthesis_recovery_identity import get_recovery_digest
 from tests import hypothesis_profile
 from tests.property_rules_pools import (
+    every_kind,
+    known_bug,
     FIRST_NAMES,
     FULL_NAMES,
     REPORTING_VERBS,
@@ -116,7 +118,7 @@ def bracket_cases(draw):
         return kind, " ".join(words), words, []
     if kind == "single_span":
         pre = draw(st.lists(LONG_WORD_ST, min_size=0, max_size=3))
-        inner = draw(st.lists(LONG_WORD_ST, min_size=1, max_size=3))
+        inner = draw(st.lists(LONG_WORD_ST, min_size=1, max_size=18))
         post = draw(st.lists(LONG_WORD_ST, min_size=0, max_size=3))
         inner_str = " ".join(inner)
         text = " ".join(pre) + (" " if pre else "") + f"<{inner_str}>" + (" " if post else "") + " ".join(post)
@@ -154,9 +156,13 @@ def bracket_cases(draw):
     return kind, text, a + b, [as_, bs_]
 
 
+EMOJI_KINDS = (
+    "plain", "lone", "single_run", "spaced_run", "two_runs",
+)
+
+
 @st.composite
-def emoji_cases(draw):
-    kind = draw(st.sampled_from(["plain", "lone", "single_run", "spaced_run", "two_runs"]))
+def emoji_cases(draw, kind):
     w1 = draw(st.lists(WORD_ST, min_size=1, max_size=3))
     w2 = draw(st.lists(WORD_ST, min_size=1, max_size=3))
     if kind == "plain":
@@ -221,23 +227,31 @@ def sign_cases(draw):
     return kind, f"{a}{d}{d}{b}{p1}\n{s}{s}{s}\n{b} {a}{p2}", [p1, p2]
 
 
+MARKS_END_KINDS = (
+    "attached_stop", "closing_quote", "closing_only", "spaced_ellipsis", "wide_stop",
+    "quote_before_word", "at_letter", "at_end",
+)
+
+
 @st.composite
-def marks_end_cases(draw):
+def marks_end_cases(draw, kind):
     prefix = " ".join(draw(st.lists(WORD_ST, min_size=1, max_size=3)))
-    kind = draw(st.sampled_from([
-        "attached_stop", "closing_quote", "closing_only", "spaced_ellipsis", "wide_stop",
-        "quote_before_word", "at_letter", "at_end",
-    ]))
+    marks = ""
     if kind == "attached_stop":
-        tail = draw(st.sampled_from([".", "!", "?", "...", "?!", ".,"])) + " " + draw(WORD_ST)
+        marks = draw(st.sampled_from([".", "!", "?", "...", "?!", ".,"]))
+        tail = marks + " " + draw(WORD_ST)
     elif kind == "closing_quote":
-        tail = draw(st.sampled_from(['."', ".”", "!”", "?)", "!»"])) + " " + draw(WORD_ST)
+        marks = draw(st.sampled_from(['."', ".”", "!”", "?)", "!»"]))
+        tail = marks + " " + draw(WORD_ST)
     elif kind == "closing_only":
-        tail = draw(st.sampled_from(["”", ")", "]", "»", "」"])) + " " + draw(WORD_ST)
+        marks = draw(st.sampled_from(["”", ")", "]", "»", "」"]))
+        tail = marks + " " + draw(WORD_ST)
     elif kind == "spaced_ellipsis":
-        tail = draw(st.sampled_from([" ...", " . . .", " …"])) + " " + draw(WORD_ST)
+        marks = draw(st.sampled_from([" ...", " . . .", " …"]))
+        tail = marks + " " + draw(WORD_ST)
     elif kind == "wide_stop":
-        tail = draw(st.sampled_from(["。", "！」", "？』"])) + draw(WORD_ST)
+        marks = draw(st.sampled_from(["。", "！」", "？』", "。】", "！》"]))
+        tail = marks + draw(WORD_ST)
     elif kind == "quote_before_word":
         tail = ' "' + draw(WORD_ST) + '"'
     elif kind == "at_letter":
@@ -246,7 +260,7 @@ def marks_end_cases(draw):
         tail = ""
     text = prefix + tail
     cut = len(prefix)
-    return kind, text, cut
+    return kind, text, cut, cut + len(marks)
 
 
 @st.composite
@@ -306,13 +320,14 @@ def t2_long_line_case(draw):
     return line, limit, speaker
 
 
+DISTINCT_PAIR_KINDS = (
+    "word_change", "punct_change", "case_change", "accent_change", "speaker_change",
+    "instruct_change", "pronunciation_change", "voice_name_change", "seed_change", "design_description_change",
+)
+
+
 @st.composite
-def t3_distinct_pair_case(draw):
-    diff_kind = draw(st.sampled_from([
-        "word_change", "punct_change", "case_change", "accent_change",
-        "speaker_change", "instruct_change", "pronunciation_change",
-        "voice_name_change", "seed_change", "design_description_change",
-    ]))
+def t3_distinct_pair_case(draw, diff_kind):
     ws = draw(st.lists(WORD_ST, min_size=3, max_size=6))
     ws[0] = ws[0].capitalize()
     base_text = " ".join(ws) + "."
@@ -403,7 +418,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
             self.assertEqual(text, cleaned)
             self.assertEqual([], hints)
 
-    @unittest.expectedFailure  # Open bug #3935: spaced repeated music notes keep inner ♪ in spoken text
+    @known_bug('True is not false')  # Open bug #3935: spaced repeated music notes keep inner ♪ in spoken text
     @given(WORD_ST, MUSIC_ST, MUSIC_ST)
     @example("harbor", "♪", "♪")
     def test_r01_spaced_repeated_music_notes_stripped_issue_3935(self, word, m1, m2):
@@ -445,7 +460,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         if kind in ("plain", "unclosed", "emoticon", "short_bracket"):
             self.assertEqual([(text, False)], parts)
 
-    @given(emoji_cases())
+    @every_kind(emoji_cases, EMOJI_KINDS)
     def test_r03_strip_emoji_dividers_turns_runs_into_scene_breaks(self, case):
         """If this breaks, decorative emoji dividers lose scene-break pauses or drop surrounding words.
 
@@ -463,7 +478,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(out, out2)
         self.assertEqual(0, count2)
 
-    @unittest.expectedFailure  # Open bug #3934: BMP star/heart emoji runs (⭐, ❤) are not folded to scene breaks
+    @known_bug('1 != 0')  # Open bug #3934: BMP star/heart emoji runs (⭐, ❤) are not folded to scene breaks
     @given(WORD_ST, WORD_ST, BMP_BUG_EMOJI_ST, st.integers(2, 4))
     @example("harbor", "lantern", "⭐", 3)
     def test_r03_bmp_emoji_divider_runs_folded_issue_3934(self, w1, w2, emoji, count_n):
@@ -504,22 +519,16 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
             self.assertNotIn(marker, folded)
             self.assertIn("—", inlined)
 
-    @given(marks_end_cases())
+    @every_kind(marks_end_cases, MARKS_END_KINDS)
     def test_r05_get_marks_end_keeps_trailing_punctuation_with_its_word(self, case):
         """If this breaks, a long line splits before its period or closing quote, stranding punctuation in the next take.
 
         Promise: app/speech_policy.py:227-236.
         """
-        kind, text, cut = case
+        kind, text, cut, expected_end = case
         end = sp.get_marks_end(text, cut)
-        self.assertGreaterEqual(end, cut)
-        self.assertLessEqual(end, len(text))
-        self.assertFalse(any(c.isalnum() for c in text[cut:end]), (text, cut, end))
+        self.assertEqual(expected_end, end, (kind, text, cut))
         self.assertEqual(end, sp.get_marks_end(text, end))
-        if kind in ("attached_stop", "closing_quote", "closing_only", "spaced_ellipsis", "wide_stop"):
-            self.assertGreater(end, cut, (kind, text, cut, end))
-        if kind in ("at_letter", "at_end"):
-            self.assertEqual(cut, end)
 
     @given(spacing_texts(), st.sampled_from(TEST_CHAR_CLASS_TABLE))
     def test_r06_spacing_and_symbol_classification_match_table(self, text, table_row):
@@ -600,7 +609,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(whole_spoken, "".join(w.text for w in plan.windows))
         self.assertEqual(whole_spoken, sw.get_synthesis_plan_text(plan))
 
-    @given(t3_distinct_pair_case())
+    @every_kind(t3_distinct_pair_case, DISTINCT_PAIR_KINDS)
     def test_t3_different_lines_never_get_same_saved_take_key(self, case):
         """If this breaks, an edited line or changed voice reuses an old audio take and plays the wrong recording.
 

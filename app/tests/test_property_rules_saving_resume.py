@@ -17,6 +17,7 @@ Bounded and deterministic in CI via ``tests.hypothesis_profile``.
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import io
@@ -53,7 +54,7 @@ from pass_quality import split_outer_quote_regions
 import three_pass_generate as tp
 import utils
 from tests import hypothesis_profile
-from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS
+from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS, known_bug
 
 MARKERS = (bst.JOURNAL, bst.COMMIT_INTENT, bst.DISPATCH_INTENT, bst.DISPATCH_PROOF)
 BOOK_NAMES = ("state.json", "chunks.json", "cast.json", "sub/a.json")
@@ -160,9 +161,7 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
     orig_path_mkdir = Path.mkdir
     orig_rmdir = os.rmdir
     orig_fsync = os.fsync
-    orig_open = os.open
 
-    fd_paths: dict[int, str] = {}
     ops: list[dict] = []
     step_snaps: list[dict[str, bytes | None]] = []
     initial_snap = _snapshot_tree(root)
@@ -171,13 +170,6 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
         op = {"index": len(ops) + 1, "kind": kind, "path": rel, **(extra or {})}
         ops.append(op)
         step_snaps.append(_snapshot_tree(root))
-
-    def hooked_open(path, flags, mode=0o777, *args, **kwargs):
-        fd = orig_open(path, flags, mode, *args, **kwargs)
-        rel = _rel_if_inside(root, path)
-        if rel is not None:
-            fd_paths[fd] = rel
-        return fd
 
     def hooked_replace(src, dst, *args, **kwargs):
         res = orig_replace(src, dst, *args, **kwargs)
@@ -223,15 +215,14 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
 
     def hooked_fsync(fd):
         res = orig_fsync(fd)
-        rel = fd_paths.get(fd)
-        if rel is not None:
-            full = root / rel if rel != "." else root
-            kind = "fsync_dir" if full.is_dir() else "fsync_file"
-            _record(kind, rel)
+        info = os.fstat(fd)  # a closed descriptor's number is used again, so ask the file itself
+        for path in (root, *root.rglob("*")):
+            if os.path.samestat(info, path.stat()):
+                _record("fsync_dir" if path.is_dir() else "fsync_file", path.relative_to(root).as_posix())
+                break
         return res
 
     with (
-        patch("os.open", side_effect=hooked_open),
         patch("os.replace", side_effect=hooked_replace),
         patch("os.rename", side_effect=hooked_rename),
         patch("os.unlink", side_effect=hooked_unlink),
@@ -242,15 +233,35 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
     ):
         work_fn()
 
-    return {"initial_snap": initial_snap, "ops": ops, "step_snaps": step_snaps}
+    return {"initial_snap": initial_snap, "ops": ops, "step_snaps": step_snaps, "final_snap": _snapshot_tree(root)}
+
+
+def _find_unflushed_files(trace: dict) -> list[str]:
+    """Files whose last bytes a power cut can lose: replaced before their own flush, or never flushed after a write."""
+    durable = {rel: data for rel, data in trace["initial_snap"].items() if data is not None}
+    bad: list[str] = []
+    for op, snap in zip(trace["ops"], trace["step_snaps"], strict=True):
+        rel = op["path"]
+        if op["kind"] == "fsync_file":
+            durable[rel] = snap[rel]
+        elif op["kind"] in ("replace", "rename") and rel in snap:
+            durable[rel] = durable.pop(op["src"], None)
+            if durable[rel] != snap[rel]:
+                bad.append(f"{rel} was replaced before the new file was flushed")
+        elif op["kind"] == "unlink":
+            durable.pop(rel, None)
+    return bad + [f"{rel} was not flushed after its last write" for rel, data in trace["final_snap"].items()
+                  if data is not None and durable.get(rel) != data]
 
 
 def _find_unflushed_dir_pairs(ops: list[dict]) -> list[tuple[dict, dict]]:
     """Find (earlier_dir_op, later_dir_op) in the same parent dir with no intervening fsync_dir."""
-    dir_mut_kinds = {"mkdir", "replace", "rename", "unlink", "rmdir"}
+    dir_mut_kinds = {"mkdir", "replace", "rename", "unlink", "rmdir", "end"}
     unflushed: list[dict] = []
     pairs: list[tuple[dict, dict]] = []
-    for op in ops:
+    # A change in a folder that is not flushed when the save returns is lost too.
+    ends = [{"kind": "end", "path": f"{folder}/end of the save"} for folder in sorted({Path(op["path"]).parent.as_posix() for op in ops})]
+    for op in [*ops, *ends]:
         kind = op["kind"]
         rel = op["path"]
         parent = Path(rel).parent.as_posix()
@@ -365,7 +376,11 @@ def _make_external_fake_client(call_log_path: Path, *, stop_after_calls: int | N
 def _run_three_pass_isolated(output_path: str, source: str, call_log: Path, stop_after_calls: int | None):
     client = _make_external_fake_client(call_log, stop_after_calls=stop_after_calls)
     params = LLMGenParams(max_tokens=500, segmentation="llm", structured_output="off")
-    with contextlib.redirect_stdout(io.StringIO()):
+    # The reply log has a fixed place in the checkout, not in the data folder.
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        patch("generate_script.get_response_log_path", return_value=f"{output_path}.responses.log"),
+    ):
         try:
             return True, tp.run_three_pass(
                 client, "fixture", source, params, 90,
@@ -556,7 +571,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             self.assertIn(recovered.get_rows(), (rows0, rows1, rows2))
             recovered.ensure_writable()
 
-    @unittest.expectedFailure  # Open bug #3937: process death between the two replaces in atomic_json_write_pair leaves mixed pair
+    @known_bug('not found in')  # Open bug #3937: process death between the two replaces in atomic_json_write_pair leaves mixed pair
     @given(word_a=st.sampled_from(WORDS), word_b=st.sampled_from(WORDS))
     @example("harbor", "lantern")
     def test_r1_atomic_json_write_pair_crash_leaves_consistent_pair_issue_3937(self, word_a, word_b):
@@ -598,8 +613,6 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 root,
                 lambda: utils.atomic_json_write({"v": 2}, str(root / "f.json"), allow_nonatomic_fallback=False),
             )
-            self.assertEqual([], _find_unflushed_dir_pairs(trace_ajw["ops"]))
-
             book = {"active_book_id": "b1", "book_generation": "g1"}
             (root / "chunks.json").write_text(json.dumps([{"uid": "u1", "text": "one", "status": "pending"}]), encoding="utf-8")
 
@@ -609,14 +622,16 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 journal.save_compacted([{"uid": "u1", "text": "one", "status": "done"}])
 
             trace_csj = _record_fs_ops_and_flushes(root, work)
-            if sys.platform != "win32":
-                self.assertEqual([], _find_unflushed_dir_pairs(trace_csj["ops"]))
-            else:
-                # Windows has no POSIX dir-fd fsync; verify file fsync precedes replace.
-                self.assertTrue(any(op["kind"] == "fsync_file" for op in trace_ajw["ops"]))
-                self.assertTrue(any(op["kind"] == "fsync_file" for op in trace_csj["ops"]))
 
-    @unittest.expectedFailure  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
+            def append_only():
+                ChunkStatusJournal(root / "chunks.json", book).apply_update("u1", {"status": "error"})
+
+            for trace in (trace_ajw, trace_csj, _record_fs_ops_and_flushes(root, append_only)):
+                self.assertEqual([], _find_unflushed_files(trace))
+                if sys.platform != "win32":  # Windows can't flush a folder
+                    self.assertEqual([], _find_unflushed_dir_pairs(trace["ops"]))
+
+    @known_bug('Unflushed mkdir before header replace')  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
     @given(word=st.sampled_from(WORDS))
     @example("harbor")
     def test_r3_checkpoint_deltas_syncs_parent_after_mkdir_issue_3937(self, word):
@@ -637,7 +652,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             ]
             self.assertEqual([], bad, f"Unflushed mkdir before header replace: {bad}")
 
-    @unittest.expectedFailure  # Open bug #3937: GenerationCheckpointShards mkdir not fsynced before header os.replace
+    @known_bug('Unflushed mkdir before header replace')  # Open bug #3937: GenerationCheckpointShards mkdir not fsynced before header os.replace
     @given(word=st.sampled_from(WORDS))
     @example("lantern")
     def test_r3_checkpoint_shards_syncs_parent_after_mkdir_issue_3937(self, word):
@@ -696,23 +711,20 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             stop_reading = threading.Event()
 
             def reader():
-                try:
-                    while not stop_reading.is_set():
-                        snap = load_generation_delta_checkpoint(cp_path)
-                        if not isinstance(snap, dict) or "stage" not in snap:
-                            raise AssertionError(f"Torn checkpoint read: {snap!r}")
-                except (OSError, ValueError, AssertionError, RuntimeError) as exc:
-                    errors.append(exc)
+                reads = 0
+                while not reads or not stop_reading.is_set():
+                    snap = load_generation_delta_checkpoint(cp_path)
+                    self.assertIn("stage", snap)
+                    reads += 1
 
-            rt = threading.Thread(target=reader)
-            rt.start()
-            try:
-                for step in range(1, 10):
-                    writer.save_checkpoint({"stage": "attribute", "step": step, "named": [{"speaker": "A", "step": step}]})
-            finally:
-                stop_reading.set()
-                rt.join(timeout=30)
-            self.assertEqual([], errors)
+            with ThreadPoolExecutor(1) as pool:
+                reading = pool.submit(reader)
+                try:
+                    for step in range(1, 10):
+                        writer.save_checkpoint({"stage": "attribute", "step": step, "named": [{"speaker": "A", "step": step}]})
+                finally:
+                    stop_reading.set()
+                reading.result()  # raises whatever stopped the reader
 
     @given(
         paras=st.lists(
@@ -896,7 +908,14 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             victim.write_bytes(damaged)
             try:
                 got = load_generation_delta_checkpoint(p)
-                self.assertEqual(got, s1)
+                if target == "header" and got == json.loads(damaged):
+                    # Without its storage mark the header reads as an old plain checkpoint. It holds no progress, and
+                    # the resume refuses it because it has no run fingerprint.
+                    self.assertFalse({"stage", "segmented", "named"} & set(got), got)
+                    with self.assertRaises(ValueError):
+                        tp.validate_checkpoint_fingerprint(got.get("fingerprint"), str(p))
+                else:
+                    self.assertEqual(got, s1)
             except ValueError as exc:
                 self.assertTrue(str(exc))
                 self.assertEqual(victim.read_bytes(), damaged)
@@ -933,7 +952,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 self.assertTrue(str(exc))
                 self.assertEqual(victim.read_bytes(), damaged)
 
-    @unittest.expectedFailure  # Open bug #3937: 1-byte flip in shard header fingerprint silently drops all saved chunks
+    @known_bug('ValueError not raised')  # Open bug #3937: 1-byte flip in shard header fingerprint silently drops all saved chunks
     @given(xor_bit=st.sampled_from((1, 2, 4)))
     @example(1)
     def test_r6_shard_header_fingerprint_bitflip_refused_issue_3937(self, xor_bit):
@@ -981,9 +1000,12 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             try:
                 got = ChunkStatusJournal(p, book).get_rows()
                 if target == "journal" and mode == "truncate":
-                    self.assertIn(got, (rows0, rows1, rows2))
+                    # The first line names the book. Each whole line after it is one finished update.
+                    self.assertEqual((rows0, rows1, rows2)[max(0, damaged.count(b"\n") - 1)], got)
                 else:
                     self.assertEqual(got, rows2)
+                ChunkStatusJournal(p, book).apply_update("u2", {"status": "generating"})
+                self.assertEqual("generating", ChunkStatusJournal(p, book).get_rows()[1]["status"], "The next update is lost")
             except ValueError as exc:
                 self.assertTrue(str(exc))
                 self.assertEqual(victim.read_bytes(), damaged)
@@ -1040,7 +1062,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ChunkStatusJournal(p_ch, book).get_rows()
 
-    @unittest.expectedFailure  # Open bug #3927: non-string speaker/text in damaged JSON raises AttributeError
+    @known_bug("object has no attribute 'strip'", AttributeError)  # Open bug #3927: non-string speaker/text in damaged JSON raises AttributeError
     @given(bad_value=st.one_of(st.integers(1, 999), st.lists(st.sampled_from(WORDS), min_size=1, max_size=2)))
     @example(42)
     def test_r6_find_nicknames_non_string_fields_do_not_crash_issue_3927(self, bad_value):
