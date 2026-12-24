@@ -1396,6 +1396,8 @@ _RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG = 'ruby', 'rt', 'rp'
 # ``<!--->`` are empty comments.
 _HTML5_COMMENT_END_RE = re.compile(r'--!?>')
 _HTML5_COMMENT_ABRUPT_END_RE = re.compile(r'-?>')
+# An entity that the end of the file cuts. lxml reads it differently (#3759).
+_HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z')
 
 
 class Html5CommentMixin:
@@ -1510,8 +1512,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     # standard's tree construction rules fix this table. Only older versions
     # end a select at a textarea.
     _ENDS_HIDDEN = {
-        **{tag: 'p' for tag in ('center', 'dialog', 'dir', 'listing', 'menu',
-                                'plaintext', 'search', 'xmp')},
+        **{tag: 'p' for tag in ('dialog', 'plaintext', 'xmp')},
         **{tag: 'select' for tag in ('input', 'select', 'textarea')},
         **{tag: tag for tag in ('a', 'button', 'form', 'nobr')},
         'hr': 'optgroup',
@@ -1546,8 +1547,16 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         # For the import report: the outermost hidden elements.
         self.hidden_elements, self.first_hidden_location = 0, None
         self._labels = ForeignLabelSpacing(html=True)
+        # HTML5 parses the content of a template apart from the chapter. So a
+        # tag in it ends no element outside it, and the other way round.
+        self._template_depth = 0
+        self.has_template = False
 
     def _get_flow_tag(self, tag):
+        # Only a template that may lack its end tag gets here. It hides
+        # nothing, like ``hidden`` on such an element (#3304).
+        if tag == 'template':
+            return 'aa2-foreign'
         if tag == 'title' and self._positions.get('svg') and not self._positions.get('head'):
             return 'aa2-foreign'
         return tag
@@ -1641,13 +1650,17 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     def feed(self, data):
         # Callers feed a whole chapter at once. So the scan finds each start
         # tag at the position where this parser finds it.
-        if self._omit_hidden and 'hidden' in data.lower():
+        folded = data.lower()
+        if self._omit_hidden and 'hidden' in folded or '<template' in folded:
             scan = _MissingEndScan()
-            scan.feed(data)
-            if scan.has_hidden:
+            scan.feed_tags(data)
+            missing = scan.get_missing_ends()
+            if self._omit_hidden and scan.has_hidden:
                 self.has_hidden = True
-                self._missing_ends = scan.get_missing_ends()
+                self._missing_ends = missing
                 self._scopes = self._HIDDEN_SCOPES
+            elif 'template' in missing:
+                self._missing_ends = {'template': missing['template']}
         super().feed(data)
 
     def set_cdata_mode(self, elem, **options):
@@ -1658,6 +1671,10 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self._xhtml:
             self.on_start(tag, attrs)
+            return
+        self.has_template = self.has_template or tag == 'template'
+        if self._template_depth or tag == 'template' and not self._may_lack_end(tag):
+            self._template_depth += tag == 'template'
             return
         self._close_misnested_hidden(tag)
         in_aria = self._hidden_depth is not None and self._hidden_by_aria
@@ -1705,8 +1722,16 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         if self._xhtml:
             self.on_end(tag)
             return
-        # In HTML5 any heading's end tag ends the innermost open heading (#3707).
-        depth = self._get_open_depth(HTML_HEADINGS if tag in HTML_HEADINGS else {tag})
+        if self._template_depth:
+            self._template_depth -= tag == 'template'
+            return
+        # In HTML5 any heading's end tag ends the innermost open heading (#3707),
+        # but not one outside the table cell or caption that holds the tag.
+        depth = self._get_open_depth({tag})
+        if tag in HTML_HEADINGS:
+            heading = self._get_open_depth(HTML_HEADINGS)
+            if heading > self._get_open_depth({'table', 'td', 'th', 'caption'}):
+                depth = heading
         if depth >= 0:
             if tag in HTML_HEADINGS and self._open[depth] != tag:
                 self.heading_mismatched = True
@@ -1721,6 +1746,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self.handle_data(data[6:])
 
     def handle_data(self, data):
+        if self._template_depth:
+            return
         if data.strip():
             self._close_misnested_hidden()
         if self._hidden_depth is None:
@@ -1782,21 +1809,34 @@ class _MissingEndScan(HtmlFlowParser):
     def __init__(self):
         super().__init__(html_rcdata=True, omit_hidden=False)
         self._rules, self._scopes = self._HTML_RULES, self._HIDDEN_SCOPES
-        self._starts = {}
+        self._starts_stack = [{}]
+
+    def feed_tags(self, data):
+        """Read the tags of a whole chapter, without a scan of its own."""
+        HTMLParser.feed(self, data)
 
     def get_missing_ends(self):
         """Return the position of the first such start tag of each name."""
-        return {name: starts[0] for name, starts in self._starts.items() if starts}
+        missing = {}
+        for frame in self._starts_stack:
+            for name, starts in frame.items():
+                if starts and name not in missing:
+                    missing[name] = starts[0]
+        return missing
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
         self.has_hidden = self.has_hidden or any(name == 'hidden' for name, _value in attrs)
         if tag not in HTML_VOID_TAGS:
-            self._starts.setdefault(self._get_end_name(tag), []).append(self.getpos())
+            self._starts_stack[-1].setdefault(self._get_end_name(tag), []).append(self.getpos())
+            if tag == 'template':
+                self._starts_stack.append({})
 
     def handle_endtag(self, tag):
         super().handle_endtag(tag)
-        starts = self._starts.get(self._get_end_name(tag))
+        if tag == 'template' and len(self._starts_stack) > 1:
+            self._starts_stack.pop()
+        starts = self._starts_stack[-1].get(self._get_end_name(tag))
         if starts:
             starts.pop()
 
@@ -4968,14 +5008,17 @@ def load_epub(path: str | BinaryIO) -> str:
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
-            if projected or html and ('hidden' in folded or '<ruby' in folded or '</h' in folded):
+            if projected or html and (
+                    'hidden' in folded or '<ruby' in folded or '</h' in folded or '<template' in folded
+                    or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                 chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
                 # A chapter that only mentions the word keeps EbookLib's own
                 # reading. EbookLib's parser would nest the next part of a ruby
                 # in the one before it, and drop it with a reading, and would
                 # leave a mismatched heading open (#3707).
                 if (projected or chapter.has_hidden or chapter.ruby_part_ended
-                        or chapter.heading_mismatched):
+                        or chapter.heading_mismatched or chapter.has_template
+                        or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
             if not html and '<!DOCTYPE' in decoded_text:

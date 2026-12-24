@@ -390,6 +390,116 @@ class LinearTextScansTests(unittest.TestCase):
                 self.assertEqual(real_normalize('NFC', sample), norm)
 
 
+class ReaderAgreementTests(unittest.TestCase):
+    """Shapes near #3702, #3707, #3759 and #3764 on which the readers disagreed."""
+
+    def _read(self, body, media=HTML, raw_document=None, *, toc_links=(('ch1.xhtml', 'Zz'),)):
+        raw = make_epub(body, media_type=media, toc_links=list(toc_links),
+                        **({'raw_document': raw_document} if raw_document else {}))
+        texts = [extract_epub_text('t.epub', archive_bytes=raw).removeprefix('Zz'), _load_bytes(raw)]
+        try:
+            texts.append(reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[2])
+        except ValueError:
+            pass
+        return raw, [' '.join(text.split()) for text in texts]
+
+    def _assert_reads(self, expected, body, media=HTML, raw_document=None, *, toc_links=(('ch1.xhtml', 'Zz'),)):
+        with self.subTest(body=body or raw_document, media=media):
+            raw, texts = self._read(body, media, raw_document, toc_links=toc_links)
+            self.assertEqual({expected}, set(texts))
+            return raw
+
+    def test_tags_in_a_template_end_nothing_outside_it(self):
+        for body, expected in (
+                ('<ul><li>One <template><li>x</li></template></li><li>two</li></ul>', 'One two'),
+                ('<table><tr><td>One<template><tr><td>x</td></tr></template></td><td>two</td></tr></table>', 'One two'),
+                ('<select><option>One<template><option>x</option></template></option></select>', 'One'),
+                ('<dl><dt>One</dt><dd>two<template><dt>x</dt></template></dd></dl>', 'One two'),
+                ('<div>One<template></div><p>x</p></template> two</div>', 'One two'),
+                ('<h1>One<template>x</h2>x</template></h1><p>two</p>', 'One two'),
+                ('<ul><li hidden="">SEC<template><li>x</template></li><li>two</li></ul>', 'two')):
+            raw = self._assert_reads(expected, body)
+            if '</template></li>' in body and 'hidden' not in body:
+                for qwen in (False, True):
+                    _build(raw, ['One', 'two'], qwen=qwen)
+
+    def test_a_template_without_its_end_tag_loses_no_words(self):
+        for body, expected in (
+                ('<p>One</p><template><p>two</p><p>three</p>', 'One two three'),
+                ('<div>One <template>two</div><p>three</p>', 'One two three'),
+                ('<template><template>two</template><p>three</p>', 'two three')):
+            self._assert_reads(expected, body)
+        self._assert_reads('One two &am', '', raw_document=b'<html><body><p>One</p><template>two &am')
+
+    def test_malformed_xhtml_with_a_template_still_imports(self):
+        x = reader.XHTML_NS
+        self._assert_reads('One two', '', XHTML, (
+            f'<html xmlns="{x}"><body><p>One<br></p><template><p>x</p></template><p>two</p></body></html>').encode())
+
+    def test_text_after_the_last_option_stays_apart(self):
+        for media in (HTML, XHTML):
+            for tail in ('<b>two</b>', '<span>two</span>', 'two', ' <b>two</b>'):
+                raw = self._assert_reads('One two', f'<p><select><option>One</option></select>{tail}</p>', media)
+                script_text = extract_epub_text('t.epub', archive_bytes=raw).removeprefix('Zz').strip()
+                for qwen in (False, True):
+                    _build(raw, ['Zz', script_text], qwen=qwen)
+            # Empty option at paragraph start and anchor between select and inline tag.
+            self._assert_reads('two', '<p><select><option></option></select><b>two</b></p>', media)
+            self._assert_reads(
+                'One two',
+                '<p><select><option>One</option></select><a id="a1"></a><b>two</b></p>',
+                media,
+                toc_links=[('ch1.xhtml#a1', 'Zz')],
+            )
+
+    def test_heading_end_tag_in_a_cell_keeps_the_outer_heading(self):
+        self._assert_reads('Out inmore x y',
+                           '<h2>Out<table><tr><td>in</h3>more</td></tr></table>x</h2>y')
+
+    def test_cut_character_reference_reads_the_same_in_alignment(self):
+        for end, expected in (('&amp', 'tail &'), ('&#65', 'tail A'), ('AT&T', 'tail AT&T'), ('caf&eacute', 'tail café')):
+            self._assert_reads(expected, '', raw_document=f'<html><body><p>tail {end}'.encode())
+
+    def test_each_new_block_name_separates_its_text(self):
+        for tag in ('center', 'details', 'summary', 'dir', 'form', 'legend', 'listing', 'menu', 'search'):
+            for media in (HTML, XHTML):
+                self._assert_reads('One two three', f'One<{tag}>two</{tag}>three', media)
+
+    def test_one_chunk_over_new_blocks_exports(self):
+        for body, texts in (
+                ('<details><summary>One</summary> <p>two</p></details>', ['One two']),
+                ('<fieldset><legend>One</legend> <p>two</p></fieldset>', ['One two']),
+                ('<center><p>One</p> <p>two</p> <p>three</p></center>', ['One two', 'three']),
+                ('<form action="x"><p>One</p> <p>two</p> <p>three</p></form>', ['One two', 'three'])):
+            for media in (HTML, XHTML):
+                with self.subTest(body=body, media=media):
+                    raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                    rows, _ = _clips(_build(raw, texts)[0])
+                    self.assertEqual(texts, [row[1] for row in rows])
+
+
+class ScanEdgeTests(unittest.TestCase):
+    """Edges of the three #3926 scans that a planted mistake passed."""
+
+    def test_a_scheme_needs_a_letter(self):
+        self.assertEqual('1://a@b', diagnostics._redact_url_credentials('1://a@b'))
+
+    def test_a_later_window_of_the_same_length_can_occur_more_often(self):
+        count = script_preflight.source_occurrences_for_text
+        self.assertEqual(2, count('a b c d e x f g h i j x f g h i j', 'a b c d e q f g h i j'))
+
+    def test_a_blocked_starter_keeps_its_own_offsets(self):
+        self.assertEqual([(0, 3), (0, 3), (3, 4)],
+                         literal_fidelity._normalized_with_offsets('\u1100\u1161\u0301\u11a8')[1])
+
+    def test_hint_stays_exact_for_a_long_paragraph(self):
+        import difflib
+        words = [f'w{i * i % 97}' for i in range(900)]
+        changed = words[:400] + ['new'] * 9 + words[400:]
+        self.assertEqual(difflib.SequenceMatcher(None, words, changed, autojunk=False).ratio(),
+                         reader.get_word_alignment_score(words, changed))
+
+
 class EpubReadersPropertyTests(unittest.TestCase):
     """Hypothesis properties across import, alignment, and read-along."""
 

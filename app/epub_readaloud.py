@@ -1659,7 +1659,7 @@ def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segmen
 
 _TABLE_PARTS = {'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption'}
 _LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
-_GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS
+_GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS | {'details', 'fieldset'}
 
 
 def _get_structure_hint(elements):

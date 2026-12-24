@@ -631,7 +631,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_start(self, tag, attrs):
         tag = tag.lower()
-        if tag in self.SKIP_TAGS:
+        if tag in self.SKIP_TAGS and not (tag == 'template' and self._may_lack_end(tag)):
             self._skip_stack.append(tag)
             return
         if self._skip_stack:
@@ -675,7 +675,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
             elif (not self._pending_newline and self._paragraph_tail
                   and not self._paragraph_tail[-1].isspace()):
                 self._pending_option_space = True
-        if tag not in ('optgroup', 'select'):
+        if tag in self.BLOCK_TAGS or tag == 'option':
             self._after_option = False
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
@@ -912,7 +912,9 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if not self._pending_newline and data and not data[0].isspace():
                 self.parts.append(' ')
         if self._after_option and not self._pending_newline and data and data[0].isalnum():
-            self.parts.append(' ')
+            last_text = next((part for part in reversed(self.parts) if isinstance(part, str)), '')
+            if last_text and not last_text[-1].isspace():
+                self.parts.append(' ')
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
@@ -1105,7 +1107,11 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     failure.
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
-    if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
+    # A malformed chapter with only a template stays readable. The extractor
+    # skips the template itself (#3764).
+    skip_names = {name.lower() for name in HTML_SKIP_OPEN_RE.findall(html_content)}
+    has_skip = bool(skip_names - {'<template'}) or bool(skip_names) and is_well_formed_xml(html_content)
+    if (not has_skip and not has_hidden_attr
             and not omit_head and not (needs_xhtml_projection(html_content)
                                        and is_well_formed_xml(html_content))):
         return get_tolerant_xhtml_markup(html_content)
