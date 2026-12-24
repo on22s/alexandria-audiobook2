@@ -39,7 +39,7 @@ Hay dos formas, más el Voice Lab para bibliotecas completas.
 ### Opción 1: Dataset Builder (voces sintéticas)
 
 Genera las muestras a partir de una descripción de texto con el modelo VoiceDesign, previsualizando cada una.
-Lo mejor para voces que no existen como grabaciones reales. Haz clic en **Build New Dataset** en la
+Lo mejor para voces que no existen como grabaciones reales. Haz clic en **Crear un conjunto nuevo** en la
 pestaña Training, o abre la pestaña Dataset. Ver [Dataset Builder](Dataset-Builder-ES.md).
 
 Un buen conjunto de datos sintético:
@@ -126,13 +126,13 @@ lora_datasets/{name}/
 
 | ajuste | valor por defecto de la pestaña Training | efecto |
 |---|---|---|
-| **Epochs** | 5 | pasadas completas por el conjunto de datos; más fija la voz con más fuerza pero arriesga sobreajuste |
-| **Learning rate** | 1e-6 | cuánto se mueven los pesos por paso; **no uses 5e-6** (ver el aviso de arriba) |
-| **LoRA rank** | 32 | la capacidad del adaptador (ver abajo) |
-| **LoRA alpha** | 128 | un factor de escala; la fuerza efectiva es alpha ÷ rank (128/32 = 4×, 128/64 = 2×) |
-| **Batch size** | 1 | muestras por paso; mantenlo en 1 |
-| **Gradient accumulation** | 8 | simula un lote mayor sin más memoria |
-| **Language** | English | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
+| **Épocas** | 5 | pasadas completas por el conjunto de datos; más fija la voz con más fuerza pero arriesga sobreajuste |
+| **Tasa de aprendizaje** | 1e-6 | cuánto se mueven los pesos por paso; **no uses 5e-6** (ver el aviso de arriba) |
+| **Rango de LoRA** | 32 | la capacidad del adaptador (ver abajo) |
+| **Alpha de LoRA** | 128 | un factor de escala; la fuerza efectiva es alpha ÷ rank (128/32 = 4×, 128/64 = 2×) |
+| **Tamaño de lote** | 1 | muestras por paso; mantenlo en 1 |
+| **Pasos de acumulación de gradiente** | 8 | simula un lote mayor sin más memoria |
+| **Idioma** | Inglés | el token de idioma del códec: **debe coincidir con el idioma del conjunto de datos** |
 
 ### Elegir el rank
 
@@ -167,7 +167,7 @@ la loss; solo escuchando, o con la comprobación de parada, se detecta.
 
 ## Entrenar
 
-1. Haz clic en **Start Training** en la pestaña Training.
+1. En la pestaña **Entrenamiento**, escribe el **Nombre del adaptador**, elige el **Conjunto de datos** y haz clic en **Empezar el entrenamiento**.
 2. La app descarga sus modelos TTS para liberar la GPU.
 3. El entrenamiento se ejecuta como un proceso separado con un log en vivo: epoch, loss, tasa de aprendizaje y tiempo
    restante.
@@ -191,9 +191,9 @@ El entrenador sigue el método oficial de fine-tuning de Qwen3-TTS:
 
 ## Probar y promocionar una voz
 
-1. El adaptador aparece en **Trained Models** en la pestaña Training.
-2. Haz clic en **Generate** para probarlo con tu propio texto e instrucción.
-3. Las vistas de comparación y **blind review** te dejan escuchar frente a la voz actual sin
+1. El adaptador aparece en **Adaptadores entrenados** en la pestaña Entrenamiento.
+2. Haz clic en **Generar** para probarlo con tu propio texto e instrucción.
+3. Las vistas de comparación y **Revisión a ciegas** te dejan escuchar frente a la voz actual sin
    saber cuál es cuál. Promocionar conserva la versión anterior, con un recibo, así que se puede revertir.
 4. Si estás satisfecho, asigna el adaptador a un personaje en la pestaña Voices.
 
@@ -257,9 +257,9 @@ porque la voz nunca aprende a pasar de una frase a la siguiente. Incluye un rang
 Un adaptador entrenado con un idioma lleva el acento de ese idioma. Un adaptador entrenado en inglés
 lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no.
 
-**Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Language** de la pestaña Training
-al idioma del conjunto de datos (English, Chinese, Korean, Japanese, French, German,
-Italian, Portuguese, Russian o Spanish). Un desajuste puede hacer que el adaptador pierda la identidad
+**Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Idioma** de la pestaña **Entrenamiento**
+al idioma del conjunto de datos (inglés, chino, coreano, japonés, francés, alemán,
+italiano, portugués, ruso o español). Un desajuste puede hacer que el adaptador pierda la identidad
 del hablante.
 
 ## Solución de problemas
@@ -276,7 +276,7 @@ del hablante.
 | las líneas cortas llegan a `max_new_tokens` | la voz nunca aprendió a parar en líneas cortas | añade vocalizaciones cortas a los datos |
 | un pequeño glitch al principio | alineación del prompt de clonación | menor; normalmente no aparece en un audiolibro completo |
 | referencia no coincide | `ref_text.txt` no coincide con `ref.wav` | haz la transcripción exacta |
-| acento equivocado en otro idioma | desajuste del ajuste de idioma | pon **Language** para que coincida con los datos |
+| acento equivocado en otro idioma | desajuste del ajuste de idioma | pon **Idioma** para que coincida con los datos |
 
 **No** subas la tasa de aprendizaje para arreglar una loss alta: comprueba primero los datos.
 

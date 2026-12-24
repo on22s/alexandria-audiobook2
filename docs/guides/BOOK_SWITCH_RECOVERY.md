@@ -3,7 +3,7 @@
 # Interrupted book saves and switches
 
 Loading a saved book, or saving the active one, replaces several files at once:
-the script, the voice settings, chapter files and so on. The app does this as a
+the script, the voice settings, the chunk file and so on. The app does this as a
 journaled transaction so that a crash, power loss or full disk can never leave
 a book half-old and half-new. This guide covers what happens after such an
 interruption, and what to do when the app cannot finish the job by itself.
@@ -12,8 +12,8 @@ interruption, and what to do when the app cannot finish the job by itself.
 
 Before every book operation that reads or changes the book, the app looks for
 an interrupted switch: a journal named `.active_book_transaction.json` in the
-data folder, with its working folder `.book-switch-<id>/` beside it. (The Home
-page's status reading is the exception: it does not recover, so it can show a
+data folder, with its working folder `.book-switch-<id>/` beside it. (The **Workspace**
+status reading is the exception: it does not recover, so it can show a
 switch that `finish` would still complete.)
 
 - **Recovery finishes or rolls back the switch** when every file is where the
@@ -28,9 +28,42 @@ switch that `finish` would still complete.)
   when a book file itself changed, a folder was swapped, or the journal is
   damaged. The app will not guess which version is right.
 
-When a book cannot open for this reason, the Home page names the commands
+When a book cannot open for this reason, **Workspace** names the commands
 below, in the order to try them: `inspect`, then `finish`, and only if `finish`
 refuses, `quarantine --accept-current-files`.
+
+## When Workspace says the record is damaged
+
+The journal is the app's own record of a change that was under way. When that
+file is empty, cut off or not readable as a journal, nobody can tell from it
+which files are old and which are new. No command repairs this today: `finish`,
+`quarantine` and `migrate-legacy` refuse it too. No book opens or changes until
+it is solved. Nothing was deleted, and your recordings are still there. You need
+no terminal for these steps:
+
+1. Stop Alexandria.
+2. Open its folder. In Pinokio, open Alexandria's page, click **Files**, then
+   **Open in File Explorer**. If Alexandria keeps its data in another folder
+   (`ALEXANDRIA_DATA_DIR`), open that one.
+3. Go one folder up and copy the whole Alexandria folder to a safe place, for
+   example another disk. If there is no room for all of it, copy every file that
+   lies directly in the folder, the folders `scripts`, `voicelines`,
+   `take_history` and `uploads`, and every folder whose name starts with
+   `.book-switch-`. macOS and Linux hide names that start with a dot. Press
+   Cmd+Shift+. (macOS) or Ctrl+H (Linux) to see them.
+4. Delete, rename and move nothing in the folder itself, and do not click
+   **Reset** in Pinokio.
+5. [Open an issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose).
+   Say that the journal is damaged, and what Alexandria was doing when it
+   stopped. An issue is public: do not attach your book, or the copied folder.
+
+If **Workspace** says instead that a **newer version** was stopped, click
+**Update** in Pinokio, or run `git pull` in the Alexandria folder, and start
+Alexandria again. The newer version can read its own record. If it says that
+Alexandria **can't read its data folder**, close programs that use the folder,
+such as a backup, sync or antivirus program, and start Alexandria again. If you
+moved or restored the folder, check that your user account may read it. If
+neither helps, follow the steps above.
 
 ## Leftovers from a crash
 
@@ -75,7 +108,7 @@ the one that handles that case.
   `.active_book_transaction.json.new-<id>`. Every book file is untouched.
 - Next open: nothing to undo, so the book opens as it was. `inspect` lists the
   folder under `orphaned_staging` and the half-written file under
-  `journal_temporaries`; the Home page shows their count and size. Nothing is
+  `journal_temporaries`; **Workspace** shows their count and size. Nothing is
   deleted for you. [`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - You: once you are sure no switch is running, delete them by hand if you want
   the space back.
@@ -181,8 +214,18 @@ never sees a placeholder. The few readers that run without the lock check for it
 
 ## The recovery command
 
-Run it in a terminal from the Alexandria folder, using the app's Python (under
-Pinokio, the environment in `app/env`):
+Run it in a terminal from the Alexandria folder, using the app's Python, which is
+in `app/env`. To open that terminal:
+
+- **In Pinokio:** open Alexandria's page, click **Ask AI**, and under **Project
+  Shells** choose **Project Shell**. It opens in the Alexandria folder.
+- **On Windows without Pinokio:** open the Alexandria folder in File Explorer,
+  type `cmd` in the address bar and press Enter.
+- **On macOS and Linux without Pinokio:** open a terminal and use `cd` to go to
+  the Alexandria folder.
+
+In place of `python`, write `app\env\Scripts\python` on Windows and
+`app/env/bin/python` on macOS and Linux:
 
 ```
 python app/book_state_recovery.py inspect --hash
@@ -198,7 +241,8 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | Keeps the book's files exactly as they are now, even though they do not match the journal. The working folder and the journal are moved aside, nothing is deleted, and the book opens. Use it after `inspect` shows the current files are the ones you want. |
 | `migrate-legacy --trust-journal-hashes` | For a journal from an older version of the app (v1), which recorded each file's hash but not its identity. With the flag, a file holding the hash its phase recorded is trusted. When every file matches, the working folder and the old journal are moved into `.book-switch-migration-<hash>-<nonce>/` and the book opens. A save interrupted mid-publish matches neither state: each mismatched file is listed and nothing moves. |
 
-Common options: `--json` prints one JSON object, `--data-dir DIR` names the
+Common options go before the command, for example
+`python app/book_state_recovery.py --json inspect`. `--json` prints one JSON object, `--data-dir DIR` names the
 data folder (by default the app's own: `ALEXANDRIA_DATA_DIR`, else the
 Alexandria folder), and `--wait SECONDS` waits for another book operation to
 finish. Without `--wait`, a busy app is reported at once instead of hanging.

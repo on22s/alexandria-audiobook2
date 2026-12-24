@@ -7,28 +7,29 @@ una instrucción de interpretación para la voz.
 
 ## El pipeline
 
-1. **Sube** un libro (`.txt`, `.md` o `.epub`) en la pestaña Script. Los archivos EPUB se convierten
+1. **Sube** un libro (`.txt`, `.md`, `.epub` o un `.docx` compatible; el modo por lotes acepta `.txt`, `.md` y `.epub`) en la pestaña **2. Guion**. Los archivos EPUB y DOCX se convierten
    a texto plano al subirlos.
-2. **Generate Annotated Script** ejecuta tres pasadas sobre el texto:
-   1. **Split** — divide el texto en narración y líneas habladas. Setup → **Step 1:
-      dialogue detection** elige cómo:
-      - **Auto** (recomendado): usa las comillas cuando dividen claramente un fragmento y
+2. **Generar guion anotado** ejecuta tres pasadas sobre el texto:
+   1. **Segmentación** — divide el texto en narración y líneas habladas. Configuración → **Paso 1:
+      detección de diálogo** elige cómo:
+      - **Comillas primero, modelo para el resto** (recomendado): usa las comillas cuando dividen claramente un fragmento y
         pasan una comprobación; si no, pregunta al modelo. Todos los resultados publicados usaron esto.
-      - **Quote marks only**: nunca pregunta al modelo.
-      - **Quote-aware**: como las comillas, pero los términos entrecomillados dentro de la narración se quedan
+      - **Solo comillas**: nunca pregunta al modelo.
+      - **Consciente de comillas**: como las comillas, pero los términos entrecomillados dentro de la narración se quedan
         como narración.
-      - **Model only**: pregunta siempre al modelo.
-   2. **Attribute** — da a cada línea hablada un hablante de la lista de reparto del libro, usando el
+      - **Solo modelo**: pregunta siempre al modelo.
+   2. **Atribución** — da a cada línea hablada un hablante de la lista de reparto del libro, usando el
       texto circundante.
-   3. **Instruct** — escribe una instrucción de interpretación para cada línea.
-3. **Review** (opcional): una segunda pasada del modelo que corrige errores habituales (ver abajo).
-4. **Voices** — cada hablante del guion recibe una tarjeta de voz en la pestaña Voices.
+   3. **Instrucción** — escribe una instrucción de interpretación para cada línea.
+   - Para controlar los párrafos formados solo por texto entre corchetes (`[...]`, `<...>`, `《...》` o `【...】`) en el libro actual, activa **Ajustes expertos** en Configuración, abre **Estrategia de guion** y configura **Párrafos entre corchetes** (narración, diálogo o voz del sistema, más la opción para que el paso 1 marque cualquier línea como `SYSTEM`).
+3. **Revisar** (opcional): una segunda pasada del modelo que corrige errores habituales (ver abajo).
+4. **Voces** — cada hablante del guion recibe una tarjeta de voz en la pestaña **3. Voces**.
 
 Cada pasada tiene puntos de control. Una ejecución se puede pausar, reanudar tras un fallo o un corte de luz, guardar como
 instantánea de la parte terminada, o empezar de nuevo sin perder tus ajustes. La línea de actividad
-bajo el botón Generate muestra el paso actual, la unidad, el intento y el tiempo restante.
+bajo el botón **Generar guion anotado** muestra el paso actual, la unidad, el intento y el tiempo restante.
 
-Antes de la generación, **Review character identities and source quotes** te deja
+Antes de la generación, **Revisar las identidades de los personajes y las citas del texto fuente** te deja
 aprobar identidades de personaje estables, alias y evidencia de origen para el reparto de este libro.
 Admite reconciliación explícita de importaciones, decisiones de combinar/dividir y deshacer
 exacto. Consulta la [guía del reparto de personajes](../character-roster.md) para el flujo de trabajo,
@@ -138,31 +139,31 @@ Nada impronunciable (etiquetas desnudas, kana pictográfico) llega al motor de v
 
 ## Ajustes del modelo de lenguaje
 
-Configúralos en la pestaña Setup:
+Configúralos en la pestaña **1. Configuración**:
 
-- **Base URL**, **API Key** (`local` para un servidor local, o `env:NAME` para leer una variable
-  de entorno) y **Model Name**.
-- **Reasoning effort**: usa *low* para modelos de razonamiento. No prohíbas `<think>`: el razonamiento bajo
+- **URL base**, **Clave de API** (`local` para un servidor local, o `env:NAME` para leer una variable
+  de entorno) y **Nombre del modelo**.
+- **Esfuerzo de razonamiento**: usa *low* para modelos de razonamiento. No prohíbas `<think>`: el razonamiento bajo
   midió mejor que el razonamiento desactivado en todos los modelos que razonan.
 
 ### Valores de muestreo por defecto
 
 | ajuste | por defecto | notas |
 |---|---|---|
-| Temperature | 0.6 | ajuste general |
-| Step 1 / 2 / 3 temperatures | 0.1 cada uno | las tres pasadas usan sus propias temperaturas |
-| Top P | 0.8 | |
-| Top K | 0 (desactivado) | |
-| Min P | 0 | |
-| Presence penalty | 0 | |
-| Banned tokens | vacío | separados por comas; deja `<think>` fuera |
+| Temperatura | 0.6 | ajuste general |
+| Temperaturas de segmentación, atribución e instrucciones | 0.1 cada una | las tres pasadas usan sus propias temperaturas |
+| Valor Top P | 0.8 | |
+| Valor Top K | 0 (desactivado) | |
+| Mín. P | 0 | |
+| Penalización de presencia | 0 | |
+| Tokens prohibidos | vacío | separados por comas; deja `<think>` fuera |
 
 Los números de precisión publicados se midieron a temperatura 0, donde una ejecución repetida da la
 misma respuesta en cada línea.
 
 ### Cómo se divide el texto
 
-- **Step 1** envía unos 3,000 caracteres por solicitud (Setup → **Step 1: text per request**).
+- **Paso 1** envía unos 3,000 caracteres por solicitud (Configuración → **Paso 1: texto por solicitud**).
 - **Step 2** envía 25 líneas por solicitud, más unos 2,000 caracteres de texto circundante
   alrededor de ellas. Ese bloque circundante es lo que añade el prompt `michel2_full`, y es
   la mayor mejora única medida. Ponerlo a 0 reproduce las puntuaciones anteriores al
@@ -173,9 +174,9 @@ misma respuesta en cada línea.
 
 ## Revisar un guion
 
-Después de la generación, **Review Script** ejecuta una segunda pasada del modelo que corrige:
+Después de la generación, **Revisar el guion (opcional)** ejecuta una segunda pasada del modelo que corrige:
 
-1. **Etiquetas de atribución dentro del diálogo**: quita "said he", "she replied" y similares.
+1. **Etiquetas de atribución dentro del diálogo**: mueve "said he", "she replied" y similares fuera del diálogo a entradas separadas de NARRATOR sin perder palabras.
 2. **Narración asignada a un personaje**: la separa como NARRATOR.
 3. **Diálogo oculto en la narración**: lo extrae como línea del personaje.
 4. **Narración dividida demasiado finamente**: combina líneas cortas consecutivas del narrador de la misma
@@ -183,42 +184,41 @@ Después de la generación, **Review Script** ejecuta una segunda pasada del mod
 5. **Instrucciones inválidas**: convierte acciones físicas en equivalentes vocales y mantiene las instrucciones
    ricas válidas.
 
-**Contextual Review** procesa el guion en ventanas solapadas (4 líneas a cada lado por
+**Revisión con contexto (±N entradas)** procesa el guion en ventanas solapadas (4 líneas a cada lado por
 defecto), así que el modelo ve las líneas circundantes. Es más preciso para la consistencia de hablante y tono.
 
-**Labels-only review** (opcional: `prompts.review_labels_only: true`, o
+**Revisión solo de etiquetas** (opcional: `prompts.review_labels_only: true`, o
 `review_script.py --labels-only`) pide solo el hablante y la nota de interpretación de cada línea y
 nunca reescribe el texto, así que una coma cambiada o una etiqueta de habla movida ya no pueden costarle a un lote
 sus correcciones de hablante. No puede dividir ni combinar líneas; la revisión normal sí
 ([detalles](../features/labels-only-review.md)).
 
-**Batch review** puede revisar toda una serie de guiones guardados a la vez, opcionalmente encontrando
+**Revisión por lotes** puede revisar toda una serie de guiones guardados a la vez, opcionalmente encontrando
 apodos primero y ejecutando dos pasadas (hacia delante y luego hacia atrás).
 
-Herramientas relacionadas: **Find Nicknames** descubre nombres alternativos para los personajes, y **Edit
-aliases** te deja corregirlos, para que "Betty" y "BEATRICE" compartan una sola voz.
+Herramientas relacionadas: **Buscar apodos** descubre nombres alternativos para los personajes, y **Editar alias** te deja corregirlos, para que "Betty" y "BEATRICE" compartan una sola voz.
 
 ## Prompts
 
-Cada pasada lee su propio archivo de prompt en `app/`:
+Cada una de las tres pasadas lee su propio archivo de prompt en `app/`, mientras que la pasada de revisión lee `review_prompts.txt` en la raíz del repositorio:
 
-- `default_prompts_segment.txt` (paso 1), `default_prompts_attribute.txt` (paso 2),
-  `default_prompts_instruct.txt` (paso 3);
-- `review_prompts.txt` para la pasada de revisión.
+- `app/default_prompts_segment.txt` (paso 1), `app/default_prompts_attribute.txt` (paso 2),
+  `app/default_prompts_instruct.txt` (paso 3);
+- `review_prompts.txt` (raíz del repositorio) para la pasada de revisión.
 
 Cada archivo contiene un mensaje de sistema, una línea `---SEPARATOR---`, y luego un mensaje de usuario con
 los marcadores `{roster}` y `{batch}`.
 
 Para cambiarlos:
 
-- **En Setup**: elige la variante del prompt de atribución, edita el texto y **Save as preset**.
+- **En Configuración**: elige la variante del prompt de atribución, edita el texto y haz clic en **Guardar preajuste y configuración**.
   Los presets sobreviven a los reinicios. `michel2_full` es el valor por defecto. `michel2_spoken`, que pregunta solo
   por las líneas habladas, puntuó 70.1% frente a 63.6% en Qwen3-14B sin adaptador (un conjunto
   local de referencia de tres libros) con unas 3× menos tiempo en el paso 2 ([detalles](../features/spoken-only-attribution.md)).
   Otros modelos aún no se han medido; mantén el prompt con el que se entrenó un adaptador de atribución.
   Pasa el cursor o enfoca un ajuste o su etiqueta durante medio segundo para ver ayuda y, cuando se ha medido, una recomendación.
-- **What the model will see** muestra los mensajes exactos que enviaría el paso 2.
-- **Reset to Defaults** recarga los archivos sin reiniciar.
+- **Lo que verá el modelo** muestra los mensajes exactos que enviaría el paso 2.
+- **Restablecer los valores predeterminados** recarga los archivos sin reiniciar.
 
 Cambiar el prompt cambia la medición: una puntuación publicada pertenece a su variante de prompt.
 Ver [Prompts y adaptadores](Prompts-and-Adapters-ES.md).
@@ -227,7 +227,7 @@ Ver [Prompts y adaptadores](Prompts-and-Adapters-ES.md).
 
 Los prompts por defecto están escritos para inglés. Para otros idiomas, adáptalos a las
 convenciones de ese idioma (comillas francesas « »), corchetes japoneses (「」), las formas habituales de
-atribuir el habla, y ajusta el **Language** del TTS para que coincida.
+atribuir el habla, y ajusta **Idioma del TTS** para que coincida.
 
 ## Qué modelo usar
 
@@ -242,9 +242,8 @@ Las recomendaciones medidas, por memoria de GPU y con puntuaciones, están en
 
 ## Guiones guardados
 
-Los guiones se guardan y cargan desde la sección **Saved Scripts** de la pestaña Script:
+Los guiones se guardan y cargan desde la sección **Guiones guardados** de la pestaña **2. Guion**:
 
-- **Save** guarda el guion y sus ajustes de voz en `scripts/`.
-- **Load** los restaura, para que puedas seguir editando o regenerar líneas concretas.
-- **Repair** previsualiza correcciones de hablantes o contenido en un guion guardado, y conserva una copia de seguridad del
-  original.
+- **Guardar el actual** guarda el guion y sus ajustes de voz en `scripts/`.
+- **Cargar** los restaura, para que puedas seguir editando o regenerar líneas concretas.
+- **Auditar** comprueba un guion guardado sin modificarlo y muestra los problemas bloqueantes y los elementos para revisión manual.

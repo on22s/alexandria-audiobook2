@@ -5,6 +5,8 @@ import logging
 from pathlib import Path
 
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
+from audio_validation import GeneratedAudioError, validate_generated_audio
+from book_state_transaction import get_book_operation_token
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import get_tts_model_settings
 from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_generation_inputs,
@@ -18,7 +20,7 @@ from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
 from synthesis_render import get_synthesis_window_plan
 from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get_receipt_voice_digest,
-                              validate_published_take_audio)
+                              validate_published_take_audio, validate_take_publication)
 from take_retention import get_retained_book_bytes
 from timeline_anchors import resolve_timeline_anchors
 from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice_config_key, get_voice_render_identity,
@@ -269,3 +271,95 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     log_review_characters(review)
     get_retained_book_bytes(result)
     return result, losses
+
+
+def _is_take_made_again_today(manager, row, index, voices, proof):
+    """True if both "Gen" and "Render" would use the seed of this take today.
+
+    The proof names the seed that made the take, not the one that is set now. It
+    knows a reference clip or an adapter only by its path, because their digest
+    needs the loaded engine. A replaced file would go unseen, so such a line is
+    never sure (#3942).
+    """
+    if NATIVE_TAKE_KINDS[proof['kind']] != 'custom' or proof.get('seed') is None:
+        return False
+    speaker = row['speaker'] if proof['version'] >= 3 else manager._resolve_alias(row['speaker'], voices)
+    batch_seed = manager._load_tts_config().get('batch_seed')
+    batch_seed = -1 if batch_seed in (None, '') else int(batch_seed)
+    for choice in (None, batch_seed):
+        resolved = manager.get_chunk_render_voice_config(
+            voices, speaker, row, index, batch_seed=choice, finalize=proof['version'] >= 3)
+        selected = resolved[get_render_speaker(speaker, voices, resolved)]
+        if manager._coerce_saved_seed(selected.get('seed')) != proof['seed']:
+            return False
+    return True
+
+
+def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_token=None):
+    """-> 'done' if a generating chunk still has proven intact audio, else 'pending'.
+
+    Reuses the existing publication proof and generated-audio validators
+    (Rule 15). When the prior recording is missing, empty, truncated, corrupt,
+    or cannot be proven to be the take that a render would make again today,
+    this fails closed to 'pending'.
+    """
+    if not (0 <= index < len(chunks)):
+        return 'pending'
+    row = chunks[index]
+    if not isinstance(row, dict) or row.get('status') != 'generating':
+        return row.get('status') if isinstance(row, dict) else 'pending'
+    if row.get('error') or row.get('speech_verification_failure') is not None:
+        return 'pending'
+    speech = row.get('speech_verification')
+    if isinstance(speech, dict) and speech.get('status') == 'corroborated_content_difference':
+        return 'pending'
+    if not isinstance(row.get('audio_path'), str) or not row['audio_path']:
+        return 'pending'
+    if row.get('take_publication') is None:
+        return 'pending'
+    try:
+        proof = validate_take_publication(row)
+        if proof is None:
+            return 'pending'
+        token = get_book_operation_token(manager.root_dir) if book_token is None else book_token
+        if not token or not _can_keep_row(manager, row, token):
+            return 'pending'
+        resolved_voices = (
+            resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+            if voices is None else voices
+        )
+        if (not _matches_publication(manager, row, index, resolved_voices, proof)
+                or not _is_take_made_again_today(manager, row, index, resolved_voices, proof)):
+            return 'pending'
+        full_path = manager.get_existing_chunk_audio_path(row)
+        if full_path is None:
+            return 'pending'
+        validate_generated_audio(full_path, f'interrupted chunk {index}')
+    except (OSError, ValueError, TypeError, KeyError, GeneratedAudioError):
+        return 'pending'
+    return 'done'
+
+
+def get_interrupted_chunk_statuses(manager, chunks):
+    """-> {index: 'done' or 'pending'} for every line that a stopped render left 'generating'.
+
+    The proof is optional: whatever goes wrong while it is checked, the line is
+    'pending', and the caller (the start of the app) goes on."""
+    lines = [index for index, row in enumerate(chunks)
+             if isinstance(row, dict) and row.get('status') == 'generating']
+    statuses = dict.fromkeys(lines, 'pending')
+    if not any(chunks[index].get('audio_path') and chunks[index].get('take_publication') is not None
+               for index in lines):
+        return statuses
+    try:
+        book_token = get_book_operation_token(manager.root_dir)
+        voices = resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
+        for index in lines:
+            statuses[index] = get_interrupted_chunk_status(
+                manager, chunks, index, voices=voices, book_token=book_token)
+    except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
+        logging.getLogger(__name__).warning(
+            'Interrupted lines could not be compared with their recordings (%s); they are pending again.',
+            type(error).__name__)
+        return dict.fromkeys(lines, 'pending')
+    return statuses

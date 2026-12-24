@@ -457,7 +457,7 @@ The workflow that follows from that:
 
 > **The app cannot help you here.** There is no billing/balance API integration
 > anywhere in this codebase. The `confirmIfRemote()` prompt in
-> `static/index.html` (before `batch_review` / batch script-gen) is a deliberate
+> `app/static/js/app-core.js` (before `batch_review` or batch script generation) is a deliberate
 > stand-in: **it warns about cost, it does not compute it.** Nothing will tell
 > you an instance is still running. That's on you.
 

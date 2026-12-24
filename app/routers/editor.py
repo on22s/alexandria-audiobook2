@@ -3967,13 +3967,14 @@ def _apply_audio_cancel():
                 # A foreign server may own the render even when our local
                 # flag is idle. Update only still-generating UIDs, never
                 # replace a full snapshot over newer journal completions.
-                for chunk in project_manager.load_chunks():
-                    if chunk.get("status") == "generating":
-                        updated = project_manager._update_chunk_fields_by_uid(
-                            chunk.get("uid"), expected_chunk=chunk,
-                            required_status="generating", status="pending")
-                        if updated is not None:
-                            reset_count += 1
+                from publication_chunks import get_interrupted_chunk_statuses
+                chunks = project_manager.load_chunks()
+                for index, status in get_interrupted_chunk_statuses(project_manager, chunks).items():
+                    updated = project_manager._update_chunk_fields_by_uid(
+                        chunks[index].get("uid"), expected_chunk=chunks[index],
+                        required_status="generating", status=status)
+                    if updated is not None:
+                        reset_count += 1
     except (ValueError, OSError, RecursionError) as error:
         raise_book_fault(error)
         raise HTTPException(status_code=409, detail="Task admission is busy; retry cancellation") from error

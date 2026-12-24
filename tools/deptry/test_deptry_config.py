@@ -165,9 +165,9 @@ class DeptryConfigTests(unittest.TestCase):
         # A DEP004 ignore would let production code import a package only a
         # dev requirements file declares; no such ignore has a reason today.
         self.assertEqual({'DEP001', 'DEP002', 'DEP003'}, set(ignored))
-        platform = {'torch', 'torchaudio', 'triton', 'qwen_tts', 'llama_cpp'}
+        platform = {'torch', 'torchaudio', 'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp'}
         self.assertEqual(platform, set(ignored['DEP003']))
-        self.assertEqual({'triton', 'qwen_tts', 'llama_cpp', 'argostranslate', 'mlx', 'mlx_audio', 'booknlp'},
+        self.assertEqual({'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp', 'argostranslate', 'mlx', 'mlx_audio', 'booknlp'},
                          set(ignored['DEP001']))
         # The #3425 packages stay live.
         for package in ('safetensors', 'huggingface_hub', 'tokenizers', 'psutil'):

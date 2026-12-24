@@ -67,7 +67,7 @@
 |---|---|---|---|---|---|---:|---:|---:|---|
 | Muse-Glimmer-30B | UD-Q3_K_XL | 无 | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 9 部 PDNC 小说 | 2,655 | **93.33%** | 95.21% (1,869/1,963) | [原始结果](../../ab_test_runtime/experiments/lora_serving_eval__muse-q3-michel2_full-tnr1-pdnc9lite-low-schema-20260917.json) |
 | Muse-Glimmer-30B | Q4 K-quant | 无 | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 9 部 PDNC 小说 | 2,655 | **94.61%** | 95.42% (1,873/1,963) | [原始结果](../../ab_test_runtime/experiments/lora_serving_eval__muse-q4-kquant17-michel2_full-tnr4-pdnc9lite-low-schema-20260921.json) |
-| Qwen3.8-27B | Q4_K_M | 无 | `michel2_full` | temp 0; reasoning off; batch 25; schema | 9 部 PDNC 小说 | 2,655 | 93.5% | — | 见下面的成对行 |
+| Qwen3.8-27B | Q4_K_M | 无 | `michel2_full` | temp 0; reasoning off; batch 25; schema | 9 部 PDNC 小说 | 2,655 | 93.5% | — | 见上面的成对行 |
 | Qwen3.6-35B-A3B | UD-Q4_K_XL | 无 | `michel2_full` | temp 0.6; low / 1,024; batch 25; schema | 四本书产品测试集 | 768 | **89.6%** | 89.6% | 量化阶梯见 [RECIPES.md](../../RECIPES.md) |
 | Qwen3.6-35B-A3B | UD-IQ3_XXS | 无 | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 四本书产品测试集 | 768 | 88.0% | 88.0% | 量化阶梯见 [RECIPES.md](../../RECIPES.md) |
 | Qwen3.8-27B | UD-Q4_K_M | 无 | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 四本书产品测试集 | 768 | 89.8% | 89.8% | 量化阶梯见 [RECIPES.md](../../RECIPES.md) |
