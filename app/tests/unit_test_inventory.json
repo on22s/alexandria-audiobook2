@@ -11705,6 +11705,13 @@
     , "tests.test_issue_3848_windows_nested_staging.WindowsNestedExportStagingTests.test_property_abandoned_removed_and_any_protected_preserves_outer"
     , "tests.test_issue_3848_windows_nested_staging.WindowsNestedExportStagingTests.test_untrusted_foreign_torn_and_guarded_nested_dirs_fail_closed"
   ]
+  , "test_issue_3849_whisper_install_recovery": [
+    "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_complete_source_and_model_are_not_fetched_again"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_interrupted_source_clone_stages_all_recover_on_second_install"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_truncated_model_triggers_fs_download_and_finishes_on_retry"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_user_modified_or_foreign_source_is_preserved_without_deletion"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_verify_reports_clear_error_on_unborn_head_or_non_git"
+  ]
   , "test_issue_3884_damaged_journal_startup": [
     "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_damaged_active_journal_variants_allow_startup_and_preserve_bytes"
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_directory_at_journal_path_allows_startup_and_stays_untouched"
