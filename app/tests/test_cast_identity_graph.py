@@ -121,6 +121,14 @@ PARTS = {
         ENGLISH, [[("CLARA HART", [])], [("THE HARTS", ["CLARA HART", "HART", "TOBY"])]], [], ["CLARA HART", "TOBY"], 0),
     "#3974 a refused label before a known relative": (
         ENGLISH, [[("HART", ["TOBY HART"])], [(COOK, ["HART", "CLARA HART"])]], [], ["HART|TOBY HART", "CLARA HART"], 0),
+    "#3974 a refused label before the family name of two": (
+        ENGLISH, [[(COOK, ["HART", "TOBY"])], [("HART", ["CLARA HART"])]], [], ["HART|CLARA HART", "TOBY"], 0),
+    "#3974 a refused label before a name of two people": (
+        ENGLISH, [[(COOK, ["HART", "TOBY"])], [("HART", ["MABEL"])]], [], ["HART|MABEL", "TOBY"], 0),
+    "#3974 a refused label before a short name, and then the full name": (
+        ENGLISH, [[(COOK, ["TOBY", "MR. HART"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBY HART|MR. HART"], 0),
+    "#3973 a family name first and then a relative": (
+        ENGLISH, [[(CROWD, ["TOBY HART"])], [(CROWD, ["HART", "MABEL"])]], [], [f"{CROWD}|TOBY HART", "MABEL"], 0),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (
@@ -387,7 +395,15 @@ WHOLE = {
         ENGLISH, [("ONE OF THE CROWD", ["CLARA HART", "HART"]), ("HART", ["TOBY HART"])], ["ONE OF THE CROWD", "HART|TOBY HART"], ["CLARA HART"]),
     "#3973 brother and sister in the crowd": (
         ENGLISH, [(CROWD, ["CLARA HART", "HART"]), (CROWD, ["TOBY HART", "HART"])], [f"{CROWD}|CLARA HART|HART"], ["TOBY HART"]),
+    "#3973 a short name after a full name in the crowd": (
+        ENGLISH, [(CROWD, ["CLARA HART", "HART"]), (CROWD, ["TOBY", "HART"])], [f"{CROWD}|CLARA HART|HART", "TOBY"], []),
+    "#3973 a full name after a short name in the crowd": (
+        ENGLISH, [(CROWD, ["TOBY", "HART"]), (CROWD, ["CLARA HART", "HART"])], [f"{CROWD}|TOBY|HART", "CLARA HART"], []),
+    "#3973 two rows in the crowd with one title and two more names": (
+        ENGLISH, [(WOMAN, ["THE DOCTOR", "TOBY"]), (WOMAN, ["TOBY HART", "MR. HART", "THE DOCTOR"])], [f"{WOMAN}|THE DOCTOR|TOBY", "TOBY HART"], []),
     "#3974 a refused label before two names": (ENGLISH, [(COOK, ["HART", "CLARA HART"])], ["CLARA HART|HART"], []),
+    "#3974 two refused rows with the family name first": (ENGLISH, [(COOK, ["HART", "MABEL"]), (COOK, ["HART", "TOBY"])], ["MABEL", "TOBY"], []),
+    "#3974 a refused label before two descriptions": (ENGLISH, [("MILES", []), (COOK, [GUARD, TALL])], ["MILES"], []),
     "#3974 a refused label before a name of another row": (ENGLISH, [(COOK, ["TOBY", "MILES"]), (GUARD, ["TOBY"])], ["MILES", f"{GUARD}|TOBY"], []),
     "#3974 a refused label before the family name of another row": (
         ENGLISH, [(COOK, ["HART", "CLARA HART"]), ("CLARA HART", [])], ["CLARA HART"], []),
@@ -613,7 +629,12 @@ def write_true_replies(draw):
             if family in person[0] and not {*person}.isdisjoint(row) and draw(st.booleans()):
                 row.insert(0 if person[0] in row and draw(st.booleans()) else len(row), family)
             if person in in_crowd and draw(st.booleans()):
-                row.insert(0, draw(st.sampled_from(NOBODY)))
+                nobody = draw(st.sampled_from(NOBODY))
+                if family in row and draw(st.booleans()):
+                    row = [family, *(label for label in row if label != family)]
+                if family in row and person[0] not in ("CLARA HART", *row) and nobody != COOK:      # Without a full name, two relatives in the crowd look like one person.
+                    row.append(person[0])
+                row.insert(0, nobody)
             replies[-1].append(row)
     return book, replies
 

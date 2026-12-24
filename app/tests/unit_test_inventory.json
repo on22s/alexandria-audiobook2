@@ -10463,6 +10463,7 @@
     , "tests.test_incremental_cast.ExperimentalPass2AliasTests.test_checkpoint_identity_changes_only_on_opt_in"
     , "tests.test_incremental_cast.ExperimentalPass2AliasTests.test_every_variant_and_custom_preset_gets_explicit_alias_evidence"
     , "tests.test_incremental_cast.ExperimentalPass2AliasTests.test_opt_in_without_cast_reports_missing_alias_evidence"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_a_name_that_only_one_part_refused_is_not_left_out"
     , "tests.test_incremental_cast.IncrementalCastTests.test_alias_sizing_requires_source_identity_when_enabled"
     , "tests.test_incremental_cast.IncrementalCastTests.test_ambiguous_casts_and_malformed_encoded_rows_are_refused"
     , "tests.test_incremental_cast.IncrementalCastTests.test_client_setup_refuses_without_disclosing_the_endpoint"
