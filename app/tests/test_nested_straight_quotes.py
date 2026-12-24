@@ -65,6 +65,42 @@ class NestedStraightQuoteTests(unittest.TestCase):
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes", strip_edges=False)],
         )
 
+    def test_glued_dash_ellipsis_period_and_footnote_closers_keep_outer_speech(self):
+        for speech, suffix in (
+            ('He said, "Step back."—"No!" I replied, "Stay here." So he did.', ''),
+            ('She whispered, "Wait."… And I heard "Come now!"… So I ran.', ''),
+            ('He called it "good". Next he met "folks". On we went.', ''),
+            ('He cried, "My father!" like an actor.', '30'),
+        ):
+            with self.subTest(speech=speech, suffix=suffix):
+                self.assertEqual(get_speeches(f'"{speech}"{suffix}'), [speech])
+        # A glued ellipsis before a word still opens speech.
+        self.assertEqual(get_speeches('He muttered"...no more."'), ['...no more.'])
+
+    def test_glued_opener_carries_a_continued_speech_across_blank_lines(self):
+        first = 'put your instruments away. They call it "gold"—or worse!'
+        second = 'This is the rest of what I came to tell you.'
+        text = PAD + f'"Well"—he turned to me—"{first}\n\n"{second}"\n\n' + PAD
+        first_lo = len(PAD)
+        first_hi = first_lo + len(f'"Well"—he turned to me—"{first}\n\n"{second}"')
+        got = [text[a:b] for a, b in spoken_spans(text, "paired_quotes") if first_lo <= a < first_hi]
+        self.assertEqual(got, ["Well", f'{first}\n\n"{second}'])
+
+    def test_wrapped_nested_quote_after_full_stop_keeps_outer_speech_in_blank_line_text(self):
+        speech = (
+            'The officer gave evidence against me. "Limping badly," he\n'
+            'said. "It was not," I replied, and the doctor bore me out.\n'
+            '"The horse was well treated," he said.'
+        )
+        self.assertEqual(get_speeches(f'"{speech}"'), [speech])
+
+    def test_single_newline_speaker_turn_after_full_stop_stays_separate(self):
+        text = '"Good day.\n"Hello."\nThen he left."'
+        self.assertEqual(
+            ['Good day.\n"Hello.'],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
     def test_one_mark_closes_both_quotes_at_a_paragraph_end(self):
         speech = 'I stood there, and he cried out to me, "Come back!'
         self.assertEqual(get_speeches(f'"{speech}"'), [speech])

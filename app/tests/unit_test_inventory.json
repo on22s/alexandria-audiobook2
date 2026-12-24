@@ -14101,11 +14101,15 @@
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_shared_closer_ends_the_line_before_the_next_speaker"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_single_quote_after_the_last_closer_keeps_a_continued_speech"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_space_may_part_the_two_closers"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_glued_dash_ellipsis_period_and_footnote_closers_keep_outer_speech"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_glued_opener_carries_a_continued_speech_across_blank_lines"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_narration_joined_to_a_closer_stays_narration"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_one_mark_closes_both_quotes_at_a_paragraph_end"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_raw_bounds_ignore_by_shape_verse_nested_extension"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_several_wrapped_quotes_in_one_speech_keep_the_outer_speech"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_single_newline_continued_speech_with_nested_quote_keeps_outer_speech"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_single_newline_speaker_turn_after_full_stop_stays_separate"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_wrapped_nested_quote_after_full_stop_keeps_outer_speech_in_blank_line_text"
   ]
   , "test_nickname_batch": [
     "tests.test_nickname_batch.NicknameBatchTests.test_cli_impossible_context_keeps_script_and_registry_bytes"

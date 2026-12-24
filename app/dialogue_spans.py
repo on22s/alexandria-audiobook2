@@ -2622,13 +2622,37 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             if nxt < len(text) and _UNSPACED.match(text, nxt):
                                 # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
                                 return _SHAPE_NEUTRAL
-                # `"'All was "good."'`: only a single quote follows this closer.
-                after = position + 1
-                while text.startswith(("'", "’"), after):
-                    after += 1
-                if (after > position + 1 and position > 0 and not text[position - 1].isspace()
-                        and (after >= len(text) or text[after].isspace())):
-                    return _SHAPE_CLOSE
+                if position > 0 and position + 1 < len(text) and not text[position - 1].isspace():
+                    before_ch, after_ch = text[position - 1], text[position + 1]
+                    # `"'All was "good."'`: only single quote(s) follow this closer.
+                    after = position + 1
+                    while text.startswith(("'", "’"), after):
+                        after += 1
+                    if (after > position + 1
+                            and (after >= len(text) or text[after].isspace())):
+                        return _SHAPE_CLOSE
+                    # British-style period outside quote (`"folks". On`), not `...` or `".txt"`.
+                    if (after_ch == "." and not text.startswith("..", position + 1)
+                            and (position + 2 >= len(text) or not text[position + 2].isalnum())):
+                        return _SHAPE_CLOSE
+                    # Trailing ellipsis after closer (`"order"… That's`, `"good."… I`) unless
+                    # glued to a reply word (`he said"...no`, `:"…fine"`).
+                    if after_ch == "…" or text.startswith("...", position + 1):
+                        after_ell = position + (2 if after_ch == "…" else 4)
+                        if (after_ell >= len(text) or text[after_ell].isspace()
+                                or text[after_ell] in _CLOSING_STOPS
+                                or text[after_ell] in "—–-"):
+                            return _SHAPE_CLOSE
+                    # Closing stop or quote glued to a dash (`."—he`, `?"—"No"`, `""—`).
+                    if after_ch in "—–-" and (before_ch in ".,?!;)" or before_ch == opener):
+                        return _SHAPE_CLOSE
+                    # Footnote digits glued after a closing stop or quote (`."30`, `""112`).
+                    if after_ch.isdigit() and (before_ch in ".?!," or before_ch == opener):
+                        dig = position + 1
+                        while dig < len(text) and text[dig].isdigit():
+                            dig += 1
+                        if dig >= len(text) or text[dig].isspace() or text[dig] in _CLOSING_STOPS:
+                            return _SHAPE_CLOSE
                 if (begins_speech(position) or _is_glued_opener_shaped(text, position)
                         or (position > 0 and position + 1 < len(text)
                             and not text[position - 1].isalnum()
@@ -2676,15 +2700,17 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     before -= 1
                 return before >= 0 and (text[before].isalnum() or text[before] in ",;:")
 
-            def is_soft_wrapped(position, line_starts, paragraph_starts):
-                # The line above ends inside a sentence: with a letter, a
-                # digit or a comma, colon or semicolon.
+            def is_soft_wrapped(position, line_starts, paragraph_starts, blank_line_paras):
+                # A single line break inside a paragraph wraps a nested quote
+                # when the line above ends mid-sentence, or when this text
+                # separates paragraphs by blank lines rather than single newlines.
                 if not line_starts.get(position) or position in paragraph_starts:
                     return False
-                return is_introduced(position)
+                return blank_line_paras or is_introduced(position)
 
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
-                                      continued_starts, spacing=spacing, blank_lines=blank_lines):
+                                      continued_starts, blank_line_paras=False,
+                                      spacing=spacing, blank_lines=blank_lines):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2781,7 +2807,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     p = seg[i]
                     shape = shapes[i]
                     is_reopen = p in reopens
-                    opener_ok = is_opener_shaped(text, p)
+                    opener_ok = (is_opener_shaped(text, p)
+                                 or (shape == _SHAPE_OPEN and _is_glued_opener_shaped(text, p)))
 
                     # Invalidate depth states that cannot cross the boundary before seg[i].
                     stop_cut = bool(i and crossed_stop[i])
@@ -2833,7 +2860,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # opener can nest only when both its closer and the outer closer
                         # sit on the same line (not when a line break intervenes, which is
                         # a continuation or a new speaker turn, #3868).
-                        soft_wrap = is_soft_wrapped(p, line_starts, paragraph_starts)
+                        soft_wrap = is_soft_wrapped(p, line_starts, paragraph_starts, blank_line_paras)
                         if shape == _SHAPE_OPEN and (not is_reopen or soft_wrap):
                             line_nest_ok = (
                                 not line_starts.get(p)
@@ -2899,7 +2926,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 return out
 
             def pair(positions, reopens, stops, narration, paragraph_starts, line_starts,
-                     continued_starts=None, spacing=spacing):
+                     continued_starts=None, spacing=spacing, blank_lines=blank_lines):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
@@ -2910,6 +2937,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 if continued_starts is None:
                     continued_starts = paragraph_starts
                 if by_shape and spacing <= 0 and positions:
+                    blank_line_paras = (bool(blank_lines)
+                                        and len(blank_lines) >= sum(
+                                            1 for pos, br in line_starts.items()
+                                            if br and pos not in paragraph_starts))
                     pairs = []
                     seg_start = 0
                     ni = bisect_right(narration, positions[0])
@@ -2921,11 +2952,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         if ni < n_narr and narration[ni] < cur_p:
                             pairs.extend(pair_segment_by_depth(
                                 positions[seg_start:idx], reopens, stops,
-                                paragraph_starts, line_starts, continued_starts))
+                                paragraph_starts, line_starts, continued_starts,
+                                blank_line_paras))
                             seg_start = idx
                     pairs.extend(pair_segment_by_depth(
                         positions[seg_start:], reopens, stops,
-                        paragraph_starts, line_starts, continued_starts))
+                        paragraph_starts, line_starts, continued_starts,
+                        blank_line_paras))
                     return pairs
 
                 next_plain = [len(positions)] * len(positions)
