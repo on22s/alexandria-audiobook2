@@ -65,6 +65,11 @@ def get_writers(token, voice_page, uids):
          {"voice_config.json"}),
         ("style from a line on", "POST", "/api/voices/Anna/style_timeline",
          {"from_index": 1, "character_style": "tired"}, {"voice_config.json"}),
+        ("voice version from a line on", "POST", "/api/voices/Anna/version_timeline",
+         {**book, "points": [{"from_index": 1, "version_id": "older"}]}, NEEDS_MORE),
+        ("clear the voice versions", "DELETE",
+         f"/api/voices/Anna/version_timeline?book_token={voice_page['book_token']}&expected_timeline_revision={digest}",
+         None, NEEDS_MORE),
         ("cast of the library", "POST", "/api/voice_library/apply",
          {**book, "cast": "team", "mapping": {"Anna": "Anna"}}, {"voice_config.json"}),
         ("nicknames", "POST", "/api/character_aliases", {"Annie": "Anna"}, {"character_aliases.json"}),
@@ -133,6 +138,11 @@ def main():
     journal = bytes.fromhex(sys.argv[1]) if len(sys.argv) > 1 else None
     template = root.with_name(root.name + "-template")
     uids = write_book(template)
+    if journal is not None:
+        # The next change of a healthy book deletes this copy, left by a stopped book switch (#3913).
+        left = template / "retired_take_history" / f".pending-{'c' * 32}"
+        left.mkdir(parents=True)
+        shutil.copyfile(template / "voicelines" / "0.wav", left / "0.wav")
     shutil.copytree(template, root, dirs_exist_ok=True)
 
     from fastapi.testclient import TestClient

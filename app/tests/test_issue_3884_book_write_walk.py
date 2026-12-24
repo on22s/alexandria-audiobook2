@@ -90,6 +90,11 @@ class TaskDoorTests(unittest.TestCase):
         core.release_gpu_task_claim(task, claim_id)
 
     def test_only_the_named_tasks_start_beside_a_damaged_journal(self):
+        # Every task here was read to its end: it writes no file of the active book.
+        # Read a new one the same way before you add it to both lists.
+        self.assertEqual({"lora_training", "lora_test", "voice_design", "lmstudio_optimize", "llm_test",
+                          "dataset_builder", "preparer", "batch_preparer", "voicelab", "benchmark"},
+                         core.BOOK_INDEPENDENT_TASKS)
         self.assertLessEqual(core.BOOK_INDEPENDENT_TASKS, set(core.process_state))
         for task in core.process_state:
             self.claim(task)  # The healthy book refuses none of them.
