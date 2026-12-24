@@ -82,7 +82,7 @@ def build_whole(rows, text):
 
 
 GUARD, TALL, CROWD = "THE GUARD", "THE TALL MAN", "A MAN IN THE CROWD"
-ENGLISH = write_text("Toby, Toby Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
+ENGLISH = write_text("Toby, Toby Hart, Clara Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
                      "Lionel, Mabel, Ned, Louis, the guard, the tall man, a man in the crowd, a woman in the crowd, the Captain, "
                      "the Doctor, the old man, the old woman, Your Majesty, my Lord, the guards, the soldiers")
 
@@ -153,8 +153,21 @@ PARTS = {
     "a name of another person never moves": (
         ENGLISH, [[("BELL", ["HARRIET BELL"])], [("NED", ["EDWARD"])], [("NED", ["BELL"])], [("BELL", ["EDWARD"])]], [],
         ["BELL|HARRIET BELL", "NED"], 0),
+    "a full name next to a relative with a row of her own": (       # Clara is in the reply, so the Captain is another Hart.
+        ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["THE CAPTAIN"]), ("CLARA HART", [])], [("THE CAPTAIN", ["TOBY HART"]), ("CLARA HART", [])]],
+        [], ["CLARA HART", "HART|THE CAPTAIN|TOBY HART"], 0),
+    "a name that a later part takes away from a person": (
+        ENGLISH, [[("TOBY", ["MABEL"])], [("TOBY", []), ("THE OLD WOMAN", ["MABEL"])]], [], ["TOBY", "THE OLD WOMAN", "MABEL"], 0),
+    "a name that a later part takes away from a guard": (
+        ENGLISH, [[(GUARD, ["TOBY", "TOBY HART"])], [(GUARD, ["TOBY", "MABEL"])], [(GUARD, ["TOBY"]), ("THE OLD WOMAN", ["MABEL"])]],
+        [], [GUARD, "TOBY|TOBY HART", "THE OLD WOMAN", "MABEL"], 0),
+    "a description with two people that the build knows": (
+        ENGLISH, [[("TOBY", []), ("MILES", [])], [(TALL, ["TOBY", "MILES"])]], ["TOBY", "MILES"], [TALL, "TOBY", "MILES"], 0),
     "two descriptions, and only one is known to be Toby": (
         ENGLISH, [[(GUARD, [TALL])], [(TALL, ["TOBY"])]], [], [GUARD, f"{TALL}|TOBY"], 0),
+    "a full form of a name behind a title of two people": (     # DR. VALE is VALE, and only EDWARD needs a question.
+        write_text("Dr. Vale, Vale, Edward, the Doctor"), [[("THE DOCTOR", ["DR. VALE"])], [("THE DOCTOR", ["EDWARD"])], [("THE DOCTOR", ["VALE"])]],
+        ["DR. VALE|VALE", "EDWARD"], ["DR. VALE|VALE", "THE DOCTOR", "EDWARD"], 1),
     "a shared name of two known people": (
         ENGLISH, [[("MABEL", ["HART"])], [("TOBY", ["HART"])]], [], ["MABEL", "TOBY"], 0),
     "Your Majesty": (
@@ -234,6 +247,16 @@ class PartsTests(unittest.TestCase):
                 self.assertEqual(sorted(messages), sorted(dropped))
                 self.assertEqual([], model.questions)       # The label has no lines of its own, so an answer changes nothing.
 
+    def test_a_message_names_the_row_of_the_reply(self):
+        """No reply had TOBY [MILES]. The two names stood in a row for the tall man."""
+        for rows in ([[(GUARD, ["TOBY"])], [(TALL, ["TOBY", "MILES"])], [("THE OLD MAN", ["MILES"])]],
+                     [[(GUARD, ["TOBY"]), (TALL, ["TOBY", "MILES"]), ("THE OLD MAN", ["MILES"])], []], [[(TALL, ["TOBY", "MILES", CROWD])], []]):
+            with self.subTest(rows=rows):
+                said = {(alias, name) for window in rows for name, aliases in window for alias in aliases}
+                _, dropped, _, _ = build_parts(rows, ENGLISH)
+                self.assertLessEqual({drop[:2] for drop in dropped}, said)
+                self.assertEqual(len(dropped), len({drop[:2] for drop in dropped}), dropped)
+
     def test_no_message_for_a_label_that_stays_with_its_person(self):
         for windows in ([[(GUARD, ["TOBY"])], [("TOBY", [GUARD])]], [[(GUARD, [])], [("TOBY", [GUARD])]], [[(GUARD, [TALL, "TOBY"])], [(TALL, ["TOBY"])]]):
             with self.subTest(windows=windows):
@@ -269,8 +292,8 @@ class LabelKindTests(unittest.TestCase):
                 (CASED, "name", "Toby, Mr. Hart, d'Artagnan, McLeod, O'Brien"), (CASED, "words", "the guard, his mother, don't know, a man in the yard, a man in the crowd"),
                 (CASED, None, "the Doctor, Your Majesty, my Lord, I, The Colonel"), (CASED, "closed", "the guards, the twins, narrator, two men"),
                 (german, "name", "von Aarfeld, Frau Keller, Ludwig von Aarfeld"), (german, "words", "der alte mann, von oben"), (german, None, "der Hauptmann, Eure Hoheit"),
-                (french, "name", "d'Artagnan, Mme Morrel, Dantès"), (french, None, "le Comte, l'Abbé, Votre Majesté"), (french, "words", "la vieille femme"),
-                (spanish, "name", "don Diego, Inés del Río"), (spanish, None, "el Capitán"), ("Тут {} сказал. ", "name", "Анна Петровна, Родя"),
+                (french, "name", "d'Artagnan, Mme Morrel, monsieur Morrel, Dantès"), (french, None, "le Comte, l'Abbé, Votre Majesté"), (french, "words", "la vieille femme"),
+                (spanish, "name", "don Diego, Inés del Río, señor Ortega, señora Ortega"), (spanish, None, "el Capitán"), ("Тут {} сказал. ", "name", "Анна Петровна, Родя, господин Крылов"),
                 ("Тут {} сказал. ", "words", "высокий мужчина"), (UNCASED, "name", "田中太郎, しのぶ, ほのか, あやの, のり子, 白石しのぶ, 若紫"),
                 (UNCASED, None, "庭の男, 先生, 少年, 紫の上, 隣のおじさん, あのひと, 社長, 門番の男"), ("{}说道。", "name", "林黛玉, 张三, 王熙凤"),
                 ("{}说道。", None, "黑衣人, 年轻人, 花园里的男人, 师父, 老板, 王")):
@@ -319,7 +342,9 @@ class CastPropertyTests(unittest.TestCase):
         cast, labels, rows = [], {}, []
         for number, window in enumerate(windows):
             reply = [{"name": name, "aliases": aliases} for name, aliases in window]
-            named, described, _ = cast_list._get_reply_rows(reply, cast, cast, {}, labels, ENGLISH)
+            for label in (label for name, aliases in window for label in (name, *aliases)):
+                labels.setdefault(get_key(label), label)
+            named, described, _ = cast_list._get_reply_rows(reply, cast, cast, {}, ENGLISH)
             rows += [(number, row) for row in described]
             cast, _, _ = cast_list.merge_cast_window(cast, named)
         people, doubts, names = cast_list._get_people(cast, rows, [], labels, ENGLISH)

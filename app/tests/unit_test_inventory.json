@@ -3385,6 +3385,7 @@
     , "tests.test_cast_identity_graph.LabelKindTests.test_a_rare_japanese_label_is_never_a_clear_name"
     , "tests.test_cast_identity_graph.LabelKindTests.test_which_labels_are_names"
     , "tests.test_cast_identity_graph.PartsTests.test_a_label_that_disappears_is_named_in_a_message"
+    , "tests.test_cast_identity_graph.PartsTests.test_a_message_names_the_row_of_the_reply"
     , "tests.test_cast_identity_graph.PartsTests.test_each_case_of_the_issues"
     , "tests.test_cast_identity_graph.PartsTests.test_no_message_for_a_label_that_stays_with_its_person"
     , "tests.test_cast_identity_graph.PartsTests.test_the_model_never_sees_two_people_in_one_row"
