@@ -49,7 +49,7 @@ class PreparerBatchUploadTests(unittest.TestCase):
     def config(self, names):
         return {'tasks': [{'audio_filename': name, 'output_filename': f'dataset_{i}.zip'}
                           for i, name in enumerate(names)], 'lang': 'English',
-                'min_confidence': .85, 'min_snr': 25}
+                'min_confidence': .85, 'min_snr': 25, 'model': 'model.gguf'}
 
     def post(self, client, names, contents, config=None):
         return client.post('/api/preparer/batch/upload_start',

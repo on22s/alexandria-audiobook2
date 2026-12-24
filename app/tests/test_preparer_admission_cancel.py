@@ -42,9 +42,9 @@ class PreparerAdmissionCancelTests(unittest.TestCase):
     async def start(self, name, tasks):
         upload = UploadFile(filename='book.wav', file=io.BytesIO(b'new upload bytes'))
         if name == 'preparer':
-            return await preparer.preparer_start(tasks, json.dumps({'audio_filename': 'book.wav'}), upload, None)
+            return await preparer.preparer_start(tasks, json.dumps({'model': 'model.gguf', 'audio_filename': 'book.wav'}), upload, None)
         return await preparer.preparer_batch_upload_start(tasks,
-            json.dumps({'tasks': [{'audio_filename': 'book.wav', 'output_filename': 'dataset.zip'}]}), [upload])
+            json.dumps({'model': 'model.gguf', 'tasks': [{'audio_filename': 'book.wav', 'output_filename': 'dataset.zip'}]}), [upload])
 
     def test_both_upload_starts_reserve_before_first_await_and_adopt_same_owner(self):
         for name in ('preparer', 'batch_preparer'):
