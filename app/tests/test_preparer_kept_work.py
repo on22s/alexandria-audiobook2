@@ -290,6 +290,8 @@ class KeptWorkTests(KeptWorkCase):
         self.assertEqual("asr", self.phases[0][0])
         self.assertEqual({"before the edit"}, self.get_clips())
         self.two.write_bytes(b"two")
+        for archive in self.folder.glob("*.zip"):
+            os.utime(archive, (1, 1))  # The batch sees a new ZIP by its time, and some disks count in steps longer than this test.
         self.assertTrue(self.run_batch(self.two))
         self.assertEqual([("annotate", True)], self.phases)
 
