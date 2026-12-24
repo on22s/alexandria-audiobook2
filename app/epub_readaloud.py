@@ -64,8 +64,10 @@ from alexandria_alignment import (
     HTML_PROJECTION_RE, HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
+    get_epub_utf8_recovery,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
+    is_epub_declaration_usable,
     is_toc_navigation,
     is_safe_epub_member_name,
     html_hidden_handling_applies,
@@ -76,6 +78,14 @@ from alexandria_alignment import (
     is_xhtml_break,
     is_xhtml_skipped_tag,
     split_xml_tokens,
+)
+from epub_html5 import (
+    INSTALL_SELECTOLAX_HINT,
+    SELECTOLAX_AVAILABLE,
+    SVG_NS,
+    html5_to_xhtml_element,
+    select_epub_chapter_parser,
+    warn_html5_fallback,
 )
 from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
                           UnsafeEpubMember, EpubNavigationEvidence,
@@ -202,6 +212,17 @@ def _is_title_element(tag, excluded):
     if excluded is _EXCLUDE_METADATA:
         return _flow_name(tag, excluded) == 'title'
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
+
+
+def _next_in_svg(tag, in_svg):
+    ns = _namespace(tag)
+    if ns == SVG_NS:
+        return True
+    if in_svg is True and ns == XHTML_NS:
+        return False
+    if _local(tag).lower() == 'svg':
+        return 'legacy'
+    return in_svg
 
 
 def _is_skipped_title(tag, excluded, *, skip_titles, in_svg):
@@ -523,7 +544,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
         excluded = _get_flow_exclusions(element, excluded)
         if excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA:
             labels.start_element(depth, _namespace(element.tag), _local(element.tag))
-        in_svg = in_svg or _flow_name(element.tag, excluded) == 'svg'
+        in_svg = _next_in_svg(element.tag, in_svg)
         yield from pieces(element.text)
         for child in element:
             if not (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
@@ -760,7 +781,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
     tag = _flow_name(node.tag, excluded_tags)
     if not is_root and tag in flow_blocks:
         return ""
-    in_svg = in_svg or tag == 'svg'
+    in_svg = _next_in_svg(node.tag, in_svg)
     out = []
     if node.text:
         out.append(node.text)
@@ -929,7 +950,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         if (_is_excluded_tag(el.tag, policy)
                 or _is_skipped_title(el.tag, policy, skip_titles=el_skip_titles, in_svg=in_svg)):
             return
-        in_svg = in_svg or tag == 'svg'
+        in_svg = _next_in_svg(el.tag, in_svg)
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
@@ -1141,70 +1162,106 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         if resolved_path is None or resolved_path not in member_index:
             raise ValueError(f"Spine document is missing: {path}")
         raw = _read_archive_member_bounded(archive, resolved_path, max_xml_bytes, member_index=member_index)
-    try:
-        # size-bounded archive member. UTF-32 is refused by name before Expat
-        # sees the bytes, so it keeps the shared refusal instead of becoming
-        # "Spine document is malformed" (#2448). A valid chapter whose declared
-        # codec Expat cannot stream is decoded with the same rule extraction
-        # uses, then parsed as UTF-8 (#2450); every other declaration keeps
-        # parse_epub_xml's behavior.
-        # The XML parser would expand an entity that XHTML extraction keeps
-        # literal. It would keep a CDATA section that text/html reads as a
-        # comment, and give a meaning to h:title, which has none there.
-        construct, rules = (
-            (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
-            else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
-        if b'\0' in raw or construct.search(raw.decode('latin-1')):
-            markup = decode_epub_markup(raw, resource=path)
-            if construct.search(markup):
-                refusal = get_epub_declaration_refusal(raw)
-                if refusal is not None:
-                    raise refusal
-                raw = encode_epub_markup_as_utf8(
-                    _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
-        root = parse_epub_xhtml_chapter(raw, path)
-    except (ET.ParseError, EpubXmlEncodingError) as error:
-        # An unprocessable encoding declaration is malformed input here, not
-        # an unhandled ValueError (#2370).
-        raise ValueError(f"Spine document is malformed: {path}") from error
+    parser_kind = select_epub_chapter_parser(
+        media_type, legacy_fallback=bool(legacy_joined))
+    parsed_by_html5 = False
+    if parser_kind == 'html5':
+        try:
+            recovered = get_epub_utf8_recovery(raw)
+            raw_for_decode = recovered if recovered is not None else raw
+            refusal = get_epub_markup_refusal(raw_for_decode, path)
+            if refusal is not None:
+                raise refusal
+            decl_refusal = get_epub_declaration_refusal(raw_for_decode)
+            if decl_refusal is not None:
+                raise ValueError(f"Spine document is malformed: {path}") from decl_refusal
+            if not is_epub_declaration_usable(raw_for_decode):
+                raise ValueError(f"Spine document is malformed: {path}")
+            markup = decode_epub_markup(raw_for_decode, resource=path)
+            root = html5_to_xhtml_element(markup)
+            parsed_by_html5 = True
+        except RecursionError as error:
+            raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
+        except (EpubMarkupRefusal, ValueError):
+            raise
+        except (ImportError, RuntimeError, TypeError) as err:
+            warn_html5_fallback('parse_error', resource=path, error=err)
+            parser_kind = 'legacy_html'
+
+    if not parsed_by_html5:
+        if (parser_kind == 'legacy_html' and not legacy_joined
+                and get_normalized_media_type(media_type) != XHTML_MEDIA_TYPE):
+            warn_html5_fallback('missing_selectolax', resource=path)
+        try:
+            # size-bounded archive member. UTF-32 is refused by name before Expat
+            # sees the bytes, so it keeps the shared refusal instead of becoming
+            # "Spine document is malformed" (#2448). A valid chapter whose declared
+            # codec Expat cannot stream is decoded with the same rule extraction
+            # uses, then parsed as UTF-8 (#2450); every other declaration keeps
+            # parse_epub_xml's behavior.
+            # The XML parser would expand an entity that XHTML extraction keeps
+            # literal. It would keep a CDATA section that text/html reads as a
+            # comment, and give a meaning to h:title, which has none there.
+            construct, rules = (
+                (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
+                else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
+            if b'\0' in raw or construct.search(raw.decode('latin-1')):
+                markup = decode_epub_markup(raw, resource=path)
+                if construct.search(markup):
+                    refusal = get_epub_declaration_refusal(raw)
+                    if refusal is not None:
+                        raise refusal
+                    raw = encode_epub_markup_as_utf8(
+                        _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+            root = parse_epub_xhtml_chapter(raw, path)
+        except (ET.ParseError, EpubXmlEncodingError) as error:
+            # An unprocessable encoding declaration is malformed input here, not
+            # an unhandled ValueError (#2370).
+            suffix = (
+                f" ({INSTALL_SELECTOLAX_HINT})"
+                if parser_kind == 'legacy_html' and not legacy_joined and not SELECTOLAX_AVAILABLE
+                else ""
+            )
+            raise ValueError(f"Spine document is malformed: {path}{suffix}") from error
     if _namespace(root.tag) != XHTML_NS:
         raise ValueError(f"Spine document is not in the XHTML namespace: {path}")
     # The exporter publishes this same tree as case-sensitive XHTML. Normalize
     # HTML once, before checking IDs or selecting any segment or SMIL target.
-    html = get_normalized_media_type(media_type) == 'text/html'
+    html = (not parsed_by_html5) and get_normalized_media_type(media_type) == 'text/html'
     foreign = set()
     seen_ids = set()
     for element in root.iter():
-        is_foreign = element in foreign
-        if not apply_hidden:
-            name = _local(element.tag).lower()
-            foreign.update(child for child in element if is_html_foreign_element(
-                _local(child.tag).lower(), name, parent_is_foreign=is_foreign))
-        if html and _namespace(element.tag) == XHTML_NS:
-            tag = f'{{{XHTML_NS}}}{_get_html_name(_local(element.tag), is_foreign)}'
-            if tag != element.tag:
-                element.tag = tag
-            names = {key: key if key.startswith('{') else _get_html_name(key, is_foreign)
-                     for key in element.attrib}
-            if any(key != name for key, name in names.items()):
-                # HTML keeps the first attribute. Extraction uses the last
-                # id for TOC anchors and honors any true aria-hidden value.
-                attrs = {}
-                for key, value in element.items():
-                    folded = names[key]
-                    if folded == 'aria-hidden' and is_aria_hidden(attrs):
-                        continue
-                    if folded not in attrs or folded in ('id', 'aria-hidden'):
-                        attrs[folded] = value
-                element.attrib = attrs
-        if not apply_hidden:
-            # The published XHTML must hide what no reader narrates, and show
-            # the graphic whose hidden attribute text/html ignores.
-            for key in [key for key in element.attrib if key.lower() == 'hidden']:
-                if is_foreign:
-                    del element.attrib[key]
-                elif key != 'hidden':
-                    element.set('hidden', element.attrib.pop(key))
+        if not parsed_by_html5:
+            is_foreign = element in foreign
+            if not apply_hidden:
+                name = _local(element.tag).lower()
+                foreign.update(child for child in element if is_html_foreign_element(
+                    _local(child.tag).lower(), name, parent_is_foreign=is_foreign))
+            if html and _namespace(element.tag) == XHTML_NS:
+                tag = f'{{{XHTML_NS}}}{_get_html_name(_local(element.tag), is_foreign)}'
+                if tag != element.tag:
+                    element.tag = tag
+                names = {key: key if key.startswith('{') else _get_html_name(key, is_foreign)
+                         for key in element.attrib}
+                if any(key != name for key, name in names.items()):
+                    # HTML keeps the first attribute. Extraction uses the last
+                    # id for TOC anchors and honors any true aria-hidden value.
+                    attrs = {}
+                    for key, value in element.items():
+                        folded = names[key]
+                        if folded == 'aria-hidden' and is_aria_hidden(attrs):
+                            continue
+                        if folded not in attrs or folded in ('id', 'aria-hidden'):
+                            attrs[folded] = value
+                    element.attrib = attrs
+            if not apply_hidden:
+                # The published XHTML must hide what no reader narrates, and show
+                # the graphic whose hidden attribute text/html ignores.
+                for key in [key for key in element.attrib if key.lower() == 'hidden']:
+                    if is_foreign:
+                        del element.attrib[key]
+                    elif key != 'hidden':
+                        element.set('hidden', element.attrib.pop(key))
         element_ids = {element.get('id'),
                        element.get('{http://www.w3.org/XML/1998/namespace}id')}
         for element_id in element_ids - {None, ""}:
@@ -1240,7 +1297,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 continue
             in_head = in_head or is_head
             el_tag = _flow_name(el.tag, policy)
-            in_svg = in_svg or el_tag == 'svg'
+            in_svg = _next_in_svg(el.tag, in_svg)
             skip_titles = skip_titles or (
                 policy is _EXCLUDE_METADATA
                 and in_head
@@ -2711,7 +2768,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
         labels.end_element(depth)
 
     def walk(node, depth, in_ruby=False, in_svg=False):
-        in_svg = in_svg or _flow_name(node.tag, excluded) == 'svg'
+        in_svg = _next_in_svg(node.tag, in_svg)
         if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
             labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:

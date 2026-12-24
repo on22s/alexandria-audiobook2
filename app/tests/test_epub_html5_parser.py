@@ -112,5 +112,95 @@ class MissingSelectolaxFallbackTests(unittest.TestCase):
                     os.environ["ALEXANDRIA_DATA_DIR"] = old_data_dir
 
 
+class ReadAloudHtml5ParityTests(unittest.TestCase):
+    """#3703, #3757, #3760, #3762, and Item 4 cloned-id handling in read-along."""
+
+    def test_issue_3703_bare_svg_and_math_get_real_xml_namespaces_and_case(self):
+        body = (
+            '<p>See <svg viewBox="0 0 9 9"><linearGradient gradientUnits="u"/>'
+            '<text>Tag</text></svg> and <math><mrow definitionURL="u"><mi>x</mi></mrow></math>.</p>'
+        )
+        raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+        for qwen in (False, True):
+            out, _ = _build(raw, ["See Tag and x."], qwen=qwen)
+            reader.validate_epub_readaloud(out)
+            with zipfile.ZipFile(io.BytesIO(out)) as zf:
+                root = ET.fromstring(zf.read("OEBPS/ch1.xhtml"))
+            svg = root.find(f".//{{{epub_html5.SVG_NS}}}svg")
+            self.assertIsNotNone(svg)
+            self.assertEqual("0 0 9 9", svg.get("viewBox"))
+            grad = root.find(f".//{{{epub_html5.SVG_NS}}}linearGradient")
+            self.assertIsNotNone(grad)
+            self.assertEqual("u", grad.get("gradientUnits"))
+            math_el = root.find(f".//{{{epub_html5.MATH_NS}}}math")
+            self.assertIsNotNone(math_el)
+            mrow = root.find(f".//{{{epub_html5.MATH_NS}}}mrow")
+            self.assertIsNotNone(mrow)
+            self.assertEqual("u", mrow.get("definitionURL"))
+
+    def test_issue_3757_textarea_markup_and_prefixed_svg_export_in_readaloud(self):
+        cases = (
+            ('<p>See <textarea><![CDATA[x]]></textarea>.</p>', ["See <![CDATA[x]]>."]),
+            ('<p>A</p><textarea><p>x</p></textarea><p>B</p>', ["A", "<p>x</p>", "B"]),
+            ('<p>A <s:svg><s:text hidden="">b</s:text></s:svg> c.</p>', ["A c."]),
+            ('<p>A <s:title>b</s:title> c.</p>', ["A b c."]),
+        )
+        for body, chunks in cases:
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+                self.assertEqual(_norm(" ".join(chunks)), _norm(_load_bytes(raw)))
+                self.assertEqual(_norm(" ".join(chunks)), _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+                for qwen in (False, True):
+                    out, _ = _build(raw, chunks, qwen=qwen)
+                    reader.validate_epub_readaloud(out)
+
+    def test_issue_3760_prefixed_html_tags_stay_plain_inline_in_readaloud(self):
+        cases = (
+            ('<div>A<h:p>B</h:p>C</div>', ["ABC"]),
+            ('<p>One<h:br/>two.</p>', ["Onetwo."]),
+            ('<p>A <h:head>label</h:head> end.</p>', ["A label end."]),
+        )
+        for body, chunks in cases:
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+                self.assertEqual(chunks[0], _norm(_load_bytes(raw)))
+                self.assertEqual(chunks[0], _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+                for qwen in (False, True):
+                    out, _ = _build(raw, chunks, qwen=qwen)
+                    reader.validate_epub_readaloud(out)
+
+    def test_issue_3762_nested_ruby_parts_close_flat_in_readaloud(self):
+        body = '<p><ruby><rb>kan<rt>r<rb>ji<rt>s</rt></rb></rt></rb></ruby> end.</p>'
+        raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+        self.assertEqual("kanji end.", _norm(_load_bytes(raw)))
+        self.assertEqual("kanji end.", _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+        for qwen in (False, True):
+            out, _ = _build(raw, ["kanji end."], qwen=qwen)
+            reader.validate_epub_readaloud(out)
+
+    def test_cloned_formatting_id_dropped_only_when_id_occurs_once_in_source(self):
+        # Single source id="chap01" cloned by HTML5 active formatting reconstruction:
+        # keep the first id and drop later reconstructed copies (even if prose mentions id="chap01").
+        pg_body = '<p>Note id="chap01" in prose.</p><h2><a id="chap01"/>Chapter I</h2><p>Body.</p>'
+        raw_pg = make_epub(pg_body, media_type=HTML, toc_links=[("ch1.xhtml", "Chapter I")])
+        root, segs, _ = reader.get_xhtml_segments(raw_pg, "OEBPS/ch1.xhtml")
+        ids = [el.get("id") for el in root.iter() if el.get("id") == "chap01"]
+        self.assertEqual(["chap01"], ids)
+        out, _ = _build(raw_pg, ['Note id="chap01" in prose.', "Chapter I", "Body."], qwen=False)
+        reader.validate_epub_readaloud(out)
+
+        # Genuine source duplicates MUST still be refused (including formatting tags and entity-decoded ids).
+        for dup_body in (
+            '<p id="dup">A</p><p id="dup">B</p>',
+            '<a id="dup">A</a><a id="dup">B</a>',
+            '<a id="x&amp;1">A</a><a id="x&amp;1">B</a>',
+            '<h2><a id="c1"/>Title</h2><div id="c1">Body</div>',
+        ):
+            with self.subTest(dup_body=dup_body):
+                raw_dup = make_epub(dup_body, media_type=HTML, toc_links=[])
+                with self.assertRaisesRegex(ValueError, "Duplicate element id"):
+                    reader.get_xhtml_segments(raw_dup, "OEBPS/ch1.xhtml")
+
+
 if __name__ == "__main__":
     unittest.main()
