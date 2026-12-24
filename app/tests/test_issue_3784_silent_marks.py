@@ -155,6 +155,26 @@ class SilentMarksTests(Step1TestCase):
                             ("-…—", "+I don't know,", TAG), ("+I don't know,", TAG))
         self.assert_book_text("‘…’\n\n‘I don’t know,’ said Mara.", ("+‘…’", "+I don’t know,", TAG), ("+‘…’", "+I don't know,", TAG))
 
+    def test_dots_between_an_apostrophe_and_a_closing_mark_are_no_quoted_pause(self):
+        for spell in (str, put_straight):
+            for text, right in (("‘We were goin’…’ said Mara.", "We were goin’…"), ("‘We were goin’ …’ said Mara.", "We were goin’ …"),
+                                ("‘We were goin’...’ said Mara.", "We were goin’...")):
+                self.assert_book_text(spell(text), *(("+" + row, "-said Mara.") for row in (
+                    spell(right), right, put_straight(right), right.replace("...", "…"), put_straight(right).replace("…", "..."))))
+        # The dots between two speeches: the mark behind the comma opens nothing.
+        self.assert_book_text("‘Go home,’ … ‘and rest.’", ("+Go home,", "-…", "+and rest."), ("+Go home,", "-...", "+and rest."))
+        self.assert_refused("‘Go home,’ … ‘and rest.’", ("+Go home,", "+...", "+and rest."))
+
+    def test_a_row_beside_a_quoted_pause_can_have_other_marks(self):
+        chunk = "‘Go to the boys’!’\n\n‘…’\n\n‘He called me “friend”—’ said Mara."
+        for spell in (str, put_straight):
+            pause = "+" + spell("…")
+            right = ("+" + spell("Go to the boys’!"), pause, "+He called me “friend”—", "-said Mara.")
+            self.assert_book_text(spell(chunk), right, ("+Go to the boys'!", *right[1:]),
+                                  ("+Go to the boys’!", pause, "+He called me friend--", "-said Mara."))
+            self.assert_refused(spell(chunk), ("+Go to the boys!", pause, "+He called me friend--", "-said Mara."),
+                                ("+Go to the boys'!", "-…", "+He called me friend--", "-said Mara."))
+
     def test_a_pause_or_a_dash_in_a_row_of_its_own(self):
         self.assert_book_text("‘Wait—’ … ‘I can’t,’ said Mara.", ("+Wait—", "-…", "+I can’t,", TAG), ("+Wait—", "-…", "+I can't,", TAG))
         self.assert_book_text("‘I can’t.’—‘Then don’t,’ said Mara.", ("+I can’t.", "-—", "+Then don’t,", TAG), ("+I can't.", "---", "+Then don't,", TAG))

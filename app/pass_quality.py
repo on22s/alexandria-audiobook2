@@ -4392,7 +4392,9 @@ _CHUNK_EDGE = "\x1f"
 # A lower-case word that `_STRAIGHT_SINGLE_ELISION` lists is no speech right after another word (`hold 'em!`).
 _PLAIN_ELISION = re.compile(r"(?<=[A-Za-z] )'[a-z\d]")
 # A straight mark opens a pause only where a quotation can open.
-_SINGLE_PAUSE = re.compile(rf"‘{_PAUSE_HALF}’|(?<![^\s(\[{{«»“”„\"'‘’])'{_PAUSE_HALF}'")
+_BEFORE_OPENER = r"""(?<![^\s(\[{«»“”„"'‘’])"""
+_SINGLE_PAUSE = re.compile(rf"‘{_PAUSE_HALF}’|{_BEFORE_OPENER}'{_PAUSE_HALF}'")
+_PAUSE_MARK = re.compile(_BEFORE_OPENER + _PAUSE_OPENER)
 _CLAUSE_PUNCT = frozenset(",;:—–-)]}、，；：）］」』")
 _QUOTED_PAUSE = re.compile(_PAUSE_OPENER + _LEADING_PAUSE_HALF.pattern)
 _WORDED_SINGLE_MARK = re.compile(r"[‘'](?=[^\w‘’']*\w)")
@@ -6033,22 +6035,30 @@ def _get_silent_marks(source, spans, continuations, is_in_row):
     return silent
 
 
-def _holds_quoted_pause(source, start, end):
-    """Whether a quotation without a word, or the half that a cut leaves of one, stands in `source[start:end]` between two words.
+def _get_spelling_fold(source, start, end):
+    """-> the function that folds `source[start:end]` between two words.
 
-    Its marks are all that a reply can say about it, so they have checks of their own (#3305), and nothing is folded here.
+    It folds nothing around a quotation without a word, or around the half that a cut leaves of one. The marks are all
+    that a reply can say about such a pause, so they have checks of their own (#3305).
     """
     marks, signs = _get_spelling_pieces(source, start, end)
     dots = [first for first, last in signs if _fold_spelling(source[first:last]) == "…"]
-    return bool(marks) and any((marks[0] < at or not start) and (marks[-1] > at or end == len(source)) for at in dots)
+    # The mark behind a word or a comma opens nothing: `'We were goin'…'`, `‘Go home,’ … ‘now’`.
+    opener = next((at for at in marks if _PAUSE_MARK.match(source, at)), end)
+    is_pause = marks and any((opener < at or not start) and (marks[-1] > at or end == len(source)) for at in dots)
+    return str if is_pause else _fold_spelling
 
 
-def _split_spelling_gap(source, start, end, tail, head, silent, fold):
+def _split_spelling_gap(source, start, end, tail, head, silent):
     """-> (stop, begin, left_out): where the book ends the row before `source[start:end]` and begins the row behind it.
 
     `tail` and `head` are the texts of these rows in the gap, and `left_out` holds the marks that the rows have not.
-    The result is None if a row has another sign than the book there, after `fold`.
+    The result is None if a row has another sign than the book there.
     """
+    def is_same(first, last, said):
+        fold = _get_spelling_fold(source, first, last)
+        return fold(source[first:last]).strip() == fold(said).strip()
+
     marks, signs = _get_spelling_pieces(source, start, end)
     (tail_marks, tail_signs), (head_marks, head_signs) = _get_spelling_pieces(tail), _get_spelling_pieces(head)
     ended = _match_spelling_marks(source, marks, [tail[at] for at in tail_marks])
@@ -6058,8 +6068,7 @@ def _split_spelling_gap(source, start, end, tail, head, silent, fold):
         return None
     stop = max([start, *(at + 1 for at in ended), *(last for _, last in signs[:len(tail_signs)])])
     begin = min([end, *opened, *(first for first, _ in signs[len(signs) - len(head_signs):])])
-    if (stop > begin or fold(source[start:stop]).rstrip() != fold(tail).rstrip()
-            or fold(source[begin:end]).lstrip() != fold(head).lstrip()):
+    if stop > begin or not is_same(start, stop, tail) or not is_same(begin, end, head):
         return None
     for at in marks:
         if at in silent and stop <= at < begin:
@@ -6108,7 +6117,7 @@ def get_book_spelled_rows(source, entries, analysis):
             wordless.append(right)
             continue
         end = len(source) if right is None else book[word][1]
-        fold = str if _holds_quoted_pause(source, start, end) else _fold_spelling
+        fold = _get_spelling_fold(source, start, end)
         for number in wordless:
             # A row without a word is a pause or a dash. The row before can have the same one at its end.
             text = entries[number]["text"].strip()
@@ -6125,7 +6134,7 @@ def get_book_spelled_rows(source, entries, analysis):
                 place = place[0], min((at + 1 for at in marks if at >= place[1]), default=place[1])
             if len(_get_spelling_pieces(source, *place)[1]) != len(said):
                 return entries
-            cut = _split_spelling_gap(source, start, place[0], tail, "", silent, fold)
+            cut = _split_spelling_gap(source, start, place[0], tail, "", silent)
             if cut is None:
                 return entries
             if left is not None:
@@ -6134,7 +6143,7 @@ def get_book_spelled_rows(source, entries, analysis):
             bounds[number] = place
             start, left, tail = place[1], None, ""
         text = "" if right is None else entries[right]["text"]
-        cut = _split_spelling_gap(source, start, end, tail, "" if right is None else text[:rows[right][0][1]], silent, fold)
+        cut = _split_spelling_gap(source, start, end, tail, "" if right is None else text[:rows[right][0][1]], silent)
         if cut is None:
             return entries
         if left is not None:
@@ -6148,8 +6157,8 @@ def get_book_spelled_rows(source, entries, analysis):
             if text[first:last] != source[begin:stop]:
                 marks, said = _get_spelling_pieces(source, begin, stop)[0], _get_spelling_pieces(text, first, last)[0]
                 found = _match_spelling_marks(source, marks, [text[at] for at in said])
-                if (found is None or _holds_quoted_pause(source, begin, stop)
-                        or _fold_spelling(text[first:last]) != _fold_spelling(source[begin:stop])):
+                fold = _get_spelling_fold(source, begin, stop)
+                if found is None or fold(text[first:last]) != fold(source[begin:stop]):
                     return entries
                 left_out.update(set(marks).difference(found, silent))
         word += len(rows[right])
