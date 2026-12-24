@@ -23,7 +23,7 @@ import epub_readaloud as reader
 import review_startup
 from routers.script import extract_epub_text
 from tests import hypothesis_profile as _hypothesis_profile
-from tests.test_epub_hidden_attribute import _load_bytes, make_epub
+from tests.test_epub_hidden_attribute import _is_legacy_tokenizer, _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import _build, get_export_book
 from tests.test_readaloud_hidden_text_refusal import _book
 
@@ -33,6 +33,7 @@ HTML = "text/html"
 XHTML = "application/xhtml+xml"
 SVG_NS = "http://www.w3.org/2000/svg"
 MATH_NS = "http://www.w3.org/1998/Math/MathML"
+XHTML_NS = "http://www.w3.org/1999/xhtml"
 
 
 def _norm(text: str) -> str:
@@ -141,6 +142,18 @@ class OlderReaderTests(unittest.TestCase):
                 # The page shows its own text for a key that it knows.
                 self.assertNotIn("readaloud_warning_key", notice)
 
+    def test_the_import_result_keeps_the_other_warnings(self):
+        nav = ('<?xml version="1.0" encoding="GBK"?><html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc">'
+               '<a href="ch1.xhtml">\u5c34\u5c2c</a></nav></html>')
+        raw = make_epub("<p>One.</p>", media_type=HTML, nav_document=nav)
+        options = {"archive_bytes": raw, "include_navigation_only": True}
+        before = extract_epub_text("t.epub", **options)[1]
+        self.assertEqual("script.upload.ambiguous-navigation", before["readaloud_warning_key"])
+        with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
+            after = extract_epub_text("t.epub", **options)[1]
+        self.assertEqual(f"{before['readaloud_warning']} {lines[0]}", after["readaloud_warning"])
+        self.assertFalse({"readaloud_warning_key", "ambiguous_navigation_encoding"} & set(after))
+
     def test_a_refused_export_names_the_package(self):
         raw = make_epub("", raw_document="<html><body><p>One.<p>Two.", media_type=HTML)
         _build(raw, ["One.", "Two."])
@@ -198,6 +211,19 @@ class OlderReaderTests(unittest.TestCase):
                     refusals.append(str(refusal.exception).partition(" (selectolax is not")[0])
             with self.subTest(damaged=damaged):
                 self.assertEqual(refusals[:3], refusals[3:])
+                self.assertIsNone(epub_html5.get_html5_chapter(damaged, HTML, "ch1", on_warning=self.fail))
+
+    def test_an_error_in_the_converted_book_exports_the_book_as_it_is(self):
+        raw = make_epub("<p>One.</p>", media_type=HTML)
+        for error in (KeyError("x"), RecursionError(), MemoryError()):
+            with self.subTest(error=error), patch.object(reader, "_get_xhtml_book", side_effect=error):
+                reader.validate_epub_readaloud(_build(raw, ["One."])[0])
+
+    def test_a_script_that_does_not_fit_is_refused_at_the_word_that_differs(self):
+        # The older reader does not read "One.", and would name that word.
+        raw = make_epub('<a aria-hidden="true">Sec<a>One.</a></a><p>Two.</p>', media_type=HTML)
+        with self.assertRaisesRegex(ValueError, "EPUB 'two', spoken 'three'"):
+            _build(raw, ["One.", "Three."])
 
 
 class OldScriptAndDamagedPageTests(unittest.TestCase):
@@ -287,6 +313,29 @@ class ReadAloudHtml5ParityTests(unittest.TestCase):
             mrow = root.find(f".//{{{MATH_NS}}}mrow")
             self.assertIsNotNone(mrow)
             self.assertEqual("u", mrow.get("definitionURL"))
+        # Only this encoding puts HTML into a formula.
+        for encoding, namespace in (("text/html", XHTML_NS), ("MathML-Content", MATH_NS)):
+            body = f'<p>One.</p><math><annotation-xml encoding="{encoding}"><section>x</section></annotation-xml></math>'
+            root = _get_exported_page(make_epub(body, media_type=HTML), ["One.", "x"])
+            self.assertIsNotNone(root.find(f".//{{{namespace}}}section"), encoding)
+
+    def test_pages_beside_the_story(self):
+        """A side page keeps its bytes. A navigation page must be XHTML in the export."""
+        side = b"<html><body><P>Side<p>note.</body></html>"
+        source, raw = zipfile.ZipFile(io.BytesIO(make_epub("<p>One.<p>Two.", media_type=HTML))), io.BytesIO()
+        with source, zipfile.ZipFile(raw, "w") as book:
+            for name in source.namelist():
+                data = source.read(name)
+                if name.endswith(".opf"):
+                    data = (data.replace(b'"nav.xhtml" media-type="application/xhtml+xml"', b'"nav.xhtml" media-type="text/html"')
+                            .replace(b"</manifest>", b'<item id="s" href="side.html" media-type="text/html"/></manifest>')
+                            .replace(b"<spine>", b'<spine><itemref idref="nav"/><itemref idref="s" linear="no"/>'))
+                book.writestr(name, data)
+            book.writestr("OEBPS/side.html", side)
+        built, _ = _build(raw.getvalue(), ["One.", "Two."])
+        reader.validate_epub_readaloud(built)
+        with zipfile.ZipFile(io.BytesIO(built)) as book:
+            self.assertEqual(side, book.read("OEBPS/side.html"))
 
     def test_issue_3757_textarea_markup_and_prefixed_svg_export_in_readaloud(self):
         cases = (
@@ -333,9 +382,10 @@ class ReadAloudHtml5ParityTests(unittest.TestCase):
         # keep the first id and drop later reconstructed copies (even if prose mentions id="chap01").
         pg_body = '<p>Note id="chap01" in prose.</p><h2><a id="chap01"/>Chapter I</h2><p>Body.</p>'
         raw_pg = make_epub(pg_body, media_type=HTML, toc_links=[("ch1.xhtml", "Chapter I")])
-        root = reader.get_xhtml_segments(get_export_book(raw_pg), "OEBPS/ch1.xhtml")[0]
-        ids = [el.get("id") for el in root.iter() if el.get("id") == "chap01"]
-        self.assertEqual(["chap01"], ids)
+        for body in (pg_body, pg_body.replace("/>", ">"), '<p><b id="chap01">One<p>Two<p>Three'):
+            raw = make_epub(body, media_type=HTML)
+            root = reader.get_xhtml_segments(get_export_book(raw), "OEBPS/ch1.xhtml")[0]
+            self.assertEqual(["chap01"], [el.get("id") for el in root.iter() if el.get("id") == "chap01"])
         out, _ = _build(raw_pg, ['Note id="chap01" in prose.', "Chapter I", "Body."], qwen=False)
         reader.validate_epub_readaloud(out)
 
@@ -378,6 +428,7 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
                           ("DIV{P{color:RED}}", "div{p{color:RED}}"), ("P/*x*/B{}", "p/*x*/b{}"),
                           (":lang(EN) P{}", ":lang(EN) p{}"), ("LI:nth-child(2N of P.A){}", "li:nth-child(2N of p.A){}"), ('P[TITLE="A P{"] B{}', 'p[title="A P{"] b{}'),
                           ("@font-face{SRC:url(A;P{)}P{}", "@font-face{SRC:url(A;P{)}p{}"),
+                          ("@keyframes Slide{FROM{}}P{}", "@keyframes Slide{from{}}p{}"),
                           ("P:NOT(" * 5000 + "P{}", "p:NOT(" * 5000 + "p{}")):
             with self.subTest(css=css[:30]):
                 self.assertEqual(want, epub_html5.get_xhtml_stylesheet(css))
@@ -448,9 +499,11 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
                 '</ol></nav></body></html>',
             )
             zf.writestr("OEBPS/style.css", css_bytes)
+            zf.writestr("OEBPS/old.css", b"P {} /* \xe9 is not UTF-8 */")
             zf.writestr(
                 "OEBPS/ch1.html",
-                '<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"/></head>'
+                '<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"/>'
+                '<link rel="stylesheet" href="https://example.org/OEBPS/style.css"/><link rel="stylesheet" href="old.css"/></head>'
                 '<body><P data-stage="Lead">Chapter one.</P></body></html>',
             )
             zf.writestr(
@@ -469,7 +522,9 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
             cloned = zf.read("OEBPS/style_2.css").decode("utf-8")
             self.assertIn('p[data-stage="Lead"]', cloned)
             self.assertIn('.ClassStay', cloned)
-            self.assertIn('style_2.css', zf.read("OEBPS/ch1.html").decode("utf-8"))
+            page = ET.fromstring(zf.read("OEBPS/ch1.html"))
+            self.assertEqual(["style_2.css", "https://example.org/OEBPS/style.css", "old.css"],
+                             [link.get("href") for link in page.iter(f"{{{XHTML_NS}}}link")])
             self.assertIn('style.css', zf.read("OEBPS/ch2.xhtml").decode("utf-8"))
 
 
@@ -488,6 +543,8 @@ class UnclosedXmpTests(unittest.TestCase):
                 self.assertEqual(expected, _norm(_load_bytes(raw)))
                 self.assertEqual(expected, _norm(_read_along(raw)))
             with self.subTest(doc=doc, mode="fallback"), patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False):
+                if _is_legacy_tokenizer() and b"<b>" in doc:
+                    expected = "One. tail & raw &am"  # Python 3.10.11 reads the tags in <xmp>
                 self.assertEqual(expected, _norm(_import(raw)))
                 self.assertEqual(expected, _norm(_load_bytes(raw)))
 
@@ -516,9 +573,14 @@ class BlockSeparatorParityTests(unittest.TestCase):
                     self.assertEqual(["a", "b"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_hr).removeprefix("Ch1")))
                     self.assertEqual(["a", "b"], reader.get_spoken_words(_load_bytes(raw_hr)))
                     self.assertEqual(["a", "b"], reader.get_spoken_words(_read_along(raw_hr)))
-                    for qwen in (False, True):
-                        out_hr, _ = _build(raw_hr, ["A B"], qwen=qwen)
+                    # An older version of the app read "AB".
+                    for script, qwen in (("A B", False), ("A B", True), ("AB", False), ("AB", True)):
+                        out_hr, _ = _build(raw_hr, [script], qwen=qwen)
                         reader.validate_epub_readaloud(out_hr)
+
+            with self.subTest(media=media, tag="dialog", chunk="two paragraphs"):
+                raw = make_epub("<dialog><p>One.</p><p>Two.</p></dialog><p>Three.</p>", media_type=media)
+                self.assertIsNotNone(_get_exported_page(raw, ["One. Two.", "Three."]).find(f".//{{{XHTML_NS}}}dialog/{{{XHTML_NS}}}div"))
 
             # Inline controls: <label> and <object> stay inline as in browsers.
             for inline_tag in ("label", "object"):
@@ -574,6 +636,8 @@ class ConverterMarkupTests(unittest.TestCase):
                  '<a id="_idTextAnchor000"></a>One.</p><p>Two.</p></div>', "One. Two."),
                 ("paragraph in a layout table", self.HEAD, "<table><p>One.</p><tr><td><p>Two.</p></td></tr></table>", "One. Two."),
                 ("crossed tags", self.HEAD, '<p><font size="3"><b>One.</p><p>Two.</b></font></p>', "One. Two."),
+                ("words for a page without scripts", self.HEAD, "<p>One. <noscript>Not <b>here</b>.</noscript></p><p>Two.</p>",
+                 "One. Not here. Two."),
                 ("old HTML", self.HEAD, "<P>One.<BR><HR><P>Two.", "One. Two.")):
             with self.subTest(name):
                 raw = make_epub("", raw_document=self.PAGE.format(head, body), media_type=HTML, toc_links=[("ch1.xhtml", "Zq")])

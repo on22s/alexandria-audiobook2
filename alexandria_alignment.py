@@ -1787,8 +1787,8 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             # The tokenizer still holds the text of an open text area, or the
             # text around an entity that the end of the file cuts. Python
             # 3.10.11 drops the first at close().
-            if parser.cdata_elem in ('textarea', 'xmp'):
-                parser.feed(f'</{parser.cdata_elem}>')
+            if parser.cdata_elem == 'textarea':
+                parser.feed('</textarea>')
             parser.close()
         return parser
 

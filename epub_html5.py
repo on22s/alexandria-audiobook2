@@ -85,7 +85,7 @@ class _OldReading(al.HtmlFlowParser):
     def handle_starttag(self, tag, attrs):
         if len(attrs) > _MAX_ATTRIBUTES:
             raise ValueError("a tag has too many attributes")
-        self.ids.update({value for name, value in dict(reversed(attrs)).items() if name in ("id", "xml:id")})
+        self.ids.update({value for name, value in attrs if name in ("id", "xml:id")})
         if tag in _FORMATTING_TAGS:
             self._unclosed += 1
         else:
@@ -101,6 +101,11 @@ class _OldReading(al.HtmlFlowParser):
         super().on_text(data)
         if self.cdata_elem not in al.HTML_SKIPPED_TAGS:
             self.letters.update(data)
+
+    def close(self):
+        # Python 3.10.11 reads a tag that the end of the file cuts as text.
+        if self.cdata_elem or not self.rawdata.startswith("<"):
+            super().close()
 
     def get_pages(self, markup):
         """Return the page for the new parser, then the page that this reader shows."""

@@ -2951,7 +2951,7 @@ def _validated_aligned_row(aligned_rows, index):
 
 
 _SPAN_WRAP_REFUSED_TAGS = {'li', 'dt', 'dd', 'tr', 'td', 'th', 'caption', 'thead', 'tbody',
-                           'tfoot', 'figcaption', 'summary', 'legend', 'option', 'optgroup'}
+                           'tfoot', 'figcaption', 'summary', 'legend', 'option'}
 # Block containers that may be split in two around a chunk's blocks (#1844).
 _SPAN_SPLIT_TAGS = {'div', 'section', 'article', 'main', 'aside', 'blockquote'}
 # Containers whose content model accepts a <div> wrapper.
@@ -4564,7 +4564,7 @@ def _get_clearer_refusal(refusal, older):
 
 def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
     """Return the book with its HTML chapters as XHTML, or None if it has none."""
-    opf_path, package, namespace, manifest, spine, _meta = get_spine_documents(archive_bytes)
+    opf_path, package, namespace, _manifest, spine, _meta = get_spine_documents(archive_bytes)
     items = {item.get('id'): item for item in package.iter(namespace + 'item')}
     buffer = io.BytesIO(archive_bytes)
     written, stylesheets = {}, {}
@@ -4577,7 +4577,7 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
             # use the stylesheet as it is, so link to a copy (#3651).
             try:
                 parsed = split_epub_href(href.strip())
-                if parsed is None or parsed.scheme or parsed.netloc or not parsed.path:
+                if parsed is None:
                     return href
                 path = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
                 if path not in stylesheets:
@@ -4599,7 +4599,7 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
         for item in spine:
             _ensure_not_cancelled(cancel_check)
             path = item['path']
-            if item['linear'] is False or is_navigation_document(manifest[item['idref']]['properties']):
+            if item['linear'] is False:
                 continue
             chapter = get_html5_chapter(
                 read(path, MAX_EPUB_READALOUD_XML_BYTES), item['media_type'], path, on_warning=on_warning,
