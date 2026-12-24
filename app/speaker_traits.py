@@ -139,6 +139,17 @@ def _get_settled_trait(known, getter, is_diff):
     return settled
 
 
+def _is_state_different(first, second):
+    """True when two (gender, age) pairs represent distinct voice states."""
+    first_gender, first_age = first
+    second_gender, second_age = second
+    if first_gender != second_gender:
+        return True
+    if "unknown" in (first_age, second_age):
+        return first_age != second_age
+    return get_age_distance(first_age, second_age) >= STATE_CHANGE_BANDS
+
+
 def _get_settled_states(lines):
     """-> [((gender, age), start)] for one character's lines in order, `start`
     indexing `lines`: the first state from its first PERSIST_LINES known lines,
@@ -170,7 +181,24 @@ def _get_settled_states(lines):
             states[-1] = ((current_gender, current_age), index)
         elif (current_gender, current_age) != states[-1][0]:
             states.append(((current_gender, current_age), index))
-    return states
+    # Gender and age can settle a few lines apart. Any intermediate mix that
+    # lasts fewer than PERSIST_LINES known lines belongs to the next state, not
+    # a voice of its own; and a collapsed transition whose age is only one band
+    # off (with the same gender) never becomes a new voice.
+    position = {index: number for number, (index, _) in enumerate(known)}
+    merged = states[:1]
+    merged_start = None
+    for number, (state, index) in enumerate(states[1:], 1):
+        following = states[number + 1][1] if number + 1 < len(states) else None
+        if following is not None and position[following] - position[index] < PERSIST_LINES:
+            if merged_start is None:
+                merged_start = index
+            continue
+        effective_start = index if merged_start is None else merged_start
+        merged_start = None
+        if _is_state_different(merged[-1][0], state):
+            merged.append((state, effective_start))
+    return merged
 
 
 def get_speaker_trait_summary(lines):

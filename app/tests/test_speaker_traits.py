@@ -157,6 +157,51 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual("adult", st.get_speaker_trait_summary(brief_child_mid)["current"]["age_group"])
         self.assertEqual({}, st.get_state_timeline(brief_child_mid))
 
+    def test_traits_that_change_a_few_lines_apart_make_one_new_state_and_never_one_band_age_change(self):
+        for between in (("male", "child"), ("female", "adult"), ("unknown", "adult"), ("male", "unknown")):
+            with self.subTest(between=between):
+                lines = ([_line("female", "child")] * 20 + [_line(*between)] * 3 + [_line("male", "adult")] * 20)
+                states = st.get_state_timeline(lines)["X"]
+                self.assertEqual([("female", "child"), ("male", "adult")],
+                                 [(row["gender"], row["age_group"]) for row in states])
+                self.assertEqual(20, states[1]["from_entry"])
+        apart = ([_line("female", "child")] * 20 + [_line("male", "child")] * 10 + [_line("male", "adult")] * 20)
+        self.assertEqual(3, len(st.get_state_timeline(apart)["X"]))
+        # Chained short intermediate states that collapse to the same gender and a 1-band age offset
+        # (young_adult -> adult) must not emit a new voice state.
+        one_band_collapse = (
+            [_line("male", "young_adult")] * 20
+            + [_line("male", "child")] * 5
+            + [_line("female", "child")] * 5
+            + [_line("female", "adult")] * 5
+            + [_line("male", "adult")] * 20
+        )
+        self.assertEqual({}, st.get_state_timeline(one_band_collapse))
+        self.assertEqual("young_adult", st.get_speaker_trait_summary(one_band_collapse)["current"]["age_group"])
+
+    def test_conflicting_candidate_values_reset_and_winner_is_modal(self):
+        # 5 adult + 5 elderly (2 bands apart) must reset candidate instead of combining to 10.
+        split_age = (
+            [_line("male", "child")] * 10
+            + [_line("male", "adult")] * 5
+            + [_line("male", "elderly")] * 5
+            + [_line("male", "child")] * 10
+        )
+        self.assertEqual({}, st.get_state_timeline(split_age))
+        self.assertEqual("child", st.get_speaker_trait_summary(split_age)["current"]["age_group"])
+        # 5 female + 5 genderless must reset candidate instead of combining to 10.
+        split_gender = (
+            [_line("male", "adult")] * 10
+            + [_line("female", "adult")] * 5
+            + [_line("genderless", "adult")] * 5
+            + [_line("male", "adult")] * 10
+        )
+        self.assertEqual({}, st.get_state_timeline(split_gender))
+        self.assertEqual("male", st.get_speaker_trait_summary(split_gender)["current"]["gender"])
+        # 1 young_adult + 9 adult (1 band apart from each other, both >=2 from child) settles modal "adult".
+        modal_age = [_line("male", "child")] * 10 + [_line("male", "young_adult")] + [_line("male", "adult")] * 9
+        self.assertEqual("adult", st.get_speaker_trait_summary(modal_age)["current"]["age_group"])
+
     def test_possible_gender_reveal_flags_unknown_age_but_not_large_age_jump(self):
         for first, second in (
             (("male", "unknown"), ("female", "unknown")),
@@ -170,6 +215,11 @@ class SummaryTest(unittest.TestCase):
                 self.assertTrue(st.is_possible_gender_reveal(before, after))
         self.assertTrue(st.is_possible_gender_reveal(
             {"gender": "male", "age_group": None}, {"gender": "female"}))
+        # Exact boundary: 1 band apart flags reveal, 2 bands apart (STATE_CHANGE_BANDS) does not.
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "teen"}, {"gender": "female", "age_group": "young_adult"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "teen"}, {"gender": "female", "age_group": "adult"}))
         self.assertFalse(st.is_possible_gender_reveal(
             {"gender": "male", "age_group": "child"}, {"gender": "female", "age_group": "adult"}))
         self.assertFalse(st.is_possible_gender_reveal(

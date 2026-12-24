@@ -163,6 +163,33 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
         expected = binary_flip and not large_age_jump
         self.assertEqual(expected, traits.is_possible_gender_reveal(previous, current))
 
+    @given(
+        runs=st.lists(
+            st.tuples(
+                st.sampled_from(ALL_GENDERS),
+                st.sampled_from(ALL_AGES),
+                st.integers(min_value=1, max_value=15),
+            ),
+            min_size=1,
+            max_size=16,
+        )
+    )
+    @example(runs=[("female", "child", 20), ("male", "child", 3), ("male", "adult", 20)])
+    @example(runs=[("male", "young_adult", 20), ("male", "child", 5), ("female", "child", 5), ("female", "adult", 5), ("male", "adult", 20)])
+    def test_settled_states_never_have_short_middle_or_one_band_age_jump(self, runs):
+        lines = [_line(gender, age) for gender, age, count in runs for _ in range(count)]
+        known = [index for index, entry in enumerate(lines)
+                 if (entry["speaker_gender"], entry["speaker_age_group"]) != ("unknown", "unknown")]
+        pos = {index: number for number, index in enumerate(known)}
+        states = traits._get_settled_states(lines)
+        for number in range(1, len(states) - 1):
+            _, start = states[number]
+            _, following = states[number + 1]
+            self.assertGreaterEqual(pos[following] - pos[start], traits.PERSIST_LINES)
+        for (g1, a1), (g2, a2) in zip((s for s, _ in states), (s for s, _ in states[1:])):
+            if g1 == g2 and a1 in KNOWN_AGES and a2 in KNOWN_AGES:
+                self.assertGreaterEqual(traits.get_age_distance(a1, a2), traits.STATE_CHANGE_BANDS)
+
 
 if __name__ == "__main__":
     unittest.main()
