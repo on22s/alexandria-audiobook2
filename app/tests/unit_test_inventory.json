@@ -15277,7 +15277,9 @@
   ]
   , "test_preparer_llama_startup": [
     "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_preparer_starts_and_logs_reason_when_llama_cpp_cannot_load"
+    , "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_profiler_preflight_tolerates_atexit_stdout_noise"
     , "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_voice_profiler_preflight_reports_runtime_load_error_without_traceback"
+    , "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_voicelab_non_profile_stages_skip_llama_probe_and_profile_reports_cause"
     , "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_voicelab_probe_distinguishes_broken_from_loadable_llama_cpp"
   ]
   , "test_preparer_logging_lifecycle": [
@@ -15287,11 +15289,14 @@
   ]
   , "test_preparer_m4a_input": [
     "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_a_cut_m4a_says_how_much_is_missing"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_annotate_phase_recreates_missing_m4a_scratch_through_ffmpeg_without_librosa"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_asr_phase_loads_short_m4a_through_ffmpeg_without_librosa"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_batch_processor_accepts_m4a_and_m4b_extensions"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_corrupt_empty_and_video_only_m4a_are_still_refused"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_cut_m4a_warning_reaches_preparer_tab_log"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffmpeg_input_args_passes_ignore_length_only_for_riff_wav"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffprobe_falls_back_to_format_duration_when_stream_duration_is_na"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_good_vbr_mp3_without_xing_ogg_and_m4a_edit_list_do_not_warn_as_cut"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_m4a_and_m4b_with_cover_validate_and_decode_real_audio"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_missing_ffprobe_is_not_called_a_bad_file"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_two_audio_streams_use_the_stream_that_was_checked"

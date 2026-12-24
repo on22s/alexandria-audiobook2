@@ -740,18 +740,39 @@ class BatchProcessorPreflightTests(unittest.TestCase):
             self.assertNotIn("--resume", run_with_real_manifest(proc_next, book_b))
             self.assertEqual(1, len(proc_next.results["succeeded"]))
 
-            # 7. Clips without a manifest (runs from before #707) or with a damaged
-            #    one are never deleted without --force.
+            # 7. Clips, metadata, or finished ASR without a manifest (runs from
+            #    before #707) or with a damaged/odd manifest are never deleted without --force.
             for manifest in (None, "", '{"identity": "x", "artifacts": {}}'):
-                with self.subTest(manifest=manifest):
+                for work_file in ("metadata.jsonl", "sample_00000.wav", "asr_segments.json"):
+                    with self.subTest(manifest=manifest, work_file=work_file):
+                        if work_dir.exists():
+                            for child in work_dir.iterdir():
+                                child.unlink()
+                        work_dir.mkdir(exist_ok=True)
+                        (work_dir / work_file).write_text("{}\n", encoding="utf-8")
+                        if manifest is not None:
+                            (work_dir / run_manifest.MANIFEST_NAME).write_text(manifest, encoding="utf-8")
+                        proc_old = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+                        self.assertIsNone(run_with_real_manifest(proc_old, book_b))
+                        self.assertEqual(1, len(proc_old.results["failed"]))
+                        self.assertTrue((work_dir / work_file).is_file())
+
+            # 8. An odd or damaged manifest with no clips, metadata, or finished
+            #    ASR must not block the next good book without --force.
+            for odd_manifest in (
+                '{"identity": "x", "artifacts": {}}',
+                '{"identity": {"audio": {"path": "/tmp/a.wav"}}, "artifacts": "asr"}',
+                '{"identity": {"audio"',
+            ):
+                with self.subTest(odd_manifest=odd_manifest):
+                    if work_dir.exists():
+                        for child in work_dir.iterdir():
+                            child.unlink()
                     work_dir.mkdir(exist_ok=True)
-                    (work_dir / "metadata.jsonl").write_text("{}\n", encoding="utf-8")
-                    if manifest is not None:
-                        (work_dir / run_manifest.MANIFEST_NAME).write_text(manifest, encoding="utf-8")
-                    proc_old = batch.BatchProcessor(str(self.model), skip_disk_check=True)
-                    self.assertIsNone(run_with_real_manifest(proc_old, book_b))
-                    self.assertEqual(1, len(proc_old.results["failed"]))
-                    self.assertTrue((work_dir / "metadata.jsonl").is_file())
+                    (work_dir / run_manifest.MANIFEST_NAME).write_text(odd_manifest, encoding="utf-8")
+                    proc_after_odd = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+                    self.assertNotIn("--resume", run_with_real_manifest(proc_after_odd, book_b))
+                    self.assertEqual(1, len(proc_after_odd.results["succeeded"]))
         finally:
             os.chdir(previous_cwd)
 

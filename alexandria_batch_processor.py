@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import MANIFEST_NAME, sync_run_directory
+from alexandria_run_manifest import MANIFEST_NAME, SAMPLE_NAME, sync_run_directory
 from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_archive_readable, ZipPublicationError
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -391,23 +391,55 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
             return volumes
         return []
 
+_UNFINISHED_WORK_FILES = frozenset({
+    "metadata.jsonl",
+    "asr_segments.json",
+    "enriched_segments.json",
+})
+
+
+def _has_work_files(directory: Path) -> bool:
+    """True when dataset_temp holds clips, metadata, or a finished transcript."""
+    if not os.path.lexists(directory):
+        return False
+    try:
+        with os.scandir(directory) as entries:
+            return any(
+                entry.name in _UNFINISHED_WORK_FILES
+                or SAMPLE_NAME.fullmatch(entry.name) is not None
+                for entry in entries
+            )
+    except OSError:
+        return True
+
+
 def get_unfinished_work(temp_dir) -> tuple[bool, str | None]:
     """Return (has_work, recorded_audio_path) for a run directory.
 
-    Only a finished transcription or labeled clips are work that a fresh start
-    would lose. A run that stopped before that, for example on an audio file that
-    it can't read, leaves only its manifest. An unreadable manifest counts as work.
+    Only a finished transcription, labeled clips, or metadata are work that a
+    fresh start would lose. A run that stopped before that, for example on an
+    unreadable audio file or an odd manifest with no saved work, must not block
+    the next book.
     """
     directory = Path(temp_dir)
-    has_clips = (directory / "metadata.jsonl").exists()
-    if not os.path.lexists(directory / MANIFEST_NAME):
-        return has_clips, None
+    has_files = _has_work_files(directory)
+    manifest_path = directory / MANIFEST_NAME
+    if not os.path.lexists(manifest_path):
+        return has_files, None
     try:
-        data = json.loads((directory / MANIFEST_NAME).read_text(encoding="utf-8"))
-        audio_path = data["identity"]["audio"]["path"]
-        return has_clips or "asr" in data["artifacts"], str(audio_path)
-    except (OSError, ValueError, TypeError, KeyError):
-        return True, None
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return has_files, None
+    if not isinstance(data, dict):
+        return has_files, None
+    identity = data.get("identity")
+    audio = identity.get("audio") if isinstance(identity, dict) else None
+    audio_path = audio.get("path") if isinstance(audio, dict) else None
+    artifacts = data.get("artifacts")
+    if not isinstance(audio_path, str) or not audio_path or not isinstance(artifacts, dict):
+        return has_files, None
+    has_work = has_files or "asr" in artifacts or "enriched" in artifacts
+    return has_work, audio_path
 
 
 class BatchProcessor:
