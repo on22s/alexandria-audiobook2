@@ -1348,12 +1348,8 @@ def _describe_first_difference(source_words, chunk_words):
 _HIDDEN_MARK_RE = re.compile('\x01(\\d+)\x01')
 
 
-def _get_hidden_runs(read_chapter, path, media_type):
-    """Place the words of each hidden element among a chapter's visible words.
-
-    Returns (visible words, each segment's offset in them, [(offset, hidden
-    words)]). It reads its own copy of the chapter, because it marks the tree.
-    """
+def _scan_hidden_elements(read_chapter, path, media_type):
+    """Collect hidden/<template> word runs for one chapter without scanning visible words yet."""
     root, segments, _full = read_chapter(path, media_type=media_type)
     excluded = _get_excluded_tags(media_type)
     order = {id(segment["element"]): number for number, segment in enumerate(segments, 1)}
@@ -1382,25 +1378,37 @@ def _get_hidden_runs(read_chapter, path, media_type):
             hidden.append(words)
         elif _is_head_element(element.tag, policy) or not _is_excluded_tag(element.tag, policy):
             pending.extend((child, policy) for child in reversed(list(element)))
+    return segments, excluded, hidden, after
+
+
+def _place_hidden_runs(segments, excluded, hidden, after):
+    """Place collected hidden runs among a chapter's visible words."""
     visible, starts = [], []
     runs = [(0, hidden[mark]) for mark in after.get(0, ())]
     for number, segment in enumerate(segments, 1):
         starts.append(len(visible))
-        pieces = _HIDDEN_MARK_RE.split(_visible_text(
-            segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
-            skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg"))))
-        parts = [get_spoken_words(piece) for piece in pieces[::2]]
-        marks = [int(mark) for mark in pieces[1::2]]
-        words = get_spoken_words(segment["text"])
-        if [word for part in parts for word in part] != words:
-            # The element stands inside a word. Put its words after this segment.
-            parts, marks = [words], []
-        for part, mark in zip_longest(parts, marks):
-            visible.extend(part)
-            if mark is not None:
-                runs.append((len(visible), hidden[mark]))
-        inside = set(marks)
-        runs.extend((len(visible), hidden[mark]) for mark in after.get(number, ()) if mark not in inside)
+        if hidden:
+            marked = _visible_text(
+                segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
+                skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")))
+            if '\x01' in marked:
+                pieces = _HIDDEN_MARK_RE.split(marked)
+                parts = [get_spoken_words(piece) for piece in pieces[::2]]
+                marks = [int(mark) for mark in pieces[1::2]]
+                words = get_spoken_words(segment["text"])
+                if [word for part in parts for word in part] != words:
+                    # The element stands inside a word. Put its words after this segment.
+                    parts, marks = [words], []
+                for part, mark in zip_longest(parts, marks):
+                    visible.extend(part)
+                    if mark is not None:
+                        runs.append((len(visible), hidden[mark]))
+                inside = set(marks)
+                runs.extend((len(visible), hidden[mark])
+                            for mark in after.get(number, ()) if mark not in inside)
+                continue
+        visible.extend(get_spoken_words(segment["text"]))
+        runs.extend((len(visible), hidden[mark]) for mark in after.get(number, ()))
     return visible, starts, runs
 
 
@@ -1458,11 +1466,15 @@ def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries
     """
     visible, starts, runs, offset = [], [], [], 0
     try:
-        for path, media_type in chapters:
+        scanned = [_scan_hidden_elements(read_chapter, path, media_type)
+                   for path, media_type in chapters]
+        if not any(words for _, _, hidden, _ in scanned for words in hidden):
+            return ""
+        for segments, excluded, hidden, after in scanned:
             offset = len(visible)
-            words, starts, hidden = _get_hidden_runs(read_chapter, path, media_type)
+            words, starts, hidden_runs = _place_hidden_runs(segments, excluded, hidden, after)
             visible.extend(words)
-            for place, hidden_words in hidden:
+            for place, hidden_words in hidden_runs:
                 if runs and runs[-1][0] == offset + place:
                     runs[-1][1].extend(hidden_words)
                 elif hidden_words:
@@ -1733,6 +1745,36 @@ def _get_structure_hint(elements):
     return " " + " ".join(hints) if hints else ""
 
 
+class _LazyWords:
+    """Compute spoken or script words per item on demand and cache each index."""
+    __slots__ = ("_items", "_extract", "_cache")
+
+    def __init__(self, items, extract):
+        self._items = items
+        self._extract = extract
+        self._cache = {}
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self._items)))]
+        if index < 0:
+            index += len(self._items)
+        if not 0 <= index < len(self._items):
+            raise IndexError(index)
+        words = self._cache.get(index)
+        if words is None:
+            words = self._extract(self._items[index])
+            self._cache[index] = words
+        return words
+
+    def __iter__(self):
+        for i in range(len(self._items)):
+            yield self[i]
+
+
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
@@ -1806,10 +1848,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
         raise ValueError("There are no script entries with audio to synchronize.")
     if not isinstance(start, int) or start < 0 or start > len(script_entries):
         raise ValueError("Spine mapping cursor is invalid.")
-    script_words = [_get_script_words(entry["prepared_text"]) for entry in script_entries]
+    script_words = _LazyWords(script_entries, lambda entry: _get_script_words(entry["prepared_text"]))
     # EPUB text is compared as it would be spoken (#1844), the way every
     # script chunk was: prepared_text is already speech-prepared.
-    segment_words = [get_spoken_words(segment["text"]) for segment in spine_segments]
+    segment_words = _LazyWords(spine_segments, lambda segment: get_spoken_words(segment["text"]))
     inserted_titles = None
     skipped_labels = {}
     mapping = []

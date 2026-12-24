@@ -7675,6 +7675,7 @@
     , "tests.test_epub_import_words.ReaderAgreementTests.test_cut_character_reference_reads_the_same_in_alignment"
     , "tests.test_epub_import_words.ReaderAgreementTests.test_each_new_block_name_separates_its_text"
     , "tests.test_epub_import_words.ReaderAgreementTests.test_heading_end_tag_in_a_cell_keeps_the_outer_heading"
+    , "tests.test_epub_import_words.ReaderAgreementTests.test_hidden_note_spans_chapter_with_hidden_text_into_plain_next_chapter"
     , "tests.test_epub_import_words.ReaderAgreementTests.test_legacy_joined_extraction_keeps_hidden_paragraph_closed_at_center"
     , "tests.test_epub_import_words.ReaderAgreementTests.test_malformed_xhtml_with_a_template_still_imports"
     , "tests.test_epub_import_words.ReaderAgreementTests.test_new_script_typo_at_legacy_tag_reports_separated_epub_words"

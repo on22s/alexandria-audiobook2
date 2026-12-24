@@ -598,6 +598,16 @@ class ReaderAgreementTests(unittest.TestCase):
         self.assertIn("EPUB 'one', spoken 'two'", str(refusal.exception))
         self.assertNotIn('onedown', str(refusal.exception))
 
+    def test_hidden_note_spans_chapter_with_hidden_text_into_plain_next_chapter(self):
+        raw = _make_epub({
+            'ch1.xhtml': _chapter('<p>One.</p><p hidden="">secret</p>'),
+            'ch2.xhtml': _chapter('<p>Two.</p>'),
+        }, [('ch1.xhtml', 'Zz')])
+        with self.assertRaises(ValueError) as refusal:
+            _build(raw, ['One.', 'secret', 'Two.'], qwen=False)
+        self.assertIn('The EPUB hides', str(refusal.exception))
+        self.assertIn('audio chunk 2', str(refusal.exception))
+
     def test_saved_script_keeps_the_old_segments_of_nested_blocks(self):
         # Shapes that fail when one part of the old reading uses the new tags.
         for body, texts, expected in (
