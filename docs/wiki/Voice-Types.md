@@ -15,7 +15,7 @@ Generation and editing do not apply voice changes to rendered audio. Open the ch
 
 A known gender change without a large age jump is flagged as a **Possible identity reveal** for review. Labels remain as written in the script. If the character should sound the same throughout, set their base voice, choose **Main voice throughout**, then **Apply**; choosing alone does not save anything. Keep separate state voices when the change is intentional.
 
-Saved Designer voices with known age labels, playable reference audio and a reference transcript are also offered in **Voice changes** alongside LoRA library voices. They are applied as clone references. Age/gender labels guide suggestions; exact declared child bands rank first, and voices used by other characters are shown as reused. Missing or corrupt references are excluded. To use one as a character's base voice, select its saved Designer reference under **Voice Clone**.
+Saved Designer voices with known age labels, playable reference audio and a reference transcript are also offered in **Voice changes** alongside LoRA library voices. They are applied as clone references. Age/gender labels guide suggestions; exact declared child bands rank first, and voices used by other characters are shown as reused. Missing or corrupt references are excluded. To use one as a character's base voice, select its saved Designer reference under **Clone voice**.
 
 Use **Remove saved state persona** to remove an unapplied state version, current or stale, while keeping its audio files and other voices. Clear its applied timeline points first if playback still uses it. Saving a cast to the voice library keeps manual versions but never carries state versions or the voice timeline to another book.
 
@@ -39,22 +39,22 @@ loaded into GPU memory.
 
 | type in the Voices tab | model | best for | batched? |
 |---|---|---|---|
-| **Custom Voice** | CustomVoice | the narrator and main characters | yes |
-| **Built-in Voice** | Base + a shipped LoRA | ready-made trained voices, no training needed | yes |
-| **Voice Clone** | Base | a character who needs one specific voice | yes |
-| **LoRA Voice** | Base + your LoRA | recurring characters who need a unique, lasting voice | yes |
-| **Voice Design** | VoiceDesign | minor characters with 1–3 lines | no — one line at a time |
-| **Together** | the members' own voices | a group speaking at once | — |
+| **Custom voice** | CustomVoice | the narrator and main characters | yes |
+| **Built-in LoRA voice** | Base + a shipped LoRA | ready-made trained voices, no training needed | yes |
+| **Clone voice** | Base | a character who needs one specific voice | yes |
+| **LoRA voice** | Base + your LoRA | recurring characters who need a unique, lasting voice | yes |
+| **Voice Design** | VoiceDesign | minor characters with 1–3 lines | no (one line at a time) |
+| **Character ensemble** | the members' own voices | a group speaking at once | no (one line at a time) |
 
 ## Choosing a type
 
 ```
 Is this a main character with many lines?
 ├─ Yes → Do you need a voice other than the 9 built-in ones?
-│        ├─ Yes → LoRA Voice (train one) or Built-in Voice (use a shipped one)
-│        └─ No  → Custom Voice
+│        ├─ Yes → LoRA voice (train one) or Built-in LoRA voice (use a shipped one)
+│        └─ No  → Custom voice
 └─ No  → Does the character have more than 3–4 lines?
-         ├─ Yes → Voice Clone (save a designed voice and use it as the reference)
+         ├─ Yes → Clone voice (save a designed voice and use it as the reference)
          └─ No  → Voice Design (no setup needed)
 ```
 
@@ -84,11 +84,11 @@ Instead of setting up each speaker by hand, click **Generate Personas**:
 2. It writes a voice description ("A gruff middle-aged man with a deep, gravelly voice") and
    a sample sentence.
 3. The VoiceDesign model renders reference audio from each description.
-4. Each speaker is assigned that audio as a **Voice Clone**.
+4. Each speaker is assigned that audio as a **Clone voice**.
 
 Options:
 
-- **Scope** — by default only characters *without a voice yet*; you can choose all characters.
+- **Apply to**: by default only characters *without a voice yet*; you can choose all characters.
 - **Save the current voices to the library first** — keeps what you already have.
 - **Advanced** — sets the batch size (default 40), for scripts with very large casts.
 
@@ -102,6 +102,10 @@ Notes:
 
 **Suggest LoRA Voices** does something similar with trained voices: it matches the LoRA
 voices you have to your characters.
+
+## Use one voice for the whole book
+
+Open **Advanced: narrator, personas, suggestions and book-wide voice** on the Voices tab to find **Use one voice for the whole book**. Pick a speaker whose voice is already set (built-in, LoRA, clone, or saved designed voice), click **Review book-wide voice** to inspect the preview, and confirm to apply that single voice across every speaker.
 
 ## Aliases
 
@@ -121,7 +125,7 @@ How it works:
 - A loop (A → B → A) is detected, logged as a warning, and stopped.
 - The alias is stored in `voice_config.json` as the speaker's `alias_of` field.
 
-## Custom Voice
+## Custom voice
 
 **Model:** CustomVoice. **Best for:** the narrator and main characters.
 
@@ -133,29 +137,30 @@ line's instruction.
 - **Settings:** the voice, and the **Character Style** (the identity anchor).
 - **Batching:** yes — lines are batched and split into sub-batches by length.
 
-## Built-in Voice
+## Built-in LoRA voice
 
 **Model:** Base with a shipped LoRA adapter. **Best for:** a ready-made voice without training.
 
 The repository ships a set of trained voices in `builtin_lora/`. They download from Hugging
 Face the first time you use one, and behave like LoRA voices.
 
-## Voice Clone
+## Clone voice
 
 **Model:** Base. **Best for:** a character who needs one specific voice.
 
-Clones a voice from a 5–15 second reference recording.
+Clones a voice from a 3–30 second reference recording (7–15 seconds recommended for stability).
 
 - **Settings:**
-  - **Designed Voice** — pick a voice saved in the Designer tab (fills in the audio path); or
-  - **Custom Path** — the path to any WAV file;
-  - **Reference Text** — the exact transcript of the reference audio.
+  - **Designed Voice**: pick a voice saved in the Designer tab (fills in the audio path); or
+  - **Custom Path**: the path to any WAV file;
+  - **Reference Text**: the exact transcript of the reference audio.
 - **Tips:**
   - Use clean audio with no background noise.
   - References shorter than about 7 seconds give an unstable voice; the import check
-    normalises and measures them.
+    normalizes and measures them (clips under 3 seconds or over 30 seconds are refused).
+  - In the clone import dialog, you can adjust **Cleanup gain (1.0 = unchanged)** or check **Remove DC offset**, click **Prepare cleaned candidate**, listen to both Original and Candidate, and click **Accept cleaned candidate**.
   - The Designer tab can create reference audio from a text description.
-  - Uploaded references record their transcript, source and rights basis.
+  - Uploaded references record their transcript, source, and rights basis.
 - **Delivery instructions are ignored** for clone voices: the voice comes entirely from the
   reference.
 - **Batching:** yes — lines are grouped by speaker and batched together.
@@ -170,7 +175,7 @@ Recent TTS diagnostics include cache hits, misses, evictions and charged cache
 bytes. These counts describe retained cache payloads; they do not measure total
 process or GPU memory.
 
-## LoRA Voice
+## LoRA voice
 
 **Model:** Base with a LoRA adapter. **Best for:** recurring characters who need a unique,
 lasting voice that follows delivery instructions.
@@ -213,7 +218,7 @@ voice**, so there is no lasting identity between lines.
 - **Batching:** no — each line may have a different description, so these lines are rendered
   one at a time after all batched types.
 
-## Together
+## Character ensemble
 
 For a line spoken by several characters at once. Each member speaks the line in the voice they
 already have, and the clips are mixed together. The clips are aligned to the longest one, so

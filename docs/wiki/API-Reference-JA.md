@@ -12,21 +12,26 @@
 
 [日本語ホーム](Home-JA.md) · [English](API-Reference.md)
 
-UI の操作は HTTP API からも実行できます。このページは基本の流れを日本語で案内します。声の全フィールド、ペルソナの状態指定、Dataset Builder、学習、Python / JavaScript の本全体の処理例は[英語の完全なガイド](API-Reference.md)、全ルートは[英語 README](../../README.md#api-reference)を参照してください。起動中のアプリの `/docs` は対話式ドキュメント、`/openapi.json` はスキーマです。
+UI の操作はすべて HTTP API からも実行できるため、スクリプトから自動化できます。このページでは普段よく使う操作を日本語でまとめ、Python / JavaScript での本全体のサンプルコードや細かい全仕様は[英語の API リファレンス](API-Reference.md)、自動生成された全 HTTP ルート一覧は[英語 README の Routes](../../README.md#routes)に掲載しています。起動中のアプリの `/docs` は対話式ドキュメント、`/openapi.json` は OpenAPI スキーマです。
 
 ## 基本
 
-アドレスは `http://127.0.0.1:<port>` です。Pinokio は空きポートを選び、Docker は 4200 を使用します。以下の例の 4200 を実際のポートに変更してください。認証を設定した場合はすべての curl に `-u alexandria:your-secret` などの資格情報が必要です。[認証と公開設定](../../README_JA.md#認証と外部からのアクセス)を参照してください。
+- **アドレス：** `http://127.0.0.1:<port>`。Pinokio は空きポートを選び、Docker は 4200 を使います。以下の例では `http://127.0.0.1:4200` を使っています。
+- **認証：** 既定ではオフです。`ALEXANDRIA_AUTH_PASSWORD` を設定した場合はすべてのリクエストに HTTP Basic 認証（例：`-u alexandria:your-secret`）が必要です。詳しくは[認証と外部からのアクセス](../../README_JA.md#認証と外部からのアクセス)を参照してください。
+- **バックグラウンド処理：** 時間のかかる処理はバックグラウンドで開始されます。`GET /api/status/<task>` で `running` が `false` になるまで確認するか、`GET /api/status/eta` で実行中タスクの進捗と残り時間を取得してください。リクエスト受付だけで完了と判断せず、成功・エラーログも確認してください。
 
-長時間の処理はバックグラウンドで開始します。`GET /api/status/<task>` の `running` が false になるまで確認し、成功・エラーのログも確認します。`GET /api/status/eta` は進捗と残り時間です。リクエスト受付だけで完了とは判断しません。
+`GET /api/status` を呼ぶと登録済みのすべてのタスク名を動的に一覧できます。
 
 | task | 処理 |
 |---|---|
-| `script` | 台本生成 |
-| `review` / `batch_review` | レビュー |
-| `nicknames` / `persona` / `voices` | 別名、ペルソナ、LoRA 声推薦 |
-| `audio` / `drift_check` | 音声生成、声のずれ検査 |
-| `audacity_export` / `chapter_export` | 書き出し |
+| `script` / `batch_script` | 台本生成（単体・一括） |
+| `review` / `batch_review` | レビュー（単体・一括） |
+| `nicknames` / `cast_list` / `persona` / `voices` | 別名、配役一覧、ペルソナ、LoRA 声推薦 |
+| `audio` / `drift_check` / `outlier_check` | 音声生成、声のずれ検査、音響外れ値スキャン |
+| `speaker_review` / `speech_verification` / `word_timing` | 話者ラベル確認、音声検証、単語タイミング・文の間隔分析 |
+| `audacity_export` / `chapter_export` / `m4b_export` | Audacity・章別・M4B の書き出し |
+| `readalong_sidecar` / `readaloud_epub` | リード・アロング sidecar / EPUB 3 の作成 |
+| `report_explanation` / `llm_test` / `lmstudio_optimize` | レポート説明、接続テスト、LM Studio 最適化 |
 | `lora_training` / `lora_test` | 学習・試聴 |
 | `voice_design` / `dataset_builder` | 声デザイン、データ生成 |
 | `preparer` / `batch_preparer` / `voicelab` | データ準備・パイプライン |
@@ -35,62 +40,154 @@ UI の操作は HTTP API からも実行できます。このページは基本�
 ## 設定
 
 ```bash
+# 現在の設定を読む（API キーは伏せられる）
 curl http://127.0.0.1:4200/api/config
+
+# 既定のプロンプト本文
 curl http://127.0.0.1:4200/api/default_prompts
+
+# 設定を保存（上で読んだ設定オブジェクト全体に変更を加えて送る）
 curl -X POST http://127.0.0.1:4200/api/config \
   -H "Content-Type: application/json" \
   -d @config.json
 ```
 
-設定の保存は変更部分だけでなく、取得した設定オブジェクト全体に変更を加えて送ります。GET の API キーは伏せられます。`config.json` は送信する設定ファイルの例です。
-
 ## 台本生成
 
 ```bash
+# 本をアップロードして現在の本にする
 curl -X POST http://127.0.0.1:4200/api/upload -F "file=@mybook.txt"
+
+# 現在の本から台本を生成（各フィールドは任意）
 curl -X POST http://127.0.0.1:4200/api/generate_script \
   -H "Content-Type: application/json" \
   -d '{"first_person_narrator": null, "strip_front_matter": true, "start_over": false}'
+
+# 進捗を確認
 curl http://127.0.0.1:4200/api/status/script
 curl http://127.0.0.1:4200/api/status/eta
+
+# 台本をレビュー（よくある誤りを直す 2 回目のモデルパス）
 curl -X POST http://127.0.0.1:4200/api/review_script
 curl http://127.0.0.1:4200/api/status/review
+
+# 現在の台本を取得
 curl http://127.0.0.1:4200/api/annotated_script
 ```
 
-`generate_script` は最後にアップロードした本、または `POST /api/uploads/select` で選んだ現在の本を処理します。ファイル名を渡す API ではありません。設定の例のフィールドは任意です。
+`POST /api/generate_script` は直前にアップロードした本、または `POST /api/uploads/select` で選択した現在の本を処理します。一括アップロードで現在の本を切り替えずにソースだけ保存したい場合は `POST /api/upload?select_active=false` を使います。
 
 ## 声の割り当て
 
 ```bash
+# 話者一覧と現在の声設定
 curl http://127.0.0.1:4200/api/voices
+
+# 声設定を保存（先に /api/voice_config/snapshot から revision と book_token を取得）
 curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?Set originating revision}&book_token=${BOOK_TOKEN:?Set originating book token}" \
   -H "Content-Type: application/json" \
   -d '{"NARRATOR": {"type": "custom", "voice": "Ryan", "character_style": "calm, measured narration"}}'
 ```
 
-保存の前に `/api/voice_config/snapshot` を読み、その `revision` と `book_token` をシェル変数 `REVISION` と `BOOK_TOKEN` に設定してください。保存に成功すると revision が変わるので、次の編集の前に新しいスナップショットを確認します。古い編集をそのまま再送するために取り直してはいけません。これはナレーターだけを示す形式例です。本全体の実行では、取得した話者一覧を確認し、必要な各話者の設定を用意してください。`type` は `custom`、`builtin_lora`、`clone`、`lora`、`design`、`ensemble` です。[全フィールドと例（英語）](API-Reference.md#voice-settings-fields)を参照してください。
+### 声の設定フィールド
 
-ペルソナの状態指定には `speaker`、`state_version`、現在の `book_token` などが必要です。年齢 override と状態指定は組み合わせません。[状態ペルソナの API（英語）](API-Reference.md#personas)と[声の種類](Voice-Types-JA.md#人物の状態別ペルソナ)を確認してください。
+| 種類（`type`） | 必須フィールド | 任意フィールド |
+|---|---|---|
+| `custom` | `voice`（例：`"Ryan"`） | `character_style`, `seed` |
+| `builtin_lora` | `adapter_id`（同梱アダプター ID）、`adapter_path`（`builtin_lora/<adapter_id>`） | `character_style`, `seed` |
+| `clone` | `ref_audio`, `ref_text` | `seed` |
+| `lora` | `adapter_id`（アダプター ID）、`adapter_path`（`lora_models/<adapter_id>`） | `character_style`, `seed` |
+| `design` | `description` | `seed` |
+| `ensemble` | `members`（話者名の配列） | |
+
+別名（エイリアス）で別の話者の声を使うときは `{"alias_of": "ELENA"}` を指定します。保存済みバージョンを削除する場合は `DELETE /api/voices/{speaker}/versions/{version_id}?book_token=...` を使います（現在の本と一致する必要があり、適用中のタイムラインが参照しているバージョンは拒否されます）。
+
+## ペルソナと状態タイムライン
+
+```bash
+# まだ声がない登場人物のペルソナを生成
+curl -X POST http://127.0.0.1:4200/api/generate_personas \
+  -H "Content-Type: application/json" \
+  -d '{"new_only": true}'
+
+# 登場人物が多い本：バッチ単位で処理
+curl -X POST http://127.0.0.1:4200/api/generate_personas \
+  -H "Content-Type: application/json" \
+  -d '{"advanced": true, "batch_size": 40}'
+
+curl http://127.0.0.1:4200/api/status/persona
+curl -X POST http://127.0.0.1:4200/api/cancel_persona
+```
+
+高度なペルソナ生成では状態別ペルソナも作られます。1 つの状態を再生成するときは `speaker`、`state_version`、現在のスナップショットの `book_token` を `/api/generate_personas` へ送ります（年齢オーバーライドとの併用はできません）。未設定の話者へ空のタイムライン点リストを送る場合、`expected_timeline_revision` が `GET /api/voices/{speaker}/state_timeline` のリビジョンと一致すれば保存せずに成功します（リビジョン省略は `422`、古いリビジョンは `409`）。状態別ペルソナの詳しい契約は[英語の Personas セクション](API-Reference.md#personas)と[声の種類](Voice-Types-JA.md#人物の状態別ペルソナ)を参照してください。
 
 ## 音声生成と結合
 
-声を全話者に設定してから、`GET /api/chunks` で行を確認し、生成する行の番号を `indices` に指定します。以下は先頭の 1 行（番号 0）だけを生成する例です。本全体を作る場合は必要な全行の番号を指定してください。
-
 ```bash
+# 全チャンク一覧
 curl http://127.0.0.1:4200/api/chunks
+
+# 1 チャンクを編集（text / instruct / speaker / pause_after の任意項目）
+curl -X POST http://127.0.0.1:4200/api/chunks/5 \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Updated dialogue", "instruct": "Excited, bright energy."}'
+
+# 1 チャンクをレンダリング
+curl -X POST http://127.0.0.1:4200/api/chunks/5/generate
+
+# 複数チャンクをバッチ生成（ローカル TTS の高速経路）
+curl -X POST http://127.0.0.1:4200/api/generate_batch_fast \
+  -H "Content-Type: application/json" \
+  -d '{"indices": [0, 1, 2, 3, 4]}'
+
+# 複数チャンクを 1 行ずつ並列生成
 curl -X POST http://127.0.0.1:4200/api/generate_batch \
   -H "Content-Type: application/json" \
-  -d '{"indices": [0]}'
+  -d '{"indices": [0, 1, 2, 3, 4]}'
+
 curl http://127.0.0.1:4200/api/status/audio
+
+# 完成したオーディオブックへ結合
 curl -X POST http://127.0.0.1:4200/api/merge
 ```
 
-`generate_batch` の完了と音声の成功を確認してから `merge` を実行します。[行の編集・個別生成（英語）](API-Reference.md#chunks-and-rendering)、[ダウンロードと書き出し（英語）](API-Reference.md#downloads-and-export)に他の例があります。
+**エディターの取り消し（Undo）：** `DELETE /api/chunks/{index}` が返す `undo_token`、削除された `deleted` オブジェクト（`chunk` として送信）、元の `at_index` を **1,800 秒（30 分）以内**に `POST /api/chunks/restore` へ送ると削除を元に戻せます。レシートは同じ本の世代内で元の削除 1 回のみ有効で、期限切れ・改変・再送は `409` になります。
+
+## 保存済みの台本と本の復旧
+
+```bash
+curl http://127.0.0.1:4200/api/scripts
+curl -X POST http://127.0.0.1:4200/api/scripts/save \
+  -H "Content-Type: application/json" -d '{"name": "my-novel"}'
+curl -X POST http://127.0.0.1:4200/api/scripts/load \
+  -H "Content-Type: application/json" -d '{"name": "my-novel"}'
+
+# 読み取り専用：中断された保存・切り替え、退避証拠、復旧コマンド
+curl http://127.0.0.1:4200/api/book/recovery
+```
+
+`GET /api/book/recovery` は何も変更せず、`status`（`clean` / `pending` / `migration_required` / `unreadable`）、ジャーナル段階、ロックの有無、退避フォルダーと受領書の状態、クラッシュ残骸の件数・バイト数、試す順序のコマンドを返します。詳しくは[本切り替えの復旧ガイド](../guides/BOOK_SWITCH_RECOVERY_JA.md)を参照してください。
+
+## デザイナー（Voice Designer）
+
+```bash
+# 説明文から声をプレビュー
+curl -X POST http://127.0.0.1:4200/api/voice_design/preview \
+  -H "Content-Type: application/json" \
+  -d '{"description": "A warm, deep male voice with a calm and steady tone", "sample_text": "Hello, how are you?"}'
+
+# プレビューをデザインした声として保存
+curl -X POST http://127.0.0.1:4200/api/voice_design/save \
+  -H "Content-Type: application/json" \
+  -d '{"name": "warm_narrator", "description": "A warm, deep male voice", "sample_text": "Hello.", "preview_file": "designed_voices/previews/preview_123.wav"}'
+
+curl http://127.0.0.1:4200/api/voice_design/list
+curl -X DELETE http://127.0.0.1:4200/api/voice_design/<voice_id>
+```
 
 ## LoRA 学習
 
-[学習ガイド](Training-Guide-JA.md)に従ってデータセットを用意します。
+[LoRA 学習ガイド](Training-Guide-JA.md)に沿ってデータセットを用意します。
 
 ```bash
 curl -X POST http://127.0.0.1:4200/api/lora/upload_dataset -F "file=@dataset.zip"
@@ -102,28 +199,28 @@ curl http://127.0.0.1:4200/api/status/lora_training
 curl http://127.0.0.1:4200/api/lora/models
 ```
 
-`dataset_id` は取得した実際の ID に変え、`language` はデータと一致させます（日本語なら `japanese`）。例は英語データの既定値です。**lr を 5e-6 に上げないでください**。試聴・削除を含む[完全な例（英語）](API-Reference.md#voice-lora-training)も確認してください。
+`dataset_id` は実際の ID に置き換え、`language` はデータに一致させます（日本語なら `japanese`）。**`lr` を `5e-6` に上げないでください**。
 
 ## Dataset Builder
 
 [プロジェクト、行の定義、個別・一括生成、学習データへの保存の API（英語）](API-Reference.md#dataset-builder)を参照してください。メタデータ変更と行更新は既存の生成状態・音声を保持します。`ref_index` で学習用の参照を選びます。Emotion は音声生成のプロンプトで、学習ラベルではありません。
 
-## 本の復旧
+## ダウンロードと書き出し
 
 ```bash
-curl http://127.0.0.1:4200/api/book/recovery
-```
+# 結合済みの MP3 をダウンロード
+curl http://127.0.0.1:4200/api/audiobook --output audiobook.mp3
 
-読み取り専用です。`status`（`clean` / `pending` / `migration_required` / `unreadable`）、ジャーナルの段階、他の処理が本のロックを保持しているか、退避フォルダーとその受領書の状態、クラッシュの残骸の件数とバイト数、試す順序のコマンドを返します。何も変更しません。各状態の意味は[中断した本の保存と切り替え](../../docs/guides/BOOK_SWITCH_RECOVERY_JA.md)を参照してください。
+# Audacity 向け書き出し：開始 → 完了待ち → ZIP ダウンロード
+curl -X POST http://127.0.0.1:4200/api/export_audacity
+curl http://127.0.0.1:4200/api/status/audacity_export
+curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
+```
 
 ## 生成音声の任意の検証
 
-構成 API で `tts.speech_verification: {"enabled": true}` を保存すると、以降に生成するテイクを検査できます。既定は無効です。最初の対象は English のモノラル音声で、Linux の CPU で動くキャッシュ済みの whisper.cpp Small.en と、強い確認用の別の Large-v3 チェックポイントを使います。自動では何もダウンロードしません。リソースの不足、未対応の入力、有限の根拠の制限は、明示的な unavailable の結果になります。検査は CPU 時間と RAM を追加し、ASR と短い行の音響的な根拠には引き続き聴いての確認が必要です。
+構成 API で `tts.speech_verification: {"enabled": true}` を保存すると、以降の生成テイクを英語モノラル音声向けに CPU 版 whisper.cpp で検証できます（既定オフ、自動ダウンロードなし）。保存済みテイクの個別再検査は `POST /api/chunks/{index}/speech_verification` に `expected_book_token`、`expected_uid`、`expected_audio_revision` を付けて送り、取り消しは `POST /api/speech_verification/cancel`、状態確認は `GET /api/status/speech_verification` です。
 
-検査は完成したテイクを、合成 API で観測した正確な文章と比較します。確認された実質的な欠落や余分な箇所があると、新しい試行を拒否して以前に選択したテイクを保持し、その他の差異はレビューの証拠として残ります。`GET /api/chunks` と `/api/chunks/status` は、入力・UID・本・選択中のテイクが一致している間だけ `speech_verification` のメタデータを返します。`speech_verification_failure` と `speech_verification_recheck` は、拒否された試行と再検査を選択中のテイクと分けて示し、`/api/chunks/quality` は発話レビューの区分を返します。保存した 1 つのテイクの再検査は `POST /api/chunks/{index}/speech_verification` に `expected_book_token`、`expected_uid`、`expected_audio_revision` を付けて送ります。取り消しは `POST /api/speech_verification/cancel`、タスクの状態は `GET /api/status/speech_verification` です。
+## 完全な例と全ルート一覧
 
-詳細は[生成音声の検証（英語）](API-Reference.md#optional-generated-speech-verification)を参照してください。
-
-## 追加の例
-
-[保存した台本](API-Reference.md#saved-scripts)、[Designer](API-Reference.md#voice-designer)、[Python](API-Reference.md#a-whole-book-from-python)、[JavaScript](API-Reference.md#the-same-from-javascript)の例は英語の正本にあります。新しい機能の正確なリクエスト契約は実行中の `/docs` と `/openapi.json` でも確認してください。
+Dataset Builder の詳細な curl 例、Python / JavaScript による本全体の自動処理コード、および生成音声検証の完全な仕様はすべて[英語の API リファレンス](API-Reference.md)にまとまっており、全 HTTP ルートの自動生成一覧は[英語 README の Routes](../../README.md#routes)で確認できます。

@@ -46,6 +46,7 @@ from typing import BinaryIO, NamedTuple
 try:
     import ebooklib
     from ebooklib import epub
+    from ebooklib.utils import parse_string
     from bs4 import BeautifulSoup, CData, NavigableString
     from bs4.element import RubyParenthesisString, RubyTextString
     from bs4.builder import HTMLParserTreeBuilder
@@ -4776,15 +4777,17 @@ if EPUB_AVAILABLE:
             if navtype == "toc":
                 return
             try:
-                page = epub.parse_html_string(data)
+                super()._parse_nav(data, base_path, navtype=navtype)
             except ParserError:
                 # Empty pages have no page list. Keep the shared TOC result.
                 return
-            nav_nodes = page.xpath("//nav[@*='page-list']")
-            if nav_nodes and nav_nodes[0].find("ol") is None:
+            except (AttributeError, IndexError):
+                # A page list is optional and the app never reads it. EbookLib
+                # fails on one without a direct ``<ol>`` or with a nested list.
+                # Let EbookLib pick the nav: a second copy of its rule missed
+                # ``epub:type="page-list other"`` once 0.21 matched tokens.
                 self.recovered_ordered_list = True
-                return None
-            return super()._parse_nav(data, base_path, navtype=navtype)
+                self.book.pages = []
 
         def recover_manifest_properties(self):
             # EbookLib 0.20 adds one book item for each direct OPF manifest
@@ -4796,15 +4799,15 @@ if EPUB_AVAILABLE:
             for element, item in zip(manifest.iterfind(f"{opf}item"),
                                      self.book.get_items(), strict=True):
                 declared_media_type = element.get('media-type')
-                if declared_media_type is not None and not declared_media_type.strip():
+                if declared_media_type is None or not declared_media_type.strip():
                     # EbookLib's EpubBook.add_item guesses a type from the href
-                    # when the declaration is exactly empty, so an invalid
+                    # when the declaration is missing or empty, so an omitted or
                     # ``media-type=""`` becomes text/html. Restore the blank
                     # declaration: the shared rule is that a blank media type
                     # is not an HTML declaration, and extraction skips the same
                     # item (#2528). Non-empty declared HTML and XHTML keep the
                     # media type EbookLib assigned.
-                    item.media_type = declared_media_type
+                    item.media_type = declared_media_type or ''
                     continue
                 if not hasattr(item, 'properties') and _is_html_document(item.media_type):
                     properties = element.get('properties')
@@ -4909,7 +4912,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
         with zipfile.ZipFile(path) as archive:
-            container = epub.parse_string(archive.read('META-INF/container.xml'))
+            container = parse_string(archive.read('META-INF/container.xml'))
             container_ns = epub.NAMESPACES['CONTAINERNS']
             rootfiles = container.findall(
                 f'.//{{{container_ns}}}rootfile'
@@ -4928,7 +4931,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     opf = f"{{{epub.NAMESPACES['OPF']}}}"
     for xml in (raw,) if repaired == raw else (raw, repaired):
         try:
-            package = epub.parse_string(xml)
+            package = parse_string(xml)
         except (XMLSyntaxError, LookupError, ValueError):
             continue
         manifest = package.find(f'{opf}manifest')
@@ -5003,8 +5006,12 @@ def load_epub(path: str | BinaryIO) -> str:
         visible_text_remains = False
         if not hidden_applies:
             # Give the HTML tokenizer's reading of a text/html chapter to
-            # EbookLib. Malformed XHTML keeps its own CDATA and hidden rules.
+            # EbookLib. Malformed XHTML keeps its own CDATA and hidden rules,
+            # and drops a complete DOCTYPE internal subset before lxml's HTML
+            # parser turns its closing ``]>`` into leading body text (#3036).
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
+            if not html:
+                decoded_text = get_tolerant_xhtml_markup(decoded_text)
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
@@ -5021,8 +5028,6 @@ def load_epub(path: str | BinaryIO) -> str:
                         or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
-            if not html and '<!DOCTYPE' in decoded_text:
-                decoded_text = get_tolerant_xhtml_markup(decoded_text)
         item.content = _utf8_markup(decoded_text)
         if hidden_applies and hidden_scan.omitted:
             item_hidden = hidden_scan.saw_hidden

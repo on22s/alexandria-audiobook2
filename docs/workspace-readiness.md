@@ -1,6 +1,6 @@
 # Workspace readiness facts
 
-The Home workspace uses AA2's existing Script, Voices, Editor and audio/export
+The **Workspace** tab uses AA2's existing Script, Voices, Editor and audio/export
 screens. Continue refreshes the workspace before navigating; it does not start,
 resume or repair work. Book loads retain the existing confirmed library action.
 
@@ -15,7 +15,7 @@ resume or repair work. Book loads retain the existing confirmed library action.
 | Review | `editor_review_facts.get_editor_review_facts` and canonical speech receipt filter | Count current metadata, refused/stale or malformed evidence, unchecked speech, attention flags, drift flags and unknown speakers. Never decode or hash audio, run ASR, load a model or imply a quality pass. |
 | Export | `export_quality_session.get_session_evidence` | Show bounded session checks and failed attempts for the selected book. Output metadata changes invalidate receipts. Checks describe the completed export; within-book script/voice edits do not change the book token and therefore cannot be certified by it. Raw MP3/M4B presence stays unverified. |
 | Polling | `EditorPollSnapshots`, Editor status route, existing task monitor | Reuse the monitor for task controls. Editor status admits/loads Editor chunks and is unsuitable as the workspace's read-only data source. Workspace uses its own observational GET and rejects obsolete browser replies. |
-| History | `run_history.list_runs` / `record_artifact` | History is available in existing run views. Artifact SHA/size describe declared bytes at recording time; they lack a cheap current-file version binding. Do not infer readiness from old hashes or call mutating `mark_interrupted_runs` from Home. |
+| History | `run_history.list_runs` / `record_artifact` | History is available in existing run views. Artifact SHA/size describe declared bytes at recording time; they lack a cheap current-file version binding. Do not infer readiness from old hashes or call mutating `mark_interrupted_runs` from **Workspace**. |
 
 The new view fills missing recovery, saved speech-review and historical export
 facts in the existing cards. It adds no scheduler, task registry, production
@@ -25,7 +25,7 @@ inference and listening remain separate checks; unknown evidence stays unknown.
 ## Walkthrough coverage before navigation changes
 
 - **Creation:** missing script/chunks leaves Script as the next screen. Selecting
-  a script uses canonical cast eligibility, then Editor. Opening Home never
+  a script uses canonical cast eligibility, then Editor. Opening **Workspace** never
   creates chunks. Covered by `test_book_workspace` and the isolated API suite.
 - **Interrupted work:** saved generating/error/missing-file rows remain observed;
   failed/incomplete script manifests offer inspection in Script. Complete or
@@ -46,7 +46,7 @@ inference and listening remain separate checks; unknown evidence stays unknown.
   remain unchecked. Replacing output bytes invalidates the receipt; changing
   books filters it out. Existing export publication still performs byte proofs.
 - **Browser ownership:** real Node DOM tests cover late/queued reads, book
-  invalidation, leaving Home during refresh, malformed evidence, hostile text,
+  invalidation, leaving **Workspace** during refresh, malformed evidence, hostile text,
   failed refresh and navigation. Continue performs GETs only and navigates to
   existing screens. No new mutating action is based on an old workspace card.
 
