@@ -54,7 +54,8 @@ _warned = set()
 def _is_xml_name(name):
     """Say whether an attribute may have the name in XML. HTML allows more."""
     try:
-        ET.fromstring(f'<a{_XML_PREFIXES} {name}=""/>')  # nosec B314 - one empty element
+        # The parser gets one empty element, and no entities.
+        ET.fromstring(f'<a{_XML_PREFIXES} {name}=""/>')  # nosec B314
     except ET.ParseError:
         return False
     return True
