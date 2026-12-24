@@ -2622,6 +2622,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             if nxt < len(text) and _UNSPACED.match(text, nxt):
                                 # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
                                 return _SHAPE_NEUTRAL
+                # `"'All was "good."'`: only a single quote follows this closer.
+                after = position + 1
+                while text.startswith(("'", "’"), after):
+                    after += 1
+                if (after > position + 1 and position > 0 and not text[position - 1].isspace()
+                        and (after >= len(text) or text[after].isspace())):
+                    return _SHAPE_CLOSE
                 if (begins_speech(position) or _is_glued_opener_shaped(text, position)
                         or (position > 0 and position + 1 < len(text)
                             and not text[position - 1].isalnum()
@@ -2647,8 +2654,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 before = position - 1
                 while before >= 0 and _is_inner_space(text[before]):
                     before -= 1
-                return (before >= 0 and before < position - 1 and text[before] == opener
-                        and (position + 1 >= len(text) or text[position + 1].isspace()))
+                return before >= 0 and text[before] == opener
 
             def ends_paragraph(position, opener=opener):
                 after = _skip_spaces(text, position + 1)
@@ -2675,10 +2681,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # digit or a comma, colon or semicolon.
                 if not line_starts.get(position) or position in paragraph_starts:
                     return False
-                before = position - 1
-                while before >= 0 and text[before].isspace():
-                    before -= 1
-                return before >= 0 and (text[before].isalnum() or text[before] in ",;:")
+                return is_introduced(position)
 
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
                                       continued_starts, spacing=spacing, blank_lines=blank_lines):
@@ -2787,7 +2790,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     c1 = cur[1]
                     c2 = inf if stop_cut else cur[2]
                     c3 = inf if blank_cut else cur[3]
-                    c4 = inf if (stop_cut or blank_cut) else cur[4]
+                    c4 = cur[4]
                     c5 = cur[5]
                     c6 = inf if stop_cut else cur[6]
                     c7 = inf if stop_cut else cur[7]
@@ -2842,7 +2845,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             elif soft_wrap:
                                 # A line that breaks inside a sentence is a hard
                                 # wrap, so its first mark can open a quotation.
-                                relax(i + 1, d2_state, c_val + _DEPTH_CONTRA_COST * stride, op, i, state, None)
+                                # Only the first one costs: two would cost more
+                                # than dropping both marks of the outer speech.
+                                wrap_cost = 0 if nested_outer else _DEPTH_CONTRA_COST * stride
+                                relax(i + 1, d2_state, c_val + wrap_cost, op, i, state, None)
                         # 3. Close outer speech (d1 -> 0) when non-empty. A mark in `reopens`
                         # reopens a continued speech and can never close it; a speech that
                         # already nested depth 2 must close on a real closer.
@@ -2869,9 +2875,11 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         if shape != _SHAPE_OPEN:
                             relax(i + 1, d1_state, c_val, cur_open[state], i, state, None)
                         # One mark can close both quotations at the end of a
-                        # paragraph (`he cried, "Come back!"`).
+                        # paragraph (`he cried, "Come back!"`), also after a full
+                        # stop when the next paragraph opens with a mark.
                         if (shape == _SHAPE_CLOSE and ends_paragraph(p)
-                                and is_introduced(seg[i - 1])):
+                                and (is_introduced(seg[i - 1])
+                                     or (i + 1 < n and seg[i + 1] in paragraph_starts))):
                             # Dearer than half a skip pair, so a normal pair before
                             # `,"--narration` stays cheaper; cheaper than a lost opener.
                             relax(i + 1, 0, c_val + 3 * stride // 2, -1, i, state,
@@ -3049,7 +3057,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 first = index - len(verse) - 1
                 if (len(verse) >= 2 and first >= 0 and _is_closer_shaped(text, at)
                         and (is_opener_shaped(text, positions[first])
-                             or (first >= 2 and is_opener_shaped(text, positions[first - 2])
+                             or (by_shape and first >= 2 and is_opener_shaped(text, positions[first - 2])
                                  and not _LINE_BREAK_RE.search(text, positions[first - 2], positions[first])
                                  and bool(text[positions[first] + 1:verse[0]].strip())
                                  and not _LINE_BREAK_RE.search(

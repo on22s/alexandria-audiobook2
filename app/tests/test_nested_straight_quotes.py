@@ -19,6 +19,52 @@ class NestedStraightQuoteTests(unittest.TestCase):
                   '"You must go." So I left the house.\nI did not look back.')
         self.assertEqual(get_speeches(f'"{speech}"'), [speech])
 
+    def test_several_wrapped_quotes_in_one_speech_keep_the_outer_speech(self):
+        for speech in (
+            ('I went to him that night. He said to me,\n"You must go." So I left the house, and he told me,\n'
+             '"Come back." I did not\nlook back.'),
+            ('I went to him that night. He said to me,\n"You must go." So I left the house, and he told me,\n'
+             '"Come back." I did not, and he cried,\n"Stop!" I did not\nlook back.'),
+        ):
+            with self.subTest(speech=speech):
+                self.assertEqual(get_speeches(f'"{speech}"'), [speech])
+        speech = 'It was late.\n\n"I met Tom. He said\n"empty" and then\n"full" and laughed.\n\n"Then I slept,'
+        self.assertEqual(get_speeches(f'"{speech}" said Ben.'), [speech])
+
+    def test_a_single_quote_after_the_last_closer_keeps_a_continued_speech(self):
+        for quote in "'’":
+            for paragraph in (
+                f"'Know it! Why, what is \"Salt\" but a word? All were \"good.\"{quote}",
+                f"'What is it? All of us were \"good.\"{quote}",
+            ):
+                with self.subTest(paragraph=paragraph):
+                    speech = f'{paragraph}\n\n"Well, I laughed at it,'
+                    self.assertEqual(get_speeches(f'"{speech}" said Ben.'), [speech])
+
+    def test_a_continued_speech_can_end_a_paragraph_on_a_quoted_sentence(self):
+        for paragraph in ('I ran home. "Stop!', 'I met Tom. He laughed. "Stop!" I cried. "Come home!'):
+            with self.subTest(paragraph=paragraph):
+                text = f'"{paragraph}"\n\n"Then I slept," said Ann.'
+                self.assertEqual([paragraph, "Then I slept,"],
+                                 [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_shared_closer_ends_the_line_before_the_next_speaker(self):
+        text = '"He cried to me, "Come back!"\n"Did he?" said Ann.\n"Yes."'
+        self.assertEqual(['He cried to me, "Come back!', "Did he?", "Yes."],
+                         [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_colon_before_a_chinese_nested_quote_opens_it(self):
+        text = '"他对我说："走吧。"我就走了。"她说。'
+        self.assertEqual(['他对我说："走吧。"我就走了。'],
+                         [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_raw_bounds_ignore_by_shape_verse_nested_extension(self):
+        text = '"He said to me," so I left." yes\n"She went home.\n"No."'
+        self.assertEqual(
+            ['He said to me,', ' yes\n', 'No.'],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes", strip_edges=False)],
+        )
+
     def test_one_mark_closes_both_quotes_at_a_paragraph_end(self):
         speech = 'I stood there, and he cried out to me, "Come back!'
         self.assertEqual(get_speeches(f'"{speech}"'), [speech])
@@ -53,7 +99,9 @@ class ChineseWordsInsideASpeechTests(unittest.TestCase):
     def test_a_line_that_looks_like_a_tag_does_not_end_a_speech(self):
         long_a = "我们已经在这里等了整整三天，谁也没有来过，外面一直在下雨，路也断了。"
         long_b = "村里的人都说桥已经不能走了，我不相信他们的话，所以一定要自己去看。"
-        for line in ("你不要急，慢慢说。", "老师在等，快点回答！", "外面太吵，出去说。"):
+        # 爸爸说 is a real tag after a closing mark, so no word list can refuse it.
+        for line in ("你不要急，慢慢说。", "老师在等，快点回答！", "外面太吵，出去说。",
+                     "吃完饭，晚上说。", "这件事，爸爸说。"):
             for opener, closer in ('""', "“”", "「」"):
                 with self.subTest(line=line, opener=opener):
                     pairs = "".join(f"{opener}{word}{closer}李雷说。\n\n"

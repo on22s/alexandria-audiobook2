@@ -14095,10 +14095,16 @@
   ]
   , "test_nested_straight_quotes": [
     "tests.test_nested_straight_quotes.ChineseWordsInsideASpeechTests.test_a_line_that_looks_like_a_tag_does_not_end_a_speech"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_colon_before_a_chinese_nested_quote_opens_it"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_continued_speech_can_end_a_paragraph_on_a_quoted_sentence"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_hard_wrap_before_a_nested_quote_keeps_the_outer_speech"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_shared_closer_ends_the_line_before_the_next_speaker"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_single_quote_after_the_last_closer_keeps_a_continued_speech"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_space_may_part_the_two_closers"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_narration_joined_to_a_closer_stays_narration"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_one_mark_closes_both_quotes_at_a_paragraph_end"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_raw_bounds_ignore_by_shape_verse_nested_extension"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_several_wrapped_quotes_in_one_speech_keep_the_outer_speech"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_single_newline_continued_speech_with_nested_quote_keeps_outer_speech"
   ]
   , "test_nickname_batch": [
