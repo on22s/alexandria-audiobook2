@@ -827,9 +827,8 @@ def _get_names_behind(refused, rows, is_free, prior_set, text):
     """Lists of names, one for each person behind the label ``refused``: CLARA HART, HART for PORTER [HART, CLARA HART] (#3974).
 
     ``rows`` has {key: attested label} for each of its reply rows. ``is_free(key)`` is False if another row, part or contest
-    claims a label. The free names of a row stay together, the first full name first. HART goes to CLARA HART of an earlier
-    part, if both are in the row. No other name joins one of an earlier part, because a refused label proves nothing. HART is
-    left out if CLARA HART in its row belongs to another row. A group is several people, so each of its names is a person.
+    claims a label. The names of a row stay together: first a full name, or else a name of an earlier part. HART is left out
+    if CLARA HART in its row belongs to another row. A group is several people, so each of its names is a person.
     THE GUARD counts only if his row has nothing else. Two rows with CLARA HART are one person, but HART can be two people.
     """
     def is_part_of_another(label, labels):
@@ -849,16 +848,10 @@ def _get_names_behind(refused, rows, is_free, prior_set, text):
         if len(person) > 1 and not any(_get_label_kind(label, text) == "name" for label in person.values()):
             continue
         mine = {key: label for key, label in person.items() if is_free(key) and count[key] == 1}
-        known = [label for key, label in mine.items() if key in prior_set and not is_group]
-        taken = person.values() if is_group else [label for key, label in person.items() if key not in mine or key in prior_set]
-        found = {}      # The names for a known name, or for None: a new person.
-        for key, label in mine.items():
-            host = next((other for other in known if _is_part_of(label, other)), None)
-            if key not in prior_set and (host or not is_part_of_another(label, taken)):
-                found.setdefault(label if is_group else host, []).append(label)
-        for host, labels in found.items():
-            lead = host or min(labels, key=lambda label: is_part_of_another(label, labels))
-            result.append([lead, *(label for label in labels if label != lead)])
+        taken = [label for key, label in person.items() if key not in mine]
+        labels = [label for label in mine.values() if not is_part_of_another(label, person.values() if is_group else taken)]
+        labels = sorted(labels, key=lambda label: (is_part_of_another(label, mine.values()), get_speaker_identity_key(label) not in prior_set))
+        result += [[label] for label in labels] if is_group else [labels] if labels else []
     return result
 
 
@@ -921,10 +914,11 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
                 people = _get_names_behind(
                     name, [get_good_labels(its) for _, _, other, its in normalized_rows if other == claimant],
                     lambda key, own=frozenset({claimant}): claims[key] == own and key not in contested_set, prior_set, source_text)
-                kept_cast += [{**item, "name": lead, "aliases": []} for lead, *_ in people]
+                kept_cast += [{**item, "name": lead, "aliases": []} for lead, *_ in people if get_speaker_identity_key(lead) not in prior_set]
                 # One more alias can make a reply fail. So the others wait for get_cast_with_held_aliases.
-                dropped_aliases += [(other, lead, _HELD_NAME_REASON) for lead, *others in people for other in others]
-                behind_refused[claimant] = {get_speaker_identity_key(label) for person in people for label in person}
+                dropped_aliases += [(other, lead, _HELD_NAME_REASON) for lead, *others in people for other in others
+                                    if get_speaker_identity_key(other) not in prior_set]
+                behind_refused[claimant] = {get_speaker_identity_key(label) for person in people for label in person} - prior_set
             dropped_aliases += [(alias, name, "its character's name is not attested")
                                 for alias, key in aliases if key not in behind_refused[claimant]]
             continue
@@ -1492,7 +1486,7 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         lead = next((label for label in its_names if get_speaker_identity_key(label) == cast_name), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
         if strange:     # HART can be a name of TOBY too. So a new name leads the row, or CLARA HART becomes Toby.
-            strange.sort(key=lambda key: key in known)
+            strange.sort(key=lambda key: (key in known, any(_is_part_of(own[key], own[other]) for other in leads if other != key)))
             named.append({**row, "name": own[strange[0]], "aliases": [own[key] for key in strange[1:]]})
     return named, described, dropped
 

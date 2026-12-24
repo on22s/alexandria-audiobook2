@@ -116,7 +116,10 @@ PARTS = {
                   [(CROWD, ["CLARA HART", "MABEL", "HART"])]], [], ["CLARA HART", f"TOBY HART|{GUARD}|{CROWD}", "MILES"], 0),
     "#3974 a refused label before two names": (ENGLISH, [[(COOK, ["HART", "CLARA HART"])], []], [], ["CLARA HART|HART"], 0),
     "#3974 a refused label before a known name": (
-        ENGLISH, [[("CLARA HART", [])], [(COOK, ["HART", "CLARA HART", "MABEL"])]], [], ["CLARA HART|HART", "MABEL"], 0),
+        ENGLISH, [[("CLARA HART", [])], [(COOK, ["HART", "CLARA HART", "MABEL"])]], [], ["CLARA HART|HART|MABEL"], 0),
+    "#3974 a refused label before a known short name": (ENGLISH, [[("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["TOBY|HART"], 0),
+    "#3974 a refused label before a name that somebody else has too": (
+        ENGLISH, [[("ONE OF THE CROWD", ["MABEL", "HART"]), ("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["ONE OF THE CROWD", "MABEL", "TOBY"], 0),
     "#3974 a refused group with a known name": (
         ENGLISH, [[("CLARA HART", [])], [("THE HARTS", ["CLARA HART", "HART", "TOBY"])]], [], ["CLARA HART", "TOBY"], 0),
     "#3974 a refused label before a known relative": (
