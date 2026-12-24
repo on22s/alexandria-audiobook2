@@ -140,25 +140,13 @@ class SpeechSymbolDispatchTests(unittest.TestCase):
         self.assertEqual(original, chunks)
 
     def test_scene_rules_match_chunk_pauses_and_direct_normalized_boundaries(self):
-        inline_mid_sentence = set(DASH_SIGNS) | {'·', '█', '○', '●'}
-        for divider in sorted(SCENE_BREAK_CHARS - inline_mid_sentence) + ['***', '___', '*_*', '* * *', '🐉 🐉 🐉']:
+        for divider in sorted(SCENE_BREAK_CHARS - set(DASH_SIGNS)) + ['***', '___', '*_*', '* * *', '🐉 🐉 🐉']:
             with self.subTest(divider=divider):
                 source = f'Alpha {divider} Beta'
                 parts = get_speakable_entries([{'speaker': 'A', 'text': source, 'instruct': ''}])
                 self.assertEqual(['Alpha', 'Beta'], [part['text'] for part in parts])
                 self.assertGreater(parts[0].get('pause_after', 0), 0)
                 self.assertEqual('Alpha. Beta.', speech_text.normalize_for_speech(source))
-        for sign in ('·', '█', '○', '●'):
-            with self.subTest(inline_sign=sign):  # mid-sentence redaction / middle dot makes no scene break (#3833)
-                parts = get_speakable_entries([{'speaker': 'A', 'text': f'Alpha {sign} Beta', 'instruct': ''}])
-                self.assertEqual(['Alpha Beta'], [part['text'] for part in parts])
-                self.assertIsNone(parts[0].get('pause_after'))
-                self.assertEqual('Alpha Beta.', speech_text.normalize_for_speech(f'Alpha {sign} Beta'))
-            with self.subTest(divider_sign=sign):  # between finished sentences it still divides
-                parts = get_speakable_entries([{'speaker': 'A', 'text': f'Alpha. {sign} Beta.', 'instruct': ''}])
-                self.assertEqual(['Alpha.', 'Beta.'], [part['text'] for part in parts])
-                self.assertGreater(parts[0].get('pause_after', 0), 0)
-                self.assertEqual('Alpha. Beta.', speech_text.normalize_for_speech(f'Alpha. {sign} Beta.'))
         for sign in DASH_SIGNS:
             with self.subTest(dash=sign):  # one free sign is a dash (#3768)
                 parts = get_speakable_entries([{'speaker': 'A', 'text': f'Alpha {sign} Beta', 'instruct': ''}])
@@ -183,27 +171,18 @@ class SpeechSymbolDispatchTests(unittest.TestCase):
                 self.assertIn(glyph, drops[0]['symbols'])
                 self.assertEqual(original, entry)
 
-    def test_spaced_music_notes_are_stripped_from_sung_lines(self):
-        """Spaced runs of music notes at both edges strip cleanly without touching mid-line notes (#3935)."""
-        from project import group_into_chunks
-        from speech_policy import extract_delivery_cues
+    def test_spaced_music_notes_leave_a_sung_line(self):
+        """The notes around a song can have spaces between them (#3935)."""
         for source, expected in (
             ('♪ La la ♪', 'La la'),
             ('♪♪ La la ♪♪', 'La la'),
             ('♪ ♪ La la ♪ ♪', 'La la'),
             ('♫ ♪ La la ♪ ♫', 'La la'),
             ('♪\u3000♪ らら ♪\u3000♪', 'らら'),
-            ('♪ ♫ 歌声 ♫ ♪', '歌声'),
+            ('♪ La ♪ la ♪', 'La ♪ la'),
         ):
             with self.subTest(source=source):
-                cleaned, hints = extract_delivery_cues(source)
-                self.assertEqual(expected, cleaned)
-                self.assertEqual([SUNG_HINT], hints)
-                chunks = group_into_chunks([{'speaker': 'A', 'text': source, 'instruct': ''}])
-                self.assertEqual(1, len(chunks))
-                self.assertEqual(expected, chunks[0]['text'])
-                self.assertIn(SUNG_HINT, chunks[0]['instruct'])
-        # Mid-line and lone music notes stay untouched.
-        self.assertEqual(('La ♪ la', [SUNG_HINT]), extract_delivery_cues('♪ La ♪ la ♪'))
-        self.assertEqual(('He hummed ♪ softly.', []), extract_delivery_cues('He hummed ♪ softly.'))
-
+                part, = get_speakable_entries([{'speaker': 'A', 'text': source, 'instruct': ''}])
+                self.assertEqual((expected, SUNG_HINT), (part['text'], part['instruct']))
+        part, = get_speakable_entries([{'speaker': 'A', 'text': 'He hummed ♪ ♪ softly.', 'instruct': ''}])
+        self.assertEqual(('He hummed ♪ ♪ softly.', ''), (part['text'], part['instruct']))

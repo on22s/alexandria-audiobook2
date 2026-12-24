@@ -1624,6 +1624,16 @@ def _get_structure_hint(elements):
     return " " + " ".join(hints) if hints else ""
 
 
+def _get_labels_before_words(labels, segment_words):
+    """Move the navigation labels of a silent ornament to the next segment with words, or to the end."""
+    moved = {}
+    for index, names in sorted((labels or {}).items()):
+        while index < len(segment_words) and not segment_words[index]:
+            index += 1
+        moved.setdefault(index, []).extend(names)
+    return moved
+
+
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
@@ -1701,6 +1711,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     # EPUB text is compared as it would be spoken (#1844), the way every
     # script chunk was: prepared_text is already speech-prepared.
     segment_words = [get_spoken_words(segment["text"]) for segment in spine_segments]
+    optional_titles = _get_labels_before_words(optional_titles, segment_words)
     inserted_titles = None
     skipped_labels = {}
     mapping = []
@@ -1810,7 +1821,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     mapped_spoken = candidate_spoken
         if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
             title_words = get_spoken_words(title)
-            labels = (optional_titles or {}).get(segment_index, ())
+            labels = optional_titles.get(segment_index, ())
             first_chunk = script_words[cursor]
             if (title_words and len(first_chunk) > len(title_words)
                     and first_chunk[:len(title_words)] == title_words
@@ -1829,7 +1840,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             if not members and inserted_titles is None and get_inserted_titles is not None:
                 # A span can reach a label several chunks past the cursor.
                 # Cache the document's insertions independently of that cursor.
-                inserted_titles = get_inserted_titles()
+                inserted_titles = _get_labels_before_words(get_inserted_titles(), segment_words)
             if not members and allow_span and inserted_titles:
                 # A single chunk can cover the preceding paragraph, an
                 # inserted title and its paragraph. Require exact book order
@@ -1847,7 +1858,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if still_open:
                     break
                 continue
-            titles = (optional_titles or {}).get(segment_index, ())
+            titles = optional_titles.get(segment_index, ())
             actual_titles = (inserted_titles or {}).get(segment_index, ())
             skipped = skipped_labels.get(segment_index, ())
             if any(get_spoken_words(label) == script_words[cursor]
@@ -1909,7 +1920,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             row["spoken_text"] = mapped_spoken
         mapping.append(row)
         cursor = end_candidate
-    if cursor == start and not mapping and len(consumed) == initial_consumed_count:
+    for label in optional_titles.get(len(segment_words), ()):
+        if script_words[cursor:cursor + 1] == [get_spoken_words(label)]:
+            cursor += 1  # Only a silent ornament follows this title in its file.
+    if cursor == start and not mapping and len(consumed) == initial_consumed_count and any(segment_words):
         raise ValueError("No spine text could be synchronized.")
     if require_full_coverage:
         used = {index for row in mapping for index in row["chunk_indexes"]}

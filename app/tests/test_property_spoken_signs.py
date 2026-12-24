@@ -4,7 +4,6 @@ All inputs are synthetic across English, Chinese, and Japanese. Bounded and
 deterministic in CI via ``tests.hypothesis_profile``.
 """
 import sys
-import time
 import unittest
 
 from hypothesis import example, given, strategies as st
@@ -35,6 +34,7 @@ JA_PARAS = st.sampled_from((
     "三○一号室で待っている。",
 ))
 ANY_PARA = st.one_of(EN_PARAS, ZH_PARAS, JA_PARAS)
+WORDS = st.sampled_from(("Milk", "Eggs", "Bread", "He drank", "the milk", "and left.", "3 lamps", "牛乳", "パン", "молоко", "“No”", "the end"))
 
 ORNAMENT_LINES = st.sampled_from((
     "———", "—————", "--------", "- - -", "–––",
@@ -207,35 +207,22 @@ class SpokenSignPropertyTests(unittest.TestCase):
         self.assertEqual(once_inline, sp.get_inline_sign_text(once_inline))
         once_spoken = stext.normalize_for_speech(text)
         self.assertEqual(once_spoken, stext.normalize_for_speech(once_spoken))
-        cued, _ = sp.extract_delivery_cues(text)
+        cued, _ = sp.extract_delivery_cues(once_inline)
         self.assertEqual((cued, []), sp.extract_delivery_cues(cued))
         spaced, _ = sp.get_spoken_text_spacing(text)
         self.assertEqual((spaced, 0), sp.get_spoken_text_spacing(spaced))
 
-    @example(size=12000, kind="spaces")
-    @example(size=12000, kind="music")
-    @example(size=12000, kind="dashes")
-    @given(size=st.sampled_from((4000, 8000, 12000)), kind=st.sampled_from(("spaces", "music", "dashes", "ornaments")))
-    def test_no_quadratic_time_on_long_runs(self, size, kind):
-        """Long runs of spaces, music notes, dashes, or ornaments stay fast and linear."""
-        started = time.perf_counter()
-        if kind == "spaces":
-            sample = "a" + " " * size + "b"
-            self.assertEqual((sample, 0), sp.get_spoken_text_spacing(sample))
-        elif kind == "music":
-            sample = "♪" + " " * size + "la" + " " * size + "♪"
-            cleaned, hints = sp.extract_delivery_cues(sample)
-            self.assertEqual(("la", [sp.SUNG_HINT]), (cleaned, hints))
-        elif kind == "dashes":
-            sample = "He left.\n" + "—" * size + "\nShe stayed."
-            self.assertIn(sp.SCENE_BREAK_MARKER, sp.get_inline_sign_text(sample))
-        else:
-            sample = "He left. " + " " * size + "Mr. *** was old."
-            result = sp.get_inline_sign_text(sample)
-            self.assertNotIn("*", result)
-            self.assertIn("Mr.", result)
-            self.assertIn("was old.", result)
-        self.assertLess(time.perf_counter() - started, 1.5, (size, kind))
+    @example(before="Milk", sign="●", after="Eggs")
+    @example(before="Home", sign="·", after="About")
+    @example(before="He drank", sign="―", after="and left.")
+    @given(before=WORDS, sign=st.sampled_from("●○◆■□•·☆★♥▲※✦*_~|─—"), after=WORDS)
+    def test_a_sign_between_words_is_read_as_before(self, before, sign, after):
+        """No issue asks for another reading of one sign between two words, as in a list."""
+        text = f"{before} {sign} {after}"
+        self.assertEqual(*(
+            [(row["text"], row.get("pause_after"), stext.get_speech_normalization(row["text"], policy)["text"])
+             for row in project.group_into_chunks([{"speaker": "NARRATOR", "text": text}], contextual_breaks=policy)]
+            for policy in (sp.SIGNS_OF_3768, True)))
 
 
 if __name__ == "__main__":

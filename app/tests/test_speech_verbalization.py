@@ -122,7 +122,11 @@ class VerbalizationTest(unittest.TestCase):
             ("I ❤️ you!", "I heart you!"),
             ("I ♥️ you!", "I heart you!"),
             ("I ❤ you!", "I heart you!"),
+            ("I ❤︎ you!", "I heart you!"),
             ("⚔️ The Storm ⚔️", "The Storm."),
+            ("Note ↩︎ ends.", "Note ends."),
+            ("He was ❤️‍🔥 today.", "He was today."),
+            ("Press 1️⃣ now.", "Press 1 now."),
             ("A 🧙‍♂️ walked.", "A walked."),
             ("She saw 🏳️‍🌈 today.", "She saw today."),
         ):
@@ -132,9 +136,9 @@ class VerbalizationTest(unittest.TestCase):
                 self.assertNotIn("\ufe0e", spoken)
                 self.assertNotIn("\ufe0f", spoken)
                 self.assertNotIn("\u200d", spoken)
+                self.assertNotIn("\u20e3", spoken)
         # Non-emoji scripts that use U+200D inside a word keep it intact.
         self.assertIn("\u200d", normalize_for_speech("क्\u200dष"))
-
 
 
 if __name__ == "__main__":

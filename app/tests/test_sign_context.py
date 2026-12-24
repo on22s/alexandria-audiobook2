@@ -14,7 +14,7 @@ from epub_readaloud import get_spoken_words, map_spine_to_chunks
 from project import EXPLICIT_SILENCE_MS, ProjectManager, group_into_chunks
 from scene_breaks import is_scene_break_ornament
 from speaker_traits import get_persona_state_chunk_indices
-from speech_policy import SPEECH_BREAKS, get_inline_sign_text, get_scene_break_text, has_former_scene_break
+from speech_policy import SIGNS_OF_3768, SPEECH_BREAKS, get_inline_sign_text, get_scene_break_text, has_former_scene_break
 from speech_text import get_speech_risks, normalize_for_speech
 import stored_company_grouping
 from tts import compute_timeline
@@ -403,11 +403,14 @@ class SignContextTests(unittest.TestCase):
             ("三○一号室で待っている。", "三〇一号室で待っている。"),
             ("二○○○年になった。", "二〇〇〇年になった。"),
             ("第一百○三章。", "第一百〇三章。"),
+            ("一九三○至一九四○", "一九三〇至一九四〇"),  # any word can follow one zero, or nothing
+            ("他跑了三○公里。", "他跑了三〇公里。"),
+            ("他二○岁。", "他二〇岁。"),
         ):
             with self.subTest(source=source):
                 self.assertEqual([(expected, None)], get_takes(source))
-                self.assertEqual(expected, normalize_for_speech(source))
-        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二"):
+                self.assertEqual(expected, normalize_for_speech(source).removesuffix("." if expected[-1] == "〇" else ""))
+        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二", "第一○○中学", "他有二十○个。"):
             with self.subTest(guard=guard):
                 self.assertNotIn("〇", normalize_for_speech(guard))
         self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
@@ -432,10 +435,10 @@ class SignContextTests(unittest.TestCase):
     def test_ornament_and_emoji_dividers_pause_without_speaking(self):
         """Standalone dashes, ornaments, halfwidth marks, stars/hearts and ⭐/❤ runs divide silently (#3832,#3834,#3877,#3878,#3934)."""
         for line in (
-            "———", "—————", "--------", "- - -", "–––",
+            "———", "—————", "--------", "- - -", "–––", "−−−", "－－－",
             "＊\u3000＊\u3000＊", "※", "⁂", "・・・", "❦", "✦ ✦ ✦", "◎", "▼", "═══════", "~~~~", "～～～～",
             "――☆――", "♥ ◆ ♥", "☆─☆─☆", "☆・☆ ─",
-            "*:･ﾟ✧*:･ﾟ✧", "*｡ﾟ*", "*｡ﾞ*",
+            "*:･ﾟ✧*:･ﾟ✧", "*｡ﾟ*", "*｡ﾞ*", "ﾞ", "｡ﾟ+.ﾟ｡",
             "⭐⭐⭐", "❤️❤️❤️", "❤❤❤", "♥♥♥",
         ):
             with self.subTest(line=line):
@@ -443,8 +446,9 @@ class SignContextTests(unittest.TestCase):
                 self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], get_takes(text))
                 self.assertTrue(is_scene_break_ornament(line), line)
                 self.assertEqual([], get_spoken_words(line), line)
-                self.assertEqual("He left. She stayed.", normalize_for_speech(text))
+                self.assertEqual("He left. She stayed.".split(), normalize_for_speech(text).split())
                 self.assertEqual([], project.get_speakable_entries([entry(line)]))
+                self.assertEqual(["", ""], [row["instruct"] for row in group_into_chunks([entry(text)])])
         # Mid-line emoji runs of ⭐ and ❤ also divide.
         for mid in ("End. ⭐⭐⭐ Start.", "End. ❤❤❤ Start.", "End. ❤️❤️❤️ Start."):
             with self.subTest(mid=mid):
@@ -455,18 +459,16 @@ class SignContextTests(unittest.TestCase):
                 takes = get_takes(f"He left.\n{framed}\nShe stayed.")
                 self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("The Storm", EXPLICIT_SILENCE_MS), ("She stayed.", None)], takes)
         # Guards: single dash, silent replies, lone ♥/❤/⭐, elongation ~, inline ・, and real halfwidth kana words stay intact.
-        for non_divider in ("—", "--", "——", "…", "“…”", "「……」"):
+        for non_divider in ("—", "--", "——", "…", "“…”", "「……」", "・", "～", "・・"):
             with self.subTest(non_divider=non_divider):
                 self.assertFalse(is_scene_break_ornament(non_divider), non_divider)
+                self.assertEqual(1, len(get_takes(f"He left.\n{non_divider}\nShe stayed.")))
+        self.assertEqual([("good food", None)], get_takes("good⭐⭐⭐food"))  # a rating or a word next to it stays
+        self.assertEqual([("He gave   to it.".split(), None)], [(text.split(), pause) for text, pause in get_takes("He gave ⭐⭐⭐ to it.")])
         self.assertEqual("I heart you!", normalize_for_speech("I ♥ you!"))
         self.assertEqual("I heart you!", normalize_for_speech("I ❤ you!"))
         self.assertEqual("I heart you!", normalize_for_speech("I ❤️ you!"))
         self.assertEqual([("彼はﾊﾟﾝを食べた。", None)], get_takes("彼はﾊﾟﾝを食べた。"))
-        # Standalone ~~~~ must not inject ELONGATION_HINT.
-        from speech_text import get_speech_preparation
-        prep_wave = get_speech_preparation("He left.\n\n~~~~\n\nShe stayed.")
-        self.assertEqual("He left. She stayed.", prep_wave["text"])
-        self.assertIsNone(prep_wave["instruct"])
 
     def test_inline_signs_inside_sentences_make_no_scene_break(self):
         """Abbreviations, redacted names, middle dots, math, spaced italic closers, quotes and script stops (#3833)."""
@@ -499,6 +501,20 @@ class SignContextTests(unittest.TestCase):
             ("“Go!” ────── She stayed.", ["“Go!”", "She stayed."]),
             ("He left. * She stayed.", ["He left.", "She stayed."]),
             ("* item one\n* item two", ["item one", "item two"]),
+            # A sign between words, as in a list, pauses as before.
+            ("Milk ● Eggs ● Bread", ["Milk", "Eggs", "Bread"]),
+            ("Home · About", ["Home", "About"]),
+            ("第一章 · 风起", ["第一章", "风起"]),
+            ("The █ sign.", ["The", "sign."]),
+            # These abbreviations also end a sentence.
+            ("He was John Jones Jr. *** The next day it rained.", ["He was John Jones Jr.", "The next day it rained."]),
+            ("Elm St. *** The next day it rained.", ["Elm St.", "The next day it rained."]),
+            ("At 5 P.M. *** The next day it rained.", ["At 5 P.M.", "The next day it rained."]),
+            ("He had seen the Rev. * * * The next day it rained.", ["He had seen the Rev.", "The next day it rained."]),
+            # A paragraph without its closing mark is no open quotation.
+            ("“It was late. ─── The scene changed. “Go,” he said.", ["“It was late.", "The scene changed. “Go,” he said."]),
+            ("वह गया। ─── वह रुकी।", ["वह गया।", "वह रुकी।"]),
+            ("“How kind!” * He left.", ["“How kind!”", "He left."]),
         ):
             with self.subTest(guard=source):
                 pauses = [EXPLICIT_SILENCE_MS] * (len(takes) - 1) + [None]
@@ -530,11 +546,6 @@ class SignContextTests(unittest.TestCase):
         ):
             with self.subTest(ambiguous=ambiguous):
                 self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{ambiguous}\nShe stayed.")])
-
-
-
-
-
 
 
 class SavedBreakLayoutTests(unittest.TestCase):
@@ -646,61 +657,16 @@ class SavedBreakLayoutTests(unittest.TestCase):
             self.assertEqual((len(rows), [0, 1, 2]), (cursor, [row["segment_index"] for row in mapping]))
 
     def test_no_word_changes_between_the_rules(self):
-        # Standalone ornament lines with ☆/♥ stopped speaking "star"/"heart" (#3877);
-        # older saved recordings keep read-along compatibility via map_spine_to_chunks.
-        silenced_ornaments = {
-            "He left.\n♥ ◆ ♥\nShe stayed.",
-            "He left.\n――☆――\nShe stayed.",
-            "He left.\n☆─☆\nShe stayed.",
-            "He left.\n☆・☆ ─\nShe stayed.",
-        }
-        for text in [text for text, _ in DASHES + SILENT_MARKS + DIVIDERS if text not in silenced_ornaments]:
-            former = [word for take, _ in get_takes(text, contextual_breaks=False) for word in get_spoken_words(take)]
-            self.assertEqual(former, [word for take, _ in get_takes(text) for word in get_spoken_words(take)], text)
-
-    def test_read_along_fits_old_main_recordings_and_new_silent_dividers(self):
-        """Books recorded on main (with star/heart/･ﾟ/missing 〇/missing ❤️) still synchronize in read-along."""
-        cases = (
-            (["He left.", "――☆――", "She stayed."], ["He left.", "star.", "She stayed."]),
-            (["He left.", "――☆――", "She stayed."], ["He left.", "She stayed."]),
-            (["He left.\n♥ ◆ ♥\nShe stayed."], ["He left. heart.", "heart She stayed."]),
-            (["He left.\n♥ ◆ ♥\nShe stayed."], ["He left.", "She stayed."]),
-            (["He left.", "*:･ﾟ✧*:･ﾟ✧", "She stayed."], ["He left.", "･ﾟ.", "･ﾟ.", "She stayed."]),
-            (["He left.", "*:･ﾟ✧*:･ﾟ✧", "She stayed."], ["He left.", "She stayed."]),
-            (["*♥* The Storm *♥*"], ["heart.", "The Storm.", "heart."]),
-            (["*♥* The Storm *♥*"], ["The Storm."]),
-            (["I ❤️ you!"], ["I \ufe0f you!"]),
-            (["I ❤️ you!"], ["I heart you!"]),
-            (["那是一九○三年的事。"], ["那是一九 三年的事。"]),
-            (["那是一九○三年的事。"], ["那是一九〇三年的事。"]),
-        )
-        for spine_texts, recorded_texts in cases:
-            with self.subTest(spine=spine_texts, recorded=recorded_texts):
-                spine = [{"fragment": None, "text": text} for text in spine_texts]
-                spoken = [{"index": i, "prepared_text": text, "start_frame": i * 24000,
-                           "end_frame": (i + 1) * 24000, "sample_rate": 24000}
-                          for i, text in enumerate(recorded_texts)]
-                mapping, cursor, _ = map_spine_to_chunks(spine, spoken, require_full_coverage=True)
-                self.assertEqual(len(recorded_texts), cursor)
-                self.assertTrue(mapping)
-        # Span group where one old main chunk spans multiple segments containing ❤️ and ○.
-        span_spine = [{"fragment": None, "text": text}
-                      for text in ("I ❤️ you!", "那是一九○三年的事。", "Mr. *** was old.")]
-        span_spoken = [
-            {"index": 0, "prepared_text": "I \ufe0f you! 那是一九 三年的事。 Mr.",
-             "start_frame": 0, "end_frame": 24000, "sample_rate": 24000},
-            {"index": 1, "prepared_text": "was old.",
-             "start_frame": 24000, "end_frame": 48000, "sample_rate": 24000},
-        ]
-        mapping, cursor, _ = map_spine_to_chunks(span_spine, span_spoken, allow_span=True, require_full_coverage=True)
-        self.assertEqual((2, [0, 1, 2]), (cursor, [row["segment_index"] for row in mapping]))
-        # Genuine word differences still refuse cleanly.
-        with self.assertRaises(ValueError):
-            map_spine_to_chunks(
-                [{"fragment": None, "text": "I ❤️ you!"}],
-                [{"index": 0, "prepared_text": "I hate you!", "start_frame": 0, "end_frame": 24000, "sample_rate": 24000}],
-                require_full_coverage=True,
-            )
+        """The two former rules say the same words. Today only the star or heart of an ornament is silent (#3877)."""
+        def get_words(text, **options):
+            return [word for take, _ in get_takes(text, **options) for word in get_spoken_words(take)]
+        for text in [text for text, _ in DASHES + SILENT_MARKS + DIVIDERS]:
+            former = get_words(text, contextual_breaks=False)
+            self.assertEqual(former, get_words(text, contextual_breaks=SIGNS_OF_3768), text)
+            if any(set(line) & set("☆♥") and is_scene_break_ornament(line) for line in text.split("\n")):
+                self.assertTrue({"star", "heart"} & set(former), text)
+                former = [word for word in former if word not in ("star", "heart")]
+            self.assertEqual(former, get_words(text), text)
 
     def test_the_first_heading_of_a_spoken_entry_is_cut_with_the_same_rule(self):
         script = [entry("Chapter 3: The Gate\n\nIt was─a lamp.\n\n──────\n\n“No──” she said.", spoken=True)]

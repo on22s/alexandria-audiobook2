@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import compare_attribution_arms as compare
 import speech_policy
+import speech_text
 
 
 class RepeatedWorkEfficiencyTests(unittest.TestCase):
@@ -55,8 +56,24 @@ class RepeatedWorkEfficiencyTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, speech_policy.get_spoken_text_spacing(source))
-        long_spaces = 'a' + ' ' * 20000 + 'b'
-        started = time.perf_counter()
-        self.assertEqual((long_spaces, 0), speech_policy.get_spoken_text_spacing(long_spaces))
-        self.assertLess(time.perf_counter() - started, 0.5)
 
+    def test_long_rows_of_signs_and_spaces_take_linear_time(self):
+        """Twice the text may take twice the time. On quadratic rules it takes four times as long (#3926)."""
+        spoken = speech_text.normalize_for_speech
+        inline = speech_policy.get_inline_sign_text
+        for rule, text in (
+            (speech_policy.get_spoken_text_spacing, 'a{}b'), (spoken, 'He left.{}x'), (inline, '♪{}la'),
+            *((inline, row) for row in ('_a! _ ', 'a. ─── ', '“a! ─── ', '“', 'a. ⭐⭐ B', '⭐ ', '❤️ ', '○', '█ a ', '* a ', '. ')),
+            (spoken, '⭐ '), (spoken, '🧙\u200d'),
+        ):
+            with self.subTest(rule=rule.__name__, text=text):
+                seconds = []
+                for size in (4000, 8000, 16000):
+                    long_text = text.format(' ' * size) if '{}' in text else 'He left. ' + text * (size // len(text)) + 'x'
+                    times = []
+                    for _ in range(3):
+                        started = time.process_time()
+                        rule(long_text)
+                        times.append(time.process_time() - started)
+                    seconds.append(min(times))
+                self.assertLess(seconds[2], 8 * seconds[0] + 0.05, seconds)

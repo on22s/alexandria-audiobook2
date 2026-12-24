@@ -185,7 +185,7 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
             normalized = normalized.replace(symbol, get_spoken_word_text(word))
             transformations.append({"type": "spoken_symbol" if word else "dropped_reference_mark",
                                     "symbol": symbol, "replacement": word})
-    normalized = re.sub(r"\s*" + re.escape(SCENE_BREAK_MARKER) + r"\s*", ". ", normalized)
+    normalized = re.sub(rf"(?:(?<!\s)\s+)?{SCENE_BREAK_MARKER}\s*", ". ", normalized)
     # Money with cents, rising ranges and slash dates (#1546), before symbols.
     normalized, number_transformations = verbalize_numbers(normalized, get_book_date_order())
     transformations.extend(number_transformations)

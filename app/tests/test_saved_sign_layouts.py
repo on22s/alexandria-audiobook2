@@ -1,0 +1,144 @@
+"""A book that was cut before the sign rules of #3831 and later issues keeps its layout, its audio and its read-along.
+
+SAVED holds what `project.group_into_chunks` gave at commit 401dd3035, the last one without those rules.
+"""
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from delivery_review import get_delivery_retry_chunks
+import epub_readaloud
+import project
+from project import ProjectManager, get_sign_readings, group_into_chunks
+from project_scope_partition import get_scope_partition
+from readalong_export import build_epub_export
+from speaker_traits import get_persona_state_chunk_indices
+from speech_policy import SIGNS_OF_3768, is_read_as_in_3768
+from speech_text import get_speech_preparation
+from stored_company_grouping import find_stored_chunk_grouping
+from tests import test_readalong_r4
+from tests.test_readaloud_source_normalization import _make_epub
+
+JOINED, ENTRIES = "\n\n", None  # one script entry with every paragraph, or one entry for each
+# (entries, paragraphs, [(text of the chunk, pause after it)]). Each script ends with LAST.
+LAST = {"speaker": "ANN", "instruct": "", "text": "I am old."}
+SAVED = [
+    (JOINED, ['He left.', '♥ ◆ ♥', 'She stayed.'],
+     [('He left. heart', 1000), ('heart She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '――☆――', 'She stayed.'],
+     [('He left.', 1000), ('star', 1000), ('She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '☆─☆─☆', 'She stayed.'],
+     [('He left. star', 1000), ('star', 1000), ('star She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '*:･ﾟ✧*:･ﾟ✧', 'She stayed.'],
+     [('He left.', 1000), ('･ﾟ', 1000), ('･ﾟ', 1000), ('She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['He left.', '*:･ﾟ✧*:･ﾟ✧', 'She stayed.'],
+     [('He left.', 1000), ('･ﾟ', 1000), ('･ﾟ', 1000), ('She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '❦', 'She stayed.'],
+     [('He left. ❦ She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '———', 'She stayed.'],
+     [('He left. ——— She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '＊\u3000＊\u3000＊', 'She stayed.'],
+     [('He left. ＊ ＊ ＊ She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '❤️', '❤️', '☆', 'She stayed.'],
+     [('He left. ❤️ ❤️ star She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['He left.', '❤️', 'She stayed.'],
+     [('He left.', 500), ('She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['*♥* The Storm *♥*', 'He left.'],
+     [('heart', 1000), ('The Storm', 1000), ('heart', 1000), ('He left.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '**※ The Storm ※**', 'She stayed.'],
+     [('He left. ※ The Storm ※ She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '（○○と○○）', 'She stayed.'],
+     [('He left. （', 1000), ('と', 1000), ('） She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['I ❤️ you!', 'She left.'],
+     [('I ❤️ you! She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['I love you ❤️❤️❤️ so much.', 'She left.'],
+     [('I love you ❤️❤️❤️ so much. She left.', None), ('I am old.', None)]),
+    (JOINED, ['He left. ⭐⭐⭐ She stayed.', 'Then he slept.'],
+     [('He left. ⭐⭐⭐ She stayed. Then he slept.', None), ('I am old.', None)]),
+    (ENTRIES, ['That was in 一九○三年.', 'She left.'],
+     [('That was in 一九 三年. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['A 🧙\u200d♂️ walked.', 'Press 1️⃣ now.'],
+     [('A 🧙\u200d♂️ walked. Press 1️⃣ now.', None), ('I am old.', None)]),
+    (ENTRIES, ['Mr. *** was old.', 'She left.'],
+     [('Mr.', 1000), ('was old. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['Agent ███ was here.', 'She left.'],
+     [('Agent', 1000), ('was here. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['哈利 · 波特笑了。', '他走了。'],
+     [('哈利', 1000), ('波特笑了。 他走了。', None), ('I am old.', None)]),
+    (ENTRIES, ['He wrote 5 * 3 = 15.', 'She left.'],
+     [('He wrote 5', 1000), ('3 = 15. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['He read _Emma! _ and left.', 'She left.'],
+     [('He read _Emma!', 1000), ('and left. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['“How kind!” * he said.', 'She left.'],
+     [('“How kind!”', 1000), ('he said. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['“Wait! ─── No!” he said.', 'She left.'],
+     [('“Wait!', 1000), ('No!” he said. She left.', None), ('I am old.', None)]),
+    (ENTRIES, ['He read □؟ Then he left.', 'She left.'],
+     [('He read', 1000), ('؟ Then he left. She left.', None), ('I am old.', None)]),
+    (JOINED, ['♪ ♪ La la ♪ ♪', 'She sang.'],
+     [('♪ ♪ La la ♪ ♪ She sang.', None), ('I am old.', None)]),
+]
+SILENT_IN_MAIN = "\ufe0f"  # "❤️" was dropped and left this mark
+
+
+def get_script(kind, paragraphs):
+    texts = [kind.join(paragraphs)] if kind else paragraphs
+    return [{"speaker": "NARRATOR", "instruct": "", "text": text} for text in texts] + [LAST]
+
+
+def get_epub(books):
+    return _make_epub(["".join(f"<p>{text}</p>" for text in [*paragraphs, LAST["text"]]) for paragraphs in books])
+
+
+class SavedSignLayoutTests(unittest.TestCase):
+    def test_the_saved_layout_is_recognised(self):
+        for kind, paragraphs, saved in SAVED:
+            with self.subTest(paragraphs=paragraphs, kind=kind):
+                script = get_script(kind, paragraphs)
+                profile, groups = find_stored_chunk_grouping(
+                    script, [{"text": text, "pause_after": pause} for text, pause in saved],
+                    lambda groups, rows: [(row["text"], row.get("pause_after")) for row in groups]
+                    == [(row["text"], row["pause_after"]) for row in rows])
+                self.assertIsNotNone(groups)
+                rows = [{**row, "id": i, "uid": f"row-{i}", "status": "done", "audio_path": f"{i}.wav"}
+                        for i, row in enumerate(groups)]
+                self.assertEqual(len(rows) - 1, get_scope_partition(script, rows, len(script) - 1)["chunk_start"])
+                self.assertEqual(rows, get_delivery_retry_chunks(script, script, rows))
+                self.assertEqual({len(script) - 1: len(rows) - 1},
+                                 get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
+
+    def test_the_other_readings_are_tried_only_for_a_script_that_needs_them(self):
+        """Every reading costs seconds for a long novel."""
+        self.assertEqual([{}], get_sign_readings(["He left.\n* * *\nShe stayed.", "It was—a lamp."]))
+        self.assertEqual([{}, {"contextual_breaks": SIGNS_OF_3768}], get_sign_readings(["I ❤️ you!"]))
+        self.assertEqual([{}, {"contextual_breaks": False}], get_sign_readings(["It was─a lamp."]))
+
+    def test_every_saved_book_still_exports(self):
+        audio = {"audio_bytes": b"\xff\xfbmp3", "audio_filename": "audiobook.mp3"}
+        for kind, paragraphs, saved in SAVED:
+            for cut in ("saved", "today"):
+                texts = [text for text, _ in saved] if cut == "saved" else [
+                    row["text"] for row in group_into_chunks(get_script(kind, paragraphs))]
+                entries = [{"index": i, "prepared_text": get_speech_preparation(text)["text"], "sample_rate": 24000,
+                            "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
+                with self.subTest(paragraphs=paragraphs, cut=cut):
+                    build = {"retained_epub_bytes": get_epub([paragraphs]), "script_entries": entries, **audio}
+                    epub_readaloud.build_epub_readaloud(**build)
+                    self.assertFalse(epub_readaloud._is_former_book.get())
+                    entries[-1]["prepared_text"] += " Another word."
+                    with self.assertRaises(ValueError):
+                        epub_readaloud.build_epub_readaloud(**build)
+
+    def test_saved_books_export_through_the_real_route(self):
+        """The books with an ornament or a frame in one, a chapter for each, with real clips."""
+        books = [paragraphs for _, paragraphs, _ in SAVED[:11:2]]
+        texts = [text for _, _, saved in SAVED[:11:2] for text, _ in saved]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub(books)):
+                test_readalong_r4._setup_epub_book(tmp, texts)
+            ok, message = build_epub_export(ProjectManager(tmp), lambda: False)
+            self.assertTrue(ok, message)
+
+
+if __name__ == "__main__":
+    unittest.main()

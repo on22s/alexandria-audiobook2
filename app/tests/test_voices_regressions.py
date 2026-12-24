@@ -129,7 +129,6 @@ class VoicesTests(unittest.TestCase):
             "NARRATOR", config, {"narrator_gender": "female"})
         self.assertEqual("Serena", resolved["NARRATOR"]["voice"])
 
-
     def test_empty_version_config_inherits_voice_without_nested_version_bookkeeping(self):
         for base in [{"type": "custom", "voice": "Serena", "seed": "42"},
                      {"type": "clone", "ref_audio": "reference.wav", "ref_text": "Words"}]:
@@ -173,6 +172,11 @@ class VoicesTests(unittest.TestCase):
         cleared = {"type": "custom", "voice": "Eric", "alias_of": "ANNA",
                    "versions": {"v1": {"type": "custom", "voice": "Dylan", "alias_of": ""}}}
         self.assertEqual("", tts_module.get_voice_config_for_version(cleared, "v1").get("alias_of"))
+        # A card from an old release has its link in `alias`. An empty text ends it, also beside a null.
+        old = {"type": "custom", "voice": "Eric", "alias": "ANNA", "versions": {
+            "ended": {"type": "custom", "alias_of": "", "alias": None}, "kept": {"type": "custom", "alias": None}}}
+        self.assertIsNone(tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "ended")))
+        self.assertEqual("ANNA", tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "kept")))
         # Saving a version from a card with alias_of=None or alias_of='ANNA' never copies alias_of into the version.
         for initial_alias in (None, "ANNA"):
             with self.subTest(initial_alias=initial_alias), tempfile.TemporaryDirectory() as tmp:
@@ -199,12 +203,19 @@ class VoicesTests(unittest.TestCase):
                 "m": {"type": "custom", "voice": "Dylan", "gender": "male"},
             },
         }
-        config = {"NARRATOR": {"type": "custom", "voice": "Ryan"}, "Narrator": narrator}
-        self.assertEqual("Narrator", tts_module.get_configured_narrator_spelling(config))
-        for speaker in ("Narrator", "NARRATOR"):
-            resolved = tts_module.resolve_narrator_voice_config(speaker, config, {"narrator_gender": "female"})
-            self.assertEqual("Serena", resolved[speaker]["voice"], speaker)
-            self.assertEqual("Serena", resolved["NARRATOR"]["voice"], speaker)
+        own = {"type": "custom", "voice": "Ryan"}
+        for card in (own, {**own, "narrator_strategy": "global"}, {**own, "narrator_strategy": ""}):
+            config = {"NARRATOR": card, "Narrator": narrator, "narrator": {"type": "custom", "voice": "Eric"}}
+            self.assertEqual("Narrator", tts_module.get_configured_narrator_spelling(config))
+            # The strategy is for Narrator. Another spelling with its own card keeps its own voice.
+            for speaker, voice in (("Narrator", "Serena"), ("NARRATOR", "Ryan"), ("narrator", "Eric")):
+                resolved = tts_module.resolve_narrator_voice_config(speaker, config, {"narrator_gender": "female"})
+                self.assertEqual((voice, "Ryan"), (resolved[speaker]["voice"], resolved["NARRATOR"]["voice"]), speaker)
+                row = {"speaker": speaker, "narrator_gender": "female"}
+                name, rendered, _ = tts_module.get_chunk_render_voice_selection(config, speaker, row, 0)
+                self.assertEqual(voice, rendered[name]["voice"], speaker)
+        alone = tts_module.resolve_narrator_voice_config("NARRATOR", {"Narrator": narrator}, {"narrator_gender": "male"})
+        self.assertEqual("Dylan", alone["NARRATOR"]["voice"])
         selection = tts_module.get_row_narrator_selection(config, {"narrator_gender": "male"}, 0)
         self.assertIsNotNone(selection)
         self.assertEqual("Dylan", selection[1]["voice"])
@@ -219,8 +230,6 @@ class VoicesTests(unittest.TestCase):
         malformed = {"NARRATOR": "broken", "Narrator": narrator}
         self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(malformed))
         self.assertIs(malformed, tts_module.resolve_narrator_voice_config("Narrator", malformed, {"narrator_gender": "female"}))
-
-
 
     def test_voice_versions_and_candidates_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
