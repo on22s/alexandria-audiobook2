@@ -300,8 +300,19 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
 def apply_drift_results(project_manager, results, threshold, *, expected_chunks=None):
     """Write each result onto its chunk as `drift` (chunks.json). Returns the
     number of flagged chunks. Missing targets raise after the remaining
-    results are applied, so the caller cannot report a complete saved check."""
+    results are applied, so the caller cannot report a complete saved check.
+
+    Scoring takes minutes, so each write takes the book lock again. It then
+    waits for another change of the book, or meets its refusal (#3884). An export
+    holds that lock while it hashes its finished file, which can take longer than
+    the usual ten seconds; giving up would lose all scores."""
+    from book_state_transaction import reuse_book_state
     from project import ChunkTargetMissingError
+
+    def update_row(uid, **fields):
+        with reuse_book_state(project_manager.root_dir, timeout=120):
+            return project_manager._update_chunk_fields_by_uid(uid, **fields)
+
     flagged = 0
     applied = 0
     missing = []
@@ -328,7 +339,7 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
                     continue
                 related.append(reference)
             try:
-                updated = project_manager._update_chunk_fields_by_uid(
+                updated = update_row(
                     uid, expected_chunk=expected, required_status="done", require_target=True,
                     expected_related_chunks=related,
                     expected_fields={key: expected.get(key) for key in ("audio_path", "audio_revision")}, drift=drift)
@@ -338,7 +349,7 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
             if updated is None:
                 continue
         else:
-            updated = project_manager._update_chunk_fields_by_uid(uid, drift=drift)
+            updated = update_row(uid, drift=drift)
         if updated is not None:
             applied += 1
             flagged += int(bool(r["flagged"]))
