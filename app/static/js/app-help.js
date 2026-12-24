@@ -293,7 +293,7 @@
             'prep-chunk-size': {what: 'Target duration in seconds for audio chunks produced during preparation.'},
             'prep-min-chunk-duration': {what: 'Shortest audio chunk to keep, in seconds. Shorter chunks are discarded.'},
             'prep-batch-size': {what: 'Number of chunks grouped into an LLM annotation batch during single-file preparation.'},
-            'prep-resume': {what: 'Resume preparation using the existing dataset_temp working files instead of starting the single-file run from scratch.'},
+            'prep-resume': {what: 'Go on with this book\'s unfinished work, and stop if there is none. Without this option, the run also goes on with unfinished work that it finds, and starts from scratch only if there is none.'},
             'prep-enrich-with-llm': {what: 'Run the optional LLM enrichment stage and show its speaker, narration-style and emotion settings.'},
             'prep-allow-cpu-fallback': {what: 'Permit enrichment on the CPU when GPU support is unavailable. CPU enrichment can take substantially longer.'},
             'prep-llm-model-path': {what: 'GGUF model path for the optional enrichment stage.'},

@@ -2061,7 +2061,7 @@
   "help.field.prep-model.what": "準備中の注釈に使う任意の主要 GGUF モデルパス。空欄は設定済みの既定値を使います。",
   "help.field.prep-no-auto-anchor.what": "ソーステキスト内の開始アンカーの自動選択を無効にします。",
   "help.field.prep-output.what": "単一ファイル準備で生成されるトレーニングデータセット ZIP のファイル名。",
-  "help.field.prep-resume.what": "単一ファイル実行を最初からやり直さず、既存の dataset_temp 作業ファイルを使って準備を再開します。",
+  "help.field.prep-resume.what": "この本の未完了の作業を再開し、なければ停止します。このオプションを付けない場合も、見つかった未完了の作業を再開し、なければ最初から始めます。",
   "help.field.prep-snr.what": "チャンクを保持するために必要な最低の信号対雑音比（デシベル）。高いほどノイズの多い音声を拒否します。",
   "help.field.prep-source-file.what": "録音に対応する任意の EPUB またはテキストファイル。ソース誘導のチャンク化とアラインメント復元に使います。",
   "help.field.prep-source-start-text.what": "このテキストをソース内で見つけ、アラインメントの開始点として使います。",
