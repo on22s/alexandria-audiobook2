@@ -202,6 +202,8 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
         finally:
             server.shutdown(); server.server_close(); thread.join(timeout=5)
         self.assertEqual(6,len(requests))
+        for address in ('commits/abc/check-runs?filter=all','actions/runs?head_sha=abc','commits/abc/statuses'):
+            self.assertEqual(2,len([path for path in requests if path.startswith('/repos/fixture/repo/'+address)]),address)
         self.assertEqual(34,len(checks))
         legacy = [item for item in checks if item.get('context') == 'legacy-recovered']
         self.assertEqual([{'context':'legacy-recovered','status':'COMPLETED','conclusion':'SUCCESS'}],legacy)
