@@ -1186,7 +1186,11 @@ def _get_single_speeches(text, turns, is_cut, next_head=""):
                     doubtful.add(start)
                 # A term stands right behind a word (`the ‘Tern’ and`), and it never goes on in the next paragraph.
                 runs_on = runs_on and not (ends and _is_single_opener_behind_word(text, start))
-            if ends and not runs_on:
+            tag = _find_tag_behind_lost_closer(text, marks[text[start]], start, ends[-1]) if ends and (paragraph or not runs_on) else None
+            if tag is not None:
+                # The speech has lost its closer there, or it goes on up to the last mark.
+                stop, ends, runs_on = stop if paragraph else ends[-1] + 1, tuple(at for at in ends if at < tag), False
+            elif ends and not runs_on:
                 stop = ends[-1] + 1
                 if not sure and _is_paragraph_continuation_opener(text, start):
                     rest = next(_iter_single_quote_paragraph_ends(text, stop), None)
@@ -1201,8 +1205,9 @@ def _get_single_speeches(text, turns, is_cut, next_head=""):
                         stop, ends = rest, ends if start == opener else ()
             if sure or start not in paragraphs:
                 paragraphs[start] = stop, ends, runs_on
-            if (paragraph or runs_on) and (_has_speech_inside(marks[text[start]], start, stop)
+            if tag is not None or (paragraph or runs_on) and (_has_speech_inside(marks[text[start]], start, stop)
                                            or start == opener and _is_unclosed_opener_in_doubt(text, marks[text[start]], start, stop)
+                                           or not ends and _find_unquoted_tag(text, start, stop) is not None
                                            or not paragraph and next_head and not _is_speech_running_into(next_head, text[start])):
                 # The speech goes on around it, or it has lost its closer before it (`‘It rained. ‘Go,’ said Mara.`).
                 doubtful.add(start)
@@ -1234,6 +1239,24 @@ def _get_single_speeches(text, turns, is_cut, next_head=""):
     if first is not None:
         speeches.append((first, end, tuple(reopened)))
     return closed, speeches, open_ranges
+
+
+def _find_unquoted_tag(text, start, stop):
+    """-> the place of the first punctuation mark in `text[start + 1:stop]` with a reporting tag right behind it, or None."""
+    return next((mark.start() for mark in _TAG_LEAD_PUNCTUATION.finditer(text, start + 1, stop)
+                 if _AUTO_GROUNDED_TAIL.match(text[mark.end():min(mark.end() + _ATTRIBUTION_WINDOW, stop)])
+                 or _is_reporting_tag_after(text, mark.start(), stop)), None)
+
+
+def _find_tag_behind_lost_closer(text, marks, start, end):
+    """-> the place of `_find_unquoted_tag` before the opener of a second speech, or None if each opener from `start` to
+    `end` has its closer (`'Thank you, sir, said Mara. 'I am well.'` has lost one)."""
+    inside = marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (end,))]
+    openers = [at for at, kind in inside if kind == "open"]
+    if len(openers) <= sum(kind == "close" or kind == "letter" and not is_apostrophe_shaped(text, at) for at, kind in inside):
+        return None
+    tags = (_find_unquoted_tag(text, before, at) for before, at in itertools.pairwise((start, *openers)))
+    return next((tag for tag in tags if tag is not None), None)
 
 
 def _has_speech_inside(marks, start, stop):
@@ -4368,6 +4391,7 @@ def _has_certain_double_end(text, at, ranges, open_ranges):
 _FOOTNOTE_LEAD = _SENTENCE_END | {","}
 # A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
 _PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
+_TAG_LEAD_PUNCTUATION = re.compile(r"[,.!?…](?=\s)")
 # A mark that no opener of its kind asks for can still be the closer of a speech (`‘We left.' He nodded.`).
 _WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 # Automatic quote conversion turns the apostrophe of a dropped letter the wrong way (`and ‘twas good`).
