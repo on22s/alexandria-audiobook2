@@ -166,6 +166,13 @@ finished=true;
  const disputed=elements('workspace-feedback').textContent;
  assert(disputed.includes('Keep the journal and backups for manual recovery'),disputed);
  assert(disputed.includes('inspect --hash')&&!disputed.includes('quarantine')&&!disputed.includes('finish'),disputed);
+ const inspect=[{purpose:'See what is pending and why',command:'python app/book_state_recovery.py inspect --hash'}];
+ for(const [reason,words] of [['damaged','copy the whole Alexandria folder'],[undefined,'copy the whole Alexandria folder'],
+   ['newer','Click Update in Pinokio'],['folder','Close other programs that use the folder']]){
+  responses['/api/book/recovery']={status:'unreadable',reason,commands:inspect};await context.refreshBookWorkspace();
+  const stuck=elements('workspace-feedback').textContent;
+  assert(stuck.startsWith("The book can't open yet.")&&stuck.includes(words)&&!stuck.includes('inspect'),String(reason)+stuck);
+ }
  responses['/api/workspace']=snapshot();const before=requests.length;await context.refreshBookWorkspace();
  assert(!requests.slice(before).includes('/api/book/recovery'));
 })().catch(e=>{console.error(e);process.exitCode=1;});

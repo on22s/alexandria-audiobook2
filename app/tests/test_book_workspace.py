@@ -295,7 +295,7 @@ class BookWorkspaceTests(unittest.TestCase):
 
     def test_home_reads_refuse_library_recovery_without_touching_saved_books(self):
         import hashlib
-        from book_state_transaction import JOURNAL, ensure_book_state
+        from book_state_transaction import JOURNAL, SavedBookTransactionError, ensure_book_state
 
         self.prepare()
         library = self.root/'scripts'; library.mkdir()
@@ -325,7 +325,11 @@ class BookWorkspaceTests(unittest.TestCase):
                                     for p in self.root.rglob('*') if p.is_file() and not p.name.endswith('.lock')}
                         before = files()
                         self.assertEqual(200, client.get('/api/workspace').status_code)
-                        self.assertEqual(409, client.get('/api/scripts').status_code)
+                        if phase == 'malformed':  # The app's own handler answers with this error's text and the file name.
+                            with self.assertRaises(SavedBookTransactionError):
+                                client.get('/api/scripts')
+                        else:
+                            self.assertEqual(409, client.get('/api/scripts').status_code)
                         self.assertEqual(before, files())
                         if phase != 'malformed':
                             with self.assertRaises(ValueError):

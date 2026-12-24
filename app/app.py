@@ -40,10 +40,17 @@ from core import (
 from utils import check_basic_auth
 from run_history import mark_interrupted_runs
 import evaluation_reviews
-from book_state_transaction import ensure_book_state, ensure_saved_book_state, get_book_journal_status
+from book_state_transaction import (BookExchangeDiverged, BookJournalMigrationRequired,
+                                    BookJournalPublicationUncertain, BookTransactionError,
+                                    JOURNAL, ensure_book_state, ensure_saved_book_state,
+                                    get_book_journal_status)
 from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
+from voice_storage import raise_book_fault
 
+# A journal that the next change of the active book cannot finish or undo.
+BOOK_JOURNAL_FAULTS = (BookTransactionError, BookJournalMigrationRequired,
+                       BookJournalPublicationUncertain, BookExchangeDiverged)
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -65,14 +72,22 @@ def reset_stuck_chunks():
     if not chunks:
         return 0
 
-    reset_count = 0
-    for chunk in chunks:
-        if chunk.get("status") == "generating":
-            chunk["status"] = "pending"
-            reset_count += 1
+    from publication_chunks import get_interrupted_chunk_statuses
+    pending_count = 0
+    restored_count = 0
+    for index, target in get_interrupted_chunk_statuses(project_manager, chunks).items():
+        chunks[index]["status"] = target
+        if target == "done":
+            restored_count += 1
+        else:
+            pending_count += 1
+    reset_count = pending_count + restored_count
     if reset_count:
         project_manager.save_chunks(chunks)
-        print(f"Startup: reset {reset_count} stuck 'generating' chunk(s) to 'pending'")
+        if pending_count:
+            print(f"Startup: reset {pending_count} stuck 'generating' chunk(s) to 'pending'")
+        if restored_count:
+            print(f"Startup: restored {restored_count} interrupted 'generating' chunk(s) to 'done'")
     return reset_count
 
 
@@ -125,7 +140,14 @@ def _recover_startup_state():
             for error in recovery['errors']:
                 logger.warning('Export staging recovery: %s', error)
             reset_stuck_chunks()
-    except (TimeoutError, BookSwitchPlaceholderError, OSError) as error:
+    except (TimeoutError, BookSwitchPlaceholderError, OSError, *BOOK_JOURNAL_FAULTS) as error:
+        if isinstance(error, BOOK_JOURNAL_FAULTS):
+            logger.warning(
+                'Active book journal %s could not be recovered and was preserved untouched; '
+                'changes to the active book are refused until recovery. '
+                'Run "python app/book_state_recovery.py inspect" to inspect it.',
+                JOURNAL,
+            )
         _skip_startup_recovery('book_recovery', error)
     # A saved book that was interrupted during its replacement has a journal of
     # its own. The list only reports it, so finish it here (#3836).
@@ -233,6 +255,15 @@ async def handle_file_failure(request, error):
     return await handle_http_failure(request, failure)
 
 
+async def handle_book_fault(request, error):
+    """Say that the book's journal stops the change, wherever a route met it (#3884)."""
+    try:
+        raise_book_fault(error)
+    except AppError as failure:
+        return await handle_http_failure(request, failure)
+    raise error
+
+
 async def handle_request_failure(request, error):
     # Starlette wraps a failure that has a handler of its own if the response already started.
     if isinstance(error.__cause__, OSError) and str(error).startswith('Caught handled exception'):
@@ -247,6 +278,8 @@ async def handle_request_failure(request, error):
 app.add_exception_handler(AppError, handle_http_failure)
 app.add_exception_handler(StarletteHTTPException, handle_http_failure)
 app.add_exception_handler(OSError, handle_file_failure)
+for fault in BOOK_JOURNAL_FAULTS:
+    app.add_exception_handler(fault, handle_book_fault)
 app.add_exception_handler(Exception, handle_request_failure)
 app.add_middleware(TaskClaimMiddleware)
 
