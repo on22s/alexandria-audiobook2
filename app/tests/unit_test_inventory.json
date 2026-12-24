@@ -15275,6 +15275,17 @@
     , "tests.test_preparer_issue_2105.PreparerNulFilenameTests.test_posix_style_realpath_value_error_cannot_escape_as_500"
     , "tests.test_preparer_issue_2105.PreparerNulFilenameTests.test_start_rejects_nul_in_audio_output_and_source_names"
   ]
+  , "test_preparer_kept_work_table": [
+    "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1a_force_with_kept_work_fails_again_and_does_not_stop_next_book"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1b_direct_preparer_finds_and_resumes_kept_work_with_or_without_resume_flag"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1b_direct_preparer_force_and_resume_mutex"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1c_disk_visibility_summary_refusal_and_ignore_files"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1d_edited_renamed_same_content_and_windows_case_standin"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1e_crash_between_ops_symlink_target_exdev_and_windows_open_file"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_1e_two_batches_concurrent_lock_and_live_recheck"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_full_168_cell_state_table"
+    , "tests.test_preparer_kept_work_table.PreparerKeptWorkTableTests.test_wav_declared_duration_distinguishes_piped_placeholders_from_large_wavs"
+  ]
   , "test_preparer_llama_startup": [
     "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_a_llama_cpp_that_hangs_counts_as_broken"
     , "tests.test_preparer_llama_startup.PreparerLlamaStartupTests.test_preparer_starts_and_logs_reason_when_llama_cpp_cannot_load"

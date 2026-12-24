@@ -854,7 +854,9 @@ def is_verified_artifact(temp_dir, identity, name, path):
         return False
     artifact = Path(path)
     try:
-        if str(artifact.resolve(strict=True)) != record.get('path'):
+        record_path = record.get('path')
+        if (not isinstance(record_path, str)
+                or os.path.normcase(str(artifact.resolve(strict=True))) != os.path.normcase(record_path)):
             return False
         if get_file_identity(artifact)['sha256'] != record.get('sha256'):
             return False
