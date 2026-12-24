@@ -27,6 +27,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         logging.start()
         self.addCleanup(logging.stop)
         Path('book.wav').write_bytes(b'fixture audio identity only')
+        Path('folder').mkdir()  # The Preparer refuses an output folder that does not exist.
         epub = p.alignment.epub
         book = epub.EpubBook()
         book.set_identifier('metadata-read-fixture')

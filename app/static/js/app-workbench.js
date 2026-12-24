@@ -2410,7 +2410,7 @@
             try {
                 missing = (await API.get('/api/preparer/speaker_packages')).missing || [];
             } catch (e) {
-                console.warn('The packages of the Preparer are unknown', e);
+                console.warn(e);
             }
             const select = document.getElementById('prep-diarization-mode');
             for (const option of select.options) {
