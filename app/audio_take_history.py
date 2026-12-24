@@ -76,7 +76,7 @@ def _is_deferred_pending_entry(key, entry, snapshot, now):
     return _get_pending_stat_signature(entry) == saved_sig
 
 
-def _defer_pending_bundle(key, signature, *, retry_once=False, log=None, tag=None, message=None, args=()):
+def _defer_pending_bundle(key, signature, *, retry_once=False, until_restart=False, log=None, tag=None, message=None, args=()):
     """Defer a kept pending bundle for _PENDING_RETRY_SECONDS and log at most once per start."""
     should_log = False
     with _DEFERRED_PENDING_LOCK:
@@ -88,7 +88,7 @@ def _defer_pending_bundle(key, signature, *, retry_once=False, log=None, tag=Non
             logged = logged | {tag}
             should_log = True
         first_transient = retry_once and existing is None
-        retry_at = 0.0 if first_transient else time.monotonic() + _PENDING_RETRY_SECONDS
+        retry_at = 0.0 if first_transient else float('inf') if until_restart else time.monotonic() + _PENDING_RETRY_SECONDS
         _DEFERRED_PENDING[key] = (retry_at, signature, logged)
     if should_log and log is not None and message is not None:
         log.warning(message, *args)
@@ -802,45 +802,69 @@ class AudioTakeHistory:
                 except (OSError, ValueError):
                     continue
                 live.setdefault(info.st_size, []).append((root / name, _version(info)))
+        by_digest = {}
+
+        def get_digest(path, *, allow_empty=False):
+            with _open_regular(path, root, MAX_AUDIO_BYTES, allow_empty=allow_empty)[0] as stream:
+                return _hash(stream, MAX_AUDIO_BYTES)[0]
+
+        def get_live_with_digest(size):
+            # Many takes have the same length: read each live take once, not once for each copy.
+            if size not in by_digest:
+                found = by_digest[size] = {}
+                for item in live[size]:
+                    try:
+                        found.setdefault(get_digest(item[0]), item)
+                    except (OSError, ValueError):
+                        continue
+            return by_digest[size]
+
         proof, cut = [], False
         for child, info in child_infos:
-            candidates = live.get(info.st_size, [])
-            if not candidates:
-                # Only the file being written when the app stopped can be short.
-                if cut:
+            try:
+                if info.st_size in live:
+                    source = get_live_with_digest(info.st_size).get(get_digest(child, allow_empty=True))
+                elif cut:
+                    # Only the file being written when the app stopped can be short.
                     return None
-                cut = True
-                candidates = [item for size, items in live.items() if size > info.st_size for item in items]
-            for path, version in candidates:
-                try:
-                    if os.path.samefile(child, path) and info.st_nlink < 2:
-                        continue
-                    if cls._is_copy_of_live(child, path, root):
-                        proof.append((child, _version(info), path, version))
-                        break
-                except (OSError, ValueError):
-                    continue
-            else:
+                else:
+                    cut = True
+                    source = next((item for size, items in live.items() if size > info.st_size
+                                   for item in items if cls._is_copy_of_live(child, item[0], root)), None)
+                if source is None or os.path.samefile(child, source[0]):
+                    return None
+            except (OSError, ValueError):
                 return None
+            proof.append((child, _version(info), *source))
         return proof
 
     @classmethod
-    def _remove_manifestless_pending_dir(cls, entry, root, active_rows):
-        """Remove a .pending-<id> folder without a manifest while the live takes still hold all its audio."""
-        if not cls._is_plain_pending_dir(entry, root):
-            raise ValueError('Pending retired bundle is not a plain directory.')
-        if not cls._is_manifest_confirmed_missing(entry):
-            raise ValueError('Pending retired bundle manifest is present or unreadable.')
-        proof = cls._get_live_sources(sorted(entry.iterdir()), root, active_rows)
+    def _remove_copies_of_live(cls, entry, root, active_rows, *, has_manifest):
+        """Remove a .pending-<id> folder while the live takes still hold all its audio -> False if they don't.
+
+        The manifest goes first: a removal that stops half way leaves a folder
+        without a manifest, never a listed bundle with holes."""
+        manifest = entry / 'manifest.json'
+        children = [child for child in sorted(entry.iterdir()) if child != manifest]
+        proof = cls._get_live_sources(children, root, active_rows)
         if proof is None:
-            raise ValueError('It holds audio that no live take has.')
-        for child, version, live_path, live_version in proof:
-            if not cls._is_manifest_confirmed_missing(entry):
+            return False
+
+        def ensure_unchanged(child, version, live_path, live_version):
+            if not has_manifest and os.path.lexists(manifest):
                 raise ValueError('Pending retired bundle manifest appeared before removal.')
             if _version(child.lstat()) != version or _version(live_path.lstat()) != live_version:
                 raise ValueError('Pending retired bundle or its live take changed before removal.')
-            child.unlink()
+
+        for item in proof:
+            ensure_unchanged(*item)
+        if has_manifest:
+            manifest.unlink()
+        for item in proof:
+            ensure_unchanged(*item)
+            item[0].unlink()
         entry.rmdir()
+        return True
 
     def _pending_defer_key(self, entry):
         return (os.path.realpath(str(self.retired_directory)), entry.name, entry.lstat().st_ino)
@@ -880,95 +904,6 @@ class AudioTakeHistory:
             if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
                 raise ValueError('Pending retired bundle manifest changed while reading.')
         return self._validate_retired_manifest(json.loads(data), bundle_id)
-
-    def _verify_live_take_matches(self, live_path, expected_sha256, expected_bytes, expected_version=None):
-        """Open and hash a live WAV under self.root, returning its stat version when it matches."""
-        source_stream, info = _open_regular(live_path, self.root, MAX_AUDIO_BYTES)
-        with source_stream:
-            live_version = _version(os.fstat(source_stream.fileno()))
-            if expected_version is not None and live_version != expected_version:
-                return None
-            if _hash(source_stream, MAX_AUDIO_BYTES) != (expected_sha256, expected_bytes):
-                return None
-            if (_version(os.fstat(source_stream.fileno())) != live_version
-                    or _version(_ensure_plain_path(live_path, self.root).stat()) != live_version):
-                return None
-        return live_version
-
-    def _get_verified_live_duplicate_map(self, pending_dir, document, active_book_token, active_rows):
-        """Return per-file proof when every retired take is live with identical bytes, else None."""
-        if not active_book_token or document['book_token'] != active_book_token or not document['records']:
-            return None
-        rows = active_rows() if callable(active_rows) else active_rows
-        if not isinstance(rows, list):
-            return None
-        by_uid: dict[str, dict] = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            uid = row.get('uid')
-            if type(uid) is not str or not uid:
-                continue
-            if uid in by_uid:
-                return None
-            by_uid[uid] = row
-        expected_audio_names = {record['version'] + record['suffix'] for record in document['records']}
-        try:
-            children = list(pending_dir.iterdir())
-        except OSError:
-            return None
-        child_by_name: dict[str, Path] = {}
-        for child in children:
-            if child.name != 'manifest.json' and child.name not in expected_audio_names:
-                return None
-            if self._is_plain_regular_child(child) is None:
-                return None
-            child_by_name[child.name] = child
-        verified: dict[str, tuple[Path, tuple, str, int, tuple]] = {}
-        for record in document['records']:
-            active = by_uid.get(record['uid'])
-            if (active is None or active.get('status') != 'done'
-                    or type(active.get('audio_path')) is not str or not active['audio_path']):
-                return None
-            live_path = self.root / active['audio_path']
-            try:
-                live_version = self._verify_live_take_matches(
-                    live_path, record['sha256'], record['bytes'])
-            except (OSError, ValueError):
-                return None
-            if live_version is None:
-                return None
-            audio_name = record['version'] + record['suffix']
-            pending_child = child_by_name.get(audio_name)
-            if pending_child is not None:
-                try:
-                    pending_version = self._verify_live_take_matches(
-                        pending_child, record['sha256'], record['bytes'])
-                except (OSError, ValueError):
-                    return None
-                if pending_version is None:
-                    return None
-                verified[audio_name] = (
-                    live_path, live_version, record['sha256'], record['bytes'], pending_version)
-        return verified
-
-    def _discard_verified_duplicate_pending_dir(self, entry, verified_map):
-        """Remove a duplicate pending bundle, re-proving each live WAV right before its unlink."""
-        if not self._is_plain_pending_dir(entry, self.root):
-            raise ValueError('Pending retired bundle is not a plain directory.')
-        for audio_name, (live_path, live_version, sha256, size, pending_version) in verified_map.items():
-            child = entry / audio_name
-            child_info = self._is_plain_regular_child(child)
-            if child_info is None or _version(child_info) != pending_version:
-                raise ValueError('Pending duplicate audio changed before removal.')
-            if self._verify_live_take_matches(live_path, sha256, size, expected_version=live_version) is None:
-                raise ValueError('Live audio changed before duplicate removal.')
-            child.unlink()
-        manifest_path = entry / 'manifest.json'
-        if self._is_plain_regular_child(manifest_path) is None:
-            raise ValueError('Pending duplicate manifest is not a plain regular file.')
-        manifest_path.unlink()
-        entry.rmdir()
 
     def reconcile_pending_retired_bundles(self, *, active_book_token=None, active_rows=None, load_active_rows=None):
         """Commit or clean up crash-leftover .pending-<id> retired bundles (#3913).
@@ -1037,15 +972,24 @@ class AudioTakeHistory:
                             message='Keeping unreadable pending retired bundle %s: %s', args=(entry.name, error))
                         continue
                     try:
-                        self._remove_manifestless_pending_dir(entry, self.root, get_active_rows)
-                        _clear_deferred_pending_bundle(defer_key)
-                        result['removed_incomplete'].append(bundle_id)
-                        changed = True
+                        removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=False)
                     except (OSError, ValueError) as rm_error:
                         _defer_pending_bundle(
                             defer_key, _get_pending_stat_signature(entry), log=log, tag='manifestless_kept',
                             message='Could not remove manifestless pending retired bundle %s: %s',
                             args=(entry.name, rm_error))
+                        continue
+                    if removed:
+                        _clear_deferred_pending_bundle(defer_key)
+                        result['removed_incomplete'].append(bundle_id)
+                        changed = True
+                    else:
+                        # Time does not change this answer, so don't compare all its audio every minute.
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry), until_restart=True,
+                            log=log, tag='manifestless_kept',
+                            message='Keeping pending retired bundle %s without a manifest: it holds audio that no live take has.',
+                            args=(entry.name,))
                     continue
                 final_dir = self.retired_directory / bundle_id
                 try:
@@ -1069,14 +1013,10 @@ class AudioTakeHistory:
                         message='Skipping pending retired bundle %s because target already exists.',
                         args=(entry.name,))
                     continue
-                verified_duplicate = self._get_verified_live_duplicate_map(
-                    entry, document, active_book_token, get_active_rows)
-                if verified_duplicate is not None:
+                if active_book_token and document['book_token'] == active_book_token:
+                    # The switch never happened. While every copy is still live there is nothing to list.
                     try:
-                        self._discard_verified_duplicate_pending_dir(entry, verified_duplicate)
-                        _clear_deferred_pending_bundle(defer_key)
-                        result['discarded'].append(bundle_id)
-                        changed = True
+                        removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=True)
                     except (OSError, ValueError) as rm_error:
                         _defer_pending_bundle(
                             defer_key, _get_pending_stat_signature(entry),
@@ -1084,7 +1024,12 @@ class AudioTakeHistory:
                             log=log, tag='duplicate_failed',
                             message='Keeping pending retired bundle %s: duplicate verification failed (%s).',
                             args=(entry.name, rm_error))
-                    continue
+                        continue
+                    if removed:
+                        _clear_deferred_pending_bundle(defer_key)
+                        result['discarded'].append(bundle_id)
+                        changed = True
+                        continue
                 try:
                     os.replace(entry, final_dir)
                 except OSError as error:
