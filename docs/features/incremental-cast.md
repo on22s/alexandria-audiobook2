@@ -103,8 +103,8 @@ The other names in the row of a refused label stay in the cast. "Porter [Hart, C
 becomes "Clara Hart [Hart]". A name that another row has stays with that row. A description in
 the row of a refused label, such as "the guard", is left out if the row also has a name. If the
 refused label is for a group, each full name gets its own row. If an earlier part already has
-Clara Hart, "Hart" joins her row, and any other name gets a new row. The same happens to Toby
-in "Porter [Hart, Toby]" if a later part shows that Hart is Clara Hart.
+one of the names, the other names join that row, unless another character claims them. But in
+"Porter [Hart, Toby]", Toby gets his own row if another part shows that Hart is Clara Hart.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the
