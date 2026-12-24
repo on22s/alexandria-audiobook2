@@ -6,10 +6,10 @@ from review_startup import get_exception_evidence, get_path_free_text, get_safe_
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
-from book_state_transaction import (ensure_book_state, reuse_book_state,
+from book_state_transaction import (allow_damaged_export_records, ensure_book_state, reuse_book_state,
     get_book_operation_identity, get_book_operation_token, get_book_snapshot, get_book_snapshot_token,
     raise_if_book_journal_invalid)
-from voice_storage import raise_book_fault, translate_book_storage_errors
+from voice_storage import raise_book_fault, raise_book_record_fault, translate_book_storage_errors
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -829,6 +829,7 @@ def _require_export_chunks():
     except (ValueError, OSError, RecursionError) as error:
         # Non-recovering admission refuses a pending book transaction without
         # mutating its staged publication artifacts.
+        raise_book_record_fault(error)
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
 
 
@@ -852,6 +853,7 @@ class _ExportReadAdmission:
             self._context = ensure_book_state(DATA_DIR, recover=False)
             return self._context.__enter__()
         except (ValueError, OSError, RecursionError) as error:
+            raise_book_record_fault(error)
             raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
                                 key='error.book.chunk_snapshot_unreadable') from error
 
@@ -889,6 +891,7 @@ def _reserve_export_task(background_tasks, task_name, admission, callback):
             return schedule_claimed_background_task(
                 background_tasks, task_name, callback, verify=verify)
     except (ValueError, OSError, RecursionError) as error:
+        raise_book_record_fault(error)
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
                             key='error.book.chunk_snapshot_unreadable') from error
 
@@ -1352,6 +1355,7 @@ async def outlier_check_endpoint(request: OutlierCheckRequest, background_tasks:
     except OutlierCheckError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
+        raise_book_record_fault(exc)
         raise HTTPException(status_code=409, detail='Book inputs changed. Refresh Editor before checking outliers.') from exc
     if len(snapshot['chunks']) > MAX_SCAN_CHUNKS:
         raise HTTPException(status_code=422, detail=f'Outlier check supports at most {MAX_SCAN_CHUNKS} saved lines. Use a smaller book.')
@@ -2244,7 +2248,7 @@ class PublicationSelectionRequest(PublicationCoverSelection):
 
 def _get_publication_review_sync(selection=None):
     try:
-        with ensure_book_state(DATA_DIR, recover=False):
+        with allow_damaged_export_records(), ensure_book_state(DATA_DIR, recover=False):
             review = get_publication_review(DATA_DIR)
             return (get_publication_selection(review, selection.model_dump()) if selection is not None
                     else get_publication_preview(review))
@@ -2590,12 +2594,12 @@ async def download_chapters_zip(names: Optional[str] = None):
 def _build_chapter_zip_response(names: Optional[str] = None, expected=None):
     """All exported chapters, or the comma-separated `names`, in one zip."""
     from project_scope_exports import (export_reader_admission, is_export_set_pending, read_prior_export_set_member,
-                                       read_set_journal)
+                                       read_valid_set_journal)
     with export_reader_admission(DATA_DIR):
         directory = _chapter_export_dir()
         manifest_path = os.path.join(directory, "manifest.json")
         wanted = set(n for n in (names or "").split(",") if n) or None
-        pending_set = read_set_journal(DATA_DIR)
+        pending_set = read_valid_set_journal(DATA_DIR)
         pending_manifest = None
         if is_export_set_pending(pending_set):
             relative_dir = Path(os.path.relpath(directory, DATA_DIR))

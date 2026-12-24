@@ -19,11 +19,18 @@ def raise_book_fault(error):
     fault = books.get_book_fault_response(error)
     if fault is None:
         return
+    if not fault.key or isinstance(error, books.BookTransactionError):
+        logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     if fault.key:
         raise AppError(fault.status_code, fault.detail, key=fault.key, values=fault.values) from error
-    logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
                    values={'detail': fault.detail}) from error
+
+
+def raise_book_record_fault(error):
+    """Raise the text for a damaged record. For a route with a text of its own for every other refusal."""
+    if isinstance(error, books.BookTransactionError):
+        raise_book_fault(error)
 
 
 @contextmanager

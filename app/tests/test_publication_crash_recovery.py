@@ -19,7 +19,7 @@ import httpx
 from fastapi import FastAPI
 
 import project_scope_exports as exports
-from book_state_transaction import ensure_book_state
+from book_state_transaction import ExportTransactionError, ensure_book_state
 from routers import editor
 from tests import test_project_export_quality
 
@@ -277,9 +277,11 @@ class PublicationCrashTests(unittest.TestCase):
                         alternate.write_bytes(incoming)
                         alternate.replace(ledger)
                         for _ in range(2):
-                            with self.assertRaisesRegex(ValueError, 'changed outside publication'):
+                            with self.assertRaises(ExportTransactionError) as raised:
                                 with ensure_book_state(root):
                                     pass
+                            self.assertRegex(raised.exception.evidence, 'changed outside publication')
+                            self.assertEqual((journal.name,), raised.exception.files)
                             self.assertEqual(incoming, ledger.read_bytes())
                             self.assertTrue(journal.is_file())
                     else:

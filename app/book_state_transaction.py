@@ -39,6 +39,8 @@ _BOOK_METADATA_NAMES = {
 MAX_BOOK_JOURNAL_BYTES = 32 * 1024**2
 MAX_LEGACY_CLEANUP_ENTRIES = 65536
 _held_books = ContextVar('held_book_state_scopes', default=())
+# True while a request only reads: a damaged export record stops changes, not readers.
+_book_reader = ContextVar('book_reader', default=False)
 logger = logging.getLogger(__name__)
 
 
@@ -48,6 +50,8 @@ class BookTransactionError(ValueError):
     that classify every validation refusal as ValueError keep working; routes
     catch it first to report it as a server-side condition."""
 
+    KEY = None
+    values = {}
     DETAIL = ('Alexandria cannot finish or undo the last change of the active book from its record '
               '(.active_book_transaction.json), so the book cannot be changed. Nothing was deleted. '
               'Workspace says what to do.')
@@ -60,6 +64,29 @@ class SavedBookTransactionError(BookTransactionError):
               '(scripts/.active_book_transaction.json), so the saved books cannot be opened or changed. '
               'Nothing was deleted. Copy the whole Alexandria folder to a safe place, delete nothing, and ask for help '
               'at https://github.com/on22s/alexandria-audiobook2/issues/new/choose .')
+
+
+EXPORT_RECORD_KEY = 'error.book.export_record'
+EXPORT_RECORD_DETAIL = (
+    'Alexandria was stopped while it made an export, and it cannot finish or undo that export from its record '
+    '({files}). So the book and its exports cannot be changed. You can still read and listen. Nothing was '
+    'deleted. Workspace says what to do.')
+
+
+class ExportTransactionError(BookTransactionError):
+    """The record of a stopped export is damaged, so nobody knows which export files are finished (#3958).
+
+    Its text is the one for the user. `evidence` is for the log, `files` are the
+    names of the records, `reason` is what Workspace explains: 'damaged' |
+    'newer' (a newer version wrote it) | 'folder' (it can't be read)."""
+
+    KEY = EXPORT_RECORD_KEY
+
+    def __init__(self, evidence, files, reason='damaged'):
+        self.evidence, self.files, self.reason = evidence, tuple(files), reason
+        self.values = {'files': ', '.join(self.files)}
+        self.DETAIL = EXPORT_RECORD_DETAIL.format(**self.values)
+        super().__init__(self.DETAIL)
 
 
 class ActiveBookFirstError(BookTransactionError):
@@ -160,7 +187,7 @@ def get_book_fault_response(error):
     if isinstance(error, TimeoutError):
         return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL, BOOK_STATE_BUSY_KEY)
     if isinstance(error, BookTransactionError):
-        return BookFaultResponse(500, error.DETAIL)
+        return BookFaultResponse(500, error.DETAIL, error.KEY, error.values)
     if isinstance(error, BookJournalMigrationRequired):
         return BookFaultResponse(409, BOOK_JOURNAL_MIGRATION_DETAIL)
     if isinstance(error, BookJournalPublicationUncertain):
@@ -5447,6 +5474,31 @@ def book_operator_locked(data_dir, timeout=10):
 
 
 @contextlib.contextmanager
+def allow_damaged_export_records():
+    """Let a request that only reads into the book while the record of an export is damaged (#3958)."""
+    token = _book_reader.set(True)
+    try:
+        yield
+    finally:
+        _book_reader.reset(token)
+
+
+def has_export_record(root):
+    return any(_has_book_entry(root, name) for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL))
+
+
+def _ensure_export_records_settled(root, *, recover):
+    """Finish or undo a stopped export. A damaged record raises, except for a reader -> False if a record remains."""
+    if not has_export_record(root):
+        return True
+    from project_scope_exports import get_export_record_fault
+    fault = get_export_record_fault(root, recover=recover)
+    if fault is not None and not _book_reader.get():
+        raise fault
+    return not has_export_record(root)
+
+
+@contextlib.contextmanager
 def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                       guard=None, pending_detail=None):
     """Serialize book operations and recover pending switches before use.
@@ -5473,13 +5525,8 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                     # from a pinned descriptor); only the outer class changes.
                     raise BookTransactionError(str(refusal)) from refusal.__cause__
                 raise
-            export_journals = (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL)
-            if any(_has_book_entry(root, name) for name in export_journals):
-                from project_scope_exports import recover_publication_journal, recover_set_journal
-                recover_publication_journal(root)
-                recover_set_journal(root)
-            if (_has_book_entry(root, EXPORT_RETIREMENT_DIRECTORY)
-                    and not any(_has_book_entry(root, name) for name in export_journals)):
+            exports_settled = _ensure_export_records_settled(root, recover=True)
+            if exports_settled and _has_book_entry(root, EXPORT_RETIREMENT_DIRECTORY):
                 # Registered stages have their own owner locks. This also
                 # recovers a builder killed before it wrote export intent.
                 from export_staging import reclaim_registered_export_staging
@@ -5490,7 +5537,8 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                 else:
                     for error in staging['errors']:
                         logger.warning('Export staging recovery: %s', error)
-            if _has_book_entry(root, 'retired_take_history'):
+            # A reader beside a damaged export record starts no other cleanup.
+            if exports_settled and _has_book_entry(root, 'retired_take_history'):
                 from audio_take_history import AudioTakeHistory
                 try:
                     history = AudioTakeHistory(str(root))
@@ -5524,6 +5572,8 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                 raise BookJournalMigrationRequired(
                     'Legacy active-book transaction requires explicit recovery inspection')
             raise ValueError(pending_detail or "Book recovery is required before previewing saved state")
+        else:
+            _ensure_export_records_settled(root, recover=False)
         # Recovery may have taken time; refuse admission if the named root was
         # replaced while the operation lock was held.
         admitted_root, admitted_identity = _direct_book_root(root)

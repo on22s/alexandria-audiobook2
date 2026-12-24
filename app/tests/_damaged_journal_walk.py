@@ -5,13 +5,15 @@ the app reads its data folder when it is imported. Each row of WRITERS is one
 way to change a file of the active book. The walk copies a small book, sends the
 row and prints which files changed.
 
-    ALEXANDRIA_DATA_DIR=<empty folder> python -m tests._damaged_journal_walk [journal as hex]
+    ALEXANDRIA_DATA_DIR=<empty folder> python -m tests._damaged_journal_walk [journal as hex] [--files NAME ...]
+    ... --readers sends every GET route instead (#3958)
 """
+import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import sys
 import wave
 
 # A row that needs a model, an adapter, a program or a proof of an open page: the
@@ -133,9 +135,24 @@ def get_files(root):
             and path.relative_to(root).parts[0] not in ("logs", "reports", "run_history")}
 
 
+def get_readers(client):
+    """-> (name, url) of every GET route that stays on this computer, with a value for each part of its path."""
+    values = {"index": "1", "filename": "demo.txt", "task_name": "audio", "path": "voicelines/0.wav",
+              "file_path": "voicelines/0.wav", "character": "Anna", "speaker": "Anna"}
+    names = [path for path, methods in client.get("/openapi.json").json()["paths"].items() if "get" in methods]
+    readers = {name: re.sub(r"\{(\w+)(:\w+)?\}", lambda part: values.get(part[1], "demo"), name) for name in names
+               if "thunder" not in name and "pinokio" not in name}
+    return sorted({**readers, "a recording": "/voicelines/0.wav"}.items())
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("journal", nargs="?", type=bytes.fromhex)
+    parser.add_argument("--files", nargs="+")
+    parser.add_argument("--readers", action="store_true")
+    options = parser.parse_args()
     root = Path(os.environ["ALEXANDRIA_DATA_DIR"]).resolve()
-    journal = bytes.fromhex(sys.argv[1]) if len(sys.argv) > 1 else None
+    journal = options.journal
     template = root.with_name(root.name + "-template")
     uids = write_book(template)
     if journal is not None:
@@ -149,10 +166,32 @@ def main():
     import app
     import core
     import book_state_transaction as books
+    from project_scope_exports import record_export_publication
 
+    damaged_files = options.files or [books.JOURNAL]
     assert Path(core.DATA_DIR).resolve() == root, "the app uses another data folder"
 
     client = TestClient(app.app, raise_server_exceptions=False)
+
+    def send(name, method, url, changes=(), **body):
+        """Break the records, send one request and print what it did."""
+        for record in damaged_files if journal is not None else ():
+            (root / record).write_bytes(journal)
+        before = get_files(root)
+        answer = client.request(method, url, **body)
+        after = get_files(root)
+        print(json.dumps({"name": name, "status": answer.status_code,
+                          "text": answer.text[:400] if answer.status_code != 200 or method != "GET" else "",
+                          "expected": sorted(changes or ()),
+                          "changed": sorted(path for path in {*before, *after}
+                                            if before.get(path) != after.get(path))}), flush=True)
+
+    if options.readers:
+        (root / "cloned_audiobook.mp3").write_bytes(b"ID3 a finished export")
+        record_export_publication(root, root / "cloned_audiobook.mp3")
+        for name, url in get_readers(client):
+            send(name, "GET", url)
+        return
 
     def get_fresh_writers():
         for path in get_files(root):
@@ -165,16 +204,7 @@ def main():
         name, method, url, body, changes = get_fresh_writers()[index]
         if changes is NEEDS_MORE and journal is None:
             continue
-        if journal is not None:
-            (root / books.JOURNAL).write_bytes(journal)
-        before = get_files(root)
-        options = body if body and "files" in body else {"json": body}
-        answer = client.request(method, url, **options)
-        after = get_files(root)
-        print(json.dumps({"name": name, "status": answer.status_code, "text": answer.text[:300],
-                          "expected": sorted(changes or ()),
-                          "changed": sorted(path for path in {*before, *after}
-                                            if before.get(path) != after.get(path))}), flush=True)
+        send(name, method, url, changes, **(body if body and "files" in body else {"json": body}))
 
 
 if __name__ == "__main__":

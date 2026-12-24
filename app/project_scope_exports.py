@@ -319,6 +319,7 @@ def write_atomic(root, name, raw, before_replace=None):
 
 
 JOURNAL_PHASES = ('intent', 'committed')
+_EXPORT_RECORD_VERSION = 3  # The newest that this version of the app reads.
 
 
 class ExportSetChanged(ValueError):
@@ -744,6 +745,60 @@ def read_set_journal(root):
             record['version'] != 3 or _get_registered_set_stage(record) is None):
         raise ValueError('Settled export set has no registered staging evidence.')
     return record
+
+
+def _get_export_record_reason(root, name, error):
+    """Why nothing can act on this record: 'folder' | 'newer' | 'damaged'."""
+    if isinstance(error, OSError):
+        return 'folder'
+    try:
+        _proof, raw = capture_scope_file(root, name, limit=MAX_PUBLICATION_JOURNAL_BYTES, include_bytes=True)
+        version = json.loads(raw)['version']
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, it is no newer record
+        return 'damaged'
+    return 'newer' if type(version) is int and version > _EXPORT_RECORD_VERSION else 'damaged'
+
+
+def get_export_record_fault(root, *, recover):
+    """Settle both records of a stopped export, or with recover=False only read them -> the error, or None.
+
+    Damage can raise anything in here, and the app must start and say which file
+    it is. A lock that stays taken is raised: that is no damage. A full disk and a
+    file that another program holds are returned as they came: they have a text."""
+    from book_state_transaction import ExportTransactionError, _is_disk_full_error
+    from file_access import get_file_refusal
+    faults = []
+    for name, settle, read in ((PUBLICATION_JOURNAL, recover_publication_journal, read_publication_journal),
+                               (PUBLICATION_SET_JOURNAL, recover_set_journal, read_set_journal)):
+        try:
+            (settle if recover else read)(root)
+        except TimeoutError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            if isinstance(error, OSError) and (_is_disk_full_error(error) or get_file_refusal(error)):
+                return error
+            faults.append((name, _get_export_record_reason(root, name, error), error))
+    if not faults:
+        return None
+    reasons = [reason for _name, reason, _error in faults]
+    fault = ExportTransactionError(
+        '; '.join(f'{name}: {type(error).__name__}: {error}' for name, _reason, error in faults),
+        [name for name, _reason, _error in faults],
+        next(reason for reason in ('damaged', 'newer', 'folder') if reason in reasons))
+    fault.__cause__ = faults[0][2]
+    return fault
+
+
+def _read_valid_export_record(read, root):
+    """-> the record, or None if it is damaged. For a reader: an export counts only if its receipt matches too."""
+    try:
+        return read(root)
+    except Exception:  # noqa: BLE001 - see get_export_record_fault
+        return None
+
+
+def read_valid_set_journal(root):
+    return _read_valid_export_record(read_set_journal, root)
 
 
 def _get_registered_set_stage(record):
@@ -1655,11 +1710,11 @@ def get_historical_export_reason(root, path, *, expected_sha256=None, expected_v
     state, inventory = _read_export_fence(root)
     relative = path.relative_to(root).as_posix()
     reason = 'scope' if state.get('_source_scope') is not None else 'book'
-    journal = read_publication_journal(root)
+    journal = _read_valid_export_record(read_publication_journal, root)
     if (journal is not None and journal['target'] == relative
             and (journal['phase'] != 'committed' or journal['version'] == 3)):
         return reason
-    set_journal = read_set_journal(root)
+    set_journal = read_valid_set_journal(root)
     if is_export_set_pending(set_journal):
         if any(member['target'] == relative for member in set_journal['members']):
             # A fenced set (intent or committed-cleanup) is not merely a

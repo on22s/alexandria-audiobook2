@@ -65,6 +65,38 @@ such as a backup, sync or antivirus program, and start Alexandria again. If you
 moved or restored the folder, check that your user account may read it. If
 neither helps, follow the steps above.
 
+## When Workspace says it can't finish or undo an export
+
+While an export puts its files in place, the app keeps a record of it in the
+data folder: `.export_publication.json` for one file, or
+`.export_set_publication.json` for several files that belong together. After a
+crash, the app uses that record to finish or undo the export by itself. If the
+record is empty, cut off, or does not match the files, the app can't do that,
+and it does not guess. You can still open the book, read and listen. Until the
+record is gone, the app refuses every change of the book, its voices and its
+exports. Nothing was deleted. You need no terminal for these steps:
+
+1. Stop Alexandria.
+2. Open its folder. In Pinokio, open Alexandria's page, click **Files**, then
+   **Open in File Explorer**. If Alexandria keeps its data in another folder
+   (`ALEXANDRIA_DATA_DIR`), open that one.
+3. Go one folder up and copy the whole Alexandria folder to a safe place, for
+   example another disk. Do not skip this step: when Alexandria starts without
+   the record, it removes the working files of the stopped export. The earlier
+   version of that export can be among them. The copy keeps it.
+4. Move the file that **Workspace** names out of the Alexandria folder, for
+   example to your desktop. If it names two files, move both. macOS and Linux
+   hide names that start with a dot. Press Cmd+Shift+. (macOS) or Ctrl+H (Linux)
+   to see them.
+5. Start Alexandria and make the export again. Do not use the exported files
+   that were there before: they can be old, new, or a mix of both.
+
+If **Workspace** says that a **newer version** was stopped, click **Update** in
+Pinokio, or run `git pull` in the Alexandria folder, and start Alexandria again.
+If it says that Alexandria **can't read its record**, close programs that use the
+folder, such as a backup, sync or antivirus program, and start Alexandria again.
+If neither helps, follow the steps above.
+
 ## Leftovers from a crash
 
 A crash can leave two things that no journal claims:

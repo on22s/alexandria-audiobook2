@@ -65,6 +65,41 @@ sincronización o un antivirus, y vuelve a iniciar Alexandria. Si moviste o
 restauraste la carpeta, comprueba que tu cuenta de usuario pueda leerla. Si nada
 de esto ayuda, sigue los pasos de arriba.
 
+## Cuando Espacio de trabajo dice que no puede terminar ni deshacer una exportación
+
+Mientras una exportación coloca sus archivos en su lugar, la app guarda un
+registro de ella en la carpeta de datos: `.export_publication.json` para un solo
+archivo, o `.export_set_publication.json` para varios archivos que van juntos.
+Tras un fallo, la app usa ese registro para terminar o deshacer la exportación
+sola. Si el registro está vacío, cortado o no coincide con los archivos, la app
+no puede hacerlo, y no adivina. Todavía puedes abrir el libro, leer y escuchar.
+Hasta que el registro ya no esté, la app rechaza cualquier cambio del libro, de
+sus voces y de sus exportaciones. No se eliminó nada. Para estos pasos no
+necesitas una terminal:
+
+1. Detén Alexandria.
+2. Abre su carpeta. En Pinokio, abre la página de Alexandria, haz clic en
+   **Files** y luego en **Open in File Explorer**. Si Alexandria guarda sus
+   datos en otra carpeta (`ALEXANDRIA_DATA_DIR`), abre esa.
+3. Sube un nivel y copia toda la carpeta de Alexandria en un lugar seguro, por
+   ejemplo otro disco. No te saltes este paso: cuando Alexandria se inicia sin
+   el registro, elimina los archivos de trabajo de la exportación interrumpida.
+   Entre ellos puede estar la versión anterior de esa exportación. La copia la
+   conserva.
+4. Mueve el archivo que nombra **Espacio de trabajo** fuera de la carpeta de
+   Alexandria, por ejemplo al escritorio. Si nombra dos archivos, mueve los dos.
+   macOS y Linux ocultan los nombres que empiezan por un punto. Pulsa
+   Cmd+Mayús+. (macOS) o Ctrl+H (Linux) para verlos.
+5. Inicia Alexandria y crea la exportación otra vez. No uses los archivos
+   exportados que ya estaban ahí: pueden ser antiguos, nuevos o una mezcla.
+
+Si **Espacio de trabajo** dice que se detuvo una **versión más reciente**, haz
+clic en **Update** en Pinokio, o ejecuta `git pull` en la carpeta de Alexandria,
+y vuelve a iniciar Alexandria. Si dice que Alexandria **no puede leer su
+registro**, cierra los programas que usen la carpeta, como un programa de copias
+de seguridad, de sincronización o un antivirus, y vuelve a iniciar Alexandria. Si
+nada de esto ayuda, sigue los pasos de arriba.
+
 ## Restos de un fallo
 
 Un fallo puede dejar dos cosas que ningún diario reclama:

@@ -1,7 +1,7 @@
 import json
 import asyncio
 import contextvars
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 import functools
 import logging
 import math
@@ -1170,9 +1170,11 @@ def ensure_active_book_usable():
     A direct edit meets this refusal when it takes the book lock. A task also writes
     outside that lock, so its claim asks here before it starts.
     """
-    from book_state_transaction import ensure_book_state, get_book_journal_status, is_book_state_admitted
+    from book_state_transaction import (ensure_book_state, get_book_journal_status, has_export_record,
+                                        is_book_state_admitted)
     from voice_storage import raise_book_fault
-    if is_book_state_admitted(DATA_DIR) or get_book_journal_status(DATA_DIR) == "absent":
+    if is_book_state_admitted(DATA_DIR) or (
+            get_book_journal_status(DATA_DIR) == "absent" and not has_export_record(DATA_DIR)):
         return
     try:
         with ensure_book_state(DATA_DIR, timeout=1):
@@ -1530,10 +1532,12 @@ class TaskClaimMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        from book_state_transaction import allow_damaged_export_records
         claims = _RequestTaskClaims()
         token = _request_task_claims.set(claims)
         try:
-            await self.app(scope, receive, send)
+            with allow_damaged_export_records() if scope["method"] in ("GET", "HEAD") else nullcontext():
+                await self.app(scope, receive, send)
         finally:
             with _gpu_lock:
                 claims.closed = True
