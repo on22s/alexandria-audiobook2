@@ -345,8 +345,8 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
             voices = {
                 "Alice": dict(PRESET),
                 "Bob": dict(SERENA),
-                "Al": {**PRESET, "ref_text": "stale"},
-                "Carol": {**SERENA, "versions": {"old": {"alias_of": "Al"}}},
+                "Al": dict(PRESET),
+                "Carol": {"alias_of": "Al"},
             }
             Path(manager.voice_config_path).write_bytes(encode(voices))
             Path(manager.config_path).write_bytes(encode({"tts": engine.get_model_settings()}))

@@ -113,6 +113,13 @@ class ChosenVoiceTests(unittest.TestCase):
                 alice = {**self.UNSET, **sign}
                 self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(self.CLONE)})["Alice"])
 
+    def test_the_first_joined_name_gives_the_voice(self):
+        cards = {"Alice": dict(self.UNSET), "Al": dict(self.CLONE), "Allie": dict(self.SERENA)}
+        for names in (("Al", "Allie"), ("Allie", "Al")):
+            with self.subTest(names):  # as on main, which filled the card up in this order
+                card = self.join(cards, dict.fromkeys(names, "Alice"))["Alice"]
+                self.assertEqual(cards[names[0]], {key: card[key] for key in cards[names[0]]})
+
     def test_a_state_or_a_style_that_was_set_before_a_voice_is_not_lost(self):
         states = {"versions": {"old": dict(self.SERENA)}, "version_timeline": [{"from_index": 0, "version_id": "old"}]}
         self.assertEqual(states, self.join({"Alice": dict(states), "Al": dict(self.CLONE)})["Alice"])  # she speaks as Serena
