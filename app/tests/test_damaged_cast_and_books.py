@@ -260,7 +260,7 @@ class DamagedBookTests(LibraryCase):
     def test_deeply_nested_active_script_does_not_500_voice_library(self):
         import core
         self.write_book({}, ["ANNA"])
-        (self.root / "annotated_script.json").write_bytes(b"[" * 5000 + b"]" * 5000)
+        (self.root / "annotated_script.json").write_bytes(b"[" * 1_000_000 + b"]" * 1_000_000)
         self.assertEqual({}, core._script_line_counts(str(self.root / "annotated_script.json")))
         answer = self.get_answer("GET", "/api/voice_library")
         self.assertEqual([], answer["current_characters"])
