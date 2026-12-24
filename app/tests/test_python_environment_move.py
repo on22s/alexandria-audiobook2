@@ -797,9 +797,12 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
                              set((ROOT / '.dockerignore').read_text().splitlines()))
 
     def test_each_python_gets_one_version_of_each_package(self):
-        """2.2.6 of numpy and 3.8.14 of spaCy have no build for Python 3.14."""
-        for minor, numpy, spacy, audioop, pillow in ((10, '2.2.6', '3.8.14', [], '12.3.0'), (12, '2.2.6', '3.8.14', [], '13.0.0'),
-                                                     (14, '2.3.5', '3.8.16', ['0.2.2'], '13.0.0')):
+        """2.2.6 of numpy and 3.8.14 of spaCy have no build for Python 3.14; librosa 1.1.0 needs Python 3.13 and numpy 2.3+."""
+        for minor, numpy, spacy, audioop, pillow, librosa_v in (
+                (10, '2.2.6', '3.8.14', [], '12.3.0', '0.11.0'),
+                (12, '2.2.6', '3.8.14', [], '13.0.0', '0.11.0'),
+                (13, '2.3.5', '3.8.14', ['0.2.2'], '13.0.0', '1.1.0'),
+                (14, '2.3.5', '3.8.16', ['0.2.2'], '13.0.0', '1.1.0')):
             for file, others in (('app/requirements.txt', ([spacy], [pillow], audioop)), ('requirements-preparer.txt', ([], [], []))):
                 with self.subTest(python=minor, file=file):
                     pins = re.findall(r'(?m)^([\w-]+)==([^\s;]+)(?:; python_version (<|>=) "3\.(\d+)")?$', (ROOT / file).read_text())
@@ -807,7 +810,8 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
                     for name, version, side, limit in pins:
                         if not side or (minor < int(limit)) == (side == '<'):
                             found[name].append(version)
-                    self.assertEqual(([numpy], *others), (found['numpy'], found.get('spacy', []), found.get('Pillow', []), found.pop('audioop-lts', [])))
+                    self.assertEqual(([numpy], [librosa_v], *others),
+                                     (found['numpy'], found['librosa'], found.get('spacy', []), found.get('Pillow', []), found.pop('audioop-lts', [])))
                     self.assertEqual([], [name for name, versions in found.items() if len(versions) != 1])
 
     def test_packages_wait_for_pytorch(self):

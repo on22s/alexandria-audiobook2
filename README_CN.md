@@ -12,7 +12,7 @@
 
 [English](README.md) | 中文 | [日本語](README_JA.md) | [Español](README_ES.md) · [**试听示例音频 (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
-Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需提供 `.txt`、`.md` 或 `.epub` 文件；大语言模型会判断每句话的说话人和语气；文本转语音模型负责朗读；最终导出 MP3 或带章节的 M4B。
+Alexandria Audiobook2 把一本书变成多角色配音的有声书。你只需提供 `.txt`、`.md`、`.epub` 或受支持的 `.docx` 文件（批量模式支持 `.txt`、`.md` 和 `.epub`）；大语言模型会判断每句话的说话人和语气；文本转语音模型负责朗读；最终导出 MP3 或带章节的 M4B。
 
 - 三遍 LLM 脚本标注与复核，支持检查点、暂停与继续。
 - 本地 Qwen3-TTS 支持 CustomVoice、Clone、Voice Design 和 LoRA 音色，也可接入外部 Gradio 服务池运行 CustomVoice 与 Clone。
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
 | **AMD 独显** | Linux | 完整支持 | ROCm；每天在 RX 9070 XT（RDNA4，ROCm 7.2）上测。安装时按你的 `gfx` 目标用 HIP 编译 llama-cpp-python 和 whisper.cpp |
 | **AMD APU / 核显** | Linux | 完整支持，较慢 | TTS 以 fp32 加载（660M/680M/780M 这一类的 bf16 有问题）；其余相同 |
 | **AMD** | Windows | 仅 CPU | Windows 没有 ROCm；要用 GPU 请用 Linux |
-| **Apple Silicon** | macOS | 仅 CPU | `auto` 设备使用 CPU；可以手动选择 MPS，但在 M4 上更慢、更不准（#1650）；whisper.cpp 以 Metal 编译 |
+| **Apple Silicon** | macOS | CPU 或实验性 MLX | 本地 `auto` 设备使用 CPU；可在 `config.json` 中手动选择 MPS，但在 M4 上更慢、更不准（#1650）。TTS 模式中还提供 **Apple MLX（实验性，Apple Silicon）**（支持自定义、克隆、设计和 LoRA 声音；角色合声需要本地模式）；whisper.cpp 以 Metal 编译 |
 | **Intel** | macOS | 仅 CPU | |
 
 我们在配备 AMD 显卡的 Linux 上开发和测试本应用，也会修复配备 NVIDIA 显卡的 Windows 上的问题。其他系统需要有相应设备的用户协助，因为我们无力为每种系统都购置一台电脑。如果应用在你的电脑上无法正常运行，请[提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)，并写明操作系统、显卡、操作步骤和完整的错误信息。提交前，请先删除其中的个人信息、书籍原文和文件路径。[状态页面](https://github.com/on22s/alexandria-audiobook2/issues/3775)（英文）说明了如何协助我们调试。
@@ -103,6 +103,8 @@ docker compose up --build
 
 需要 [Docker](https://docs.docker.com/get-docker/) 和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。界面在 `http://localhost:4200`；TTS 权重首次使用时下载到卷里；上传、声音配置、适配器和音频通过绑定挂载持久化。
 
+如果使用 GTX 900 或 GTX 10 显卡，请在构建前于 `docker-compose.yml` 旁边新建名为 `.env` 的文件，写入 `ALEXANDRIA_PYTORCH=2.14.1-cuda12.6`。RTX 50 请不要这样设置：该镜像不支持 RTX 50。
+
 > Compose 默认只发布在 `127.0.0.1`。容器内部绑定 `0.0.0.0`（Docker 转发需要）。如果你把宿主机端口发布到 `0.0.0.0`，请同时设置 `ALEXANDRIA_AUTH_PASSWORD`——见英文页的 [Authentication](README.md#authentication-optional)。如果通过域名访问（例如 `audiobooks.example.com`），还需设置 `ALEXANDRIA_ALLOWED_HOSTS`，否则请求会被拒绝（防 DNS 重绑定）——见英文页的 [Requests from other sites](README.md#requests-from-other-sites)。
 
 ## 首次启动——必读
@@ -118,11 +120,11 @@ Alexandria 不包含 LLM。生成脚本前，下面之一必须在运行并能�
     --reasoning on --reasoning-format deepseek --reasoning-budget 1024
   ```
   Base URL 填 `http://127.0.0.1:8090/v1`，密钥 `local`，模型名填 `--alias`（或文件名）。
-- **LM Studio**：加载模型、启动服务器，`http://localhost:1234/v1`。**Optimize LM Studio settings** 按模型和显存选择加载设置；本地回退值是 8,192 token、1 个并行槽位，并非统一设置成 32k。
+- **LM Studio**：加载模型、启动服务器，`http://localhost:1234/v1`。**优化 LM Studio 设置**按模型和显存选择加载设置；本地回退值是 8,192 token、1 个并行槽位，并非统一设置成 32k。
 - **Ollama**：`http://localhost:11434/v1`，模型名按 `ollama list` 显示的填。
-- **托管 API**：把 LLM Location 切到 *Remote*，填 URL 和密钥（或 `env:DEEPSEEK_API_KEY` 从环境变量读取），并将 **Runs on this machine's GPU?** 设为 **No**，这样它标注时本机可以同时渲染音频。
+- **托管 API**：把**LLM 位置**切到**远程（Thunder / 网络）**，填 URL 和密钥（或 `env:DEEPSEEK_API_KEY` 从环境变量读取），并将**在此机器的 GPU 上运行？**设为**否**，这样它标注时本机可以同时渲染音频。
 
-思考型模型没问题——反而更好。把 **Reasoning effort** 设为 *low*，让服务器限制预算；不要把 `<think>` 加进禁用 token。用 Setup 里的 **Test Connection** 确认连接并查看模型回复。
+思考型模型没问题——反而更好。把**推理强度**设为 *low*，让服务器限制预算；不要把 `<think>` 加进禁用 token。用 **1. 设置**里的**测试连接**确认连接并查看模型回复。
 
 上面的命令用于小规模初试，请把模型路径换成实际下载的文件。8k 不是通用保证：完整提示词、输出和推理都占用上下文。更大的批量、角色表、审阅窗口或自定义提示词可能需要更多空间；见[上下文设置说明（英文）](docs/wiki/Setup-and-Serving.md#choosing-a-context-size)。首次运行可不加载归属适配器；以后使用时必须匹配训练提示词。
 
@@ -132,7 +134,7 @@ Qwen3-TTS 权重（每个变体约 3.4 GB：CustomVoice，以及用于克隆/设
 
 ### 3. 首批生成有预热
 
-模型加载，若开启 Compile Codec 还有 30–60 秒的 `torch.compile`。Editor 的活动行会告诉你是哪一个。
+模型加载，若开启**编译编解码器**，还有 30–60 秒的 `torch.compile`。Editor 的活动行会告诉你是哪一个。
 
 ### 4. 显存决定你能同时做什么
 
@@ -144,7 +146,11 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 - `logs/api/<task>-latest.log`——每个后台任务的完整日志。
 - `logs/llm_responses.log` 和 `logs/review_responses.log`——脚本生成和审阅的每一次 LLM 回复，含结束原因、token 数和耗时。旁边的 `*.requests.log` 记录了产生每条回复的完整请求，用 `request=` 编号对应，可以原样重放出错的回复。
 - 运行中的任务：`GET /api/status/eta` 和 `GET /api/status/<task>`。
-- **Reports** 页：带产物的运行历史、审阅检查点。
+- **报告**页：带产物的运行历史、审阅检查点。
+
+提交错误报告时，打开 **1. 设置** → **语音引擎** → **TTS 计时、已加载模型和支持报告**，点击**下载故障日志**（也可以访问 `GET /api/logs/diagnostics?download=true`）。它包含最近的有界故障记录以及一份轮转后的上一份日志（`logs/api/diagnostics-latest.log` 和 `.previous`），但不包含全部历史故障。记录里包含任务和阶段、异常类型、堆栈位置、可用的状态码或退出码以及哈希后的资源标识，省略了异常正文、源码行、请求体、凭据、书籍原文和完整用户路径。空日志表示没有保留下记录，不代表应用无错；磁盘已满或只读会阻止写入（请检查服务端控制台警告）。
+
+如有需要，请一并附上现有的**支持报告**（提供运行环境、系统和 GPU 信息），并写明你的 AA2 版本或提交号、操作步骤和发生时间。分享前请检查所有附件：旧的任务日志和 LLM 请求/回复日志可能包含私密原文或服务商信息。下载文件只保存在本地，应用不会自动提交错误报告或上传这些文件。
 
 ## 新手指南：你的第一本有声书
 
@@ -161,41 +167,41 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 ![Setup：连接语言模型并设置 TTS](docs/screenshots/setup.png)
 
-1. 选择 **LLM Location**（Local 或 Remote），填写 **Base URL**、**API Key**、**Model Name**；刷新按钮可列出模型。
-2. 思考型模型将 **Reasoning effort** 设为 *low*，点击 **Test Connection**。
-3. TTS 保持 `local` / `auto`；**Auto-Configure** 可填写适合显卡的批处理设置。
-4. **Prompt Settings** 保持默认 `michel2_full`；模型间的例外见研究结果。点击 **Save Configuration**。在 Qwen3-14B（不加适配器）上，只询问对话行的 `michel2_spoken` 准确率更高，第 2 步也快约 3 倍（[详情（英文）](docs/features/spoken-only-attribution.md)）。把鼠标悬停在设置或它的标签上（或用键盘聚焦）半秒，就能看到它的作用，以及有测量依据时的推荐值和理由；按 Esc 关闭提示。
+1. 选择**LLM 位置**（本地或远程），填写**基础 URL**、**API 密钥**、**模型名称**；刷新按钮可列出模型。
+2. 思考型模型将**推理强度**设为 *low*，点击**测试连接**。
+3. 打开**语音引擎**，TTS 模式保持**本地模型（内置）**，设备保持**自动（最佳可用）**；点击**自动配置**可填写适合显卡的批处理设置。
+4. 归属提示词默认已是 `michel2_full`；模型间的例外见研究结果。要查看或修改提示词，请在设置侧边栏打开**专家设置**并进入**提示词工作室**。点击**预览更改**可先检查改动，再点击**保存配置**。在 Qwen3-14B（不加适配器）上，只询问对话行的 `michel2_spoken` 准确率更高，第 2 步也快约 3 倍（[详情（英文）](docs/features/spoken-only-attribution.md)）。把鼠标悬停在设置或它的标签上（或用键盘聚焦）半秒，就能看到它的作用，以及有测量依据时的推荐值和理由；按 Esc 关闭提示。
 
-### 第 2 步——Script
+### 第 2 步——脚本
 
 ![Script：上传文本并生成标注脚本](docs/screenshots/script.png)
 
 1. 上传短文本，或选择以前的上传。第一人称小说需填写叙述角色的准确名字。
-2. 先点击 **Test this book with the LLM** 检查样本；通过并不保证后面每个请求都成功。再点击 **Generate Annotated Script**。活动行依次显示切分、说话人归属、演绎指令，以及重试和预计剩余时间。
-3. 完成后检查文本和角色。可选 **Review Script**、**Contextual Review (+/- N)**、**Find Nicknames** 和 **Edit aliases**；用 **Save Current** 保存。
-4. 需要中断时可用 **Pause**、**Save snapshot**、**Start over** 或 **Resume failed run**；Windows 上 Pause 按钮是灰的，不能用。
+2. 先点击**用 LLM 测试这本书**检查样本；通过并不保证后面每个请求都成功。再点击**生成标注脚本**。活动行依次显示切分、说话人归属、演绎指令，以及重试和预计剩余时间。
+3. 完成后检查文本和角色。可选**审阅脚本（可选）**、**上下文审阅（前后各 N 条）**、**查找昵称**和**编辑别名**；用**保存当前脚本**保存。
+4. 需要中断时可用**暂停**、**保存快照**、**重新开始**或**继续失败的运行**；Windows 上暂停按钮是灰的，不能用。
 
-### 第 3 步——Voices
+### 第 3 步——声音
 
 ![Voices：为每个说话人分配声音](docs/screenshots/voices.png)
 
 1. 为每张角色卡（包括旁白）选择 **CustomVoice** 预设并试听。首次运行不必准备克隆录音或训练适配器。
-2. 跑通后再尝试 **Clone**、**LoRA**、**Voice Design**，或 **Generate Personas**（生成描述、参考音频并分配克隆声音）。
-3. 可选 **Suggest LoRA Voices**、风格时间线和系列角色表；**Save to cast** / **Apply cast** 可复用角色声音。
+2. 跑通后再尝试**自定义声音**（最快）、**内置 LoRA 声音**、**克隆声音**、**LoRA 声音**、**声音设计**、**角色合声**，或点击**生成人物设定**（由模型描述每个角色、生成参考音频并分配为克隆声音）。
+3. 可选**建议 LoRA 声音**、风格时间线和系列声音阵容；**保存到声音阵容** / **应用声音阵容**可复用角色声音。
 
-### 第 4 步——Editor
+### 第 4 步——编辑器
 
 ![Editor：试听、修改并渲染分块](docs/screenshots/editor.png)
 
-1. 点击 **Render Pending**；首次运行可能需要下载 TTS 权重并预热。
+1. 点击**渲染待处理项**；首次运行可能需要下载 TTS 权重并预热。
 2. 试听，修改文本、说话人或演绎指令，重新生成有问题的分块。
-3. 可选 **Check Voices**，再勾选 **flagged only** 检查偏离角色声音的分块。
-4. 点击 **Merge All**。
+3. 在**录音审阅队列**中点击**检查声音**运行漂移检查，再勾选**表中仅显示漂移**检查偏离角色声音的分块。
+4. 打开**批处理与工具**，点击**合并为 MP3**。
 
-### 第 5 步——Result
+### 第 5 步——结果
 
-1. 播放并下载 MP3，检查短文本是否完整、声音是否符合预期。
-2. 跑通后再上传整本书。可选 **Export chapters**、**Export to Audacity** 或带元数据和章节标记的 **Export M4B**。
+1. 播放并下载 MP3，或点击**下载全部（zip）**打包下载 MP3 和 M4B，检查短文本是否完整、声音是否符合预期。
+2. 跑通后再上传整本书。可选**逐章导出**（**导出章节**）、**导出到 Audacity** 或带元数据和章节标记的**导出 M4B**。
 
 ### 出问题了
 活动行会说明运行在等什么。查看 `logs/api/<task>-latest.log`，然后看[常见问题](#常见问题)。
@@ -218,6 +224,8 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 | Qwen3.5-9B / Qwen3-8B Q4_K_M | 5–6 GB | 62.6 / 60.8 | **74.9 / 77.0** | #616 之后的提示词；两者在最难的那本书上都崩了 |
 
 **本地 vs 云端**（目标 4.2，每本书最好的本地成绩对 DeepSeek 最好成绩）：97.3% / 97.5% / 94.5% / 92.9%。两本书落在目标要求的 5% 区间之外。在全部 28 部 PDNC 小说上，最好的本地模型 Qwen3.8-27B UD-Q3_K_XL 有 **20 部**在 5% 以内；没达标的几部正在按每本 40 个窗口重新测量。
+
+- **适合你显卡的模型**：九部 PDNC 小说（2,655 行、`michel2_full`、reasoning low）的按显存梯度推荐见[适合你显卡的模型](docs/wiki/Which-Model-For-Your-Card-CN.md)：16–32 GB 用 Qwen3.8-27B UD-Q3_K_XL（12.5 GB，95.2%，建议加载适配器），12 GB 用 Qwen3.8-27B Q2_K_XL（9.4 GB，93.7%，该量化下加载适配器无提升），8 GB 用 Qwen3.8-27B UD-IQ2_XXS（6.9 GB，88.7%，建议加载适配器），6 GB 用 Qwen3-8B Q4_K_M（4.7 GB，77.0%（四册测试），建议加载适配器）。
 
 ### 适配器——只用版权干净的数据训练
 
@@ -260,14 +268,14 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 - **推理模型是一等公民**：推理强度设置到达每一次 LLM 调用，请求带 JSON schema，服务器不报告推理 token 时从 trace 里估算，重试上限跟随配置的 token 预算。不再需要把 `<think>` 加进禁用 token。
 - **LLM 配置档**：本地和远程两套，各有 URL、密钥（或 `env:NAME`）、模型、超时、重试/退避策略、自定义请求头和请求体；一套放弃时切换到另一套；“LLM 是否在本机 GPU 上”的开关，让托管模型标注时本机可以同时渲染音频；**手动传输**模式——你就是模型：应用把每个请求写进文件，等你粘贴回复。
 - **第一遍对话检测**：自动 / 仅引号 / 仅模型。
-- **Script 页的进度显示**：活动行显示运行正在等什么，重试按尝试次数显示，剩余时间由流水线自己估算；Start over；把已完成部分保存为快照；Windows 上 Pause 置灰而不是每次点击都报错。
-- **Voices**：只为*还没有声音的角色*生成人设或推荐 LoRA 声音，并先把现有声音存进库；每角色**身份锚点**，演绎指令改不了音色，并支持**变化点**（“从这一行起这个角色变老了”）；系列角色表与声音库；昵称发现；克隆参考导入需登记权利（文字稿、来源、权利依据）。
-- **Editor**：渲染音频偏离说话人声音的片段会被标记；拼接时裁掉空白音。
+- **Script 页的进度显示**：活动行显示运行正在等什么，重试按尝试次数显示，剩余时间由流水线自己估算；**重新开始**、**保存快照**，以及一个在 Windows 上会置灰而不是每次点击都报错的**暂停**按钮。
+- **3. 声音**：只为*还没有声音的角色*生成人设或推荐 LoRA 声音，并先把现有声音存进库；每角色**身份锚点**，演绎指令改不了音色，并支持**变化点**（“从这一行起这个角色变老了”）；系列声音阵容与声音库；昵称发现；克隆参考导入需登记权利（文字稿、来源、权利依据）。
+- **4. 编辑器**：渲染音频偏离说话人声音的片段会被标记；拼接时裁掉空白音。
 - **导出**：128 kbps MP3、带文件名模板的分章导出、Audacity 工程包、带章节的 M4B。
 - **Voice Lab**：一本有声书进去，一个命名好的 LoRA 声音出来——Preparer（对齐 + 可选 LLM 富化）→ 去重 → 批量 LoRA 训练 → 画像 → 命名，每个阶段都在应用自己的环境里运行。
-- **Reports 页**：运行历史、审阅检查点、基准测试（环境 · LLM · TTS · 训练）。
+- **报告页**：运行历史、审阅检查点、基准测试（环境 · LLM · TTS · 训练）。
 - **归属适配器**通过 `llama-server --lora` 提供，只用版权干净的数据训练，在 Hub 上发布，模型卡写明测了什么、没测什么。
-- **测量纪律**：`GOALS.md`、`RECIPES.md`、只重建不合并的结果索引、每个产物带来源信息、发布校验器，以及 3,348 个单元测试。
+- **测量纪律**：`GOALS.md`、`RECIPES.md`、只重建不合并的结果索引、每个产物带来源信息、发布校验器，以及由 `ready.sh` 刷新的、已提交到仓库的[单元测试清单](app/tests/unit_test_inventory.json)。
 
 ## 截图
 
@@ -282,13 +290,14 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 - **任何 OpenAI 兼容的 LLM**——llama.cpp（所有数字都用它测得）、LM Studio、Ollama、DeepSeek/OpenAI 风格 API；两套保存的配置档可互相切换。
 - **三遍标注**——第一遍把文本切成旁白和对话行（引号切分器或模型），第二遍根据已建立的角色表和周围上下文给每行分配说话人，第三遍为每行写演绎指令。每一遍有自己的温度和请求大小。
 - **测过的提示词变体**——在 Setup 页选择归属提示词；下拉项名称与 RECIPES 一致，文本可编辑。
-- **审阅遍**——第二次 LLM 处理，去掉对话里的归属标签、拆分错归的旁白、合并过度切分的旁白、校验 instruct 字段；带 ±N 上下文的审阅；跨系列批量审阅，可先发现昵称，可正反两遍。
+- **审阅遍**——第二次 LLM 处理，把对话里的归属标签移到单独的 NARRATOR 行（不丢失文字）、拆分错归的旁白、合并过度切分的旁白、校验 instruct 字段；带 ±N 上下文的审阅；跨系列批量审阅，可先发现昵称，可正反两遍；可选的**仅标注审阅**（`prompts.review_labels_only: true` 或 `review_script.py --labels-only`）只返回说话人和演绎指令、绝不改写原文，不会因标点改动丢失说话人修正，但不能拆分或合并行（[详情（英文）](docs/features/labels-only-review.md)）。
+- **来源导入与核对**——单本上传支持受控的 **DOCX 预览**（需确认精确文本预览，单独保留原文件与衍生文本，见 [DOCX 导入范围（英文）](docs/docx-preview-design.md)）、可选的 **Calibre OPDS 目录**浏览与导入（凭据保存在本地操作系统凭据存储中，见 [Calibre OPDS 导入（英文）](docs/calibre-opds.md)）、可选的 **EPUB 导入快照**（见 [EPUB 提取报告指南（英文）](docs/epub-extraction-report.md)），以及无需调用模型的**说话人标签审阅**（见 [说话人标签审阅（英文）](docs/speaker-label-review.md)）。
 - **身份稳定**——合并重复角色名、记住角色被叫过的每一个别名、第一人称叙述者处理、译者前言剥离、乱码来源修复。
 - **恢复**——按遍检查点、断电后续跑、API 重试耗尽时暂停而不是让分块失败、已完成前缀快照、不动设置的重新开始。
 
 ### 语音生成
 - **内置 Qwen3-TTS**——无需外部服务器；也支持外部 Gradio 服务器池。
-- **四种声音类型**——CustomVoice（9 个预设，支持 instruct 控制）、Clone（5–15 秒参考音频，导入时登记权利）、Voice Design（文字描述）、LoRA（训练出的声音，内置预设）。
+- **六种声音类型**——**自定义声音**（9 个预设，支持 instruct 控制）、**内置 LoRA 声音**（随附的训练适配器）、**克隆声音**（3–30 秒参考音频，建议 7–15 秒以保持稳定，导入时登记权利）、**LoRA 声音**（你训练的适配器）、**声音设计**（文字描述）、**角色合声**（多人同说）。
 - **身份锚点 + 风格时间线**——每角色一段 instruct 改不掉的固定描述，并可在某一行起改变角色的声音风格。
 - **人设生成**——LLM 描述每个角色，Voice Design 渲染参考音频，自动分配克隆声音；默认只处理新增角色。
 - **批量渲染**——按长度分桶的子批次、显存感知调度、可选 `torch.compile` 编解码器，中端显卡 3–6 倍实时。
@@ -301,21 +310,22 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 - **合并 MP3（128 kbps）**、逐行音频、带文件名模板的**分章导出**、**Audacity** 多轨工程包、带章节的 **M4B**。
 
 ### Voice Lab 与工具
-- **Preparer**——有声书 + EPUB/TXT → 对齐好的（音频，文本）样本对，可选 LLM 富化（说话人、叙述风格、情绪基调）。
-- **Dataset Builder** 与 **LoRA Training** 页处理单个声音；整库的批量训练、去重、画像、命名。
+- **准备器**——有声书 + EPUB/TXT → 对齐好的（音频，文本）样本对，可选 LLM 富化（说话人、叙述风格、情绪基调）。
+- **数据集**与 **LoRA 训练**页处理单个声音；整库的批量训练、去重、画像、命名。
 - 适配器**盲评**——对比、晋升、带回执回滚。
-- **Reports**——运行历史、审阅检查点、基准测试清单。
+- **报告**——运行历史、审阅检查点、基准测试清单。
 
 ## 界面说明
 
 各页的每一个控件在英文页的 [Web interface](README.md#web-interface) 一节逐项列出；这里只概括：
 
-- **1 · Setup**——两套 LLM 配置档（URL、密钥、模型、超时、重试/退避、自定义请求头和请求体、发送方式 http/manual、是否在本机 GPU、推理强度、故障切换、远程 SSH 别名）；TTS 设置（模式、外部服务器池、设备、语言、并行数、种子、编解码器编译、子批次、停顿）；三遍参数（第一遍每请求字符数与对话检测方式、第二遍每请求行数与周围文本量、各遍温度、上下文救援窗口）；归属提示词下拉、可编辑的系统/用户/示例文本、预设、“What the model will see”、审阅提示词；LM Studio 优化。
-- **2 · Script**——上传或复用、第一人称叙述者、批量模式与排序、Generate / Start over / Pause / Save snapshot / Cancel / Resume failed run、合并重复角色名、剥离译者前言、审阅与上下文审阅、昵称与别名、批量审阅、已保存脚本、手动传输面板。
-- **3 · Voices**——每说话人一张卡片与 Alias of、隐藏已就绪、人设生成范围、先存库、LoRA 推荐、候选应用/忽略、暂停人设运行的校验并保存/续跑、风格时间线、系列角色表。
-- **4 · Editor**——顺序播放、渲染待处理、全部重新生成、检查声音（漂移）、仅看标记、文本完整性、全部合并。
-- **5 · Result**——播放与下载、Audacity 导出、M4B 导出（标题、作者、朗读者、年份、简介、封面、逐块章节）、分章导出（文件名模板、编号位数、格式、书名、系列名、卷、章节选择、逐块、仅变化、要求就绪、预览文件名、预设）。
-- **Designer / Preparer / Dataset / Training / Voice Lab / Reports**——见英文页对应小节，以及 [PREPARER_GUIDE.md](docs/guides/PREPARER_GUIDE.md)、[lora.md](docs/guides/lora.md)、[BATCH_PROCESSOR_GUIDE.md](docs/guides/BATCH_PROCESSOR_GUIDE.md)。
+- **整个界面**——包含**工作区**、五个带编号的步骤页（1–5）和**高级**工具（设计器、试音、准备器、数据集、训练、语音实验室、报告），顶部栏的主题按钮可在 8 套主题间切换（浅色、夜间、极夜、赛博朋克、面包、韭葱、PC-98 浅色、PC-98 深色）。
+- **1 · 设置**——默认显示**连接**和**语音引擎**；在侧边栏开启**专家设置**后会显示**限制与重试**、**音频与时间**、**生成**、**脚本策略**（含**仅含括号的段落**）和**提示词工作室**。可用**查找设置**搜索，用**预览更改**检查未保存改动，底部有**启用任务通知**。TTS 模式支持**本地模型（内置）**、**外部服务器**和 **Apple MLX（实验性，Apple Silicon）**；设备可选**自动（最佳可用）**、**CUDA GPU 0 号**、**CUDA GPU 1 号**或 **CPU**（`mps` 可在 `config.json` 中设置）。
+- **2 · 脚本**——上传或复用（含 **DOCX 预览**、可选 **Calibre OPDS** 目录导入和 **EPUB 导入快照**）、第一人称叙述者、批处理模式与排序（仅支持 `.txt`、`.md` 和 `.epub`，不接受 `.docx`）、**生成标注脚本** / **重新开始** / **暂停** / **保存快照** / **取消** / **继续失败的运行**、合并重复角色名、剥离译者前言、审阅与上下文审阅、昵称与别名、批量审阅、已保存脚本、**说话人标签审阅**、手动传输面板。
+- **3 · 声音**——每说话人一张卡片与**别名**下拉、隐藏就绪、人设生成范围、先存库、LoRA 推荐、候选应用/忽略、暂停人设运行的校验并保存/续跑、风格时间线、系列声音阵容；在**高级：旁白、角色设定、推荐及全书声音**中可**整本书使用一个声音**；克隆导入对话框支持**清理增益（1.0 = 不变）**、**移除直流偏移**、**准备清理后的候选**，试听后点击**接受清理后的候选**。
+- **4 · 编辑器**——顶部工具栏包含**渲染待处理项**、**播放序列**、**批处理与工具**（**全部重新生成**、**合并为 MP3**）、**编辑器工具**和**编辑器键盘快捷键**（`空格` 播放、`↑↓` 导航、`R` 重新渲染、`E` 编辑文本）；**录音审阅队列**汇总发现与缺失证据（含**检查声音**、**表中仅显示漂移**、**审阅保留的录音**与**检查并恢复**，见 [take-review-queue.md](docs/take-review-queue.md)）；单行检查支持**已保存行的准备预览（不是历史证明）**与**语音输入和已保存证据**（见 [recorded-speech-input.md](docs/recorded-speech-input.md)），行停顿控件提供可选的**推荐间隔**；**编辑器工具**含**发音**（以及针对当前书的**本书中写作 1/2/1900 的日期**和**发现英语同形异义词**）、**按章节生成**和**按章节和说话人修复音频**。
+- **5 · 结果**——播放、下载 MP3 与**下载全部（zip）**、**发送到 Audiobookshelf（手动）**（可保存服务器 URL 和操作系统凭据存储中的 API 密钥）、Audacity 导出、M4B 导出（含**来源元数据和封面建议**、标题、作者、旁白、年份、描述、封面图片、按分块章节）、**逐章导出**（**导出章节**，含文件名模板、编号补位、格式、书名、系列名、卷、章节（可选）、按分块、仅已更改、要求就绪、预览名称、预设）。
+- **设计器 / 试音 / 准备器 / 数据集 / 训练 / 语音实验室 / 报告**——报告页支持用**解释此报告**让已配置的 LLM 用通俗语言解释所选报告；其余见英文页对应小节，以及 [PREPARER_GUIDE_CN.md](docs/guides/PREPARER_GUIDE_CN.md)、[lora_CN.md](docs/guides/lora_CN.md)、[BATCH_PROCESSOR_GUIDE_CN.md](docs/guides/BATCH_PROCESSOR_GUIDE_CN.md)。
 
 ## 性能
 
@@ -328,9 +338,9 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 | 身份门检查，一个适配器 | 2.0–2.7 分钟 |
 | 三遍归属，一部小说 40 个窗口，本地 A3B IQ2/IQ3 GGUF，reasoning low | 每部约 30–50 分钟 |
 | Qwen3-14B Q4_K_M 在 llama.cpp 里完全放进显卡 | 约 32 tok/s |
-| 全部单元测试（CPU） | 约 20 秒 |
+| 全部单元测试（CPU，23,000 多项测试） | CI 分 6 个分片运行 |
 
-**批处理设置**：16 GB 上 Parallel Workers 4–8，开启子批次，长书开启 Compile Codec（预热 30–60 秒后解码快 3–4 倍）。**Auto-Configure** 会按你的显卡选好。
+**批处理设置**：在显存允许的范围内尽量调高并行工作进程，开启子批处理，长书开启编译编解码器（预热 30–60 秒后解码快 3–4 倍）。**自动配置**会按你的显卡选好。
 
 **ROCm 说明**：应用自己套用 RDNA 专用设置（`device_utils.enable_rocm_optimizations`）；AMD APU 上 TTS 用 fp32；LLM 侧 RDNA4 上 ROCm 比 Vulkan 快约 11%，KV 缓存量化是让 27B 和 TTS 同时挤进 16 GB 的关键。千万不要用 PyPI 的 `llama-cpp-python` 轮子覆盖安装器编译的 HIP 版——那是纯 CPU 版，而且会静默替换。
 
@@ -354,9 +364,9 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 第三遍把发声写成可读的文字（“Ahh!”、“Mmm…”、“Haha!”）并配上 instruct；TTS 直接读出来。任何不可读的内容（裸标签、图形假名）都不会到达引擎——目标 5.1。
 
 ### 中文书籍处理提示
-- TTS Language 设为 `Chinese`（或 `Auto`）。
+- **TTS 语言**设为 `Chinese`（或 `Auto`）。
 - 中文归属的探针见 `app/experiments/chinese_attribution.py`（WP / JY 语料，角色匿名化）：Qwen3-14B 基座在 150 行上 146/150，rights-clean 适配器不增不减；n=1000 的单元已排队。
-- 来源修复会处理常见的编码乱码；上传后仍显示乱码的书，用已保存脚本里的修复预览。
+- 来源修复会处理常见的编码乱码；上传后仍显示乱码的书，在**编辑器**里改正对应的行。
 
 ## 输出文件
 
@@ -364,7 +374,7 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 ## API 参考
 
-见英文页 [API reference](README.md#api-reference)：可选的 HTTP Basic 认证、核心流程的 curl / Python / JavaScript 示例，以及按路由文件生成的完整路由表。交互式文档在 `/docs`，schema 在 `/openapi.json`。`GET /api/book/recovery` 只读地报告待处理的书切换、已移开的证据和可用的恢复命令。
+完整的 HTTP 路由表由 `app/update_readme_api_reference.py` 根据 `app/api_contract/routes.json` 自动生成，位于英文页的 [Routes](README.md#routes)；认证说明与核心流程示例见英文页 [API reference](README.md#api-reference) 和[中文 API 参考](docs/wiki/API-Reference-CN.md)。运行中的应用在 `/docs` 提供交互式文档，`/openapi.json` 提供 OpenAPI schema。`GET /api/book/recovery` 只读地报告待处理的书切换、已移开的证据和可用的恢复命令。
 
 ## 推荐的 LLM 模型
 
@@ -388,6 +398,10 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 
 ## 常见问题
 
+### Pinokio 报告 Whisper 安装不完整
+
+打开 **Repair bundled Whisper installation**，如果重试失败请查看安装日志。如果出错后 Pinokio 仍显示安装器正在运行，请先停止该安装器再重试。在校验好固定版本的源码与模型、且编译出的 `whisper-cli` 通过启动检查之前，启动器会持续标记安装不完整；现有的应用环境和书籍数据都会保留。如果日志报告模型校验和不匹配，或者 `whisper.cpp` 源码目录被改动或未固定到指定版本，请先保留这些文件并将受影响的模型或源码目录移到一旁再重试，安装器不会静默覆盖它们。菜单里的轻量级文件检查本身不会校验旧安装的校验和。
+
 ### Pinokio 到不了 “Open Web UI”
 
 `start.js` 等待 Alexandria 打印服务地址。导入失败、端口占用、Python 回溯和 FastAPI 启动失败都会让启动器明确停下，而不是停在 **Starting**。
@@ -400,15 +414,15 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 启动器使用 Pinokio 分配的空闲端口并把 Alexandria 绑定到 `127.0.0.1`；不需要也不建议写死端口。
 
 ### 脚本生成时“闲置”很久
-看 Generate 下方的活动行：它写着步骤、单元、第几次尝试、在等什么（模型、限流退避、重试）。如果几分钟没有变化，是 LLM 服务器不回应了——在 Setup 里测试。“重试耗尽时 → 暂停”的运行会等待 Resume。
+看 Generate 下方的活动行：它写着步骤、单元、第几次尝试、在等什么（模型、限流退避、重试）。如果几分钟没有变化，是 LLM 服务器不回应了——在 Setup 里测试。因**重试用尽时 → 暂停并等待我**而暂停的运行，正在等你点击**恢复**。
 
-### Pause 是灰的
-Windows 上应用无法挂起工作进程；那里 Pause 直接禁用，而不是每次点击都失败。Cancel 和 Resume failed run 可用。
+### 暂停按钮是灰的
+Windows 上应用无法挂起工作进程；那里**暂停**直接禁用，而不是每次点击都失败。**取消**和**继续失败的运行**可用。
 
 ### 脚本生成失败
 - 模型的回答不在 JSON 约定内：从上表选模型，保持 schema 开启，推理设为 low。`logs/review_responses.log` 有原始回复。
 - 上下文长度：检查服务器错误和 token 数。完整提示词、角色表、上下文、输出与推理预算都必须放得下。请求过大时缩小批量/审阅窗口，或在显存允许时增加上下文；8k 并非一定有问题，32k 也并非总能安全加载。见[上下文设置说明（英文）](docs/wiki/Setup-and-Serving.md#choosing-a-context-size)。
-- 完全没有 API：把 **How requests are sent** 切到 `manual`，在 Script 页面板里自己回答提示词。
+- 完全没有 API：把**请求的发送方式**切到 `manual`，在 **2. 脚本**页面板里自己回答提示词。
 
 ### 模型下载失败或很慢
 TTS 权重在第一次渲染时从 Hugging Face 下载；代理或下载了一半的缓存会表现为卡在 0%。删掉 Hugging Face 缓存里的残缺文件重试；`download_model.py` 可在应用外下载。
@@ -419,10 +433,10 @@ TTS 权重在第一次渲染时从 Hugging Face 下载；代理或下载了一�
 - “不出声”的合并适配器（目标 2.3）是训练声音的缺陷，身份门会在晋升前拦下；此时给该角色先用内置预设。
 
 ### 批量生成慢
-开 Compile Codec、开子批次、Parallel Workers 设到显存允许的值；首批包含模型加载和编译预热。同一张卡上的 LLM 会把 TTS 能用的显存减半——托管 LLM 请标记为不在本机 GPU。
+开启**编译编解码器**和**子批处理**，把**并行工作进程**设到显存允许的值；首批包含模型加载和编译预热。同一张卡上的 LLM 会把 TTS 能用的显存减半——托管 LLM 请标记为不在本机 GPU。
 
 ### 显存不足
-降低 Parallel Workers 和 Max Items/Batch；显存余量检查会拒绝启动装不下的批次，所以运行中途 OOM 通常意味着检查之后有别的进程占了显卡。
+降低**并行工作进程**和**每批最大项数**；显存余量检查会拒绝启动装不下的批次，所以运行中途 OOM 通常意味着检查之后有别的进程占了显卡。
 
 ### MP3 文件损坏或很小（428 字节）
 ffmpeg 缺失或不在 PATH；安装器会把它装进环境，所以 428 字节的文件说明应用没在 `app/env` 里运行。每个生成文件都会被校验（目标 3.2）——Editor 会标记该分块。
@@ -431,10 +445,10 @@ ffmpeg 缺失或不在 PATH；安装器会把它装进环境，所以 428 字节
 短于约 7 秒的克隆参考会得到不稳定的声音（目标 2.2 的发现）；导入门现在会规范化并测量它们。描述音色的 instruct（“低沉”“沙哑”）会和声音打架——身份锚点会剥掉这些词；审计发现 1–4% 的 instruct 带有它们。
 
 ### 文本乱码或缺字
-上传时的来源修复处理常见编码；仍显示 `â€™` 的书，用已保存脚本里的修复预览。图形假名等不可读内容会在到达 TTS 前按设计丢弃（目标 5.1）。
+上传时的来源修复处理常见编码；仍显示 `â€™` 的书，在**编辑器**里改正对应的行。图形假名等不可读内容会在到达 TTS 前按设计丢弃（目标 5.1）。
 
 ### 崩溃后保存的书打不开
-加载或保存一本书会一次替换多个文件，应用会把这次切换记入事务日志。被中断的切换会在下次打开书时自动完成或回滚。如果文件与事务日志不一致，应用不会猜测，而是拒绝打开，并在 Home 页按顺序给出要尝试的命令。在 Alexandria 文件夹中用应用的 Python 运行：
+加载或保存一本书会一次替换多个文件，应用会把这次切换记入事务日志。被中断的切换会在下次打开书时自动完成或回滚。如果文件与事务日志不一致，应用不会猜测，而是拒绝打开，并在**工作区**按顺序给出要尝试的命令。在 Alexandria 文件夹中用应用的 Python 运行：
 
 ```bash
 python app/book_state_recovery.py inspect --hash
@@ -446,11 +460,11 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ## 提示词自定义
 
-三遍各读 `app/` 下的一个提示词文件：`default_prompts_segment.txt`、`default_prompts_attribute.txt`、`default_prompts_instruct.txt`（系统消息、`---SEPARATOR---`、带 `{roster}` 和 `{batch}` 占位符的用户消息）。审阅用 `review_prompts.txt`。
+三遍各读 `app/` 下的一个提示词文件：`app/default_prompts_segment.txt`、`app/default_prompts_attribute.txt`、`app/default_prompts_instruct.txt`（系统消息、`---SEPARATOR---`、带 `{roster}` 和 `{batch}` 占位符的用户消息）。审阅遍读取仓库根目录下的 `review_prompts.txt`。
 
 - **变体**：`app/attribution_prompt_variants.py` 定义每个归属变体如何改写请求（`michel2_full` 的周围文本块、`michel2_shot` 的示例……）。Setup 的下拉选择其一；显示的文本就是将要发送的。
-- **预设**：在 Setup 里编辑文本并 **Save as preset**；预设保存在 `config.json` 里，重启后仍在。**Reset to Defaults** 不重启即可重新读取文件。
-- **What the model will see** 显示当前设置下第二遍会发送的确切系统与用户消息（`POST /api/prompts/attribution_preview`）。
+- **预设**：在 **1. 设置**里编辑文本并保存为预设；预设保存在 `config.json` 里，重启后仍在。**重置为默认值**不重启即可重新读取文件。
+- **模型将看到的内容**显示当前设置下第二遍会发送的确切系统与用户消息（`POST /api/prompts/attribution_preview`）。
 - 改提示词就改变了测量：RECIPES 里的分数属于它的变体，适配器属于训练它的提示词。
 
 ## 项目结构

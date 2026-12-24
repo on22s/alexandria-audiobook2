@@ -166,6 +166,7 @@ Agents write and review most changes in this repository, and yours are welcome. 
 - Change as little as you can. Don't rename, reformat, or tidy code that the fix doesn't need.
 - Don't remove or loosen a limit, a retry, or a check. If one is in your way, ask on the issue.
 - Up to and including February 28, 2027, write code that Python 3.10 can run, and keep the app starting on Python 3.10 and 3.11 ([#3923](https://github.com/on22s/alexandria-audiobook2/issues/3923)).
+- If newer Python has a much better way, write the version that Python 3.10 can run. Put this comment directly above it: `# AFTER-PY310: <what to write instead> (<Python version that has it>)`. An example is `# AFTER-PY310: use itertools.batched (3.12)`. After that day, we search for that word and rewrite each place.
 - Try the cases next to the bug: empty text, other languages, a damaged file, a cancelled run, and a book that was started before the update.
 - Think of the person who listens to the audiobook. Never lose a voice, a script, or finished audio without a message.
 

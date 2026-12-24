@@ -17,7 +17,16 @@ const book = core.slice(core.indexOf("        let currentBookFilename = '';"), c
 const A = 'character_' + 'a'.repeat(20), B = 'character_' + 'b'.repeat(20), C = 'character_' + 'c'.repeat(20);
 const entry = (id, name) => ({id, canonical_name: name, aliases: [], evidence: [{source_quote: name, start_char: 0, end_char: name.length}]});
 const clone = value => JSON.parse(JSON.stringify(value));
-const settle = async () => { for (let i = 0; i < 5; i++) { await new Promise(resolve => setImmediate(resolve)); } };
+const pendingReconciles = new Set();
+const settle = async () => {
+    for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        while (pendingReconciles.size) {
+            await Promise.all([...pendingReconciles]);
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    }
+};
 const get = (w, id) => w.document.getElementById('roster-' + id);
 const boxes = w => get(w, 'rows').children;
 const text = (w, row, index, value) => { const field = boxes(w)[row].querySelectorAll('textarea')[index]; field.value = value; field.dispatchEvent({type: 'input'}); };
@@ -46,11 +55,24 @@ function fresh() {
             if (url.endsWith('/preview')) {
                 let importReview = null;
                 if (process.argv[3] && body.imported_roster) {
-                    const reconciled = require('child_process').spawnSync(process.argv[4], ['-B', '-c',
-                        'import json,sys; from character_roster_import import get_roster_import_reconciliation; body=json.load(sys.stdin); print(json.dumps(get_roster_import_reconciliation(body["imported_roster"], body["import_id_mapping"], body["proposal"]["entries"])))'],
-                        {cwd: path.join(root, 'app'), input: JSON.stringify(body), encoding: 'utf8'});
-                    if (reconciled.status !== 0) { throw Error(reconciled.stderr); }
-                    importReview = JSON.parse(reconciled.stdout);
+                    if (process.argv[4].startsWith('http://')) {
+                        const req = fetch(process.argv[4], {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify(body),
+                        }).then(async res => {
+                            if (!res.ok) { throw Error(await res.text()); }
+                            return res.json();
+                        });
+                        pendingReconciles.add(req);
+                        try { importReview = await req; } finally { pendingReconciles.delete(req); }
+                    } else {
+                        const reconciled = require('child_process').spawnSync(process.argv[4], ['-B', '-c',
+                            'import json,sys; from character_roster_import import get_roster_import_reconciliation; body=json.load(sys.stdin); print(json.dumps(get_roster_import_reconciliation(body["imported_roster"], body["import_id_mapping"], body["proposal"]["entries"])))'],
+                            {cwd: path.join(root, 'app'), input: JSON.stringify(body), encoding: 'utf8'});
+                        if (reconciled.status !== 0) { throw Error(reconciled.stderr); }
+                        importReview = JSON.parse(reconciled.stdout);
+                    }
                 }
                 if (w.holdPreview) { await new Promise(resolve => { w.resolvePreview = resolve; }); }
                 return {context_revision: body.context_revision, revision: '4'.repeat(64), undo_available: false, cast_changed: true,

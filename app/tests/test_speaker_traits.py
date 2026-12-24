@@ -117,6 +117,138 @@ class SummaryTest(unittest.TestCase):
     def test_no_per_line_data_means_no_summary(self):
         self.assertIsNone(st.get_speaker_trait_summary([{"speaker": "X", "text": "hi"}]))
 
+    def test_noisy_or_missing_other_trait_does_not_block_settling(self):
+        later = ([_line("male", "adult")] * 9 + [_line("male", "teen")]) * 3
+        for opening_gender in ("unknown", "female"):
+            with self.subTest(opening_gender=opening_gender):
+                lines = [_line(opening_gender, "adult")] * st.PERSIST_LINES + later
+                summary = st.get_speaker_trait_summary(lines)
+                self.assertEqual({"gender": "male", "age_group": "adult"}, summary["current"])
+                self.assertEqual("male, adult", st.get_established_traits(lines)["X"])
+        alternating_gender = [_line("male", "adult"), _line("female", "adult")] * 10
+        age_from_alt = st.get_speaker_trait_summary(
+            [_line("male", "child")] * st.PERSIST_LINES + alternating_gender)
+        self.assertEqual({"gender": "male", "age_group": "adult"}, age_from_alt["current"])
+        with_unknown_age = ([_line("male", "adult")] * 8 + [_line("male", "unknown")]) * 2
+        age_with_unknown = st.get_speaker_trait_summary(
+            [_line("male", "child")] * st.PERSIST_LINES + with_unknown_age)
+        self.assertEqual({"gender": "male", "age_group": "adult"}, age_with_unknown["current"])
+
+    def test_early_time_skip_inside_first_persist_window_settles_at_change_start(self):
+        for child_n, adult_n in ((5, 14), (9, 10), (9, 11)):
+            with self.subTest(child=child_n, adult=adult_n):
+                lines = [_line("male", "child")] * child_n + [_line("male", "adult")] * adult_n
+                summary = st.get_speaker_trait_summary(lines)
+                self.assertEqual({"gender": "male", "age_group": "adult"}, summary["current"])
+                timeline = st.get_state_timeline(lines)["X"]
+                self.assertEqual(
+                    [{"from_entry": 0, "gender": "male", "age_group": "child"},
+                     {"from_entry": child_n, "gender": "male", "age_group": "adult"}],
+                    timeline,
+                )
+        # Near cases that must not create a false early split or accept <PERSIST_LINES.
+        short_adult = [_line("male", "child")] * 6 + [_line("male", "adult")] * 9
+        self.assertEqual("child", st.get_speaker_trait_summary(short_adult)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(short_adult))
+        three_child = [_line("male", "child")] * 3 + [_line("male", "adult")] * 30
+        self.assertEqual("adult", st.get_speaker_trait_summary(three_child)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(three_child))
+        brief_child_mid = [_line("male", "adult")] * 30 + [_line("male", "child")] * 9 + [_line("male", "adult")] * 30
+        self.assertEqual("adult", st.get_speaker_trait_summary(brief_child_mid)["current"]["age_group"])
+        self.assertEqual({}, st.get_state_timeline(brief_child_mid))
+
+    def test_traits_that_change_a_few_lines_apart_make_one_new_state_and_never_one_band_age_change(self):
+        for between in (("male", "child"), ("female", "adult"), ("unknown", "adult"), ("male", "unknown")):
+            with self.subTest(between=between):
+                lines = ([_line("female", "child")] * 20 + [_line(*between)] * 3 + [_line("male", "adult")] * 20)
+                states = st.get_state_timeline(lines)["X"]
+                self.assertEqual([("female", "child"), ("male", "adult")],
+                                 [(row["gender"], row["age_group"]) for row in states])
+                self.assertEqual(20, states[1]["from_entry"])
+        apart = ([_line("female", "child")] * 20 + [_line("male", "child")] * 10 + [_line("male", "adult")] * 20)
+        self.assertEqual(3, len(st.get_state_timeline(apart)["X"]))
+        # Two short intermediate mixes in a row must keep the start index of the FIRST short mix.
+        two_short_mixes = (
+            [_line("female", "child")] * 20
+            + [_line("male", "child")] * 5
+            + [_line("male", "adult")] * 5
+            + [_line("female", "adult")] * 15
+        )
+        two_states = st.get_state_timeline(two_short_mixes)["X"]
+        self.assertEqual([("female", "child"), ("female", "adult")],
+                         [(row["gender"], row["age_group"]) for row in two_states])
+        self.assertEqual(20, two_states[1]["from_entry"])
+        # Lines without any label don't make a short mix long enough.
+        with_blanks = ([_line("female", "child")] * 20 + [_line("female", "adult")] * 5
+                       + [_line("unknown", "unknown")] * 12 + [_line("male", "adult")] * 20)
+        self.assertEqual([(0, "female", "child"), (20, "male", "adult")],
+                         [(row["from_entry"], row["gender"], row["age_group"])
+                          for row in st.get_state_timeline(with_blanks)["X"]])
+        # Gender and age change on one line; two stray labels let one of them settle ten lines later. Still one change.
+        for stray in (("female", "adult"), ("male", "child")):
+            both = [_line("male", "adult")] * 30 + [
+                _line(*(stray if number in (5, 14) else ("female", "child"))) for number in range(40)]
+            self.assertEqual([(0, "male", "adult"), (30, "female", "child")],
+                             [(row["from_entry"], row["gender"], row["age_group"])
+                              for row in st.get_state_timeline(both)["X"]])
+        # Chained short intermediate states that collapse to the same gender and a 1-band age offset
+        # (young_adult -> adult) must not emit a new voice state.
+        one_band_collapse = (
+            [_line("male", "young_adult")] * 20
+            + [_line("male", "child")] * 5
+            + [_line("female", "child")] * 5
+            + [_line("female", "adult")] * 5
+            + [_line("male", "adult")] * 20
+        )
+        self.assertEqual({}, st.get_state_timeline(one_band_collapse))
+        self.assertEqual("young_adult", st.get_speaker_trait_summary(one_band_collapse)["current"]["age_group"])
+
+    def test_conflicting_candidate_values_reset_and_winner_is_modal(self):
+        # 5 adult + 5 elderly (2 bands apart) must reset candidate instead of combining to 10.
+        split_age = (
+            [_line("male", "child")] * 10
+            + [_line("male", "adult")] * 5
+            + [_line("male", "elderly")] * 5
+            + [_line("male", "child")] * 10
+        )
+        self.assertEqual({}, st.get_state_timeline(split_age))
+        self.assertEqual("child", st.get_speaker_trait_summary(split_age)["current"]["age_group"])
+        # 5 female + 5 genderless must reset candidate instead of combining to 10.
+        split_gender = (
+            [_line("male", "adult")] * 10
+            + [_line("female", "adult")] * 5
+            + [_line("genderless", "adult")] * 5
+            + [_line("male", "adult")] * 10
+        )
+        self.assertEqual({}, st.get_state_timeline(split_gender))
+        self.assertEqual("male", st.get_speaker_trait_summary(split_gender)["current"]["gender"])
+        # 1 young_adult + 9 adult (1 band apart from each other, both >=2 from child) settles modal "adult".
+        modal_age = [_line("male", "child")] * 10 + [_line("male", "young_adult")] + [_line("male", "adult")] * 9
+        self.assertEqual("adult", st.get_speaker_trait_summary(modal_age)["current"]["age_group"])
+
+    def test_possible_gender_reveal_flags_unknown_age_but_not_large_age_jump(self):
+        for first, second in (
+            (("male", "unknown"), ("female", "unknown")),
+            (("male", "unknown"), ("female", "adult")),
+            (("female", "unknown"), ("male", "unknown")),
+            (("male", "adult"), ("female", "unknown")),
+        ):
+            with self.subTest(first=first, second=second):
+                script = [_line(*first)] * st.PERSIST_LINES + [_line(*second)] * st.PERSIST_LINES
+                before, after = st.get_state_timeline(script)["X"]
+                self.assertTrue(st.is_possible_gender_reveal(before, after))
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": None}, {"gender": "female"}))
+        # Exact boundary: 1 band apart flags reveal, 2 bands apart (STATE_CHANGE_BANDS) does not.
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "teen"}, {"gender": "female", "age_group": "young_adult"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "teen"}, {"gender": "female", "age_group": "adult"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "child"}, {"gender": "female", "age_group": "adult"}))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "unknown"}, {"gender": "genderless", "age_group": "unknown"}))
+
 
 class PromptTest(unittest.TestCase):
     def test_off_sends_the_builtin(self):

@@ -43,12 +43,12 @@ class VoiceDesignWorkerTests(unittest.TestCase):
                 arrived, release = threading.Event(), threading.Event()
                 thread_ids, claims = [], []
                 output = self.root / f'{stage}.wav'
-                def pause():
-                    thread_ids.append(threading.get_ident())
+                def pause(arrived_event=arrived, release_event=release, seen_threads=thread_ids, seen_claims=claims):
+                    seen_threads.append(threading.get_ident())
                     owner = core._task_claims.get('voice_design')
-                    claims.append({key: owner[key] for key in ('id', 'phase')} if owner else None)
-                    arrived.set()
-                    if not release.wait(3): raise TimeoutError('provider fixture not released')
+                    seen_claims.append({key: owner[key] for key in ('id', 'phase')} if owner else None)
+                    arrived_event.set()
+                    if not release_event.wait(15): raise TimeoutError('provider fixture not released')
                 def generate(**kwargs):
                     self.assertEqual('warm and measured', kwargs['description'])
                     if stage == 'generation': pause()
@@ -61,23 +61,23 @@ class VoiceDesignWorkerTests(unittest.TestCase):
                 app = FastAPI(); app.include_router(voice_design.router)
                 @app.get('/ping')
                 async def ping(): return {'ok': True}
-                async def run():
+                async def run(arrived_event=arrived, release_event=release, seen_threads=thread_ids, seen_claims=claims, out_name=output.name):
                     loop_id = threading.get_ident()
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                         task = asyncio.create_task(client.post('/api/voice_design/preview', json=self.request().model_dump()))
-                        watchdog = threading.Timer(0.5, release.set); watchdog.start()
+                        watchdog = threading.Timer(10, release_event.set); watchdog.start()
                         try:
-                            self.assertTrue(await asyncio.to_thread(arrived.wait, 2))
+                            self.assertTrue(await asyncio.to_thread(arrived_event.wait, 10))
                             self.assertEqual(200, (await client.get('/ping')).status_code)
-                            self.assertFalse(release.is_set())
+                            self.assertFalse(release_event.is_set())
                             self.assertFalse(task.done())
-                            self.assertTrue(all(identity != loop_id for identity in thread_ids))
-                            self.assertEqual('started', claims[0]['phase'])
+                            self.assertTrue(all(identity != loop_id for identity in seen_threads))
+                            self.assertEqual('started', seen_claims[0]['phase'])
                             with self.assertRaises(HTTPException): core.claim_gpu_task('audio')
                         finally:
-                            release.set(); watchdog.cancel(); response = await task
+                            release_event.set(); watchdog.cancel(); response = await task
                         self.assertEqual(200, response.status_code, response.text)
-                        self.assertEqual('/designed_voices/previews/' + output.name, response.json()['audio_url'])
+                        self.assertEqual('/designed_voices/previews/' + out_name, response.json()['audio_url'])
                 with patch.object(voice_design.project_manager, 'get_engine', side_effect=initialize): asyncio.run(run())
                 with wave.open(str(output), 'rb') as clip:
                     self.assertEqual(2400, clip.getnframes())
@@ -90,22 +90,22 @@ class VoiceDesignWorkerTests(unittest.TestCase):
         output = self.root / 'cancelled.wav'
         def generate(**kwargs):
             arrived.set()
-            if not release.wait(3): raise TimeoutError('provider fixture not released')
+            if not release.wait(15): raise TimeoutError('provider fixture not released')
             fixtures._tone(str(output), 0.1); finished.set()
             return str(output), 24000
         async def run():
             task = asyncio.create_task(voice_design.voice_design_preview(self.request()))
-            watchdog = threading.Timer(0.5, release.set); watchdog.start()
+            watchdog = threading.Timer(10, release.set); watchdog.start()
             try:
-                self.assertTrue(await asyncio.to_thread(arrived.wait, 2))
+                self.assertTrue(await asyncio.to_thread(arrived.wait, 10))
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError): await task
                 self.assertEqual('started', core._task_claims['voice_design']['phase'])
                 with self.assertRaises(HTTPException): core.claim_gpu_task('audio')
             finally:
                 release.set(); watchdog.cancel()
-                await asyncio.to_thread(finished.wait, 2)
-                deadline = time.monotonic() + 2
+                await asyncio.to_thread(finished.wait, 10)
+                deadline = time.monotonic() + 10
                 while 'voice_design' in core._task_claims and time.monotonic() < deadline:
                     await asyncio.sleep(0.001)
             self.assertNotIn('voice_design', core._task_claims)

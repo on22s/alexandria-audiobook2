@@ -48,7 +48,25 @@ class BookTransactionError(ValueError):
     that classify every validation refusal as ValueError keep working; routes
     catch it first to report it as a server-side condition."""
 
-    DETAIL = 'The book transaction journal is damaged; the log has the details.'
+    DETAIL = ('Alexandria cannot finish or undo the last change of the active book from its record '
+              '(.active_book_transaction.json), so the book cannot be changed. Nothing was deleted. '
+              'Workspace says what to do.')
+
+
+class SavedBookTransactionError(BookTransactionError):
+    """The same for the saved books, which Workspace says nothing about."""
+
+    DETAIL = ('Alexandria cannot finish or undo the last change of the saved books from its record '
+              '(scripts/.active_book_transaction.json), so the saved books cannot be opened or changed. '
+              'Nothing was deleted. Copy the whole Alexandria folder to a safe place, delete nothing, and ask for help '
+              'at https://github.com/on22s/alexandria-audiobook2/issues/new/choose .')
+
+
+class ActiveBookFirstError(BookTransactionError):
+    """The saved books wait for a stopped change of the active book."""
+
+    DETAIL = ('The last change of the active book must be finished before saved books can be opened or changed. '
+              'Workspace says what to do.')
 
 
 BOOK_STATE_BUSY_KEY = 'error.book.busy'
@@ -142,7 +160,7 @@ def get_book_fault_response(error):
     if isinstance(error, TimeoutError):
         return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL, BOOK_STATE_BUSY_KEY)
     if isinstance(error, BookTransactionError):
-        return BookFaultResponse(500, BookTransactionError.DETAIL)
+        return BookFaultResponse(500, error.DETAIL)
     if isinstance(error, BookJournalMigrationRequired):
         return BookFaultResponse(409, BOOK_JOURNAL_MIGRATION_DETAIL)
     if isinstance(error, BookJournalPublicationUncertain):
@@ -5400,6 +5418,13 @@ def raise_if_book_journal_invalid(root):
         raise BookTransactionError(str(error) or BookTransactionError.DETAIL) from error
 
 
+def raise_if_saved_book_journal_invalid(scripts_dir):
+    """The same for the saved books. A read or a batch asks this before its own refusal hides the reason."""
+    status, error = get_book_journal_diagnostic(scripts_dir)
+    if status == 'invalid':
+        raise SavedBookTransactionError(str(error) or SavedBookTransactionError.DETAIL) from error
+
+
 def get_admitted_book_root(data_dir):
     """-> the admitted book root for data_dir, without taking the lock (#1660)."""
     return _direct_book_root(data_dir)[0]
@@ -5465,6 +5490,35 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                 else:
                     for error in staging['errors']:
                         logger.warning('Export staging recovery: %s', error)
+            if _has_book_entry(root, 'retired_take_history'):
+                from audio_take_history import AudioTakeHistory
+                try:
+                    history = AudioTakeHistory(str(root))
+                    if history.has_pending_retired_bundles():
+                        active_token = None
+                        try:
+                            active_token = get_book_operation_token(str(root))
+                        except (OSError, ValueError):
+                            active_token = None
+
+                        def _load_active_rows():
+                            chunks_path = root / 'chunks.json'
+                            from chunk_status_journal import get_chunk_status_journal_path
+                            journal_path = Path(get_chunk_status_journal_path(chunks_path))
+                            if not (chunks_path.exists() or journal_path.exists()):
+                                return None
+                            from project import ProjectManager
+                            try:
+                                return ProjectManager(
+                                    str(root), create_audio_dir=False).read_saved_chunk_rows()
+                            except (OSError, ValueError, RecursionError):
+                                return None
+
+                        history.reconcile_pending_retired_bundles(
+                            active_book_token=active_token,
+                            load_active_rows=_load_active_rows if active_token is not None else None)
+                except (OSError, ValueError, RecursionError) as error:
+                    logger.warning('Retired take history recovery: %s', error)
         elif _has_book_transaction(root):
             if get_book_journal_status(root) == 'legacy':
                 raise BookJournalMigrationRequired(
@@ -5716,19 +5770,24 @@ def inspect_book_recovery_state(root, *, entry_limit=MAX_LEGACY_CLEANUP_ENTRIES,
 
 
 @contextlib.contextmanager
-def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True):
+def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True, pending_detail=None):
     """Fence saved-book readers against an interrupted parent transaction.
 
     Parent transactions touching saved files must also hold this child lock.
     Once held, a pending parent journal means those files cannot safely be read
     or changed until a parent-book operation recovers it.
     """
-    with ensure_book_state(scripts_dir, timeout=timeout, recover=recover):
+    with contextlib.ExitStack() as admission:
+        try:
+            admission.enter_context(ensure_book_state(
+                scripts_dir, timeout=timeout, recover=recover, pending_detail=pending_detail))
+        except BookTransactionError as error:
+            raise SavedBookTransactionError(str(error)) from error.__cause__
         root = Path(data_dir)
         child = Path(scripts_dir)
         if (os.path.normcase(os.path.realpath(child.parent)) == os.path.normcase(os.path.realpath(root))
                 and _has_book_transaction(root)):
-            raise ValueError('Active-book recovery is required before accessing saved books.')
+            raise ActiveBookFirstError('Active-book recovery is required before accessing saved books.')
         yield
 
 

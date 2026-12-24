@@ -7,12 +7,12 @@ listen and check each one. The Result tab exports the finished book.
 
 Each chunk shows:
 
-- **Status** — Pending (no audio yet), Done, or Error;
+- **Status**: pending (no audio yet), done, or error;
 - **Speaker** — editable;
 - **Text** — the spoken line or narration, editable;
-- **Instruct** — the delivery instruction, editable.
+- **Delivery** (`instruct` in JSON): the delivery instruction, editable.
 
-Each chunk can also be played, re-rendered on its own, and inserted or deleted.
+Each chunk can also be played, re-rendered on its own, and inserted or deleted. The toolbar includes **Editor Keyboard Shortcuts** (`Space` to play or pause, `↑`/`↓` to move between lines, `R` to re-render, and `E` to edit text; click the shortcut badge to open the full list).
 
 ### Editing a line
 
@@ -22,6 +22,8 @@ Each chunk can also be played, re-rendered on its own, and inserted or deleted.
 3. Or click **Render Pending** to render every chunk that still needs audio.
 
 ## Pronunciation
+
+When a book is loaded, **Pronunciation** (under **Editor tools**) also shows **Dates written like 1/2/1900 in this book**, where you can choose Auto, US month/day/year, or UK day/month/year for ambiguous slash dates.
 
 ### Correcting one pronunciation
 
@@ -61,7 +63,9 @@ audio revision, so later review notes cannot relabel an earlier performance.
 ## Rendering audio
 
 - **Render Pending** renders every chunk that has no audio yet.
-- **Regenerate All** re-renders every chunk.
+- **Regenerate All** (under **Batch & Tools**) re-renders every chunk.
+- **Generate by chapter** (under **Editor tools**) renders only the chapters you select and shows a chapter progress map.
+- **Repair audio by chapter and speaker** (under **Editor tools**) lets you pick a chapter and one or more speakers, preview the exact lines, and re-render only those lines.
 - With the built-in TTS (`local` mode) both use batched rendering, about 3–6× real time. With
   an external TTS server they send one request per line in parallel. See
   [Batch generation](Batch-Generation.md).
@@ -71,8 +75,8 @@ audio revision, so later review notes cannot relabel an earlier performance.
 
 ## Checking the audio
 
-- **Check Voices** compares each rendered chunk with its speaker's reference voice (ECAPA
-  similarity) and flags chunks that drifted. Tick **flagged only** to see just those.
+- In **Take review queue**, **Check Voices** compares each rendered chunk with its speaker's reference voice (ECAPA
+  similarity) and flags chunks that drifted. Check **Show only drift in table** to see just those.
 - **Text integrity** shows, word by word, where the script differs from the source text.
 - Every generated file is validated as real audio; a broken file is flagged on its chunk.
 
@@ -135,9 +139,9 @@ new lines by position or text.
 
 ## Merging
 
-Click **Merge All** to join all chunks that have valid audio into one audiobook, in order,
-with the pauses above. Silence at the start and end of each line (dead air — on LoRA voices a
-median of 310–340 ms) is trimmed when the chunks are joined, so the pauses you set are the
+Open **Batch & Tools** and click **Merge to MP3** to join all chunks that have valid audio into one audiobook, in order,
+with the pauses above. Silence at the start and end of each line (dead air, a
+median of 310–340 ms on LoRA voices) is trimmed when the chunks are joined, so the pauses you set are the
 pauses you hear. The result appears in the Result tab.
 
 ## Export options
@@ -145,12 +149,13 @@ pauses you hear. The result appears in the Result tab.
 ### The combined audiobook
 
 - One MP3 at 128 kbps with every voice and the natural pauses.
-- Download it from the **Result** tab; the file is `cloned_audiobook.mp3`.
+- Download it from the **5. Result** tab (`cloned_audiobook.mp3`), or click **Download All (zip)** to download MP3 and M4B together in one archive.
+- **Send to Audiobookshelf (manual)** saves your server URL and an OS-keyring API key, lets you choose a library and folder, previews the destination, sends a finished MP3 or M4B export, and verifies delivery.
 
 ### M4B with chapters
 
-**Export M4B** makes an audiobook file with chapter markers. You can set the **Title**,
-**Author**, **Narrator**, **Year**, **Description** and **Cover Image**, and choose
+Open **M4B Export Options** and click **Export M4B** to make an audiobook file with chapter markers. **Source metadata and cover suggestions** lets you review captured EPUB title, author, and cover choices before applying them. You can also set **Title**,
+**Author**, **Narrator**, **Year**, **Description**, and **Cover Image**, and choose
 **Per-chunk chapters**.
 
 ### Export integrity checks
@@ -184,14 +189,12 @@ names. The files and a zip of them are in `chapter_exports/`.
 
 ### Individual lines
 
-Each line is also saved as its own file in `voicelines/`, numbered in reading order and named by
-speaker, ready to import into audio software:
+Each line is also saved as its own double-buffered slot file in `voicelines/`, named with the chunk UID, a 16-character SHA-256 digest, and a slot number (`0` or `1`):
 
 ```
 voicelines/
-├── voiceline_0001_narrator.mp3
-├── voiceline_0002_elena.mp3
-├── voiceline_0003_marcus.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-0.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-1.mp3
 └── ...
 ```
 

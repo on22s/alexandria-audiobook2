@@ -1,6 +1,6 @@
 # Word-timed listening
 
-In Editor, Inspect a saved line that has generated audio. Open **Word-timed listening (English audio)** and choose **Time this line**. This opt-in action runs the already installed whisper.cpp English model on the CPU. It retains AA2's normal task/shared GPU admission and cancellation rules; it refuses while that shared resource is owned by another job. No model is downloaded automatically.
+In Editor, inspect a saved line that has generated audio. Open **Word timing and sentence gaps (English audio)** and choose **Time this line**. This opt-in action runs the already installed whisper.cpp English model on the CPU. It retains AA2's normal task/shared GPU admission and cancellation rules; it refuses while that shared resource is owned by another job. No model is downloaded automatically.
 
 The initial provider defaults to the same cached Small.en runtime used by the Preparer. Its existing `ALEXANDRIA_WHISPER_CPP_BIN` and `ALEXANDRIA_WHISPER_CPP_MODEL` environment settings apply. Other ASR providers/languages are not exposed by this initial Editor workflow. Missing runtime/model paths produce an actionable refusal. The model must be a regular file no larger than 1 GiB; there is also a system-RAM admission check. A request accepts one audio chunk of at most 120 seconds and 64 MiB, with finite decode/provider deadlines.
 

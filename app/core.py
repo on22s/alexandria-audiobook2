@@ -829,6 +829,12 @@ LLM_TASKS = {"speaker_review", "report_explanation", "script", "batch_script", "
              "voices", "nicknames", "cast_list"} & set(process_state.keys())
 
 
+# These tasks never write a file of the active book. Any other task is refused
+# while that book cannot be changed; see ensure_active_book_usable.
+BOOK_INDEPENDENT_TASKS = {"lora_training", "lora_test", "voice_design", "lmstudio_optimize", "llm_test",
+                          "dataset_builder", "preparer", "batch_preparer", "voicelab", "benchmark"}
+
+
 def is_llm_on_this_gpu(config) -> bool:
     """The active LLM profile's `on_this_gpu`, or - when unset - whether its
     endpoint is local to this machine. Conservative on any failure: True."""
@@ -1116,6 +1122,26 @@ def update_claimed_task_state(task_name, claim_id=None, *, logs_append=None, **f
         return True
 
 
+def ensure_active_book_usable():
+    """Refuse work on the active book while its journal refuses every change of it (#3884).
+
+    A direct edit meets this refusal when it takes the book lock. A task also writes
+    outside that lock, so its claim asks here before it starts.
+    """
+    from book_state_transaction import ensure_book_state, get_book_journal_status, is_book_state_admitted
+    from voice_storage import raise_book_fault
+    if is_book_state_admitted(DATA_DIR) or get_book_journal_status(DATA_DIR) == "absent":
+        return
+    try:
+        with ensure_book_state(DATA_DIR, timeout=1):
+            pass
+    except TimeoutError:
+        pass  # A change of the book is running now, so its journal is not left over.
+    except (ValueError, OSError) as error:
+        raise_book_fault(error)
+        raise
+
+
 def claim_gpu_task(task_name: str, *, llm_config=None, cpu_only=False, resources=None,
                    defer_process_state=False):
     """Atomically re-check and reserve the GPU lock for task_name.
@@ -1127,6 +1153,8 @@ def claim_gpu_task(task_name: str, *, llm_config=None, cpu_only=False, resources
     that could fail has already happened) to atomically perform the final
     check and mark the task as running.
     """
+    if task_name not in BOOK_INDEPENDENT_TASKS:
+        ensure_active_book_usable()  # Takes the book lock, which comes before the GPU mutex.
     with _gpu_lock:
         for old_task, handle in list(_gpu_leases.items()):
             if not is_task_running(old_task):

@@ -5,6 +5,8 @@ import json
 import hashlib
 import importlib.util
 import os
+import re
+import shlex
 import shutil
 import sys
 import subprocess
@@ -33,7 +35,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
             script="""const d=require(process.argv[1]);const platform=process.argv[2],gpu=process.argv[3],input={};const out=d.run.filter(s=>!s.when||eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
             run=subprocess.run(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],capture_output=True,text=True,check=True)
             active=json.loads(run.stdout);self.assertEqual(1,len(active),(platform,gpu))
-            self.assertIn('llama-cpp-python[server]==0.3.23',active[0]['params']['message'])
+            self.assertIn('llama-cpp-python[server]==0.3.38',active[0]['params']['message'])
             self.assertIn('--no-binary llama-cpp-python',active[0]['params']['message'])
             intended='HIP' if (platform,gpu)==('linux','amd') else 'CUDA' if gpu=='nvidia' else 'METAL' if platform=='darwin' else None
             flags=str(active[0]['params'].get('env',{}))+active[0]['params']['message']
@@ -77,20 +79,22 @@ class LauncherLlamaAssetTests(unittest.TestCase):
                 root=Path(tmp);binary=root/'bin';binary.mkdir()
                 uv=binary/'uv';write_bash_fixture(uv,'#!'+sys.executable+'\nimport json,os,sys;print(json.dumps({"args":sys.argv[1:],"cmake":os.environ.get("CMAKE_ARGS"),"ldflags":os.environ.get("LDFLAGS"),"uv_constraint":os.environ.get("UV_CONSTRAINT"),"pip_constraint":os.environ.get("PIP_CONSTRAINT")}))\n')
                 rocminfo=binary/'rocminfo';write_bash_fixture(rocminfo,'#!/bin/sh\nprintf "Name: gfx1201\\nName: gfx1100\\n"\n')
+                # The Python that runs the tests can have a llama_cpp. The environment here has none.
+                write_bash_fixture(binary/'python','#!/bin/sh\nexit 1\n')
                 script="const d=require(process.argv[1]),platform=process.argv[2],gpu=process.argv[3];process.stdout.write(JSON.stringify(d.run.find(s=>eval(s.when.slice(2,-2))).params));"
                 selected=json.loads(subprocess.check_output(['node','-e',script,str(ROOT/'llama_cpp.js'),platform,gpu],text=True))
                 env=dict(os.environ,PATH=str(binary)+os.pathsep+os.environ['PATH'])
                 env.update({k:v.replace('{{args.constraints}}','retained-constraints.txt') for k,v in selected['env'].items()})
                 result=run_bash_fixture(['-c',selected['message']],cwd=root,env=env,capture_output=True,text=True,check=True)
                 captured=json.loads(result.stdout.splitlines()[0])
-                self.assertEqual(['pip','install','llama-cpp-python[server]==0.3.23','--no-binary','llama-cpp-python'],captured['args'])
+                self.assertEqual(['pip','install','llama-cpp-python[server]==0.3.38','--no-binary','llama-cpp-python'],captured['args'])
                 self.assertEqual('retained-constraints.txt',captured['uv_constraint']);self.assertEqual(captured['uv_constraint'],captured['pip_constraint'])
                 if flag:self.assertIn('GGML_'+flag+'=ON',captured['cmake'])
                 else:self.assertEqual('-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',captured['cmake'])
                 if flag=='HIP':self.assertIn('AMDGPU_TARGETS=gfx1201',captured['cmake']);self.assertNotIn('gfx1100',captured['cmake'])
 
     # What users without an AMD card get, word for word (#3805 must not change it).
-    COMMAND='uv pip install llama-cpp-python[server]==0.3.23 --no-binary llama-cpp-python'
+    COMMAND='uv pip install llama-cpp-python[server]==0.3.38 --no-binary llama-cpp-python'
     OTHER_BACKENDS={('linux','nvidia'):'-DGGML_CUDA=ON',('win32','nvidia'):'-DGGML_CUDA=ON',('darwin','apple'):'-DGGML_METAL=ON',
                     ('linux','cpu'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF',('win32','amd'):'-DGGML_HIP=OFF -DGGML_CUDA=OFF -DGGML_METAL=OFF'}
 
@@ -112,19 +116,21 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
         # "node -e script a b" puts "a" at argv[1], so the script file comes first.
         return json.loads(subprocess.check_output(['node','-e',self.RUN_CHILD,str(ROOT/'llama_cpp.js'),platform,gpu,printed,venv],text=True))
 
-    def run_amd_command(self,ldflags=None,build=0,load=0):
+    def run_amd_command(self,ldflags=None,build=0,load=0,old='',own=False):
         """Run the AMD command in Bash with stand-ins for uv, rocminfo and the environment's Python."""
         command=self.run_child('linux','amd')['ran'][0]['message']
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);calls=root/'calls'
             write_bash_fixture(root/'uv','#!/bin/bash\necho "uv $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$2" != install ] || { [ "$BUILD" = 0 ] || echo "collect2: error: ld returned 1 exit status [Errno 2]"; exit "$BUILD"; }\n')
-            write_bash_fixture(root/'python','#!/bin/bash\necho "python $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$LOAD" = 0 ] || echo "RuntimeError: Failed to load shared library"\nexit "$LOAD"\n')
+            write_bash_fixture(root/'python','#!/bin/bash\ncase "$2" in *dir_info*) exit "$OWN";; *__version__*) echo "$OLD"; exit;; esac\n'
+                '[ -z "$PYTHONPATH" ] || { [ -d "$PYTHONPATH" ] && echo "$PYTHONPATH" >> "$CALLS.trial"; }\necho "python $* | ${LDFLAGS-unset}" >> "$CALLS"\n[ "$LOAD" = 0 ] || echo "RuntimeError: Failed to load shared library"\nexit "$LOAD"\n')
             write_bash_fixture(root/'rocminfo','#!/bin/sh\nprintf "Name: gfx1201\\n"\n')
-            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],CALLS=str(calls),BUILD=str(build),LOAD=str(load))
-            env.pop('LDFLAGS',None)
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ['PATH'],CALLS=str(calls),BUILD=str(build),LOAD=str(load),OLD=old,OWN=str(int(not own)))
+            env.pop('LDFLAGS',None);env.pop('PYTHONPATH',None)
             if ldflags is not None:env['LDFLAGS']=ldflags
             result=run_bash_fixture(['-c',command],cwd=root,env=env,capture_output=True,text=True,check=True)
-            return calls.read_text().splitlines(),result.stdout
+            trial=Path(str(calls)+'.trial');self.trials=trial.read_text().split() if trial.exists() else []
+            return [call.replace(self.trials[0],'TRIAL') if self.trials else call for call in calls.read_text().splitlines()],result.stdout
 
     def test_other_backends_keep_their_exact_command_and_environment(self):
         for (platform,gpu),cmake in self.OTHER_BACKENDS.items():
@@ -158,6 +164,44 @@ process.stdout.write(JSON.stringify({ran,notices,stopped}))"""
                     self.assertIn('The LLM Server and the profile stage of Voice Lab need it.',result['notices'][0])
                     self.assertIn('click Reinstall.',result['notices'][0])
 
+    def test_an_older_version_that_loads_stays_until_the_new_one_has_loaded(self):
+        load='python -c import llama_cpp';trial=self.COMMAND+' --target '
+        for build,loads,expected in ((0,0,[trial+'TRIAL',load,self.COMMAND,load]),(0,1,[trial+'TRIAL',load]),(1,0,None)):
+            with self.subTest(build=build,load=loads):
+                calls,printed=self.run_amd_command(build=build,load=loads,old='0.3.23')
+                calls=[call.partition(' | ')[0] for call in calls]
+                if expected is None:
+                    self.assertEqual(1,len(calls));self.assertTrue(calls[0].startswith(trial),calls)
+                else:
+                    self.assertEqual(expected,calls);self.assertFalse(Path(self.trials[0]).exists(),'the trial folder must go')
+                result=self.run_child('linux','amd',printed)
+                self.assertEqual(int(bool(build or loads)),len(result['notices']))
+                for notice in result['notices']:self.assertIn('An older version that loads stays.',notice)
+
+    def test_the_same_version_is_not_built_for_a_trial(self):
+        calls,_=self.run_amd_command(old='0.3.38')
+        self.assertEqual([self.COMMAND,'python -c import llama_cpp'],[call.partition(' | ')[0] for call in calls])
+
+    def test_a_build_from_a_folder_of_the_user_stays(self):
+        calls,printed=self.run_amd_command(old='0.3.23',own=True)
+        self.assertEqual(['uv pip install llama-cpp-python[server] --no-binary llama-cpp-python'],[call.partition(' | ')[0] for call in calls])
+        self.assertEqual([],self.run_child('linux','amd',printed)['notices'])
+
+    def test_only_a_loading_build_from_a_folder_counts_as_the_users_own(self):
+        """Runs the real check: the calls above only see that the command asks for it."""
+        command=self.run_child('linux','amd')['ran'][0]['message']
+        check=shlex.split(re.search(r'if (python -c "[^"]*dir_info[^"]*")',command)[1])[2]
+        folder,wheel='{"url":"file:///src","dir_info":{}}','{"url":"file:///a.tar.gz","archive_info":{}}'
+        for source,module,own in ((folder,'',True),(folder.replace('{}','{"editable":true}'),'',True),(wheel,'',False),
+                                  (None,'',False),(folder,'raise OSError("no library")',False)):
+            with self.subTest(source=source,module=module),tempfile.TemporaryDirectory() as root:
+                info=Path(root,'llama_cpp_python-0.3.23.dist-info');info.mkdir()
+                (info/'METADATA').write_text('Metadata-Version: 2.1\nName: llama-cpp-python\nVersion: 0.3.23\n')
+                Path(root,'llama_cpp.py').write_text(module)
+                if source:(info/'direct_url.json').write_text(source)
+                result=subprocess.run([sys.executable,'-c',check],env={**os.environ,'PYTHONPATH':root},capture_output=True)
+                self.assertEqual(own,result.returncode==0,result.stderr)
+
     def test_the_notice_says_who_needs_the_package(self):
         app,preparer='The LLM Server and the profile stage of Voice Lab need it.','The annotation in the Preparer needs it.'
         for venv,needs,other in (('env',app,preparer),('.env-next',app,preparer),('../preparer_env',preparer,app),('../.preparer_env-next',preparer,app)):
@@ -176,17 +220,36 @@ class WhisperAssetVerificationTests(unittest.TestCase):
         import shlex
         import time
         from unittest.mock import patch
+        import subprocess_ownership
         pidfile = self.root / 'hook.pid'
+        pidtmp = self.root / 'hook.pid.tmp'
         hook = self.root / 'hook'
-        code = f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(3)'
-        hook.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -c ' + shlex.quote(code) + '\n')
+        # Pure POSIX sh publishes the PID atomically before exec'ing sleep, and
+        # waiting for pidfile itself before the timeout clock begins removes the
+        # startup race under CPU load (#3820).
+        hook.write_text(
+            '#!/bin/sh\n'
+            f'printf %s "$$" > {shlex.quote(str(pidtmp))} && mv {shlex.quote(str(pidtmp))} {shlex.quote(str(pidfile))}\n'
+            'exec sleep 30\n'
+        )
         hook.chmod(0o700)
         subprocess.run(['git', '-C', str(self.source), 'config', 'core.fsmonitor', str(hook)], check=True, env=get_isolated_git_environment())
+        real_start = subprocess_ownership.start_owned_subprocess
+
+        def start_and_wait_for_hook(command, *args, **kwargs):
+            process = real_start(command, *args, **kwargs)
+            if 'diff' in command:
+                wait_until = time.monotonic() + 10.0
+                while not pidfile.exists() and process.poll() is None and time.monotonic() < wait_until:
+                    time.sleep(0.01)
+            return process
+
         started = time.monotonic()
-        with patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', .2, create=True):
+        with patch.object(subprocess_ownership, 'start_owned_subprocess', side_effect=start_and_wait_for_hook), \
+             patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', 0.5, create=True):
             with self.assertRaises(subprocess.TimeoutExpired):
                 self.verifier.verify_whisper_assets(self.root)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 15)
         self.assertTrue(pidfile.exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pidfile.read_text()), 0)

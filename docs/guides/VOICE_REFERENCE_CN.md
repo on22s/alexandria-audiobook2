@@ -12,10 +12,10 @@
 
 这是一本描述声音听感的专业术语词典。在以下场合使用这些词：
 
-1. **设计新声音**（Voice Designer 页）——从 **第 I 节：质地、音色与品质** 里选词
+1. **设计新声音**（**高级** → **设计器**）——从 **第 I 节：质地、音色与品质** 里选词
    - 例子：不要写 "a nice old man voice"，而写 "male baritone, warm chest resonance, hint of gravelly texture"
 
-2. **指导角色的演绎**（Editor 页、`instruct` 字段）——从 **第 II–IV 节：情绪、演绎、原型** 里选词
+2. **指导角色的演绎**（**4. 编辑器**，**演绎**列，JSON 中的 `instruct` 字段）——从 **第 II–IV 节：情绪、演绎、原型** 里选词
    - 例子：不要写 "say it sadly"，而写 "mournful, breathy, slow pace, trembling"
 
 ### 第二部分：VoiceDesign 发现——什么才真正有效
@@ -37,7 +37,7 @@
 **坏：** "An energetic young woman who's always excited"
 - 是行为描述，不是声学描述
 
-**好：** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhyth delivery"
+**好：** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhythmic delivery"
 - 明确的音区（女中音 mezzo-soprano）
 - 物理品质（明亮、带气声）
 - 演绎风格（轻快有节奏）
@@ -216,7 +216,7 @@
 - `instruct` 字段留空，以隔离声音描述的效果
 - `seed: -1`（随机），以测试自然的稳定性
 - 评估维度：跨行的声音一致性、对描述的遵循程度、质量
-- 测试脚本存放在 `scripts/voice_design_strategies*.json`
+- 本地测试脚本（`scripts/voice_design_strategies*.json`，未提交到仓库）
 
 ## 第一轮：策略对比
 

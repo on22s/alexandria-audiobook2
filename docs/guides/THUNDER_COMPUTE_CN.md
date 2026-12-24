@@ -271,7 +271,7 @@ Audacity 和 M4B 是在 Thunder 上跑的，而不是凭显卡规格就把它排
 3. **用 `list_instances` 核实**——不要假定它已经没了。
 
 > **应用在这件事上帮不了你。** 这个代码库里任何地方都没有计费/余额 API 集成。
-> `static/index.html` 里的 `confirmIfRemote()` 提示（在 `batch_review` / 批量脚本生成之前）
+> `app/static/js/app-core.js` 里的 `confirmIfRemote()` 提示（在 `batch_review` / 批量脚本生成之前）
 > 是一个有意的替代品：**它会警告成本，但不会计算成本。** 没有任何东西会告诉你
 > 实例还在运行。这得靠你自己。
 

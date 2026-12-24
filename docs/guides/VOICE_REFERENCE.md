@@ -12,10 +12,10 @@ This document has two parts:
 
 This is a dictionary of professional terms for describing how a voice sounds. Use these words when:
 
-1. **Designing a new voice** (Voice Designer tab) — pick words from **Section I: Texture, Timbre & Quality**
+1. **Designing a new voice** (**Advanced**, **Designer**): pick words from **Section I: Texture, Timbre & Quality**
    - Example: Instead of "a nice old man voice", use "male baritone, warm chest resonance, hint of gravelly texture"
 
-2. **Directing a character's delivery** (Editor tab, `instruct` field) — pick words from **Sections II-IV: Emotion, Delivery, Archetypes**
+2. **Directing a character's delivery** (**4. Editor**, **Delivery** column; `instruct` in JSON): pick words from **Sections II-IV: Emotion, Delivery, Archetypes**
    - Example: Instead of "say it sadly", use "mournful, breathy, slow pace, trembling"
 
 ### Part 2: VoiceDesign Findings — What Actually Works
@@ -37,7 +37,7 @@ This section documents experiments testing how well the AI follows different typ
 **Bad:** "An energetic young woman who's always excited"
 - Behavioral, not acoustic
 
-**Good:** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhyth delivery"
+**Good:** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhythmic delivery"
 - Specific register (mezzo-soprano)
 - Physical qualities (bright, breathy)
 - Delivery style (upbeat rhythmic)
@@ -216,7 +216,7 @@ Empirical results from testing how the VoiceDesign model interprets voice descri
 - `instruct` field left empty to isolate voice description effects
 - `seed: -1` (random) to test natural consistency
 - Evaluated on: voice consistency across lines, adherence to description, quality
-- Test scripts stored in `scripts/voice_design_strategies*.json`
+- Local test scripts (`scripts/voice_design_strategies*.json`, not checked into the repository)
 
 ## Round 1: Strategy Comparison
 

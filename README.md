@@ -13,9 +13,9 @@
 English | [中文](README_CN.md) | [日本語](README_JA.md) | [Español](README_ES.md) · [**Listen to a sample (MP3)**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
 Alexandria Audiobook2 turns a book into an audiobook with a different voice for
-every character. You give it a `.txt`, `.md` or `.epub` file; a language model
-works out who says each line and how it should sound; a text-to-speech model
-reads it; and you get an MP3 or a chaptered M4B.
+every character. You give it a `.txt`, `.md`, `.epub`, or supported `.docx` file.
+A language model works out who says each line and how it should sound, a
+text-to-speech model reads it, and you get an MP3 or a chaptered M4B.
 
 - Three-pass LLM script annotation and review with checkpoints, pause, and resume.
 - Local Qwen3-TTS for CustomVoice, Clone, Voice Design, and LoRA voices, plus external Gradio pools for CustomVoice and Clone.
@@ -94,7 +94,7 @@ numbers, the failures and the recipes are all in this repository.
 | **AMD discrete** | Linux | full | ROCm; tested daily on an RX 9070 XT (RDNA4, ROCm 7.2). llama-cpp-python and whisper.cpp are built with HIP for your `gfx` target during install |
 | **AMD APU / integrated** | Linux | full, slower | TTS runs in fp32 (bf16 is broken on the 660M/680M/780M class); everything else is the same |
 | **AMD** | Windows | CPU only | ROCm is not available on Windows; use Linux for GPU |
-| **Apple Silicon** | macOS | CPU only | The `auto` TTS device uses CPU. MPS can be selected explicitly, but on an M4 it was slower and less accurate (#1650); whisper.cpp is built with Metal |
+| **Apple Silicon** | macOS | CPU or experimental MLX | The `auto` local TTS device uses CPU. MPS can be selected in `config.json`, but on an M4 it was slower and less accurate (#1650). **Apple MLX (experimental, Apple Silicon)** is also available under **TTS Mode** (supports custom, cloned, designed, and LoRA voices; ensembles need Local). whisper.cpp is built with Metal |
 | **Intel** | macOS | CPU only | |
 
 We build and test the app on Linux with an AMD graphics card, and we also fix problems on Windows
@@ -155,6 +155,7 @@ docker compose up --build
 
 - Needs [Docker](https://docs.docker.com/get-docker/) with the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
+- For a GTX 900 or GTX 10 card, write `ALEXANDRIA_PYTORCH=2.14.1-cuda12.6` in a file named `.env` beside `docker-compose.yml` before you build. Do not do this for an RTX 50: that image does not run it.
 - The interface is at `http://localhost:4200`.
 - TTS weights download into a volume the first time you render.
 - Uploads, voice settings, adapters and audio are kept on disk through a bind mount.
@@ -245,7 +246,7 @@ the first run, then follow [Adapters](#adapters).
 
 **Reasoning ("thinking") models work well, better in fact.** Set **Reasoning effort**
 to *low* and let the server cap the budget. Do not add `<think>` to the banned tokens.
-Click **Test** in Setup to confirm the connection and see what the model answers.
+Click **Test Connection** in Setup to confirm the connection and see what the model answers.
 
 ### 2. The first speech generation downloads about 3.5 GB
 
@@ -339,11 +340,11 @@ local support-report JSON before download. Nothing uploads automatically. See
    models the server offers.
 3. For a reasoning model, set **Reasoning effort** to *low*.
 4. Click **Test Connection**.
-5. Leave the TTS section on `local` / `auto`. **Auto-Configure** fills in the TTS batch
+5. Open **Speech engine** and leave **TTS Mode** on **Local Model (built in)** and **Device** on **Auto (best available)**. **Auto-Configure** fills in the TTS batch
    settings for your card.
-6. Under **Prompt Settings**, the attribution prompt is already `michel2_full`, the project's
-   measured default; model-specific exceptions are in the results below.
-7. Click **Save Configuration**.
+6. The attribution prompt is already `michel2_full`, the project's
+   measured default; model-specific exceptions are in the results below. To inspect or change it, turn on **Expert settings** in the Setup sidebar and open **Prompt studio**.
+7. Click **Preview changes** if you want to review what will change, then click **Save Configuration**.
 
 ### Step 2: Script
 
@@ -358,7 +359,7 @@ local support-report JSON before download. Nothing uploads automatically. See
    - You can **Pause**, **Save snapshot** (keep the finished part as a script),
      **Start over**, or later **Resume failed run**.
 4. When it finishes, you can optionally:
-   - run **Review Script** or **Contextual Review (+/- N)**;
+   - run **Review Script** or **Contextual Review (+/- N entries)**;
    - run **Find Nicknames** and **Edit aliases**, so "Betty" and "BEATRICE" share a voice;
    - click **Save Current** to keep the script in your library.
 
@@ -372,8 +373,7 @@ or a trained adapter. Once that works, try the other options below.
 
 For each character, either:
 
-- choose a voice type yourself: **CustomVoice** (fastest), **Clone**, **LoRA**, or
-  **Voice Design**; or
+- choose a voice type yourself: **Custom voice** (fastest), **Built-in LoRA voice**, **Clone voice**, **LoRA voice**, **Voice Design**, or **Character ensemble**; or
 - click **Generate Personas**: the model describes each character, renders a reference
   voice, and assigns it as a clone voice.
   - By default this runs only for characters *without a voice yet*.
@@ -393,16 +393,16 @@ Other tools on this tab:
 1. **Render Pending** renders every chunk in batches.
 2. Listen, edit the text or the delivery instruction inline, and regenerate any single
    chunk.
-3. Click **Check Voices** to run the drift check, then tick **flagged only** to see chunks
+3. In **Take review queue**, click **Check Voices** to run the drift check, then check **Show only drift in table** to see chunks
    whose audio drifted away from their speaker's voice.
-4. Click **Merge All**.
+4. Open **Batch & Tools** and click **Merge to MP3**.
 
 ### Step 5: Result
 
-- Play the audiobook and download the MP3.
-- **Export chapters** with a filename template.
+- Play the audiobook and download the MP3, or click **Download All (zip)** for MP3 and M4B together.
+- **Chapter-by-Chapter Export** (**Export chapters**) with a filename template.
 - **Export to Audacity** for one track per speaker.
-- **Export M4B** with title, author, narrator, cover and chapter markers.
+- **Export M4B** with title, author, narrator, cover, and chapter markers.
 
 ### If something goes wrong
 
@@ -414,15 +414,17 @@ then see [Troubleshooting](#troubleshooting).
 <details>
 <summary>Expand the screen-by-screen guide to Setup, Script, Voices, Editor and the tools</summary>
 
-The interface is a **five-step pipeline** (the numbered tabs) plus tools: Designer,
-Preparer, Dataset, Training, Voice Lab and Reports. The header shows the commit of the
-running build, GPU memory in use, and a light/dark toggle. Every setting on the numbered tabs
+The interface has a **Workspace** overview, a **five-step pipeline** (the numbered tabs), and **Advanced** tools: Designer,
+Casting, Preparer, Dataset, Training, Voice Lab, and Reports. The header shows the commit of the
+running build, GPU memory in use, and a theme button that cycles through eight themes (Light, Night, Super Night, Cyberpunk, Bread, Leek, PC-98 Light, and PC-98 Dark). Every setting on the numbered tabs
 has help on its control or label: hover or focus it for half a second to see what the setting
 does and, where there is a measurement, what we recommend and why. Escape dismisses help.
 
 ### 1 · Setup
 
-**LLM Settings**: two profiles, *Local* and *Remote*, each remembered separately:
+The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on **Expert settings** in the sidebar to reveal **Limits & retries**, **Audio & timing**, **Generation**, **Script strategy**, and **Prompt studio**. Use **Find a setting** to search labels and help text, and click **Preview changes** next to **Save Configuration** to inspect pending edits before saving. At the bottom of Setup, **Enable task notifications** turns on optional browser desktop notifications when background tasks finish.
+
+**Connection** (two profiles, *Local* and *Remote*, each remembered separately; timeouts, retries, backoff, and token budgets are in **Limits & retries** after enabling **Expert settings**):
 
 - **Base URL**, **API Key** (or `env:NAME`), **Model Name** (refresh lists the server's
   models). **Test Connection** shows the model's reply.
@@ -441,32 +443,37 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 - **Remote SSH host alias**: for a remote LM Studio that the app can inspect and
   optimise over SSH.
 
-**TTS Settings**:
+**Speech engine** (pauses and synthesis recovery settings are in **Audio & timing** after enabling **Expert settings**):
 
-- **TTS Mode** (`local` / `external`), **TTS Server URL**, and **Server pool** (one URL
+- **TTS Mode** (**Local Model (built in)** / **External Server** / **Apple MLX (experimental, Apple Silicon)**), **TTS Server URL**, and **Server pool** (one URL
   per line, one locked client per configured worker), **External call timeout**.
-- **Device** (`auto` / `cuda` / `cpu` / `mps`), **TTS Language**.
-- **Parallel Workers**, **Batch Seed**, **Compile Codec**, **Optimize Batch Order**.
-- **Sub-batching** with **Min Sub-batch Size** and **Length Ratio**; **Max Items/Batch**;
-  **Max New Tokens**.
-- **Speaker Change Pause** and **Same Speaker Pause** (milliseconds).
+- **Device** (**Auto (best available)** / **CUDA GPU 0** / **CUDA GPU 1** / **CPU**; `mps` can be set in `config.json`), **TTS Language**.
+- **Parallel Workers**, **Batch Seed**.
 
-**Prompt Settings (Advanced)**:
+**Audio & timing** (enable **Expert settings** in the Setup sidebar):
+
+- **Speaker Change Pause** and **Same Speaker Pause** (milliseconds).
+- Under **Advanced local rendering and batching**: **Compile Codec**, **Optimize Batch Order**,
+  **Sub-batching** with **Min Sub-batch Size** and **Length Ratio**, **Max Items/Batch**, and
+  **Max New Tokens**.
+
+**Generation, Script strategy, and Prompt studio** (enable **Expert settings** in the Setup sidebar):
 
 - **Generation**: **Baseline Response Tokens**, **Temperature**, **Top P**, **Top K**,
   **Min P**, **Presence Penalty**, **Banned Tokens**, **Merge consecutive narrator lines**.
 - **Three-pass**:
   - **Step 1: text per request** (default 3,000 characters);
-  - **Step 1: dialogue detection** (Auto / Quote marks only / Model only);
+  - **Step 1: dialogue detection** (**Quote marks first, model for the rest** / **Quote marks only** / **Quote-aware** / **Model only**);
   - **Segment output ratio**;
   - **Step 2: lines per request** (default 25);
   - **Step 2: extra text around each request** (default 2,000, the `michel2_full`
     surrounding block; 0 reproduces the scores from before 2026-09-19);
-  - per-pass **temperatures**, **Context rescue windows** and **Rescue retries per window**.
+  - per-pass **temperatures**, **Context rescue windows** and **Rescue retries per window**;
+  - **Bracketed paragraphs** (under **Script strategy**): choose whether standalone `[...]`, `<...>`, `《...》`, or `【...】` paragraphs are read as narration, speech, or with the `SYSTEM` voice for the current book, plus an option to let the Step 1 model label any line `SYSTEM`.
 - **Step 2 prompt preset (speaker attribution)** dropdown (each option starts with the variant name used in
   RECIPES), with the **System prompt**, **User instruction** (the pipeline fills in
   `{roster}` and `{batch}`) and **Worked example** as editable text.
-  - **Save as preset** and **Delete selected**.
+  - **Save preset and Setup** and **Delete preset and save Setup**.
   - **What the model will see** shows the exact messages pass 2 would send.
   - **Reset to Defaults** reloads the `default_prompts_*.txt` files without a restart.
 - **Review System Prompt** and **Review User Prompt Template**.
@@ -493,7 +500,7 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
   extraction decisions without changing imported text. See the
   [EPUB extraction report guide](docs/epub-extraction-report.md).
 - **First-person narrator**.
-- **Batch Mode** for several files: sort A to Z / Z to A / 1 to 10 / 10 to 1 / reverse, and choose
+- **Batch Mode** for several `.txt`, `.md`, or `.epub` files (batches do not take `.docx`): sort A to Z / Z to A / 1 to 10 / 10 to 1 / reverse, and choose
   what happens **When a saved script already exists**.
 - **Generate Annotated Script**, **Start over**, **Pause**, **Save snapshot**, **Cancel**,
   **Resume failed run**.
@@ -501,12 +508,11 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 - The activity line shows `Step N (name): unit i of N — asking the model`, retries by
   attempt, a **Plan:** line with the planned model calls, and
   `ETA: about X left (Step k of 3, d of t model calls done)`.
-- **Review Script (Optional)**, **Contextual Review (+/- N)** with a **Context Window**,
+- **Review Script (Optional)**, **Contextual Review (+/- N entries)** with a **Context Window**,
   **Find Nicknames** and **Edit aliases**.
   - Batch review offers **Discover nicknames first** and **Two-pass (forward +
     backward)**, then **Start Batch Review**.
-- **Saved Scripts**: **Save Current**, load, preview repairs for content and speakers,
-  delete.
+- **Saved Scripts**: **Save Current**, **Audit**, **Load**, and delete.
 - **Speaker-label review**: preview saved-reference disagreements without model calls;
   explicitly review bounded suggestions and manually save guarded aliases.
   See [speaker-label review](docs/speaker-label-review.md) for limitations.
@@ -525,17 +531,19 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 - **Validate & save** / **Validate & resume** for a paused persona run.
 - **Style timeline** per speaker: change points from a given line, each with a new
   character style, on top of the constant identity anchor.
+- **Use one voice for the whole book** (under **Advanced: narrator, personas, suggestions and book-wide voice**): pick a speaker whose voice you already set, review the preview, and apply that single voice across the whole book.
+- Cleaning up the reference audio of a clone (inside the clone import dialog): adjust **Cleanup gain (1.0 = unchanged)** or check **Remove DC offset**, click **Prepare cleaned candidate**, listen to both Original and Candidate, and click **Accept cleaned candidate** to import it.
 - **Series Cast**: **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
 
 ### 4 · Editor
 
-- Toolbar: **Play Sequence**, **Render Pending**, **Regenerate All**, **Cancel**,
-  **Check Voices** (drift check), **flagged only**, **Text integrity**, **Merge All**.
-- Each chunk: play; edit the speaker, text or instruction; regenerate; insert; delete.
-- **Take review queue** combines saved findings and missing speech evidence. Use
+- Toolbar: **Render Pending**, **Play Sequence**, **Cancel** (shown while rendering), **Batch & Tools** (**Regenerate All**, **Merge to MP3**), **Editor tools**, and **Editor Keyboard Shortcuts** (`Space` to play or pause, `↑`/`↓` to navigate lines, `R` to re-render, `E` to edit text; click the badge to open the full shortcuts dialog).
+- Each chunk: play; edit the speaker, text, or delivery instruction; regenerate; insert; delete.
+- **Take review queue** combines saved findings and missing speech evidence, and includes **Check Voices** (drift check) and **Show only drift in table**. Use
   **Review retained takes** to compare labelled candidates, then explicitly
   **Check & restore** an eligible snapshot. Browsing does not generate or save edits.
   See [take review queue](docs/take-review-queue.md) for evidence and restoration limits.
+- **Editor tools** opens collapsible panels beside the editor, including **Pronunciation** (with **Dates written like 1/2/1900 in this book** to choose Auto, US month/day/year, or UK day/month/year for ambiguous slash dates in the loaded book), **Generate by chapter** (render only the chapters you choose, with a chapter progress map), and **Repair audio by chapter and speaker** (choose a chapter and one or more speakers, preview the exact lines, and re-render only those lines).
 - Inspect a line and open **Saved-line preparation preview (not historical proof)** to
   preview its saved words, normalization transformations and pronunciation decisions
   without loading a model or changing a take. Save or discard pending edits first.
@@ -567,11 +575,12 @@ does and, where there is a measurement, what we recommend and why. Escape dismis
 
 ### 5 · Result
 
-- Your audiobook, with play and download.
+- Your audiobook, with play, MP3 download, and **Download All (zip)** (MP3 and M4B in one zip).
+- **Send to Audiobookshelf (manual)**: save a server URL and OS-keyring API key, pick a library and folder, preview the destination, send a finished MP3 or M4B export, and verify delivery.
 - **Export to Audacity**.
-- **Export M4B**: **Title**, **Author**, **Narrator**, **Year**, **Description**,
+- **M4B Export Options** and **Export M4B**: **Source metadata and cover suggestions** (review captured EPUB title, author, and cover before applying), plus **Title**, **Author**, **Narrator**, **Year**, **Description**,
   **Cover Image**, **Per-chunk chapters**.
-- **Export chapters**: **Filename template**, **Number padding**, **Format**, **Book
+- **Chapter-by-Chapter Export** (**Export chapters**): **Filename template**, **Number padding**, **Format**, **Book
   name**, **Series name**, **Volume**, **Chapters (optional)**, **Per-chunk**,
   **Changed only**, **Require ready**, **Preview names**, and presets.
 - **Cancel Merge**.
@@ -586,7 +595,7 @@ place.
 
 Turns an audiobook into aligned (audio, text) pairs for training a voice.
 
-- **Select Audio File**, or **Batch Mode** for several.
+- **Select Audio File**, or **Batch Mode** for several. For an audiobook, use a WAV file.
 - **Source Text** (EPUB/TXT), **Source Threshold**, **Keep unaligned chunks**,
   **Source Start Word / Text**, **Disable auto-anchor**.
 - **Chunk Size**, **Min Chunk Duration**, **Resume from dataset_temp/**.
@@ -630,7 +639,7 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
 
 - **Runs**: history with artifacts.
 - **Review Checkpoints**.
-- **Reports**: rendered views.
+- **Reports**: rendered views, with **Explain this report** to ask your configured LLM for a plain-language explanation of the selected report.
 - **Benchmark**: **Preflight** / **Start** / **Cancel** a manifest (`stage`, `targets`,
   `fixtures`, `settings`) for the environment, LLM, TTS and training benchmarks.
 
@@ -664,7 +673,7 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
   ([details](docs/features/spoken-only-attribution.md)). Other models are not measured yet,
   and an attribution adapter should keep the prompt it was trained on.
 - **Review pass**: a second LLM pass that:
-  - removes attribution tags ("she said") from dialogue;
+  - moves attribution tags ("she said") out of dialogue into separate NARRATOR entries without dropping words;
   - splits narration that was wrongly given to a character;
   - merges narrator lines that were split too finely;
   - checks the delivery instructions.
@@ -686,11 +695,13 @@ See [lora.md](docs/guides/lora.md) and [BATCH_PROCESSOR_GUIDE.md](docs/guides/BA
 - **Built-in Qwen3-TTS**: no separate server needed; a pool of external Gradio servers
   is also supported for CustomVoice and Clone. Voice Design and LoRA require
   local TTS mode; external mode reports an unsupported-voice error before model loading.
-- **Four voice types**:
-  - **CustomVoice**: 9 presets that follow delivery instructions;
-  - **Clone**: from a 5–15 second reference, with its rights recorded on import;
+- **Six voice types in Voices** (backed by CustomVoice, Base, and VoiceDesign models):
+  - **Custom voice**: 9 presets that follow delivery instructions;
+  - **Built-in LoRA voice**: shipped trained voice adapters;
+  - **Clone voice**: from a 3–30 second reference recording (7–15 seconds recommended for stability), with its rights recorded on import;
+  - **LoRA voice**: your trained voice adapters;
   - **Voice Design**: from a text description;
-  - **LoRA**: trained voices, with presets included.
+  - **Character ensemble**: combines member voices for a group speaking together.
 - **Identity anchor and style timeline**: a fixed description per speaker that delivery
   instructions cannot override, plus change points where a character should sound
   different from a given line onward.
@@ -746,7 +757,7 @@ In the order you meet them in the app:
     hosted model annotates.
   - A **manual transport** where you are the model: the app writes each request to a
     file and waits for your reply.
-- **Pass-1 dialogue detection**: Auto / Quote marks only / Model only.
+- **Pass-1 dialogue detection**: Quote marks first, model for the rest / Quote marks only / Quote-aware / Model only.
 - **Script tab progress**: an activity line saying what the run is waiting on, retries by
   attempt, and a time-left estimate from the pipeline itself; plus Start over, Save
   snapshot, and a Pause button that is greyed out on Windows instead of failing on every
@@ -972,7 +983,7 @@ stated otherwise:
 | identity gate, one adapter | 2.0–2.7 min |
 | three-pass attribution of a 40-window novel slice, local A3B IQ2/IQ3 at reasoning low | about 30–50 min per novel |
 | Qwen3-14B Q4_K_M in llama.cpp, fully on the card | about 32 tokens/s |
-| full unit-test suite (CPU) | about 20 s |
+| full unit-test suite (CPU, more than 23,000 tests) | runs across 6 CI shards |
 
 **Batch settings:** raise Parallel Workers as far as memory allows, Sub-batching on, and
 Compile Codec on for long books (30–60 s warm-up, then 3–4× faster decoding). Measured on the
@@ -1056,12 +1067,12 @@ With the default data root, that puts `scripts/`, `cloned_audiobook.mp3`, `audio
 
 ## Prompt customization
 
-Each of the three passes reads a prompt file in `app/`:
+Each of the three passes reads a prompt file in `app/`, while the review pass reads `review_prompts.txt` at the repository root:
 
-- `default_prompts_segment.txt`, `default_prompts_attribute.txt`,
-  `default_prompts_instruct.txt`: each is a system message, then `---SEPARATOR---`,
+- `app/default_prompts_segment.txt`, `app/default_prompts_attribute.txt`,
+  `app/default_prompts_instruct.txt`: each is a system message, then `---SEPARATOR---`,
   then a user message with `{roster}` and `{batch}` placeholders.
-- The review pass uses `review_prompts.txt`.
+- `review_prompts.txt` (repository root): used by the review pass.
 
 How to change them:
 
@@ -1069,7 +1080,7 @@ How to change them:
   reshapes the request (the `michel2_full` surrounding block, the `michel2_shot` worked
   example, and so on). The Setup dropdown selects one, and the text shown is what will be
   sent.
-- **Presets**: edit the text in Setup and click **Save as preset**. Presets are stored in
+- **Presets**: edit the text in Setup and click **Save preset and Setup**. Presets are stored in
   `config.json` and survive restarts. **Reset to Defaults** reloads the files without a
   restart.
 - **What the model will see**: shows the exact system and user messages pass 2 would
@@ -1184,7 +1195,7 @@ ffmpeg is missing or not on the PATH. The installer builds it into the environme
 ### Garbled or missing characters in the text
 
 Source repair on upload fixes common encoding problems. For a book that still shows `â€™`,
-run the repair preview from Saved Scripts. Pictographic kana and other unspeakable
+correct the line in the **Editor**. Pictographic kana and other unspeakable
 characters are deliberately removed before the TTS (goal 5.1).
 
 ### A saved book will not open after a crash
@@ -1195,7 +1206,7 @@ undoes it the next time the book opens. Usually you never notice.
 
 If the book's files no longer match the journal, for example because another program edited
 one mid-switch, the app will not guess which version is right. It refuses to open the book,
-and the Home page shows which commands to try. Run them from the Alexandria folder with the
+and **Workspace** shows which commands to try. Run them from the Alexandria folder with the
 app's Python:
 
 ```bash
@@ -1794,31 +1805,35 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 alexandria-audiobook2/
 ├── app/
 │   ├── app.py                       # FastAPI app: routers, auth, static mount
-│   ├── routers/                     # system, script, scripts_library, voices, voice_library,
-│   │                                #   voice_design, editor, lora, dataset_builder, preparer,
-│   │                                #   voicelab, benchmark  (see the API reference above)
+│   ├── routers/                     # routers: system, script, scripts_library, voices,
+│   │                                #   voice_library, voice_design, editor, lora, dataset_builder,
+│   │                                #   preparer, voicelab, benchmark, casting, character_roster,
+│   │                                #   project_scope, pronunciation_panel, sound_design,
+│   │                                #   speaker_review, translated_edition  (see the API reference above)
 │   ├── core.py                      # process_state, GPU lock, ETA, run bookkeeping
 │   ├── three_pass_generate.py       # pass 1 split · pass 2 attribute · pass 3 instruct
-│   ├── attribution_prompt_variants.py, default_prompts*.txt, review_prompts.txt
+│   ├── attribution_prompt_variants.py, default_prompts*.txt
 │   ├── generate_script.py, review_script.py, generate_personas.py, find_nicknames.py
 │   ├── llm_provider.py              # profiles, retries, reasoning shape, manual transport
 │   ├── lmstudio_settings.py, llm_bench.py
 │   ├── tts.py                       # TTSEngine: local Qwen3-TTS / external pool; trim, anchor
 │   ├── project.py                   # chunks, batch rendering, merge, M4B, chapter export
 │   ├── train_lora.py, voice_reference.py, speaker_identity.py
-│   ├── experiments/                 # ~290 measurement scripts (lora_serving_eval, voice_drift,
+│   ├── verify_release.py            # release verifier
+│   ├── experiments/                 # measurement scripts (lora_serving_eval, voice_drift,
 │   │                                #   aligned_japanese_accent, quote_segmenter, …)
 │   ├── tests/                       # unit tests; inventory in unit_test_inventory.json
 │   ├── static/index.html            # the single-page app (no build step)
-│   ├── static/js/app-*.js           # core, scripts, workbench, training, voicelab, reports
-│   └── requirements.txt, torch-constraints.txt
+│   ├── static/js/*.js               # frontend modules (app-core, app-scripts, app-workbench, …)
+│   └── requirements.txt, constraints-fastapi.txt
+├── review_prompts.txt               # prompt template for the review pass
 ├── ab_test_runtime/experiments/     # every artifact cited in GOALS/RECIPES (indexed)
 ├── builtin_lora/                    # shipped voice adapters
 ├── docs/                            # architecture diagram, screenshots, audits, results, history
 ├── alexandria_preparer_rocm_compatible.py, alexandria_batch_processor.py, alexandria_compare.py
 ├── tools/voice_lab/                 # Voice Lab stage scripts and dataset audit
 ├── gpu_job.sh, gpu_pause.sh         # the local experiment queue (one job per card)
-├── ready.sh, verify_release.py, resolve_generated.sh
+├── ready.sh, resolve_generated.sh
 ├── GOALS.md, RECIPES.md, RESULTS_INDEX.md, HF_MODEL_GUIDE.md
 ├── install.js, start.js, update.js, reset.js, pinokio.js, pinokio.json
 └── Dockerfile, docker-compose.yml, alexandria_colab.ipynb

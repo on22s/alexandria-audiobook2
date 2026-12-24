@@ -85,7 +85,7 @@ juzgar un adaptador.
 |---|---|---|---|---|---|---|---:|---:|---:|---|
 | Muse-Glimmer-30B | UD-Q3_K_XL | none | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 9 novelas de PDNC | 2,655 | **93.33%** | 95.21% (1,869/1,963) | [resultado en bruto](../../ab_test_runtime/experiments/lora_serving_eval__muse-q3-michel2_full-tnr1-pdnc9lite-low-schema-20260917.json) |
 | Muse-Glimmer-30B | Q4 K-quant | none | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 9 novelas de PDNC | 2,655 | **94.61%** | 95.42% (1,873/1,963) | [resultado en bruto](../../ab_test_runtime/experiments/lora_serving_eval__muse-q4-kquant17-michel2_full-tnr4-pdnc9lite-low-schema-20260921.json) |
-| Qwen3.8-27B | Q4_K_M | none | `michel2_full` | temp 0; reasoning off; batch 25; schema | 9 novelas de PDNC | 2,655 | 93.5% | — | Ver la fila emparejada de abajo |
+| Qwen3.8-27B | Q4_K_M | none | `michel2_full` | temp 0; reasoning off; batch 25; schema | 9 novelas de PDNC | 2,655 | 93.5% | — | Ver la fila emparejada de arriba |
 | Qwen3.6-35B-A3B | UD-Q4_K_XL | none | `michel2_full` | temp 0.6; low / 1,024; batch 25; schema | fixture de producto de 4 libros | 768 | **89.6%** | 89.6% | Escalera de quant en [RECIPES.md](../../RECIPES.md) |
 | Qwen3.6-35B-A3B | UD-IQ3_XXS | none | `michel2_full` | temp 0; low / 1,024; batch 25; schema | fixture de producto de 4 libros | 768 | 88.0% | 88.0% | Escalera de quant en [RECIPES.md](../../RECIPES.md) |
 | Qwen3.8-27B | UD-Q4_K_M | none | `michel2_full` | temp 0; low / 1,024; batch 25; schema | fixture de producto de 4 libros | 768 | 89.8% | 89.8% | Escalera de quant en [RECIPES.md](../../RECIPES.md) |

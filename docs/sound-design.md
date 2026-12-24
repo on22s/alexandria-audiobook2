@@ -1,9 +1,10 @@
 # Sound-design cue foundation (#1444)
 
 This foundation defines immutable cue recipes, read-only exact-frame projection,
-a private asset-import store, an owned-worker PCM mixer, and versioned cue
-authoring in the Editor. Reviewed mix audition, approval and delivery integration
-remain required. The full enhancement remains open.
+a private asset-import store, an owned-worker PCM mixer, versioned cue
+authoring in the Editor, recorded master and stem rendition lineage, and
+candidate mix audition, approval, source review, and delivery. Scope-undo
+integration and full listening or large-book qualification remain open.
 
 ## Saved-book storage
 
@@ -406,12 +407,12 @@ Saved-book load discards runtime chunks. Neither a raw-source cache key nor a
 temporary book-selection token provides saved-book isolation. Reloaded cues
 require provable source lineage or explicit reanchoring when runtime IDs change.
 
-Remaining work includes scope-undo integration; connecting the
-bounded mixer to captured dry exports and reviewed scene spans; a constrained
-review interface; dry/mixed audition; explicit candidate selection and delivery;
-completed-file validation; cancellation/crash/source-change controls; and
-shareable audio with measured resources and listening outcomes. Later score
-rendition lineage remains a separate subtask, with no provider selected.
+Candidate mix rendering, dry/mixed audition, explicit approval, discard,
+source-comparison review, delivery download, and recorded master and stem
+rendition lineage are implemented in `app/routers/sound_design.py` and the
+Editor **Recorded renditions and stems** and **Mixed audio review** panels.
+Remaining work includes scope-undo integration and shareable audio with
+measured resources and listening outcomes.
 
 The targeted tests exercise real small PCM assembly and exact end frames,
 selection changes, repeated-content identity, saved-book identity, both scope

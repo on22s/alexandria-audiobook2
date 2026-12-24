@@ -43,7 +43,7 @@ You should now have a folder with `metadata.jsonl` and many `sample_NNNN.wav` fi
 Copy and paste this command (replace paths with your actual paths):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -60,7 +60,7 @@ The tool will show you each chunk where the AI's transcription differs from the 
 ```
 
 **What each key does:**
-- **`a` (accept):** The AI was right — keep the AI's version
+- **`a` (accept):** Replace the AI's text with the plain original book text. This strips all voice direction markers; use **`m`** to keep markers or **`k`** to keep the AI's version unchanged.
 - **`m` (merge):** Combine both versions — this is usually the best choice because it keeps the book's correct spelling AND any voice direction markers the AI added
 - **`k` (keep):** Keep the AI's version unchanged
 - **`e` (edit):** Type a custom correction
@@ -124,7 +124,8 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-Then type your choice (`a`, `k`, `e`, `s`, or `q`) directly at the `>` prompt.
+Then type your choice (`a`, `m`, `k`, `e`, `s`, `u`, or `q`) directly at the `>` prompt. `m` appears only when a
+merge is possible. `u` takes back your last choice.
 
 ## Usage
 
@@ -143,7 +144,7 @@ python alexandria_compare.py \
 
 If your dataset is already zipped, extract `metadata.jsonl` from it first:
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## Options
@@ -301,6 +302,7 @@ cloud the comparison.
 | `k` | Keep the current annotated text exactly as-is |
 | `e` | Type a custom replacement (you write exactly what goes in the JSONL) |
 | `s` | Skip this entry — it stays unchanged and won't appear again this session (will show on next run) |
+| `u` | Undo your last choice and show that entry again |
 | `q` | Save progress and exit — rerun the same command to continue |
 
 ## Don't Let the Voice Go Flat: Prefer `[m]erge`
@@ -370,7 +372,7 @@ python alexandria_compare.py \
 
 The corrected JSONL is written to `metadata_corrected.jsonl` by default (next to
 the input JSONL). Entries where you chose `[k]` keep or were auto-approved are
-unchanged. Only `[a]` accept and `[e]` edit entries have different text.
+unchanged. Only `[a]` accept, `[m]` merge, and `[e]` edit entries have different text.
 
 You can specify a different output path:
 ```bash
@@ -383,7 +385,7 @@ python alexandria_compare.py \
 ## Threshold Tuning
 
 The default threshold of `0.90` means entries where ≥ 90 % of words match the
-original are silently approved. Lower it to see more entries:
+original are silently approved. Raise it to see more entries:
 
 ```bash
 # See everything with less than 95% match

@@ -37,7 +37,7 @@ class CiEnvParityTests(unittest.TestCase):
     def test_blocked_modules_match_what_ci_omits(self):
         workflow = self._workflow()
         self.assertIn("python -m pip install -r requirements.txt", workflow)
-        self.assertIn("python -m pip install 'torch==2.10.0+cpu' 'torchaudio==2.10.0+cpu' --index-url https://download.pytorch.org/whl/cpu", workflow)
+        self.assertIn("python -m pip install 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu", workflow)
         self.assertIn("assert torch.version.cuda is None and torch.version.hip is None", workflow)
         self.assertNotIn("grep -vE", workflow)
         self.assertEqual((), ci_env.BLOCKED_MODULES,
@@ -97,6 +97,28 @@ class CiEnvParityTests(unittest.TestCase):
             self.assertEqual([], local_unit_shards.get_unit_test_dependency_errors())
         self.assertEqual(expected, [call.args[0].resolve() for call in read_manifest.call_args_list])
         self.assertTrue(all(call.kwargs == {"encoding": "utf-8"} for call in read_manifest.call_args_list))
+
+    def test_ci_workflow_tool_and_runtime_pins_are_current(self):
+        root = Path(__file__).resolve().parents[2]
+        workflows = {p.name: p.read_text(encoding="utf-8")
+                     for p in sorted((root / ".github" / "workflows").glob("*.yml"))}
+        self.assertIn("actions/download-artifact@v8", workflows["tests.yml"])
+        for name, text in workflows.items():
+            with self.subTest(workflow=name):
+                self.assertNotIn("actions/download-artifact@v6", text)
+                self.assertNotIn("2.10.0+cpu", text)
+                for stale in ("fastapi==0.128.0", "pydantic==2.12.5", "soundfile==0.13.1"):
+                    self.assertNotIn(stale, text)
+        for name in ("tests.yml", "mutation.yml", "deptry-monthly.yml"):
+            with self.subTest(cpu_torch_workflow=name):
+                self.assertIn("'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu'", workflows[name])
+        self.assertIn("pip-audit==2.10.1", workflows["pip-audit.yml"])
+        req_test = (root / "app" / "requirements-test.txt").read_text(encoding="utf-8")
+        self.assertIn('soupsieve==2.10; python_version < "3.11"', req_test)
+        self.assertIn('soupsieve==4.1.6; python_version >= "3.11"', req_test)
+        self.assertIn("uv==0.14.0", req_test)
+        req_apifuzz = (root / "app" / "requirements-apifuzz.txt").read_text(encoding="utf-8")
+        self.assertIn("schemathesis==4.36.5", req_apifuzz)
 
     def test_ci_runs_the_shared_release_verifier(self):
         workflow = self._workflow()

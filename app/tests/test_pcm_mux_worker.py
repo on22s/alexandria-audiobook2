@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -194,3 +195,63 @@ class PCMMuxWorkerTests(unittest.TestCase):
             self.assertEqual(1,len(children));self.assertIsNotNone(children[0].poll())
             self.assertNotEqual(0,children[0].returncode)
             self.assertTrue(children[0].stdout.closed)
+
+    def test_iter_mux_packets_aligns_trailing_discards_across_lavf_versions(self):
+        import pcm_mux_worker
+
+        class FakeSideData(bytearray):
+            def __init__(self, discard):
+                super().__init__(b'\x00' * 4 + discard.to_bytes(4, 'little') + b'\x00' * 2)
+            def update(self, data):
+                self[:] = data
+
+        class FakePacket:
+            def __init__(self, discard):
+                self.size = 0 if discard == 'end' else 64
+                discard = None if discard == 'end' else discard
+                self._side = FakeSideData(discard) if discard is not None else None
+            def has_sidedata(self, kind):
+                return kind == 'skip_samples' and self._side is not None
+            def get_sidedata(self, kind):
+                return self._side
+            def set_sidedata(self, side, move=True):
+                self._side = side
+            @property
+            def discard(self):
+                return int.from_bytes(bytes(self._side)[4:8], 'little') if self._side else None
+
+        class FakeNative:
+            def __init__(self, encoder, discards):
+                self.metadata = {'encoder': encoder}
+                self._packets = [FakePacket(d) for d in discards]
+            def demux(self, audio=0):
+                return iter(self._packets)
+
+        cases = [
+            ('Lavf62.3.100', (62, 3, 100), [None, 200, 300], [None, 200, 300]),
+            ('Lavf63.16.100', (63, 16, 100), [None, 200, 300], [None, 200, 300]),
+            ('Lavf63.16.100', (62, 3, 100), [None, 200, 300], [None, 200, 500]),
+            ('Lavf62.3.100', (63, 16, 100), [None, 200, 300], [None, 0, 300]),
+            # PyAV ends every demux with an empty packet; the last count must survive it.
+            ('Lavf62.3.100', (63, 16, 100), [None, 200, 300, 'end'], [None, 0, 300, None]),
+            ('Lavf62.3.100', (63, 16, 100), [None, 300, 'end'], [None, 300, None]),
+            ('Lavf63.16.100', (62, 3, 100), [None, 200, 300, 'end'], [None, 200, 500, None]),
+        ]
+        for encoder, muxer_lavf, discards, expected in cases:
+            with self.subTest(encoder=encoder, muxer_lavf=muxer_lavf):
+                native = FakeNative(encoder, discards)
+                out = list(pcm_mux_worker.iter_mux_packets(native, 'mp3', muxer_lavf=muxer_lavf))
+                self.assertEqual(expected, [p.discard for p in out])
+
+    def test_every_python_installs_the_pyav_its_mux_profile_names(self):
+        # The sound-assets job runs this module with a short package list, so no "packaging" here.
+        import m4b_mux_profile
+
+        text = (Path(__file__).parent.parent / 'requirements.txt').read_text(encoding='utf-8')
+        pins = [re.fullmatch(r'av==(\S+); python_version (<|>=) "3\.(\d+)"', line)
+                for line in text.splitlines() if line.startswith('av==')]
+        self.assertTrue(pins and all(pins), 'every av line needs a version and one Python limit')
+        for minor in range(10, 15):
+            with self.subTest(python=f'3.{minor}'), patch.object(m4b_mux_profile.sys, 'version_info', (3, minor, 0)):
+                chosen = [pin[1] for pin in pins if (minor < int(pin[3])) == (pin[2] == '<')]
+                self.assertEqual([m4b_mux_profile.get_m4b_mux_profile()['muxer'].removeprefix('pyav-')], chosen)
