@@ -202,6 +202,18 @@ def _hash(stream, limit, *, cancel_check=None):
     return read_bounded_audio_hash(stream, limit, lambda: _check_cancelled(cancel_check))
 
 
+def _is_unreadable(path, root):
+    """Read the whole recording once more. -> True if that fails too."""
+    try:
+        with _open_regular(path, root, MAX_AUDIO_BYTES, allow_hardlinks=True)[0] as stream:
+            _hash(stream, MAX_AUDIO_BYTES)
+    except OSError:
+        return True
+    except ValueError:
+        return False  # it can be read, but it changed
+    return False
+
+
 def _decode(stream, *, cancel_check=None, source_path=None):
     import numpy as np
     import soundfile as sf
@@ -572,12 +584,14 @@ class AudioTakeHistory:
                     return bundle_dir, row
         return None, None
 
-    def stage_retired_takes(self, rows, book_token, *, book_label='', reason='book_change'):
+    def stage_retired_takes(self, rows, book_token, *, book_label='', reason='book_change', same_book=False):
         """Stage a fsynced read-only retired-take bundle in .pending-<id> before commit.
 
         TakeCopyError if a take that is there could not be copied (#3956). A
         missing file, a file without playable audio and a take above the limits
-        are left out with a warning: there is nothing to copy, or no try helps."""
+        are left out with a warning: there is nothing to copy, or no try helps.
+        With `same_book` that also goes for a file that can't be read twice: one
+        bad file must not refuse a finished review of the book (#3100)."""
         if type(book_token) is not str or not _DIGEST.fullmatch(book_token):
             raise ValueError('Invalid retired take book token.')
         candidates = []
@@ -622,7 +636,8 @@ class AudioTakeHistory:
                     except TakeFileChangedError:
                         raise
                     except (OSError, ValueError) as error:
-                        if isinstance(error, OSError) and not _is_missing_file_error(error):
+                        if (isinstance(error, OSError) and not _is_missing_file_error(error)
+                                and not (same_book and _is_unreadable(source_path, self.root))):
                             raise
                         log.warning('Skipping retired take %s: audio unavailable.', row.get('uid'))
                         seen += 1
@@ -633,6 +648,12 @@ class AudioTakeHistory:
                             digest, size = _hash(stream, MAX_AUDIO_BYTES)
                         except ValueError as error:
                             raise TakeFileChangedError('Retired take changed during copying.') from error
+                        except OSError:
+                            if not (same_book and _is_unreadable(source_path, self.root)):
+                                raise
+                            log.warning('Skipping retired take %s: audio unavailable.', row.get('uid'))
+                            seen += 1
+                            continue
                         if total_bytes + size > MAX_PAYLOAD_BYTES:
                             break
                         version = uuid.uuid4().hex
@@ -1361,7 +1382,7 @@ def _is_switch_undone(root, proof):
 
 
 @contextmanager
-def preserve_retired_takes(root, rows, book_token, *, book_label='', reason='book_change'):
+def preserve_retired_takes(root, rows, book_token, *, book_label='', reason='book_change', same_book=False):
     """Copy the takes that a book switch retires, run the switch, then list the copy.
 
     TakeCopyError comes before the switch. After an error in the switch the copy
@@ -1374,7 +1395,7 @@ def preserve_retired_takes(root, rows, book_token, *, book_label='', reason='boo
         proof = _get_live_takes_proof(root)
         with _explain_take_copy_errors((OSError, ValueError, RecursionError)):
             staged = AudioTakeHistory(root).stage_retired_takes(
-                rows, book_token, book_label=book_label, reason=reason)
+                rows, book_token, book_label=book_label, reason=reason, same_book=same_book)
     if staged is None:
         yield
         return

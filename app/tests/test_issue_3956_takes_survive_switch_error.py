@@ -69,6 +69,13 @@ class _Library:
             ssb._apply_active_publication_locked(
                 str(self.root), {'annotated_script.json': json.dumps(NEW_SCRIPT).encode()}, None)
 
+    def revise_script(self):
+        """A review or a new run publishes other lines for the book that is open."""
+        with books.reuse_book_state(str(self.root)):
+            ssb._apply_active_publication_locked(
+                str(self.root), {'annotated_script.json': json.dumps(NEW_SCRIPT).encode()},
+                (self.root / 'annotated_script.json').read_bytes())
+
     @contextlib.contextmanager
     def _library_paths(self):
         names = {'DATA_DIR': self.root, 'SCRIPTS_DIR': self.root / 'scripts',
@@ -143,16 +150,43 @@ def _count_calls(fail_at=None, names=('fsync', 'replace')):
 
 
 @contextlib.contextmanager
-def _refuse_opening(name, error=errno.EIO):
-    """Every try to open a file of this name fails."""
+def _refuse_opening(name, error=errno.EIO, times=None):
+    """Every try to open a file of this name fails, or the first `times` tries."""
+    tries = []
+
     def make(real):
         def call(path, *args, **options):
-            if isinstance(path, (str, os.PathLike)) and os.path.basename(os.fspath(path)) == name:
+            if (isinstance(path, (str, os.PathLike)) and os.path.basename(os.fspath(path)) == name
+                    and (times is None or len(tries) < times)):
+                tries.append(1)
                 raise OSError(error, os.strerror(error), os.fspath(path))
             return real(path, *args, **options)
         return call
     with patch.object(os, 'open', make(os.open)), patch.object(io, 'open', make(io.open)), \
             patch.object(builtins, 'open', make(builtins.open)):
+        yield
+
+
+@contextlib.contextmanager
+def _damage_recording(recording, fault):
+    """The history can't open this recording, or it opens and each read fails."""
+    real_open, real_hash, damaged = audio_take_history._open_regular, audio_take_history._hash, []
+
+    def open_regular(path, *args, **options):
+        found = Path(path) == recording
+        if found and fault == 'open':
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        stream, info = real_open(path, *args, **options)
+        if found:
+            damaged.append(stream)
+        return stream, info
+
+    def read_all(stream, *args, **options):
+        if any(stream is one for one in damaged):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return real_hash(stream, *args, **options)
+    with patch.object(audio_take_history, '_open_regular', open_regular), \
+            patch.object(audio_take_history, '_hash', read_all):
         yield
 
 
@@ -166,28 +200,31 @@ class SwitchErrorTests(unittest.TestCase):
             yield _Library(folder)
         self.logs = '\n'.join(logs.output)
 
-    def _check_error_at_every_call(self, path):
+    def _check_error_at_every_call(self, switch):
         with self._library() as library, _count_calls() as calls:
-            self.PATHS[path](library)
+            switch(library)
             self.assertEqual(TAKES, library.get_listed())
         self.assertGreater(len(calls), 30)
         for number, name in enumerate(calls):
             with self.subTest(call=number, name=name), self._library() as library:
                 # Only what the next start finds counts, not how the switch answered.
                 with _count_calls(number), contextlib.suppress(HTTPException, OSError, RuntimeError, ValueError):
-                    self.PATHS[path](library)
+                    switch(library)
                 library.start_again()
                 self.assertEqual(TAKES, library.get_live() if library.is_old_book_open() else library.get_listed())
                 self.assertEqual([], library.get_pending())
 
     def test_an_error_at_any_call_keeps_every_take_when_a_source_is_opened(self):
-        self._check_error_at_every_call('input')
+        self._check_error_at_every_call(self.PATHS['input'])
 
     def test_an_error_at_any_call_keeps_every_take_when_a_saved_book_is_loaded(self):
-        self._check_error_at_every_call('load')
+        self._check_error_at_every_call(self.PATHS['load'])
 
     def test_an_error_at_any_call_keeps_every_take_when_a_script_is_published(self):
-        self._check_error_at_every_call('publish')
+        self._check_error_at_every_call(self.PATHS['publish'])
+
+    def test_an_error_at_any_call_keeps_every_take_when_the_same_book_gets_other_lines(self):
+        self._check_error_at_every_call(_Library.revise_script)
 
     def test_a_take_that_cannot_be_read_stops_the_switch_and_is_named(self):
         for path, switch in self.PATHS.items():
@@ -273,6 +310,53 @@ class SwitchErrorTests(unittest.TestCase):
             os.link(library.root / 'voicelines' / 'u1.wav', library.root / 'backup.wav')
             library.open_input()
             self.assertEqual(TAKES, library.get_listed())
+
+
+class SameBookTests(unittest.TestCase):
+    """A finished review must not be refused because one recording is bad (#3100)."""
+
+    _library = SwitchErrorTests._library
+
+    def test_a_recording_that_cannot_be_opened_or_read_is_left_out(self):
+        for name in ('open', 'read'):
+            with self.subTest(fault=name), self._library() as library:
+                recording = library.root / 'voicelines' / 'u1.wav'
+                before = recording.read_bytes()
+                with _damage_recording(recording, name):
+                    library.revise_script()
+                self.assertFalse(library.is_old_book_open())
+                self.assertEqual(['u0', 'u2'], library.get_listed())
+                self.assertEqual([], library.get_pending())
+                self.assertEqual(before, recording.read_bytes())
+            self.assertIn('Skipping retired take u1', self.logs)
+
+    def test_another_book_still_waits_for_a_recording_that_cannot_be_read(self):
+        for path, switch in SwitchErrorTests.PATHS.items():
+            with self.subTest(path=path), self._library() as library:
+                before = library.get_files()
+                with _damage_recording(library.root / 'voicelines' / 'u1.wav', 'read'), \
+                        self.assertRaises(TakeCopyError):
+                    switch(library)
+                self.assertEqual(before, library.get_files())
+
+    def test_an_error_that_passes_leaves_no_recording_out(self):
+        with self._library() as library:
+            before = library.get_files()
+            with _refuse_opening('u1.wav', times=1), self.assertRaises(TakeCopyError):
+                library.revise_script()
+            self.assertEqual(before, library.get_files())
+            library.revise_script()
+            self.assertEqual(TAKES, library.get_listed())
+
+    def test_a_full_disk_still_stops_before_the_change(self):
+        def fill_disk(fd):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        with self._library() as library:
+            before = library.get_files()
+            with patch.object(audio_take_history.os, 'fsync', fill_disk), self.assertRaises(TakeCopyError):
+                library.revise_script()
+            self.assertEqual(before, library.get_files())
+            self.assertEqual([], library.get_pending())
 
 
 class SwitchStaysTheSameTests(unittest.TestCase):

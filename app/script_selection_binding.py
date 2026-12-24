@@ -1166,7 +1166,8 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
         for name in extra_removals:
             if name not in replacements and name not in removals:
                 removals.append(name)
-    with preserve_retired_takes(data_dir, retired_rows, token, book_label=book_label, reason='script_publication'):
+    with preserve_retired_takes(data_dir, retired_rows, token, book_label=book_label, reason='script_publication',
+                                same_book=old_script is not None):
         apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
     return {'pronunciation_rule_losses': losses}
 
