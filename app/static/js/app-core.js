@@ -6487,10 +6487,11 @@
         const AVAILABLE_VOICES = ["Aiden", "Dylan", "Eric", "Ono_anna", "Ryan", "Serena", "Sohee", "Uncle_fu", "Vivian"];
 
         function getVoiceCandidateMarkup(candidates, activeCandidate) {
-            if (candidates !== undefined && candidates !== null && !Array.isArray(candidates)) {
+            if (candidates && !Array.isArray(candidates) && (typeof candidates !== 'object' || Object.keys(candidates).length > 0)) {
                 return `<div class="small text-warning mt-2" role="status">${escapeHtml(t('voice.candidate.damaged', 'Saved voices on this card are damaged. Restore voice_config.json from a backup before editing this character.'))}</div>`;
             }
-            return Array.isArray(candidates) && candidates.length ? `<div class="small mt-2"><strong>${t('voice.candidate.saved-title', 'Saved candidates')}</strong>${getCandidatesNewestFirst(candidates).map(candidate => `<div class="d-flex align-items-center gap-1 mt-1"><span class="text-truncate" title="${escapeHtml(candidate.candidate_id || '')}">${escapeHtml(getCandidateLabel(candidate))}${candidate.rank ? ` · #${candidate.rank}` : ''}${candidate.type === 'clone' && candidate.ref_text ? ` · “${escapeHtml(String(candidate.ref_text).slice(0, 40))}${String(candidate.ref_text).length > 40 ? '…' : ''}”` : ''}</span>${getCandidateAudioUrl(candidate) ? `<button class="btn btn-sm btn-outline-primary py-0 candidate-play" type="button" data-label="${escapeHtml(getCandidateLabel(candidate))}" aria-label="${escapeHtml(t('voice.candidate.play-aria', 'Play candidate {candidate}', {candidate: getCandidateLabel(candidate)}))}" onclick="toggleCandidatePlayback(this, ${getInlineStringArgument(candidate.candidate_id || '')})"><i class="fas fa-play"></i></button>` : ''}<button class="btn btn-sm ${candidate.favorite ? 'btn-warning' : 'btn-outline-warning'} py-0" type="button" data-voice-focus-key="${escapeHtml('candidate-favorite:' + (candidate.candidate_id || ''))}" aria-label="${escapeHtml(candidate.favorite ? t('voice.candidate.unfavourite-aria', 'Unfavourite candidate {candidate}', {candidate: candidate.candidate_id || ''}) : t('voice.candidate.favourite-aria', 'Favourite candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="favoriteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')}, ${candidate.favorite ? 'false' : 'true'})">★</button>${candidate.candidate_id && candidate.candidate_id === activeCandidate ? `<button class="btn btn-sm btn-success py-0" type="button" disabled aria-label="${escapeHtml(t('voice.candidate.in-use-aria', 'Candidate {candidate} is in use', {candidate: candidate.candidate_id}))}">${t('voice.candidate.in-use', 'In use')}</button>` : `<button class="btn btn-sm btn-outline-success py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.use-aria', 'Use candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="selectVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">${t('voice.candidate.use', 'Use')}</button>`}<button class="btn btn-sm btn-outline-danger py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.delete-aria', 'Delete candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="deleteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">×</button></div>`).join('')}</div>` : '';
+            const valid = Array.isArray(candidates) ? candidates.filter(candidate => !!candidate && typeof candidate === 'object' && !Array.isArray(candidate)) : [];
+            return valid.length ? `<div class="small mt-2"><strong>${t('voice.candidate.saved-title', 'Saved candidates')}</strong>${getCandidatesNewestFirst(valid).map(candidate => `<div class="d-flex align-items-center gap-1 mt-1"><span class="text-truncate" title="${escapeHtml(candidate.candidate_id || '')}">${escapeHtml(getCandidateLabel(candidate))}${candidate.rank ? ` · #${candidate.rank}` : ''}${candidate.type === 'clone' && candidate.ref_text ? ` · “${escapeHtml(String(candidate.ref_text).slice(0, 40))}${String(candidate.ref_text).length > 40 ? '…' : ''}”` : ''}</span>${getCandidateAudioUrl(candidate) ? `<button class="btn btn-sm btn-outline-primary py-0 candidate-play" type="button" data-label="${escapeHtml(getCandidateLabel(candidate))}" aria-label="${escapeHtml(t('voice.candidate.play-aria', 'Play candidate {candidate}', {candidate: getCandidateLabel(candidate)}))}" onclick="toggleCandidatePlayback(this, ${getInlineStringArgument(candidate.candidate_id || '')})"><i class="fas fa-play"></i></button>` : ''}<button class="btn btn-sm ${candidate.favorite ? 'btn-warning' : 'btn-outline-warning'} py-0" type="button" data-voice-focus-key="${escapeHtml('candidate-favorite:' + (candidate.candidate_id || ''))}" aria-label="${escapeHtml(candidate.favorite ? t('voice.candidate.unfavourite-aria', 'Unfavourite candidate {candidate}', {candidate: candidate.candidate_id || ''}) : t('voice.candidate.favourite-aria', 'Favourite candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="favoriteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')}, ${candidate.favorite ? 'false' : 'true'})">★</button>${candidate.candidate_id && candidate.candidate_id === activeCandidate ? `<button class="btn btn-sm btn-success py-0" type="button" disabled aria-label="${escapeHtml(t('voice.candidate.in-use-aria', 'Candidate {candidate} is in use', {candidate: candidate.candidate_id}))}">${t('voice.candidate.in-use', 'In use')}</button>` : `<button class="btn btn-sm btn-outline-success py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.use-aria', 'Use candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="selectVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">${t('voice.candidate.use', 'Use')}</button>`}<button class="btn btn-sm btn-outline-danger py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.delete-aria', 'Delete candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="deleteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">×</button></div>`).join('')}</div>` : '';
         }
 
         // Newest first (#1300). Candidates are stored in saving order, so the list
@@ -9297,7 +9298,11 @@
         async function clearVoiceStates(button) {
             const speaker = button.closest('.voice-card')?.dataset.voice;
             if (!speaker) { return; }
-            const revision = window._voiceStateSuggestions?.[speaker]?.timeline_revision;
+            const stateInfo = window._voiceStateSuggestions?.[speaker];
+            const revision = stateInfo?.timeline_revision;
+            const confirmText = stateInfo?.damaged === true
+                ? formatUiSafetyText('safety.voice.clear_states_damaged', 'Clear all saved voice changes for {speaker}? All lines of {speaker} will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.', {speaker})
+                : formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker});
             try {
                 await applyVoiceStateSave(button, speaker, t('voice.states.clearing', 'Clearing…'), async (isCurrent, bookToken) => {
                     if (!revision) { throw new Error(t('voice.states.reload-first', 'Reload Voices before saving changes for this book.')); }
@@ -9309,7 +9314,7 @@
                         ? t('voice.states.cleared-backup', '{speaker} uses the main voice throughout. A backup of the previous voice_config.json was saved as {backup}. Affected lines are pending; use Render Pending in the Editor.', {speaker, backup: result.backup})
                         : t('voice.states.cleared', '{speaker} uses the main voice throughout. Affected lines are pending; use Render Pending in the Editor.', {speaker});
                     showToast(message, 'success');
-                }, formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker}));
+                }, confirmText);
             } catch (e) { showActionError(t('voice.states.clear-failed', 'Could not clear voice changes'), e, t('voice.states.clear-recovery', 'Reload Voices to check whether the saved changes were cleared before trying again.')); }
         }
 
@@ -9356,6 +9361,7 @@
             // setter and silently drop the assignment.
             const config = Object.create(null);
             const skippedDamaged = new Set();
+            const editedCards = new Set();
             const modelsById = getLoraModelsById();
 
             cards.forEach(card => {
@@ -9467,7 +9473,10 @@
                 // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
                 // (#3674). After an edit the page's values count until the next redraw, because an edit
                 // that was saved and then undone has to be saved again.
-                const voiceUnedited = !card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name]);
+                // The server refuses every save of a character with damaged saved voices, so there
+                // an undone edit was never saved.
+                const refused = hasDamagedVoiceCandidates(window._voicesByName?.[card.dataset.voice]?.config);
+                const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, config[name]);
                 if (voiceUnedited) {
                     for (const key of getVoiceFormKeys(type)) {
                         delete config[name][key];
@@ -9477,12 +9486,17 @@
                 } else {
                     card.dataset.voiceEdited = '1';
                 }
-                const cardUnedited = voiceUnedited && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);
-                if (cardUnedited && !card.dataset.version) {
+                const detailsUnedited = (refused || !card.dataset.detailsEdited)
+                    && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);
+                if (!detailsUnedited) { card.dataset.detailsEdited = '1'; }
+                const cardUnedited = voiceUnedited && detailsUnedited;
+                if (!cardUnedited) { editedCards.add(name); }
+                if (cardUnedited) {
                     if (!Object.prototype.hasOwnProperty.call(metadata, 'voice_presentation')) {
                         delete config[name].voice_presentation;
                     }
-                    if (!Object.prototype.hasOwnProperty.call(metadata, 'alias_of')
+                    if (!card.dataset.version
+                            && !Object.prototype.hasOwnProperty.call(metadata, 'alias_of')
                             && !Object.prototype.hasOwnProperty.call(metadata, 'alias')) {
                         delete config[name].alias_of;
                     }
@@ -9490,12 +9504,12 @@
                         delete config[name].ready;
                     }
                 }
+                // A state version is saved as a whole, whatever its saved voices look like.
+                if (card.dataset.version) { return; }
                 if (cardUnedited && !isCardMetadataSendable(metadata)) {
                     skippedDamaged.add(name);
-                } else if (hasUnsendableVoiceCandidates(metadata)) {
-                    // Leave malformed candidates out of the JSON body so an explicit edit to this
-                    // card reaches _apply_voice_save and gets error.voice.candidates_damaged (#3866).
-                    delete config[name].candidates;
+                } else {
+                    config[name] = getEntryWithSendableCandidates(config[name]);
                 }
             });
             const merged = Object.create(null);
@@ -9519,10 +9533,8 @@
                 const source = window._voicesByName?.[name]?.persona_states?.find(state => state.version_id === card.dataset.version);
                 if (!metadata.persona_state || (source && source.current !== true)) { return; }
                 if (!merged[name]) {
-                    if (skippedDamaged.has(name) && !card.dataset.voiceEdited) { return; }
-                    const base = {...(window._voicesByName?.[name]?.config || {})};
-                    if (hasUnsendableVoiceCandidates(base)) { delete base.candidates; }
-                    merged[name] = base;
+                    if (skippedDamaged.has(name) && !editedCards.has(key)) { return; }
+                    merged[name] = getEntryWithSendableCandidates({...(window._voicesByName?.[name]?.config || {})});
                 }
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
@@ -9541,6 +9553,20 @@
                 return true;
             }
             return metadata.candidates.some(item => !isPlainVoiceObject(item));
+        }
+
+        // The rule of _has_damaged_candidates in routers/voices.py.
+        function hasDamagedVoiceCandidates(entry) {
+            const saved = entry?.candidates;
+            return !!saved && !Array.isArray(saved) && (typeof saved !== 'object' || Object.keys(saved).length > 0);
+        }
+
+        // The save route takes a list of objects only. An empty list for damaged saved voices makes it
+        // refuse the save and name the character (#3866). A list with a bad row is left out and stays as saved.
+        function getEntryWithSendableCandidates(entry) {
+            if (!hasUnsendableVoiceCandidates(entry)) { return entry; }
+            const {candidates, ...rest} = entry;
+            return hasDamagedVoiceCandidates(entry) ? {...rest, candidates: []} : rest;
         }
 
         function isCardMetadataSendable(metadata) {
@@ -9593,6 +9619,11 @@
                 }
             }
             if (readyBox && !!readyBox.checked !== !!metadata.ready) {
+                return false;
+            }
+            const persona = card.querySelector('.voice-type:checked')?.value === 'clone' ? card.querySelector('.persona-description') : null;
+            const getLines = value => String(value ?? '').replace(/\r\n?/g, '\n').replace(/^\n/, '');
+            if (persona && getLines(persona.value) !== getLines(metadata.description)) {
                 return false;
             }
             return true;

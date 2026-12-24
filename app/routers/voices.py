@@ -3,6 +3,7 @@ from book_state_transaction import (JOURNAL, ensure_book_state, get_admitted_boo
 from chunk_status_journal import capture_chunk_state_file, get_chunk_status_journal_path
 import copy
 import asyncio
+import errno
 import gc
 import json
 import logging
@@ -13,7 +14,7 @@ import signal
 import sys
 import time
 from collections import defaultdict, deque
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Annotated, Callable, Dict, List, Optional, Literal
@@ -396,9 +397,22 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
             ensure_voice_config_storable(updated)
             if damaged_clear and backup_holder is not None and os.path.exists(config_path):
                 backup_path = f"{config_path}.bak-{time.time_ns()}"
-                if os.path.lexists(backup_path):
-                    raise FileExistsError(f"Voice config backup already exists: {backup_path}")
-                shutil.copy2(config_path, backup_path)
+                try:
+                    if os.path.lexists(backup_path):
+                        raise FileExistsError(f"Voice config backup already exists: {backup_path}")
+                    shutil.copy2(config_path, backup_path)
+                except OSError as exc:
+                    if not isinstance(exc, FileExistsError):
+                        with suppress(OSError):
+                            os.unlink(backup_path)  # half a copy must not look like a backup
+                    if exc.errno == errno.ENOSPC:
+                        raise
+                    raise AppError(
+                        409,
+                        "Could not save a backup of voice_config.json before clearing voice changes. "
+                        "Check folder permissions and disk space, then try again.",
+                        key="error.voice.timeline_backup_failed",
+                    ) from exc
                 backup_holder["path"] = backup_path
             before_for_invalidation = current
             if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
@@ -2771,15 +2785,8 @@ def _normalize_submitted_timeline(points, kind, stored, chunks, uid_index, ambig
 
 
 def _has_damaged_candidates(entry):
-    """Whether a card's saved candidates field is present and neither null nor a list."""
-    return isinstance(entry, dict) and entry.get("candidates") is not None and not isinstance(entry.get("candidates"), list)
-
-
-def _raise_candidates_damaged(character):
-    file = os.path.basename(VOICE_CONFIG_PATH)
-    raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
-                        f"Restore {file} from a backup, then apply the suggestion again.",
-                   key="error.voice.candidates_damaged", values={"character": character, "file": file})
+    """Whether a card's saved candidates hold something that is not a list."""
+    return isinstance(entry, dict) and not isinstance(entry.get("candidates") or [], list)
 
 
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
@@ -2808,8 +2815,6 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                 if voice_name in current_config and existing is not None and not isinstance(existing, dict):
                     raise ValueError(
                         f"Speaker '{voice_name}' has a malformed voice entry (not an object).")
-                if _has_damaged_candidates(existing):
-                    _raise_candidates_damaged(voice_name)
                 metadata = dict(existing) if isinstance(existing, dict) else {}
                 # Canonical null is the unconfigured equivalent of {}:
                 # a metadata-only update (e.g. ready) must not
@@ -2818,6 +2823,14 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                 # proposals still initialize every field they set.
                 fields = config.model_dump(exclude_unset=isinstance(existing, dict)
                                            or (existing is None and voice_name in current_config))
+                # A list in the request would replace the damaged saved voices. A save
+                # that sends none (one voice for the whole book) keeps them.
+                if "candidates" in fields and _has_damaged_candidates(existing):
+                    file = os.path.basename(VOICE_CONFIG_PATH)
+                    raise AppError(409, f'The saved voices of "{voice_name}" are damaged, so your edits were not saved. '
+                                        f"Undo the edits of this character to save the others, or restore {file} "
+                                        "from a backup and make the edits again.",
+                                   key="error.voice.candidates_damaged_save", values={"character": voice_name, "file": file})
                 for key in TIMELINE_KEYS:
                     if key in fields:
                         points = getattr(config, key)
@@ -4228,7 +4241,9 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                             left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
                                             f"Restore {file} from a backup, then apply the suggestion again.")
                             continue
-                        _raise_candidates_damaged(character)
+                        raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
+                                            f"Restore {file} from a backup, then apply the suggestion again.",
+                                       key="error.voice.candidates_damaged", values={"character": character, "file": file})
                     cfg = get_card_with_seeds(character, get_entry_with_current_candidate(
                         cfg, any_preset=has_voice_to_save(cfg)), seed, "global")
                     if override:
