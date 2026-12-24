@@ -1061,14 +1061,18 @@ def _get_lost_names(cast, rows, text):
             _has_cased_letter(label) or _UNCASED_DESCRIPTION_RE.search(label))
 
     known = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+    # FRED and GEORGE behind THE TWINS are two people. So each of them gets a row, unless a row for one person has the name.
+    single = {get_speaker_identity_key(label) for row in rows if not _is_cast_group_or_plural_label(row["name"])
+              for label in (row["name"], *row["aliases"])}
     lost = {}
     for row in rows:
         own = {get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])}
+        is_group = _is_cast_group_or_plural_label(row["name"])
         has_row = any(key in known and _get_label_kind(label, text) == "name" for key, label in own.items())
         for key, alias in own.items():
             if key in known or not is_name(alias):
                 continue
-            if alias == row["name"] or not has_row and not any(
+            if alias == row["name"] or (not has_row or is_group and key not in single) and not any(
                     _is_part_of(alias, label) and (other in known or is_name(label)) for other, label in own.items() if other != key):
                 lost.setdefault(key, alias)
                 has_row = True
@@ -1299,7 +1303,8 @@ def _get_reply_rows(reply, cast, people, near_names, text):
                    and not all(_is_form_of(label, own[key]) for label in its_names)]
         lead = next((label for label in its_names if get_speaker_identity_key(label) == cast_name), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
-        if strange:
+        if strange:     # HART can be a name of TOBY too. So a new name leads the row, or CLARA HART becomes Toby.
+            strange.sort(key=lambda key: key in known)
             named.append({**row, "name": own[strange[0]], "aliases": [own[key] for key in strange[1:]]})
     return named, described, dropped
 
@@ -1399,9 +1404,10 @@ def _get_people(cast, rows, answers, labels, text):
         for key in owners.keys() & {*row}:
             others[key] |= {home[other] for other in row if other in home and fits(key, home[other])} - found
             owners[key] |= {number for number in found if fits(key, number)}
-    # 2. The rows without one. THE DOCTOR or a rare 庭野 can be anybody, so two of them are one person only if one row has both.
-    titles = {number: frozenset(key for key in rows[number][1] if key in owners and kind[key] is None
-                                and not owners[key] and is_proof(key, rows[number][1])) for number in loose}
+    # 2. The rows without one. THE DOCTOR and THE GUARD can be anybody, so two such labels are one person only if one row has
+    # both: THE GUARD [THE COOK] and THE GUARD [THE LANDLADY] can be two people.
+    titles = {number: frozenset(key for key in rows[number][1] if key in owners and not owners[key] and is_proof(key, rows[number][1]))
+              for number in loose}
     first = len(people)
     for keys in sorted({*titles.values()} - {frozenset()}, key=lambda keys: sorted(map(order.get, keys))):
         if not any(keys < other for other in titles.values()):
@@ -1411,21 +1417,7 @@ def _get_people(cast, rows, answers, labels, text):
         about[number] = {person for person in near_by if people[person] >= titles[number]} or {*near_by}
         for key in owners.keys() & {*rows[number][1]}:
             owners[key] |= {person for person in about[number] if fits(key, person)}
-    # 3. The rows with nothing but descriptions. Nobody has a name here, so a shared description is enough.
-    groups = []
-    for number in loose:
-        keys = {key for key in rows[number][1] if key in owners and not owners[key]} if not titles[number] else set()
-        if keys:
-            groups = [group for group in groups if group.isdisjoint(keys)] + [
-                keys.union(*(group for group in groups if not group.isdisjoint(keys)))]
-    first = len(people)
-    for keys in groups:
-        add_person(keys)
-    for number in loose:
-        about[number] = about[number] or {
-            person for person in range(first, len(people)) if people[person] & {*rows[number][1]}}
-
-    # 4. Each label goes to its only owner. Without one, it keeps its row if a reply has one.
+    # 3. Each label goes to its only owner. Without one, it keeps its row if a reply has one.
     result = []
     for number, known in enumerate(people):
         mine = [key for key in owners if owners[key] == {number} and (number >= len(cast) or others[key] <= {number})]
@@ -1445,7 +1437,7 @@ def _get_people(cast, rows, answers, labels, text):
                    key=lambda key: (kind.get(key) != "closed", since.get(key, len(led))))
         found.append({"name": spelled[name], "aliases": [spelled[key] for key in keys if key != name]})
 
-    # 5. A question can help if a label with a row of its own fits two people, or if two descriptions claim one name.
+    # 4. A question can help if a label with a row of its own fits two people, or if two descriptions claim one name.
     doubts, rows_of = [], {}
     for number, (_, row) in enumerate(rows):
         for key in row:

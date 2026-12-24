@@ -122,7 +122,7 @@ class NameQuestionTests(unittest.TestCase):
                 ("second person", [FIRST, SECOND, [(GUARD, ["MILEY"])]], {**apart, "MILES": ["MILEY"]}, 3),
                 ("third person", [FIRST, SECOND, [(GUARD, ["PERCY"])], [(GUARD, ["PERCIVAL"])]], {**apart, "PERCY": ["PERCIVAL"]}, 6),
                 ("a person of the same reply", [FIRST, SECOND, [(GUARD, ["PERCY"]), (GUARD, ["PERCIVAL"])]], {**apart, "PERCY": ["PERCIVAL"]}, 6),
-                ("another description between", [FIRST, SECOND, [(GUARD, [TALL])], [(GUARD, ["TOBIAS"])]], {**apart, TALL: [], "TOBY": ["TOBIAS"]}, 2),
+                ("another description between", [FIRST, SECOND, [(GUARD, [TALL])], [(GUARD, ["TOBIAS"])]], {**apart, TALL: [], "TOBY": ["TOBIAS"]}, 4),
                 ("a title", [FIRST, SECOND, [(GUARD, ["THE COLONEL"])]], {**apart, "MILES": ["THE COLONEL"]}, 3),
                 # The Colonel is Miles, so the build has to ask about him too (#3850).
                 ("a name after a title", [FIRST, [(GUARD, ["THE COLONEL"])], SECOND, [(GUARD, ["MILEY"])]], {**apart, "MILES": ["THE COLONEL", "MILEY"]}, 5),
@@ -256,7 +256,7 @@ class NameQuestionTests(unittest.TestCase):
     def test_a_build_without_doubt_sends_no_question(self):
         text = write_passage(["Toby", "Miles", "Percy", "Toby Pell", "Anna", "Annchen", "Frau Keller"],
                              ["the guard", "the tall man", "the Colonel", "he", CROWD.lower()])
-        for windows in ([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])]], [[(CROWD, ["TOBY"])], [(CROWD, ["MILES"])]], [FIRST, FIRST], [FIRST, [(GUARD, [TALL])]], [FIRST, [(GUARD, ["TOBY PELL"])]], [FIRST, [(GUARD, ["ZEDLOW"])]],
+        for windows in ([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])]], [[(CROWD, ["TOBY"])], [(CROWD, ["MILES"])]], [FIRST, FIRST], [FIRST, [(GUARD, ["TOBY PELL"])]], [FIRST, [(GUARD, ["ZEDLOW"])]],
                         [[*FIRST, ("MILES", [])], SECOND], [[("TOBY", [GUARD])], [("MILES", [GUARD])]], [FIRST, [(GUARD, ["HE"])]]):
             with self.subTest(windows=windows):
                 self.build(windows, text)

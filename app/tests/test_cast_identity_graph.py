@@ -169,7 +169,7 @@ PARTS = {
     "a title next to a group and a man in the crowd": (
         ENGLISH, [[(CROWD, ["THE CAPTAIN"]), ("THE GUARDS", ["TOBY", "THE CAPTAIN"])], []], [], [CROWD + "|THE CAPTAIN", "THE GUARDS|TOBY"], 0),
     "two titles in one reply": (
-        ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"]), ("THE CAPTAIN", [GUARD])], []], [], ["THE DOCTOR", f"THE CAPTAIN|{GUARD}"], 0),
+        ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"]), ("THE CAPTAIN", [GUARD])], []], [], ["THE DOCTOR", "THE CAPTAIN", GUARD], 0),
     "a chain of titles": (
         ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"]), ("YOUR MAJESTY", ["THE DOCTOR"])], []], [], ["THE DOCTOR", "THE CAPTAIN", "YOUR MAJESTY"], 0),
     "a full name that fits two people behind one description": (
@@ -219,7 +219,17 @@ PARTS = {
     "a description with two people that the build knows": (
         ENGLISH, [[("TOBY", []), ("MILES", [])], [(TALL, ["TOBY", "MILES"])]], ["TOBY", "MILES"], [TALL, "TOBY", "MILES"], 0),
     "two descriptions, and only one is known to be Toby": (
-        ENGLISH, [[(GUARD, [TALL])], [(TALL, ["TOBY"])]], [], [GUARD, f"{TALL}|TOBY"], 0),
+        ENGLISH, [[(GUARD, [TALL])], [(TALL, ["TOBY"])]], [], [GUARD, TALL, "TOBY"], 1),
+    "two people without a name who are strangers": (
+        ENGLISH, [[("THE OLD MAN", [TALL])], [("THE OLD WOMAN", [TALL])]], [], ["THE OLD MAN", "THE OLD WOMAN"], 0),
+    "two guards without a name": (
+        ENGLISH, [[(GUARD, ["THE OLD MAN"])], [(GUARD, ["THE OLD WOMAN"])]], [], [GUARD, "THE OLD MAN", "THE OLD WOMAN"], 1),
+    "one person who has two names in each part": (
+        write_text("Toby, Tobias, Miles, Miley, the guard"), [[(GUARD, ["TOBY", "TOBIAS"])], [(GUARD, ["MILES", "MILEY"])], [("MILES", [])]],
+        ["TOBY|TOBIAS|MILES|MILEY"], [f"{GUARD}|TOBY|TOBIAS|MILES|MILEY"], 1),
+    "a new relative behind a title": (
+        ENGLISH, [[("THE DOCTOR", ["MABEL", "MR. HART"]), ("TOBY", ["TOBY HART", "HART"])], [("THE DOCTOR", ["HART", "CLARA HART", "MR. HART"])]],
+        [], ["THE DOCTOR", "MABEL|MR. HART", "TOBY|TOBY HART", "CLARA HART"], 0),
     "a full form of a name behind a title of two people": (     # DR. VALE is VALE, and only EDWARD needs a question.
         write_text("Dr. Vale, Vale, Edward, the Doctor"), [[("THE DOCTOR", ["DR. VALE"])], [("THE DOCTOR", ["EDWARD"])], [("THE DOCTOR", ["VALE"])]],
         ["DR. VALE|VALE", "EDWARD"], ["DR. VALE|VALE", "THE DOCTOR", "EDWARD"], 1),
@@ -275,6 +285,7 @@ WHOLE = {
     "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
     "two groups with one name": (ENGLISH, [("THE GUARDS", ["MABEL"]), ("THE SOLDIERS", ["MABEL"])], ["THE GUARDS", "THE SOLDIERS"], ["MABEL"]),
+    "a group of two people who have no other row": (ENGLISH, [("THE GUARDS", ["TOBY", "MILES"])], ["THE GUARDS"], ["TOBY", "MILES"]),
     "one reply that says who the guard is": (ENGLISH, [(GUARD, ["TOBY", "MR. HART"]), ("MILES", [])], [f"{GUARD}|TOBY|MR. HART", "MILES"], []),
 }
 
