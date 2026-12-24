@@ -112,7 +112,7 @@ class ClosedOwnerChannelTest(unittest.TestCase):
         for force in (False, True):
             with self.subTest(force_after_grace=force):
                 process = self.make_owner_with_closed_channel()
-                with patch.object(ownership.time, "sleep", side_effect=lambda _seconds: process.stdin.close()), \
+                with patch.object(ownership.time, "sleep", side_effect=lambda _seconds, owner=process: owner.stdin.close()), \
                      self.assertNoLogs(ownership.logger):
                     ownership.stop_owned_subprocess(process, timeout=60, force_after_grace=force)
                 self.assertIsNotNone(process.returncode)

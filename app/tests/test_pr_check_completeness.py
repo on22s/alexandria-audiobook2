@@ -301,7 +301,8 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
         for case in ('later_failure','legacy_failure','legacy_pending','legacy_error','legacy_recovered','legacy_only','empty','unreadable'):
             with self.subTest(case=case):
                 calls=[]
-                def run(command):
+                required=['legacy' if case=='legacy_only' else 'unit']
+                def run(command, required=required):
                     calls.append(command)
                     output=''
                     if command[:3]==['git','rev-parse','HEAD']: output='abc'
@@ -318,7 +319,7 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
                             if case=='unreadable': output='{"unexpected":true}'
                         elif 'actions/runs' in command[2]: output='[{"workflow_runs":[]}]'
                         elif 'rules/' in command[2]:
-                            output=get_api_answer(command,[],[],['legacy' if case=='legacy_only' else 'unit'])
+                            output=get_api_answer(command,[],[],required)
                         else:
                             state={'legacy_failure':'failure','legacy_pending':'pending','legacy_error':'error'}.get(case,'success')
                             statuses=[] if case in ('empty','later_failure') else [{'context':'legacy','state':state}]

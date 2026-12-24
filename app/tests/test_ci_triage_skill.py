@@ -68,7 +68,7 @@ class PullRequestChecksTests(unittest.TestCase):
                                   (["cancelled", "queued"], (2, True, [])), (["skipped"], (2, True, []))):
             with self.subTest(results=results):
                 runs = [self.make_run(number, result) for number, result in enumerate(results, 1)]
-                self.assertEqual(expected, get_pr_answer(*zip(*runs)))
+                self.assertEqual(expected, get_pr_answer([check for check, _ in runs], [run for _, run in runs]))
 
     def test_a_skipped_job_is_no_open_check_and_a_missing_required_check_is(self):
         check, run = self.make_run(1, "success")
