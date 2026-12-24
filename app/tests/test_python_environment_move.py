@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STUBS = dict.fromkeys(('torchaudio', 'transformers', 'qwen_tts', 'peft', 'llama_cpp', 'fastapi', 'librosa',
                        'soundfile', 'pydub', 'speechbrain'), '')
 PREPARER_STUBS = dict.fromkeys(('torchaudio', 'transformers', 'llama_cpp', 'librosa', 'soundfile', 'mutagen',
-                                'intervaltree', 'ebooklib', 'bs4', 'pyannote.audio'), '')
+                                'intervaltree', 'ebooklib', 'bs4', 'selectolax', 'pyannote.audio'), '')
 STUBS['torch'] = PREPARER_STUBS['torch'] = '''class cuda:
     is_available = staticmethod(lambda: True)
 class backends:
