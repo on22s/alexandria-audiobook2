@@ -38,9 +38,22 @@ logger = logging.getLogger(__name__)
 
 # How long a test waits for something that must happen before it calls it a hang.
 # The wait ends when the event happens, so a passing test never needs this time.
-# It is long because a process that starts in 1 s on an idle computer needed
-# 10 s at a load of 47 (#3969). Don't use it to measure speed.
-HANG_SECONDS = 90
+# One helper process took 19 s at a load of 47 and 32 s on a third of a processor
+# core (#3969), and this is over five times that. Don't use it to measure speed.
+HANG_SECONDS = 180
+
+
+def iterate_until_hang(cases):
+    """Yield the cases of a loop, but end the test at a case that took HANG_SECONDS.
+
+    A fault that hangs every case would otherwise hold the test for HANG_SECONDS
+    times the number of cases, and CI could stop the job before it reports.
+    """
+    for case in cases:
+        started = time.monotonic()
+        yield case
+        if time.monotonic() - started >= HANG_SECONDS:
+            raise AssertionError(f'{case!r} hung, so the cases after it did not run')
 
 
 @contextmanager
@@ -63,7 +76,7 @@ def capture_script_worker_starts(callback=None):
             yield run
         finally:
             for thread in workers:
-                thread.join(timeout=15)
+                thread.join(timeout=HANG_SECONDS)
                 if thread.is_alive():
                     raise AssertionError('Script worker did not exit before fixture teardown')
 
@@ -1206,6 +1219,16 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
 
 
 class FixtureCapabilityTests(unittest.TestCase):
+    def test_a_loop_ends_with_an_error_at_the_case_that_hung(self):
+        from types import SimpleNamespace
+        clock = iter([0, HANG_SECONDS - 1, 500, 500 + HANG_SECONDS, 900, 900])
+        seen = []
+        with patch(__name__ + '.time', SimpleNamespace(monotonic=lambda: next(clock))), \
+                self.assertRaisesRegex(AssertionError, "'hangs' hung"):
+            for case in iterate_until_hang(['slow', 'hangs', 'never reached']):
+                seen.append(case)
+        self.assertEqual(['slow', 'hangs'], seen)
+
     def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as tmp:
