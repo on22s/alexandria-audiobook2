@@ -159,6 +159,7 @@ docker compose up --build
 
 - Necesita [Docker](https://docs.docker.com/get-docker/) con el
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
+- Para una tarjeta GTX 900 o GTX 10, escribe `ALEXANDRIA_PYTORCH=2.14.1-cuda12.6` en un archivo llamado `.env`, junto a `docker-compose.yml`, antes de construir la imagen. No lo hagas con una RTX 50: esa imagen no funciona con ella.
 - La interfaz está en `http://localhost:4200`.
 - Los pesos TTS se descargan en un volumen la primera vez que renderizas.
 - Las subidas, los ajustes de voz, los adaptadores y el audio se guardan en disco mediante un bind mount.

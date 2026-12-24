@@ -1,5 +1,5 @@
 {
-  "note": "Exact pinned assets from the original index.html URLs; fonts preserve relative CSS URLs. Licenses from the corresponding pinned npm packages. The Bootstrap and marked JavaScript bundles include an added trailing newline to refresh pre-existing CRLF checkouts; hashes describe the served bytes. DOMPurify is the exact file of the npm package.",
+  "note": "Exact pinned assets from the original index.html URLs; fonts preserve relative CSS URLs. Licenses from the corresponding pinned npm packages. The Bootstrap JavaScript bundle includes an added trailing newline to refresh pre-existing CRLF checkouts; hashes describe the served bytes. DOMPurify and marked are the exact files of their npm packages.",
   "assets": [
     {
       "file": "bootstrap-5.3.0/LICENSE",
@@ -104,16 +104,16 @@
       "sha256": "b3abfccce275536beaaeba990e900a0c08ed2fefbabf4a8bcbb2e2ffe3f2431f"
     },
     {
-      "file": "marked-12.0.2/LICENSE.md",
-      "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/LICENSE.md",
+      "file": "marked-18.4.4/LICENSE",
+      "url": "https://cdn.jsdelivr.net/npm/marked@18.4.4/LICENSE",
       "bytes": 2942,
       "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
     },
     {
-      "file": "marked-12.0.2/marked.umd.min.js",
-      "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/lib/marked.umd.min.js",
-      "bytes": 35661,
-      "sha256": "f1353201ca6025be30f5dc9ff88bfc493fde64fde3838575027738ab94334b57"
+      "file": "marked-18.4.4/marked.umd.js",
+      "url": "https://cdn.jsdelivr.net/npm/marked@18.4.4/lib/marked.umd.js",
+      "bytes": 67213,
+      "sha256": "0ed2fd79984286a663bb6e8f0b049bf0b2013cbc1a8c577c00e219d60903571c"
     },
     {
       "file": "unifont-18.0.02/COPYING",

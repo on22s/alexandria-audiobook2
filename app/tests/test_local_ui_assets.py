@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 from fastapi import FastAPI
@@ -48,7 +49,7 @@ class LocalUiAssetTests(unittest.TestCase):
             '/static/vendor/bootstrap-5.3.0/bootstrap.min.css',
             '/static/vendor/dompurify-3.5.2/purify.min.js',
             '/static/vendor/font-awesome-6.0.0/css/all.min.css',
-            '/static/vendor/marked-12.0.2/marked.umd.min.js',
+            '/static/vendor/marked-18.4.4/marked.umd.js',
         }
         feature_assets = {'/static/js/app-advanced-intros.js?v=__APP_BUILD__',
                           '/static/js/app-casting-labels.js?v=__APP_BUILD__',
@@ -153,3 +154,37 @@ class LocalUiAssetTests(unittest.TestCase):
                 response = client.get('/static/' + path.relative_to(STATIC).as_posix())
                 self.assertEqual(200, response.status_code)
                 self.assertTrue(response.content)
+
+    def test_vendored_marked_fixes_tab_tables_image_alt_and_quadratic_hangs(self):
+        resources = Resources((STATIC / 'index.html').read_text()).resources
+        marked_urls = [url for url, _ in resources if url.startswith('/static/vendor/marked-')]
+        self.assertEqual(1, len(marked_urls))
+        marked_path = STATIC / marked_urls[0].removeprefix('/static/')
+        script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const ctx = vm.createContext({
+  Math, RegExp, String, Array, Object, Number, Boolean, Error, TypeError,
+  RangeError, JSON, Map, Set, Symbol, Promise, parseInt, parseFloat, isNaN,
+  encodeURI, decodeURI, encodeURIComponent, decodeURIComponent,
+});
+ctx.self = ctx; ctx.window = ctx; ctx.globalThis = ctx;
+vm.runInContext(code, ctx, { timeout: 2000 });
+const parse = (md, timeout = 500) => {
+  ctx.__md = md;
+  return vm.runInContext('marked.parse(__md)', ctx, { timeout });
+};
+const tabTable = parse('| A | B |\n|---|\t---|\n| 1 | 2 |\n');
+assert.ok(tabTable.includes('<table>') && tabTable.includes('<td>1</td>'), tabTable);
+const imgAlt = parse('![**bold** _italic_ `code`](https://example.com/p.png)\n');
+assert.ok(imgAlt.includes('alt="bold italic code"'), imgAlt);
+const fenceTab = parse('```\nhello\n```\t\t\nAfter.\n');
+assert.ok(fenceTab.includes('<p>After.</p>'), fenceTab);
+const unmatchedEm = parse('*a '.repeat(8000) + '\n', 500);
+assert.ok(unmatchedEm.startsWith('<p>*a '), unmatchedEm.slice(0, 40));
+const longAt = parse('a'.repeat(50000) + '@\n', 500);
+assert.ok(longAt.includes('@</p>'), longAt.slice(-40));
+"""
+        proc = subprocess.run(['node', '-e', script, str(marked_path)],
+                              capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)
