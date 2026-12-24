@@ -169,7 +169,9 @@ def _recover_startup_state():
             for error in recovery['errors']:
                 logger.warning('Export staging recovery: %s', error)
             reset_stuck_chunks()
-    except (TimeoutError, BookSwitchPlaceholderError, OSError, ValueError) as error:
+    except (TimeoutError, BookSwitchPlaceholderError, OSError,
+            BookTransactionError, BookJournalMigrationRequired,
+            BookJournalPublicationUncertain, BookExchangeDiverged) as error:
         if isinstance(error, (BookTransactionError, BookJournalMigrationRequired,
                               BookJournalPublicationUncertain, BookExchangeDiverged)):
             logger.warning(
