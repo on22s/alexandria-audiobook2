@@ -267,42 +267,23 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
             target_indices = [i for i, e in enumerate(script) if e["speaker"] == target]
             b_pos = target_indices.index(boundary)
 
-            chunks = []
+            joined = None
             if mode == "merge_across" and b_pos > 0:
-                prev_i = target_indices[b_pos - 1]
-                for i, e in enumerate(script):
-                    if i == prev_i:
-                        chunks.append({"speaker": target, "text": e["text"] + " " + script[boundary]["text"]})
-                    elif i == boundary:
-                        continue
-                    else:
-                        chunks.append({"speaker": e["speaker"], "text": e["text"]})
+                joined = target_indices[b_pos - 1], boundary
             elif mode == "merge_within" and b_pos >= 2:
-                i0, i1 = target_indices[0], target_indices[1]
-                for i, e in enumerate(script):
-                    if i == i0:
-                        chunks.append({"speaker": target, "text": e["text"] + " " + script[i1]["text"]})
-                    elif i == i1:
-                        continue
-                    else:
-                        chunks.append({"speaker": e["speaker"], "text": e["text"]})
-            else:
-                chunks = [{"speaker": e["speaker"], "text": e["text"]} for e in script]
+                joined = target_indices[0], target_indices[1]
+            chunks, chunk_of = [], {}
+            for i, e in enumerate(script):
+                if joined and i == joined[1]:
+                    continue
+                chunk_of[i] = len(chunks)
+                text = e["text"] + " " + script[joined[1]]["text"] if joined and i == joined[0] else e["text"]
+                chunks.append({"speaker": e["speaker"], "text": text})
 
             mapping = traits.get_persona_state_chunk_indices(script, chunks, target)
-            prev_ci = -1
             for t in targets:
-                fe = t["from_entry"]
-                if fe in mapping:
-                    ci = mapping[fe]
-                    self.assertEqual(target, chunks[ci]["speaker"])
-                    self.assertGreaterEqual(ci, prev_ci)
-                    prev_ci = ci
-            if mode == "merge_across" and b_pos > 0:
-                self.assertNotIn(boundary, mapping)
-            else:
-                for t in targets:
-                    self.assertIn(t["from_entry"], mapping)
+                # Each state starts at the chunk of its own first line; a state that starts inside a chunk has no place.
+                self.assertEqual(chunk_of.get(t["from_entry"]), mapping.get(t["from_entry"]), (mode, t))
 
     @given(established_trait_cases(), KNOWN_AGES_ST, KNOWN_AGES_ST, KNOWN_AGES_ST)
     def test_r12_established_traits_and_age_distance_metric(self, case, a1, a2, a3):

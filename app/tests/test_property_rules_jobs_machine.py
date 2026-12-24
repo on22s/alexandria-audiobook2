@@ -38,6 +38,9 @@ from tests.property_rules_pools import known_bug, stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
 
 
+# A wait ends as soon as its state is there, so a long limit costs nothing on a slow or paused CI runner.
+WAIT_SECONDS = 60.0
+
 # Tiny real child process for script generation: finishes worker handoff if
 # --active-run-id is passed (matching three_pass_generate.py), writes a ready
 # marker, then waits for a finish marker (exiting 0) or a POSIX signal.
@@ -56,7 +59,7 @@ _DUMMY_SCRIPT_WORKER = (
     "    finish_book_worker_handoff(data_dir, run_id)\n"
     "ready.write_text(str(os.getpid()), encoding='utf-8')\n"
     "sys.stdout.write('worker ready\\n'); sys.stdout.flush()\n"
-    "deadline = time.monotonic() + 30.0\n"
+    "deadline = time.monotonic() + 300.0\n"
     "while time.monotonic() < deadline:\n"
     "    with open(str(ready) + '.beats', 'ab') as beats: beats.write(b'.')\n"
     "    if finish.exists():\n"
@@ -119,7 +122,7 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool:
+def _wait_until(predicate, timeout: float = WAIT_SECONDS, interval: float = 0.01) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -175,11 +178,11 @@ class JobsStateMachine(RuleBasedStateMachine):
                 except OSError:
                     pass
             try:
-                proc.wait(timeout=3.0)
+                proc.wait(timeout=WAIT_SECONDS)
             except OSError:
                 pass
         if worker_pid is not None and sys.platform != "win32":
-            _wait_until(lambda: not _pid_alive(worker_pid), timeout=3.0)
+            _wait_until(lambda: not _pid_alive(worker_pid))
 
     def _count_beats(self) -> int:
         beats = Path(f"{self.script_ready_path}.beats")
@@ -192,7 +195,7 @@ class JobsStateMachine(RuleBasedStateMachine):
     def _join_bg_threads(self) -> None:
         self._release_audio_worker()
         for t in self.bg_threads:
-            t.join(timeout=3.0)
+            t.join(timeout=WAIT_SECONDS)
         self.bg_threads.clear()
 
     def teardown(self):
@@ -324,7 +327,6 @@ class JobsStateMachine(RuleBasedStateMachine):
         assert _wait_until(
             lambda: self.script_ready_path is not None and self.script_ready_path.exists()
             and core.process_state["script"].get("pid") is not None,
-            timeout=5.0,
         ), "Script worker subprocess did not become ready"
         self.script_running = True
         self.script_paused = False
@@ -385,7 +387,6 @@ class JobsStateMachine(RuleBasedStateMachine):
         )
         assert _wait_until(
             lambda: not core.process_state["script"].get("running") and "script" not in core._task_claims,
-            timeout=5.0,
         ), f"Script job did not terminate after cancel: {core.process_state['script']}"
         if self.script_claim_id:
             self.stale_claim_ids.append(self.script_claim_id)
@@ -410,7 +411,6 @@ class JobsStateMachine(RuleBasedStateMachine):
         self.script_finish_path.write_text("done", encoding="utf-8")
         assert _wait_until(
             lambda: not core.process_state["script"].get("running") and "script" not in core._task_claims,
-            timeout=5.0,
         ), "Script worker did not finish cleanly"
         if self.script_claim_id:
             self.stale_claim_ids.append(self.script_claim_id)
@@ -432,7 +432,7 @@ class JobsStateMachine(RuleBasedStateMachine):
             json={"indices": self.audio_target_indices, "expected_book_token": self.book_token},
         )
         assert r.status_code == 200, f"start_audio_batch_job failed: {r.status_code} {r.text}"
-        assert self.audio_started_event.wait(timeout=5.0), "Audio batch worker did not enter generating state"
+        assert self.audio_started_event.wait(timeout=WAIT_SECONDS), "Audio batch worker did not enter generating state"
         self.audio_running = True
 
     @precondition(lambda self: self.audio_running)
@@ -443,7 +443,6 @@ class JobsStateMachine(RuleBasedStateMachine):
         assert r.json().get("status") == "cancelling"
         assert _wait_until(
             lambda: not core.process_state["audio"].get("running") and "audio" not in core._task_claims,
-            timeout=5.0,
         ), "Audio batch job did not stop after cancel"
         self.audio_running = False
         self.audio_target_indices = []
@@ -458,7 +457,6 @@ class JobsStateMachine(RuleBasedStateMachine):
         self.audio_release_event.set()
         assert _wait_until(
             lambda: not core.process_state["audio"].get("running") and "audio" not in core._task_claims,
-            timeout=5.0,
         ), "Audio batch job did not finish cleanly"
         for idx in self.audio_target_indices:
             self.done_uids.add(f"job-uid-{idx}")
@@ -619,7 +617,6 @@ class JobsOpenBugTests(unittest.TestCase):
             self.assertTrue(
                 _wait_until(
                     lambda: not core.process_state["script"]["running"] and "script" not in core._task_claims,
-                    timeout=5.0,
                 )
             )
             status = machine.session.client.get("/api/status/script").json()
@@ -645,7 +642,7 @@ class JobsOpenBugTests(unittest.TestCase):
 
             def fake_single(_index, admitted_chunk=None):
                 started.set()
-                release.wait(timeout=3.0)
+                release.wait(timeout=WAIT_SECONDS)
                 if core.process_state["audio"].get("cancel"):
                     return False, core.AUDIO_GENERATION_CANCELLED
                 return True, "ok.wav"
@@ -656,14 +653,13 @@ class JobsOpenBugTests(unittest.TestCase):
                     params={"expected_book_token": machine.book_token, "expected_uid": f"job-uid-{chunk_idx}"},
                 )
                 self.assertEqual(200, r.status_code, r.text)
-                self.assertTrue(started.wait(timeout=3.0))
+                self.assertTrue(started.wait(timeout=WAIT_SECONDS))
                 rc = machine.session.client.post("/api/cancel_audio")
                 self.assertEqual(200, rc.status_code, rc.text)
                 release.set()
                 self.assertTrue(
                     _wait_until(
                         lambda: not core.process_state["audio"]["running"] and "audio" not in core._task_claims,
-                        timeout=5.0,
                     )
                 )
             status = machine.session.client.get("/api/status/audio").json()

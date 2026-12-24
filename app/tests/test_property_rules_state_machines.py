@@ -8,9 +8,13 @@ discover them automatically.
 from __future__ import annotations
 
 import copy
+import logging
+import os
 from pathlib import Path
 import sys
+import types
 import unittest
+from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
@@ -934,6 +938,29 @@ class EditorMachineWalkTests(unittest.TestCase):
         finally:
             machine.teardown()
 
+    def test_undo_after_a_voice_change_renders_the_line_again(self):
+        """If this breaks, Undo brings back a recording in the character's old voice.
+
+        Promise: app/project.py (`restore_chunk`).
+        """
+        machine = EditorStateMachine()
+        try:
+            machine.init_book(count=3, statuses=["done"] * 5)
+            for new_voice in (False, True):
+                machine.delete_line(idx_seed=1)
+                if new_voice:
+                    client = machine.session.client
+                    snap = client.get("/api/voice_config/snapshot").json()
+                    r = client.post("/api/voice_config/save", json={
+                        "revision": snap["revision"], "book_token": snap["book_token"],
+                        "voices": {"CLARA VANCE": {"type": "custom", "voice": "Vivian"}}})
+                    self.assertEqual(200, r.status_code, r.text)
+                    machine.undo_stack[-1]["row"].update(status="pending", audio_path=None, error=None)
+                machine.undo_delete()
+                machine.app_matches_model()
+        finally:
+            machine.teardown()
+
     def test_the_last_line_stays(self):
         """If this breaks, Delete empties the whole book."""
         machine = EditorStateMachine()
@@ -1053,6 +1080,39 @@ class EditorUndoPathErrorTests(unittest.TestCase):
             self.assertEqual(200, restored.status_code, restored.text)
         finally:
             session.close()
+
+
+class IsolatedAppSessionTests(unittest.TestCase):
+    """The harness itself: CI loads every test module, with many experiment modules, before a shard starts."""
+
+    def test_a_later_module_with_its_own_data_path_is_isolated_and_restored(self):
+        import core
+        app_dir = Path(os.path.abspath(core.__file__)).parent
+        real = os.path.join(core.DATA_DIR, "ab_test_runtime", "ledger.json")
+        module = types.ModuleType("rules_later_module")
+        module.__file__ = str(app_dir / "rules_later_module.py")
+        module.LEDGER = real
+        module.PROGRAM_FILE = str(app_dir / "static" / "index.html")
+        with patch.dict(sys.modules, {module.__name__: module}):
+            session = IsolatedAppSession()
+            try:
+                self.assertEqual(str(session.data_dir / "ab_test_runtime" / "ledger.json"), module.LEDGER)
+                self.assertEqual(str(app_dir / "static" / "index.html"), module.PROGRAM_FILE)
+            finally:
+                session.close()
+        self.assertEqual(real, module.LEDGER)
+
+    def test_a_failed_setup_gives_the_real_paths_back(self):
+        import core
+        before = core.DATA_DIR, core.project_manager, logging.root.manager.disable, os.environ.get("ALEXANDRIA_DATA_DIR")
+        with patch.object(core.project_manager.__class__, "__init__", side_effect=RuntimeError("broken setup")):
+            with self.assertRaisesRegex(RuntimeError, "broken setup"):
+                IsolatedAppSession()
+        with patch("fastapi.testclient.TestClient", side_effect=RuntimeError("broken client")):
+            with self.assertRaisesRegex(RuntimeError, "broken client"):
+                IsolatedAppSession()
+        self.assertEqual(before, (core.DATA_DIR, core.project_manager, logging.root.manager.disable,
+                                  os.environ.get("ALEXANDRIA_DATA_DIR")))
 
 
 if __name__ == "__main__":

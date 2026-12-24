@@ -34,7 +34,6 @@ SINGLE_NAME_ST = st.sampled_from(FULL_NAMES)
 PROTECTED_ST = st.sampled_from(PROTECTED_LABELS)
 GROUP_ST = st.sampled_from(GROUP_LABELS)
 MENTION_ST = st.sampled_from(SINGLE_PERSON_GROUP_MENTIONS)
-ACCENTED_PERSON_ST = st.sampled_from(ACCENTED_PEOPLE)
 
 
 def _strip_accents_upper(text: str) -> str:
@@ -754,9 +753,10 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
             self.assertNotEqual(target_voice, row["speaker"])
 
         roster = [base] + [o.full.upper() for o in others]
-        out_roster = si.stabilize_speaker_identities(entries, established_speakers=roster)["entries"]
-        self.assertEqual(base, out_roster[0]["speaker"])
-        self.assertEqual(base, out_roster[1]["speaker"])
+        # The cast's own spelling wins, also when the book has the other one first.
+        for rows in (entries, [entries[1], entries[0], *entries[2:]]):
+            out_roster = si.stabilize_speaker_identities(rows, established_speakers=roster)["entries"]
+            self.assertEqual([base, base], [row["speaker"] for row in out_roster[:2]], (variant_kind, base, variant))
 
         cast_in = [{"name": base, "aliases": ["THE FERRYMAN"]}, {"name": variant, "aliases": [others[0].full.upper(), "THE PILOT"]}] + [
             {"name": o.full.upper(), "aliases": []} for o in others

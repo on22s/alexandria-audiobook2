@@ -718,10 +718,11 @@ class SavingAndResumeRuleTests(unittest.TestCase):
 
             trace = _record_fs_ops_and_flushes(root, work)
             self.assertEqual([], _find_unflushed_files(trace))
-            self.assertTrue(
-                any(op["kind"] == "replace" and op["path"] == bst.JOURNAL for op in trace["ops"]),
-                "Expected journal publication replace to be traced",
-            )
+            published = [i for i, op in enumerate(trace["ops"]) if op["kind"] in ("replace", "rename") and op["path"] == bst.JOURNAL]
+            self.assertTrue(published, "Expected journal publication to be traced")
+            for i in published:
+                after = trace["ops"][i + 1]
+                self.assertEqual(("fsync_dir", "."), (after["kind"], after["path"]), "the journal's name is flushed before the next change")
 
     @known_bug('Unflushed mkdir before header replace')  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
     @given(word=st.sampled_from(WORDS))

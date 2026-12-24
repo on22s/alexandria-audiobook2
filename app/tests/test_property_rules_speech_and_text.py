@@ -192,7 +192,7 @@ def emoji_cases(draw, kind):
 
 
 SIGN_KINDS = (
-    "pure_ornament", "framed_ornament", "star_ornament",
+    "pure_ornament", "framed_ornament",
     "title_dashes", "inline_dash_with_signs", "inline_bullet_with_signs", "multiline_with_signs",
 )
 
@@ -207,9 +207,6 @@ def sign_cases(draw, kind):
     if kind == "framed_ornament":
         s = draw(ORNAMENT_ST)
         return kind, f"[{s}{s}{s}]", []
-    if kind == "star_ornament":
-        d = draw(DASH_SIGN_ST)
-        return kind, f"{d}{d}☆{d}{d}", ["☆"]
     if kind == "title_dashes":
         d = draw(DASH_SIGN_ST)
         n = draw(st.integers(1, 3))
@@ -237,7 +234,7 @@ def sign_cases(draw, kind):
 
 
 MARKS_END_KINDS = (
-    "attached_stop", "closing_quote", "closing_only", "spaced_ellipsis", "wide_stop",
+    "attached_stop", "closing_quote", "closing_only", "spaced_ellipsis", "opening_ellipsis", "wide_stop",
     "quote_before_word", "at_letter", "at_end",
 )
 
@@ -258,6 +255,9 @@ def marks_end_cases(draw, kind):
     elif kind == "spaced_ellipsis":
         marks = draw(st.sampled_from([" ...", " . . .", " …"]))
         tail = marks + " " + draw(WORD_ST)
+    elif kind == "opening_ellipsis":  # "He left. … She stayed." It belongs to the next sentence.
+        prefix += draw(st.sampled_from([".", "?", "!”"]))
+        tail = draw(st.sampled_from([" …", " ..."])) + " " + draw(WORD_ST)
     elif kind == "wide_stop":
         marks = draw(st.sampled_from(["。", "！」", "？』", "。】", "！》"]))
         tail = marks + draw(WORD_ST)
@@ -513,7 +513,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         orig_alnum = [c for c in text if c.isalnum()]
         self.assertEqual(orig_alnum, [c for c in inlined if c.isalnum()])
         self.assertEqual(orig_alnum, [c for c in folded if c.isalnum()])
-        preserved_set = set(TEST_PRESERVED_SIGNS) | {"☆"}
+        preserved_set = set(TEST_PRESERVED_SIGNS)
         if expected_kept_signs:
             self.assertEqual(expected_kept_signs, [c for c in inlined if c in preserved_set])
             self.assertEqual(expected_kept_signs, [c for c in folded if c in preserved_set])
@@ -521,12 +521,21 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         marker = "\u25a0"
         if kind in ("pure_ornament", "framed_ornament", "title_dashes", "multiline_with_signs"):
             self.assertIn(marker, folded)
-        if kind == "star_ornament":
-            self.assertEqual(text, inlined)
-            self.assertIn("☆", folded)
         if kind == "inline_dash_with_signs":
             self.assertNotIn(marker, folded)
             self.assertIn("—", inlined)
+
+    @known_bug('star')  # Open bug #3877 (fixed on fix/spoken-signs): the voice reads the sign of a divider
+    @given(DASH_SIGN_ST, st.sampled_from(["☆", "★"]))
+    @example("―", "☆")
+    def test_r04_star_in_a_divider_is_silent_issue_3877(self, dash, star):
+        """If this breaks, the voice says "star" at a scene break drawn as ――☆―― (#3877).
+
+        Promise: app/project.py (`group_into_chunks`); app/speech_policy.py (`get_inline_sign_text`).
+        """
+        line = dash * 2 + star + dash * 2
+        chunks = project.group_into_chunks([{"speaker": "NARRATOR", "text": f"He left.\n{line}\nShe stayed.", "instruct": ""}])
+        self.assertEqual(["He left.", "She stayed."], [chunk["text"] for chunk in chunks])
 
     @every_kind(marks_end_cases, MARKS_END_KINDS)
     def test_r05_get_marks_end_keeps_trailing_punctuation_with_its_word(self, case):

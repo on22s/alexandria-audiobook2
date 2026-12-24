@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import functools
 import unicodedata
 
-from hypothesis import given, settings as hyp_settings, strategies as st
+from hypothesis import Phase, given, settings as hyp_settings, strategies as st
 
 from tests import hypothesis_profile
 
@@ -23,7 +23,9 @@ def stateful_settings(ci_examples: int, step_count: int):
     """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
     active = hyp_settings.default
     if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
-        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
+        # Shrinking a red walk can take 5 minutes for each machine; the shard has 40 for everything.
+        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count,
+                            phases=(Phase.explicit, Phase.reuse, Phase.generate))
     return hyp_settings(active, stateful_step_count=step_count)
 
 

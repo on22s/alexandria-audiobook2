@@ -19,45 +19,6 @@ from types import FunctionType
 from unittest.mock import patch
 import wave
 
-_CORE_PATH_ATTRS = (
-    "DATA_DIR",
-    "CONFIG_PATH",
-    "VOICE_CONFIG_PATH",
-    "SCRIPT_PATH",
-    "AUDIOBOOK_PATH",
-    "M4B_PATH",
-    "UPLOADS_DIR",
-    "SCRIPTS_DIR",
-    "CHUNKS_PATH",
-    "VOICE_LIBRARY_PATH",
-    "CHARACTER_ALIASES_PATH",
-    "REPORTS_DIR",
-    "API_LOG_DIR",
-    "RUN_HISTORY_DIR",
-    "EVALUATION_REVIEWS_DIR",
-    "DESIGNED_VOICES_DIR",
-    "CLONE_VOICES_DIR",
-    "LORA_MODELS_DIR",
-    "LORA_MODELS_MANIFEST",
-    "LORA_DATASETS_DIR",
-    "DATASET_BUILDER_DIR",
-    "PREPARER_OUTPUT_DIR",
-    "VOICELAB_CONFIG_PATH",
-    "VOICELINES_DIR",
-)
-
-# Relative runtime paths under DATA_DIR that modules outside core bind directly.
-_EXTRA_DATA_REL_PATHS = (
-    ("designed_voices", "manifest.json"),
-    ("clone_voices", "manifest.json"),
-    ("lora_models", "manifest.json"),
-    ("casting_marks.json",),
-    ("reports", "benchmarks", "environment_baselines.json"),
-    ("state.json",),
-    ("logs", "llm_responses.log"),
-    ("logs", "llm_responses.requests.log"),
-)
-
 # Read-only repository-root constants (not runtime user data) that legitimately live under ROOT_DIR.
 _READONLY_REPO_ATTRS = frozenset({
     "ROOT_DIR",
@@ -86,36 +47,6 @@ def write_json(path: Path, payload) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _build_path_overrides(data_dir: Path) -> dict[str, str]:
-    root = str(data_dir)
-    return {
-        "DATA_DIR": root,
-        "CONFIG_PATH": os.path.join(root, "config.json"),
-        "VOICE_CONFIG_PATH": os.path.join(root, "voice_config.json"),
-        "SCRIPT_PATH": os.path.join(root, "annotated_script.json"),
-        "AUDIOBOOK_PATH": os.path.join(root, "cloned_audiobook.mp3"),
-        "M4B_PATH": os.path.join(root, "audiobook.m4b"),
-        "UPLOADS_DIR": os.path.join(root, "uploads"),
-        "SCRIPTS_DIR": os.path.join(root, "scripts"),
-        "CHUNKS_PATH": os.path.join(root, "chunks.json"),
-        "VOICE_LIBRARY_PATH": os.path.join(root, "voice_library.json"),
-        "CHARACTER_ALIASES_PATH": os.path.join(root, "character_aliases.json"),
-        "REPORTS_DIR": os.path.join(root, "reports"),
-        "API_LOG_DIR": os.path.join(root, "logs", "api"),
-        "RUN_HISTORY_DIR": os.path.join(root, "run_history"),
-        "EVALUATION_REVIEWS_DIR": os.path.join(root, "evaluation_reviews"),
-        "DESIGNED_VOICES_DIR": os.path.join(root, "designed_voices"),
-        "CLONE_VOICES_DIR": os.path.join(root, "clone_voices"),
-        "LORA_MODELS_DIR": os.path.join(root, "lora_models"),
-        "LORA_MODELS_MANIFEST": os.path.join(root, "lora_models", "manifest.json"),
-        "LORA_DATASETS_DIR": os.path.join(root, "lora_datasets"),
-        "DATASET_BUILDER_DIR": os.path.join(root, "dataset_builder"),
-        "PREPARER_OUTPUT_DIR": os.path.join(root, "preparer_output"),
-        "VOICELAB_CONFIG_PATH": os.path.join(root, "voicelab_config.json"),
-        "VOICELINES_DIR": os.path.join(root, "voicelines"),
-    }
-
-
 def _app_modules(app_dir: str) -> list:
     prefix = app_dir + os.sep
     found = []
@@ -129,15 +60,18 @@ def _app_modules(app_dir: str) -> list:
     return found
 
 
-def _remap_path_value(value, new_paths: dict[str, str]):
-    if isinstance(value, str):
-        return new_paths.get(os.path.normcase(os.path.abspath(value)), value) if os.path.isabs(value) else value
-    if isinstance(value, Path):
-        if not value.is_absolute():
-            return value
-        mapped = new_paths.get(os.path.normcase(os.path.abspath(str(value))))
-        return Path(mapped) if mapped is not None else value
-    return value
+def _remap_path_value(value, orig_data_dir: str, app_dir: str, data_dir: Path):
+    """Move an absolute path from the real data folder into the private one; everything else stays.
+
+    The real data folder can be the checkout itself, so the program's own files in ``app/`` stay where they are.
+    """
+    if not isinstance(value, (str, Path)) or not os.path.isabs(value):
+        return value
+    path = os.path.abspath(value)
+    folded = os.path.normcase(path)
+    if not (folded + os.sep).startswith(orig_data_dir + os.sep) or (folded + os.sep).startswith(app_dir + os.sep):
+        return value
+    return type(value)(os.path.normpath(os.path.join(data_dir, os.path.relpath(path, orig_data_dir))))
 
 
 def _iter_module_functions(mod_vars: dict) -> list[FunctionType]:
@@ -174,6 +108,13 @@ class IsolatedAppSession:
         from routers import editor
 
         self._stack = ExitStack()
+        try:
+            self._set_up(app_module, core, TestClient, project, editor, seed_fn)
+        except BaseException:
+            self._stack.close()  # the other tests of the shard get the real paths back
+            raise
+
+    def _set_up(self, app_module, core, TestClient, project, editor, seed_fn) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="aa2-rules-app-")
         self._stack.callback(self._tmp.cleanup)
         self.data_dir = Path(self._tmp.name).resolve()
@@ -238,20 +179,16 @@ class IsolatedAppSession:
             seed_fn(self.data_dir)
 
         app_dir = os.path.dirname(os.path.abspath(core.__file__))
-        overrides = _build_path_overrides(self.data_dir)
-        orig_values = {attr: getattr(core, attr) for attr in _CORE_PATH_ATTRS if hasattr(core, attr)}
-        orig_data_dir = os.path.normcase(os.path.abspath(orig_values["DATA_DIR"]))
-        new_paths = {os.path.normcase(os.path.abspath(path)): overrides[attr] for attr, path in orig_values.items()}
-        for parts in _EXTRA_DATA_REL_PATHS:
-            new_paths.setdefault(
-                os.path.normcase(os.path.abspath(os.path.join(orig_data_dir, *parts))),
-                os.path.join(str(self.data_dir), *parts),
-            )
+        orig_data_dir = os.path.normcase(os.path.abspath(core.DATA_DIR))
         orig_manager = core.project_manager
         self.manager = project.ProjectManager(str(self.data_dir))
+        self._watched_orig_paths: set[str] = set()
 
-        self._watched_orig_paths = sorted(set(new_paths.keys()) - {orig_data_dir})
-        self._watched_before = _snapshot_watched_paths(self._watched_orig_paths)
+        def move(value):
+            moved = _remap_path_value(value, orig_data_dir, os.path.normcase(app_dir), self.data_dir)
+            if moved != value and os.path.normcase(os.path.abspath(value)) != orig_data_dir:
+                self._watched_orig_paths.add(os.path.abspath(value))
+            return moved
 
         self._stack.enter_context(patch.dict(os.environ, {
             "ALEXANDRIA_DATA_DIR": str(self.data_dir),
@@ -259,20 +196,15 @@ class IsolatedAppSession:
         }))
         tests_prefix = os.path.join(app_dir, "tests") + os.sep
         for mod in _app_modules(app_dir):
-            mod_file = mod.__dict__.get("__file__", "")
-            if mod_file.startswith(tests_prefix):
-                continue
             mod_vars = vars(mod)
+            if mod_vars["__file__"].startswith(tests_prefix):
+                continue
             for attr, val in list(mod_vars.items()):
-                if attr in _READONLY_REPO_ATTRS:
-                    continue
-                if attr in orig_values and val == orig_values[attr]:
-                    self._stack.enter_context(patch.object(mod, attr, overrides[attr]))
-                elif isinstance(val, (str, Path)) and os.path.isabs(str(val)):
-                    mapped = _remap_path_value(val, new_paths)
-                    if mapped != val:
-                        self._stack.enter_context(patch.object(mod, attr, mapped))
-            if "project_manager" in mod_vars and mod_vars["project_manager"] is orig_manager:
+                if attr not in _READONLY_REPO_ATTRS and not attr.startswith("__"):
+                    moved = move(val)
+                    if moved is not val:
+                        self._stack.enter_context(patch.object(mod, attr, moved))
+            if mod_vars.get("project_manager") is orig_manager:
                 self._stack.enter_context(patch.object(mod, "project_manager", self.manager))
             if mod.__name__ == "generate_script" and "get_response_log_path" in mod_vars:
                 self._stack.enter_context(patch.object(
@@ -283,50 +215,18 @@ class IsolatedAppSession:
             # A default argument keeps its path from import time, e.g. core._script_line_counts(path=SCRIPT_PATH).
             for function in _iter_module_functions(mod_vars):
                 defaults = function.__defaults__ or ()
-                private = tuple(_remap_path_value(value, new_paths) for value in defaults)
+                private = tuple(move(value) for value in defaults)
                 if private != defaults:
                     self._stack.enter_context(patch.object(function, "__defaults__", private))
                 kwdefaults = function.__kwdefaults__
                 if kwdefaults:
-                    private_kw = {k: _remap_path_value(v, new_paths) for k, v in kwdefaults.items()}
+                    private_kw = {k: move(v) for k, v in kwdefaults.items()}
                     if private_kw != kwdefaults:
                         self._stack.enter_context(patch.object(function, "__kwdefaults__", private_kw))
 
-        self._assert_no_unredirected_data_paths(app_dir, orig_data_dir)
+        self._watched_before = _snapshot_watched_paths(sorted(self._watched_orig_paths))
         self.client = TestClient(app_module.app, base_url="http://127.0.0.1:4200")
         self._stack.callback(self.client.close)
-
-    @staticmethod
-    def _assert_no_unredirected_data_paths(app_dir: str, orig_data_dir: str) -> None:
-        tests_prefix = os.path.join(app_dir, "tests") + os.sep
-        app_norm = os.path.normcase(os.path.abspath(app_dir))
-        app_prefix = app_norm + os.sep
-        prefix = orig_data_dir + os.sep
-        leaked: list[str] = []
-        for mod in _app_modules(app_dir):
-            mod_file = mod.__dict__.get("__file__", "")
-            if mod_file.startswith(tests_prefix):
-                continue
-            mod_vars = vars(mod)
-            for attr, val in list(mod_vars.items()):
-                if attr in _READONLY_REPO_ATTRS:
-                    continue
-                if isinstance(val, (str, Path)) and os.path.isabs(str(val)):
-                    sval = os.path.normcase(os.path.abspath(str(val)))
-                    if (sval == orig_data_dir or sval.startswith(prefix)) and not (
-                        sval == app_norm or sval.startswith(app_prefix)
-                    ):
-                        leaked.append(f"{mod.__name__}.{attr}={sval}")
-            for fn in _iter_module_functions(mod_vars):
-                for val in [*(fn.__defaults__ or ()), *(fn.__kwdefaults__ or {}).values()]:
-                    if isinstance(val, (str, Path)) and str(val) and os.path.isabs(str(val)):
-                        sval = os.path.normcase(os.path.abspath(str(val)))
-                        if (sval == orig_data_dir or sval.startswith(prefix)) and not (
-                            sval == app_norm or sval.startswith(app_prefix)
-                        ):
-                            leaked.append(f"{fn.__module__}.{fn.__qualname__} default={sval}")
-        if leaked:
-            raise AssertionError(f"Unredirected DATA_DIR bindings in IsolatedAppSession: {leaked[:8]}")
 
     def reset_for_restart(self) -> None:
         """Simulate the app stopping abruptly and restarting against the same on-disk DATA_DIR."""
@@ -398,8 +298,8 @@ class IsolatedAppSession:
         logging.disable(self._saved_log_disable)
 
     def close(self) -> None:
-        after = _snapshot_watched_paths(self._watched_orig_paths)
-        touched = [p for p in self._watched_orig_paths if after[p] != self._watched_before[p]]
+        after = _snapshot_watched_paths(sorted(self._watched_orig_paths))
+        touched = [p for p in after if after[p] != self._watched_before[p]]
         self._stack.close()
         if touched:
             raise AssertionError(f"IsolatedAppSession wrote outside its temp folder: {touched}")
