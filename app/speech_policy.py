@@ -366,6 +366,12 @@ def _get_sign_reading(line, run, title_signs):
     return "" if is_joined else space or ("" if is_mark else " ")
 
 
+# ○ (U+25CB) written as zero in Chinese/Japanese years and room numbers (#3831).
+_CJK_ZERO_RE = re.compile(
+    r"(?<=[〇零一二三四五六七八九十百千万萬億])○+"
+    r"(?=[〇零一二三四五六七八九十百千万萬億年号號番室回話章節条條月日時分秒円元歳代階度世。、，；：！？）」』】\s]|$)")
+
+
 def get_inline_sign_text(text):
     """Read the signs that belong to a sentence, and leave the dividers.
 
@@ -376,6 +382,8 @@ def get_inline_sign_text(text):
     """
     lines = []
     for line in text.splitlines(keepends=True):
+        if "○" in line:
+            line = _CJK_ZERO_RE.sub(lambda match: "〇" * len(match.group(0)), line)
         letters = [char for char in line if char.isalnum()]
         if any(char not in "ﾞﾟ" for char in letters):  # "*:･ﾟ✧" holds no word
             title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}

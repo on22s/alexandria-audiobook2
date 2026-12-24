@@ -388,6 +388,27 @@ class SignContextTests(unittest.TestCase):
             self.assertFalse(project.is_keyword_chapter_heading(text), text)
         self.assertEqual("The Gate —", project.get_heading_core("The Gate —"))
 
+    def test_cjk_zero_sign_between_digits_is_spoken_as_zero(self):
+        """○ (U+25CB) inside CJK numerals reads as 〇 (U+3007) without breaking hidden names (#3831)."""
+        for source, expected in (
+            ("那是一九○三年的事。", "那是一九〇三年的事。"),
+            ("二○○三年，他回来了。", "二〇〇三年，他回来了。"),
+            ("彼は一九○三年に生まれた。", "彼は一九〇三年に生まれた。"),
+            ("一九八○年代の話。", "一九八〇年代の話。"),
+            ("三○一号室で待っている。", "三〇一号室で待っている。"),
+            ("二○○○年になった。", "二〇〇〇年になった。"),
+            ("第一百○三章。", "第一百〇三章。"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([(expected, None)], get_takes(source))
+                self.assertEqual(expected, normalize_for_speech(source))
+        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二"):
+            with self.subTest(guard=guard):
+                self.assertNotIn("〇", normalize_for_speech(guard))
+        self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
+                         get_takes("He left.\n○\nShe stayed."))
+
+
 
 class SavedBreakLayoutTests(unittest.TestCase):
     """A book saved before #3768 keeps its takes and pauses, and so its audio."""

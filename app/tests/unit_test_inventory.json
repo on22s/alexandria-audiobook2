@@ -20868,6 +20868,7 @@
     , "tests.test_sign_context.SignContextTests.test_a_whole_line_in_italics_or_quotation_marks_leaves_no_pause"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_line_is_read_like_a_divider"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_with_stars_makes_a_frame"
+    , "tests.test_sign_context.SignContextTests.test_cjk_zero_sign_between_digits_is_spoken_as_zero"
     , "tests.test_sign_context.SignContextTests.test_emoji_and_arrows_make_a_frame"
     , "tests.test_sign_context.SignContextTests.test_emoji_rows_make_no_list"
     , "tests.test_sign_context.SignContextTests.test_every_mark_that_sets_a_star_off_makes_a_frame"
