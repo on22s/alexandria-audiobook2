@@ -330,11 +330,11 @@ def is_active_step1_format_error(config, exc) -> bool:
             continue
         try:
             check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
-        except type(exc) as probe_error:
-            if isinstance(exc, (KeyError, IndexError)) or str(probe_error) == str(exc):
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
+            if isinstance(probe_error, type(exc)) and (
+                isinstance(exc, (KeyError, IndexError)) or str(probe_error) == str(exc)
+            ):
                 return True
-        except Exception:
-            continue
     return False
 
 
