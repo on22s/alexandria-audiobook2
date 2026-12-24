@@ -171,6 +171,15 @@ class SavedSignLayoutTests(unittest.TestCase):
                     epub_readaloud._build_epub_readaloud(**build)
                 epub_readaloud.build_epub_readaloud(**build)
 
+    def test_the_former_reading_covers_an_html_chapter(self):
+        """A book from before #3831 has takes of "star", and only a browser's reading fits "<br>" and "&nbsp;" (#3651)."""
+        for body in ("<p>He left.<br>――☆――<br>She stayed.</p>", "<p>He&nbsp;left.<p>――☆――<p>She stayed."):
+            with self.subTest(body=body):
+                epub_readaloud.build_epub_readaloud(
+                    retained_epub_bytes=make_epub(body, media_type="text/html"),
+                    script_entries=get_takes(["He left.", "star", "She stayed."]),
+                    audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
+
     def test_one_cancel_stops_the_export_in_both_readings(self):
         checks = []
 
