@@ -1217,6 +1217,8 @@ def detect_speaker_count(audio_24k_path: str, hf_token: str, device: str,
 
 
 _TIMESTAMP_BOUNDARY_TOLERANCE_SECS = 0.05
+# Less than about one speech sound is not a word any more.
+_MIN_CUT_WORD_SECS = 0.1
 
 
 def get_validated_word_segments(word_segments, audio_duration):
@@ -1224,7 +1226,9 @@ def get_validated_word_segments(word_segments, audio_duration):
 
     Empty word records carry no transcript information and are discarded.
     Tiny excursions at the audio boundaries are clamped to account for
-    floating-point rounding. Other malformed timing fails the whole backend
+    floating-point rounding. A recording (or ``--limit``) that stops inside the
+    last word is still used: that word ends with the audio, or is left out when
+    too little of it remains. Other malformed timing fails the whole backend
     result so ``choose_and_transcribe`` can apply its existing fallback order.
     """
     if not isinstance(audio_duration, Real) or isinstance(audio_duration, bool):
@@ -1238,6 +1242,8 @@ def get_validated_word_segments(word_segments, audio_duration):
     validated = []
     previous_start = None
     previous_end = None
+    cut_index = None
+    cut_note = None
     tolerance = _TIMESTAMP_BOUNDARY_TOLERANCE_SECS
 
     for index, segment in enumerate(word_segments):
@@ -1249,6 +1255,10 @@ def get_validated_word_segments(word_segments, audio_duration):
         word = word.strip()
         if not word:
             continue
+        if cut_index is not None:
+            # Only the last word may end after the audio.
+            raise ValueError(
+                f"ASR word segment {cut_index} is outside the audio bounds")
 
         start = segment.get("start")
         end = segment.get("end")
@@ -1270,6 +1280,11 @@ def get_validated_word_segments(word_segments, audio_duration):
             start = 0.0
         if audio_duration < end <= audio_duration + tolerance:
             end = audio_duration
+        if 0 <= start < audio_duration < end:
+            cut_index = index
+            cut_note = (f"The audio stops inside the last word, "
+                        f"{end - audio_duration:.2f}s before the word ends.")
+            end = audio_duration
         if start < 0 or end > audio_duration:
             raise ValueError(
                 f"ASR word segment {index} is outside the audio bounds")
@@ -1282,6 +1297,12 @@ def get_validated_word_segments(word_segments, audio_duration):
         if previous_end is not None and end < previous_end:
             raise ValueError(
                 f"ASR word segment {index} ends before the previous word")
+        if cut_index is not None:
+            if end - start < _MIN_CUT_WORD_SECS:
+                cut_note += (f" Only {end - start:.2f}s of it can be heard, "
+                             "so this word is left out.")
+                continue
+            cut_note += " The word is kept up to the end of the audio."
 
         copied = dict(segment)
         copied.update({"word": word, "start": start, "end": end})
@@ -1291,6 +1312,8 @@ def get_validated_word_segments(word_segments, audio_duration):
 
     if not validated:
         raise ValueError("ASR returned no usable word segments")
+    if cut_note is not None:
+        logger.warning(f"⚠ {cut_note} All other words are used as they are.")
     return validated
 
 
