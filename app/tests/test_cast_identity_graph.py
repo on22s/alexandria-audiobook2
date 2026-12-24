@@ -305,6 +305,17 @@ class PartsTests(unittest.TestCase):
             build_parts(windows, ENGLISH.replace("Mr. Hart", "Mrs. Hart"))
         self.assertFalse(is_one_row(prompts[2], "EDWARD BELL", "HART"), prompts[2])
 
+    def test_a_title_of_many_people_does_not_slow_the_build(self):
+        """24 people have the title THE DOCTOR. That is 276 pairs, but only 20 questions, and then one step for the rest."""
+        names = [f"PERSON{chr(65 + number)}" for number in range(24)]
+        windows = [[("THE DOCTOR", [name])] for name in names]
+        text = write_text(", ".join([*(name.title() for name in names), "the Doctor"]))
+        with patch.object(cast_list, "_get_people", wraps=cast_list._get_people) as get_people:
+            cast, _, model, _ = build_parts(windows, text, [[name] for name in names])
+        self.assertEqual({frozenset({name}) for name in ["THE DOCTOR", *names]}, get_groups(cast))
+        self.assertEqual(cast_list.MAX_NAME_QUESTIONS, len(model.questions))
+        self.assertLessEqual(get_people.call_count, 2 * len(windows) + cast_list.MAX_NAME_QUESTIONS)
+
 
 class LabelKindTests(unittest.TestCase):
     def test_which_labels_are_names(self):

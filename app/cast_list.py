@@ -1334,8 +1334,13 @@ def _get_people(cast, rows, answers, labels, text):
     for number, (reply, row) in enumerate(rows):
         led.setdefault(row[0], {})[reply] = number
 
+    told = {}
+    for one, other, answer in answers:
+        for pair in itertools.product(one, other):
+            told.setdefault(frozenset(pair), set()).add(answer)
+
     def has_answer(one, other, *found):
-        return any(answer in found and (one & a and other & b or one & b and other & a) for a, b, answer in answers)
+        return any(answer in found for pair in itertools.product(one, other) for answer in told.get(frozenset(pair), ()))
 
     def is_apart(one, other):
         """True if an answer or a reply with a row for each label says that the two labels are two people."""
@@ -1440,13 +1445,15 @@ def _get_people(cast, rows, answers, labels, text):
         for pair in itertools.combinations(numbers, 2):
             sides = [sorted(({*result[number]} or people[number]) - {key}, key=lambda other: (kind.get(other) != "name", order.get(other, -1)))
                      for number in pair]
+            if (not all(sides) or key not in owners and max(pair) < len(cast)
+                    or has_answer({*sides[0]}, {*sides[1]}, "one person", "two people", "unclear")):
+                continue
             replies = [{} for _ in pair]
             for number, (reply, row) in enumerate(rows):
                 for side, person in zip(replies, pair, strict=True):
                     if person in about[number]:
                         side.setdefault(reply, set()).add(row[0])
-            if (all(sides) and (key in owners or max(pair) >= len(cast)) and not has_answer({*sides[0]}, {*sides[1]}, "one person", "two people", "unclear")
-                    and not any(replies[0][reply].isdisjoint(replies[1][reply]) for reply in replies[0].keys() & replies[1].keys())):
+            if not any(replies[0][reply].isdisjoint(replies[1][reply]) for reply in replies[0].keys() & replies[1].keys()):
                 doubts.append((label, *([spelled[other] for other in side] for side in sides)))
     return found, doubts, {key: {name for number in owners[key] for name in result[number] if kind.get(name) == "name"} for key in owners}
 
@@ -2229,31 +2236,32 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         people, doubts, near_names = _get_people(cast, rows, answers, labels, text)
         questions = []
         while doubts:
-            label, *sides = doubts[0]
-            pair = f"Cast window {index}/{count}: {sides[0][0]} and {sides[1][0]} share the label {label}."
-            answer = "unclear"
-            if asked < MAX_NAME_QUESTIONS:
-                report(f"{pair} Asking the model if they are one person.")
-                record = _ask_name_question(client, model, text, label, sides, max_tokens, limits=limits,
-                                            window=index, windows=count)
-                questions.append(record)
-                asked, answer = asked + 1, record["answer"]
-                reason = f": {_FAILURE_WORDS.get(record['reason'], record['reason'])}" if "reason" in record else ""
-                report(f"No clear answer{reason}." if answer == "unclear" else f"Answer: {answer}.")
-            else:
-                report(f"{pair} This build has no questions left (limit {MAX_NAME_QUESTIONS}).")
-            if answer == "unclear":
-                report(f"{sides[0][0]} and {sides[1][0]} stay in separate rows.")
-            # The names of a person count for later parts. Another label can still turn out to be somebody else's.
-            sides = [[get_speaker_identity_key(other) for other in side if _get_label_kind(other, text) == "name"]
-                     or [*map(get_speaker_identity_key, side)] for side in sides]
-            answers.append((*map(frozenset, sides), answer))
-            if answer == "one person":
-                rows.append((-len(rows), list(dict.fromkeys(sorted([*sides[0], *sides[1]], key=lambda key: _get_label_kind(
-                    labels[key], text) != "name") + [get_speaker_identity_key(label)]))))
-                cast = _get_cast_with_joined_rows(cast, rows[-1][1])
-                name, *aliases = (labels[key] for key in rows[-1][1])
-                replies.append([{"name": name, "aliases": aliases}])
+            # An answer can change who is who, so each question waits for the last one. Without questions, all doubts stay.
+            for label, *sides in doubts[:1] if asked < MAX_NAME_QUESTIONS else doubts:
+                pair = f"Cast window {index}/{count}: {sides[0][0]} and {sides[1][0]} share the label {label}."
+                answer = "unclear"
+                if asked < MAX_NAME_QUESTIONS:
+                    report(f"{pair} Asking the model if they are one person.")
+                    record = _ask_name_question(client, model, text, label, sides, max_tokens, limits=limits,
+                                                window=index, windows=count)
+                    questions.append(record)
+                    asked, answer = asked + 1, record["answer"]
+                    reason = f": {_FAILURE_WORDS.get(record['reason'], record['reason'])}" if "reason" in record else ""
+                    report(f"No clear answer{reason}." if answer == "unclear" else f"Answer: {answer}.")
+                else:
+                    report(f"{pair} This build has no questions left (limit {MAX_NAME_QUESTIONS}).")
+                if answer == "unclear":
+                    report(f"{sides[0][0]} and {sides[1][0]} stay in separate rows.")
+                # The names of a person count for later parts. Another label can still turn out to be somebody else's.
+                sides = [[get_speaker_identity_key(other) for other in side if _get_label_kind(other, text) == "name"]
+                         or [*map(get_speaker_identity_key, side)] for side in sides]
+                answers.append((*map(frozenset, sides), answer))
+                if answer == "one person":
+                    rows.append((-len(rows), list(dict.fromkeys(sorted([*sides[0], *sides[1]], key=lambda key: _get_label_kind(
+                        labels[key], text) != "name") + [get_speaker_identity_key(label)]))))
+                    cast = _get_cast_with_joined_rows(cast, rows[-1][1])
+                    name, *aliases = (labels[key] for key in rows[-1][1])
+                    replies.append([{"name": name, "aliases": aliases}])
             people, doubts, near_names = _get_people(cast, rows, answers, labels, text)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
