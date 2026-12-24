@@ -26,27 +26,25 @@ _CODE_OR_COMMENT = re.compile(
     r"^ {0,3}(`{3,}|~{3,})(?![`~])[^`\n]*\n.*?(?:^ {0,3}\1|\Z)|`[^`\n]+`|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
-_START = r"^(?:[^\w\n]|_)*"  # The marks in front of the first word of a line, for example of a list or of italic text.
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
 _NAMES_ISSUE = rf"(?:{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE}))"
-# The reason can start with a quote or with code. "<the reason>" is what the template says.
-_ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|{_START}No issue[:\uff1a](?![ \t]*<)[^\n]*?[^\W_]", re.IGNORECASE | re.MULTILINE)
+# "<the reason>" is what the template says.
+_ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|\bNo issue[:\uff1a](?! *<the reason>).*\w", re.IGNORECASE)
 _ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_NAMES_ISSUE}.*$", re.IGNORECASE | re.MULTILINE)
 _NEGATED_CLOSE = re.compile(rf"(?:\bnot|n['’]t)[ \t]+{_CLOSES}", re.IGNORECASE)
-_AI = re.compile(rf"{_START}This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
-_REVIEW = re.compile(rf"{_START}Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
-# These lines often follow the last section. They don't say how somebody checked the change. "Review: I read every line" does.
-_SIGNATURE = re.compile(rf"{_START}(?:Review:.*/10\b|(?:Fixer|Scorer|Co-Authored-By):|Generated with \[Claude Code\]).*$", re.IGNORECASE | re.MULTILINE)
+# The last section often ends with these two. They don't say how somebody checked the change, so they are left out of it.
+_AI = re.compile(r"^[^\w\n]*(?:This (?:pull request|PR) is from\b.*\bAI model\b|Generated with \[Claude Code\].*)", re.IGNORECASE | re.MULTILINE)
+_REVIEW = re.compile(r"^[^\w\n]*Review:.*\b\d+(?:\.\d+)?/10\b.*", re.IGNORECASE | re.MULTILINE)
 # A list item that is only a label is what the template leaves behind. A line that only names issues tells nobody what changed.
 _LABEL = re.compile(r"^[ \t]*[-*][^:\n]*:[ \t]*$", re.MULTILINE)
 _ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to and".split())
 
 
 def get_plain_text(body):
-    """Return ``body`` without comments and bold marks, and with the word "code" in place of each block of code."""
+    """Return ``body`` without comments and without bold marks and "_", and with the word "code" in place of each block of code."""
     body = (body or "").replace("\r\n", "\n")
     return _CODE_OR_COMMENT.sub(
-        lambda match: "code" if match[1] else "" if match[0].startswith("<!--") else match[0], body).replace("**", "")
+        lambda match: "code" if match[1] else "" if match[0].startswith("<!--") else match[0], body).replace("**", "").replace("_", "")
 
 
 def get_section_text(body, title):
@@ -54,7 +52,7 @@ def get_section_text(body, title):
     headings = list(_HEADING.finditer(body))
     for at, heading in enumerate(headings):
         # Only the words count, not an emoji, a number, or a colon beside them.
-        if " ".join(re.findall(r"[^\W\d_]+", heading[2])).casefold() == title.casefold():
+        if " ".join(re.findall(r"[^\W\d]+", heading[2])).casefold() == title.casefold():
             end = next((later.start() for later in headings[at + 1:] if len(later[1]) <= len(heading[1])), len(body))
             return body[heading.end():end]
     return None
@@ -68,9 +66,10 @@ def is_filled(text):
 def get_problems(body):
     """Return one sentence for each part that the description ``body`` is missing."""
     body = get_plain_text(body)
+    unsigned = _REVIEW.sub("", _AI.sub("", body))
     problems = []
     for title in SECTIONS:
-        text = get_section_text(_SIGNATURE.sub("", body), title)
+        text = get_section_text(unsigned, title)
         if text is None:
             problems.append(f'Add the heading "## {title}" and write that section.')
         elif not is_filled(text):
@@ -80,7 +79,8 @@ def get_problems(body):
         problems.append('Name the issue: "Closes #123" if this fixes all of it, or "Related: #123". '
                         'If there is none, write "No issue: " and the reason.')
     if _AI.search(body) and not _REVIEW.search(body):
-        problems.append('An AI model wrote this, so it needs a line such as "Review: 2 rounds (7/10, 9/10)." '
+        problems.append('An AI model wrote this, so it needs a line that starts with "Review:" and has the score, '
+                        'such as "Review: 2 rounds (7/10, 9/10)." '
                         "A maintainer arranges the review. Add the line when it is done.")
     return problems
 
@@ -92,7 +92,8 @@ def get_warnings(body, app_lines=0):
     if (words := len(_ISSUE_LIST.sub("", body).split())) > MAX_WORDS:  # A list of issues with their titles is quick to skip.
         warnings.append(f"The description has {words} words. Aim for {MAX_WORDS} or fewer.")
     if app_lines > MAX_APP_LINES:
-        warnings.append(f"This changes {app_lines} lines of app code. Aim for fewer than {MAX_APP_LINES}, or say why it can't be split.")
+        warnings.append(f"This changes {app_lines} lines of app code. Aim for fewer than {MAX_APP_LINES}. "
+                        "If it is more than 1,000, split the change or say why it can't be split.")
     if _NEGATED_CLOSE.search(body):
         warnings.append('GitHub closes an issue even if you write "does not close" in front of its number. Write "Related: #123".')
     return warnings

@@ -88,7 +88,7 @@ class PullRequestTextTests(unittest.TestCase):
                          ("Closes #12", "**Closes** #12"), ("Closes #12", "**No issue:** a typo"), ("Closes #12", "- No issue: a typo"),
                          ("Closes #12", "No issue\uff1a\u9519\u5b57"), ("Review:", "**Review**:"), ("9/10)", "`9/10`)"),
                          ("Closes #12", "No issue: `main` was red"), ("Closes #12", 'No issue: "Setup" was spelled wrong'), ("Closes #12", "_No issue: a typo_"),
-                         ("Closes #12", "__No issue:__ a typo"), ("Review:", "_Review:_"), ("Review:", "__Review:__")):
+                         ("Closes #12", "__No issue:__ a typo"), ("Review:", "_Review:_"), ("Review:", "__Review:__"), ("Review:", "- Review:")):
             with self.subTest(new=new):
                 self.assertEqual([], check.get_problems(GOOD.replace(old, new)))
 
@@ -96,11 +96,12 @@ class PullRequestTextTests(unittest.TestCase):
         person = re.sub(r"Review: .*\n", "", GOOD).split("\n", 2)[2]
         for old, new in (("- New test that fails without this change: test_dash\n- Not tested: Windows", "Review: I read every line."),
                          ("A long book no longer stops at a dash.", "Review: a stopped run starts where it stopped."),
-                         ("None known.", "Generated with [another tool](https://example.invalid) it still fails.")):
+                         ("None known.", "Generated with [another tool](https://example.invalid) it still fails."),
+                         ("A long book no longer stops at a dash.", "This PR is from Example 1, an AI model. A long book no longer stops at a dash.\n\nReview: 9/10")):
             with self.subTest(new=new):
                 self.assertEqual([], check.get_problems(person.replace(old, new)))
         checked = GOOD.replace("- New test that fails without this change: test_dash\n- Not tested: Windows\n", "")
-        for line in ("", "Fixer: Example 1.\n", "Co-Authored-By: Example 1\n", "Generated with [Claude Code](https://claude.com/claude-code)\n"):
+        for line in ("", "___\n", "Generated with [Claude Code](https://claude.com/claude-code)\n"):
             with self.subTest(line=line):
                 self.assert_one_problem(checked + line, '"How I checked it" is empty')
 
@@ -113,10 +114,11 @@ class PullRequestTextTests(unittest.TestCase):
 
     def test_an_issue_or_a_reason_for_none(self):
         for line in ("Fixes #3", "closes: #3", "Related: #3", "Resolves someone/project#3", "No issue: a typo",
+                     "I fixed a typo. No issue: I saw it while I was reading.", "No issue: <https://example.invalid/forum>",
                      "Closes https://github.com/someone/project/issues/3"):
             self.assertEqual([], check.get_problems(GOOD.replace("Closes #12", line)), line)
         for line in ("", "Closes #", "See #12", "No issue:", "<!-- Closes #12 -->", "`encloses` #12", "No issue: <the reason>", "No issue: -", "__No issue:__",
-                     "I found no issue: it works."):
+                     "If there is none, write: No issue: <the reason>"):
             with self.subTest(line=line):
                 self.assert_one_problem(GOOD.replace("Closes #12", line), "Name the issue")
 
