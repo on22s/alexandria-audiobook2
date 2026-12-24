@@ -1082,7 +1082,7 @@ def test_preparer_download_404():
 
 
 def test_batch_preparer_start_schema():
-    r = post("/api/preparer/batch/start", json={"tasks": [
+    r = post("/api/preparer/batch/start", json={"model": "test.gguf", "tasks": [
         {"audio_filename": "test.wav", "output_filename": "test.zip"}
     ]})
     # 200 = started (script present), 400 = already running, 503 = script absent

@@ -126,6 +126,20 @@ def get_zip_archive_family(path):
     return next(iter(families), archive)
 
 
+def _is_gone(path):
+    """A file on a drive that does not answer is not gone, so every other error reaches the caller."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _is_listed_volume(path):
+    """Say whether a volume belongs to a dataset with a list, for example story_2_vol01.zip to story_2.zip."""
+    return get_zip_archive_family(path) != path or os.path.lexists(str(path) + MANIFEST_SUFFIX)
+
+
 def _get_snapshot(output, names):
     files = {}
     for name in names:
@@ -141,8 +155,11 @@ def _get_snapshot(output, names):
 
 
 @contextmanager
-def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False):
-    """Hold native family admission through the caller's actual reads."""
+def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False, skip_missing=False):
+    """Hold native family admission through the caller's actual reads.
+
+    A recorded volume that is gone raises FileNotFoundError, or is listed as 'missing' with skip_missing.
+    """
     output = _get_output(output_path)
     journal = Path(str(output) + JOURNAL_SUFFIX)
     with _ensure_locks(output) as acquire:
@@ -152,15 +169,19 @@ def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False):
         legacy = not os.path.lexists(Path(str(output) + MANIFEST_SUFFIX))
         if include_legacy_prefixes and legacy:
             names = sorted(path.name for path in output.parent.iterdir()
-                           if path.is_file() and path.suffix == '.zip'
-                           and (path.name == output.name or path.stem.startswith(output.stem + '_')))
+                           if path.suffix == '.zip' and (path.name == output.name or path.stem.startswith(output.stem + '_'))
+                           and path.is_file())  # Last: a read error of another book must not stop this one.
         acquire(names)
         if include_legacy_prefixes and legacy:
             for name in names:
                 family = get_zip_archive_family(output.parent / name)
                 if os.path.lexists(Path(str(family) + JOURNAL_SUFFIX)):
                     raise ZipPublicationError(f'ZIP publication recovery required: {family.name}')
-        yield _get_snapshot(output, names)
+        if skip_missing:
+            missing = [name for name in names if _is_gone(output.parent / name)]
+            yield {**_get_snapshot(output, [name for name in names if name not in missing]), 'missing': missing}
+        else:
+            yield _get_snapshot(output, names)
 
 
 @contextmanager
@@ -352,6 +373,17 @@ def ensure_recovered_zip_family(output_path):
             _recover_publication(output, document)
 
 
+def ensure_recovered_zip_folder(folder):
+    """Finish or undo every publication that a stop interrupted here. Return the errors of those that must wait."""
+    errors = []
+    for journal in sorted(Path(folder).glob('*' + JOURNAL_SUFFIX)):
+        try:
+            ensure_recovered_zip_family(journal.with_name(journal.name[:-len(JOURNAL_SUFFIX)]))
+        except (OSError, RunStateError) as error:
+            errors.append(error)
+    return errors
+
+
 @contextmanager
 def apply_zip_volume_set(output_path, new_names):
     """Stage the complete family, publish it recoverably, and retire owned evidence."""
@@ -381,7 +413,8 @@ def apply_zip_volume_set(output_path, new_names):
             for path in output.parent.iterdir():
                 if (path.stem.startswith(output.stem + '_') and path.name.endswith(output.suffix)
                         and path.name not in new_names
-                        and re.search(r'_vol\d+' + re.escape(output.suffix) + r'$', path.name)):
+                        and re.search(r'_vol\d+' + re.escape(output.suffix) + r'$', path.name)
+                        and not _is_listed_volume(path)):
                     raise ZipPublicationError(f'Unmanaged old ZIP volume: {path}')
         else:
             for name in new_names:
