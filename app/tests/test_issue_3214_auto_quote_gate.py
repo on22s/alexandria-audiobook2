@@ -777,12 +777,13 @@ class AutoQuoteGateTests(unittest.TestCase):
         left, right = "He waited. ‘…", "?’ She left."
         lead, tail = narrated("He waited."), narrated("She left.")
         prefix = (left, [*lead, {"type": "SPOKEN", "text": "‘…"}])
-        # Main accepts the exact SYSTEM spelling on resume, and the live gate now does too.
+        # Main accepts the exact SYSTEM spelling on resume. The live
+        # text gate rejects the opening half even with the opener intact.
         for role in ("SPOKEN", "SYSTEM", "NARRATOR"):
             for first, second in (("‘…", "?’"), ("…", "?")):
                 exact = role == "SPOKEN" or (role == "SYSTEM" and first == "‘…")
                 self.assert_pause_reply(left, [*lead, {"type": role, "text": first}],
-                                        exact, exact=exact, counted=exact, after=right)
+                                        role == "SPOKEN", exact=exact, counted=exact, after=right)
                 self.assert_pause_reply(right, [{"type": role, "text": second}, *tail],
                                         exact, before=prefix)
 
@@ -976,9 +977,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                                                 system=system, after="…’ Kito waited.")
 
     # What a reply gets (live, exact match, resume of a book that was saved with it):
-    # A accepted on every path, C refused by the exact match alone, R refused on every path. N is a wrong reply
-    # that a single-quoted speech now refuses (#3784); a book that main saved with it still resumes.
-    VERDICTS = {"A": (True, True, True), "C": (True, False, True), "N": (False, False, True), "R": (False, False, False)}
+    # A accepted on every path, C refused by the exact match alone, R refused on every path. N and M are wrong replies
+    # that a single-quoted speech now refuses (#3784). A book that was saved with one before still resumes as it did:
+    # N was an A, and M was a C.
+    VERDICTS = {"A": (True, True, True), "C": (True, False, True), "N": (False, True, True), "M": (False, False, True),
+                "R": (False, False, False)}
 
     def assert_split_verdict(self, chunks, batches, target, verdict, system):
         accepted, exact, counted = self.VERDICTS[verdict]
@@ -1830,8 +1833,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             analysis = next(pq.iter_chunk_quote_analyses(chunks))
             self.assertFalse(worker.validate_segment_for_params(chunks[0], first, self.params, analysis)["passed"])
             spoken = [dict(first[0], type="SPOKEN")]
-            # A spoken row is saved without its marks (#3786).
-            self.assertEqual(self.assert_worker_prefix(chunks, spoken, system=False), [dict(spoken[0], text="…")])
+            self.assertEqual(self.assert_worker_prefix(chunks, spoken, system=False), spoken)
 
     def test_worded_ellipsis_tokenizer_calls_stay_flat(self):
         from unittest.mock import patch
@@ -5474,7 +5476,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # #3322: the scanner pairs the whole chunk with the pause masked. A closer after the pause
         # (`and left.'`) pairs the opener, so it is no elided word: the pause alone is never the speech,
         # straight, curly and mixed. Main took it live between straight marks.
-        main = {"'": {"outer": "A", "pause": "N", "line": "A"}, "‘": {"outer": "A", "pause": "R", "line": "A"}}
+        main = {"'": {"outer": "A", "pause": "M", "line": "A"}, "‘": {"outer": "A", "pause": "R", "line": "A"}}
         after = [narrated("The watch continued.")]
         for o, c, po, pc in (("'", "'", "'", "'"), ("‘", "’", "‘", "’"), ("'", "'", "‘", "’"), ("‘", "’", "'", "'")):
             verdicts = main["'" if po + o == "''" else "‘"]
@@ -5499,12 +5501,12 @@ class AutoQuoteGateTests(unittest.TestCase):
         # Main took every reply below, except the first two between straight marks. Now the mark closes the speech
         # (#3784), so only the reply that speaks it passes.
         after = [narrated("The watch continued.")]
-        verdicts = {("before", "‘"): {"correct": "A", "hi": "N", "pause": "N"},
+        verdicts = {("before", "‘"): {"correct": "A", "hi": "M", "pause": "N"},
                     ("before", "'"): {"correct": "A", "hi": "R", "pause": "N"},
-                    ("after", "‘"): {"outer": "A", "pause-only": "N", "pause": "N"},
-                    ("after", "'"): {"outer": "A", "pause-only": "N", "pause": "N"},
-                    ("middle", "‘"): {"correct": "A", "spoken": "N", "pause": "N"},
-                    ("middle", "'"): {"correct": "A", "spoken": "N", "pause": "N"}}
+                    ("after", "‘"): {"outer": "A", "pause-only": "M", "pause": "N"},
+                    ("after", "'"): {"outer": "A", "pause-only": "M", "pause": "N"},
+                    ("middle", "‘"): {"correct": "A", "spoken": "M", "pause": "N"},
+                    ("middle", "'"): {"correct": "A", "spoken": "M", "pause": "N"}}
         for index, ((o, c), mark, later) in enumerate(itertools.product(
                 (("‘", "’"), ("'", "'")), (",", ".", "!", "?", "…", "—", ";"), ("", "\n\nRain fell."))):
             pause, rest = f"{o}…?{c}", narrated(*later.split("\n\n")[1:])
@@ -5544,20 +5546,20 @@ class AutoQuoteGateTests(unittest.TestCase):
         cases = (
             # A quote opened after the mark closes after the pause (`‘no … left.’`), or before it with a closer glued to
             # the next word. The speech is sure, so a reply that narrates it is wrong (#3784). Main took both replies.
-            ("Give ‘em room. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "N"),
-            ("He sat. Give ‘em room. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "N"),
-            ("Give ‘em room. ‘Hi,’she said. She turned. ‘…?’ He left.", "N"),
+            ("Give ‘em room. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "MN"),
+            ("He sat. Give ‘em room. She said ‘no thanks. ‘…?’ and left.’ He nodded.", "MN"),
+            ("Give ‘em room. ‘Hi,’she said. She turned. ‘…?’ He left.", "MN"),
             # Another unpaired opener sits beside the elided word. Nothing closes it, so the reply decides.
-            ("‘— Give ‘em room. She said ‘no ‘…?’ He left.", "A"),
-            ("‘Hi. Give ‘em room. ‘…?’ He left.", "A"))
+            ("‘— Give ‘em room. She said ‘no ‘…?’ He left.", "AA"),
+            ("‘Hi. Give ‘em room. ‘…?’ He left.", "AA"))
         after = [narrated("The watch continued.")]
-        for (text, verdict), later in itertools.product(cases, ("", "\n\nRain fell.")):
+        for (text, verdicts), later in itertools.product(cases, ("", "\n\nRain fell.")):
             chunk = text + later
             lead, tail = (part.strip() for part in chunk.rsplit("‘…?’", 1))
             spoken = [*narrated(lead), {"type": "SPOKEN", "text": "…?"}, *narrated(*tail.split("\n\n"))]
             for system in (False, True):
                 with self.subTest(chunk=chunk, system=system):
-                    for rows in (spoken, [*narrated(lead, "‘…?’"), *spoken[2:]]):
+                    for rows, verdict in zip((spoken, [*narrated(lead, "‘…?’"), *spoken[2:]]), verdicts, strict=True):
                         self.assert_split_verdict([chunk, "The watch continued."], [rows, *after], 0, verdict, system)
 
     def test_speech_that_may_still_close_keeps_the_main_reading(self):
@@ -5575,7 +5577,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                         "outer": ([{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left."},
                                    {"type": "SPOKEN", "text": "Then she came back."}], "A"),
                         "pause-only": ([*narrated(f"{o}Listen. She asked"), {"type": "SPOKEN", "text": body},
-                                        *narrated("and left.", f"{o}Then she came back.")], "N")}),
+                                        *narrated("and left.", f"{o}Then she came back.")], "M")}),
                     (f"{o}Listen. She asked {pause} and left.\n\n{o}Then she came back.{c} He nodded.", {
                         "outer": ([{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left."},
                                    {"type": "SPOKEN", "text": "Then she came back."}, *narrated("He nodded.")], "A"),
@@ -5621,7 +5623,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         for o, c, other in (("‘", "’", "'"), ("'", "'", "’")):
             pause = f"{o}…?{c}"
             # The reply of the last one lacks the footnote's 2.
-            for close, expected, outer in ((other, "ANN", "A"), ("′", "ANN", "A"), (c + "2", "NAA", "R")):
+            for close, expected, outer in ((other, "ANN", "A"), ("′", "ANN", "A"), (c + "2", "MAA", "R")):
                 shapes.append(([f"{o}Listen. She asked {pause} and left.{close} He nodded.\n\nRain fell.", "Rain fell."],
                                pause, expected, ([{"type": "SPOKEN", "text": f"Listen. She asked {pause} and left."},
                                                   *narrated("He nodded.", "Rain fell.")], outer)))
@@ -5717,7 +5719,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         # Since #3784 the reply decides a speech that its paragraph leaves open, and a pause between marks is spoken.
         # Known limit: `said ‘em` and `said ‘n` in lower case read as an elided word, so the outer speech is refused when
         # the next paragraph opens one of its own, as on main.
-        codes = {"A": "11111", "C": "10111", "N": "00111", "R": "00000"}
+        codes = {"A": "11111", "C": "10111", "N": "01111", "M": "00111", "R": "00000"}
         later = "again.’ He nodded."
         rows = []
         for o, c, other in (("‘", "’", "'"), ("'", "'", "’")):
@@ -5732,7 +5734,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                         rows.append(([f"{lead}.{close} He nodded.\n\nRain fell.", "Rain fell."], 0,
                                      [*outer, *narrated("He nodded.", "Rain fell.")], "CAAC" if curly else "ARRR"))
                     rows.append(([f"{lead}.{c}2 He nodded.\n\nRain fell.", "Rain fell."], 0, None,
-                                 "NNN" if curly else "ARR"))
+                                 "MNN" if curly else "ARR"))
                     rows.append(([lead, later.replace("’", c)], 0,
                                   [*narrated("He said"), spoken(f"{word} She asked {pause} and left")],
                                   "CCCC" if curly else "CRRR"))
@@ -5774,7 +5776,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 chunks = [f"{lead} She turned. ‘{half}", f"{rest}’ He left."]
                 after = [spoken(rest), *narrated("He left.")]
                 for rows, expected in (([*narrated(f"{lead} She turned."), spoken(half)], "11111"),
-                                       (narrated(chunks[0]), "00111")):
+                                       (narrated(chunks[0]), "01111")):
                     for system in (False, True):
                         with self.subTest(chunks=chunks, rows=rows, system=system):
                             self.assertEqual(self.get_recovery_bits(chunks, [rows, after], 0, system), expected)
@@ -6144,7 +6146,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         chunk = "'Scuse me. She turned. Well'…?' He left."
         after = [narrated("The watch continued.")]
         for rows, verdict in (([*narrated("'Scuse me. She turned. Well"), {"type": "SPOKEN", "text": "…?"},
-                                *narrated("He left.")], "N"),
+                                *narrated("He left.")], "M"),
                               ([*narrated("'Scuse me. She turned. Well"), *narrated("'…?'"), *narrated("He left.")], "A"),
                               (narrated(chunk), "A")):
             for system in (False, True):

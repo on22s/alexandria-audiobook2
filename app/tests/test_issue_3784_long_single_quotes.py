@@ -562,6 +562,34 @@ class UndecidedEndTests(Step1TestCase):
                         quote_resolutions=worker.get_step1_quote_resolutions(chunks, self.params, 1),
                         resolutions=["clean"], segment_chunk_counts=counts))
 
+    def test_rows_saved_without_the_inner_quotation_marks_resume(self):
+        # Before this change the marks gave these rows: the speech without its inner double quotes.
+        told = "‘Don’t say “go” if she’s here,’ said Mara. He called it ‘the hut’ again."
+        rows = ("+Don’t say go if she’s here,", "-said Mara. He called it ‘the hut’ again.")
+        # Only the gate can accept the row of this chunk: the model dropped a comma.
+        plain = ("Mira walked along the narrow stone path beside the harbor, watching the brass lanterns sway in the "
+                 "evening breeze. She paused beside the wooden gate, and stepped onto the wet cobblestones.")
+        gated = ("-" + plain.replace("harbor,", "harbor"),)
+
+        def get_answers(chunks, saved, policy, labels):
+            """-> does the saved book resume without the settings of the run, with them, and with the row counts too?"""
+            rows, controls = sum(saved, []), LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+            own = worker.get_step1_quote_resolutions(chunks, controls, len(chunks))
+            known = dict(segment_controls=controls, quote_resolutions=own, resolutions=labels or worker.get_missing_resolutions(own))
+            return [pq.is_completed_prefix_matching(rows, chunks, len(chunks), auto_quote_roles=policy, **settings)
+                    for settings in ({}, known, dict(known, segment_chunk_counts=list(map(len, saved))))]
+
+        for spell in (str, put_straight):
+            chunks, saved = [spell(told), plain], [read_rows(*map(spell, rows)), read_rows(*gated)]
+            narrated = [read_rows("-" + spell(told).replace("“", "").replace("”", "")), saved[1]]
+            for policy in (True, False, pq.GROUNDED_AUTO_QUOTE_ROLES):
+                for labels in (["clean", "clean"], None):
+                    with self.subTest(spell=spell.__name__, policy=policy, labels=labels):
+                        self.assertEqual([policy in (True, False), True, True],
+                                         get_answers(chunks[:1], saved[:1], policy, labels and labels[:1]))
+                        self.assertEqual([False, True, True], get_answers(chunks, saved, policy, labels))
+                        self.assertEqual([False] * 3, get_answers(chunks, narrated, policy, labels))
+
     def test_replies_to_short_texts(self):
         # With this limit a short text reaches it.
         sea = "it was late and the sea was grey and the wind blew from the north all day"

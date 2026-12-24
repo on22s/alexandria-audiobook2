@@ -1165,7 +1165,8 @@ def _get_single_speeches(text, turns, is_cut, next_head=""):
     starts at `first`. The closer can be lost where the range goes on behind the last of `ends` without `runs_on`.
     With `is_cut`, more text follows this one. `next_head` is that text, or "" when it is not known.
     """
-    quoted, source = _get_double_quoted_ranges(text)[0], _get_single_turn_source([text], True)
+    source = _get_single_turn_source([text], True)
+    quoted = _get_double_quoted_ranges(source)[0]  # As the search reads them: a quoted pause can stand inside one.
     marks = {opener: _get_single_turn_marks(source, opener, (), quoted, True)[0] for opener in {text[turn[0]] for turn in turns}}
     closed, speeches, open_ranges, paragraphs, reach = {}, [], [], {}, 0
     doubtful = {opener for opener, first, last, sure in turns
@@ -2373,8 +2374,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
      _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
         text, mixed_siblings=mixed_siblings)
     closed, single_speeches, open_ranges = {}, [], []
+    # The half of a pause at the chunk's edge (`He said ‘…`) is no speech. Where it holds the only single quotation mark
+    # that opens anything, `_get_cut_pause_analysis` reads it.
+    half = len(_get_pause_across_cut(text, next_head)[0]) if allow_open_end and not _all_single_spans else 0
     if (auto_quote_roles is True and not initial_depth and not earlier_reading
-            and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))):
+            and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))
+            and not (half and [start for start, _ in _failed_single_ranges] == [len(text) - half])):
         found = {span[0]: span[3] for span in _all_single_spans}
         closed, single_speeches, open_ranges = _get_single_speeches(
             text, _get_single_turns([text], complete=not allow_open_end, scanned=found), allow_open_end, next_head)
@@ -5770,7 +5775,7 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
         return True
     has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
     if has_comma:
-        # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She told him, “…”",
+        # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She said to him, “…”",
         # "“…,” said Mr. Hale, “…”") still shows a speech.
         sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(before[-_AUTO_SENTENCE_REACH:]))[-1]
         if _AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence):
@@ -7495,6 +7500,13 @@ def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
             for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
+def _has_earlier_reading(chunks, chunks_done, bracket_roles):
+    """Does the Auto reading from before #2928, #3784 and #3803 differ on one of the completed chunks?"""
+    analyses = itertools.islice(iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles),
+                                chunks_done)
+    return any(before is not None for before in _get_earlier_analyses(chunks, analyses, bracket_roles=bracket_roles))
+
+
 def is_segment_quality_accepted(quality, *, allow_near_miss=False):
     """Single acceptance decision for a Step-1 quality report across worker and recovery (Rule 15)."""
     if not isinstance(quality, dict):
@@ -8653,13 +8665,14 @@ def _get_split_checkpoint_rows(rows, cursor, source):
 
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
-                                    bracket_roles=None, model_system=False, expected=None, segmentation="auto"):
+                                    bracket_roles=None, model_system=False, expected=None, segmentation="auto",
+                                    earlier_reading=False):
     cursor = 0
     ordinary_start = 0
     ordinary = []
     if auto_quote_roles or model_system or expected is None or any(expected):
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
-                                             bracket_roles=bracket_roles)
+                                             bracket_roles=bracket_roles, earlier_reading=earlier_reading)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
             start = cursor
             settled = expected is not None and expected[index] is not None
@@ -9068,12 +9081,17 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
     if model_system and segmentation != "quotes":
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
-    if _matches_exact_completed_prefix(
-            segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
-            bracket_roles=bracket_roles, model_system=model_system,
-            expected=_get_expected_resolutions(quote_resolutions, chunks_done) if segment_controls is not None else None,
-            segmentation=segmentation):
-        return True
+    for earlier_reading in (False, True):
+        # Rows saved before #2928, #3784 and #3803 have to match the reading that accepted them.
+        if earlier_reading and not (auto_quote_roles is True and segmentation == "auto"
+                                    and _has_earlier_reading(admitted_chunks, chunks_done, bracket_roles)):
+            break
+        if _matches_exact_completed_prefix(
+                segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+                bracket_roles=bracket_roles, model_system=model_system,
+                expected=_get_expected_resolutions(quote_resolutions, chunks_done) if segment_controls is not None else None,
+                segmentation=segmentation, earlier_reading=earlier_reading):
+            return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(

@@ -309,6 +309,14 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         first, *_ = pq._get_single_turns([text], scanned={})
         self.assertLess(first[2], text.index("\n"))
 
+    def test_double_quotes_around_a_quoted_pause_are_read_as_the_search_reads_them(self):
+        # Without the marks of the pause `'!'`, the first double quote opens nothing. The search and the check must agree on that.
+        for next_chunk in ("'", "Mara sat."):
+            with self.subTest(next_chunk=next_chunk):
+                first, second = pq.iter_chunk_quote_analyses(["\"'!''\"", next_chunk], auto_quote_roles=True)
+                self.assertEqual(4, first["open_single_ranges"][0][0])
+                self.assertIn("regions", second)
+
     def test_the_scan_never_goes_back(self):
         class Pieces(dict):
             reads = 0
