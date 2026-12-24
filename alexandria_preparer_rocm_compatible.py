@@ -109,12 +109,14 @@ os.environ["GPU_MAX_HW_QUEUES"] = "2"
 import argparse
 import bisect
 import gc
+import inspect
 import math
 import time
 import logging
 import json
 import re
 import subprocess
+import threading
 import difflib
 from numbers import Real
 from pathlib import Path
@@ -126,7 +128,7 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
-from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR, validate_preparer_numeric_settings
+from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR
 from preparer_speaker_packages import get_missing_speaker_packages
 from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
@@ -833,6 +835,11 @@ def validate_inputs(args):
         logger.info(f"Audio file: {samplerate}Hz, {duration:.2f}s, {channels}ch (via ffmpeg)")
         return duration
 
+def get_whisperx_progress_option(function):
+    """Without this option, a long book prints nothing for hours. WhisperX 3.1 does not have it."""
+    return {"print_progress": True} if "print_progress" in inspect.signature(function).parameters else {}
+
+
 def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") -> tuple:
     """Transcribe using WhisperX on CPU (stable, no GPU conflicts)."""
     if not WHISPERX_AVAILABLE:
@@ -850,7 +857,8 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
         logger.info("✓ WhisperX model loaded")
 
         logger.info("Transcribing audio (this may take a while on CPU)...")
-        result = model.transcribe(audio_16k, batch_size=1, language=language)
+        result = model.transcribe(audio_16k, batch_size=1, language=language,
+                                  **get_whisperx_progress_option(model.transcribe))
         detected_lang = result.get("language", language)
         logger.info(f"✓ Transcription complete, detected language: {detected_lang}")
 
@@ -871,7 +879,8 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
             metadata_a,
             audio_16k,
             device,
-            return_char_alignments=False
+            return_char_alignments=False,
+            **get_whisperx_progress_option(whisperx_alignment.align)
         )
         logger.info("✓ Word-level alignment complete")
 
@@ -1129,6 +1138,21 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
 
 
 
+def log_whisper_cpp_progress(lines, audio_duration, last_lines):
+    """Log how far whisper.cpp is, once for every ten minutes of audio. Keep its last lines for an error message."""
+    logged = 0
+    for line in lines:
+        last_lines.append(line)
+        end = re.match(r"\[[\d:.]+ --> (\d+):(\d+):(\d+)", line)
+        if end is None:
+            continue
+        hours, minutes, seconds = map(int, end.groups())
+        done = hours * 3600 + minutes * 60 + seconds
+        if done >= logged + 600:
+            logged = done
+            logger.info(f"  ↳ Progress: {format_duration(done)} of {format_duration(audio_duration)} transcribed")
+
+
 def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
                                 language: str = "en") -> tuple:
     """Transcribe with the persistent whisper.cpp installation."""
@@ -1165,13 +1189,23 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
             "--no-prints",
         ]
         started = time.monotonic()
-        result = subprocess.run(
-            command, capture_output=True, encoding="utf-8", errors="replace",
-            timeout=max(3600, math.ceil(audio_duration * 2)),
-            check=False)
+        # Read the transcript while whisper.cpp prints it. For a long book, this step takes hours.
+        read_end, write_end = os.pipe()
+        last_lines = deque(maxlen=20)
+        with open(read_end, encoding="utf-8", errors="replace") as lines:
+            reader = threading.Thread(target=log_whisper_cpp_progress, args=(lines, audio_duration, last_lines))
+            reader.start()
+            try:
+                result = subprocess.run(
+                    command, stdout=write_end, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                    timeout=max(3600, math.ceil(audio_duration * 2)),
+                    check=False)
+            finally:
+                os.close(write_end)
+                reader.join()
         elapsed = time.monotonic() - started
         if result.returncode:
-            detail = (result.stderr or result.stdout or "").strip()[-2000:]
+            detail = (result.stderr or "".join(last_lines)).strip()[-2000:]
             raise RuntimeError(
                 f"whisper.cpp exited with code {result.returncode}: {detail}")
         if not os.path.isfile(output_path):
@@ -3124,7 +3158,8 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     chunk_times.append(time.monotonic() - chunk_t0)
 
                     # Dynamic ETA from rolling average
-                    if (segment_idx + 1) % 10 == 0:
+                    # Without a graphics card, one chunk can take many minutes.
+                    if (segment_idx + 1) % 10 == 0 or chunk_times[-1] >= 60:
                         avg_chunk_s = sum(chunk_times) / len(chunk_times)
                         elapsed_s = time.monotonic() - annotation_start_time
                         remaining_chunks = max(0, estimated_chunks_total - segment_idx - 1)
@@ -3858,6 +3893,8 @@ def main():
     WAV2VEC2_MODEL_REVISION = args.asr_model_revision
 
     # The API validates the same values before staging large uploads.
+    sys.path.append(os.path.join(script_dir, "app"))
+    from preparer_numeric_settings import validate_preparer_numeric_settings
     try:
         validate_preparer_numeric_settings(vars(args))
     except ValueError as exc:
@@ -3957,15 +3994,16 @@ def main():
             found_work = False
             if uses_default_snr and not (again or args.force):
                 # Unfinished work goes on with the limit that it began with: the work in the run folder first.
-                old_identity = {**run_identity, 'options': {**run_identity['options'], 'min_snr': OLD_DEFAULT_MIN_SNR}}
+                old_options = {**run_identity.get('options', {}), 'min_snr': OLD_DEFAULT_MIN_SNR}
+                old_identity = {**run_identity, 'options': old_options}
                 here = get_saved_work('dataset_temp')
-                identities = [run_identity, old_identity]
+                choices = [(DEFAULT_MIN_SNR, run_identity), (OLD_DEFAULT_MIN_SNR, old_identity)]
                 if here is not None and here.is_same_run(old_identity):
-                    identities.reverse()
-                for identity in identities:
+                    choices.reverse()
+                for min_snr, identity in choices:
                     found_work, messages = ensure_own_work('dataset_temp', identity, resume=True)
                     if found_work:
-                        run_identity, args.min_snr = identity, identity['options']['min_snr']
+                        run_identity, args.min_snr = identity, min_snr
                         break
             if not found_work:
                 found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work,

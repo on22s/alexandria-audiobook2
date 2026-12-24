@@ -187,7 +187,7 @@ class BatchProcessorPreflightTests(unittest.TestCase):
         class InterruptedOutput:
             def close(self):
                 pass
-            def __iter__(self):
+            def read(self, size):
                 raise KeyboardInterrupt
 
         class Child:

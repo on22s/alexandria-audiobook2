@@ -1777,6 +1777,15 @@
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_cleanup_failure_after_publish_keeps_the_done_row_and_reports_it"
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_raising_worker_fails_its_book_and_every_failure_is_logged"
   ]
+  , "test_batch_silent_worker": [
+    "tests.test_batch_silent_worker.RealWorkerTests.test_a_hanging_worker_ends_with_its_children_and_the_next_book_is_made"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_hanging_child_of_a_worker_that_has_ended_is_stopped_too"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_terminal_that_holds_the_output_does_not_count"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_worker_that_hangs_is_stopped_after_hours_and_the_message_helps"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_worker_that_prints_goes_on_for_as_long_as_it_needs"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_only_the_longest_silence_decides"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_the_hours_that_the_computer_sleeps_do_not_count"
+  ]
   , "test_batch_style_timeline": [
     "tests.test_batch_style_timeline.BatchStyleTimelineTests.test_design_dynamic_narrator_and_ensemble_receive_actual_resolved_style_prompts"
     , "tests.test_batch_style_timeline.BatchStyleTimelineTests.test_external_custom_and_local_lora_keep_original_indices"
@@ -15953,6 +15962,14 @@
     , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_the_log_says_how_to_get_the_new_limit"
     , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_the_work_in_the_run_folder_goes_on_before_work_that_waits"
     , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_which_limit_a_run_uses_and_whether_it_goes_on"
+  ]
+  , "test_preparer_progress_output": [
+    "tests.test_preparer_progress_output.ProgressOutputTests.test_a_failure_of_whisper_cpp_without_a_message_still_shows_its_last_output"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_a_worker_of_the_batch_shows_downloads_and_print_at_once"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_slow_labelling_reports_every_chunk"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisper_cpp_lines_without_new_progress_are_not_reported"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisper_cpp_reports_its_progress_while_it_works"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisperx_reports_its_progress_if_it_can"
   ]
   , "test_preparer_progress_steps": [
     "tests.test_preparer_progress_steps.PreparerProgressStepTests.test_optional_steps_register_in_execution_order_without_overwriting_load"
