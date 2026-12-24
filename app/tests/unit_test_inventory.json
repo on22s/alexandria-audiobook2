@@ -6774,10 +6774,12 @@
     "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_late_or_missing_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_wildcard_copy_is_understood"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_pip_may_change_the_python_of_the_image"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_runs_todays_cards_and_a_setting_chooses_the_one_for_older_cards"
   ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
@@ -11926,14 +11928,18 @@
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_shutdown_failure_prevents_reset_deletions_and_update_pull_or_install"
   ]
   , "test_launcher_llama_assets": [
-    "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_amd_build_appends_the_linker_flag_to_the_flags_of_the_environment"
+    "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_a_build_from_a_folder_of_the_user_stays"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_amd_build_appends_the_linker_flag_to_the_flags_of_the_environment"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_amd_build_is_imported_and_only_a_broken_package_is_removed"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_an_older_version_that_loads_stays_until_the_new_one_has_loaded"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_fresh_app_install_provisions_the_same_backend_setup_as_preparer"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_model_value_is_an_argument_in_the_documented_structured_command"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_normal_install_without_sibling_passes_and_missing_prerequisites_still_abort"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_only_a_loading_build_from_a_folder_counts_as_the_users_own"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_other_backends_keep_their_exact_command_and_environment"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_selected_build_commands_reach_uv_with_backend_and_constraints_in_native_bash"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_the_notice_says_who_needs_the_package"
+    , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_the_same_version_is_not_built_for_a_trial"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_the_terminal_echo_of_the_amd_command_is_not_taken_for_its_result"
     , "tests.test_launcher_llama_assets.LauncherLlamaAssetTests.test_whisper_pins_are_shared_and_checked_before_any_build_or_success_notice"
     , "tests.test_launcher_llama_assets.WhisperAssetVerificationTests.test_empty_truncated_and_tail_corrupted_model_bytes_are_rejected_and_preserved"
@@ -12783,6 +12789,7 @@
     "tests.test_local_ui_assets.LocalUiAssetTests.test_all_referenced_fonts_and_pinned_provenance_files_are_delivered"
     , "tests.test_local_ui_assets.LocalUiAssetTests.test_notices_name_each_library_of_the_page_with_its_version_and_licence"
     , "tests.test_local_ui_assets.LocalUiAssetTests.test_page_dependencies_are_local_and_integrity_matches_served_bytes"
+    , "tests.test_local_ui_assets.LocalUiAssetTests.test_vendored_marked_fixes_tab_tables_image_alt_and_quadratic_hangs"
   ]
   , "test_local_unit_shards": [
     "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_change_during_the_git_call_is_not_stored"
@@ -13264,6 +13271,7 @@
   , "test_m4b_cover_admission": [
     "tests.test_m4b_cover_admission.CoverToolTimeoutTests.test_budget_adds_the_measured_encode_up_to_the_cap"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_accepted_covers_survive_actual_m4b_mux_as_attached_picture"
+    , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_damaged_png_avif_and_eps_uploads_return_400_and_preserve_prior_cover"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_decoder_pixel_limits_and_publication_failure_preserve_prior_cover"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_finished_cover_probe_rejects_duplicate_nonfinite_and_wrong_typed_data"
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_invalid_and_truncated_uploads_preserve_prior_cover_and_remove_owned_stage"
@@ -13272,10 +13280,14 @@
     , "tests.test_m4b_cover_admission.M4bCoverAdmissionTests.test_validation_does_not_block_same_event_loop_http"
   ]
   , "test_m4b_cover_bytes": [
-    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_bad_or_truncated_bytes_cannot_become_cover_candidates"
+    "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_a_picture_that_cannot_be_saved_as_jpeg_is_refused_like_a_damaged_one"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_bad_or_truncated_bytes_cannot_become_cover_candidates"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_damaged_pictures_never_escape_cover_validation"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_damaged_png_avif_and_eps_decoder_errors_become_cover_validation_error"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_non_png_image_is_normalized_as_rgb_jpeg"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_pure_normalization_strips_payload_preserves_png_pixels_and_hashes_result"
     , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_small_output_budget_refuses_before_returning_a_cover"
+    , "tests.test_m4b_cover_bytes.M4bCoverBytesTests.test_the_log_names_the_error_behind_a_refusal"
   ]
   , "test_m4b_cover_pixel_budget": [
     "tests.test_m4b_cover_pixel_budget.CoverPixelBudgetTests.test_explicit_budget_is_captured_once_for_both_open_passes"
@@ -17102,7 +17114,9 @@
     , "tests.test_qwen_timing_repair.WorkerWindowValidationTests.test_wrong_char_scope_fails"
   ]
   , "test_qwen_tts_without_gradio": [
-    "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
+    "tests.test_qwen_tts_without_gradio.QwenAsrInstallTests.test_every_qwen_asr_install_command_leaves_out_its_dependencies"
+    , "tests.test_qwen_tts_without_gradio.QwenAsrInstallTests.test_requirements_qwen_names_only_what_the_aligner_needs"
+    , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_every_command_leaves_out_its_dependencies"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_only_python_310_keeps_the_older_pillow"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_readmes_install_the_requirements_first_and_remove_gradio_on_an_update"
     , "tests.test_qwen_tts_without_gradio.QwenTtsInstallTests.test_requirements_name_what_qwen_tts_needs_except_gradio"
@@ -24232,6 +24246,7 @@
   , "test_training_audio_admission": [
     "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_actual_decoder_bound_rejects_underreported_reference_without_embedding"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_actual_decoder_bound_skips_underreported_sample"
+    , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_audio_that_soundfile_cannot_read_still_trains"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_cold_discovery_does_not_resolve_native_decoder"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_cold_native_registrations_survive_scoped_provider_then_real_pitch_analysis"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_invalid_duration_limits_refuse_before_audio_allocation"
@@ -24240,7 +24255,6 @@
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_oversized_reference_refuses_before_decoder_or_embedding"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_oversized_sample_is_skipped_before_decoder_and_exact_boundary_is_accepted"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_reference_exact_native_limit_survives_resampling_frame_rounding"
-    , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_same_audioread_fallback_supplies_duration_and_bounded_pcm"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_skipped_audio_logs_names_and_reasons_without_folders"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_standalone_compressed_audio_keeps_native_duration_admission"
     , "tests.test_training_audio_admission.TrainingAudioAdmissionTests.test_stereo_first_sample_and_explicit_later_reference_keep_the_matching_transcript"
@@ -25436,6 +25450,7 @@
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_normalization_memory_failure_is_service_unavailable"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_normalization_runs_off_event_loop"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_storage_failure_is_not_reported_as_bad_input"
+    , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_epub_with_damaged_png_avif_or_eps_cover_imports_without_cover"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_failure_after_publication_and_failed_selection_retain_visible_provenance"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_failure_before_duplicate_provenance_write_preserves_prior_bytes"
     , "tests.test_upload_publication_source.UploadPublicationSourceTests.test_invalid_epub_publication_filename_is_a_controlled_refusal"
