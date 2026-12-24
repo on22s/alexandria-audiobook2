@@ -15355,6 +15355,7 @@
     "tests.test_preparer_kept_work.KeptWorkTableTests.test_every_state"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_finished_transcription_is_still_valid_after_a_move_but_not_under_another_name"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_folder_that_cannot_move_stops_the_run_and_stays"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_a_folder_with_missing_rights_waits_and_the_book_is_made"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_kept_folder_drops_only_the_file_that_can_be_made_again"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_linked_kept_folder_is_left_alone"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_new_report_path_or_zip_option_still_finds_the_work"
