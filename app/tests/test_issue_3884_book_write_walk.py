@@ -28,7 +28,7 @@ APP = Path(__file__).resolve().parents[1]
 NEWER = json.dumps({"version": 99, "phase": "publishing", "workspace": ".book-switch-future", "entries": []}).encode()
 JOURNALS = {"half written": b"{bad", "empty": b"", "newer version": NEWER}
 # Every sentence that names the state of the book as the reason.
-BOOK_REASONS = ("The book transaction journal is damaged", "Book recovery is required", "Saved book state",
+BOOK_REASONS = (books.BookTransactionError.DETAIL, "Book recovery is required", "Saved book state",
                 "Book metadata requires inspection", "Refresh Editor before checking outliers")
 
 
