@@ -340,13 +340,17 @@ _OPENED_TEXT_RE = re.compile(r"[^\w\s]*[^\W_]")
 # "~*~Emma~*~" and "[*] 3 [*]". In "*“Emma!”*" and "_— Emma!_" nothing does on both sides, so they are italics.
 # The ranges hold arrows, "⏳" and drawn signs such as "═", "♥", "❖" and "⭐", but no music note: "*♪ La la! ♪*" is a song.
 # U+FE0F after a sign draws it in color, as in "⚔️" (#3880).
-_FRAME_SIGN = (r"(?:[-~～〜=+:|\u2190-\u21FF\u231A\u231B\u23E9-\u23FA\u2500-\u2668\u2670-\u27BF\u2B00-\u2BFF]"
+_FRAME_SIGN = (r"(?:[-~～〜=+:|\u203B\u2042\u30FB\uFF0A\u2190-\u21FF\u231A\u231B\u23E9-\u23FA\u2500-\u2668\u2670-\u27BF\u2B00-\u2BFF]"
                rf"|{_EMOJI}|{_SIGN})[\uFE0E\uFE0F]?")
-_FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|[—–]*\s")
-_FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s[—–]*)$")
+_FRAME_START_RE = re.compile(rf"\.*(?:{_FRAME_SIGN})|[)\]}}>】]|\[\s|[—–]*\s")
+_FRAME_END_RE = re.compile(rf"(?:(?:{_FRAME_SIGN})\.*|[(\[{{<【]|\s\]|\s[—–]*)$")
 # Italics have none of these at both ends: "*.*" and "* *", "°*°", "****". But "*“_Emma!_”*" and "(*(Emma!)*)" are italics.
 _ENCLOSING = "\"'“”‘’«»„‚‹›「」『』" + r"()\[\]{}<>（）［］【】《》〈〉"
-_ORNAMENT_RE = re.compile(rf"[*_][^\w*_{_ENCLOSING}]+[*_]|([^\w\s*_{_ENCLOSING}])[*_]+\1|([*_])\2{{3}}")
+_BOWTIE_FRAME_RE = re.compile(r">([*_]+)<")
+_ORNAMENT_RE = re.compile(
+    rf"[*_][^\w*_{_ENCLOSING}]+[*_]|([^\w\s*_{_ENCLOSING}])[*_]+\1|([*_])\2{{3}}"
+    r"|>[*_]+<|([*_])'\3(?=\s)|(?<=\s)([*_])'\4"
+)
 
 
 def _is_dash_run(run):
@@ -519,14 +523,15 @@ def get_inline_sign_text(text):
         letters = [char for char in line if char.isalnum() and char not in _HALFWIDTH_VOICING_MARKS]
         if letters:
             title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}
-            if title_signs and any(char in "★☆♥❤" for char in line):
+            if title_signs and (any(char in "★☆♥❤" for char in line) or ">" in line):
                 first_l = next(i for i, c in enumerate(line) if c.isalnum() and c not in _HALFWIDTH_VOICING_MARKS)
                 last_l = max(i for i, c in enumerate(line) if c.isalnum() and c not in _HALFWIDTH_VOICING_MARKS)
-                updated = (
-                    _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[:first_l])
-                    + line[first_l:last_l + 1]
-                    + _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[last_l + 1:])
-                )
+                prefix = _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[:first_l])
+                suffix = _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[last_l + 1:])
+                if _BOWTIE_FRAME_RE.search(prefix) and _BOWTIE_FRAME_RE.search(suffix):
+                    prefix = _BOWTIE_FRAME_RE.sub(r" \1 ", prefix)
+                    suffix = _BOWTIE_FRAME_RE.sub(r" \1 ", suffix)
+                updated = prefix + line[first_l:last_l + 1] + suffix
                 if updated != line:
                     line = updated
                     title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}

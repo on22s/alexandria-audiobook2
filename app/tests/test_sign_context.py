@@ -504,6 +504,34 @@ class SignContextTests(unittest.TestCase):
                 pauses = [EXPLICIT_SILENCE_MS] * (len(takes) - 1) + [None]
                 self.assertEqual(list(zip(takes, pauses, strict=True)), get_takes(source))
 
+    def test_unambiguous_rare_title_frames_keep_both_pauses(self):
+        """Unambiguous rare frames pause around the title while ambiguous bold/italic quotes stay as on main (#3880)."""
+        for line in (
+            ">*\x3c The Storm >*\x3c",
+            "*'* The Storm *'*",
+            "**※ The Storm ※**",
+            "**[ The Storm ]**",
+            "**⚔️ The Storm ⚔️**",
+            "**⭐ The Storm ⭐**",
+            "**※ 第三章 ※**",
+        ):
+            with self.subTest(line=line):
+                chunks = group_into_chunks([entry(f"He left.\n{line}\nShe stayed.")])
+                pauses = [row.get("pause_after") for row in chunks]
+                self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS), chunks)
+                self.assertIsNone(pauses[-1])
+                self.assertFalse(any("Set apart" in (row.get("instruct") or "") for row in chunks), chunks)
+        # Ambiguous cases that text alone cannot separate from italic/bold speech stay as on main (0 pauses).
+        for ambiguous in (
+            "_“The Westminster Gazette,” 25 September._",
+            "**“The Storm”**",
+            "**【第一章】**",
+            "**⚔️ The Storm**",
+        ):
+            with self.subTest(ambiguous=ambiguous):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{ambiguous}\nShe stayed.")])
+
+
 
 
 

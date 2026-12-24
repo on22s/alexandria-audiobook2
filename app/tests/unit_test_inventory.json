@@ -20885,6 +20885,7 @@
     , "tests.test_sign_context.SignContextTests.test_text_without_such_a_sign_is_untouched"
     , "tests.test_sign_context.SignContextTests.test_the_text_for_the_voice_model_agrees_with_the_takes"
     , "tests.test_sign_context.SignContextTests.test_todays_rule_is_the_default"
+    , "tests.test_sign_context.SignContextTests.test_unambiguous_rare_title_frames_keep_both_pauses"
   ]
   , "test_silent_word_characters": [
     "tests.test_silent_word_characters.BooksWithoutTheCharactersTests.test_no_changed_function_moves_for_a_book_without_the_characters"
