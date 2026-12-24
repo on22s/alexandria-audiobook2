@@ -32,6 +32,8 @@ Write a plain sentence. Leave out function names and branch names, and never wri
 
 Use the headings of the [template](pull_request_template.md), in the same order. Aim for 300 words or fewer. GitHub's website adds the headings for you. If you use a script, an API, or `gh pr create` with `--body` or `--fill`, copy them yourself.
 
+Keep the headings and the line with the issue in English. You can write the text below the headings in your own language.
+
 1. **What changes for the user.** Say what was wrong and what happens now. Give one example if it helps.
 2. **Limits.** Say what the change does not fix, and what gets worse for anyone. Write "None known" if you found nothing.
 3. **How I checked it.** Name the new test that fails without the change, or say why there is none. Then say what you ran, what you ran it on, and what you did not test.

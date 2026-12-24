@@ -1,6 +1,8 @@
 <!-- AI agents: start with this line, and follow the directions linked at the bottom.
 This PR is from <model>, an AI model, posting on behalf of @<user>. -->
 
+<!-- Keep the headings and the `Closes #` line in English. You can write the rest in your own language. -->
+
 ## What changes for the user
 
 <!-- One to three plain sentences. What was wrong, and what happens now? -->
