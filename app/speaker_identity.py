@@ -1171,6 +1171,23 @@ def get_saveable_alias_graph(value):
     return mapping
 
 
+def get_joined_names(mapping):
+    """-> {joined name: the name it ends up with}. A chain A -> B -> C gives A and B the name C.
+
+    For names that are spelled exactly as in the script and on the voice cards. A cycle is refused,
+    so the answer never depends on the order of `mapping`."""
+    joined = {}
+    for name in mapping:
+        path = [name]
+        while mapping.get(path[-1]) not in (None, path[-1]):
+            path.append(mapping[path[-1]])
+            if path[-1] in path[:-1]:
+                raise ValueError("Voice-config alias cycle: " + " -> ".join(path[path.index(path[-1]):]))
+        if len(path) > 1:
+            joined[name] = path[-1]
+    return joined
+
+
 def get_resolved_speaker_merge_map(mapping):
     """Flatten alias chains; omit cycles and every alias leading into one.
 
