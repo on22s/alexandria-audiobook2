@@ -173,15 +173,15 @@ if "phase" not in sys.argv:
     thread.start()
     thread.join(20)
     print("printed before the end:", bool(first) and b"working" in first[0])
-    phase.communicate()
+    phase.communicate(b"go on\\n")
 else:
     print("working")
+    sys.stdin.readline()  # A bar also flushes print(), so it starts after the check.
     from tqdm.auto import tqdm
     # huggingface_hub shows its bars on a pipe only with this variable.
     disabled = False if os.environ.get("TQDM_POSITION") == "-1" else None
     with tqdm(total=2, desc="model.safetensors", disable=disabled) as bar:
         bar.update(2)
-    sys.stdin.read()
 '''
 
 
