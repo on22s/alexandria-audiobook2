@@ -346,6 +346,7 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
                 "Alice": dict(PRESET),
                 "Bob": dict(SERENA),
                 "Al": {**PRESET, "ref_text": "stale"},
+                "Carol": {**SERENA, "versions": {"old": {"alias_of": "Al"}}},
             }
             Path(manager.voice_config_path).write_bytes(encode(voices))
             Path(manager.config_path).write_bytes(encode({"tts": engine.get_model_settings()}))
@@ -353,12 +354,9 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
                 {"speaker": "Alice", "text": "Morning at the station."},
                 {"speaker": "Bob", "text": "A brief pause."},
                 {"speaker": "Al", "text": "The train arrived on time."},
+                {"speaker": "Carol", "text": "It left again."},
             ]
-            after = [
-                {"speaker": "Alice", "text": "Morning at the station."},
-                {"speaker": "Bob", "text": "A brief pause."},
-                {"speaker": "Alice", "text": "The train arrived on time."},
-            ]
+            after = [{**entry, "speaker": {"Al": "Alice"}.get(entry["speaker"], entry["speaker"])} for entry in before]
             source = root / "source.txt"
             source.write_bytes(" ".join(e["text"] for e in before).encode("utf-8"))
             Path(manager.script_path).write_bytes(encode(before))
@@ -390,13 +388,14 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
                 remap_voice_config=review_script._remapped_voice_config,
             )
             after_rows = manager.load_chunks()
-            for i in range(3):
+            for i in range(4):
                 self.assertEqual("done", after_rows[i]["status"])
                 self.assertEqual(origin[i]["uid"], after_rows[i]["uid"])
                 self.assertEqual(old_audio[origin[i]["audio_path"]], (root / after_rows[i]["audio_path"]).read_bytes())
-            # Unrenamed Alice keeps her v3 proof; renamed Al drops speaker-bound proof and survives a 2nd review.
+            # The v3 proof names the speaker, so only Al's line loses it. It survives a 2nd review without one.
             self.assertIn("take_publication", after_rows[0])
             self.assertNotIn("take_publication", after_rows[2])
+            self.assertIn("take_publication", after_rows[3])
             binding.publish_controlled_script_edit(str(root), encode(after), encode(after))
             self.assertEqual([r["uid"] for r in after_rows], [r["uid"] for r in manager.load_chunks()])
 
@@ -590,6 +589,11 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         self.assert_kept(book_ens, rows_ens[0], book_ens.rows[0], "Alice")
         self.assert_reset(rows_ens[1], book_ens.rows)
 
+        # Al speaks twice in this group, and Alice speaks once in it after the join.
+        cards = {"Alice": dict(PRESET), "Al": dict(PRESET), "Bob": dict(SERENA), "Crowd": {"type": "ensemble", "members": ["Al", "Al", "Bob"]}}
+        book_twice = self.seed_book(ens_before, cards)
+        self.assert_reset(self.publish_review(book_twice, ens_before, {"Al": "Alice"})[1], book_twice.rows)
+
         # State timeline / versions differs at renamed line's index
         book_tl = self.seed_book(
             self.before,
@@ -732,6 +736,24 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                 self.assert_all_kept(book, rows)
                 self.assertEqual(CLONE, {key: saved["Alice"].get(key) for key in CLONE})
                 self.assertFalse({"alias", "alias_of", "character_style"} & set(saved["Alice"]))
+
+    def test_a_line_that_moves_is_compared_with_the_voice_at_its_old_place(self):
+        """Bob's line is cut in two, so Al's line moves from place 2 to 3. His later state moves along with its line."""
+        def add_state(root, rows, _token):
+            path = root / "voice_config.json"
+            cards = json.loads(path.read_bytes())
+            cards["Al"] = {**CLONE, "versions": {"old": dict(SERENA)},
+                           "version_timeline": [{"from_index": 3, "from_uid": rows[3]["uid"], "version_id": "old"}]}
+            path.write_bytes(encode(cards))
+        book = self.seed_book(self.BEFORE, {"Bob": dict(SERENA), "Carol": dict(PRESET)}, modify_rows=add_state)
+        after = [self.AFTER[0], {"speaker": "Bob", "text": "A brief"}, {"speaker": "Dora", "text": "pause."}, *self.AFTER[2:]]
+        rows = self.publish_review(book, after, {"Al": "Alice"})
+        self.assert_kept(book, rows[3], book.rows[2], "Alice")
+        self.assert_kept(book, rows[4], book.rows[3], "Carol")
+
+    def test_a_finished_line_stays_when_neither_name_has_a_voice(self):
+        book, rows, _ = self.review({})
+        self.assert_all_kept(book, rows)
 
     def test_the_older_link_name_follows_a_join(self):
         for label, voices, expected in (

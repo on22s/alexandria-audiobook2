@@ -209,7 +209,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
-    joined_cards, reached = {*joined, *joined.values()}, set()
+    joined_cards, reached = {*joined, *joined.values()}, {}
     adapters, busy_folders = {}, set()
 
     def can_keep_audio(row, index, voices, old_row, old_index):
@@ -218,13 +218,14 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         if not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
                             == manager.get_chunk_voice_inputs(voices, row, index)):
             return not proof or _matches_publication(manager, row, index, voices, proof)
-        if not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)
-                or _reads_card_of(joined_cards, row, index, voices)):
+        if not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)):
             return False
-        reached.add(index)
-        return ((not proof or _matches_publication(manager, old_row, old_index, old_voices, proof))
-                and _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)
-                == _get_engine_request(manager, row, index, voices, adapters, busy_folders))
+        if ((proof and not _matches_publication(manager, old_row, old_index, old_voices, proof))
+                or _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)
+                != _get_engine_request(manager, row, index, voices, adapters, busy_folders)):
+            return False
+        reached[index] = not proof or _matches_publication(manager, row, index, voices, proof)
+        return True
 
     # Losing a UID can move a timeline point to its fallback index. Resolve
     # again after each round of removals until the actual output is stable.
@@ -241,13 +242,15 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             break
         for index in rejected:
             _, result[index] = retained.pop(index)
-    for index in reached.intersection(retained):
+    for index, proof_is_valid in reached.items():
+        if index not in retained:
+            continue
         row = result[index]
         # The receipts name the speaker and the voice card. What a speech check heard is still true.
         for key in _SPEECH_CHECKS:
             if isinstance(row.get(key), dict) and 'input_digest' in row[key]:
                 row[key] = {**row[key], 'input_digest': get_speech_verification_chunk_digest(row)}
-        if row.get('take_publication') and not _matches_publication(manager, row, index, proposed, row['take_publication']):
+        if not proof_is_valid:
             del row['take_publication']
     kept = {row['uid'] for row in result}
     losses = [

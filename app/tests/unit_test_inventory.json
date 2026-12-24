@@ -18714,7 +18714,9 @@
   ]
   , "test_review_keeps_audio": [
     "tests.test_review_keeps_audio.LinkedVoiceTests.test_a_card_linked_to_the_joined_name_takes_its_voice"
+    , "tests.test_review_keeps_audio.LinkedVoiceTests.test_a_finished_line_stays_when_neither_name_has_a_voice"
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_a_found_fault_stays_on_the_renamed_line"
+    , "tests.test_review_keeps_audio.LinkedVoiceTests.test_a_line_that_moves_is_compared_with_the_voice_at_its_old_place"
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_a_rule_for_one_voice_that_stops_applying_resets_the_line"
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_an_external_server_is_sent_the_name_of_a_cloned_voice"
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_an_odd_card_of_a_line_that_the_review_did_not_touch_keeps_its_audio"
@@ -25922,6 +25924,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_link_to_another_character_is_a_chosen_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_name_that_stays_keeps_its_card_and_its_links"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_state_of_alice_that_was_linked_to_al_speaks_with_his_voice"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_state_or_a_style_that_was_set_before_a_voice_is_not_lost"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_cannot_speak_does_not_replace_one_that_does"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_leads_back_to_alice_is_not_taken"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one"

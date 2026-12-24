@@ -1,251 +1,327 @@
-"""Property test: review speaker merges keep audio iff sound, text, and settings match (#3753).
+"""Property test: what a review that joins names does to voices and finished audio (#3753).
 
-Fails on unchanged origin/main and when either half of the repair
-(`_remapped_voice_config` or `get_publication_plan`) is undone.
-All text and voices are synthetic.
+Random books go through the real publish. The judge is the real dispatch with stand-in models: it records
+what each line asks the voice engine for, before and after the review. All text and voices are synthetic.
 """
+import contextlib
+import copy
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from hypothesis import example, given, strategies as st
+from hypothesis import event, example, given, strategies as st
+import numpy as np
+import torch
 
+from lora_evidence import get_tts_model_settings
 from project import ProjectManager
+from pronunciation import ensure_occurrence_pronunciation_context, get_occurrence_pronunciation_candidates
 import review_script
 import script_selection_binding as binding
+from speaker_identity import get_joined_names
+from speech_verification_receipt import get_speech_verification_chunk_digest
 from take_retention import make_retained_take
 from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_generation_model_binding import config as gen_config
-from tts import voice_category
-from voice_candidates import BLANK_WHEN_ABSENT, USED_BY_CATEGORY, get_voice_identity
+from timeline_anchors import resolve_timeline_anchors
+import tts
+
+REFUSED = "refused"
+SEPARATOR = "NarratorSep"  # speaks between the lines, so that each one is a chunk of its own
+NAMES = ("Alice", "Al", "Ally", "Bob", "Carol", "Dora")
+MAPPINGS = ({"Al": "Alice"}, {"Al": "Alice", "Ally": "Alice"}, {"Ally": "Al", "Al": "Alice"}, {"Bob": "Carol"}, {})
+RYAN = {"type": "custom", "voice": "Ryan", "seed": 42}
+SERENA = {"type": "custom", "voice": "Serena", "seed": 5}
+CLONE = {"type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": "Sample.", "seed": 7}
+UNSET = {"type": "custom", "voice": "Ryan", "seed": "-1", "character_style": "", "alias_of": None, "voice_status": "unassigned"}
+NEVER_SET = (UNSET, {}, {"description": "A note."})
+VOICES = (RYAN, SERENA, CLONE, {**RYAN, "seed": "42", "character_style": "", "ref_text": "old"}, {"voice": "Ryan", "seed": 42, "description": "A note."},
+          {**SERENA, "character_style": "stern"}, {**CLONE, "ref_audio": "designed_voices/b.wav"}, {"type": "design", "description": "Low.", "seed": 3},
+          {"type": "lora", "adapter_id": "a", "adapter_path": "lora_models/a", "seed": 3}, {"type": "builtin_lora", "adapter_id": "b", "adapter_path": "lora_models/a", "seed": 3})
 
 
-SPEAKER_POOL = ("Alice", "Al", "Ally", "Bob", "Carol")
-SEP_SPEAKER = "NarratorSep"
+class StandInModel:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def generate_custom_voice(self, **request):
+        return self._speak("custom", request, "speaker", "instruct")
+
+    def generate_voice_clone(self, **request):
+        return self._speak("clone", request, "voice_clone_prompt", "instruct_ids")
+
+    def _speak(self, kind, request, *fields):
+        self.calls.append((kind, request["text"], *(repr(request.get(field)) for field in fields)))
+        return [np.zeros(10, dtype=np.float32)], 24000
+
+    def _tokenize_texts(self, texts):
+        return texts
 
 
-def _encode(obj):
-    return json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+class RecordingEngine(tts.TTSEngine):
+    """The real dispatch. Only the models, the files and the mixer are replaced."""
+    def __init__(self):
+        super().__init__({"tts": {"mode": "local"}})
+        self._synthesis_windows, self.calls = None, []
+
+    def _init_local_custom(self):
+        return StandInModel(self.calls)
+
+    def _init_local_clone(self):
+        return StandInModel(self.calls)
+
+    def _ensure_local_lora_generation(self, path, generation=None):
+        return StandInModel(self.calls), ("lora", path, generation)
+
+    def _get_clone_prompt(self, speaker, voices):
+        return voices[speaker]["ref_audio"], voices[speaker]["ref_text"]
+
+    def generate_voice_design(self, description, sample_text, language=None, seed=-1, preview_path=None):
+        self.calls.append(("design", sample_text, description, seed))
+        handle, path = tempfile.mkstemp()
+        os.close(handle)
+        return path, 24000
+
+    @staticmethod
+    def _save_wav(audio, rate, path):
+        Path(path).write_bytes(b"x")
+
+    def get_requests(self, manager, voices, rows):
+        """-> what each row asks the models for, or REFUSED. The voices of a group come in no special order."""
+        answers = []
+        settings = get_tts_model_settings(manager._read_config())
+        for index, row in enumerate(rows):
+            self.calls.clear()
+            with (tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()),
+                  patch.object(torch, "manual_seed", lambda seed: self.calls.append(("seed", seed))),
+                  patch.object(tts, "publish_audio_output", return_value=True),
+                  patch.object(tts, "mix_to_unison", lambda *args, **options: self.calls.append(("mix",)) or True)):
+                try:
+                    context = tts.get_pronunciation_render_context(voices, row, index, settings) if row.get("pronunciation_rules") else None
+                    effective = manager.get_chunk_render_voice_config(voices, row["speaker"], row, index)
+                    speaker = tts.get_render_speaker(row["speaker"], voices, effective)
+                    line = {**row, "_pronunciation_context": context} if context else row
+                    with ensure_occurrence_pronunciation_context(line, context):
+                        spoken = self.generate_voice(row["text"], row.get("instruct", ""), speaker, effective, str(Path(folder, "line.wav")))
+                except ValueError:
+                    spoken = False
+            requests, seed = [], None
+            for call in self.calls:
+                if call[0] == "seed":
+                    seed = call
+                else:
+                    requests.append((seed, call))
+                    seed = None
+            answers.append(sorted(requests, key=repr) if spoken else REFUSED)
+        return answers
+
+
+def get_link_path(cards, name):
+    """Every name from `name` over its links. A name is there twice if the links lead round in a circle."""
+    path = [name]
+    while len(path) == len(set(path)) and (link := tts.get_voice_alias(cards.get(path[-1]))) is not None:
+        path.append(link)
+    return path
+
+
+def get_reached_names(cards, name):
+    """Every name whose card decides how `name` sounds: over links, groups and the links of states."""
+    reached, pending = set(), [name]
+    while pending:
+        name = pending.pop()
+        if name not in reached:
+            reached.add(name)
+            card = cards.get(name) or {}
+            states = card.get("versions")
+            for part in (card, *(states.values() if isinstance(states, dict) else ())):
+                link = tts.get_voice_alias(part)
+                pending += [link] if link else part.get("members") or []
+    return reached
+
+
+def is_in_circle(cards, rows, index):
+    """Whether the links of the line lead round in a circle. Then it has no voice that could be compared."""
+    try:
+        tts.get_chunk_voice_inputs(resolve_timeline_anchors(cards, rows), rows[index], index)
+    except tts.VoiceAliasResolutionError:
+        return True
+    return False
 
 
 @st.composite
-def voice_card_strategy(draw):
-    kind = draw(st.sampled_from(("custom", "clone", "design", "lora")))
-    seed_val = draw(st.sampled_from((-1, 7, 42, "42")))
-    style = draw(st.sampled_from((None, "", "whispering")))
-    if kind == "custom":
-        card = {"voice": draw(st.sampled_from(("Ryan", "Serena"))), "seed": seed_val}
-        if draw(st.booleans()):
-            card["type"] = "custom"
-    elif kind == "clone":
-        card = {
-            "type": "clone",
-            "ref_audio": draw(st.sampled_from(("designed_voices/a.wav", "designed_voices/b.wav"))),
-            "ref_text": draw(st.sampled_from(("Ref one.", "Ref two."))),
-            "seed": seed_val,
-        }
-    elif kind == "design":
-        card = {
-            "type": "design",
-            "description": draw(st.sampled_from(("Warm voice.", "Low voice."))),
-            "seed": seed_val,
-        }
-    else:
-        card = {
-            "type": draw(st.sampled_from(("lora", "builtin_lora"))),
-            "adapter_id": draw(st.sampled_from(("label_a", "label_b"))),
-            "adapter_path": draw(st.sampled_from(("lora_models/a", "lora_models/b"))),
-            "seed": seed_val,
-        }
-    if style is not None:
-        card["character_style"] = style
-    # Optionally add stale leftover fields from an earlier voice category or blank boxes.
-    if draw(st.booleans()) and kind != "clone":
-        card["ref_text"] = draw(st.sampled_from(("stale ref", "")))
-    if draw(st.booleans()) and kind != "design":
-        card["description"] = "unused persona note"
-    if draw(st.booleans()):
-        card["default_style"] = ""
-    return card
-
-
-def _oracle_sound(card):
-    """Independent reference oracle for what a single non-ensemble card sounds like."""
-    kind = voice_category(card)
-    used = {
-        k: v for k, v in (card or {}).items()
-        if v is not None and USED_BY_CATEGORY.get(k, kind) == kind
-    }
-    if kind != "design":
-        used.pop("description", None)
-    if used.get("adapter_path"):
-        used.pop("adapter_id", None)
-    ident = get_voice_identity({"voice": "Ryan", **used, "type": kind})
-    return {k: v for k, v in ident.items() if k not in BLANK_WHEN_ABSENT or v not in (None, "")}
+def get_card(draw, name):
+    others = st.sampled_from([other for other in NAMES if other != name])
+    kind = draw(st.sampled_from(("voice", "voice", "voice", "never set", "link", "group", "state", "odd", "none")))
+    voice = dict(draw(st.sampled_from(VOICES)))
+    if kind == "never set":
+        return dict(draw(st.sampled_from(NEVER_SET)))
+    if kind == "link":
+        return draw(st.sampled_from(({"alias": draw(others)}, {**UNSET, "alias_of": draw(others)}, {**voice, "alias_of": draw(others)})))
+    if kind == "group":
+        return {"type": "ensemble", "members": draw(st.lists(others, min_size=1, max_size=3)), "seed": 3}
+    if kind == "state":
+        state = draw(st.sampled_from((SERENA, CLONE, {"alias_of": draw(others)})))
+        return {**voice, "versions": {"old": dict(state)}, "version_timeline": [{"from_index": 1, "from_uid": "@1", "version_id": "old"}]}
+    if kind == "odd":
+        return draw(st.sampled_from(({"type": "ensemble", "members": ["Nobody"]}, {**SERENA, "ref_text": 5}, {**SERENA, "style_timeline": {}},
+                                     {**SERENA, "versions": 5}, {"alias_of": "Nobody"})))
+    return voice if kind == "voice" else None
 
 
 @st.composite
-def merge_scenario_strategy(draw):
-    # Pick 2-4 character lines separated by NarratorSep so chunks stay 1-to-1 with entries.
-    n_lines = draw(st.integers(min_value=2, max_value=4))
-    speakers = [draw(st.sampled_from(SPEAKER_POOL)) for _ in range(n_lines)]
-    texts = [draw(st.sampled_from((f"Line {i} text.", "Shared line."))) for i in range(n_lines)]
-    instructs = [draw(st.sampled_from(("", "quietly"))) for _ in range(n_lines)]
-    edit_flags = [draw(st.sampled_from(("none", "text", "instruct"))) for _ in range(n_lines)]
-    # Build an acyclic merge mapping (including possible 2-hop chains Ally -> Al -> Alice).
-    mapping_choice = draw(st.sampled_from((
-        {"Al": "Alice"},
-        {"Al": "Alice", "Ally": "Alice"},
-        {"Ally": "Al", "Al": "Alice"},
-        {"Bob": "Carol"},
-        {},
-    )))
-    cards = {SEP_SPEAKER: {"type": "custom", "voice": "Ryan", "seed": 1}}
-    present = set(speakers) | set(mapping_choice.keys()) | set(mapping_choice.values())
-    for sp in sorted(present):
-        cards[sp] = draw(voice_card_strategy())
-    return speakers, texts, instructs, edit_flags, mapping_choice, cards
+def get_book(draw):
+    lines = [(draw(st.sampled_from(NAMES)), draw(st.sampled_from((f"The train number {i} came.",) * 3 + ("The train left.",))),
+              draw(st.sampled_from(("", "quietly"))), draw(st.sampled_from(("keep",) * 4 + ("text", "instruct"))))
+             for i in range(draw(st.integers(2, 5)))]
+    cards = {name: draw(get_card(name)) for name in NAMES}
+    if draw(st.booleans()):  # the usual case: one voice under two spellings
+        cards["Al"] = copy.deepcopy(cards["Alice"]) if "Al" not in get_reached_names(cards, "Alice") else cards["Al"]
+    scope = draw(st.sampled_from((None, None, (), ("speaker",), ("voice_sha256",))))
+    return lines, draw(st.sampled_from(MAPPINGS)), {name: card for name, card in cards.items() if card is not None}, scope
 
 
-def _flatten_map(mapping):
-    resolved = {}
-    for variant in mapping:
-        cur = variant
-        while mapping.get(cur) not in (None, cur):
-            cur = mapping[cur]
-        if cur != variant:
-            resolved[variant] = cur
-    return resolved
+def get_example(cards, scope=None):
+    """Alice, Al and Carol speak one line each, and Al is joined into Alice."""
+    return ([(name, f"The train number {name} came.", "", "keep") for name in ("Alice", "Al", "Carol")],
+            {"Al": "Alice"}, {"Alice": dict(RYAN), "Al": dict(RYAN), "Carol": dict(SERENA), "Bob": dict(SERENA), **cards}, scope)
 
 
 class ReviewKeepsAudioPropertyTests(unittest.TestCase):
-    @example((
-        ["Alice", "Al"],
-        ["Line 0 text.", "Line 1 text."],
-        ["", ""],
-        ["none", "none"],
-        {"Al": "Alice"},
-        {
-            SEP_SPEAKER: {"type": "custom", "voice": "Ryan", "seed": 1},
-            "Alice": {"type": "custom", "voice": "Ryan", "seed": 42},
-            "Al": {"type": "custom", "voice": "Ryan", "seed": 42, "ref_text": "old ref", "character_style": ""},
-        },
-    ))
-    @example((
-        ["Alice", "Al"],
-        ["Line 0 text.", "Line 1 text."],
-        ["", ""],
-        ["none", "none"],
-        {"Al": "Alice"},
-        {
-            SEP_SPEAKER: {"type": "custom", "voice": "Ryan", "seed": 1},
-            "Alice": {"type": "custom", "voice": "Ryan", "seed": 42},
-            "Al": {"type": "custom", "voice": "Ryan", "seed": 42, "character_style": "whispering"},
-        },
-    ))
-    @given(scenario=merge_scenario_strategy())
-    def test_line_keeps_audio_iff_unique_origin_and_same_sound_text_and_settings(self, scenario):
-        speakers, texts, instructs, edit_flags, mapping, voices = scenario
-        resolved = _flatten_map(mapping)
-        before_entries, after_entries = [], []
-        for i, (sp, txt, inst, edit) in enumerate(zip(speakers, texts, instructs, edit_flags, strict=True)):
-            before_row = {"speaker": sp, "text": txt}
-            if inst:
-                before_row["instruct"] = inst
-            before_entries.append(before_row)
-            new_sp = resolved.get(sp, sp)
-            new_txt = (txt + " edited") if edit == "text" else txt
-            new_inst = ("loudly" if inst != "loudly" else "softly") if edit == "instruct" else inst
-            after_row = {"speaker": new_sp, "text": new_txt}
-            if new_inst:
-                after_row["instruct"] = new_inst
-            after_entries.append(after_row)
-            if i < len(speakers) - 1:
-                sep = {"speaker": SEP_SPEAKER, "text": f"Separator {i}."}
-                before_entries.append(sep)
-                after_entries.append(dict(sep))
+    engine = RecordingEngine()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / "source.txt"
-            source.write_bytes(" ".join(e["text"] for e in before_entries).encode("utf-8"))
-            script_path = root / "annotated_script.json"
-            script_path.write_bytes(_encode(before_entries))
-            (root / "config.json").write_bytes(_encode(gen_config()))
-            (root / "state.json").write_bytes(_encode({
-                "active_book_id": "prop",
-                "book_generation": "g1",
-                "input_file_path": str(source),
-                "script_generation_run_id": "f" * 32,
-                "script_generation_base_sha256": hashlib.sha256(script_path.read_bytes()).hexdigest(),
-            }))
-            sel = binding.capture_generation_selection(str(root), str(source))
-            (root / binding.BINDING_NAME).write_bytes(_encode(binding.make_script_selection_binding(
-                sel["book_token"], sel["source_sha256"], script_path.read_bytes(), source_path=str(source),
-            )))
-            manager = ProjectManager(str(root))
-            vpath = Path(manager.voice_config_path)
-            vpath.write_bytes(_encode(voices))
-            rows = manager.load_chunks()
-            old_audio = {}
-            for idx, row in enumerate(rows):
-                rel = f"voicelines/{row['uid']}.wav"
-                blob = f"WAV-{idx}-{row['uid']}".encode("utf-8")
-                (root / rel).write_bytes(blob)
-                old_audio[rel] = blob
-                row.update(status="done", audio_path=rel, audio_revision=f"{idx + 1:032x}", take=1)
-                row["_retained_take"] = make_retained_take(root, row)
-            manager.save_chunks(rows)
+    def write_book(self, root, entries, cards, scope):
+        """A finished book. Each line has a recording and a speech check, and may have a rule for one word."""
+        def encode(value):
+            return json.dumps(value).encode("utf-8")
+        source, script = root / "source.txt", root / "annotated_script.json"
+        source.write_text(" ".join(entry["text"] for entry in entries), encoding="utf-8")
+        script.write_bytes(encode(entries))
+        (root / "config.json").write_bytes(encode(gen_config()))
+        (root / "state.json").write_bytes(encode({
+            "active_book_id": "prop", "book_generation": "g1", "input_file_path": str(source), "script_generation_run_id": "f" * 32,
+            "script_generation_base_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}))
+        selection = binding.capture_generation_selection(str(root), str(source))
+        (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+            selection["book_token"], selection["source_sha256"], script.read_bytes(), source_path=str(source))))
+        manager = ProjectManager(str(root))
+        Path(manager.voice_config_path).write_bytes(encode(cards))
+        rows = manager.load_chunks()
+        for card in cards.values():
+            for point in card.get("version_timeline", ()):
+                point["from_uid"] = rows[point["from_index"]]["uid"]
+        Path(manager.voice_config_path).write_bytes(encode(cards))
+        voices, settings = resolve_timeline_anchors(cards, rows), get_tts_model_settings(manager._read_config())
+        for index, row in enumerate(rows):
+            if scope is not None and "train" in row["text"]:
+                context = {}
+                if scope:
+                    with contextlib.suppress(ValueError):  # a loop of links: there is no voice to bind the rule to
+                        context = tts.get_pronunciation_render_context(voices, row, index, settings)
+                rule = get_occurrence_pronunciation_candidates(row["text"], row["uid"], row["text"], "train")["candidates"][0]
+                row["pronunciation_rules"] = [{**{key: value for key, value in rule.items() if key not in ("before", "after")}, "id": "r1",
+                                               "state": "approved", "replacement": "trayn",
+                                               "restrictions": {key: context[key] for key in scope if key in context}}]
+            path = f"voicelines/{row['uid']}.wav"
+            (root / path).write_bytes(row["uid"].encode())
+            row.update(status="done", audio_path=path, audio_revision=f"{index + 1:032x}", take=1)
+            row["_retained_take"] = make_retained_take(root, row)
+            row["speech_verification"] = {"found": row["uid"], "input_digest": get_speech_verification_chunk_digest(row)}
+        manager.save_chunks(rows)
+        return manager, script
+
+    def get_requests(self, manager, cards, rows):
+        """-> (the requests of the rows, the requests of every name at the start of the book)"""
+        voices = resolve_timeline_anchors(cards, rows)
+        starts = [self.engine.get_requests(manager, voices, [{"speaker": name, "text": "Probe.", "uid": "probe"}])[0] for name in NAMES]
+        return self.engine.get_requests(manager, voices, rows), dict(zip(NAMES, starts, strict=True))
+
+    # The bug that this feature repairs: one voice, stored in two forms.
+    @example(get_example({"Al": VOICES[3]}))
+    # Five faults of the first version. 1: the card is linked to the joined name, as the Voices page saves it.
+    @example(get_example({"Alice": {**UNSET, "alias_of": "Al"}, "Al": dict(CLONE)}))
+    # 2: a rule for one voice stops applying, because the voice has another name now.
+    @example(get_example({"Carol": {"alias_of": "Al"}}, ("voice_sha256",)))
+    @example(get_example({"Carol": {"type": "ensemble", "members": ["Al", "Bob"]}}, ("voice_sha256",)))
+    # 3: what a speech check found is lost (every book). 4: an odd card of a line that no join reaches.
+    @example(get_example({"Carol": {"type": "ensemble", "members": ["Nobody"]}}))
+    @example(get_example({"Carol": {**SERENA, "ref_text": 5}}))
+    # 5: the older name of a link.
+    @example(get_example({"Al": {"alias": "Bob"}}))
+    @example(get_example({"Al": {"alias": "Alice"}, "Carol": {"alias": "Al"}}))
+    # Nobody chose a voice for Alice. A note on her card is no voice.
+    @example(get_example({"Alice": dict(UNSET), "Al": dict(CLONE)}))
+    @example(get_example({"Alice": {"description": "A note."}, "Al": dict(CLONE)}))
+    @example(get_example({"Carol": {"type": "ensemble", "members": ["Bob", "Al", "Bob"]}}))
+    @given(get_book())
+    def test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same(self, book):
+        lines, mapping, cards, scope = copy.deepcopy(book)
+        joined = get_joined_names(mapping)
+        before, after = [], []
+        for index, (name, text, instruct, edit) in enumerate(lines):
+            before += [{"speaker": name, "text": text, "instruct": instruct}, {"speaker": SEPARATOR, "text": f"Pause {index}.", "instruct": ""}]
+            after += [{"speaker": joined.get(name, name), "text": text + " Late." * (edit == "text"),
+                       "instruct": "loudly" if edit == "instruct" else instruct}, dict(before[-1])]
+        cards[SEPARATOR] = {**RYAN, "seed": 1}
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, "fsync"):  # the wait for the disk is most of the time
+            root = Path(folder)
+            manager, script = self.write_book(root, before, cards, scope)
             old_rows = manager.load_chunks()
-
-            kwargs = {}
-            if mapping:
-                kwargs = {
-                    "voice_config_path": str(vpath),
-                    "voice_mapping": mapping,
-                    "remap_voice_config": review_script._remapped_voice_config,
-                }
+            old_requests, old_voices = self.get_requests(manager, cards, old_rows)
             binding.publish_controlled_script_edit(
-                str(root), script_path.read_bytes(), _encode(after_entries), **kwargs,
-            )
-            after_rows = ProjectManager(str(root)).load_chunks()
-            after_voices = json.loads(vpath.read_text(encoding="utf-8"))
+                str(root), script.read_bytes(), json.dumps(after).encode("utf-8"), voice_config_path=manager.voice_config_path,
+                voice_mapping=mapping, remap_voice_config=review_script._remapped_voice_config)
+            new_cards = json.loads(Path(manager.voice_config_path).read_text(encoding="utf-8"))
+            rows = ProjectManager(folder).load_chunks()
+            new_requests, new_voices = self.get_requests(manager, new_cards, rows)
+            recordings = {row["uid"]: (root / row["audio_path"]).read_bytes().decode() for row in rows if row["status"] == "done"}
 
-            # Preimage / postimage uniqueness counts for each character line.
-            sources_by_target = {}
-            for v, r in resolved.items():
-                sources_by_target.setdefault(r, set()).add(v)
-            prev_keys = [(e["speaker"], e["text"]) for e in before_entries]
-            after_keys = [(e["speaker"], e["text"]) for e in after_entries]
+        self.assertEqual(len(old_rows), len(rows))
+        in_join = {*joined, *joined.values()}
+        in_circle = {index for index in range(len(old_rows)) if is_in_circle(cards, old_rows, index)}
+        for index, (old, row, entry) in enumerate(zip(old_rows, rows, after, strict=True)):
+            kept = row["status"] == "done"
+            same_request = old_requests[index] == new_requests[index]
+            edited = (before[index]["text"], before[index]["instruct"]) != (entry["text"], entry["instruct"])
+            unique = all([item["text"] for item in items].count(entry["text"]) == 1 for items in (before, after))
+            reached = bool(in_join & get_reached_names(cards, old["speaker"]))
+            event(f"kept={kept} reached={reached} edited={edited} same={same_request}")
+            if kept:
+                origin = next(i for i, item in enumerate(old_rows) if item["uid"] == row["uid"])
+                self.assertEqual((entry["speaker"], entry["text"], row["uid"]), (row["speaker"], row["text"], recordings[row["uid"]]))
+                # As before this repair: a finished line stays when its group had Al in it and nobody chose a voice for him.
+                unset_member = any(set((cards.get(item) or {}).get("members", ())) & {item for item in joined if cards.get(item) in NEVER_SET}
+                                   for item in get_reached_names(cards, old["speaker"]))
+                if not (unset_member and new_requests[index] == REFUSED and old["speaker"] == row["speaker"]):
+                    self.assertIn(old_requests[origin], (new_requests[index], REFUSED), "old audio on a line that sounds different now")
+                self.assertEqual({"found": row["uid"], "input_digest": get_speech_verification_chunk_digest(row)}, row["speech_verification"])
+            elif unique and not edited:
+                self.assertTrue(reached or index in in_circle, "a line that no join reaches lost its audio")
+                self.assertFalse(same_request and old_requests[index] != REFUSED, "the line sounds the same but lost its audio")
 
-            for pos in range(0, len(after_entries), 2):
-                old_row = old_rows[pos]
-                new_row = after_rows[pos]
-                old_e = before_entries[pos]
-                new_e = after_entries[pos]
-                g_sp, g_txt = new_e["speaker"], new_e["text"]
-                src_set = {g_sp, *sources_by_target.get(g_sp, ())}
-                prev_n = sum(1 for sp, t in prev_keys if sp in src_set and t == g_txt)
-                after_n = sum(1 for sp, t in after_keys if sp == g_sp and t == g_txt)
-                same_text_and_settings = (
-                    old_e["text"] == new_e["text"]
-                    and old_e.get("instruct", "") == new_e.get("instruct", "")
-                )
-                # Merging a variant into an existing canonical card must preserve the canonical card's sound.
-                self.assertEqual(_oracle_sound(voices[g_sp]), _oracle_sound(after_voices[g_sp]))
-                same_sound = _oracle_sound(voices[old_e["speaker"]]) == _oracle_sound(voices[g_sp])
-                expected_keep = (prev_n == 1 and after_n == 1 and same_text_and_settings and same_sound)
-
-                actual_keep = (new_row["status"] == "done" and new_row["uid"] == old_row["uid"])
-                self.assertEqual(
-                    expected_keep, actual_keep,
-                    f"pos={pos} old={old_e} new={new_e} mapping={mapping} "
-                    f"old_card={voices[old_e['speaker']]} new_card={after_voices[g_sp]}",
-                )
-                if actual_keep:
-                    self.assertEqual(old_audio[old_row["audio_path"]], (root / new_row["audio_path"]).read_bytes())
+        for name in set(NAMES) - set(joined):
+            old, new = old_voices[name], new_voices[name]
+            sources = [source for source, root in joined.items() if root == name and source in cards]
+            # The voices of a group change with the join: one voice less, or a group in the group, which generation refuses.
+            through_group = any((cards.get(item) or {}).get("type") == "ensemble" and in_join & get_reached_names(cards, item)
+                                for item in get_reached_names(cards, name))
+            # A link to a joined name that has no card leads nowhere, before and after.
+            link = next((item for item in get_link_path(cards, name)[1:] if item in cards.keys() & joined.keys() | set(joined.values())), None)
+            if through_group:
+                continue
+            if link is not None and name not in in_join:
+                self.assertEqual(new_voices[joined.get(link, link)], new, f"{name} does not follow the link to {link}")
+            elif cards.get(name, {}) not in NEVER_SET or name not in in_join:
+                self.assertEqual(old, new, f"{name} speaks with another voice")
+            elif sources:
+                # The first joined card that somebody chose, that can speak and that does not lead back to this character.
+                chosen = [old_voices[source] for source in sources if cards[source] not in NEVER_SET and old_voices[source] != REFUSED
+                          and not in_join & (get_reached_names(cards, source) - {source})]
+                self.assertIn(new, chosen[:1] or [old, *(old_voices[source] for source in sources)], f"{name} does not get a chosen voice")
 
 
 if __name__ == "__main__":

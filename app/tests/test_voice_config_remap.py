@@ -113,6 +113,13 @@ class ChosenVoiceTests(unittest.TestCase):
                 alice = {**self.UNSET, **sign}
                 self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(self.CLONE)})["Alice"])
 
+    def test_a_state_or_a_style_that_was_set_before_a_voice_is_not_lost(self):
+        states = {"versions": {"old": dict(self.SERENA)}, "version_timeline": [{"from_index": 0, "version_id": "old"}]}
+        self.assertEqual(states, self.join({"Alice": dict(states), "Al": dict(self.CLONE)})["Alice"])  # she speaks as Serena
+        for style in ({"character_style": "stern"}, {"versions": {"old": dict(self.SERENA)}}, {"narrator_strategy": "chapter"}):
+            with self.subTest(style):  # no voice yet
+                self.assertEqual({**self.CLONE, **style}, self.join({"Alice": dict(style), "Al": dict(self.CLONE)})["Alice"])
+
     def test_what_belongs_to_the_joined_voice_is_not_added_to_a_chosen_voice(self):
         for field, value in {"style_timeline": [{"from_index": 2, "character_style": "aged"}], "narrator_strategy": "chapter",
                              "version_timeline": [{"from_index": 2, "version_id": "old"}], "versions": {"old": {"voice": "Serena"}},
@@ -141,6 +148,16 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual(self.UNSET, self.join(cards)["Alice"])
                 alice = self.join(cards, {"Al": "Alice", "Allie": "Alice"})["Alice"]
                 self.assertEqual(self.CLONE, {key: value for key, value in alice.items() if key in review._CARD_VOICE_FIELDS})
+
+    def test_a_voice_that_cannot_speak_does_not_replace_one_that_does(self):
+        loop = {"Bob": {"alias_of": "Carol"}, "Carol": {"alias_of": "Bob"}}
+        for label, al, more in (("a link to nobody", {"alias_of": "Nobody"}, {}), ("a loop", {"alias_of": "Bob"}, loop),
+                                ("a member is gone", {"type": "ensemble", "members": ["Nobody"]}, {}),
+                                ("a seed that is no number", {**self.CLONE, "seed": "x"}, {}),
+                                ("a style that is no text", {**self.SERENA, "character_style": 5}, {})):
+            with self.subTest(label):
+                self.assertEqual(self.UNSET, self.join({"Alice": dict(self.UNSET), "Al": al, **more})["Alice"])
+                self.assertEqual(al, self.join({"Al": al, **more})["Alice"])  # no other voice: generation says what is wrong
 
     def test_the_voice_that_alice_was_linked_to_is_taken_whole(self):
         for label, cards, voice in (

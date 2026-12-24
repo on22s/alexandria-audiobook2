@@ -1893,7 +1893,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from speaker_identity import get_joined_names
+    from replaced_voice_lines import get_speaking_name
     from tts import VERSION_OVERLAY_EXCLUDED, get_ensemble_member_names, get_voice_alias, voice_category
+    from voice_candidates import get_refused_fields
 
     joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
     gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
@@ -1921,6 +1923,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
             seen |= names
         return any(joined.get(name, name) == root for name in names)
 
+    def can_speak(name):
+        """Whether generation can use the voice of `name`. One that it refuses must not replace a voice that works."""
+        return (get_speaking_name(name, cfg) is not None and not get_refused_fields(cfg[name])
+                and isinstance(cfg[name].get("character_style") or "", str))
+
     def get_joined_card(root):
         own, names = cfg.get(root), [name for name in joined if joined[name] == root]
         cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
@@ -1930,8 +1937,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
         chosen = linked is not None or _has_own_voice(own)
         if not chosen:
             # A name that stays in the script is still a character of its own. It only fills an empty place.
-            others = (get_linked_card(cfg[name], root) or cfg[name] for name in names if name in gone or own is None)
-            voice = next((card for card in others if _has_own_voice(card) and not speaks_through(card, root)), None)
+            voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(cfg[name])
+                          and can_speak(name) and not speaks_through(cfg[name], root)), None)
         if voice is None and own is None:
             if not cards:
                 return cfg[root] if root in cfg else cfg[names[0]]
