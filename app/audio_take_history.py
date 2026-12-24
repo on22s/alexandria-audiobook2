@@ -76,8 +76,11 @@ def _is_deferred_pending_entry(key, entry, snapshot, now):
     return _get_pending_stat_signature(entry) == saved_sig
 
 
-def _defer_pending_bundle(key, signature, *, retry_once=False, until_restart=False, log=None, tag=None, message=None, args=()):
-    """Defer a kept pending bundle for _PENDING_RETRY_SECONDS and log at most once per start."""
+def _defer_pending_bundle(key, signature, *, retry_once=False, until_restart=False, spent=0.0, log=None, tag=None, message=None, args=()):
+    """Defer a kept pending bundle for _PENDING_RETRY_SECONDS and log at most once per start.
+
+    After a try that took `spent` seconds the wait is at least 100 times as long:
+    comparing a long book's audio must not hold the book again every minute."""
     should_log = False
     with _DEFERRED_PENDING_LOCK:
         if len(_DEFERRED_PENDING) >= 1024 and key not in _DEFERRED_PENDING:
@@ -88,7 +91,7 @@ def _defer_pending_bundle(key, signature, *, retry_once=False, until_restart=Fal
             logged = logged | {tag}
             should_log = True
         first_transient = retry_once and existing is None
-        retry_at = 0.0 if first_transient else float('inf') if until_restart else time.monotonic() + _PENDING_RETRY_SECONDS
+        retry_at = 0.0 if first_transient else float('inf') if until_restart else time.monotonic() + max(_PENDING_RETRY_SECONDS, 100 * spent)
         _DEFERRED_PENDING[key] = (retry_at, signature, logged)
     if should_log and log is not None and message is not None:
         log.warning(message, *args)
@@ -792,20 +795,23 @@ class AudioTakeHistory:
             child_infos.append((child, info))
         if not child_infos:
             return []
+        hidden = {(info.st_dev, info.st_ino) for _, info in child_infos}
         rows = active_rows() if callable(active_rows) else active_rows
         live = {}
         for row in rows if isinstance(rows, list) else []:
             name = row.get('audio_path') if isinstance(row, dict) and row.get('status') == 'done' else None
             if type(name) is str and name:
                 try:
-                    info = os.lstat(root / name)
+                    info, played = os.lstat(root / name), os.stat(root / name)
                 except (OSError, ValueError):
                     continue
+                if (played.st_dev, played.st_ino) in hidden:
+                    return None  # this line plays the hidden file itself
                 live.setdefault(info.st_size, []).append((root / name, _version(info)))
         by_digest = {}
 
-        def get_digest(path, *, allow_empty=False):
-            with _open_regular(path, root, MAX_AUDIO_BYTES, allow_empty=allow_empty)[0] as stream:
+        def get_digest(path):
+            with _open_regular(path, root, MAX_AUDIO_BYTES)[0] as stream:
                 return _hash(stream, MAX_AUDIO_BYTES)[0]
 
         def get_live_with_digest(size):
@@ -823,7 +829,7 @@ class AudioTakeHistory:
         for child, info in child_infos:
             try:
                 if info.st_size in live:
-                    source = get_live_with_digest(info.st_size).get(get_digest(child, allow_empty=True))
+                    source = get_live_with_digest(info.st_size).get(get_digest(child))
                 elif cut:
                     # Only the file being written when the app stopped can be short.
                     return None
@@ -831,7 +837,7 @@ class AudioTakeHistory:
                     cut = True
                     source = next((item for size, items in live.items() if size > info.st_size
                                    for item in items if cls._is_copy_of_live(child, item[0], root)), None)
-                if source is None or os.path.samefile(child, source[0]):
+                if source is None:
                     return None
             except (OSError, ValueError):
                 return None
@@ -971,11 +977,13 @@ class AudioTakeHistory:
                             log=log, tag='unreadable_manifest',
                             message='Keeping unreadable pending retired bundle %s: %s', args=(entry.name, error))
                         continue
+                    started = time.monotonic()
                     try:
                         removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=False)
                     except (OSError, ValueError) as rm_error:
                         _defer_pending_bundle(
                             defer_key, _get_pending_stat_signature(entry), log=log, tag='manifestless_kept',
+                            spent=time.monotonic() - started,
                             message='Could not remove manifestless pending retired bundle %s: %s',
                             args=(entry.name, rm_error))
                         continue
@@ -1015,12 +1023,13 @@ class AudioTakeHistory:
                     continue
                 if active_book_token and document['book_token'] == active_book_token:
                     # The switch never happened. While every copy is still live there is nothing to list.
+                    started = time.monotonic()
                     try:
                         removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=True)
                     except (OSError, ValueError) as rm_error:
                         _defer_pending_bundle(
                             defer_key, _get_pending_stat_signature(entry),
-                            retry_once=True,
+                            retry_once=True, spent=time.monotonic() - started,
                             log=log, tag='duplicate_failed',
                             message='Keeping pending retired bundle %s: duplicate verification failed (%s).',
                             args=(entry.name, rm_error))

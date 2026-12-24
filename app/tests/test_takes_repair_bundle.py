@@ -1485,7 +1485,8 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                 self.assertEqual(3, len(list((root / 'voicelines').glob('*.wav'))))
 
         # One byte differs, a live take changed after the comparison, or no finished line has the audio: nothing is removed.
-        for case in ('copy differs', 'live changes', 'subfolder', 'line is pending again', 'the line plays the hidden file'):
+        for case in ('copy differs', 'live changes', 'subfolder', 'line is pending again', 'the line plays the hidden file',
+                     'a second line plays the hidden file'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 folder = self._write_pending_of_three(root, switch=False)
@@ -1501,15 +1502,18 @@ class RetiredTakeHistoryTests(unittest.TestCase):
 
                 if case == 'subfolder':
                     (folder / 'zz').mkdir()
-                if case in ('line is pending again', 'the line plays the hidden file'):
+                if case in ('line is pending again', 'the line plays the hidden file', 'a second line plays the hidden file'):
                     rows = json.loads((root / 'chunks.json').read_text(encoding='utf-8'))
                     if case == 'line is pending again':
                         rows[0]['status'] = 'pending'
                     else:
                         live = root / rows[0]['audio_path']
                         hidden = next(wav for wav in folder.glob('*.wav') if wav.read_bytes() == live.read_bytes())
-                        live.unlink()
-                        rows[0]['audio_path'] = str(hidden.relative_to(root))
+                        if case == 'a second line plays the hidden file':
+                            rows.append({**rows[0], 'uid': 'second'})
+                        else:
+                            live.unlink()
+                        rows[-1 if case.startswith('a second') else 0]['audio_path'] = str(hidden.relative_to(root))
                     (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
                 if case == 'copy differs':
                     wav = sorted(folder.glob('*.wav'))[1]
@@ -1545,7 +1549,7 @@ class RetiredTakeHistoryTests(unittest.TestCase):
         from book_state_transaction import ensure_book_state
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self._write_pending_of_three(root, switch=False)
+            folder = self._write_pending_of_three(root, switch=False)
             real_unlink, removed = Path.unlink, []
 
             def held(path, *args, **kwargs):
@@ -1558,12 +1562,54 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             with patch.object(Path, 'unlink', held), ensure_book_state(str(root)):
                 pass
             self.assertEqual(1, len(removed))
-            _write_wav(root / 'voicelines/0.wav')          # the user makes the line again
+            # The user makes a line again whose copy is still there (the names of the copies are random).
+            kept = next(folder.glob('*.wav')).read_bytes()
+            _write_wav(next(live for live in (root / 'voicelines').glob('*.wav') if live.read_bytes() == kept))
             import audio_take_history
             audio_take_history._DEFERRED_PENDING.clear()
             with ensure_book_state(str(root)):
                 pass
             self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+
+    def test_a_live_take_that_cannot_be_read_does_not_stop_the_comparison(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            unreadable = root / 'voicelines/0.wav'
+            next(copy for copy in folder.glob('*.wav') if copy.read_bytes() == unreadable.read_bytes()).unlink()
+            real_open = audio_take_history._open_regular
+
+            def refuse(path, *args, **kwargs):
+                if Path(path).name == unreadable.name:
+                    raise PermissionError(13, 'in use')
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(audio_take_history, '_open_regular', refuse), ensure_book_state(str(root)):
+                pass
+            self.assertFalse(folder.exists())
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+
+    def test_a_take_that_changes_while_its_folder_is_removed_keeps_its_copy(self):
+        from book_state_transaction import ensure_book_state
+        real_unlink = Path.unlink
+        for has_manifest in (True, False):
+            with self.subTest(has_manifest=has_manifest), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                if not has_manifest:
+                    (folder / 'manifest.json').unlink()
+
+                def change_takes(path, *args, folder=folder, root=root, **kwargs):
+                    real_unlink(path, *args, **kwargs)
+                    if path.parent == folder and path.suffix == '.wav':
+                        for live in (root / 'voicelines').glob('*.wav'):
+                            live.write_bytes(live.read_bytes()[:-1] + b'\x55')
+
+                with patch.object(Path, 'unlink', change_takes), ensure_book_state(str(root)):
+                    pass
+                self.assertEqual(2, len(list(folder.glob('*.wav'))))
 
     def test_a_leftover_that_stays_is_compared_once_and_each_live_take_is_read_once(self):
         import audio_take_history
@@ -1586,6 +1632,48 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             self.assertEqual(3, len(list(folder.glob('*.wav'))))
             self.assertEqual({'0.wav': 1, '1.wav': 1, '2.wav': 1},
                              {name: opened.count(name) for name in ('0.wav', '1.wav', '2.wav')})
+
+    def test_a_folder_that_cannot_be_removed_waits_longer_when_the_comparison_is_slow(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        real_sources, real_unlink = AudioTakeHistory._get_live_sources, Path.unlink
+        # A manifest folder is tried twice at once, then waits. Comparing takes 0.1 s or 8 s here.
+        for has_manifest, seconds, wait in ((True, 0.1, 60), (True, 8, 800), (False, 0.1, 60), (False, 8, 800)):
+            with self.subTest(has_manifest=has_manifest, seconds=seconds), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                if not has_manifest:
+                    (folder / 'manifest.json').unlink()
+                audio_take_history._DEFERRED_PENDING.clear()
+                now, compared = [1000.0], []
+
+                def compare(children, base, rows, now=now, compared=compared, seconds=seconds):
+                    now[0] += seconds
+                    compared.append(now[0])
+                    return real_sources(children, base, rows)
+
+                def held(path, *args, folder=folder, **kwargs):
+                    if path.parent == folder:
+                        raise PermissionError(13, 'in use')
+                    return real_unlink(path, *args, **kwargs)
+
+                with patch.object(audio_take_history.time, 'monotonic', lambda now=now: now[0]), \
+                     patch.object(AudioTakeHistory, '_get_live_sources', staticmethod(compare)):
+                    with patch.object(Path, 'unlink', held):
+                        for _ in range(3):
+                            with ensure_book_state(str(root)):
+                                pass
+                        tries = 2 if has_manifest else 1
+                        self.assertEqual(tries, len(compared))
+                        now[0] += wait - 1
+                        with ensure_book_state(str(root)):
+                            pass
+                        self.assertEqual(tries, len(compared))
+                    now[0] += 2
+                    with ensure_book_state(str(root)):
+                        pass
+                self.assertEqual(tries + 1, len(compared))
+                self.assertFalse(folder.exists())
 
     def test_a_bundle_that_stays_is_looked_at_once_a_minute_and_never_stops_the_book(self):
         import logging

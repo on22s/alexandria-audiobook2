@@ -150,6 +150,12 @@ def _is_state_different(first, second):
     return get_age_distance(first_age, second_age) >= STATE_CHANGE_BANDS
 
 
+def _is_refuted_by_own_lines(state, entries):
+    """True when most lines of a state name another gender or a far age: the other trait only settled late."""
+    gender, age = _get_modal_state([(e["speaker_gender"], e["speaker_age_group"]) for e in entries])
+    return gender not in ("unknown", state[0]) or get_age_distance(age, state[1]) >= STATE_CHANGE_BANDS
+
+
 def _get_settled_states(lines):
     """-> [((gender, age), start)] for one character's lines in order, `start`
     indexing `lines`: the first state from its first PERSIST_LINES known lines,
@@ -182,15 +188,18 @@ def _get_settled_states(lines):
         elif (current_gender, current_age) != states[-1][0]:
             states.append(((current_gender, current_age), index))
     # Gender and age can settle a few lines apart. Any intermediate mix that
-    # lasts fewer than PERSIST_LINES known lines belongs to the next state, not
-    # a voice of its own; and a collapsed transition whose age is only one band
-    # off (with the same gender) never becomes a new voice.
+    # lasts fewer than PERSIST_LINES known lines, or that most of its own lines
+    # contradict, belongs to the next state, not a voice of its own; and a
+    # collapsed transition whose age is only one band off (with the same
+    # gender) never becomes a new voice.
     position = {index: number for number, (index, _) in enumerate(known)}
     merged = states[:1]
     merged_start = None
     for number, (state, index) in enumerate(states[1:], 1):
         following = states[number + 1][1] if number + 1 < len(states) else None
-        if following is not None and position[following] - position[index] < PERSIST_LINES:
+        if following is not None and (
+                position[following] - position[index] < PERSIST_LINES
+                or _is_refuted_by_own_lines(state, [entry for _, entry in known[position[index]:position[following]]])):
             if merged_start is None:
                 merged_start = index
             continue

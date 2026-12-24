@@ -184,6 +184,13 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual([(0, "female", "child"), (20, "male", "adult")],
                          [(row["from_entry"], row["gender"], row["age_group"])
                           for row in st.get_state_timeline(with_blanks)["X"]])
+        # Gender and age change on one line; two stray labels let one of them settle ten lines later. Still one change.
+        for stray in (("female", "adult"), ("male", "child")):
+            both = [_line("male", "adult")] * 30 + [
+                _line(*(stray if number in (5, 14) else ("female", "child"))) for number in range(40)]
+            self.assertEqual([(0, "male", "adult"), (30, "female", "child")],
+                             [(row["from_entry"], row["gender"], row["age_group"])
+                              for row in st.get_state_timeline(both)["X"]])
         # Chained short intermediate states that collapse to the same gender and a 1-band age offset
         # (young_adult -> adult) must not emit a new voice state.
         one_band_collapse = (
