@@ -805,12 +805,13 @@ class UnclosedSkipTagTests(unittest.TestCase):
                 self.assertIn('Tail & more.', plain)
                 if isinstance(result, tuple):
                     self.assertIn('anchor', result[1])
-        # Unrelated incomplete EOF tags keep feed-only semantics.
+        # Under HTML5 (Firefox / Lexbor), bare '<' and '</' at EOF are literal
+        # text characters in data state rather than dropped incomplete tags.
         for tail in ('</', '<'):
             with self.subTest(tail=tail):
                 tagged = '<html><body><p>Before.</p><p>tail' + tail
                 self.assertEqual(
-                    'First readable chapter.\n\nBefore.\n\ntail\n\n'
+                    f'First readable chapter.\n\nBefore.\n\ntail{tail}\n\n'
                     'Final readable chapter.',
                     extract(make_epub(tagged, middle_media_type='text/html')))
         # Genuinely unclosed skipped elements are still rejected, even in

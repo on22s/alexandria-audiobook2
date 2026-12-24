@@ -307,26 +307,38 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
     def test_genuinely_non_xhtml_text_html_chapter_still_refuses(self):
         source = _make_single_chapter_epub(
             'text/html', '<html><body><p>No XHTML namespace.</p></body></html>')
-        with self.assertRaisesRegex(
-                ValueError, 'Spine document is not in the XHTML namespace'):
-            build_epub_readaloud(
-                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
-                audio_filename="audiobook.mp3",
-                script_entries=[{"index": 0, "prepared_text": "No XHTML namespace.",
-                                 "start_frame": 0, "end_frame": 24000,
-                                 "sample_rate": 24000}])
+        entries = [{"index": 0, "prepared_text": "No XHTML namespace.",
+                    "start_frame": 0, "end_frame": 24000, "sample_rate": 24000}]
+        # With selectolax HTML5 parsing, valid text/html without xmlns now exports cleanly.
+        built, _ = build_epub_readaloud(
+            retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+            audio_filename="audiobook.mp3", script_entries=entries)
+        validate_epub_readaloud(built)
+        # On legacy fallback (selectolax hidden), the old namespace refusal remains.
+        with mock.patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')):
+            with self.assertRaisesRegex(
+                    ValueError, 'Spine document is not in the XHTML namespace'):
+                build_epub_readaloud(
+                    retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                    audio_filename="audiobook.mp3", script_entries=entries)
 
     def test_malformed_text_html_chapter_still_refuses(self):
         source = _make_single_chapter_epub(
             'text/html',
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed')
-        with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
-            build_epub_readaloud(
-                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
-                audio_filename="audiobook.mp3",
-                script_entries=[{"index": 0, "prepared_text": "Unclosed",
-                                 "start_frame": 0, "end_frame": 24000,
-                                 "sample_rate": 24000}])
+        entries = [{"index": 0, "prepared_text": "Unclosed",
+                    "start_frame": 0, "end_frame": 24000, "sample_rate": 24000}]
+        # With selectolax HTML5 parsing, unclosed tags in text/html now export cleanly.
+        built, _ = build_epub_readaloud(
+            retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+            audio_filename="audiobook.mp3", script_entries=entries)
+        validate_epub_readaloud(built)
+        # On legacy fallback (selectolax hidden), malformed text/html still refuses.
+        with mock.patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')):
+            with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
+                build_epub_readaloud(
+                    retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                    audio_filename="audiobook.mp3", script_entries=entries)
 
     def test_blank_media_type_only_spine_item_is_not_narrated(self):
         # #2554: extraction skips a blank declaration, so export skips it
