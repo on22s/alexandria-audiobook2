@@ -211,10 +211,10 @@ class SavedSignLayoutTests(unittest.TestCase):
 
     def test_books_with_a_heart_in_a_take_export_with_word_timing(self):
         """The aligner gets the words that match the EPUB: a saved take of "❤️" is silent, a new one says "heart"."""
-        _, paragraphs, saved = SAVED[-1]
+        _, saved_book, saved = SAVED[-1]
         new_book = ["He left.", "――☆――", "I ❤️ you!"], ["He left.", "I ❤️ you!", LAST["text"]]
         worker = Path(__file__).parent / "fixtures" / "qwen_fake_worker.py"
-        for paragraphs, texts in ((paragraphs, [text for text, _ in saved]), new_book):
+        for paragraphs, texts in ((saved_book, [text for text, _ in saved]), new_book):
             with self.subTest(texts=texts), tempfile.TemporaryDirectory() as tmp:
                 with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub([paragraphs])):
                     test_readalong_r4._setup_epub_book(tmp, texts)
@@ -222,7 +222,7 @@ class SavedSignLayoutTests(unittest.TestCase):
                 timing = {**ready, "timing_mode": "qwen", "device": "cpu", "language": "English", "dtype": "float32",
                           "capability": ready}
                 with patch.object(qwen_runtime, "get_qwen_worker_command", lambda _: [sys.executable, str(worker)]), \
-                        patch.object(qwen_runtime, "get_qwen_capability", lambda _: ready), \
+                        patch.object(qwen_runtime, "get_qwen_capability", return_value=ready), \
                         patch.dict(os.environ, {"ALEXANDRIA_QWEN_MODEL": ready["model_dir"]}):
                     ok, message = build_epub_export(ProjectManager(tmp), lambda: False, timing=timing)
                 self.assertTrue(ok, message)
