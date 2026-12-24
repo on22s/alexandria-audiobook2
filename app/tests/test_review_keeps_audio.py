@@ -525,6 +525,19 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         self.assertEqual(1, len(rows4))
         self.assert_reset(rows4[0], book4.rows)
 
+        # Editor already changed the row's speaker away from the script's speaker -> must reset
+        def edit_speaker_in_editor(_root, rows, _token):
+            rows[2]["speaker"] = "Alice"
+
+        book5 = self.seed_book(
+            self.before,
+            {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)},
+            modify_rows=edit_speaker_in_editor,
+        )
+        rows5 = self.publish_review(book5, self.after, {"Al": "Alice"})
+        self.assert_kept(book5, rows5[0], book5.rows[0], "Alice")
+        self.assert_reset(rows5[2], book5.rows)
+
     def test_chain_partial_mismatch_ensemble_timeline_and_narrator_settings(self):
         # Chain A -> B -> C where A had a different voice, B and C matched
         before = [

@@ -133,6 +133,18 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
             "Al": {"type": "custom", "voice": "Ryan", "seed": 42, "ref_text": "old ref", "character_style": ""},
         },
     ))
+    @example((
+        ["Alice", "Al"],
+        ["Line 0 text.", "Line 1 text."],
+        ["", ""],
+        ["none", "none"],
+        {"Al": "Alice"},
+        {
+            SEP_SPEAKER: {"type": "custom", "voice": "Ryan", "seed": 1},
+            "Alice": {"type": "custom", "voice": "Ryan", "seed": 42},
+            "Al": {"type": "custom", "voice": "Ryan", "seed": 42, "character_style": "whispering"},
+        },
+    ))
     @given(scenario=merge_scenario_strategy())
     def test_line_keeps_audio_iff_unique_origin_and_same_sound_text_and_settings(self, scenario):
         speakers, texts, instructs, edit_flags, mapping, voices = scenario
@@ -221,7 +233,9 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
                     old_e["text"] == new_e["text"]
                     and old_e.get("instruct", "") == new_e.get("instruct", "")
                 )
-                same_sound = _oracle_sound(voices[old_e["speaker"]]) == _oracle_sound(after_voices[g_sp])
+                # Merging a variant into an existing canonical card must preserve the canonical card's sound.
+                self.assertEqual(_oracle_sound(voices[g_sp]), _oracle_sound(after_voices[g_sp]))
+                same_sound = _oracle_sound(voices[old_e["speaker"]]) == _oracle_sound(voices[g_sp])
                 expected_keep = (prev_n == 1 and after_n == 1 and same_text_and_settings and same_sound)
 
                 actual_keep = (new_row["status"] == "done" and new_row["uid"] == old_row["uid"])
