@@ -5465,6 +5465,35 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                 else:
                     for error in staging['errors']:
                         logger.warning('Export staging recovery: %s', error)
+            if _has_book_entry(root, 'retired_take_history'):
+                from audio_take_history import AudioTakeHistory
+                try:
+                    history = AudioTakeHistory(str(root))
+                    if history.has_pending_retired_bundles():
+                        active_token = None
+                        try:
+                            active_token = get_book_operation_token(str(root))
+                        except (OSError, ValueError):
+                            active_token = None
+
+                        def _load_active_rows():
+                            chunks_path = root / 'chunks.json'
+                            from chunk_status_journal import get_chunk_status_journal_path
+                            journal_path = Path(get_chunk_status_journal_path(chunks_path))
+                            if not (chunks_path.exists() or journal_path.exists()):
+                                return None
+                            from project import ProjectManager
+                            try:
+                                return ProjectManager(
+                                    str(root), create_audio_dir=False).read_saved_chunk_rows()
+                            except (OSError, ValueError, RecursionError):
+                                return None
+
+                        history.reconcile_pending_retired_bundles(
+                            active_book_token=active_token,
+                            load_active_rows=_load_active_rows if active_token is not None else None)
+                except (OSError, ValueError, RecursionError) as error:
+                    logger.warning('Retired take history recovery: %s', error)
         elif _has_book_transaction(root):
             if get_book_journal_status(root) == 'legacy':
                 raise BookJournalMigrationRequired(

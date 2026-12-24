@@ -1,6 +1,7 @@
 """Bounded, explicit immutable snapshots; chunk metadata alone selects audio."""
 from contextlib import contextmanager, ExitStack
 import copy
+import errno
 import hashlib
 import json
 import logging
@@ -10,6 +11,7 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 import uuid
 
@@ -29,8 +31,75 @@ MAX_METADATA_DEPTH = 64
 RETIRED_HISTORY_DIR = 'retired_take_history'
 MAX_RETIRED_BUNDLES = 512
 _VERSION = re.compile(r'[0-9a-f]{32}')
+_PENDING_BUNDLE = re.compile(r'^\.pending-([0-9a-f]{32})$')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg'}
+# A pending bundle that recovery had to leave in place is looked at again after
+# this many seconds (or immediately if its folder/manifest stat changes), rather
+# than paying recovery I/O on every book operation. Warnings are logged once per
+# process start for each (bundle, reason).
+_PENDING_RETRY_SECONDS = 60.0
+_DEFERRED_PENDING_LOCK = threading.Lock()
+_DEFERRED_PENDING: dict[tuple[str, str, int], tuple[float, tuple | None, frozenset[str]]] = {}
+
+
+def _get_pending_stat_signature(entry):
+    """Cheap stat-only fingerprint of a pending bundle and its manifest."""
+    try:
+        dir_info = os.lstat(entry)
+    except OSError:
+        return None
+    dir_sig = (dir_info.st_mode, dir_info.st_ino, dir_info.st_mtime_ns, dir_info.st_ctime_ns)
+    if not stat.S_ISDIR(dir_info.st_mode):
+        return (dir_sig, None)
+    try:
+        man_info = os.lstat(entry / 'manifest.json')
+        man_sig = (man_info.st_mode, man_info.st_ino, man_info.st_size,
+                   man_info.st_mtime_ns, man_info.st_ctime_ns)
+    except OSError as exc:
+        man_sig = ('errno', exc.errno)
+    return (dir_sig, man_sig)
+
+
+def _get_deferred_pending_snapshot():
+    with _DEFERRED_PENDING_LOCK:
+        return dict(_DEFERRED_PENDING)
+
+
+def _is_deferred_pending_entry(key, entry, snapshot, now):
+    state = snapshot.get(key)
+    if state is None:
+        return False
+    retry_at, saved_sig, _logged = state
+    if now >= retry_at or saved_sig is None:
+        return False
+    return _get_pending_stat_signature(entry) == saved_sig
+
+
+def _defer_pending_bundle(key, signature, *, retry_once=False, until_restart=False, spent=0.0, log=None, tag=None, message=None, args=()):
+    """Defer a kept pending bundle for _PENDING_RETRY_SECONDS and log at most once per start.
+
+    After a try that took `spent` seconds the wait is at least 100 times as long:
+    comparing a long book's audio must not hold the book again every minute."""
+    should_log = False
+    with _DEFERRED_PENDING_LOCK:
+        if len(_DEFERRED_PENDING) >= 1024 and key not in _DEFERRED_PENDING:
+            _DEFERRED_PENDING.clear()
+        existing = _DEFERRED_PENDING.get(key)
+        logged = existing[2] if existing is not None else frozenset()
+        if tag is not None and tag not in logged:
+            logged = logged | {tag}
+            should_log = True
+        first_transient = retry_once and existing is None
+        retry_at = 0.0 if first_transient else float('inf') if until_restart else time.monotonic() + max(_PENDING_RETRY_SECONDS, 100 * spent)
+        _DEFERRED_PENDING[key] = (retry_at, signature, logged)
+    if should_log and log is not None and message is not None:
+        log.warning(message, *args)
+
+
+def _clear_deferred_pending_bundle(key):
+    with _DEFERRED_PENDING_LOCK:
+        _DEFERRED_PENDING.pop(key, None)
 
 
 class TakeAudioOutsideSnapshotBounds(ValueError):
@@ -264,7 +333,8 @@ class AudioTakeHistory:
                     or type(row.get('captured')) is not dict
                     or type(row.get('created')) not in (int, float) or not 0 <= row['created'] <= 253402300799
                     or type(row.get('bytes')) is not int or not 0 < row['bytes'] <= MAX_AUDIO_BYTES
-                    or row.get('suffix') not in _SUFFIXES or row['version'] in seen):
+                    or type(row.get('suffix')) is not str or row['suffix'] not in _SUFFIXES
+                    or row['version'] in seen):
                 raise ValueError('Take history record is invalid; existing audio was preserved.')
             seen.add(row['version']); total += row['bytes']
             key = (row['book_token'], row['uid']); counts[key] = counts.get(key, 0) + 1
@@ -388,7 +458,7 @@ class AudioTakeHistory:
         expected_keys = {'version', 'bundle_id', 'read_only', 'created', 'reason',
                          'book_token', 'book_label', 'records'}
         if (type(document) is not dict or set(document) != expected_keys
-                or document['version'] != 1
+                or type(document['version']) is not int or document['version'] != 1
                 or document['read_only'] is not True
                 or type(document['bundle_id']) is not str
                 or document['bundle_id'] != expected_bundle_id
@@ -420,7 +490,8 @@ class AudioTakeHistory:
                     or type(row.get('created')) not in (int, float)
                     or not 0 <= row['created'] <= 253402300799
                     or type(row.get('bytes')) is not int or not 0 < row['bytes'] <= MAX_AUDIO_BYTES
-                    or row.get('suffix') not in _SUFFIXES or row['version'] in seen):
+                    or type(row.get('suffix')) is not str or row['suffix'] not in _SUFFIXES
+                    or row['version'] in seen):
                 raise ValueError('Retired take history record is invalid.')
             seen.add(row['version'])
             total += row['bytes']
@@ -661,6 +732,327 @@ class AudioTakeHistory:
         except BaseException:
             staged.abort()
             raise
+
+    @staticmethod
+    def _is_plain_pending_dir(entry, root):
+        info = entry.lstat()
+        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        if (stat.S_ISLNK(info.st_mode)
+                or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)
+                or not stat.S_ISDIR(info.st_mode)):
+            return False
+        _ensure_plain_path(entry, root)
+        return True
+
+    @staticmethod
+    def _is_plain_regular_child(child):
+        child_info = child.lstat()
+        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        if (stat.S_ISLNK(child_info.st_mode)
+                or (reparse and getattr(child_info, 'st_file_attributes', 0) & reparse)
+                or not stat.S_ISREG(child_info.st_mode)):
+            return None
+        return child_info
+
+    @staticmethod
+    def _is_manifest_confirmed_missing(pending_dir):
+        """True only when pending_dir is readable and manifest.json is proven absent (ENOENT)."""
+        manifest_path = pending_dir / 'manifest.json'
+        try:
+            os.lstat(manifest_path)
+            return False
+        except FileNotFoundError as exc:
+            if exc.errno != errno.ENOENT:
+                return False
+        except OSError:
+            return False
+        try:
+            names = {child.name for child in pending_dir.iterdir()}
+        except OSError:
+            return False
+        return 'manifest.json' not in names
+
+    @staticmethod
+    def _is_copy_of_live(child, live_path, root):
+        """True when child is the live file, or its first part (a crash cuts the last copy short)."""
+        with _open_regular(child, root, MAX_AUDIO_BYTES, allow_empty=True)[0] as copy, \
+                _open_regular(live_path, root, MAX_AUDIO_BYTES)[0] as live:
+            while block := copy.read(1024**2):
+                if live.read(len(block)) != block:
+                    return False
+        return True
+
+    @classmethod
+    def _get_live_sources(cls, children, root, active_rows):
+        """-> [(child, version, live path, live version)] proving no child holds the only copy, else None."""
+        child_infos = []
+        for child in children:
+            if child.name == 'manifest.json':
+                return None
+            info = cls._is_plain_regular_child(child)
+            if info is None:
+                return None
+            child_infos.append((child, info))
+        if not child_infos:
+            return []
+        hidden = {(info.st_dev, info.st_ino) for _, info in child_infos}
+        rows = active_rows() if callable(active_rows) else active_rows
+        live = {}
+        for row in rows if isinstance(rows, list) else []:
+            name = row.get('audio_path') if isinstance(row, dict) and row.get('status') == 'done' else None
+            if type(name) is str and name:
+                try:
+                    info, played = os.lstat(root / name), os.stat(root / name)
+                except (OSError, ValueError):
+                    continue
+                if (played.st_dev, played.st_ino) in hidden:
+                    return None  # this line plays the hidden file itself
+                live.setdefault(info.st_size, []).append((root / name, _version(info)))
+        by_digest = {}
+
+        def get_digest(path):
+            with _open_regular(path, root, MAX_AUDIO_BYTES)[0] as stream:
+                return _hash(stream, MAX_AUDIO_BYTES)[0]
+
+        def get_live_with_digest(size):
+            # Many takes have the same length: read each live take once, not once for each copy.
+            if size not in by_digest:
+                found = by_digest[size] = {}
+                for item in live[size]:
+                    try:
+                        found.setdefault(get_digest(item[0]), item)
+                    except (OSError, ValueError):
+                        continue
+            return by_digest[size]
+
+        proof, cut = [], False
+        for child, info in child_infos:
+            try:
+                if info.st_size in live:
+                    source = get_live_with_digest(info.st_size).get(get_digest(child))
+                elif cut:
+                    # Only the file being written when the app stopped can be short.
+                    return None
+                else:
+                    cut = True
+                    source = next((item for size, items in live.items() if size > info.st_size
+                                   for item in items if cls._is_copy_of_live(child, item[0], root)), None)
+                if source is None:
+                    return None
+            except (OSError, ValueError):
+                return None
+            proof.append((child, _version(info), *source))
+        return proof
+
+    @classmethod
+    def _remove_copies_of_live(cls, entry, root, active_rows, *, has_manifest):
+        """Remove a .pending-<id> folder while the live takes still hold all its audio -> False if they don't.
+
+        The manifest goes first: a removal that stops half way leaves a folder
+        without a manifest, never a listed bundle with holes."""
+        manifest = entry / 'manifest.json'
+        children = [child for child in sorted(entry.iterdir()) if child != manifest]
+        proof = cls._get_live_sources(children, root, active_rows)
+        if proof is None:
+            return False
+
+        def ensure_unchanged(child, version, live_path, live_version):
+            if not has_manifest and os.path.lexists(manifest):
+                raise ValueError('Pending retired bundle manifest appeared before removal.')
+            if _version(child.lstat()) != version or _version(live_path.lstat()) != live_version:
+                raise ValueError('Pending retired bundle or its live take changed before removal.')
+
+        for item in proof:
+            ensure_unchanged(*item)
+        if has_manifest:
+            manifest.unlink()
+        for item in proof:
+            ensure_unchanged(*item)
+            item[0].unlink()
+        entry.rmdir()
+        return True
+
+    def _pending_defer_key(self, entry):
+        return (os.path.realpath(str(self.retired_directory)), entry.name, entry.lstat().st_ino)
+
+    def has_pending_retired_bundles(self, *, include_deferred: bool = False):
+        """Return True when retired_take_history contains any actionable .pending-<id> entry."""
+        if not os.path.lexists(self.retired_directory):
+            return False
+        _ensure_plain_path(self.retired_directory, self.root)
+        if not self.retired_directory.is_dir():
+            return False
+        try:
+            entries = list(self.retired_directory.iterdir())
+        except OSError:
+            return False
+        retired_real = os.path.realpath(str(self.retired_directory))
+        snapshot = _get_deferred_pending_snapshot()
+        now = time.monotonic()
+        for entry in entries:
+            if not _PENDING_BUNDLE.fullmatch(entry.name):
+                continue
+            if not include_deferred:
+                try:
+                    key = (retired_real, entry.name, entry.lstat().st_ino)
+                except OSError:
+                    return True
+                if _is_deferred_pending_entry(key, entry, snapshot, now):
+                    continue
+            return True
+        return False
+
+    def _read_pending_retired_manifest(self, pending_dir, bundle_id):
+        manifest_path = pending_dir / 'manifest.json'
+        stream, info = _open_regular(manifest_path, self.root, MAX_MANIFEST_BYTES)
+        with stream:
+            data = stream.read(info.st_size + 1)
+            if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
+                raise ValueError('Pending retired bundle manifest changed while reading.')
+        return self._validate_retired_manifest(json.loads(data), bundle_id)
+
+    def reconcile_pending_retired_bundles(self, *, active_book_token=None, active_rows=None, load_active_rows=None):
+        """Commit or clean up crash-leftover .pending-<id> retired bundles (#3913).
+
+        Caller holds the book-operation lock after book recovery finishes.
+        A bundle with a readable manifest is committed atomically, even if one
+        of its files is damaged or extra files exist (opening a take verifies
+        its digest). Only folders proven to have no manifest (crash during copy
+        before manifest write) whose every byte is still in a live take, and
+        duplicates whose every take is live with identical content verified
+        right before unlink, are removed.
+        """
+        result: dict[str, list[str]] = {'committed': [], 'discarded': [], 'removed_incomplete': []}
+        if not self.has_pending_retired_bundles():
+            return result
+        log = logging.getLogger(__name__)
+        changed = False
+        rows_loaded = active_rows is not None
+        cached_rows = active_rows
+
+        def get_active_rows():
+            nonlocal rows_loaded, cached_rows
+            if not rows_loaded:
+                rows_loaded = True
+                if load_active_rows is not None:
+                    cached_rows = load_active_rows()
+            return cached_rows
+
+        with self._retired_lock():
+            try:
+                entries = sorted(self.retired_directory.iterdir(), key=lambda item: item.name)
+            except OSError as error:
+                log.warning('Could not list retired take history for recovery: %s', error)
+                return result
+            snapshot = _get_deferred_pending_snapshot()
+            now = time.monotonic()
+            for entry in entries:
+                match = _PENDING_BUNDLE.fullmatch(entry.name)
+                if not match:
+                    continue
+                bundle_id = match.group(1)
+                try:
+                    defer_key = self._pending_defer_key(entry)
+                    if _is_deferred_pending_entry(defer_key, entry, snapshot, now):
+                        continue
+                    sig = _get_pending_stat_signature(entry)
+                    if not self._is_plain_pending_dir(entry, self.root):
+                        _defer_pending_bundle(
+                            defer_key, sig, log=log, tag='non_dir',
+                            message='Skipping non-directory pending retired bundle %s.', args=(entry.name,))
+                        continue
+                except (OSError, ValueError):
+                    log.warning('Skipping invalid pending retired bundle %s.', entry.name)
+                    continue
+                try:
+                    document = self._read_pending_retired_manifest(entry, bundle_id)
+                except (OSError, ValueError, RecursionError) as error:
+                    # The manifest is written last, before the book changes.
+                    # Delete only when manifest.json is proven absent (ENOENT)
+                    # on a readable directory; any other error keeps the folder.
+                    if not self._is_manifest_confirmed_missing(entry):
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry),
+                            retry_once=isinstance(error, OSError),
+                            log=log, tag='unreadable_manifest',
+                            message='Keeping unreadable pending retired bundle %s: %s', args=(entry.name, error))
+                        continue
+                    started = time.monotonic()
+                    try:
+                        removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=False)
+                    except (OSError, ValueError) as rm_error:
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry), log=log, tag='manifestless_kept',
+                            spent=time.monotonic() - started,
+                            message='Could not remove manifestless pending retired bundle %s: %s',
+                            args=(entry.name, rm_error))
+                        continue
+                    if removed:
+                        _clear_deferred_pending_bundle(defer_key)
+                        result['removed_incomplete'].append(bundle_id)
+                        changed = True
+                    else:
+                        # Time does not change this answer, so don't compare all its audio every minute.
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry), until_restart=True,
+                            log=log, tag='manifestless_kept',
+                            message='Keeping pending retired bundle %s without a manifest: it holds audio that no live take has.',
+                            args=(entry.name,))
+                    continue
+                final_dir = self.retired_directory / bundle_id
+                try:
+                    os.lstat(final_dir)
+                except FileNotFoundError as exc:
+                    if exc.errno != errno.ENOENT:
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry), log=log, tag='target_stat',
+                            message='Keeping pending retired bundle %s: cannot inspect target (%s).',
+                            args=(entry.name, exc))
+                        continue
+                except OSError as exc:
+                    _defer_pending_bundle(
+                        defer_key, _get_pending_stat_signature(entry), log=log, tag='target_stat',
+                        message='Keeping pending retired bundle %s: cannot inspect target (%s).',
+                        args=(entry.name, exc))
+                    continue
+                else:
+                    _defer_pending_bundle(
+                        defer_key, _get_pending_stat_signature(entry), log=log, tag='target_exists',
+                        message='Skipping pending retired bundle %s because target already exists.',
+                        args=(entry.name,))
+                    continue
+                if active_book_token and document['book_token'] == active_book_token:
+                    # The switch never happened. While every copy is still live there is nothing to list.
+                    started = time.monotonic()
+                    try:
+                        removed = self._remove_copies_of_live(entry, self.root, get_active_rows, has_manifest=True)
+                    except (OSError, ValueError) as rm_error:
+                        _defer_pending_bundle(
+                            defer_key, _get_pending_stat_signature(entry),
+                            retry_once=True, spent=time.monotonic() - started,
+                            log=log, tag='duplicate_failed',
+                            message='Keeping pending retired bundle %s: duplicate verification failed (%s).',
+                            args=(entry.name, rm_error))
+                        continue
+                    if removed:
+                        _clear_deferred_pending_bundle(defer_key)
+                        result['discarded'].append(bundle_id)
+                        changed = True
+                        continue
+                try:
+                    os.replace(entry, final_dir)
+                except OSError as error:
+                    _defer_pending_bundle(
+                        defer_key, _get_pending_stat_signature(entry), log=log, tag='replace_failed',
+                        message='Could not commit pending retired bundle %s (will retry): %s',
+                        args=(entry.name, error))
+                    continue
+                _clear_deferred_pending_bundle(defer_key)
+                result['committed'].append(bundle_id)
+                changed = True
+            if changed:
+                sync_adapter_directory(str(self.retired_directory))
+        return result
 
     def list_retired_bundles(self, book_token=None, uid=None):
         """List committed read-only retired-take history bundles, newest first."""
