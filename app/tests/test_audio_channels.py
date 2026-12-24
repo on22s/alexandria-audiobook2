@@ -225,6 +225,20 @@ class AudioChannelTests(unittest.TestCase):
             self.assertIn('--resume', captures[1][2])
             self.assertEqual('done', state['preparer']['status'])
 
+    def test_single_http_starts_over_only_when_asked(self):
+        from contextlib import ExitStack
+        from tests.test_preparer_batch_uploads import PreparerBatchUploadTests
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            support = PreparerBatchUploadTests()
+            client, _, captures, state, _, _ = support.setup_api(Path(tmp), stack)
+            state['preparer'] = {'running': False, 'cancel': False, 'logs': []}
+            for config in ({}, {'force': True}, {'resume': True}):
+                response = client.post('/api/preparer/start', data={'config_json': json.dumps({'audio_filename': 'one.wav', **config})},
+                                       files={'audio_file': ('one.wav', self.path.read_bytes(), 'audio/wav')})
+                self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual([(False, False), (True, False), (False, True)],
+                             [('--force' in cmd, '--resume' in cmd) for _, _, cmd in captures])
+
     def test_real_cancelled_child_is_reaped(self):
         import os
         import sys

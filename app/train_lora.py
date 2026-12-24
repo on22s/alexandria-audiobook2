@@ -26,6 +26,7 @@ import argparse
 import gc
 import hashlib
 import importlib.metadata
+import io
 import json
 import math
 import os
@@ -332,13 +333,34 @@ def parse_args():
 
 # ── Data preparation ────────────────────────────────────────────────────
 
+# librosa 1 reads only what soundfile reads. librosa 0.11 also read M4A and other
+# formats through ffmpeg, so these two functions ask ffmpeg themselves.
 def get_training_audio_duration(path):
     """Inspect duration without allocating PCM, retaining decoder fallbacks."""
     import librosa
-    duration = librosa.get_duration(path=path)
+    import soundfile as sf
+    try:
+        duration = librosa.get_duration(path=path)
+    except sf.SoundFileError:
+        duration = float(subprocess.run([
+            'ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path,
+        ], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=60).stdout)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError('Training audio duration must be a finite positive number')
     return duration
+
+
+def load_training_audio(path, seconds):
+    """Return the first seconds of one file as mono samples, and their rate."""
+    import librosa
+    import soundfile as sf
+    try:
+        return librosa.load(path, sr=None, mono=True, duration=seconds)
+    except sf.SoundFileError:
+        wav = subprocess.run([
+            'ffmpeg', '-nostdin', '-v', 'error', '-i', path, '-map', '0:a:0', '-t', str(seconds), '-f', 'wav', 'pipe:1',
+        ], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=300).stdout
+        return librosa.load(io.BytesIO(wav), sr=None, mono=True)
 
 
 def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds):
@@ -404,7 +426,7 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     # A bounded detection tail catches inaccurate compressed-file duration
     # metadata without truncating audio and retaining its whole transcript.
     decode_seconds = max_audio_seconds + 1.0
-    ref_audio, ref_rate = librosa.load(ref_audio_path, sr=None, mono=True, duration=decode_seconds)
+    ref_audio, ref_rate = load_training_audio(ref_audio_path, decode_seconds)
     if len(ref_audio) / ref_rate > max_audio_seconds:
         raise ValueError(f'Reference audio duration exceeds {max_audio_seconds}s')
     if ref_rate != 24000:
@@ -449,7 +471,7 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
             continue
 
         # Bound actual decoding as well as admission by native metadata.
-        audio, sr = librosa.load(audio_path, sr=None, mono=True, duration=decode_seconds)
+        audio, sr = load_training_audio(audio_path, decode_seconds)
         duration = len(audio) / sr
         if duration > max_audio_seconds:
             print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_name} ({duration:.1f}s > {max_audio_seconds}s)", flush=True)
