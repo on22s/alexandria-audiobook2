@@ -601,8 +601,10 @@ Turns an audiobook into aligned (audio, text) pairs for training a voice.
 - **Chunk Size**, **Min Chunk Duration**, **Resume from dataset_temp/**.
 - **LLM enrichment**: speaker attribution, narration style and emotional tone, using an
   **Enrichment LLM Model Path**.
-- **Language**, **Confidence**, **Min SNR**, **Speaker Diarization** (needs a **Hugging
-  Face Token**).
+- **Language**: the installed speech models know only English. Another language needs one more
+  model file: see [Other languages](docs/guides/PREPARER_GUIDE.md#other-languages).
+- **Confidence**, **Min SNR**, **Speaker Diarization** (needs a **Hugging Face Token** and the
+  package pyannote.audio, which Install adds only on Linux with an AMD card).
 
 See [PREPARER_GUIDE.md](docs/guides/PREPARER_GUIDE.md).
 
@@ -1332,7 +1334,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 <!-- api-reference-start -->
 ### Routes
 
-363 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+364 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1752,6 +1754,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 |---|---|---|
 | `POST` | `/api/preparer/start` | Upload audio (and optionally a source EPUB/TXT) and run the preparer |
 | `POST` | `/api/preparer/cancel` | preparer cancel |
+| `POST` | `/api/preparer/speaker_packages` | Say which packages for speaker detection the Preparer lacks. null means that this is unknown. |
 | `GET` | `/api/preparer/list` | List completed dataset ZIP files available for download. |
 | `GET` | `/api/preparer/download/{filename:path}` | Download a generated dataset ZIP. |
 | `POST` | `/api/preparer/batch/start` | Process previously uploaded audio files sequentially. |
