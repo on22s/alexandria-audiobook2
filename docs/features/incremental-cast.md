@@ -65,7 +65,7 @@ continues. A description that fits two characters gets its own row.
 
 The builder asks no question if the answer cannot change the cast. One example is a
 description that no reply gave a row of its own. Another is a label for one person of
-many, such as "a man in the crowd". Two names with such a label always stay separate.
+many, such as "a man in the crowd". Such a label doesn't join two names.
 
 One build asks at most 20 questions. After that, the rows stay separate, and the task
 log says that no questions are left. A question uses the same reply budget and the same

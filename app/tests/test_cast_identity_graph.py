@@ -141,6 +141,12 @@ PARTS = {
     "a title of a named person and of a man in the crowd": (
         ENGLISH, [[("CLARA HART", [CROWD, "THE DOCTOR"])], [(CROWD, ["TOBY", "THE DOCTOR"])]],
         ["CLARA HART", "TOBY"], [f"CLARA HART|{CROWD}|THE DOCTOR", "TOBY"], 0),
+    "a title of a man in the crowd and of a person with a name": (      # The man in the crowd can be another doctor.
+        ENGLISH, [[(CROWD, ["THE DOCTOR"])], [("THE DOCTOR", ["MABEL"])]], [], [CROWD, "THE DOCTOR|MABEL"], 0),
+    "a family name that leads a row and the full name of a relative": (
+        ENGLISH, [[(GUARD, ["HART", "MABEL"])], [(GUARD, ["HART", "TOBY HART"])]], ["HART|MABEL", "TOBY HART"], [GUARD, "HART|MABEL", "TOBY HART"], 0),
+    "a relative who has a title": (         # HART has a row of his own, so the Captain is another Hart.
+        ENGLISH, [[("HART", []), ("THE CAPTAIN", ["THE DOCTOR", "HART"])], []], ["HART", "THE CAPTAIN|THE DOCTOR"], ["HART", "THE CAPTAIN"], 0),
     "one guard twice in one reply": (
         ENGLISH, [[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []],
         ["TOBY|TOBIAS", "MILES"], [GUARD + "|MILES", "TOBY"], 0),
@@ -251,6 +257,8 @@ WHOLE = {
     "a Chinese couple": (write_text("欧阳, 老板, 老太太", "{}说道。"), [("老板", ["欧阳"]), ("老太太", ["欧阳"])], ["老板", "老太太"], ["欧阳"]),
     "a Chinese couple with a family name of one character": (
         write_text("王夫人, 王熙凤, 王", "{}说道。"), [("王夫人", ["王"]), ("王熙凤", ["王"])], ["王夫人", "王熙凤"], []),
+    "a Chinese lady with a family name of one character": (     # 王夫人 can be a description, so her family name gets the row.
+        write_text("老板, 老太太, 王夫人, 王", "{}说道。"), [("老板", ["王夫人", "王"]), ("老太太", ["王夫人", "王"])], ["老板", "老太太"], ["王"]),
     "a lady of the palace": (write_text("紫の上, 老人, 少年", UNCASED), [("老人", ["紫の上"]), ("少年", ["紫の上"])], ["老人", "少年"], ["紫の上"]),
     "a teacher of two pupils": (write_text("先生, 老人, 少年", UNCASED), [("老人", ["先生"]), ("少年", ["先生"])], ["老人", "少年"], []),
     "two sisters": (write_text("しのぶ, ほのか, 白石", UNCASED), [("しのぶ", ["白石"]), ("ほのか", ["白石"])], ["しのぶ", "ほのか"], []),
