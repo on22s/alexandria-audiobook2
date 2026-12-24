@@ -384,8 +384,15 @@ class InvariantTests(unittest.TestCase):
     @given(
         paragraphs=st.lists(
             st.tuples(
-                st.sampled_from(("mid_nested", "end_nested", "continued_end_nested", "tagged_pair", "narration")),
-                st.sampled_from(("He said to me,", "She whispered to him:", "Clara told us,", "He cried out to me,")),
+                st.sampled_from((
+                    "mid_nested", "two_nested", "three_nested", "end_nested",
+                    "continued_end_nested", "continued_end_after_stop",
+                    "single_quote_closer", "tagged_pair", "narration",
+                )),
+                st.sampled_from((
+                    "He said to me,", "She whispered to him:", "Clara told us,",
+                    "He cried out to me,", "I ran home.", "She laughed.",
+                )),
                 st.sampled_from(("You must go.", "Come back!", "Wait right here.", "Hold the lamp.")),
                 st.sampled_from(("So I left the house.", "Then we walked on.", "Nobody answered him.")),
                 st.sampled_from(("he said.", "she replied.", "Ben muttered.")),
@@ -397,7 +404,9 @@ class InvariantTests(unittest.TestCase):
         ),
     )
     @example(paragraphs=[("mid_nested", "He said to me,", "You must go.", "So I left the house.", "he said.", True, True)])
-    @example(paragraphs=[("continued_end_nested", "He cried out to me,", "Come back!", "So I left the house.", "he said.", False, False)])
+    @example(paragraphs=[("two_nested", "He said to me,", "You must go.", "So I left the house.", "he said.", True, True)])
+    @example(paragraphs=[("continued_end_after_stop", "I ran home.", "Come back!", "Then we walked on.", "he said.", False, False)])
+    @example(paragraphs=[("single_quote_closer", "He said to me,", "Come back!", "Then we walked on.", "he said.", False, False)])
     def test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags(
         self, paragraphs
     ):
@@ -416,8 +425,17 @@ class InvariantTests(unittest.TestCase):
                 parts.append(f"“{body}” {tag}")
                 rows.append((body, "ADA"))
                 rows.append((tag, "NARRATOR"))
+            elif kind in ("two_nested", "three_nested"):
+                reps = 2 if kind == "two_nested" else 3
+                body = " ".join(f"{intro}{sep_nested}‘{nested}’ {wrapped_tail}" for _ in range(reps))
+                parts.append(f"“{body}” {tag}")
+                rows.append((body, "ADA"))
+                rows.append((tag, "NARRATOR"))
             elif kind == "end_nested":
-                body = f"{intro}{sep_nested}‘{nested}’"
+                # Paragraph-final shared closer without a continuing paragraph requires
+                # an introducing lead (`He said, "Come back!"`).
+                lead = intro if intro[-1] in ",;:" else "He cried out to me,"
+                body = f"{lead}{sep_nested}‘{nested}’"
                 parts.append(f"“{body}”")
                 rows.append((body, "ADA"))
             elif kind == "continued_end_nested":
@@ -425,6 +443,19 @@ class InvariantTests(unittest.TestCase):
                 parts.append(f"“{p1}\n\n“{wrapped_tail}”")
                 rows.append((p1, "ADA"))
                 rows.append((wrapped_tail, "ADA"))
+            elif kind == "continued_end_after_stop":
+                stop_lead = intro if intro[-1] == "." else "I ran home."
+                p1 = f"{stop_lead}{sep_nested}‘{nested}’"
+                parts.append(f"“{p1}\n\n“{wrapped_tail}” {tag}")
+                rows.append((p1, "ADA"))
+                rows.append((wrapped_tail, "ADA"))
+                rows.append((tag, "NARRATOR"))
+            elif kind == "single_quote_closer":
+                p1 = f"'What is ‘Salt’ but a word? All were ‘{nested}’'"
+                parts.append(f"“{p1}\n\n“{wrapped_tail}” {tag}")
+                rows.append((p1, "ADA"))
+                rows.append((wrapped_tail, "ADA"))
+                rows.append((tag, "NARRATOR"))
             elif kind == "tagged_pair":
                 parts.append(f"“{nested}” {tag} “{wrapped_tail}”")
                 rows.append((nested, "ADA"))

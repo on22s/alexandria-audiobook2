@@ -101,6 +101,46 @@ class NestedStraightQuoteTests(unittest.TestCase):
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
 
+    def test_mid_paragraph_line_break_before_narration_is_not_a_shared_closer(self):
+        text = '"He cried, "Go!"\nThen he ran away.\n\nShe wept.'
+        self.assertEqual(
+            ["Go!"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_paragraph_start_after_blank_line_is_not_a_soft_wrap(self):
+        text = (
+            '"Good." "He went on, then waited.\n'
+            'Then he walked on. "Fine." "Good."\n'
+            'She paused\n\n'
+            '"He said:" " She paused'
+        )
+        self.assertEqual(
+            ["Good.", "Fine.", "Good.", "He said:"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_verse_nested_first_line_requires_words_before_line_break(self):
+        text = '"Come back!" "\n"Tom waited\n"Yes," he said."'
+        self.assertEqual(
+            ["Come back!", 'Tom waited\n"Yes," he said.'],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_crlf_hard_wrapped_cjk_opener_keeps_neutral_shape(self):
+        text = '"走吧 "她問道"\r\n"走吧\r\n"寫著是'
+        self.assertEqual(
+            ["她問道"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_skip_tie_step_avoids_swallowing_following_broken_line(self):
+        text = '"No." "He said to me,\n\n"Then he left.\n"She asked " "She asked'
+        self.assertEqual(
+            ["No.", 'He said to me,\n\n"Then he left.'],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
     def test_one_mark_closes_both_quotes_at_a_paragraph_end(self):
         speech = 'I stood there, and he cried out to me, "Come back!'
         self.assertEqual(get_speeches(f'"{speech}"'), [speech])
