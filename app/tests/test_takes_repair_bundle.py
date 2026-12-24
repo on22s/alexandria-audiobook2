@@ -1361,6 +1361,7 @@ class RetiredTakeHistoryTests(unittest.TestCase):
 
             with patch.object(audio_take_history, '_open_regular', side_effect=PermissionError(errno.EACCES, 'denied')), \
                  patch('os.lstat', deny_manifest):
+                self.assertFalse(audio_take_history.AudioTakeHistory._is_manifest_confirmed_missing(folder))
                 with ensure_book_state(str(root)):
                     pass
             self.assertEqual(3, len(list(folder.glob('*.wav'))))
@@ -1412,18 +1413,16 @@ class RetiredTakeHistoryTests(unittest.TestCase):
                 pass
             self.assertIn('u1', self._get_playable_uids(root))
 
-        # 4. Existing target directory -> skipped without overwriting; sync called on actual commit.
+        # 4. Existing target directory (even empty, which POSIX os.replace would overwrite) -> skipped.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = self._write_pending_of_three(root, switch=True)
             bundle_id = folder.name.removeprefix('.pending-')
             existing_target = root / RETIRED_HISTORY_DIR / bundle_id
             existing_target.mkdir()
-            marker = existing_target / 'keep.txt'
-            marker.write_text('existing', encoding='utf-8')
             with ensure_book_state(str(root)):
                 pass
-            self.assertEqual('existing', marker.read_text(encoding='utf-8'))
+            self.assertEqual([], list(existing_target.iterdir()))
             self.assertTrue(folder.exists())
 
         # 5. Rename fails with Windows share lock -> tried once per start, commits after restart, syncs dir.

@@ -181,13 +181,19 @@ class PromptBraceValidationTests(unittest.TestCase):
                 resp = self.client.post("/api/config", json=_config_payload(prompts, prompt_presets=presets, generation=gen))
                 self.assertEqual(200, resp.status_code, resp.text)
 
-        # Editing the single-pass box while a custom passage preset is selected (text differs) is still checked.
-        self.path.write_text(json.dumps(stored), encoding="utf-8")
-        resp_edited_box = self.client.post("/api/config", json=_config_payload(
-            {"attribution_preset": "words", "user_prompt": 'Edited {"bad": 1}\n{context}\n{chunk}'},
-            prompt_presets=mine,
-        ))
-        self.assertEqual(422, resp_edited_box.status_code, resp_edited_box.text)
+        # Editing the single-pass box while a custom passage preset is selected (text differs) is still checked,
+        # and uses Single-pass ({context}, {chunk}) rather than mistakenly treating the passage preset as default Step 2.
+        for label, bad_box in (
+            ("json_in_box", 'Edited {"bad": 1}\n{context}\n{chunk}'),
+            ("step2_fields_in_passage_box", "ROSTER {roster}\nLINES {batch}"),
+        ):
+            with self.subTest(case=label):
+                self.path.write_text(json.dumps(stored), encoding="utf-8")
+                resp_edited_box = self.client.post("/api/config", json=_config_payload(
+                    {"attribution_preset": "words", "user_prompt": bad_box},
+                    prompt_presets=mine,
+                ))
+                self.assertEqual(422, resp_edited_box.status_code, resp_edited_box.text)
 
         # Adding a new broken Step 2 template preset (unselected) or pasting old Step 1 text into Step 3 is refused.
         for label, payload in (
@@ -242,7 +248,7 @@ class PromptBraceValidationTests(unittest.TestCase):
             clear_file.write_text(clear_quotes, encoding="utf-8")
             broken_file.write_text(broken_quotes, encoding="utf-8")
 
-            def run_single(seg, source_file, prompts_extra, prompt_presets=None):
+            def run_single(seg, source_file, prompts_extra, prompt_presets=None, *, fail_before_admission=False):
                 state_path.write_text(json.dumps({
                     "input_file_path": str(source_file), "active_book_id": "b", "book_generation": "g",
                 }), encoding="utf-8")
@@ -251,10 +257,14 @@ class PromptBraceValidationTests(unittest.TestCase):
                     prompt_presets=prompt_presets or [],
                     generation={"chunk_size": 3000, "max_tokens": 4096, "three_pass_segmentation": seg},
                 )), encoding="utf-8")
+                admission_stub = (
+                    (lambda c, s: (_ for _ in ()).throw(AssertionError("should refuse before admission")))
+                    if fail_before_admission else (lambda c, s: (32768, None))
+                )
                 with patch.object(script_router, "DATA_DIR", str(root)), \
                      patch.object(script_router, "CONFIG_PATH", str(cfg_path)), \
                      patch.object(script_router, "SCRIPT_PATH", str(root / "script.json")), \
-                     patch.object(script_router, "get_three_pass_admission_context", lambda c, s: (32768, None)), \
+                     patch.object(script_router, "get_three_pass_admission_context", admission_stub), \
                      patch.object(script_router, "check_global_gpu_lock"), \
                      patch.object(script_router, "build_generate_script_command", side_effect=HTTPException(299, "reached")):
                     try:
@@ -265,14 +275,14 @@ class PromptBraceValidationTests(unittest.TestCase):
 
             self.assertEqual(299, run_single("auto", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}).status_code)
             self.assertEqual(299, run_single("quotes", broken_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}).status_code)
-            for label, seg, src, p_extra, p_presets, step_name, preset_name in (
-                ("auto_broken_quotes", "auto", broken_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", "old1"),
-                ("llm_clear_quotes", "llm", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", "old1"),
-                ("step2_active", "quotes", clear_file, {"attribution_preset": "old2"}, [bad2], "Step 2", "old2"),
-                ("step3_active", "quotes", clear_file, {"pass3_preset": "old3", "pass3_prompt_presets": [bad3]}, [], "Step 3", "old3"),
+            for label, seg, src, p_extra, p_presets, step_name, preset_name, early in (
+                ("auto_broken_quotes", "auto", broken_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", "old1", False),
+                ("llm_clear_quotes", "llm", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", "old1", True),
+                ("step2_active", "quotes", clear_file, {"attribution_preset": "old2"}, [bad2], "Step 2", "old2", True),
+                ("step3_active", "quotes", clear_file, {"pass3_preset": "old3", "pass3_prompt_presets": [bad3]}, [], "Step 3", "old3", True),
             ):
                 with self.subTest(route="single", case=label):
-                    err = run_single(seg, src, p_extra, p_presets)
+                    err = run_single(seg, src, p_extra, p_presets, fail_before_admission=early)
                     self.assertIsInstance(err, AppError)
                     self.assertEqual(400, err.status_code)
                     self.assertEqual("error.prompts.saved_unescaped_braces", err.message_key)
@@ -280,7 +290,7 @@ class PromptBraceValidationTests(unittest.TestCase):
                     self.assertEqual(preset_name, err.message_values["preset"])
 
             # Batch start route: get_prepared_batch_script_jobs
-            def run_batch(seg, source_file, prompts_extra, prompt_presets=None):
+            def run_batch(seg, source_file, prompts_extra, prompt_presets=None, *, fail_before_jobs=False):
                 cfg_path.write_text(json.dumps(_config_payload(
                     {"attribution_preset": "default", **prompts_extra},
                     prompt_presets=prompt_presets or [],
@@ -290,22 +300,26 @@ class PromptBraceValidationTests(unittest.TestCase):
                 fake_job = {"filename": source_file.name, "input_path": str(source_file),
                             "output_action": "write", "output_path": str(root / "out.json"),
                             "first_person_narrator": None}
+                jobs_stub = (
+                    (lambda r, c: (_ for _ in ()).throw(AssertionError("should refuse before job prep")))
+                    if fail_before_jobs else (lambda r, c: [dict(fake_job)])
+                )
                 with patch.object(script_router, "DATA_DIR", str(root)), \
                      patch.object(script_router, "CONFIG_PATH", str(cfg_path)), \
-                     patch.object(script_router, "get_batch_script_request_jobs", lambda r, c: [dict(fake_job)]), \
+                     patch.object(script_router, "get_batch_script_request_jobs", jobs_stub), \
                      patch.object(script_router, "get_three_pass_admission_context", lambda c, s: (32768, None)):
                     return script_router.get_prepared_batch_script_jobs(req)
 
             self.assertEqual(1, len(run_batch("auto", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})))
             self.assertEqual(1, len(run_batch("quotes", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})))
-            for label, seg, src, p_extra, p_presets, step_name in (
-                ("batch_auto_broken", "auto", broken_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1"),
-                ("batch_llm", "llm", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1"),
-                ("batch_step3", "quotes", clear_file, {"pass3_preset": "old3", "pass3_prompt_presets": [bad3]}, [], "Step 3"),
+            for label, seg, src, p_extra, p_presets, step_name, early in (
+                ("batch_auto_broken", "auto", broken_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", False),
+                ("batch_llm", "llm", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]}, [], "Step 1", True),
+                ("batch_step3", "quotes", clear_file, {"pass3_preset": "old3", "pass3_prompt_presets": [bad3]}, [], "Step 3", True),
             ):
                 with self.subTest(route="batch", case=label):
                     with self.assertRaises(AppError) as raised:
-                        run_batch(seg, src, p_extra, p_presets)
+                        run_batch(seg, src, p_extra, p_presets, fail_before_jobs=early)
                     self.assertEqual(400, raised.exception.status_code)
                     self.assertEqual(step_name, raised.exception.message_values["step"])
 
