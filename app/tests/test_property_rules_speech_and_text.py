@@ -68,12 +68,14 @@ def _extract_words(text: str) -> list[str]:
     return _WORD_TOKEN_RE.findall(text)
 
 
+DELIVERY_CUE_KINDS = (
+    "plain", "bracketed_music", "repeated_music",
+    "nested_music", "lone_music", "elongation", "music_and_elongation",
+)
+
+
 @st.composite
-def delivery_cue_cases(draw):
-    kind = draw(st.sampled_from([
-        "plain", "bracketed_music", "repeated_music",
-        "nested_music", "lone_music", "elongation", "music_and_elongation",
-    ]))
+def delivery_cue_cases(draw, kind):
     min_w = 2 if kind == "nested_music" else 1
     words = draw(st.lists(WORD_ST, min_size=min_w, max_size=5))
     body = " ".join(words)
@@ -111,11 +113,13 @@ def delivery_cue_cases(draw):
     return kind, f"{m1} {body}{e} {m2}", words
 
 
+BRACKET_KINDS = (
+    "plain", "single_span", "multi_span", "unclosed", "emoticon", "short_bracket", "adjacent",
+)
+
+
 @st.composite
-def bracket_cases(draw):
-    kind = draw(st.sampled_from([
-        "plain", "single_span", "multi_span", "unclosed", "emoticon", "short_bracket", "adjacent",
-    ]))
+def bracket_cases(draw, kind):
     if kind == "plain":
         words = draw(st.lists(LONG_WORD_ST, min_size=1, max_size=6))
         return kind, " ".join(words), words, []
@@ -187,12 +191,14 @@ def emoji_cases(draw, kind):
     return kind, f"{' '.join(w1)} {r1} {' '.join(w2)} {r2} {' '.join(w3)}", w1 + w2 + w3, 2
 
 
+SIGN_KINDS = (
+    "pure_ornament", "framed_ornament", "star_ornament",
+    "title_dashes", "inline_dash_with_signs", "inline_bullet_with_signs", "multiline_with_signs",
+)
+
+
 @st.composite
-def sign_cases(draw):
-    kind = draw(st.sampled_from([
-        "pure_ornament", "framed_ornament", "star_ornament",
-        "title_dashes", "inline_dash_with_signs", "inline_bullet_with_signs", "multiline_with_signs",
-    ]))
+def sign_cases(draw, kind):
     if kind == "pure_ornament":
         s = draw(ORNAMENT_ST)
         n = draw(st.integers(1, 5))
@@ -396,7 +402,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @given(delivery_cue_cases())
+    @every_kind(delivery_cue_cases, DELIVERY_CUE_KINDS)
     def test_r01_extract_delivery_cues_preserves_words_and_sung_hint(self, case):
         """If this breaks, a sung line loses words, keeps music notes in speech, or loses its sung delivery hint.
 
@@ -438,7 +444,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(cleaned, cleaned2)
         self.assertEqual([], hints2)
 
-    @given(bracket_cases())
+    @every_kind(bracket_cases, BRACKET_KINDS)
     def test_r02_split_bracketed_spans_keeps_words_and_strips_brackets(self, case):
         """If this breaks, angle-bracketed system messages drop words or read raw angle brackets aloud.
 
@@ -495,7 +501,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(1, count)
         self.assertIn("\u25a0", out)
 
-    @given(sign_cases())
+    @every_kind(sign_cases, SIGN_KINDS)
     def test_r04_inline_signs_and_scene_breaks_keep_letters_and_punctuation(self, case):
         """If this breaks, decorative signs drop letters or punctuation, or inline dashes break a sentence into a scene pause.
 
@@ -533,8 +539,12 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(expected_end, end, (kind, text, cut))
         self.assertEqual(end, sp.get_marks_end(text, end))
 
-    @given(spacing_texts(), st.sampled_from(TEST_CHAR_CLASS_TABLE))
-    def test_r06_spacing_and_symbol_classification_match_table(self, text, table_row):
+    @given(
+        spacing_texts(),
+        st.sampled_from(TEST_CHAR_CLASS_TABLE),
+        st.sampled_from(("$", "£", "€", "¥", "₹", "₩")),
+    )
+    def test_r06_spacing_and_symbol_classification_match_table(self, text, table_row, currency_ch):
         """If this breaks, spaces before punctuation or verbalized symbols are misspoken or flagged wrongly for review.
 
         Promise: app/speech_policy.py:39-51,81-84,144-158.
@@ -556,8 +566,8 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         if expected_class == "verbalize" and expected_spoken:
             rendered = sp.get_spoken_word_text(spoken)
             self.assertIn(f" {expected_spoken} ", f"a{rendered}b")
-        if unicodedata.category(ch) == "Sc":
-            self.assertFalse(sp.is_unspeakable_character(ch), repr(ch))
+        self.assertEqual("Sc", unicodedata.category(currency_ch))
+        self.assertFalse(sp.is_unspeakable_character(currency_ch), repr(currency_ch))
 
     @given(
         KANA_TAGGED_ST,

@@ -881,8 +881,9 @@ class SavingAndResumeRuleTests(unittest.TestCase):
         pos_frac=st.floats(min_value=0.0, max_value=0.999),
         xor_val=st.integers(min_value=1, max_value=255),
     )
+    @example(target="header", mode="flip", pos_frac=0.03, xor_val=1)
     def test_r6_damaged_checkpoint_deltas_never_silently_corrupts(self, target, mode, pos_frac, xor_val):
-        """If this breaks, a corrupted three-pass checkpoint silently loads garbled dialogue instead of refusing.
+        """If this breaks, a corrupted three-pass checkpoint loads garbled progress instead of refusing on load or resume.
 
         Promise: app/generation_checkpoint_deltas.py:88-117.
         """
@@ -973,12 +974,8 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_generation_shard_checkpoint(p)
 
-    @given(
-        target=st.sampled_from(("snapshot", "journal")),
-        mode=st.sampled_from(("empty", "truncate")),
-        pos_frac=st.floats(min_value=0.0, max_value=0.999),
-    )
-    def test_r6_damaged_chunk_status_journal_preserves_committed_prefix(self, target, mode, pos_frac):
+    @given(pos_frac=st.floats(min_value=0.0, max_value=0.999))
+    def test_r6_damaged_chunk_status_journal_preserves_committed_prefix(self, pos_frac):
         """If this breaks, a truncated render journal crashes or loses earlier completed lines instead of recovering cleanly.
 
         Promise: app/chunk_status_journal.py:67-95,166-205.
@@ -987,28 +984,28 @@ class SavingAndResumeRuleTests(unittest.TestCase):
         rows1 = [{"uid": "u1", "text": "alpha", "status": "done"}, {"uid": "u2", "text": "beta", "status": "pending"}]
         rows2 = [{"uid": "u1", "text": "alpha", "status": "done"}, {"uid": "u2", "text": "beta", "status": "error"}]
         book = {"active_book_id": "b1", "book_generation": "g1"}
-        with tempfile.TemporaryDirectory(prefix="aa2-r6-csj-") as d:
-            p = Path(d) / "chunks.json"
-            p.write_text(json.dumps(rows0), encoding="utf-8")
-            m = ChunkStatusJournal(p, book)
-            m.apply_update("u1", {"status": "done"})
-            m.apply_update("u2", {"status": "error"})
-            victim = p if target == "snapshot" else m.path
-            raw = victim.read_bytes()
-            damaged = b"" if mode == "empty" else _truncate(raw, pos_frac)
-            victim.write_bytes(damaged)
-            try:
-                got = ChunkStatusJournal(p, book).get_rows()
-                if target == "journal" and mode == "truncate":
-                    # The first line names the book. Each whole line after it is one finished update.
-                    self.assertEqual((rows0, rows1, rows2)[max(0, damaged.count(b"\n") - 1)], got)
+        # Truncating the journal keeps every completed update line and stays writable; truncating/emptying snapshot refuses.
+        for target in ("snapshot", "journal"):
+            with tempfile.TemporaryDirectory(prefix="aa2-r6-csj-") as d:
+                p = Path(d) / "chunks.json"
+                p.write_text(json.dumps(rows0), encoding="utf-8")
+                m = ChunkStatusJournal(p, book)
+                m.apply_update("u1", {"status": "done"})
+                m.apply_update("u2", {"status": "error"})
+                victim = p if target == "snapshot" else m.path
+                damaged = b"" if pos_frac < 0.1 else _truncate(victim.read_bytes(), pos_frac)
+                victim.write_bytes(damaged)
+                if target == "snapshot" or damaged.count(b"\n") == 0:
+                    with self.assertRaises(ValueError) as ctx:
+                        ChunkStatusJournal(p, book).get_rows()
+                    self.assertTrue(str(ctx.exception))
+                    self.assertEqual(victim.read_bytes(), damaged)
                 else:
-                    self.assertEqual(got, rows2)
-                ChunkStatusJournal(p, book).apply_update("u2", {"status": "generating"})
-                self.assertEqual("generating", ChunkStatusJournal(p, book).get_rows()[1]["status"], "The next update is lost")
-            except ValueError as exc:
-                self.assertTrue(str(exc))
-                self.assertEqual(victim.read_bytes(), damaged)
+                    # The first line names the book. Each whole line after it is one finished update.
+                    got = ChunkStatusJournal(p, book).get_rows()
+                    self.assertEqual((rows0, rows1, rows2)[damaged.count(b"\n") - 1], got)
+                    ChunkStatusJournal(p, book).apply_update("u2", {"status": "generating"})
+                    self.assertEqual("generating", ChunkStatusJournal(p, book).get_rows()[1]["status"], "The next update is lost")
 
     def test_r6_older_versions_load_or_refuse_clearly(self):
         """If this breaks, opening a book saved by an older version of the app silently drops data or crashes.

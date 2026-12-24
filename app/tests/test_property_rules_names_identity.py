@@ -128,17 +128,27 @@ def safe_proposal_with_people(draw):
     for g in ("CROWD", "TWINS"):
         role_table[g] = "group"
 
-    all_keys = list(existing.keys()) + roster + extra_aliases + ["NARRATOR", "UNKNOWN", "CROWD", "TWINS"]
-    proposals = []
-    for _ in range(draw(st.integers(1, 2))):
+    # Keep extra_aliases[0] -> extra_aliases[1] -> roster[2] free from random conflicts
+    # so both flatten=True/False and safety checks always have non-empty accepted output.
+    fuzz_sources = list(existing.keys()) + roster[3:] + [extra_aliases[2], "NARRATOR", "UNKNOWN", "CROWD", "TWINS"]
+    fuzz_targets = list(existing.keys()) + roster + [extra_aliases[2], "NARRATOR", "UNKNOWN", "CROWD", "TWINS"]
+    base_pm = {
+        extra_aliases[0]: extra_aliases[1],
+        extra_aliases[1]: roster[2],
+        extra_aliases[2]: draw(st.sampled_from(["NARRATOR", "CROWD"])),
+    }
+    if existing:
+        first_human = next(iter(existing))
+        base_pm[first_human] = roster[3]
+    proposals = [base_pm]
+    if draw(st.booleans()):
         pm = {}
-        for _ in range(draw(st.integers(1, 4))):
-            k = draw(st.sampled_from(all_keys))
-            v = draw(st.sampled_from(all_keys))
+        for _ in range(draw(st.integers(1, 3))):
+            k = draw(st.sampled_from(fuzz_sources))
+            v = draw(st.sampled_from(fuzz_targets))
             pm[k] = v
         proposals.append(pm)
-    flatten = draw(st.booleans())
-    return proposals, roster, existing, flatten, role_table, human_protected_keys, extra_person.full.upper()
+    return proposals, roster, existing, role_table, human_protected_keys, extra_person.full.upper()
 
 
 @st.composite
@@ -456,34 +466,35 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
 
         Promise: app/speaker_identity.py:1208-1277.
         """
-        proposals, roster, existing, flatten, role_table, human_protected_keys, extra_speaker = case
-        safe = si.get_safe_alias_proposals(proposals, roster, existing_aliases=existing, flatten=flatten)
-
+        proposals, roster, existing, role_table, human_protected_keys, extra_speaker = case
         allowed_targets = set(roster) | set(existing.values())
-        for k, v in safe.items():
-            self.assertNotIn(k.strip().upper(), human_protected_keys, (k, v, existing))
-            self.assertTrue(_outside_edge_allowed(k, v, role_table), (k, v))
-            if flatten:
-                self.assertIn(v, allowed_targets, (k, v, allowed_targets))
-            else:
-                self.assertIn(v, [pm.get(k) for pm in proposals], (k, v, proposals))
+        for flatten in (True, False):
+            safe = si.get_safe_alias_proposals(proposals, roster, existing_aliases=existing, flatten=flatten)
+            self.assertTrue(len(safe) >= 1, (flatten, proposals, roster, existing))
+            for k, v in safe.items():
+                self.assertNotIn(k.strip().upper(), human_protected_keys, (k, v, existing))
+                self.assertTrue(_outside_edge_allowed(k, v, role_table), (k, v))
+                if flatten:
+                    self.assertIn(v, allowed_targets, (k, v, allowed_targets))
+                else:
+                    self.assertIn(v, [pm.get(k) for pm in proposals], (k, v, proposals))
 
-        combined = dict(existing)
-        combined.update(safe)
-        for start in combined:
-            seen, cur = set(), start
-            while cur in combined:
-                self.assertNotIn(cur, seen, ("cycle in combined", combined))
-                seen.add(cur)
-                nxt = combined[cur]
-                if nxt == cur:
-                    break
-                cur = nxt
+            combined = dict(existing)
+            combined.update(safe)
+            for start in combined:
+                seen, cur = set(), start
+                while cur in combined:
+                    self.assertNotIn(cur, seen, ("cycle in combined", combined))
+                    seen.add(cur)
+                    nxt = combined[cur]
+                    if nxt == cur:
+                        break
+                    cur = nxt
 
-        safe_with_extra = si.get_safe_alias_proposals(
-            proposals, roster + [extra_speaker], existing_aliases=existing, flatten=flatten,
-        )
-        self.assertEqual(safe, safe_with_extra)
+            safe_with_extra = si.get_safe_alias_proposals(
+                proposals, roster + [extra_speaker], existing_aliases=existing, flatten=flatten,
+            )
+            self.assertEqual(safe, safe_with_extra)
 
     @given(stabilize_cases())
     def test_r16_stabilize_speaker_identities_drawn_names_pure_idempotent(self, case):
@@ -558,7 +569,11 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
             si.get_alias_identity_review_rows({"JOSÉ": "TARGET_A", "JOSE": "TARGET_B"})
 
     @given(
-        ACCENTED_PERSON_ST,
+        st.sampled_from([
+            p for p in ACCENTED_PEOPLE
+            if _strip_accents_upper(p.first) != p.first.upper()
+            and not any(ch in p.first.upper() for ch in ("Ł", "Ø", "İ", "I", "ß"))
+        ]),
         st.lists(st.sampled_from(PEOPLE), min_size=2, max_size=2, unique=True),
     )
     def test_r18_alias_identity_review_drawn(self, acc_person, targets):
@@ -568,8 +583,6 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
         """
         acc = acc_person.first.upper()
         plain = _strip_accents_upper(acc_person.first)
-        if acc == plain or any(ch in acc for ch in ("Ł", "Ø", "İ", "I", "ß")):
-            return
         t1 = f"T1_{targets[0].surname.upper()}"
         t2 = f"T2_{targets[1].surname.upper()}"
 

@@ -157,9 +157,13 @@ def _assert_q7_gate(test_case, gate_fn, source, right_reply, flip_speech_idx, fl
     test_case.assertFalse(rep_n.get("passed"), f"{label}: NARRATOR->SPOKEN flip wrongly accepted")
 
 
+DASH_LINE_KINDS = (
+    "plain_speech", "with_tag", "french_incise", "ambiguous_break", "multi_break",
+)
+
+
 @st.composite
-def dash_line_cases(draw):
-    kind = draw(st.sampled_from(["plain_speech", "with_tag", "french_incise", "ambiguous_break", "multi_break"]))
+def dash_line_cases(draw, kind):
     w1 = draw(WORD_ST).capitalize()
     w2 = draw(WORD_ST)
     w3 = draw(WORD_ST)
@@ -435,7 +439,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @given(dash_line_cases())
+    @every_kind(dash_line_cases, DASH_LINE_KINDS)
     def test_r19_split_dash_line_exact_speech_and_translation_invariance(self, case):
         """If this breaks, European dash-style dialogue is read by the narrator or cut at the wrong character offset.
 
@@ -578,13 +582,9 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         WORD_ST,
         WORD_ST,
         st.sampled_from([".", "!", "?", "…"]),
-        st.lists(
-            st.sampled_from(list(WORDS[:40]) + ['"', "“", "”", "«", "»", "‘", "’", "「", "」", "\n", "\n\n", " "]),
-            min_size=1, max_size=28,
-        ).map("".join),
-        st.sampled_from(["paired_quotes", "dash_lines", None]),
+        st.lists(WORD_ST, min_size=4, max_size=6),
     )
-    def test_r23_german_high_marks_and_other_speech_drawn(self, num, noun, tail_word, punct, mixed_text, conv):
+    def test_r23_german_high_marks_and_other_speech_drawn(self, num, noun, tail_word, punct, extra_words):
         """If this breaks, German inch marks cut off dialogue mid-sentence or other-speech spans cross blank lines.
 
         Promise: app/dialogue_spans.py:1105-1512,4241-4249.
@@ -605,12 +605,21 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
             self.assertEqual("“", broken_text[pos])
         self.assertNotIn(broken_pos, b_inches, (broken_text, b_closes, b_opens, b_inches))
 
-        other = ds.get_other_speech_spans(mixed_text, conv)
-        for s, e in other:
-            self.assertGreaterEqual(s, 0)
-            self.assertLess(s, e)
-            self.assertLessEqual(e, len(mixed_text))
-            self.assertIsNone(ds.BLANK_LINE.search(mixed_text[s:e]), (mixed_text, (s, e)))
+        mixed_text = (
+            f"“{extra_words[0].capitalize()} {extra_words[1]}.”\n\n"
+            f"— {extra_words[2].capitalize()} {extra_words[3]}.\n\n"
+            f"«{extra_words[0].capitalize()} {extra_words[2]}»\n\n"
+            f"“Unclosed {extra_words[1]}\n\nPlain {extra_words[3]}."
+        )
+        self.assertEqual([], ds.get_other_speech_spans(mixed_text, None))
+        for conv in ("paired_quotes", "dash_lines"):
+            other = ds.get_other_speech_spans(mixed_text, conv)
+            self.assertTrue(len(other) >= 1, (conv, mixed_text, other))
+            for s, e in other:
+                self.assertGreaterEqual(s, 0)
+                self.assertLess(s, e)
+                self.assertLessEqual(e, len(mixed_text))
+                self.assertIsNone(ds.BLANK_LINE.search(mixed_text[s:e]), (mixed_text, (s, e)))
 
     @given(DOUBLE_STYLE_ST, abstract_passage(min_speeches=5, max_speeches=7, allow_dialect=True))
     def test_q1_every_speech_is_exact_whole_speech(self, style, pieces):

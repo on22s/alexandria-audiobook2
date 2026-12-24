@@ -248,60 +248,61 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
             near = {i + step for i in expected_own for step in range(-window, window + 1)}
             self.assertEqual(in_segment & near, got, window)
 
-    @given(multi_state_script(min_states=2), st.sampled_from(["exact", "merge_within", "merge_across", "repeated_text"]))
-    def test_r11_persona_state_chunk_indices_speaker_order_and_merged_boundary_refusal(self, case, mode):
+    @given(multi_state_script(min_states=2))
+    def test_r11_persona_state_chunk_indices_speaker_order_and_merged_boundary_refusal(self, case):
         """If this breaks, a character's voice-state switch lands on the wrong chunk or on another character's line.
 
         Promise: app/speaker_traits.py:321-369.
         """
-        target, _other, _num_states, script = case
-        if mode == "repeated_text":
-            script = copy.deepcopy(script)
-            for e in script:
-                if e["speaker"] == target:
-                    e["text"] = "Yes."
-        targets = traits.get_persona_state_targets(script)[target]
-        boundary = targets[1]["from_entry"]
+        target, _other, _num_states, base_script = case
+        for mode in ("exact", "merge_within", "merge_across", "repeated_text"):
+            script = copy.deepcopy(base_script)
+            if mode == "repeated_text":
+                for e in script:
+                    if e["speaker"] == target:
+                        e["text"] = "Yes."
+            targets = traits.get_persona_state_targets(script)[target]
+            boundary = targets[1]["from_entry"]
 
-        target_indices = [i for i, e in enumerate(script) if e["speaker"] == target]
-        b_pos = target_indices.index(boundary)
+            target_indices = [i for i, e in enumerate(script) if e["speaker"] == target]
+            b_pos = target_indices.index(boundary)
 
-        chunks = []
-        if mode == "merge_across" and b_pos > 0:
-            prev_i = target_indices[b_pos - 1]
-            for i, e in enumerate(script):
-                if i == prev_i:
-                    chunks.append({"speaker": target, "text": e["text"] + " " + script[boundary]["text"]})
-                elif i == boundary:
-                    continue
-                else:
-                    chunks.append({"speaker": e["speaker"], "text": e["text"]})
-        elif mode == "merge_within" and b_pos >= 2:
-            i0, i1 = target_indices[0], target_indices[1]
-            for i, e in enumerate(script):
-                if i == i0:
-                    chunks.append({"speaker": target, "text": e["text"] + " " + script[i1]["text"]})
-                elif i == i1:
-                    continue
-                else:
-                    chunks.append({"speaker": e["speaker"], "text": e["text"]})
-        else:
-            chunks = [{"speaker": e["speaker"], "text": e["text"]} for e in script]
+            chunks = []
+            if mode == "merge_across" and b_pos > 0:
+                prev_i = target_indices[b_pos - 1]
+                for i, e in enumerate(script):
+                    if i == prev_i:
+                        chunks.append({"speaker": target, "text": e["text"] + " " + script[boundary]["text"]})
+                    elif i == boundary:
+                        continue
+                    else:
+                        chunks.append({"speaker": e["speaker"], "text": e["text"]})
+            elif mode == "merge_within" and b_pos >= 2:
+                i0, i1 = target_indices[0], target_indices[1]
+                for i, e in enumerate(script):
+                    if i == i0:
+                        chunks.append({"speaker": target, "text": e["text"] + " " + script[i1]["text"]})
+                    elif i == i1:
+                        continue
+                    else:
+                        chunks.append({"speaker": e["speaker"], "text": e["text"]})
+            else:
+                chunks = [{"speaker": e["speaker"], "text": e["text"]} for e in script]
 
-        mapping = traits.get_persona_state_chunk_indices(script, chunks, target)
-        prev_ci = -1
-        for t in targets:
-            fe = t["from_entry"]
-            if fe in mapping:
-                ci = mapping[fe]
-                self.assertEqual(target, chunks[ci]["speaker"])
-                self.assertGreaterEqual(ci, prev_ci)
-                prev_ci = ci
-        if mode == "merge_across" and b_pos > 0:
-            self.assertNotIn(boundary, mapping)
-        else:
+            mapping = traits.get_persona_state_chunk_indices(script, chunks, target)
+            prev_ci = -1
             for t in targets:
-                self.assertIn(t["from_entry"], mapping)
+                fe = t["from_entry"]
+                if fe in mapping:
+                    ci = mapping[fe]
+                    self.assertEqual(target, chunks[ci]["speaker"])
+                    self.assertGreaterEqual(ci, prev_ci)
+                    prev_ci = ci
+            if mode == "merge_across" and b_pos > 0:
+                self.assertNotIn(boundary, mapping)
+            else:
+                for t in targets:
+                    self.assertIn(t["from_entry"], mapping)
 
     @given(established_trait_cases(), KNOWN_AGES_ST, KNOWN_AGES_ST, KNOWN_AGES_ST)
     def test_r12_established_traits_and_age_distance_metric(self, case, a1, a2, a3):

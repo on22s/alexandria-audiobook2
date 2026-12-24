@@ -922,7 +922,7 @@ class TestSavedBooksStateMachine(SavedBooksMachine.TestCase):
 
 class EditorMachineWalkTests(unittest.TestCase):
     def test_edit_finished_lines_and_undo_twice_at_the_end(self):
-        """If this breaks, an edited line keeps its old recording, or Undo brings a deleted last line back in the wrong place.
+        """If this breaks, an edited line keeps its old recording, stale/out-of-order Undo succeeds, or Undo restores a deleted line in the wrong place.
 
         The few examples of CI can miss these steps, so this walk always takes them.
         """
@@ -932,6 +932,7 @@ class EditorMachineWalkTests(unittest.TestCase):
             for i, field in enumerate(("text", "speaker", "instruct", "pause_after", "take")):
                 machine.edit_chunk(idx_seed=i, field=field, val_seed=i + 1)
                 machine.app_matches_model()
+            machine.stale_uid_edit_refused(idx_seed=0)
             for _ in range(2):
                 machine.delete_line(idx_seed=len(machine.model) - 1)
                 machine.app_matches_model()
@@ -939,6 +940,11 @@ class EditorMachineWalkTests(unittest.TestCase):
             for _ in range(2):
                 machine.undo_delete()
                 machine.app_matches_model()
+            machine.delete_line(idx_seed=0)
+            machine.insert_after(idx_seed=0)
+            machine.undo_stale_refused()
+            machine.finish_render(idx_seed=0)
+            machine.app_matches_model()
         finally:
             machine.teardown()
 
@@ -955,7 +961,7 @@ class EditorMachineWalkTests(unittest.TestCase):
 
 class CharactersVoicesMachineWalkTests(unittest.TestCase):
     def test_save_a_cast_apply_it_and_undo_a_merge(self):
-        """If this breaks, a cast gives a character the wrong voice, or Undo doesn't bring a merged character back.
+        """If this breaks, a cast gives a character the wrong voice, voice aliases allow loops, or Undo fails to restore a merged character.
 
         The few examples of CI can miss these steps, so this walk always takes them.
         """
@@ -967,9 +973,39 @@ class CharactersVoicesMachineWalkTests(unittest.TestCase):
             machine.app_matches_model()
             machine.save_and_apply_cast(speaker="ARTHUR PENDLETON")
             machine.app_matches_model()
+            machine.set_or_clear_voice_alias(speaker="MARA CHEN", alias_target="JULIAN THORNE", clear=False)
+            machine.set_or_clear_voice_alias(speaker="JULIAN THORNE", alias_target="MARA CHEN", clear=False)
+            machine.set_or_clear_voice_alias(speaker="MARA CHEN", alias_target="JULIAN THORNE", clear=True)
+            machine.stale_voice_save_refused()
+            machine.roster_rename_and_rename_back(char_idx=0, rename_idx=0)
             machine.roster_merge_two(idx_a=0, idx_b=1)
             machine.app_matches_model()
             machine.roster_undo()
+            machine.app_matches_model()
+        finally:
+            machine.teardown()
+
+
+class SavedBooksMachineWalkTests(unittest.TestCase):
+    def test_save_load_stale_token_and_delete_loaded_book_refusals(self):
+        """If this breaks, saving over a switched book with an old token succeeds, deleting the loaded book succeeds, or loading a book mixes voices.
+
+        The few examples of CI can miss these steps, so this walk always takes them.
+        """
+        machine = SavedBooksMachine()
+        try:
+            machine.init_books()
+            machine.save_current_book(name="Archive_Draft")
+            machine.app_matches_model()
+            machine.edit_active_voice(sp_idx=0, voice="Dylan")
+            machine.load_saved_book(idx=2)
+            machine.app_matches_model()
+            machine.save_stale_token_refused()
+            loaded_idx = sorted(machine.saved.keys()).index(machine.loaded_name)
+            machine.delete_saved_book(idx=loaded_idx)
+            unloaded_idx = next(i for i, n in enumerate(sorted(machine.saved.keys())) if n != machine.loaded_name)
+            machine.delete_saved_book(idx=unloaded_idx)
+            machine.load_deleted_book_refused(idx=0)
             machine.app_matches_model()
         finally:
             machine.teardown()

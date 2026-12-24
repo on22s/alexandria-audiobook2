@@ -137,7 +137,7 @@ def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool
 
 
 class JobsStateMachine(RuleBasedStateMachine):
-    """If this breaks, cancelling, pausing, resuming, or restarting after a crash leaves jobs wedged or chunks stuck generating.
+    """If this breaks, cancelling, pausing, resuming, or restarting after a crash leaves jobs wedged or chunks stuck generating (audio worker is a synchronized stub).
 
     Promise: app/routers/script.py:3746,6646-6760; app/routers/editor.py:1474,3781,3912; app/core.py:1827,3251-3278; app/app.py:53,114.
     """
@@ -544,7 +544,9 @@ class JobsMachineWalkTests(unittest.TestCase):
         machine = JobsStateMachine()
         try:
             machine.init_jobs()
+            machine.idle_script_control_refused(action="cancel")
             machine.start_script_job(start_over=False)
+            machine.start_conflicting_job_refused(kind="audio")
             machine.pause_script_job()
             machine.status_and_chunks_match_model()
             machine.resume_script_job()
@@ -553,6 +555,10 @@ class JobsMachineWalkTests(unittest.TestCase):
             machine.cancel_script_wrong_claim_refused()
             machine.status_and_chunks_match_model()
             machine.finish_script_job()
+            machine.start_audio_batch_job(indices=[0])
+            machine.cancel_audio_job()
+            machine.start_audio_batch_job(indices=[1])
+            machine.finish_audio_job()
             machine.start_audio_batch_job(indices=[0, 2])
             machine.app_stops_in_between_and_restarts()
             machine.status_and_chunks_match_model()
