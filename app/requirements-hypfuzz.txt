@@ -12,7 +12,7 @@
 # versions. Regenerate with uv from these top-level requirements, constrained by
 # `app/env/bin/python -m pip list --format=freeze` (minus hypothesis, pytest and
 # their own dependencies):
-#   hypothesis[fuzz,cli]==6.177.1  pytest  aiofiles==24.1.0  pydantic==2.14.1
+#   hypothesis[fuzz,cli]==6.177.1  pytest  aiofiles==24.1.0  pydantic==2.14.4
 #   fastapi==0.168.4  numpy==2.2.6  soundfile==0.14.0  pydub==0.25.1  httpx2==2.14.0
 #   openai==3.33.0  rapidfuzz==3.14.5  python-multipart==0.0.37  requests==2.34.2
 #   httpx==0.28.1  pillow==13.0.0
@@ -57,8 +57,8 @@ pluggy==1.7.0
 priority==2.0.0
 psutil==7.2.2
 pycparser==3.0
-pydantic==2.14.1
-pydantic-core==2.50.1
+pydantic==2.14.4
+pydantic-core==2.50.5
 pydub==0.25.1
 pygments==2.21.0
 pytest==9.2.0

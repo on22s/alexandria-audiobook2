@@ -36,7 +36,7 @@ jobs:
       - name: Verify production macOS subprocess owner
         run: python tools/diagnostics/macos_369_owner_checks.py > macos-owner-checks.log 2>&1
       - name: Install CPU caller dependencies
-        run: python -m pip install -c app/constraints-fastapi.txt 'fastapi==0.168.4' 'starlette==1.11.2' 'pydantic==2.14.1' 'aiofiles==24.1.0' 'numpy==2.3.5' 'soundfile==0.14.0'
+        run: python -m pip install -c app/constraints-fastapi.txt 'fastapi==0.168.4' 'starlette==1.11.2' 'pydantic==2.14.4' 'aiofiles==24.1.0' 'numpy==2.3.5' 'soundfile==0.14.0'
       - name: Verify actual app and benchmark ownership callers
         run: python tools/diagnostics/macos_369_callers_checks.py > macos-caller-checks.log 2>&1
       - name: Retain actual probe measurements and errors

@@ -44,7 +44,7 @@ class LocalAggregationTests(unittest.TestCase):
                           side_effect=self.local.metadata.PackageNotFoundError), \
              patch.object(self.local, 'start_owned_subprocess') as start:
             errors = self.local.get_unit_test_dependency_errors()
-            self.assertIn('EbookLib==0.20 (installed: missing)', errors)
+            self.assertIn('EbookLib==0.21 (installed: missing)', errors)
             self.assertTrue(any('beautifulsoup4==' in error for error in errors))
             self.assertTrue(any('uv==' in error for error in errors))
             self.assertTrue(any(error.startswith('gradio==') for error in errors))
