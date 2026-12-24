@@ -31,6 +31,40 @@ Cuando un libro no se puede abrir por este motivo, la página Home nombra los co
 de abajo, en el orden en que hay que probarlos: `inspect`, luego `finish`, y solo si `finish`
 se niega, `quarantine --accept-current-files`.
 
+## Cuando la página Home dice que el registro está dañado
+
+El diario es el registro propio de la app sobre un cambio que estaba en marcha.
+Si ese archivo está vacío, cortado o no se puede leer como diario, nadie puede
+saber por él qué archivos son antiguos y cuáles nuevos. Hoy ningún comando lo
+repara: `finish`, `quarantine` y `migrate-legacy` también lo rechazan. Ningún
+libro se abre ni se cambia hasta que se resuelva. No se eliminó nada, y tus
+grabaciones siguen ahí. Para estos pasos no necesitas una terminal:
+
+1. Detén Alexandria.
+2. Abre su carpeta. En Pinokio, abre la página de Alexandria, haz clic en
+   **Files** y luego en **Open in File Explorer**. Si Alexandria guarda sus
+   datos en otra carpeta (`ALEXANDRIA_DATA_DIR`), abre esa.
+3. Sube un nivel y copia toda la carpeta de Alexandria en un lugar seguro, por
+   ejemplo otro disco. Si no cabe entera, copia todos los archivos que están
+   directamente en la carpeta, las carpetas `scripts`, `voicelines`,
+   `take_history` y `uploads`, y cada carpeta cuyo nombre empiece por
+   `.book-switch-`. macOS y Linux ocultan los nombres que empiezan por un punto.
+   Pulsa Cmd+Mayús+. (macOS) o Ctrl+H (Linux) para verlos.
+4. No elimines, renombres ni muevas nada en la carpeta original, y no hagas clic
+   en **Reset** en Pinokio.
+5. [Abre un issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose).
+   Di que el diario está dañado y qué hacía Alexandria cuando se detuvo. Un
+   issue es público: no adjuntes tu libro ni la carpeta copiada.
+
+Si la página Home dice en cambio que se detuvo una **versión más reciente**, haz
+clic en **Update** en Pinokio, o ejecuta `git pull` en la carpeta de Alexandria,
+y vuelve a iniciar Alexandria. La versión más reciente puede leer su propio
+registro. Si dice que Alexandria **no puede leer su carpeta de datos**, cierra los
+programas que usen la carpeta, como un programa de copias de seguridad, de
+sincronización o un antivirus, y vuelve a iniciar Alexandria. Si moviste o
+restauraste la carpeta, comprueba que tu cuenta de usuario pueda leerla. Si nada
+de esto ayuda, sigue los pasos de arriba.
+
 ## Restos de un fallo
 
 Un fallo puede dejar dos cosas que ningún diario reclama:
@@ -180,8 +214,18 @@ nunca ve un marcador de posición. Los pocos lectores que se ejecutan sin el blo
 
 ## El comando de recuperación
 
-Ejecútalo en una terminal desde la carpeta de Alexandria, con el Python de la app (bajo
-Pinokio, el entorno en `app/env`):
+Ejecútalo en una terminal desde la carpeta de Alexandria, con el Python de la app, que
+está en `app/env`. Para abrir esa terminal:
+
+- **En Pinokio:** abre la página de Alexandria, haz clic en **Ask AI** y, en
+  **Project Shells**, elige **Project Shell**. Se abre en la carpeta de Alexandria.
+- **En Windows sin Pinokio:** abre la carpeta de Alexandria en el Explorador de
+  archivos, escribe `cmd` en la barra de direcciones y pulsa Intro.
+- **En macOS y Linux sin Pinokio:** abre una terminal y usa `cd` para ir a la
+  carpeta de Alexandria.
+
+En lugar de `python`, escribe `app\env\Scripts\python` en Windows y
+`app/env/bin/python` en macOS y Linux:
 
 ```
 python app/book_state_recovery.py inspect --hash

@@ -14,6 +14,18 @@
 
 当书因为这个原因无法打开时，Home 页会按尝试顺序列出下面的命令：`inspect`，然后 `finish`，只有在 `finish` 拒绝时才用 `quarantine --accept-current-files`。
 
+## 当 Home 页提示记录已损坏时
+
+事务日志是应用自己对一次正在进行的更改所做的记录。如果这个文件是空的、被截断，或无法作为事务日志读取，就无法从中判断哪些文件是旧的、哪些是新的。目前没有任何命令可以修复它：`finish`、`quarantine` 和 `migrate-legacy` 同样会拒绝。在解决之前，任何书都无法打开或更改。没有删除任何内容，你的录音仍然都在。以下步骤不需要终端：
+
+1. 停止 Alexandria。
+2. 打开它的文件夹。在 Pinokio 中打开 Alexandria 的页面，先点 **Files**，再点 **Open in File Explorer**。如果 Alexandria 的数据放在别的文件夹（`ALEXANDRIA_DATA_DIR`），请打开那个文件夹。
+3. 回到上一级文件夹，把整个 Alexandria 文件夹复制到安全的位置，例如另一块硬盘。如果空间不够，请复制直接位于该文件夹中的所有文件，`scripts`、`voicelines`、`take_history` 和 `uploads` 文件夹，以及名称以 `.book-switch-` 开头的所有文件夹。macOS 和 Linux 会隐藏以点开头的名称。按 Cmd+Shift+.（macOS）或 Ctrl+H（Linux）可以显示它们。
+4. 不要在原文件夹中删除、重命名或移动任何内容，也不要在 Pinokio 中点击 **Reset**。
+5. [提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)。说明事务日志已损坏，以及 Alexandria 停止时正在做什么。issue 是公开的：不要附上你的书或复制的文件夹。
+
+如果 Home 页提示的是**较新版本**被中断，请在 Pinokio 中点击 **Update**，或在 Alexandria 文件夹中运行 `git pull`，然后重新启动 Alexandria。较新版本可以读取它自己的记录。如果提示 Alexandria **无法读取数据文件夹**，请关闭正在使用该文件夹的程序，例如备份、同步或杀毒软件，然后重新启动 Alexandria。如果你移动或恢复过这个文件夹，请检查你的用户账户是否有权读取它。如果都没有解决，请按上面的步骤操作。
+
 ## 崩溃留下的残留
 
 崩溃可能留下两样没有任何事务日志认领的东西：
@@ -85,7 +97,13 @@
 
 ## 恢复命令
 
-在 Alexandria 文件夹的终端里，使用应用的 Python 运行（Pinokio 下是 `app/env` 中的环境）：
+在 Alexandria 文件夹的终端里，使用 `app/env` 中的应用 Python 运行。打开终端的方法：
+
+- **在 Pinokio 中：** 打开 Alexandria 的页面，点击 **Ask AI**，在 **Project Shells** 下选择 **Project Shell**。它会在 Alexandria 文件夹中打开。
+- **在没有 Pinokio 的 Windows 上：** 在文件资源管理器中打开 Alexandria 文件夹，在地址栏输入 `cmd` 并按 Enter。
+- **在没有 Pinokio 的 macOS 和 Linux 上：** 打开终端，用 `cd` 进入 Alexandria 文件夹。
+
+把 `python` 换成 `app\env\Scripts\python`（Windows）或 `app/env/bin/python`（macOS 和 Linux）：
 
 ```
 python app/book_state_recovery.py inspect --hash

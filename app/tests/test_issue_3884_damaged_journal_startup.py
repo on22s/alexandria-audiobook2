@@ -62,7 +62,7 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
             ("empty_object", b"{}"),
             ("empty_array", b"[]"),
             ("null_bytes", b"\x00\x00\x00\x00"),
-            ("newer_version", json.dumps({
+            ("newer", json.dumps({
                 "version": 99,
                 "phase": "publishing",
                 "workspace": ".book-switch-future",
@@ -88,6 +88,7 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
                 self.assertIn("book_state_recovery.py inspect", joined)
                 summary = recovery.get_book_recovery_summary(str(root))
                 self.assertEqual("unreadable", summary["status"])
+                self.assertEqual("newer" if label == "newer" else "damaged", summary["reason"])
                 self.assertTrue(any("book_state_recovery.py inspect" in item["command"]
                                     for item in summary["commands"]))
                 with self.assertRaises(books.BookTransactionError):
@@ -212,6 +213,59 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
                     self.assertNotIn(str(root), response.text)
             self.assertEqual(damaged, journal.read_bytes())
 
+    def test_every_kind_of_stuck_journal_lets_the_app_start(self):
+        # An old v1 journal needs its own command; it is not damaged.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_book(root)
+            legacy = json.dumps({
+                "version": 1, "phase": "committed", "workspace": ".book-switch-" + "b" * 32,
+                "entries": [{"path": "state.json", "existed": False, "old_sha256": None, "new_sha256": None}],
+            }).encode("utf-8")
+            (root / books.JOURNAL).write_bytes(legacy)
+            with self.assertRaises(books.BookJournalMigrationRequired), books.ensure_book_state(str(root)):
+                pass
+            with self.assertLogs("AlexandriaUI", level="WARNING") as logs:
+                self.assertEqual({"voices": True, "runs": True, "prune": True}, _run_startup(root))
+            self.assertIn(books.JOURNAL, "\n".join(logs.output))
+            self.assertEqual(legacy, (root / books.JOURNAL).read_bytes())
+            summary = recovery.get_book_recovery_summary(str(root))
+            self.assertEqual(("migration_required", None), (summary["status"], summary["reason"]))
+        self.assertEqual({books.BookTransactionError, books.BookJournalMigrationRequired,
+                          books.BookJournalPublicationUncertain, books.BookExchangeDiverged},
+                         set(app_module.BOOK_JOURNAL_FAULTS))
+        for fault in app_module.BOOK_JOURNAL_FAULTS:
+            with self.subTest(fault.__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._seed_book(root)
+                with patch.object(app_module, "ensure_book_state", side_effect=fault("stopped")), \
+                     self.assertLogs("AlexandriaUI", level="WARNING") as logs:
+                    self.assertEqual({"voices": True, "runs": True, "prune": True}, _run_startup(root))
+                self.assertIn("book_state_recovery.py inspect", "\n".join(logs.output))
+
+    def test_a_folder_that_cannot_be_read_is_not_called_a_damaged_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._seed_book(root)
+            report = books.inspect_book_recovery_state(root)
+            with patch.object(books, "inspect_book_recovery_state",
+                              return_value={**report, "retained_error": "PermissionError: denied"}):
+                self.assertEqual(("unreadable", "folder"), self._get_state(root))
+            self.assertEqual(("clean", None), self._get_state(root))
+            (root / books.JOURNAL).write_bytes(b"{}")
+            for error, reason in ((PermissionError("denied"), "folder"), (json.JSONDecodeError("bad", "", 0), "damaged")):
+                failure = ValueError("Active-book journal could not be read")
+                failure.__cause__ = error
+                with patch.object(books, "get_book_journal_diagnostic", return_value=("invalid", failure)):
+                    self.assertEqual(("unreadable", reason), self._get_state(root))
+            for version in (True, "9", 4):
+                (root / books.JOURNAL).write_text(json.dumps({"version": version}), encoding="utf-8")
+                self.assertEqual(("unreadable", "damaged"), self._get_state(root))
+
+    def _get_state(self, root):
+        summary = recovery.get_book_recovery_summary(str(root))
+        return summary["status"], summary["reason"]
+
     def test_near_case_absent_journal_still_runs_normal_book_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -219,14 +273,25 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
             steps = _run_startup(root)
             self.assertEqual({"reset": True, "voices": True, "runs": True, "prune": True}, steps)
 
-    def test_i18n_unreadable_recovery_mentions_journal_file_in_all_four_locales(self):
-        i18n_dir = Path(__file__).resolve().parents[1] / "static" / "i18n"
-        for filename in ("ui.en.json", "ui.es-419.json", "ui.ja.json", "ui.zh-CN.json"):
-            data = json.loads((i18n_dir / filename).read_text(encoding="utf-8"))
-            for key in ("safety.home.recovery.unreadable", "safety.home.recovery.unreadable.steps"):
-                self.assertIn(books.JOURNAL, data[key], f"{filename}:{key}")
-            self.assertIn("book_state_recovery.py inspect", data["safety.home.recovery.unreadable"])
-            self.assertIn("{steps}", data["safety.home.recovery.unreadable.steps"])
+    def test_every_language_names_a_next_step_without_a_command_line(self):
+        project = Path(__file__).resolve().parents[2]
+        help_page = "https://github.com/on22s/alexandria-audiobook2/issues/new/choose"
+        for language, suffix in (("en", ""), ("es-419", "_ES"), ("ja", "_JA"), ("zh-CN", "_CN")):
+            with self.subTest(language):
+                texts = json.loads((project / f"app/static/i18n/ui.{language}.json").read_text(encoding="utf-8"))
+                damaged, folder, newer = (texts["safety.home.recovery.unreadable" + reason]
+                                          for reason in ("", ".folder", ".newer"))
+                guide = f"docs/guides/BOOK_SWITCH_RECOVERY{suffix}.md"
+                for text in (damaged, folder, newer):
+                    self.assertIn(guide, text)
+                for words in (books.JOURNAL, help_page, "Files", "Open in File Explorer"):
+                    self.assertIn(words, damaged)
+                self.assertIn(books.JOURNAL, folder)
+                self.assertIn("Update", newer)
+                steps = (project / guide).read_text(encoding="utf-8")
+                for words in (help_page, "**Files**", "**Open in File Explorer**", "**Reset**", "**Update**",
+                              "**Ask AI**", "**Project Shell**", "`cmd`", "app\\env\\Scripts\\python"):
+                    self.assertIn(words, steps)
 
     @given(
         payload=st.one_of(

@@ -394,7 +394,7 @@ function getBookRecoveryText(summary) {
     const commands = Array.isArray(summary.commands) ? summary.commands.filter(item => item
         && typeof item.purpose === 'string' && typeof item.command === 'string') : [];
     const steps = commands.map(item => `${item.purpose}: ${item.command}`).join(' — ');
-    return {status: summary.status, steps};
+    return {status: summary.status, reason: summary.reason, steps};
 }
 
 // When the book cannot be read, ask why: an interrupted save names the
@@ -420,10 +420,12 @@ async function showBookRecoveryHint(request) {
         renderUiSafety(target, 'safety.home.recovery.migration.steps', 'An interrupted save from an older version of the app needs a one-time check before the book can open. Nothing was deleted. In a terminal in the Alexandria folder — {steps}', {steps: recovery.steps});
     } else if (recovery.status === 'migration_required') {
         renderUiSafety(target, 'safety.home.recovery.migration', 'An interrupted save from an older version of the app needs a one-time check before the book can open. Nothing was deleted.');
-    } else if (recovery.steps) {
-        renderUiSafety(target, 'safety.home.recovery.unreadable.steps', 'The active book journal (.active_book_transaction.json) could not be read, so changes to the active book are refused and it was kept untouched. In a terminal in the Alexandria folder — {steps}', {steps: recovery.steps});
+    } else if (recovery.reason === 'newer') {
+        renderUiSafety(target, 'safety.home.recovery.unreadable.newer', 'The book can\'t open yet. A newer version of Alexandria was stopped while it changed the book, and this version can\'t finish that change. Nothing was deleted. Click Update in Pinokio (or run git pull in the Alexandria folder), then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.');
+    } else if (recovery.reason === 'folder') {
+        renderUiSafety(target, 'safety.home.recovery.unreadable.folder', 'The book can\'t open yet. Alexandria can\'t read its data folder, or the file .active_book_transaction.json in it. Nothing was changed. Close other programs that use the folder, such as a backup, sync or antivirus program, then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.');
     } else {
-        renderUiSafety(target, 'safety.home.recovery.unreadable', 'The active book journal (.active_book_transaction.json) could not be read, so changes to the active book are refused and it was kept untouched. Run python app/book_state_recovery.py inspect in the Alexandria folder.');
+        renderUiSafety(target, 'safety.home.recovery.unreadable', 'The book can\'t open yet. Alexandria was stopped while it changed the book, and its own record of that change (.active_book_transaction.json) is damaged. Nothing was deleted. Alexandria can\'t repair this by itself, and no book opens or changes until it is solved. Close Alexandria, copy the whole Alexandria folder to a safe place and delete nothing (in Pinokio: Files, then Open in File Explorer). Then ask for help at https://github.com/on22s/alexandria-audiobook2/issues/new/choose . Every step is in docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder.');
     }
 }
 

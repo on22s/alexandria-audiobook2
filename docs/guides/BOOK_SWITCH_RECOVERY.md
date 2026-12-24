@@ -32,6 +32,39 @@ When a book cannot open for this reason, the Home page names the commands
 below, in the order to try them: `inspect`, then `finish`, and only if `finish`
 refuses, `quarantine --accept-current-files`.
 
+## When the Home page says the record is damaged
+
+The journal is the app's own record of a change that was under way. When that
+file is empty, cut off or not readable as a journal, nobody can tell from it
+which files are old and which are new. No command repairs this today: `finish`,
+`quarantine` and `migrate-legacy` refuse it too. No book opens or changes until
+it is solved. Nothing was deleted, and your recordings are still there. You need
+no terminal for these steps:
+
+1. Stop Alexandria.
+2. Open its folder. In Pinokio, open Alexandria's page, click **Files**, then
+   **Open in File Explorer**. If Alexandria keeps its data in another folder
+   (`ALEXANDRIA_DATA_DIR`), open that one.
+3. Go one folder up and copy the whole Alexandria folder to a safe place, for
+   example another disk. If there is no room for all of it, copy every file that
+   lies directly in the folder, the folders `scripts`, `voicelines`,
+   `take_history` and `uploads`, and every folder whose name starts with
+   `.book-switch-`. macOS and Linux hide names that start with a dot. Press
+   Cmd+Shift+. (macOS) or Ctrl+H (Linux) to see them.
+4. Delete, rename and move nothing in the folder itself, and do not click
+   **Reset** in Pinokio.
+5. [Open an issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose).
+   Say that the journal is damaged, and what Alexandria was doing when it
+   stopped. An issue is public: do not attach your book, or the copied folder.
+
+If the Home page says instead that a **newer version** was stopped, click
+**Update** in Pinokio, or run `git pull` in the Alexandria folder, and start
+Alexandria again. The newer version can read its own record. If it says that
+Alexandria **can't read its data folder**, close programs that use the folder,
+such as a backup, sync or antivirus program, and start Alexandria again. If you
+moved or restored the folder, check that your user account may read it. If
+neither helps, follow the steps above.
+
 ## Leftovers from a crash
 
 A crash can leave two things that no journal claims:
@@ -181,8 +214,18 @@ never sees a placeholder. The few readers that run without the lock check for it
 
 ## The recovery command
 
-Run it in a terminal from the Alexandria folder, using the app's Python (under
-Pinokio, the environment in `app/env`):
+Run it in a terminal from the Alexandria folder, using the app's Python, which is
+in `app/env`. To open that terminal:
+
+- **In Pinokio:** open Alexandria's page, click **Ask AI**, and under **Project
+  Shells** choose **Project Shell**. It opens in the Alexandria folder.
+- **On Windows without Pinokio:** open the Alexandria folder in File Explorer,
+  type `cmd` in the address bar and press Enter.
+- **On macOS and Linux without Pinokio:** open a terminal and use `cd` to go to
+  the Alexandria folder.
+
+In place of `python`, write `app\env\Scripts\python` on Windows and
+`app/env/bin/python` on macOS and Linux:
 
 ```
 python app/book_state_recovery.py inspect --hash
