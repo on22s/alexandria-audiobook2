@@ -336,6 +336,7 @@ _ORNAMENT_LINE_RE = re.compile(
     rf"|\s*(?:{_PICTURE}\s*){{2,}}$)(?:[ﾞﾟ_]|(?![…?!？！⁇⁈⁉‼\"'“”‘’«»„‚‹›「」『』])\W)+")
 _ROW_OR_HEART_RE = re.compile(r"((?:[\U0001F300-\U0001FAFF✨✧★☆⭐❤][\uFE0E\uFE0F]?\s*){2,})"
                               r"|[❤♥](?![\uFE0E\uFE0F]?\u200D)[\uFE0E\uFE0F]?")
+_INITIAL_RE = re.compile(r"(?<![\w.])\w[^\w\s]*\.\s*$")  # One letter with its marks, as in "J." or "डॉ.", ends no sentence.
 _SILENT_ROW_SIGN_RE = re.compile(r"[⭐❤][\uFE0E\uFE0F]?")
 # These set off a title only as a whole (#3880). A colon shows a message, as in "**[ System: Level up ]**".
 _RARE_FRAME_RE = re.compile(r"\s*(?:>([*_]+)<([^*_<>]+)>\1<|([*_])'\3(\s[^*_]+\s)\3'\3"
@@ -396,8 +397,8 @@ def _get_line_after_3768(line):
         if not signs[1]:
             return "♥"
         letter = next(filter(str.isalnum, line[signs.end():signs.end() + _CONTEXT_CHARS]), "")
-        if (letter and not letter.islower()
-                and _is_sentence_finished(line[max(0, signs.start() - _CONTEXT_CHARS):signs.start()])
+        before = line[max(0, signs.start() - _CONTEXT_CHARS):signs.start()]
+        if (letter and not letter.islower() and _is_sentence_finished(before) and not _INITIAL_RE.search(before)
                 and not _is_open_quotation(line, signs.start(), signs.end())):
             return f" {SCENE_BREAK_MARKER} "
         return _SILENT_ROW_SIGN_RE.sub(" ", signs[0])
@@ -529,11 +530,6 @@ def get_inline_sign_text(text, contextual_breaks=True):
             line = "".join(char for char in line if char in SPEECH_BREAKS or char.isspace())
         lines.append(line)
     return "".join(lines)
-
-
-def get_text_with_plain_hearts(text):
-    """Write each single "❤️" as "♥", which the rules of #3768 speak."""
-    return _ROW_OR_HEART_RE.sub(lambda signs: signs[0] if signs[1] else "♥", text)
 
 
 def has_scene_break(text):

@@ -1285,19 +1285,35 @@ def get_spoken_text(text):
     after the same preparation rather than raw. One function for both
     sides: the renderer and this mapper must never disagree about it.
     """
-    from speech_policy import SIGNS_OF_3768, get_text_with_plain_hearts
-    from speech_text import get_speech_preparation, get_speech_normalization
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization, get_speech_preparation
     if _is_former_book.get():
-        # Its takes can still hold "❤️", which says "heart" today.
-        return get_speech_normalization(get_text_with_plain_hearts(text or ""), SIGNS_OF_3768)["text"]
+        return get_speech_normalization(text or "", SIGNS_OF_3768)["text"]
     return get_speech_preparation(text or "")["text"]
 
 
-def _is_former_heart(text):
-    """Whether a paragraph is only a "❤️" in a book from before #3831: a take says "heart" for it, or it has no take."""
+def get_take_texts(text, instruct=None):
+    """The words of a take for ``script_entries``, with ``former_text`` if they were others before #3831."""
     from speech_policy import SIGNS_OF_3768
-    from speech_text import get_speech_normalization
-    return _is_former_book.get() and not get_normalized_words(get_speech_normalization(text, SIGNS_OF_3768)["text"])
+    from speech_text import get_speech_normalization, get_speech_preparation
+    texts = {"prepared_text": get_speech_preparation(text, instruct)["text"]}
+    former = get_speech_normalization(text, SIGNS_OF_3768)["text"]
+    return texts if former == texts["prepared_text"] else {**texts, "former_text": former}
+
+
+def get_former_entries(script_entries):
+    """Return the takes with the words that they had before #3831."""
+    return [{**entry, "prepared_text": entry.get("former_text", entry["prepared_text"])} for entry in script_entries]
+
+
+def get_entries_to_align(*, script_entries, **inputs):
+    """Return the takes with the words that match the EPUB, because an aligner needs them before the build."""
+    if any("former_text" in entry for entry in script_entries):
+        try:
+            _build_epub_readaloud(script_entries=script_entries, **inputs)
+        except (ValueError, ET.ParseError):
+            return get_former_entries(script_entries)
+    return script_entries
 
 
 def get_spoken_words(text):
@@ -1542,15 +1558,11 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
         saved_book, saved_spoken, saved_end, saved_checked = (
             len(book), len(spoken), end, checked)
         if not _try_words(words):
-            if spine_segments is None:
+            if not (source_normalizations and spine_segments is not None):
                 return None, cursor, False, (), {}
             del book[saved_book:]
             del spoken[saved_spoken:]
             end, checked = saved_end, saved_checked
-            if _is_former_heart(spine_segments[index]["text"]):
-                continue
-            if not source_normalizations:
-                return None, cursor, False, (), {}
             mapped_text, used = map_recorded_source_normalizations(
                 spine_segments[index]["text"], source_normalizations,
                 consumed=trial_consumed)
@@ -1799,8 +1811,6 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if used and not get_spoken_words(mapped_text):
                     consumed.update(used)
                     continue
-            if _is_former_heart(segment["text"]):
-                continue
             raise ValueError(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(script exhausted)")
@@ -1890,8 +1900,6 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     del mapping[-1]["span_group"]
                 segment_index = members[-1][0]
                 cursor = group_end
-                continue
-            if _is_former_heart(segment["text"]):
                 continue
             element = segment.get("element")
             structure = _get_structure_hint(element.iter()) if element is not None else ""
@@ -2839,11 +2847,10 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
     # Ignore silent dividers, but a separately timed ornament must
     # keep its own highlight.
     segment_elements = (
-        {id(segment["element"]) for segment in segments
-         if get_spoken_words(segment["text"]) and not _is_former_heart(segment["text"])}
+        {id(segment["element"]) for segment in segments if get_spoken_words(segment["text"])}
         if any(row.get("span_group") is not None for row in mapping) else set())
     segment_elements.update(id(segments[row["segment_index"]]["element"])
-                            for row in mapping if row.get("wordless") or _is_former_heart(row["text"]))
+                            for row in mapping if row.get("wordless"))
     xml_id = "{http://www.w3.org/XML/1998/namespace}id"
 
     group_number = 0
@@ -4400,19 +4407,19 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
                     refuse(f"{path} references {resolved}")
 
 
-def build_epub_readaloud(**inputs):
+def build_epub_readaloud(*, script_entries, **inputs):
     """Build a source-preserving EPUB 3 read-aloud archive (see _build_epub_readaloud).
 
     A book that was cut before #3831 has takes with other words, such as
-    "star" for "――☆――". If the EPUB does not fit today's words, it is read
-    the way that book was.
+    "star" for "――☆――". If the EPUB does not fit today's words, both are read
+    the way they were then.
     """
     try:
-        return _build_epub_readaloud(**inputs)
+        return _build_epub_readaloud(script_entries=script_entries, **inputs)
     except ValueError as refusal:
         former = _is_former_book.set(True)
         try:
-            return _build_epub_readaloud(**inputs)
+            return _build_epub_readaloud(script_entries=get_former_entries(script_entries), **inputs)
         except ValueError:
             raise refusal from None
         finally:

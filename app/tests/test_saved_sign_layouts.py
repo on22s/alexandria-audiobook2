@@ -3,7 +3,10 @@
 SAVED holds what `project.group_into_chunks` gave at commit 401dd3035, the last one without those rules.
 """
 import contextlib
+import os
+from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,12 +16,12 @@ import epub_readaloud
 import project
 from project import ProjectManager, get_sign_readings, group_into_chunks
 from project_scope_partition import get_scope_partition
+import qwen_runtime
 from readalong_export import build_epub_export
 from speaker_traits import get_persona_state_chunk_indices
 from speech_policy import SIGNS_OF_3768, is_read_as_in_3768
-from speech_text import get_speech_preparation
 from stored_company_grouping import find_stored_chunk_grouping
-from tests import test_readalong_r4
+from tests import test_qwen_scenarios, test_readalong_r4
 from tests.test_readaloud_source_normalization import _make_epub
 
 JOINED, ENTRIES = "\n\n", None  # one script entry with every paragraph, or one entry for each
@@ -87,6 +90,12 @@ SAVED = [
      [('He left.', 500), ('She stayed.', None), ('I am old.', None)]),
     (JOINED, ['He left.', '*♥*', 'She stayed.', '❤️', '❤️', 'He slept.'],
      [('He left.', 1000), ('heart', 1000), ('She stayed. ❤️ ❤️ He slept.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', 'Love ❤️', '⭐ ⭐', 'She stayed.'],
+     [('He left. Love ❤️ ⭐ ⭐ She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['He left.', '❤️', '*♥* The Storm *♥*', 'She stayed.'],
+     [('He left.', 1000), ('heart', 1000), ('The Storm', 1000), ('heart', 1000), ('She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '*♥* The Storm *♥*', 'I ❤️ you!', 'She stayed.'],
+     [('He left.', 1000), ('heart', 1000), ('The Storm', 1000), ('heart', 1000), ('I ❤️ you! She stayed.', None), ('I am old.', None)]),
 ]
 SILENT_IN_MAIN = "\ufe0f"  # "❤️" was dropped and left this mark
 
@@ -131,7 +140,7 @@ class SavedSignLayoutTests(unittest.TestCase):
             for cut in ("saved", "today"):
                 texts = [text for text, _ in saved] if cut == "saved" else [
                     row["text"] for row in group_into_chunks(get_script(kind, paragraphs))]
-                entries = [{"index": i, "prepared_text": get_speech_preparation(text)["text"], "sample_rate": 24000,
+                entries = [{"index": i, **epub_readaloud.get_take_texts(text), "sample_rate": 24000,
                             "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
                 with self.subTest(paragraphs=paragraphs, cut=cut):
                     build = {"retained_epub_bytes": get_epub([paragraphs]), "script_entries": entries, **audio}
@@ -162,6 +171,22 @@ class SavedSignLayoutTests(unittest.TestCase):
             with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub(books)):
                 test_readalong_r4._setup_epub_book(tmp, texts)
             ok, message = build_epub_export(ProjectManager(tmp), lambda: False)
+            self.assertTrue(ok, message)
+
+    def test_a_saved_book_exports_with_word_timing(self):
+        """The aligner gets the words that match the EPUB. The take holds "❤️", which says "heart" today."""
+        _, paragraphs, saved = SAVED[-1]
+        worker = Path(__file__).parent / "fixtures" / "qwen_fake_worker.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub([paragraphs])):
+                test_readalong_r4._setup_epub_book(tmp, [text for text, _ in saved])
+            ready = test_qwen_scenarios.StaleDownloadTests()._capability_for(tmp)
+            timing = {**ready, "timing_mode": "qwen", "device": "cpu", "language": "English", "dtype": "float32",
+                      "capability": ready}
+            with patch.object(qwen_runtime, "get_qwen_worker_command", lambda _: [sys.executable, str(worker)]), \
+                    patch.object(qwen_runtime, "get_qwen_capability", lambda _: ready), \
+                    patch.dict(os.environ, {"ALEXANDRIA_QWEN_MODEL": ready["model_dir"]}):
+                ok, message = build_epub_export(ProjectManager(tmp), lambda: False, timing=timing)
             self.assertTrue(ok, message)
 
 

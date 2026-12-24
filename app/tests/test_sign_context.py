@@ -466,7 +466,7 @@ class SignContextTests(unittest.TestCase):
                 self.assertFalse(is_scene_break_ornament(non_divider), non_divider)
                 self.assertEqual(1, len(get_takes(f"He left.\n{non_divider}\nShe stayed.")))
         self.assertEqual([("I heart you!", None)], get_takes("I ❤︎ you!"))
-        for line in ("“How kind!” ❤️❤️ she wrote.", "“Wait! ⭐⭐ No!” he said."):
+        for line in ("“How kind!” ❤️❤️ she wrote.", "“Wait! ⭐⭐ No!” he said.", "He saw J. ⭐⭐ Smith.", "उसने डॉ. ⭐⭐ को देखा।"):
             with self.subTest(line=line):
                 self.assertEqual(1, len(get_takes(line)))
         self.assertEqual("The family left.", normalize_for_speech("The 👩‍❤️‍👩 family left."))
