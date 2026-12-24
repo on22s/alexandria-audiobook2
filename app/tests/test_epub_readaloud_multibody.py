@@ -334,18 +334,20 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 _root, segments, text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual([expected], [segment['text'] for segment in segments])
                 self.assertEqual(expected, text)
-        # XHTML bodyless documents keep the bodyless_title heuristic. HTML5
-        # always creates a <body> element for text/html, so <title> in <head>
-        # is never spoken as bodyless prose there.
         for media, head, title in (
-                ('application/xhtml+xml', 'head', 'title'),):
+                ('application/xhtml+xml', 'head', 'title'),
+                ('text/html', 'head', 'title'), ('text/html', 'HEAD', 'title'),
+                ('text/html', 'Head', 'title'), ('text/html', 'HEAD', 'TITLE'),
+                ('text/html', 'head', 'TITLE'), ('text/html', 'Head', 'Title')):
             with self.subTest(media=media, head=head, title=title):
                 doc = (f'<html xmlns="{XHTML_NS}"><{head}><{title}>Chapter One</{title}></{head}>'
                        '<p>Alpha.</p> Bare tail</html>')
                 self._check_bodyless_title(doc, media)
-        self._check_bodyless_title(
-            f'<html xmlns="{XHTML_NS}"><head><title>Chapter <b>One</b></title></head>'
-            '<p>Alpha.</p> Bare tail</html>', 'application/xhtml+xml')
+        for media in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media=media, title='with a tag inside'):
+                self._check_bodyless_title(
+                    f'<html xmlns="{XHTML_NS}"><head><title>Chapter <b>One</b></title></head>'
+                    '<p>Alpha.</p> Bare tail</html>', media)
 
         for media, metadata in (
                 ('application/xhtml+xml', '<HEAD><title>Chapter One</title></HEAD>'),
@@ -359,14 +361,23 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         audio_filename='audiobook.mp3',
                         script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
 
+        # HTML has no namespaces, so this is the title of the page.
+        self._check_bodyless_title(
+            f'<html xmlns="{XHTML_NS}"><head><TITLE xmlns="urn:other">Chapter One</TITLE></head>'
+            '<p>Alpha.</p> Bare tail</html>', 'text/html')
+
     def test_bodyless_title_in_a_later_visible_head(self):
-        # #3313: a malformed XHTML chapter can hold its title in a second head.
-        # In text/html, HTML5 always synthesizes a <body> and keeps <title> silent.
+        # #3313: a malformed chapter can hold its title in a second head.
         head = '<head><title>Chapter One</title></head>'
         for media, heads in (
+                ('text/html', '<HEAD></HEAD>' + head),
+                ('text/html', '<head></head>' + head),
+                ('text/html', '<head><title hidden="">Other</title></head>' + head),
+                ('text/html', '<head aria-hidden="true"><title>Other</title></head>' + head),
                 ('application/xhtml+xml', '<head></head>' + head),
                 ('application/xhtml+xml', '<head hidden=""><title>Other</title></head>' + head),
                 # The first visible title wins.
+                ('text/html', head + '<head><title>Other</title></head>'),
                 ('application/xhtml+xml', head + '<head><title>Other</title></head>')):
             with self.subTest(media=media, heads=heads):
                 doc = f'<html xmlns="{XHTML_NS}">{heads}<p>Alpha.</p> Bare tail</html>'
@@ -391,11 +402,13 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 validate_epub_readaloud(exported)
                 with zipfile.ZipFile(io.BytesIO(exported)) as archive:
                     smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
-                audio, = smil.findall(f'.//{{{SMIL_NS}}}audio')
-                self.assertEqual(clip_begin, audio.get('clipBegin'))
+                # An HTML page always has a body, so its paragraph and its tail can have a clip each.
+                clips = smil.findall(f'.//{{{SMIL_NS}}}audio')
+                self.assertLessEqual(len(clips), 1 if media == 'application/xhtml+xml' else len(texts))
+                self.assertEqual(clip_begin, clips[0].get('clipBegin'))
                 duration_ms = entries[-1]['end_frame'] // 24
                 self.assertEqual(f'00:00:{duration_ms // 1000:02d}.{duration_ms % 1000:03d}',
-                                 audio.get('clipEnd'))
+                                 clips[-1].get('clipEnd'))
         unconfirmed = _make_epub(doc, media_type=media, toc_label='Different title')
         for source, texts in (
                 (unconfirmed, ['Chapter One Alpha.', 'Bare tail']),
@@ -403,7 +416,8 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 (raw, ['Chapter One Alpha.', 'Bare tail EXTRA']),
                 (raw, ['Chapter One Alpha.'])):
             with self.subTest(texts=texts):
-                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization' + (
+                        '|continues from one EPUB file into the next' if media == 'text/html' else '')):
                     build_epub_readaloud(
                         retained_epub_bytes=source, audio_bytes=b'\xff\xfbmp3',
                         audio_filename='audiobook.mp3', script_entries=_script_entries(texts))
