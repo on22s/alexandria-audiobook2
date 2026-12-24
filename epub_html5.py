@@ -225,10 +225,10 @@ def warn_html5_fallback(
                 "epub_html5_fallback",
                 error if error is not None else ImportError(message),
                 task="epub_html5",
+                operation=reason,
+                category="install-selectolax",
                 resource=resource,
                 level=logging.WARNING,
-                reason=reason,
-                detail=message,
             )
         except Exception:
             pass
@@ -431,14 +431,14 @@ def guard_unclosed_html5_hiding(markup: str) -> str:
     return "".join(pieces)
 
 
-def check_unclosed_skipped_rawtext(markup: str) -> None:
-    """Raise ``ValueError`` when a ``<script>``, ``<style>``, or HTML ``<title>``
+def check_unclosed_skipped_rawtext(markup: str) -> str | None:
+    """Return the tag name when a ``<script>``, ``<style>``, or HTML ``<title>``
     is left unclosed at EOF (Rule C: skipped rawtext would hide the rest of the
-    chapter silently).
+    chapter silently), or ``None`` when all skipped rawtext elements are closed.
     """
     folded = markup.lower()
     if not any(folded.count(f"<{tag}") > folded.count(f"</{tag}") for tag in _RAWTEXT_SKIP_TAGS):
-        return
+        return None
     import alexandria_alignment as al
 
     class _RawtextBalanceScan(al.Html5CommentMixin, HTMLParser):
@@ -447,7 +447,6 @@ def check_unclosed_skipped_rawtext(markup: str) -> None:
             self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + tuple(al.HTML_RCDATA_TAGS)
             self._foreign_depth = 0
             self._template_depth = 0
-            self.unclosed: str | None = None
 
         def set_cdata_mode(self, elem, **options):
             if elem == "title" and self._foreign_depth > 0:
@@ -480,10 +479,8 @@ def check_unclosed_skipped_rawtext(markup: str) -> None:
     scan.feed(markup)
     if scan.cdata_elem in _RAWTEXT_SKIP_TAGS and not scan._template_depth:
         if scan.cdata_elem != "title" or scan._foreign_depth == 0:
-            raise ValueError(
-                f"unclosed <{scan.cdata_elem}> element: "
-                "skipped content would hide the rest of the resource"
-            )
+            return scan.cdata_elem
+    return None
 
 
 def _count_source_ids(markup: str) -> dict[str, int]:
@@ -557,8 +554,15 @@ def _is_lexbor_node_hidden(raw_tag: str, attrs: dict[str, str | None], elem_ns: 
     return False, False
 
 
-def _find_first_tag_line(markup: str, tag: str) -> int:
-    match = re.search(rf"<{re.escape(tag)}(?=[\s/>]|$)", markup, re.IGNORECASE)
+def _find_first_hidden_tag_line(markup: str, tag: str, *, by_aria: bool) -> int:
+    attr = "aria-hidden" if by_aria else "hidden"
+    match = re.search(
+        rf"<{re.escape(tag)}\b[^>]*?(?<![\w-]){attr}(?=[\s=/>]|$)",
+        markup,
+        re.IGNORECASE,
+    )
+    if match is None:
+        match = re.search(rf"<{re.escape(tag)}(?=[\s/>]|$)", markup, re.IGNORECASE)
     if match is None:
         return 1
     return markup.count("\n", 0, match.start()) + 1
@@ -586,7 +590,10 @@ def feed_html5_to_extractor(
     import alexandria_alignment as al
 
     if reject_unclosed_skipped:
-        check_unclosed_skipped_rawtext(markup)
+        unclosed = check_unclosed_skipped_rawtext(markup)
+        if unclosed is not None:
+            extractor._skip_stack.append(unclosed)
+            return
     guarded = guard_unclosed_html5_hiding(markup)
     tree = _parse_lexbor(guarded)
     root = tree.root
@@ -625,20 +632,22 @@ def feed_html5_to_extractor(
         elem_ns, child_ns = _next_element_namespaces(raw_tag, attrs, cur_ns)
 
         # Skip non-spoken subtrees completely (script/style in any namespace,
-        # HTML title and closed template in HTML namespace).
+        # title outside SVG, and closed template in HTML namespace).
         if raw_tag in ("script", "style"):
             continue
-        if elem_ns == XHTML_NS and raw_tag in ("title", "template"):
+        if raw_tag == "title" and elem_ns != SVG_NS:
+            continue
+        if elem_ns == XHTML_NS and raw_tag == "template":
             continue
 
-        is_hidden, _by_aria = _is_lexbor_node_hidden(raw_tag, attrs, elem_ns)
+        is_hidden, by_aria = _is_lexbor_node_hidden(raw_tag, attrs, elem_ns)
         next_hidden_depth = hidden_depth
         if hidden_depth == 0 and is_hidden:
             next_hidden_depth = 1
             if raw_tag not in _HTML_VOID_TAGS:
                 hidden_elements += 1
                 if first_hidden_location is None:
-                    line = _find_first_tag_line(markup, raw_tag)
+                    line = _find_first_hidden_tag_line(markup, raw_tag, by_aria=by_aria)
                     first_hidden_location = f"line {line}, <{raw_tag}>"
         elif hidden_depth > 0:
             next_hidden_depth = hidden_depth + 1
@@ -751,7 +760,9 @@ def extract_html5_alignment_text(
 
         if raw_tag in ("script", "style"):
             continue
-        if elem_ns == XHTML_NS and raw_tag in ("title", "template"):
+        if raw_tag == "title" and elem_ns != SVG_NS:
+            continue
+        if elem_ns == XHTML_NS and raw_tag == "template":
             continue
 
         is_hidden, by_aria = _is_lexbor_node_hidden(raw_tag, attrs, elem_ns)

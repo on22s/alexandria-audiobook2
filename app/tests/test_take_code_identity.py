@@ -819,7 +819,7 @@ class ReviewTests(unittest.TestCase):
     LIBRARIES = WEB_LIBRARIES | {
         'PIL', 'aiofiles', 'argostranslate', 'av', 'bs4', 'ebooklib', 'gradio_client', 'h11', 'httpcore2', 'httpx2',
         'huggingface_hub', 'keyring', 'librosa', 'llama_cpp', 'lxml', 'numpy', 'openai', 'peft', 'psutil', 'pydub',
-        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
+        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'selectolax', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
         'uvicorn', 'voice_profiler'}
 
     def test_state_that_a_render_reads_has_no_unreviewed_writer(self):

@@ -155,6 +155,11 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
+from epub_html5 import (
+    feed_html5_to_extractor,
+    select_epub_chapter_parser,
+    warn_html5_fallback,
+)
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -1348,6 +1353,14 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
                              hidden_anchors=extractor.hidden_anchors)
         return text, positions, extractor.anchor_counts
 
+    def extract_html5(content):
+        extractor = _HTMLTextExtractor(
+            anchor_ids, html_rcdata=False, joined_tags=joined_tags)
+        feed_html5_to_extractor(content, extractor, xml_stats=xml_stats)
+        extractor.flush_unclosed_ruby()
+        text, positions = extractor.get_text_with_anchor_positions()
+        return text, positions, extractor.anchor_counts
+
     xml_stats = _get_new_xml_stats()
     html_content = get_epub_xhtml_text(html_bytes, resource=href)
     # XHTML resources are XML: omit true ignored subtrees via
@@ -1390,7 +1403,23 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         html_content = cut_content
         if not xml_semantics and has_aria:
             html_content = HtmlFlowParser.get_visible_markup(html_content)
-    text, positions, anchor_counts = extract(html_content)
+        text, positions, anchor_counts = extract(html_content)
+    else:
+        parser_kind = select_epub_chapter_parser(
+            media_type, legacy_fallback=bool(joined_tags))
+        if parser_kind == 'html5':
+            try:
+                text, positions, anchor_counts = extract_html5(html_content)
+            except ValueError:
+                raise
+            except (ImportError, RuntimeError, TypeError) as err:
+                warn_html5_fallback('parse_error', resource=href, error=err)
+                xml_stats = _get_new_xml_stats()
+                text, positions, anchor_counts = extract(html_content)
+        else:
+            if not joined_tags:
+                warn_html5_fallback('missing_selectolax', resource=href)
+            text, positions, anchor_counts = extract(html_content)
     head_body_start = xml_stats.pop('head_body_start')
     if head_body_start is not None and _is_head_body_chapter(source, href, text):
         # Read-aloud's fallback (epub_readaloud.get_xhtml_segments): that body
