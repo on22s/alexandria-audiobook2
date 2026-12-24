@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import math
+import operator
 import re
 import unicodedata
 from collections import Counter, defaultdict, deque
@@ -5861,6 +5862,197 @@ def matches_auto_quote_roles(source, entries, spans, continuations=()):
         source, entries, spans, 0, continuations) == len(entries)
 
 
+# What a reply can spell another way than the book: a quotation mark, an apostrophe, a run of dots and a run of dashes.
+_SPELLING_PIECE = re.compile(
+    rf"(?P<mark>[{re.escape(''.join(sorted(_PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS))))}])"
+    r"|(?P<dots>[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[^\S\n]*\.)+)|(?P<dash>[—–―‒-]+)|[^\w\s]")
+_SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
+
+
+def _fold_spelling(text):
+    """-> the `text` between two words with one spelling for dots, dashes and spaces, and without its marks."""
+    folded = _SPELLING_PIECE.sub(lambda match: _SPELLING_FOLDS.get(match.lastgroup, match.group()), text)
+    return re.sub(r"\s+", " ", re.sub(r"\s*([…—])\s*", r"\1", folded))
+
+
+def _get_spelling_words(text):
+    """-> [(word, start, end)]: the words of `text` as `tokens` reads them, with their places in it."""
+    folded, starts, ends = _get_folded_word_offsets(text)
+    return [(match.group().casefold(), starts[match.start()], ends[match.end() - 1])
+            for match in re.finditer(r"\w+", folded)]
+
+
+def _get_spelling_pieces(text, start=0, end=None):
+    """-> (marks, signs): the places of the marks in `text[start:end]`, and the `(start, end)` of each other sign there."""
+    marks, signs = [], []
+    for match in _SPELLING_PIECE.finditer(text, start, len(text) if end is None else end):
+        if match["mark"]:
+            marks.append(match.start())
+        else:
+            signs.append(match.span())
+    return marks, signs
+
+
+def _match_spelling_marks(source, marks, said):
+    """-> the places of `marks` in the book that the marks `said` in a reply stand for, in order. None if it has more."""
+    found = []
+    for left, mark in zip(range(len(said) - 1, -1, -1), said):
+        choice = marks[:max(len(marks) - left, 0)]
+        if not choice:
+            return None
+        # The reply can have left out one of two marks (`“Go,”’`). A double mark and a single one stay apart.
+        same = [at for at in choice if (source[at] in _PAIRED_QUOTE_CHARS) == (mark in _PAIRED_QUOTE_CHARS)]
+        found.append((same or choice)[0])
+        marks = marks[marks.index(found[-1]) + 1:]
+    return found
+
+
+def _get_silent_marks(source, spans, continuations, is_in_row):
+    """-> the places of the marks that a reply may leave out: those of a quotation inside another one.
+
+    An apostrophe is none of them, and neither is a mark that can start or end a speech. So where the marks leave the end
+    of the speech open, the row must go on around the quotation, or up to it from a word right before it.
+    `is_in_row` tells whether the words before and behind a place are in the same row.
+    """
+    silent = set()
+    for start, end, role in spans:
+        if isinstance(role, OpenSpeech):
+            for first, last, _ in role.inner:
+                if source[first] in _PAIRED_QUOTE_CHARS and is_in_row(first) and (
+                        is_in_row(last) or _is_single_opener_behind_word(source, first)):
+                    silent.update((first, last))
+            continue
+        silent.update(at for at in _get_spelling_pieces(source, max(start, 0) + 1, end)[0]
+                      if at not in continuations and (
+                          source[at] in _PAIRED_QUOTE_CHARS or not (
+                              source[at - 1].isalnum() and source[at + 1].isalnum() or is_apostrophe_shaped(source, at)
+                              or _STRAIGHT_SINGLE_ELISION.match(source, at + 1))))
+    return silent
+
+
+def _holds_quoted_pause(source, start, end):
+    """Whether a quotation without a word, or the half that a cut leaves of one, stands in `source[start:end]` between two words.
+
+    Its marks are all that a reply can say about it, so they have checks of their own (#3305), and nothing is folded here.
+    """
+    marks, signs = _get_spelling_pieces(source, start, end)
+    dots = [first for first, last in signs if _fold_spelling(source[first:last]) == "…"]
+    return bool(marks) and any((marks[0] < at or not start) and (marks[-1] > at or end == len(source)) for at in dots)
+
+
+def _split_spelling_gap(source, start, end, tail, head, silent, fold):
+    """-> (stop, begin, left_out): where the book ends the row before `source[start:end]` and begins the row behind it.
+
+    `tail` and `head` are the texts of these rows in the gap, and `left_out` holds the marks that the rows have not.
+    The result is None if a row has another sign than the book there, after `fold`.
+    """
+    marks, signs = _get_spelling_pieces(source, start, end)
+    (tail_marks, tail_signs), (head_marks, head_signs) = _get_spelling_pieces(tail), _get_spelling_pieces(head)
+    ended = _match_spelling_marks(source, marks, [tail[at] for at in tail_marks])
+    opened = None if ended is None else _match_spelling_marks(
+        source, [at for at in reversed(marks) if not ended or at > ended[-1]], [head[at] for at in reversed(head_marks)])
+    if opened is None or len(tail_signs) + len(head_signs) > len(signs):
+        return None
+    stop = max([start, *(at + 1 for at in ended), *(last for _, last in signs[:len(tail_signs)])])
+    begin = min([end, *opened, *(first for first, _ in signs[len(signs) - len(head_signs):])])
+    if (stop > begin or fold(source[start:stop]).rstrip() != fold(tail).rstrip()
+            or fold(source[begin:end]).lstrip() != fold(head).lstrip()):
+        return None
+    for at in marks:
+        if at in silent and stop <= at < begin:
+            if source[at + 1:at + 2].isalnum() or source[at - 1:at].isspace():
+                begin = at
+            else:
+                stop = at + 1
+    return stop, begin, set(marks).difference(ended, opened, silent)
+
+
+def get_book_spelled_rows(source, entries, analysis):
+    """-> `entries` in the spelling of the book, or as they are if they have other words or signs than `source` (#3784).
+
+    A model types `don't` for `don’t` and `--` for `—`, or leaves out the marks of a quotation inside a speech. Nobody
+    hears that, and it says nothing about the words, the voices or the borders between the rows. Those stay as the reply
+    has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
+    Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
+    """
+    spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
+    if not spans or not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+        return entries
+    book, rows = _get_spelling_words(source), [_get_spelling_words(row["text"]) for row in entries]
+    if [word for word, *_ in book] != [word for row in rows for word, *_ in row]:
+        return entries
+    owners = [number for number, row in enumerate(rows) for _ in row]
+    word_ends = [end for *_, end in book]
+
+    def is_in_row(at):
+        number = bisect.bisect_right(word_ends, at)
+        return 0 < number < len(book) and owners[number - 1] == owners[number]
+
+    silent = _get_silent_marks(source, spans, analysis.get("auto_quote_continuations", ()), is_in_row)
+    bounds, left_out = [[0, 0] for _ in entries], set()
+    start, word, left, tail, wordless = 0, 0, None, "", []
+    for right in (*range(len(entries)), None):
+        if right is not None and not rows[right]:
+            wordless.append(right)
+            continue
+        end = len(source) if right is None else book[word][1]
+        fold = str if _holds_quoted_pause(source, start, end) else _fold_spelling
+        for number in wordless:
+            # A row without a word is a pause or a dash. The row before can have the same one at its end.
+            text = entries[number]["text"].strip()
+            (marks, signs), said = _get_spelling_pieces(source, start, end), _get_spelling_pieces(text)[1]
+            first = len(_get_spelling_pieces(tail)[1])
+            place = next(((signs[at][0], signs[at + len(said) - 1][1]) for at in range(first, len(signs) - len(said) + 1)
+                          if said and fold(source[signs[at][0]:signs[at + len(said) - 1][1]]) == fold(text[said[0][0]:said[-1][1]])), None)
+            if place is None:
+                return entries
+            if said[0][0] > 0:
+                place = max((at for at in marks if at < place[0]), default=place[0]), place[1]
+            if said[-1][1] < len(text):
+                place = place[0], min((at + 1 for at in marks if at >= place[1]), default=place[1])
+            cut = _split_spelling_gap(source, start, place[0], tail, "", silent, fold)
+            if cut is None:
+                return entries
+            if left is not None:
+                bounds[left][1] = cut[0]
+                left_out |= cut[2]
+            bounds[number] = place
+            start, left, tail = place[1], None, ""
+        text = "" if right is None else entries[right]["text"]
+        cut = _split_spelling_gap(source, start, end, tail, "" if right is None else text[:rows[right][0][1]], silent, fold)
+        if cut is None:
+            return entries
+        if left is not None:
+            bounds[left][1] = cut[0]
+        left_out |= cut[2]
+        if right is None:
+            break
+        bounds[right][0] = cut[1]
+        for (_, _, first), (_, last, _), (_, _, begin), (_, stop, _) in zip(
+                rows[right], rows[right][1:], book[word:], book[word + 1:]):
+            if text[first:last] != source[begin:stop]:
+                marks, said = _get_spelling_pieces(source, begin, stop)[0], _get_spelling_pieces(text, first, last)[0]
+                found = _match_spelling_marks(source, marks, [text[at] for at in said])
+                if (found is None or _holds_quoted_pause(source, begin, stop)
+                        or _fold_spelling(text[first:last]) != _fold_spelling(source[begin:stop])):
+                    return entries
+                left_out.update(set(marks).difference(found, silent))
+        word += len(rows[right])
+        start, left, tail, wordless = book[word - 1][2], right, text[rows[right][-1][2]:], []
+
+    def read_words(text):
+        return [(match.group(), text[match.start() - 1:match.start()].isspace()) for match in _AUTO_WORDS.finditer(text)]
+
+    spelled = []
+    for entry, (begin, stop) in zip(entries, bounds):
+        text = "".join(char for at, char in enumerate(source[begin:stop], begin) if at not in left_out)
+        if "\n" not in entry["text"]:
+            text = re.sub(r"\s+", " ", text)
+        is_same = is_model_system_row(entry, True) or read_words(text) == read_words(entry["text"])
+        spelled.append(entry if is_same else {**entry, "text": text})
+    return entries if all(map(operator.is_, spelled, entries)) else spelled
+
+
 def _split_quote_regions(source_text):
     """Return (analysis, outside, inside) for outer dialogue quotes."""
     # Without a supplied analysis the chunk may end mid-speech. Do not
@@ -9781,6 +9973,26 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
                              model_system=False):
+    """Judge the rows as they are typed, and if they fail in the spelling of the book (#3784)."""
+    options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
+                   unquoted_must_be_narrator=unquoted_must_be_narrator,
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+    report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
+    if (report["passed"] or not entries
+            or get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True):
+        return report
+    spelled = get_book_spelled_rows(
+        source_text, entries, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+    if spelled is entries:
+        return report
+    spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
+    return spelled_report if spelled_report["passed"] else report
+
+
+def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
+                                    quoted_must_be_spoken=True,
+                                    unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
+                                    model_system=False):
     """Keep the ordinary Step 1 verdict except for a proven pause (#3305)."""
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
@@ -9793,7 +10005,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=True)
             views = get_system_mask_views(analysis)
             if len(views) > 1:
-                reports = [validate_segment_quality(source_text, entries, view, **options) for view in views]
+                reports = [_validate_typed_segment_quality(source_text, entries, view, **options) for view in views]
                 return next((report for report in reports if not report["passed"]), reports[0])
     else:
         return _validate_segment_quality(source_text, entries, analysis, **options)
@@ -9873,7 +10085,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=auto_quote_roles)
         views = get_system_mask_views(quote_analysis)
         if len(views) > 1:
-            reports = [validate_segment_quality(
+            reports = [_validate_typed_segment_quality(
                 source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
                 auto_quote_roles=auto_quote_roles, model_system=model_system) for view in views]

@@ -75,7 +75,8 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_displayed_object_narrator_row, is_paragraph_final_closer,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
-                          classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
+                          classify_lexical_quote_regions, get_auto_quote_reply_spans, get_book_spelled_rows,
+                          matches_auto_quote_roles,
                           get_range_reach, get_system_quote_analysis, is_apostrophe_shaped,
                           get_earlier_quote_analysis, is_same_quote_reading, is_segment_quality_accepted,
                           validate_segment_for_controls, is_turn_after_pause,
@@ -1850,6 +1851,20 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             return get_bounded_params(allowance)
 
     def repair(entries):
+        repaired = repair_typed(entries)
+        if get_segment_auto_quote_policy(params) is True:
+            # Save the text of the book where the reply only types it another way (#3784).
+            spelled = get_book_spelled_rows(chunk, entries, quote_analysis or {})
+            if spelled is not entries:
+                respelled = repair_typed(spelled)
+                if validate_segment_for_params(chunk, respelled["entries"], params, quote_analysis=quote_analysis)["passed"]:
+                    changed = ({"entry_number": number, "code": "restored_book_spelling"}
+                               for number, (new, old) in enumerate(zip(spelled, entries), 1) if new is not old)
+                    respelled.setdefault("changes", []).extend(changed)
+                    return respelled
+        return repaired
+
+    def repair_typed(entries):
         repaired = build_deterministic_repair(
             entries, chunk, merge_empty_into_pause=False)
         without_ws, ws_dropped = drop_whitespace_entries(repaired["entries"], chunk)

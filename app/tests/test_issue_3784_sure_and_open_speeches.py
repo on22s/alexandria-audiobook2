@@ -64,9 +64,11 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read(f"‘{first}\n\n‘{second}", ("+" + first, "+" + second), ("+" + first, "-‘" + second),
                          ("+Hold fast!", "-cried the mate.", "+" + second))
         self.assert_read("‘ “Go,” said I. “Now.”\n\n‘ “Stay,” said he.", ("+“Go,” said I. “Now.”", "+“Stay,” said he."))
-        self.assert_read(f"‘He said, “Drink the milk.”’\n\n‘{LONG}’ said Mara.",
-                         ("+He said, “Drink the milk.”", "+" + LONG, "-said Mara."),
-                         ("+He said,", "+Drink the milk.", "+" + LONG, "-said Mara."))
+        chunk = f"‘He said, “Drink the milk.”’\n\n‘{LONG}’ said Mara."
+        self.assert_read(chunk, ("+He said, “Drink the milk.”", "+" + LONG, "-said Mara."), ("+He said,", "-Drink the milk.", "+" + LONG, "-said Mara."))
+        # A reply that gives it a row without its marks gets them back.
+        self.assertEqual((read_rows("+He said,", "+“Drink the milk.”", "+" + LONG, "-said Mara."), True),
+                         self.run_step1(chunk, read_rows("+He said,", "+Drink the milk.", "+" + LONG, "-said Mara.")))
 
     def test_two_speeches_without_a_space_are_two_speeches(self):
         self.assert_read("‘Ready?’‘Always.’", ("+Ready?", "+Always."), ("+Ready?’‘Always.",), spells=(str,))
@@ -171,11 +173,12 @@ class SureAndOpenSpeechesTests(Step1TestCase):
                 # The closer stands behind the dash that belongs to the aside.
                 ("‘We went home—’she looked up‘—and slept.’", ("+We went home—", "-she looked up", "+—and slept.")),
                 # Typed marks do not show the border.
-                ("'Ready?''Always.'", ("+Ready?", "+Always.")),
-                # A typed mark before a word can be an apostrophe (`'It's late. 'Fraid so,' said Mara.`).
-                ("'It rained. 'Go,' said Mara.\n\n'Then it stopped.'", ("+It rained.", *GO, "+Then it stopped."))):
+                ("'Ready?''Always.'", ("+Ready?", "+Always."))):
             with self.subTest(text=text):
                 self.assertFalse(self.run_step1(text, read_rows(*rows))[1])
+        # A typed mark before a word can be an apostrophe (`'It's late. 'Fraid so,' said Mara.`), so it stays in the row.
+        self.assertEqual((read_rows("+It rained.", "+'Go,", "-said Mara.", "+Then it stopped."), True), self.run_step1(
+            "'It rained. 'Go,' said Mara.\n\n'Then it stopped.'", read_rows("+It rained.", *GO, "+Then it stopped.")))
 
     def test_an_apostrophe_in_the_narration_opens_no_speech(self):
         for text in ("He saw the _Tern_'s crew.", "Smith & Co.'s boat sank.", "Mr. B—'s boat sank.", "_He_'ll go, he thought.",

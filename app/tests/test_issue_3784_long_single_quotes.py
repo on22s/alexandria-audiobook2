@@ -395,8 +395,12 @@ class UndecidedEndTests(Step1TestCase):
         rest = ("+I knew “him” well.", "+Then I got")
         self.assert_replies(chunk, ("-He sat.", "+The case has points,", "-said he.", *rest),
                             ("-He sat.", "+The case has points,", "+said he.", *rest),
-                            ("-He sat.", "+The case has points,", "-said he.", "+I knew him well.", "+Then I got"),
+                            ("-He sat.", "+The case has points,", "-said he.", "+I knew her well.", "+Then I got"),
                             later=["there late,’ said Idris."])
+        # Nobody hears the marks around `him`, so a reply may leave them out. The book's own text is saved.
+        saved, is_first = self.run_step1(
+            chunk, read_rows("-He sat.", "+The case has points,", "-said he.", "+I knew him well.", "+Then I got"), ["there late,’ said Idris."])
+        self.assertEqual((read_rows("-He sat.", "+The case has points,", "-said he.", *rest), True), (saved, is_first))
         # The person who tells it says all of it, also the words of others and their tags.
         chunk = TAG + "‘We rode on.\n\n‘“Set me down, George,” she said, and he laughed.\n\n‘It rained."
         rows = (*TAG_ROWS, "+We rode on.", "+“Set me down, George,” she said, and he laughed.", "+It rained.")
