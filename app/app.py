@@ -40,7 +40,8 @@ from core import (
 from utils import check_basic_auth
 from run_history import mark_interrupted_runs
 import evaluation_reviews
-from book_state_transaction import ensure_book_state, ensure_saved_book_state, get_book_journal_status
+from book_state_transaction import (JOURNAL, ensure_book_state, ensure_saved_book_state,
+                                    get_book_journal_status)
 from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
 
@@ -125,7 +126,14 @@ def _recover_startup_state():
             for error in recovery['errors']:
                 logger.warning('Export staging recovery: %s', error)
             reset_stuck_chunks()
-    except (TimeoutError, BookSwitchPlaceholderError, OSError) as error:
+    except (TimeoutError, BookSwitchPlaceholderError, OSError, ValueError) as error:
+        if isinstance(error, ValueError):
+            logger.warning(
+                'Active book journal %s could not be recovered and was preserved untouched; '
+                'changes to the active book are refused until recovery. '
+                'Run "python app/book_state_recovery.py inspect" to inspect it.',
+                JOURNAL,
+            )
         _skip_startup_recovery('book_recovery', error)
     # A saved book that was interrupted during its replacement has a journal of
     # its own. The list only reports it, so finish it here (#3836).

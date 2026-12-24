@@ -11697,6 +11697,16 @@
     , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_the_worker_of_an_app_run_refuses_and_start_over_works"
     , "tests.test_issue_3646_unreadable_fingerprints.UnreadableFingerprintTests.test_work_held_in_delta_shards_is_kept_too"
   ]
+  , "test_issue_3884_damaged_journal_startup": [
+    "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_damaged_active_journal_variants_allow_startup_and_preserve_bytes"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_directory_at_journal_path_allows_startup_and_stays_untouched"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_http_recovery_and_safe_reads_work_while_active_book_mutations_refuse"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_i18n_unreadable_recovery_mentions_journal_file_in_all_four_locales"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_near_case_absent_journal_still_runs_normal_book_recovery"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_power_loss_truncation_at_every_write_prefix_allows_startup"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_property_repeated_restarts_preserve_any_damaged_journal"
+    , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_unreadable_permission_journal_allows_startup_and_refuses_mutations"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

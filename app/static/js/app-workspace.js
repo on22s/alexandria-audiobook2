@@ -421,9 +421,9 @@ async function showBookRecoveryHint(request) {
     } else if (recovery.status === 'migration_required') {
         renderUiSafety(target, 'safety.home.recovery.migration', 'An interrupted save from an older version of the app needs a one-time check before the book can open. Nothing was deleted.');
     } else if (recovery.steps) {
-        renderUiSafety(target, 'safety.home.recovery.unreadable.steps', "The book's recovery state could not be read, so the book cannot open yet. Nothing was changed. In a terminal in the Alexandria folder — {steps}", {steps: recovery.steps});
+        renderUiSafety(target, 'safety.home.recovery.unreadable.steps', 'The active book journal (.active_book_transaction.json) could not be read, so changes to the active book are refused and it was kept untouched. In a terminal in the Alexandria folder — {steps}', {steps: recovery.steps});
     } else {
-        renderUiSafety(target, 'safety.home.recovery.unreadable', "The book's recovery state could not be read, so the book cannot open yet. Nothing was changed.");
+        renderUiSafety(target, 'safety.home.recovery.unreadable', 'The active book journal (.active_book_transaction.json) could not be read, so changes to the active book are refused and it was kept untouched. Run python app/book_state_recovery.py inspect in the Alexandria folder.');
     }
 }
 
