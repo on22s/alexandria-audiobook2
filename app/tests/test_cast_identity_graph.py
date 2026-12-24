@@ -252,6 +252,8 @@ PARTS = {
         ENGLISH, [[(GUARD, ["TOBY HART"])], [("TOBY", ["TOBY HART"])]], [f"{GUARD}|TOBY"], [f"{GUARD}|TOBY|TOBY HART"], 1),
     "a nickname next to a known name": (
         ENGLISH, [[("TOBY", ["TOBY HART"])], [(TALL, ["TOBY", "NED"])]], ["TOBY|TOBY HART|NED"], [f"{TALL}|TOBY|TOBY HART|NED"], 1),
+    "no later row joins two titles after the answer two people": (
+        ENGLISH, [[("THE DOCTOR", ["TOBY"])], [("THE CAPTAIN", ["TOBY"])], [("THE CAPTAIN", ["THE DOCTOR"])]], [], ["THE DOCTOR", "THE CAPTAIN", "TOBY"], 1),
     "a doctor who is the captain comes back as the doctor": (
         ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"])], [("THE DOCTOR", [])]], [], ["THE DOCTOR|THE CAPTAIN"], 0),
     "all names behind a description go together": (
@@ -612,6 +614,8 @@ class CastPropertyTests(unittest.TestCase):
         self.assertLessEqual(len(model.questions), 3)
         if "ANNE HART" not in full:
             self.assertEqual(people, found)
+            if is_one:      # Nobody else is ANNE, so the name comes back.
+                self.assertEqual({frozenset({"ANNE", *full})}, get_groups(cast))
             self.assertEqual(len(full) - 1, len(model.questions))
 
     @given(windows=windows_strategy, seed=st.integers(0, 999))
