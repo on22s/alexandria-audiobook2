@@ -217,11 +217,10 @@ class KeptWorkTableTests(KeptWorkCase):
                     if lock is not None:
                         os.close(lock)
                     if run in ("linked", "in use"):
-                        # The only two states that stop a run. Nothing moves, unless --force names this book's work.
+                        # The only two states that stop a run. Then nothing moves, and --force deletes nothing.
                         self.assertEqual((False, []), (finished, phases))
                         self.assertIn("is a link" if run == "linked" else "Another preparer run", log)
-                        deleted = {"in kept folder"} if run == "linked" and force and kept in ("work", "other settings") else set()
-                        self.assertEqual(before - deleted, after)
+                        self.assertEqual(before, after)
                         self.assertEqual(run == "in use", self.run_batch(self.three))
                         continue
                     if force or not same:
@@ -245,6 +244,8 @@ class KeptWorkTableTests(KeptWorkCase):
                         self.assertIn("You can delete the folders of books that you don't need.", log)
                     if kept == "unreadable":
                         self.assertIn("its record cannot be read", log)
+                    self.assertEqual(bool(own) and not force, "with other settings (min_snr)" in log)
+                    self.assertEqual(run == "own" and kept == "work" and not force, "also holds unfinished work" in log)
                     if force and (same or own):
                         self.assertIn("--force: deleted the unfinished work of this book", log)
                     # Whatever happened, the next book is made, and this book still finds its work.

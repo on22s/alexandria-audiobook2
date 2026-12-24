@@ -445,17 +445,15 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
                     continue  # A run uses it now.
                 if (work := get_saved_work(other)) is not None:
                     waiting.append(work)
-        here, found = get_saved_work(directory), None
+        here = get_saved_work(directory)
+        found, unwanted = None, []
         if force:
-            for work in (here, *waiting):
-                if work is not None and work.is_from(identity):
-                    _clear_run_folder(work.path)
-                    messages.append(f'--force: deleted the unfinished work of this book in {work.path}.')
-            here = get_saved_work(directory)
-            waiting = [work for work in waiting if not work.is_from(identity)]
+            unwanted = [work for work in (here, *waiting) if work is not None and work.is_from(identity)]
+            here = None if here in unwanted else here
+            waiting = [work for work in waiting if work not in unwanted]
         elif here is not None and here.is_same_run(identity):
             found = here
-        if found is None:
+        else:
             own = [work for work in waiting if work.is_same_run(identity)]
             found = max(own, key=lambda work: work.clips, default=None)
         if resume and found is None:
@@ -466,6 +464,9 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
                 + (f'It holds the unfinished work of {here.get_label()}. Finish that book first, or move those files '
                    'to another folder.' if here is not None else
                    f'The unfinished work of this book is in {found.path}. Move those files into the linked folder.'))
+        for work in unwanted:
+            _clear_run_folder(work.path)
+            messages.append(f'--force: deleted the unfinished work of this book in {work.path}.')
         if here is not None and found is not here:
             kept = _move_work_aside(directory, here)
             waiting.append(kept)
@@ -484,7 +485,9 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
             messages.append(f'Found unfinished work of this book in {found.path} and going on with it. To start over '
                             f'instead, stop, then use --force or delete {directory}.')
         for work in waiting:
-            if work.is_from(identity):
+            if work.is_same_run(identity):
+                messages.append(f'Not used: {work.path} also holds unfinished work of this book ({work.clips} clips).')
+            elif work.is_from(identity):
                 messages.append(f'Not used: {work.path} holds unfinished work of this book with other settings '
                                 f'({", ".join(get_run_changes(work.identity, identity))}). '
                                 'To go on with it, use those settings.')
