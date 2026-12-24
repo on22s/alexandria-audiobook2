@@ -5972,12 +5972,16 @@ _SPELLING_PIECE = re.compile(
 _SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
 # A comma or a full stop right behind the mark that closes a quotation. `.5` and `…` are no such sign.
 _SIGN_BEHIND_CLOSER = re.compile(r"\s*([,.;:，。；：、])(?![.…\d])")
+_SPACED_STOP = re.compile(r"\s+[,.](?![.…\d])")
 
 
 def _fold_spelling(text):
-    """-> the `text` between two words with one spelling for dots, dashes and spaces, and without its marks."""
+    """-> the `text` between two words with one spelling for dots, dashes and spaces, and without its marks.
+
+    French books print a space before `!`, `?`, `;` and `:`, and a model often types none.
+    """
     folded = _SPELLING_PIECE.sub(lambda match: _SPELLING_FOLDS.get(match.lastgroup, match.group()), text)
-    return re.sub(" ?([…—]) ?", r"\1", re.sub(r"\s+", " ", folded))
+    return re.sub(" ?([…—]) ?| (?=[!?;:])", r"\1", re.sub(r"\s+", " ", folded))
 
 
 def _get_spelling_words(text):
@@ -6055,9 +6059,12 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
     `tail` and `head` are the texts of these rows in the gap, and `left_out` holds the marks that the rows have not.
     The result is None if a row has another sign than the book there.
     """
+    # The whole gap tells whether a mark opens a quoted pause, also where a row ends inside it.
+    fold = _get_spelling_fold(source, start, end)
+
     def is_same(first, last, said):
-        fold = _get_spelling_fold(source, first, last)
-        return fold(source[first:last]).strip() == fold(said).strip()
+        return (fold(source[first:last]).strip() == fold(said).strip()
+                and bool(_SPACED_STOP.match(source, first)) == bool(_SPACED_STOP.match(said)))
 
     marks, signs = _get_spelling_pieces(source, start, end)
     (tail_marks, tail_signs), (head_marks, head_signs) = _get_spelling_pieces(tail), _get_spelling_pieces(head)

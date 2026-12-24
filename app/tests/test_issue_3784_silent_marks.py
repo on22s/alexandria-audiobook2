@@ -108,6 +108,16 @@ class SilentMarksTests(Step1TestCase):
         self.assert_refused("‘I went—no, I ran… home,’ said Mara.", ("+I went no, I ran… home,", TAG), ("+I went—no, I ran home,", TAG),
                             ("+I went…no, I ran—home,", TAG), ("+I went—no I ran… home,", TAG))
 
+    def test_the_space_beside_a_french_mark_may_be_left_out(self):
+        lead = "Au mur on lit « pain, vin et sel »."
+        chunk = f"{lead} « Viens ! Vite ; il est tard ! » dit-il. L’homme dort."
+        right = ("-" + lead, "+Viens ! Vite ; il est tard !", "-dit-il. L’homme dort.")
+        told = "-dit-il. L'homme dort."
+        self.assert_book_text(chunk, right, (right[0], "+Viens! Vite; il est tard!", told))
+        self.assert_refused(chunk, (right[0], "+Viens? Vite; il est tard!", told), (right[0], "+Viens! Vite; il est tard!", "-dit-il . L'homme dort."),
+                            (right[0], "+Viens! Vite; il est tard!", "-dit-il. L'homme dort ."))
+        self.assertTrue(self.run_step1(chunk, read_rows("-Au mur on lit «pain, vin et sel».", "+«Viens! Vite; il est tard!»", told))[1])
+
     def test_other_signs_stay_the_reply_s_to_copy(self):
         self.assert_refused("‘No, I don’t know! Is it *late*?’ said Mara.", ("+No I don't know! Is it *late*?", TAG), ("+No, I don't know. Is it *late*?", TAG),
                             ("+No, I don't know! Is it late?", TAG), ("+No , I don't know! Is it *late*?", TAG))

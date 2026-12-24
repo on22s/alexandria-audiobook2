@@ -11788,6 +11788,7 @@
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_dots_between_an_apostrophe_and_a_closing_mark_are_no_quoted_pause"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_other_signs_stay_the_reply_s_to_copy"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_the_marks_inside_a_speech_may_be_left_out_or_typed_another_way"
+    , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_the_space_beside_a_french_mark_may_be_left_out"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_without_the_quote_rules_a_reply_is_judged_as_it_is_typed"
   ]
   , "test_issue_3784_sure_and_open_speeches": [
