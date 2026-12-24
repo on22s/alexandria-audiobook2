@@ -1238,7 +1238,8 @@ def apply_chunk_restore(request):
         if (receipt is None or time.monotonic() - receipt['created'] > _DELETED_CHUNK_UNDO_TTL_SECONDS
                 or request.undo_token != latest or receipt.get('revision') != revision
                 or receipt['book'] != identity
-                or request.chunk != receipt['chunk'] or request.at_index != receipt['index']):
+                or request.chunk != _get_path_free_row(receipt['chunk'])
+                or request.at_index != receipt['index']):
             raise HTTPException(status_code=409, detail='Undo expired or belongs to another book or deletion; refresh the Editor')
         chunks = project_manager.restore_chunk(receipt['index'], copy.deepcopy(receipt['chunk']))
         if chunks is not None:

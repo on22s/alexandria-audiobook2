@@ -3816,6 +3816,30 @@ def _get_discard_confirmation(captured, state):
     }
 
 
+def _validate_saved_script_prompts(config, *, step1_uses_model=None):
+    """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
+    from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
+    try:
+        validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
+    except PromptTemplateBraceError as error:
+        step, preset, allowed = error.step, error.preset, error.allowed
+        raise AppError(
+            400,
+            f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
+            f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
+            key="error.prompts.saved_unescaped_braces",
+            values={"step": step, "preset": preset, "allowed": allowed},
+        ) from error
+
+
+def _validate_saved_script_prompts_for_format_error(config, exc):
+    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
+    from experimental_prompts import is_active_step1_format_error
+    if is_active_step1_format_error(config, exc):
+        _validate_saved_script_prompts(config, step1_uses_model=True)
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3836,6 +3860,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if bracket_roles := get_book_bracket_roles(book_state):
                 options["bracket_roles"] = bracket_roles
             config = load_app_config(CONFIG_PATH)
+            _validate_saved_script_prompts(config)
             settings = get_script_sizing_settings(config)
             capacity = get_three_pass_admission_context(config, settings)
     except (OSError, ValueError) as exc:
@@ -3861,7 +3886,13 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except (OSError, ValueError) as exc:
+            except (KeyError, IndexError) as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
+                raise
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ValueError as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Size a resumed run only after obtaining its saved plan: Auto can
@@ -8319,6 +8350,7 @@ def get_prepared_batch_script_jobs(request):
         raise HTTPException(status_code=400, detail="No files provided.")
     try:
         config = load_app_config(CONFIG_PATH)
+        _validate_saved_script_prompts(config)
         jobs = get_batch_script_request_jobs(request, config)
         settings = get_script_sizing_settings(config)
         if getattr(request, "literal_source_preserving", False):
@@ -8352,7 +8384,13 @@ def get_prepared_batch_script_jobs(request):
             prepared.append({**job, "prepared_source": cached})
         refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
                                      config=config, settings=settings, admission=(context, None))
-    except (OSError, ValueError) as exc:
+    except (KeyError, IndexError) as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)
