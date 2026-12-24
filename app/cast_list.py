@@ -31,6 +31,7 @@ import time
 import unicodedata
 
 from speaker_identity import (get_normalized_speaker_label,
+                              get_person_key,
                               get_speaker_identity_key,
                               is_group_mention,
                               remove_silent_word_characters)
@@ -679,9 +680,11 @@ def get_refused_name_lines(refused_names):
     """One line for the task log for each reason, with the characters that the cast doesn't have (#3974). A long list is cut."""
     lines, told = [], set()
     for reason, words in _REFUSED_NAME_WORDS.items():
-        # A model can write any character. Users read this log in a terminal and post it, so only printable ones go in.
-        names = [" ".join("".join(char if char.isprintable() else " " for char in name).split()) for name, its_reason in refused_names if its_reason == reason]
-        names = [name for name in dict.fromkeys(names) if name not in told]     # Two parts can refuse one name for two reasons.
+        # A model can write any character. Users read this log in a terminal and post it, so only printable ones go in,
+        # and the two joiners (U+200C, U+200D) that Persian and Hindi names need. A name without a printable one is no name.
+        names = [" ".join("".join(char if char.isprintable() or char in "\u200c\u200d" else " " for char in name).split())
+                 for name, its_reason in refused_names if its_reason == reason]
+        names = [name for name in dict.fromkeys(names) if name.strip("\u200c\u200d") and name not in told]    # Two parts can refuse one name for two reasons.
         told.update(names)
         shown = [name if len(name) <= MAX_LOGGED_NAME_CHARS else name[:MAX_LOGGED_NAME_CHARS] + "..." for name in names[:MAX_LOGGED_NAMES]]
         more = f" and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
@@ -1038,8 +1041,12 @@ def _is_first_name_of(label, other):
 
 
 def _can_be_one_name(label, other):
-    """True if one label is part of the other, or both end in the same word: ANNA, ANNA KELLER and FRAU KELLER."""
-    return _is_form_of(label, other) or _get_words(label)[-1:] == _get_words(other)[-1:]
+    """True if one label is part of the other, or both end in the same word: ANNA, ANNA KELLER and FRAU KELLER.
+
+    A vowel sign belongs to its word, so शर्मा and वर्मा are two family names. _get_words has only the last letter of both.
+    """
+    word, other_word = ([part for part in get_person_key(name) if part[:1].isalnum()][-1:] for name in (label, other))
+    return _is_form_of(label, other) or word == other_word
 
 
 def _is_full_name(label):
@@ -1061,11 +1068,12 @@ def _is_family_name_of_two(label, here, there):
 def _is_name_in_both(key, row, person, text, *, is_refused=False):
     """True if the label ``key`` shows that a reply row is about ``person``. Both are {key: label}, and both have ``key``.
 
-    The name of a refused row proves less: HART [TOBY] behind COOK and HART [MABEL] can be two people (#3974).
+    The short name of a refused row proves less: JOHN, JOHN HART behind COOK and JOHN [DR. COLE] can be two people (#3974).
     """
     here, there = ([label for other, label in labels.items() if other != key and _get_label_kind(label, text) == "name"]
                    for labels in (row, person))
-    if is_refused and here and there and not _is_full_name(row[key]) and not any(_can_be_one_name(one, other) for one in here for other in there):
+    if (is_refused and there and any(_is_part_of(row[key], label) for label in here)
+            and not any(_can_be_one_name(one, other) for one in here for other in there)):
         return False
     return not _is_family_name_of_two(row[key], here, there) and not _is_family_name_of_two(row[key], there, here)
 
@@ -1289,7 +1297,7 @@ def get_cast_without_chance_joins(cast, dropped, replies, text):
     return result, dropped
 
 
-def get_cast_with_held_aliases(cast, dropped, replies=(), text=""):
+def get_cast_with_held_aliases(cast, dropped, replies=(), text="", answers=()):
     """(cast, dropped) after the finished cast takes back the aliases that only a group mention kept out (#3576).
 
     Two people can share THE GUARD. If that is all that joins them, get_cast_without_chance_joins splits them again and
@@ -1297,7 +1305,7 @@ def get_cast_with_held_aliases(cast, dropped, replies=(), text=""):
     """
     apart = set()
     while True:
-        result, left, guests = _join_held_aliases(cast, dropped, replies, text, apart)
+        result, left, guests = _join_held_aliases(cast, dropped, replies, text, apart, answers)
         people = [{get_speaker_identity_key(label) for label in (row["name"], *row["aliases"])}
                   for row in (get_cast_without_chance_joins(result, left, replies, text)[0] if guests else ())]
         stuck = {key for key, names in guests.items() if any(key in person and not names.isdisjoint(person) for person in people)}
@@ -1306,16 +1314,17 @@ def get_cast_with_held_aliases(cast, dropped, replies=(), text=""):
         apart |= stuck
 
 
-def _join_held_aliases(cast, dropped, replies, text, apart):
+def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
     """(cast, dropped, {key of a label that only a description joined: keys of the names in the row that it joined}).
 
     The build treats A MAN IN THE CROWD as a group, because one more alias or claim can make a reply fail. Nothing can
     fail here, so the alias joins its character. If the two have a row each, the row named by a group mention moves into
     the other one. The build gives such a row no aliases, so every character and alias in ``cast`` stays.
-    Any doubt keeps the two apart: another character claims one of them, one reply lists both as characters, either row
-    has a group or plural label, both rows have ordinary names, or no reply row is about both sides: two scenes can call
-    two people A MAN IN THE CROWD, and HART can be Clara in one row and Toby in the other (#3973). ``replies`` has the rows
-    of each reply, and ``apart`` the keys that need a name for a join, for themselves and for the other labels of their rows.
+    Any doubt keeps the two apart: another character claims one of them, one reply lists both as characters, an answer in
+    ``answers`` says that they are two people, either row has a group or plural label, both rows have ordinary names, or no
+    reply row is about both sides: two scenes can call two people A MAN IN THE CROWD, and HART can be Clara in one row and
+    Toby in the other (#3973). ``replies`` has the rows of each reply, and ``apart`` the keys that need a name for a join,
+    for themselves and for the other labels of their rows.
     """
     def is_ordinary_row(key):
         return key in rows and not is_group_mention(rows[key][0])
@@ -1326,20 +1335,21 @@ def _join_held_aliases(cast, dropped, replies, text, apart):
     def is_name(label):
         return _get_label_kind(label, text) == "name"
 
-    def is_one_row_about(sides, has_description, is_refused=False):
+    def is_one_row_about(sides, has_description, refused=()):
         """True if one reply row is about each person of ``sides``, lists of labels: it has all labels, or a name, of each.
 
         With ``has_description``, a shared THE GUARD is enough. The label of the crowd counts only for a person who has no
-        other label.
+        other label. ``refused`` has a name and a form of it that stood behind a refused label. Then only these two count,
+        because the other names behind the label can be other people.
         """
         people = []
         for labels in sides:
             keyed = {get_speaker_identity_key(label): label for label in labels}
             people.append({key: label for key, label in keyed.items() if not is_group_mention(label)} or keyed)
         return any(all(person.keys() <= row.keys() or any(
-            has_description or is_name(row[key]) and _is_name_in_both(key, row, person, text, is_refused=is_refused)
+            has_description or is_name(row[key]) and _is_name_in_both(key, row, person, text, is_refused=bool(refused))
             for key in row.keys() & person.keys())
-            for person in people) for row in said)
+            for person in people) for row in ([{get_speaker_identity_key(label): label for label in refused}] if refused else said))
 
     def is_joined(alias, name):
         keys = {get_speaker_identity_key(alias), get_speaker_identity_key(name)}
@@ -1355,7 +1365,7 @@ def _join_held_aliases(cast, dropped, replies, text, apart):
             claims.setdefault(get_speaker_identity_key(alias), set()).add(get_speaker_identity_key(name))
     listed = [{get_speaker_identity_key(row["name"]) for row in reply} for reply in replies]
     said = [{get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])} for reply in replies for row in reply]
-    joined, guests = set(), {}
+    joined, guests, has_answer = set(), {}, _get_answer_lookup(answers)
     for alias, name, reason in dropped:
         if reason not in (_SEPARATE_SPEAKER_REASON, _HELD_NAME_REASON) or _is_closed_cast_label(alias) or get_speaker_identity_key(name) not in owner_of:
             continue
@@ -1365,14 +1375,18 @@ def _join_held_aliases(cast, dropped, replies, text, apart):
             stays, moves = moves, stays
         pair = {stays, moves}
         # COOK [TOBY, TOBY HART] says whose first name TOBY is. So a row for TOBY in another part is about TOBY HART.
-        is_own_first_name = (reason == _HELD_NAME_REASON and len(pair) == 2 and (_is_first_name_of(alias, name) or _is_first_name_of(name, alias))
-                             and is_one_row_about((rows[stays], rows.get(moves, [alias])), False, True))
+        refused = (alias, name) if reason == _HELD_NAME_REASON else ()
+        is_own_first_name = refused and (_is_first_name_of(alias, name) or _is_first_name_of(name, alias))
         if (is_disputed or len(pair) == 1 or closed & pair or get_claimants(moves) - pair or is_ordinary_row(moves) and not is_own_first_name
                 or any(pair <= {owner_of.get(label, label) for label in names} for names in listed)):
             continue
         labels = rows.get(moves, [alias])
         both = (rows[stays], labels)
-        if said and not is_one_row_about(both, False, reason == _HELD_NAME_REASON):
+        if has_answer(*(map(get_speaker_identity_key, side) for side in both), "two people"):
+            continue
+        if (said or refused) and not is_one_row_about(both, False, refused):
+            if refused:
+                continue
             names = {get_speaker_identity_key(label) for label in filter(is_name, rows[stays])}
             if (not names or not any(map(is_name, labels)) or any(key in row and not apart.isdisjoint(row) for row in said)
                     or not is_one_row_about(both, True)):
@@ -1407,10 +1421,10 @@ def _get_cast_with_waiting_names(cast, dropped):
     return [*cast, *new], [drop for drop in dropped if drop[2] != _HELD_NAME_REASON] + waiting
 
 
-def _get_finished_cast(cast, dropped, replies, rows, text):
+def _get_finished_cast(cast, dropped, replies, rows, text, answers=()):
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
     cast, dropped = _get_cast_with_waiting_names(cast, dropped)
-    cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text)
+    cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text, answers)
     cast, dropped = get_cast_without_chance_joins(cast, dropped, replies, text)
     groups = {get_speaker_identity_key(label) for reply in replies for row in reply for label in (row["name"], *row["aliases"])
               if _is_closed_cast_label(label)}      # A reply can write THE CROWD as THECROWD too. That is still nobody.
@@ -2510,7 +2524,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and (alias, name) in in_crowd else reason)
                for alias, name, reason in dropped]
     replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]
-    cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text)
+    cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers)
     return cast, windows, dropped
 
 

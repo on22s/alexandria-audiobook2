@@ -3394,6 +3394,7 @@
     , "tests.test_cast_identity_graph.LabelKindTests.test_which_labels_are_names"
     , "tests.test_cast_identity_graph.PartsTests.test_a_label_that_disappears_is_named_in_a_message"
     , "tests.test_cast_identity_graph.PartsTests.test_a_message_names_the_row_of_the_reply"
+    , "tests.test_cast_identity_graph.PartsTests.test_a_person_keeps_the_name_that_the_other_parts_use"
     , "tests.test_cast_identity_graph.PartsTests.test_a_refused_label_makes_no_later_reply_fail"
     , "tests.test_cast_identity_graph.PartsTests.test_a_title_of_many_people_does_not_slow_the_build"
     , "tests.test_cast_identity_graph.PartsTests.test_each_case_of_the_issues"
@@ -3402,6 +3403,7 @@
     , "tests.test_cast_identity_graph.PartsTests.test_two_people_stay_two_people"
     , "tests.test_cast_identity_graph.RefusedNameTests.test_a_line_for_each_reason"
     , "tests.test_cast_identity_graph.RefusedNameTests.test_a_long_list_is_cut_with_a_count"
+    , "tests.test_cast_identity_graph.RefusedNameTests.test_a_name_stays_readable_in_each_script_and_never_leaves_an_empty_entry"
     , "tests.test_cast_identity_graph.RefusedNameTests.test_only_printable_characters_and_one_reason_for_a_name"
     , "tests.test_cast_identity_graph.WholeBookTests.test_only_a_lost_name_changes_the_cast"
   ]

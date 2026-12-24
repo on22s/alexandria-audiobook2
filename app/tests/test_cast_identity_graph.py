@@ -87,6 +87,7 @@ NOBODY = (CROWD, WOMAN, "ONE OF THE CROWD", COOK)      # Many people can have su
 ENGLISH = write_text("Toby, Toby Hart, Clara Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
                      "Lionel, Mabel, Ned, Louis, the guard, the tall man, a man in the crowd, a woman in the crowd, one of the crowd, the Captain, "
                      "the Doctor, the old man, the old woman, Your Majesty, my Lord, the guards, the soldiers, the cook, the fat man, the landlady, the Colonel, the porter, Porter")
+TWO_TOBYS = ENGLISH + write_text("Toby Vane, Anne Hart")      # Two people can have one first name.
 
 # issue: (windows, people that the model knows, rows of the cast, number of questions)
 PARTS = {
@@ -149,6 +150,23 @@ PARTS = {
         ENGLISH, [[("MABEL", [])], [("HART", ["TOBY", "TOBY HART"]), (GUARD, ["HART", "MABEL", "CLARA HART"])]], [], ["MABEL", "CLARA HART", GUARD, "HART|TOBY|TOBY HART"], 1),
     "#3973 a short name and then a family name behind a description": (
         ENGLISH, [[("MABEL", [])], [("HART", ["TOBY HART"]), (GUARD, ["MABEL", "CLARA", "HART"])]], [], ["MABEL", "CLARA", GUARD, "HART|TOBY HART"], 1),
+    "#3974 an answer 'two people', and then a refused label before both names": (
+        ENGLISH, [[(GUARD, [])], [("TOBY", [GUARD])], [("TOBY HART", [GUARD])], [(COOK, ["TOBY", "TOBY HART"])]], ["TOBY", "TOBY HART"], [GUARD, "TOBY", "TOBY HART"], 1),
+    "#3974 a refused label before both names, and then an answer 'two people'": (
+        ENGLISH, [[(COOK, ["TOBY", "TOBY HART"])], [("TOBY", [GUARD, "MR. HART"])], [("TOBY HART", [GUARD])], [(GUARD, [])]],
+        ["TOBY|MR. HART", "TOBY HART"], ["TOBY|MR. HART", "TOBY HART", GUARD], 1),
+    "#3974 two people with one first name, and somebody else behind the refused label": (
+        TWO_TOBYS, [[("TOBY", ["MR. HART"])], [(COOK, ["TOBY VANE", "TOBY", "ANNE HART"])]], [], ["TOBY|MR. HART", "TOBY VANE", "ANNE HART"], 0),
+    "#3974 the same with the refused label first": (
+        TWO_TOBYS, [[(COOK, ["TOBY VANE", "TOBY", "ANNE HART"])], [("TOBY", ["MR. HART"])]], [], ["TOBY|MR. HART", "TOBY VANE", "ANNE HART"], 0),
+    "#3974 two people with one first name, and both are known": (
+        TWO_TOBYS, [[("TOBY", ["MR. HART"])], [("TOBY VANE", [])], [(COOK, ["TOBY VANE", "TOBY"])]], [], ["TOBY|MR. HART", "TOBY VANE"], 0),
+    "#3974 a first name that somebody else in the cast has": (
+        TWO_TOBYS, [[("TOBY HART", ["TOBY"])], [(COOK, ["TOBY VANE", "TOBY"])]], [], ["TOBY HART|TOBY", "TOBY VANE"], 0),
+    "#3974 a Korean description behind the refused label is no proof": (
+        write_text("박민수, 민수, 김민수, 노인", "그때 {} 말했다. "), [[("노인", ["민수", "박민수"])], [("무명", ["김민수", "노인", "민수"])]], [], ["노인|민수|박민수", "김민수"], 0),
+    "#3974 two Hindi family names that end in the same letter": (
+        write_text("राम वर्मा, राम शर्मा, राम", "तब {} बोला। "), [[("राम", ["वर्मा"])], [("अनाम", ["राम", "राम शर्मा"])]], [], ["राम|वर्मा", "राम शर्मा"], 0),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (
@@ -500,6 +518,12 @@ class RefusedNameTests(unittest.TestCase):
                           "Left out [31MDORA B: the text that the model read does not have this name."],
                          cast_list.get_refused_name_lines([("COOK", cast_list._ABSENT_NAME_REASON), ("\x1b[31MDORA\x00\u202eB", cast_list._ABSENT_NAME_REASON), ("COOK", cast_list._SMALL_LETTER_NAME_REASON)]))
 
+    def test_a_name_stays_readable_in_each_script_and_never_leaves_an_empty_entry(self):
+        for name in ("\u0639\u0644\u06cc\u200c\u0632\u0627\u062f\u0647", "\u0930\u093e\u091c\u0915\u0928\u094d\u200d\u092f\u093e", "ZOE\u0308", "\u738b\u5c0f\u660e"):    # Persian and Hindi join letters with U+200C and U+200D.
+            self.assertEqual([f"Left out {name}, DORA: the text that the model read does not have this name."],
+                             cast_list.get_refused_name_lines(self.get_reasons("\ue000", name, "\x00\x01", "DORA")))
+        self.assertEqual([], cast_list.get_refused_name_lines(self.get_reasons("\ue000")))
+
 
 class PartsTests(unittest.TestCase):
     def test_each_case_of_the_issues(self):
@@ -508,6 +532,11 @@ class PartsTests(unittest.TestCase):
                 cast, _, model, _ = build_parts(windows, text, [person.split("|") for person in people])
                 self.assertEqual({frozenset(row.split("|")) for row in rows}, get_groups(cast))
                 self.assertEqual(questions, len(model.questions), model.questions)
+
+    def test_a_person_keeps_the_name_that_the_other_parts_use(self):
+        """TOBY HART behind COOK is a new alias of TOBY, whom another part has. The row stays the row of TOBY (#3974)."""
+        for windows in ([[("TOBY", [])], [(COOK, ["TOBY HART", "TOBY"])]], [[(COOK, ["TOBY HART", "TOBY"])], [("TOBY", [])]]):
+            self.assertEqual([{"name": "TOBY", "aliases": ["TOBY HART"]}], build_parts(windows, ENGLISH)[0])
 
     def test_a_refused_label_makes_no_later_reply_fail(self):
         """A failed reply loses the characters of its part. The names behind COOK must not cause that (#3974)."""
