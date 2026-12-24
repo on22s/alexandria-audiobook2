@@ -13,6 +13,8 @@ import subprocess
 from pathlib import Path
 import unittest
 
+from tests.test_pr_check_completeness import get_api_answer, make_check, make_workflow_run
+
 SCRIPT = Path(__file__).parent.parent.parent / ".claude" / "skills" / "aa2-ci-triage" / "ci_failures.py"
 spec = importlib.util.spec_from_file_location("ci_failures", SCRIPT)
 ci_failures = importlib.util.module_from_spec(spec)
@@ -27,8 +29,67 @@ def parse(*lines):
     return [ci_failures.get_log_text(raw) for raw in as_gh_log(*lines)]
 
 
+def get_pr_answer(check_runs, workflow_runs, required=("test",), text=False):
+    """Run main() for a pull request on these API answers -> (exit code, checks_pending, runs it read), or its text."""
+    def answer(command):
+        return subprocess.CompletedProcess(command, 0, get_api_answer(command, check_runs, workflow_runs, required), "")
+
+    def get_run(_repo, run_id, _attempt):
+        read.append(run_id)
+        job = {"job": "unit", "job_id": 8, "failures": {}, "summary": [], "failed_steps": [], "errors": [], "url": "url"}
+        return {"headSha": "b" * 40, "attempt": 1, "conclusion": "failure", "status": "completed"}, [job]
+    read, output = [], io.StringIO()
+    with patch.object(ci_failures, "gh", return_value=json.dumps({"headRefOid": "b" * 40, "headRefName": "topic"})), \
+         patch.object(ci_failures.ready, "run", side_effect=answer), \
+         patch.object(ci_failures, "get_failures_of_run", side_effect=get_run), contextlib.redirect_stdout(output):
+        code = ci_failures.main(["1591", "--repo", "owner/repo", "--no-baseline", *([] if text else ["--json"])])
+    if text:
+        return output.getvalue()
+    return code, json.loads(output.getvalue())["checks_pending"], read
+
+
 SEP = "=" * 70
 DASH = "-" * 70
+
+
+class PullRequestChecksTests(unittest.TestCase):
+    """#3990: only the newest run of each check counts, by the same function as in app/mark_pr_ready.py."""
+
+    def make_run(self, number, result):
+        """One run of the workflow with its job, as GitHub sends them. The id of the run is 70 + number."""
+        url = f"https://github.com/owner/repo/actions/runs/{70 + number}"
+        return ({**make_check("test", result, f"10:0{number}:00", number), "details_url": url + "/job/5"},
+                {**make_workflow_run(number, number, result), "html_url": url})
+
+    def test_only_the_newest_run_of_each_check_counts(self):
+        for results, expected in ((["cancelled", "cancelled", "success"], (0, False, [])),  # the last commit of #3980
+                                  (["failure", "success"], (0, False, [])), (["success", "failure"], (1, False, [72])),
+                                  (["failure", "failure"], (1, False, [72])), (["success", "cancelled"], (2, True, [])),
+                                  (["cancelled", "queued"], (2, True, [])), (["skipped"], (2, True, []))):
+            with self.subTest(results=results):
+                runs = [self.make_run(number, result) for number, result in enumerate(results, 1)]
+                self.assertEqual(expected, get_pr_answer(*zip(*runs)))
+
+    def test_a_skipped_job_is_no_open_check_and_a_missing_required_check_is(self):
+        check, run = self.make_run(1, "success")
+        skipped = make_check("rolling / windows-owner", "skipped", "10:01:00", 9)
+        self.assertEqual((0, False, []), get_pr_answer([check, skipped], [run]))
+        self.assertEqual((2, True, []), get_pr_answer([check, skipped], [run], required=("test", "ruff")))
+        self.assertIn("no completed clean result is established.\n   required check 'ruff' never ran\n",
+                      get_pr_answer([check, skipped], [run], required=("test", "ruff"), text=True))
+
+    def test_a_workflow_that_failed_before_its_first_job_is_read_too(self):
+        _, broken = self.make_run(2, "startup_failure")
+        self.assertEqual((1, False, [72]), get_pr_answer([make_check("test", "success", "10:01:00", 9)], [broken]))
+
+    def test_an_unreadable_answer_is_an_error_without_credentials(self):
+        token = "ghp_" + "Z" * 36
+        with patch.object(ci_failures, "gh", return_value='{"headRefOid": "abc"}'), \
+             patch.object(ci_failures.ready, "run", return_value=subprocess.CompletedProcess([], 1, "", f"token {token} denied")):
+            with self.assertRaises(RuntimeError) as error:
+                ci_failures.get_pr_runs("owner/repo", 1)
+        self.assertIn("denied", str(error.exception))
+        self.assertNotIn(token, str(error.exception))
 
 
 class JobFailureParsingTests(unittest.TestCase):
@@ -99,24 +160,20 @@ class JobFailureParsingTests(unittest.TestCase):
             with self.subTest(main_conclusion=conclusion):
                 current = dict(run, conclusion=conclusion)
                 output = io.StringIO()
-                with patch.object(ci_failures, "get_pr_runs", return_value=({"headRefOid": "b" * 40, "headRefName": "topic", "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}, [])), \
+                with patch.object(ci_failures, "get_pr_runs", return_value=({"headRefOid": "b" * 40, "headRefName": "topic", "incomplete_checks": []}, [])), \
                      patch.object(ci_failures, "get_main_baseline", return_value=(current, set())), \
                      contextlib.redirect_stdout(output):
                     self.assertEqual(0, ci_failures.main(["1591", "--repo", "owner/repo"]))
                 self.assertIn(conclusion + "; 0 parsed failing tests", output.getvalue())
                 self.assertNotIn(" passed", output.getvalue())
 
-        # Empty, null and unfinished check inventories are not a green result.
-        for checks, expected in ((None, 2), ([], 2),
-                ([{"status": "IN_PROGRESS", "conclusion": ""}], 2),
-                ([{"status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://example.test/check/1"}], 2),
-                ([{"status": "COMPLETED", "conclusion": "SUCCESS"}], 0)):
+        # Empty and unfinished check inventories are not a green result.
+        for checks, expected in (([], 2),
+                ([{"name": "test", "status": "in_progress", "conclusion": None}], 2),
+                ([{"name": "test", "status": "completed", "conclusion": "failure", "details_url": "https://example.test/check/1"}], 2),
+                ([{"name": "test", "status": "completed", "conclusion": "success"}], 0)):
             with self.subTest(checks=checks):
-                data = {"headRefOid": "b" * 40, "headRefName": "topic", "statusCheckRollup": checks}
-                output = io.StringIO()
-                with patch.object(ci_failures, "gh", return_value=json.dumps(data)), contextlib.redirect_stdout(output):
-                    self.assertEqual(expected, ci_failures.main(["1591", "--repo", "owner/repo", "--no-baseline", "--json"]))
-                self.assertEqual(expected == 2, json.loads(output.getvalue())["checks_pending"])
+                self.assertEqual((expected, expected == 2, []), get_pr_answer(checks, []))
         # Repeated failure is not described as a passed rerun/flake signal.
         for latest_conclusion in ("failure", "success"):
             output = io.StringIO()
