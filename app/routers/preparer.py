@@ -37,6 +37,7 @@ from review_startup import get_safe_file_name
 from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
+from alexandria_run_manifest import list_unfinished_work
 from alexandria_zip_publication import (ensure_zip_archive_readable, ensure_zip_family_readable,
                                        get_zip_archive_family, ZipPublicationError)
 
@@ -175,6 +176,7 @@ class PreparerConfig(PreparerQualityConfig):
     chunk_size: float = 10.0
     lang: str = "en"
     resume: bool = False
+    force: bool = False
     skip_annotation: bool = False
     source_start: Optional[int] = None
     source_start_text: Optional[str] = None
@@ -273,6 +275,17 @@ def ensure_preparer_diarization_token(diarize: bool,
         )
 
 
+def _get_unfinished_work_hint() -> str:
+    """Tell a user without disk space how much of it unfinished work uses. Full paths stay out of the reply."""
+    # The page runs the Preparer in app/, the commands in the guides run it in the project folder.
+    size_mb = sum(work.get_size_mb() for folder in (BASE_DIR, ROOT_DIR)
+                  for work in list_unfinished_work(os.path.join(folder, "dataset_temp")))
+    if not size_mb:
+        return ""
+    return (f" Unfinished Preparer work uses {size_mb:,} MB in the folders named dataset_temp*, in app/ and in the "
+            "project folder. You can delete the folders of books that you don't need.")
+
+
 @router.post("/api/preparer/start")
 async def preparer_start(
     background_tasks: BackgroundTasks,
@@ -313,7 +326,8 @@ async def preparer_start(
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 2.0)
     if not has_space:
-        raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 2 GB required).")
+        raise HTTPException(status_code=400, detail=(
+            f"Insufficient disk space ({free_gb} GB free, 2 GB required).{_get_unfinished_work_hint()}"))
 
     audio_filename = secure_filename(_reject_nul_filename(config.audio_filename, "Invalid audio filename"))
     if not audio_filename:
@@ -402,6 +416,8 @@ async def preparer_start(
             cmd.extend(["--audio-channel", config.audio_channel])
         if config.resume:
             cmd.append("--resume")
+        if config.force:
+            cmd.append("--force")
         if config.model:
             cmd.extend(["--model", config.model])
         if config.fallback_model:
@@ -584,7 +600,8 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 5.0)
     if not has_space:
-        raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 5 GB recommended).")
+        raise HTTPException(status_code=400, detail=(
+            f"Insufficient disk space ({free_gb} GB free, 5 GB recommended).{_get_unfinished_work_hint()}"))
 
     staged = {}
     stage_sources = audio_files is not None or any(task.preview_token for task in request.tasks)

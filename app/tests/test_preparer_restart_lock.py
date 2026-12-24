@@ -167,7 +167,7 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
     @requires_linux_queue_tools
     def test_nested_owner_preserves_retry_resume_and_exit_classification(self):
         cases = [('137,0', [], 0, 2), ('139,0', ['--resume'], 0, 2),
-                 ('130,0', [], 0, 2), ('7', [], 7, 1), ('137', [], 1, 3)]
+                 ('130,0', [], 0, 2), ('137,0', ['--force'], 0, 2), ('7', [], 7, 1), ('137', [], 1, 3)]
         for statuses, extra, expected, count in cases:
             with self.subTest(statuses=statuses, extra=extra), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -179,6 +179,9 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
                 self.assertEqual(extra.count('--resume'), rows[0]['argv'].count('--resume'))
                 for row in rows[1:]:
                     self.assertEqual(1, row['argv'].count('--resume'))
+                # A second start from scratch would delete the work that the retry goes on with.
+                self.assertEqual([*extra.count('--force') * [True], *[False] * (count - extra.count('--force'))],
+                                 ['--force' in row['argv'] for row in rows])
                 self.assertFalse((root / 'queue.log').exists(), 'nested wrapper reacquired lock')
 
     def test_forged_or_stale_inherited_claim_and_missing_wrapper_fail_before_child(self):
