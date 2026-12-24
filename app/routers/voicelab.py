@@ -9,7 +9,8 @@ import subprocess
 import sys
 import datetime
 import time
-from typing import List, Literal, Optional
+import zipfile
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
@@ -49,7 +50,14 @@ from device_utils import get_cuda_device_index, normalize_device
 from review_startup import get_exception_evidence, get_path_free_text, get_safe_error
 from training_preflight import get_training_vram_error, get_training_disk_error
 from utils import atomic_json_write, file_lock, safe_load_json
-from voicelab_settings import get_profiler_paths, get_voice_lab_script_path
+from voicelab_language import (
+    QWEN_TRAINING_LANGUAGES,
+    get_merged_source_labels,
+    resolve_dataset_language,
+    validate_dataset_language_choices,
+    validate_training_language_override,
+)
+from voicelab_settings import get_deduped_zip_name, get_profiler_paths, get_voice_lab_script_path
 from run_history import list_runs, update_run
 from runtime_info import get_runtime_info
 from routers.lora import list_adapters_needing_recovery
@@ -151,6 +159,8 @@ class VoiceLabRequest(BaseModel):
     zips_dir: Optional[str] = None                 # narrator-subfolder root; default from config
     stages: List[str] = Field(default=list(VOICELAB_STAGES), max_length=6)
     device: Optional[Literal["auto", "cpu", "cuda", "mps", "rocm", "hip"]] = None
+    language: Optional[str] = None                 # used only for datasets whose own language is unknown
+    dataset_languages: Dict[str, str] = Field(default_factory=dict)  # dataset name on the page -> language
     target_loss: float = Field(4.15, gt=0, le=100)
     max_epochs: int = Field(6, ge=1, le=100)
     lora_r: int = Field(64, ge=1, le=1024)
@@ -164,6 +174,16 @@ class VoiceLabRequest(BaseModel):
     @classmethod
     def normalize_requested_device(cls, value):
         return normalize_device(value) if value is not None else None
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def normalize_requested_language(cls, value):
+        return validate_training_language_override(value)
+
+    @field_validator("dataset_languages")
+    @classmethod
+    def normalize_dataset_languages(cls, value):
+        return validate_dataset_language_choices(value)
 
 
 def _probe_llama_cpp(rocm_python: str) -> tuple[bool, str | None]:
@@ -274,6 +294,74 @@ def get_voicelab_zip_files(folder: str) -> list[str]:
     """List regular dataset archives for inspection and stage admission."""
     return [name for name in os.listdir(folder)
             if name.lower().endswith(".zip") and os.path.isfile(os.path.join(folder, name))]
+
+
+def _get_voicelab_language_targets(zips_dir: str, prefer_deduped: bool) -> list[tuple[str, str, str]]:
+    """List (name on the page, ZIP to read, deduplicated ZIP the voice is trained from)."""
+    deduped = os.path.join(zips_dir, "_deduped")
+    deduped_zips = sorted(get_voicelab_zip_files(deduped)) if os.path.isdir(deduped) else []
+    outputs = [(name, os.path.join(deduped, name), os.path.join(deduped, name)) for name in deduped_zips]
+    if prefer_deduped and outputs:
+        return outputs
+    merged = {}
+    for _name, path, _output in outputs:
+        try:
+            merged.update(dict.fromkeys(get_merged_source_labels(path), path))
+        except (OSError, zipfile.BadZipFile, ValueError):
+            continue  # reported by the archive preflight
+    targets = []
+    for folder_name in sorted(os.listdir(zips_dir)):
+        folder = os.path.join(zips_dir, folder_name)
+        if folder_name.startswith("_") or not os.path.isdir(folder):
+            continue
+        for name in sorted(get_voicelab_zip_files(folder)):
+            label = f"{folder_name}/{name}"
+            output = os.path.join(deduped, get_deduped_zip_name(folder_name, name))
+            targets.append((label, os.path.join(folder, name), merged.get(label, output)))
+    return targets or outputs
+
+
+def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True, fallback: Optional[str] = None,
+                                choices: Optional[Dict[str, str]] = None) -> dict:
+    """Say for every dataset of one Voice Lab root in which language its voice is, or will be, trained."""
+    # The train stage decides with the same functions.
+    from tools.voice_lab.batch_train_lora import get_trained_voice_language, sanitize
+    manifest = _load_manifest(LORA_MODELS_MANIFEST)
+    has_voices = os.path.isdir(LORA_MODELS_DIR)
+    datasets, uncertain, retrained = [], [], []
+    summary: dict[str, int] = {}
+    choices = choices or {}
+    targets = _get_voicelab_language_targets(zips_dir, prefer_deduped) if zips_dir and os.path.isdir(zips_dir) else []
+    for label, path, output in targets:
+        trained = None
+        try:
+            wanted = resolve_dataset_language(path, name=label, fallback=fallback, choices=choices)
+        except (OSError, zipfile.BadZipFile, ValueError):
+            # Non-ZIP or unreadable archives are reported by archive preflight.
+            continue
+        if has_voices:
+            try:
+                trained = get_trained_voice_language(LORA_MODELS_DIR, sanitize(output), output, manifest)
+            except (OSError, ValueError) as error:
+                logger.warning("Could not check for a finished voice: %s", get_safe_error(error))
+        item = {"dataset": label, **(trained or wanted).to_dict()}
+        datasets.append(item)
+        if trained and label in choices and choices[label] != trained.training_language:
+            retrained.append(item)
+        if item["training_language"]:
+            key = item["dataset_language"] or item["training_language"]
+            summary[key] = summary.get(key, 0) + 1
+        else:
+            uncertain.append(item)
+    return {
+        "fallback": fallback,
+        "supported": list(QWEN_TRAINING_LANGUAGES),
+        "datasets": datasets,
+        "summary": summary,
+        "uncertain": uncertain,
+        "retrained": retrained,
+        "unknown_choices": sorted(set(choices) - {item["dataset"] for item in datasets}),
+    }
 
 
 def get_voicelab_file_identity(path: str):
@@ -407,6 +495,34 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
     if request.candidate_checkpoints and request.max_epochs == 1:
         finding(warnings, "candidate_duplicate", "A one-epoch candidate will match production and be discarded.")
 
+    language_info = (
+        _inspect_voicelab_languages(
+            zips_dir,
+            prefer_deduped="dedup" not in stages,
+            fallback=request.language,
+            choices=request.dataset_languages,
+        )
+        if ("train" in stages and os.path.isdir(zips_dir))
+        else {"fallback": request.language, "supported": list(QWEN_TRAINING_LANGUAGES),
+              "datasets": [], "summary": {}, "uncertain": [], "retrained": [], "unknown_choices": []}
+    )
+    if language_info["unknown_choices"]:
+        finding(blockers, "language_choice_unknown",
+                "A language was chosen for a dataset that is not in this folder: "
+                f"{', '.join(language_info['unknown_choices'][:3])}. Inspect the folder again.")
+    for item in language_info["retrained"][:3]:
+        finding(blockers, "language_choice_trained",
+                f"{item['dataset']} already has a voice, trained as {item['training_language']}. "
+                f"Delete that voice first to train it as {request.dataset_languages[item['dataset']]}.")
+    if language_info["uncertain"]:
+        names = ", ".join(item["dataset"] for item in language_info["uncertain"][:3])
+        extra = f" (+{len(language_info['uncertain']) - 3} more)" if len(language_info["uncertain"]) > 3 else ""
+        finding(
+            blockers,
+            "language_uncertain",
+            f"Could not determine language for {names}{extra}. Choose a language on the Voice Lab page before starting.",
+        )
+
     stable = {"stages": stages, "zips_dir": zips_dir, "narrators": narrator_count,
               "rocm_python": rocm if needs_rocm else None,
               "zips": zip_count, "deduped": deduped_count, "interpreter_ok": interpreter_ok,
@@ -420,12 +536,16 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
               "profiler_command": (_build_profiler_command(
                   rocm, profiler_model, cfg.get("epub_dirs") or [], request.device)
                   if "profile" in stages else None),
+              "language": request.language,
+              "dataset_languages": [(item["dataset"], item["dataset_language"], item["training_language"], item["source"])
+                                    for item in language_info["datasets"]],
               "settings": [requested_device, request.target_loss, request.max_epochs,
                            request.lora_r, request.candidate_checkpoints, request.name_apply,
                            request.name_overwrite]}
     preflight_id = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:20]
     return {"preflight_id": preflight_id, "ready": not blockers, "stages": stages,
             "blockers": blockers, "warnings": warnings,
+            "languages": language_info,
             "dataset": {"narrator_count": narrator_count, "zip_count": zip_count,
                         "deduped_count": deduped_count},
             "runtime": {"interpreter_configured": interpreter_ok, "python": probe.get("python"),
@@ -749,8 +869,10 @@ def _resolve_zips_dir(raw: str) -> str:
 
 
 @router.get("/api/voicelab/inspect")
-async def voicelab_inspect(zips_dir: Optional[str] = None):
-    """Preview what a dedup input folder contains so the UI can show readiness."""
+async def voicelab_inspect(zips_dir: Optional[str] = None, dedup: bool = False):
+    """Preview what a dedup input folder contains so the UI can show readiness.
+
+    ``dedup`` says that the run will deduplicate first: the datasets are then the source ZIPs."""
     cfg = _load_voicelab_config()
     root = (zips_dir or cfg["zips_dir"]).strip()
     if not root:
@@ -796,12 +918,15 @@ async def voicelab_inspect(zips_dir: Optional[str] = None):
                   if e.get("zip_source") and e.get("dataset_id") and not is_adapter_named(e))
     profiled = sum(1 for e in manifest if e.get("voice_profile"))
 
+    language_info = await asyncio.to_thread(_inspect_voicelab_languages, root, prefer_deduped=not dedup)
+
     return {
         "zips_dir": root,
         "narrator_count": len(narrators),
         "narrators": narrators,
         "deduped_exists": os.path.isdir(deduped_dir),
         "deduped_count": len(deduped_zips),
+        "languages": language_info,
         "quality": {"zip_count": quality_summary.get("zip_count", 0),
                     "warning_clip_count": quality_summary.get("warning_clip_count", 0)},
         "manifest": {"trained": trained, "evaluated": evaluated,
@@ -852,6 +977,9 @@ def _voicelab_build_commands(req: VoiceLabRequest, cfg: dict, zips_dir: str):
                "--max_epochs", str(req.max_epochs),
                "--lora_r", str(req.lora_r)]
         cmd += ["--candidate_checkpoints", str(req.candidate_checkpoints)]
+        if req.language:
+            cmd += ["--fallback_language", req.language]
+        cmd += [f"--language_for={name}={language}" for name, language in sorted(req.dataset_languages.items())]
         if req.device:
             cmd += ["--device", req.device]
         steps.append(("train", cmd, ROOT_DIR, rocm_env))
@@ -953,9 +1081,11 @@ async def voicelab_start(request: VoiceLabRequest, background_tasks: BackgroundT
         state["pid"] = None
 
         log_path = _init_task_log("voicelab")
+        # The run record goes into the diagnostics bundle: counts per language, no dataset names.
         sanitized_preflight = {key: value for key, value in preflight.items()
                                if not key.startswith("_")}
-        request_summary = request.model_dump(exclude={"preflight_id", "zips_dir"})
+        sanitized_preflight["languages"] = preflight.get("languages", {}).get("summary", {})
+        request_summary = request.model_dump(exclude={"preflight_id", "zips_dir", "dataset_languages"})
         stage_records = [{"name": stage, "status": "pending", "started_at": None,
                           "finished_at": None, "duration_seconds": None,
                           "exit_status": None, "failure": None}

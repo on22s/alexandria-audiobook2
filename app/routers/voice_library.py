@@ -29,6 +29,7 @@ from core import (
     get_portable_voice_config,
     _norm_name,
     _script_line_counts,
+    _warn_corrupted_json,
     get_script_line_counts,
     add_known_label,
     get_active_book_id,
@@ -664,6 +665,24 @@ def _is_safe_saved_script_name(name):
     return bool(name) and secure_filename(name) == name
 
 
+def _get_names_with_half_a_character(names):
+    """Half of a character that needs two (a lone surrogate) cannot be sent to the page as JSON."""
+    return [name for name in names if name.encode("utf-8", errors="replace").decode("utf-8") != name]
+
+
+def _get_open_book_line_counts():
+    """-> the lines of each speaker of the open book, for the page. A damaged script must not close the voice library."""
+    try:
+        counts = _script_line_counts()
+    except RecursionError as error:  # nested deeper than JSON can be read
+        _warn_corrupted_json("script", SCRIPT_PATH, "using empty line counts", error)
+        return {}
+    damaged = _get_names_with_half_a_character(counts)
+    if damaged:
+        logger.warning("Leaving out %d speaker name(s) with half a character in the open script", len(damaged))
+    return {name: count for name, count in counts.items() if name not in damaged}
+
+
 def _get_saved_script_counts(script_path):
     """-> the lines of each speaker in a saved book. A script that cannot be read is an error, not a
     book without lines (#3744)."""
@@ -673,12 +692,13 @@ def _get_saved_script_counts(script_path):
         script = safe_load_json(script_path)
     except RecursionError:  # nested deeper than JSON can be read
         script = None
-    if not isinstance(script, list):
+    counts = get_script_line_counts(script) if isinstance(script, list) else None
+    if counts is None or _get_names_with_half_a_character(counts):
         file = os.path.basename(script_path)
         raise AppError(409, f"The saved script {file} is damaged or cannot be read. "
                             "Restore it from a backup, then try again.",
                        key="error.voice.cast_script_damaged", values={"file": file})
-    return get_script_line_counts(script)
+    return counts
 
 
 def _apply_cast_to_saved_book(name, cast_name, mapping):
@@ -741,7 +761,7 @@ def _get_damaged_rows(damaged):
 def _build_voice_library_response():
     """Return the full library plus the current book's characters with line counts."""
     lib = _load_voice_library()
-    counts = _script_line_counts()
+    counts = _get_open_book_line_counts()
 
     casts = []
     for cast_name, cast in sorted(lib["casts"].items()):
@@ -914,7 +934,7 @@ def _save_voice_library_sync(request):
         except InvalidVoiceConfigError as exc:
             raise VoiceConfigReadError("Voice config could not be decoded") from exc
 
-        counts = _script_line_counts()
+        counts = _get_open_book_line_counts()
         book_id = get_active_book_id()
         if cast_name not in lib["casts"]:
             raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found. Create it first.")
@@ -967,7 +987,7 @@ def _build_cast_match_response(request: CastCreateRequest):
         cast_name = request.name.strip()
         lib = _get_cast_library(cast_name)
         pool = _cast_match_pool(lib, cast_name, snapshot["book_id"])
-        counts = _script_line_counts()
+        counts = _get_open_book_line_counts()
         if not counts:
             raise HTTPException(status_code=400, detail="No characters in the current book. Generate a script first.")
         proposals = _build_match_proposals(counts, pool)

@@ -53,7 +53,10 @@ class DatasetPublicationTests(unittest.TestCase):
             final=output/'voice'
             self.assertEqual((work/'sample_001.wav').read_bytes(),(final/'ref.wav').read_bytes())
             self.assertTrue((final/'ref_text.txt').is_file());self.assertTrue((final/'metadata.jsonl').is_file())
-            self.assertEqual([{'dataset_id':'voice','sample_count':2}],asyncio.run(lora.lora_list_datasets()))
+            listed=asyncio.run(lora.lora_list_datasets())
+            self.assertEqual([{'dataset_id':'voice','sample_count':2}],
+                             [{'dataset_id':row['dataset_id'],'sample_count':row['sample_count']} for row in listed])
+            self.assertEqual('uncertain',listed[0]['language_source'])
 
     def test_failed_copy_cannot_delete_a_destination_created_by_another_writer(self):
         with self.fixture() as (_,_,work,output,_,_):
@@ -156,7 +159,10 @@ class DatasetPublicationTests(unittest.TestCase):
                 self.assertEqual(0, os.stat(abandoned[0]).st_mode & 0o077)
             with apply_dataset_publication(tmp,'voice') as stage:
                 (Path(stage)/'metadata.jsonl').write_text('{"text":"complete"}\n')
-            self.assertEqual([{'dataset_id':'voice','sample_count':1}],asyncio.run(lora.lora_list_datasets()))
+            listed=asyncio.run(lora.lora_list_datasets())
+            self.assertEqual([{'dataset_id':'voice','sample_count':1}],
+                             [{'dataset_id':row['dataset_id'],'sample_count':row['sample_count']} for row in listed])
+            self.assertEqual('uncertain',listed[0]['language_source'])
             self.assertEqual(b'partial private bytes',(abandoned[0]/'partial.wav').read_bytes())
 
     def test_cancelled_upload_leaves_archive_owned_until_worker_finishes_publication(self):

@@ -957,7 +957,7 @@ class AdapterIdAliasTests(unittest.TestCase):
             before=_files(models)
             for identity in ('raw_a',current,'stable'):
                 with patch.object(lora,'get_unique_id',return_value=identity),self.assertRaises(HTTPException) as rejected:
-                    asyncio.run(lora.lora_start_training(lora.LoraTrainingRequest(name='New',dataset_id='book'),BackgroundTasks()))
+                    asyncio.run(lora.lora_start_training(lora.LoraTrainingRequest(name='New',dataset_id='book',language='english'),BackgroundTasks()))
                 self.assertEqual(409,rejected.exception.status_code)
                 self.assertEqual(before,_files(models));self.assertIs(sentinel,manager.engine)
             scheduled.assert_not_called();worker.assert_not_called()
@@ -988,7 +988,7 @@ class AdapterIdAliasTests(unittest.TestCase):
                 (models/'reserved_new'/'training_meta.json').write_text(json.dumps({'epochs':1,'num_samples':2}))
                 return 0
             stack.enter_context(patch.object(lora,'run_process',side_effect=worker))
-            response=asyncio.run(lora.lora_start_training(lora.LoraTrainingRequest(name='New',dataset_id='book'),BackgroundTasks()))
+            response=asyncio.run(lora.lora_start_training(lora.LoraTrainingRequest(name='New',dataset_id='book',language='english'),BackgroundTasks()))
             self.assertEqual('reserved_new',response['adapter_id']);self.assertTrue((models/'reserved_new').is_dir())
             renamed=copy.deepcopy(rows);renamed[2]['id']='reserved_new'
             with lock_adapter_naming(str(models),str(models/'manifest.json')):

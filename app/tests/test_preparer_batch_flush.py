@@ -32,10 +32,10 @@ class PreparerBatchFlushTests(unittest.TestCase):
                     raise RuntimeError('fixture failure')
             return {'choices': [{'message': {'content': content}}]}
         real_save = p._save_chunk_metadata
-        def save(*args):
+        def save(*args, **options):
             if args[-2] == save_failure:
                 raise OSError('fixture checkpoint failure')
-            return real_save(*args)
+            return real_save(*args, **options)
         samples = np.sin(np.arange(144000) * .05).astype('float32') * .1
         old = Path.cwd()
         with tempfile.TemporaryDirectory() as tmp:
