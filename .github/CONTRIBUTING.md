@@ -12,13 +12,13 @@ All pull requests target `main`. Required verification must pass before merge.
 
 ## PR Guidelines
 
-A good pull request does one thing, says what changes for the user, and shows how you checked it. A reader should understand it in under a minute.
+A good pull request does one thing, says what changes for the user, and shows how you checked it. A reader should understand it in about a minute.
 
 ### Keep it to one topic
 
 - Fix one issue, or a few issues with the same cause. If the title needs "and" to join two unrelated things, open two pull requests.
 - Keep library updates, documentation, and new test suites apart from bug fixes. The tests and the documentation of a fix belong in the same pull request as the fix.
-- Aim for fewer than 400 changed lines of app code. Tests, generated files, and translations don't count. If you go over 1,000, split the change or explain why it can't be split.
+- Aim for fewer than 400 changed lines of app code, added and removed together. Tests, generated files, and translations don't count. If you go over 1,000, split the change or explain why it can't be split.
 - If one pull request ships inside another, say so at the top of the smaller one, and link the bigger one.
 
 ### Write a title that says what the user gets
@@ -30,12 +30,13 @@ Write a plain sentence. Leave out function names and branch names, and never wri
 
 ### Fill in the template
 
-Use the headings of the [template](pull_request_template.md), in the same order. Aim for 300 words or fewer. If you create the pull request from the command line, copy the headings yourself, because GitHub adds them only on the website.
+Use the headings of the [template](pull_request_template.md), in the same order. Aim for 300 words or fewer. GitHub's website fills them in for you. If you use a script, an API, or `gh pr create --body`, copy them yourself.
 
 1. **What changes for the user.** Say what was wrong and what happens now. Give one example if it helps.
 2. **Limits.** Say what the change does not fix, and what gets worse for anyone. Write "None known" if you found nothing.
-3. **How I checked it.** Name the new test that fails without the change, what you ran, what you ran it on, and what you did not test.
+3. **How I checked it.** Name the new test that fails without the change, or say why there is none. Then say what you ran, what you ran it on, and what you did not test.
 4. **How it works.** This section is optional. Tell a reviewer in two or three sentences where to start reading.
+5. **Checklist.** Tick each box that is true, and suggest labels below it.
 
 Write `Closes #<number>` for each issue that the change fully fixes, and `Related: #<number>` for the others. GitHub closes an issue even if you write "does not close" in front of its number.
 
@@ -45,18 +46,18 @@ Put logs, long tables, and repair history in a comment or a linked file.
 
 - Read your diff from top to bottom, and remove anything that the change doesn't need.
 - Undo a bug fix and confirm that the new test fails. Put the fix back.
-- Run `./ready.sh`.
+- Run `./ready.sh`. If you can't, say so in the description.
 - Check that there is no text from a copyrighted book, and no key, email address, or path from your computer.
 
 ### Say when AI wrote it
 
 - Name the model and the person it posts for in the first line. The [directions for AI agents](#5-open-the-pull-request) have the exact words.
 - The person who posts a pull request is responsible for it, whoever wrote the code.
-- After the review, add a line at the end: `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
+- After the review, add a line at the end with each score, the model that wrote the change (fixer), and the model that reviewed it (scorer): `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
 
 ### When it can merge
 
-- An independent review gives it 9/10 or more, and leaves no blocker, high, or medium finding. The [table of severities](#6-answer-the-review) explains these words.
+- An independent review gives it 9/10 or more, and leaves no blocker, high, or medium finding. The [table of severities](#6-answer-the-review) explains these words. You don't need to arrange the review, because a maintainer does that.
 - Every required check is green on the reviewed commit, or on that commit with `main` merged in.
 - A maintainer merges it with a merge commit, not a squash.
 
@@ -241,7 +242,7 @@ A second agent that did not write the change tries to break it and compares it w
 | Low | It is rare, or the harm is small |
 | Nit | Wording or style. It does not lower the score. |
 
-The change can merge when it has a score of 9 or more, no blocker, high, or medium finding, and every required check is green on the same commit.
+The rules under [When it can merge](#when-it-can-merge) say which score and which checks the change needs.
 
 - Fix every finding. If you leave one, give the reason.
 - If you think that a finding is wrong, show it with a test.
