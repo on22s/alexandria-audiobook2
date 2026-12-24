@@ -1,6 +1,8 @@
 """Native CPU index workers with large, newline-free diagnostics."""
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import tracemalloc
@@ -34,6 +36,19 @@ class IndexRefreshOutputTests(unittest.TestCase):
             self.assertTrue(output.endswith('最終 diagnostic'), output[-100:])
             self.assertLessEqual(len(output), 32768)
             self.assertLess(peak, 1024 * 1024, f'parent traced allocation peak: {peak}')
+
+    def test_output_is_utf8_when_the_locale_is_not(self):
+        # #3856, on every system: without UTF-8 mode, the C locale gives ASCII on Linux, and Windows uses its code page.
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import refresh_indexes; refresh_indexes.REPO = sys.argv[2]\n"
+                "print(ascii(refresh_indexes.run('worker.py', False, sys.executable)))")
+        for case, worker, expected in (('bytes', "import os; os.write(2, '最終 diagnostic'.encode())", '最終 diagnostic'),
+                                       ('print', "print('最終 diagnostic')", '最終 diagnostic'),
+                                       ('file name that is not UTF-8', "print('name \\udcff')", 'name \\udcff')):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, 'worker.py').write_text(worker, encoding='utf-8')
+                result = subprocess.run([sys.executable, '-c', code, str(ROOT), tmp], capture_output=True, text=True,
+                                        env={**os.environ, 'LC_ALL': 'C', 'PYTHONCOERCECLOCALE': '0', 'PYTHONUTF8': '0'})
+                self.assertEqual(ascii((True, expected)), result.stdout.strip(), result.stderr)
 
     def test_small_output_order_newlines_and_check_flag_remain_compatible(self):
         with tempfile.TemporaryDirectory() as tmp:
