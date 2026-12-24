@@ -18,7 +18,7 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                 checked.append(path.name)
         self.assertIn("eslint.yml", checked)
         self.assertIn("ruff.yml", checked)
-        self.assertEqual(15, len(checked))
+        self.assertEqual(16, len(checked))
         manual = (ROOT / '.github/workflows/windows-export-staging-evidence.yml').read_text(encoding='utf-8')
         self.assertRegex(manual, r'(?m)^  workflow_dispatch:')
         self.assertNotRegex(manual, r'(?m)^  (pull_request|merge_group):')
