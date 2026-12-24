@@ -1110,7 +1110,8 @@ def _get_retired_publication_rows(rows, planned):
 
 
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
-                                     before_replace=None, extra_removals=None):
+                                     before_replace=None, extra_removals=None,
+                                     speaker_mapping=None):
     """Publish a script and its planned snapshot in one recoverable book transaction."""
     from audio_take_history import AudioTakeHistory
     from book_state_transaction import (apply_book_state_locked, get_book_operation_identity,
@@ -1147,7 +1148,8 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
             planned, losses = get_publication_plan(
                 manager, rows, _validated_script_entries(old_script),
                 _validated_script_entries(replacements['annotated_script.json']),
-                token, json.loads(voices) if voices is not None else None)
+                token, json.loads(voices) if voices is not None else None,
+                speaker_mapping=speaker_mapping)
             retired_rows = _get_retired_publication_rows(rows, planned)
             if planned is not None:
                 replacements = {**replacements, chunks.name: json.dumps(
@@ -1283,7 +1285,9 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                                                          remap_voice_config, expected_voice_sha256)
             if moved:
                 replacements[voice.name] = voice_committed
-        result = _apply_active_publication_locked(data_dir, replacements, old_script if binding else None)
+        result = _apply_active_publication_locked(
+            data_dir, replacements, old_script if binding else None,
+            speaker_mapping=voice_mapping)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)

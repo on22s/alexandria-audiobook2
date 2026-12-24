@@ -238,7 +238,11 @@ class ServingEvidenceTests(unittest.TestCase):
             self.assertEqual(2, len(engines[-1].calls))
             self.assertEqual(0, self.run_main(root, create))
             self.assertEqual(0, len(engines[-1].calls))
+            # An English voice is tested in English whatever Setup says; "Auto" does change its settings.
             config.write_text('{"tts":{"language":"Japanese"}}')
+            self.assertEqual(0, self.run_main(root, create))
+            self.assertEqual(0, len(engines[-1].calls))
+            config.write_text('{"tts":{"language":"Auto"}}')
             self.assertEqual(0, self.run_main(root, create))
             self.assertEqual(2, len(engines[-1].calls))
             after = json.loads((adapter / 'evaluation.json').read_text())
@@ -288,6 +292,8 @@ class ServingEvidenceTests(unittest.TestCase):
             with patch.object(lora, 'CONFIG_PATH', str(config)), patch('tts.TTSEngine.__init__', side_effect=AssertionError('no engine')) as init:
                 self.assertEqual(2, len(lora._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
                 config.write_text('{"tts":{"language":"Japanese"}}')
+                self.assertEqual(2, len(lora._load_candidate_comparison_full('voice', str(root), str(manifest))[0]['probe_pairs']))
+                config.write_text('{"tts":{"language":"Auto"}}')
                 with self.assertRaisesRegex(HTTPException, 'synthesis settings'):
                     lora._load_candidate_comparison_full('voice', str(root), str(manifest))
                 config.write_text('{}')
