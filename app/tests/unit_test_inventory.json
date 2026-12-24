@@ -11831,6 +11831,17 @@
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_property_repeated_restarts_preserve_any_damaged_journal"
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_unreadable_permission_journal_allows_startup_and_refuses_mutations"
   ]
+  , "test_issue_3912_save_waits_for_a_short_step": [
+    "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_a_save_holds_no_book_lock_while_it_waits"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_a_save_waits_for_a_short_step_and_then_works"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_batch_review_is_named_at_once_and_only_for_its_books"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_both_waits_share_one_limit"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_cancel_does_not_wait_behind_a_waiting_save"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_each_refusal_says_what_is_true"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_owners_never_share_a_book"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_two_saves_of_different_books_at_the_same_moment_both_work"
+    , "tests.test_issue_3912_save_waits_for_a_short_step.SaveTests.test_without_a_limit_a_step_still_refuses_at_once"
+  ]
   , "test_issue_3942_editor_idle_cancel": [
     "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
     , "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_leaves_a_line_that_another_server_changed_meanwhile"
@@ -11846,6 +11857,15 @@
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_settings_of_any_shape_never_stop_the_start"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_unproven_or_damaged_or_mismatched_generating_chunks_stay_pending"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_valid_audio_must_still_pass_decoder_even_when_receipt_is_present"
+  ]
+  , "test_issue_3943_stopped_job_flags": [
+    "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_batch_goes_on_unpaused_when_its_paused_worker_dies"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_cancel_at_the_moment_of_the_end_leaves_no_flag"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_cancelled_job_stays_cancelled_until_the_next_start"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_a_running_job_still_says_paused_and_cancelling"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_an_end_that_the_job_reported_itself_is_kept"
+    , "tests.test_issue_3943_stopped_job_flags.EveryTaskTests.test_no_way_to_end_leaves_a_flag"
+    , "tests.test_issue_3943_stopped_job_flags.FlagSeriesTests.runTest"
   ]
   , "test_issue_3956_takes_survive_switch_error": [
     "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_copy_that_differs_from_the_take_stops_the_switch"
