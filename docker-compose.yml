@@ -1,6 +1,10 @@
 services:
   alexandria:
-    build: .
+    build:
+      context: .
+      args:
+        # A GTX 900 or GTX 10 needs 2.14.1-cuda12.6 (see README.md).
+        ALEXANDRIA_PYTORCH: ${ALEXANDRIA_PYTORCH:-2.10.0-cuda12.8}
     ports:
       # Keep the unauthenticated default local to this host. Operators who
       # intentionally publish on 0.0.0.0 must also configure the auth gate.
