@@ -43,7 +43,7 @@ unzip alexandria_dataset.zip -d my_dataset/
 次のコマンドをコピーして貼り付けます（パスは実際のものに置き換えてください）。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -61,7 +61,7 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 **各キーの動作：**
 
-- **`a`（accept）：** AI が正しい。AI の版をそのまま使う
+- **`a`（accept）：** AI のテキストを元の本のプレーンテキストに置き換え、演技指示マーカーをすべて削除します（マーカーを残すなら **`m`**、AI の版をそのまま残すなら **`k`** を使います）
 - **`m`（merge）：** 両方の版を合わせる。本の正しい綴りと、AI が付けた演技の指示の両方を残せるので、通常はこれが最良の選択
 - **`k`（keep）：** AI の版を変えずに残す
 - **`e`（edit）：** 自分で修正を入力する
@@ -115,7 +115,7 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-そして `>` のプロンプトで、選んだキー（`a`、`k`、`e`、`s`、`q`）を直接入力します。
+そして `>` のプロンプトで、選んだキー（`a`、`m`、`k`、`e`、`s`、`u`、`q`）を直接入力します。`m` はマージできるときだけ表示されます。`u` は直前の選択を取り消します。
 
 ## 使い方
 
@@ -136,7 +136,7 @@ python alexandria_compare.py \
 データセットがすでに ZIP なら、先に `metadata.jsonl` を取り出します。
 
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## オプション
@@ -270,6 +270,7 @@ ORIGINAL  :  He walked slowly across the room, pausing to look
 | `k` | 現在の注釈テキストをそのまま保つ |
 | `e` | 自分で置き換えを入力する（JSONL に入る内容をそのまま書く） |
 | `s` | この項目を飛ばす。変更されず、このセッションでは再表示されない（次の実行で表示される） |
+| `u` | 直前の選択を取り消し、その項目をもう一度表示する |
 | `q` | 進捗を保存して終了する。同じコマンドを再実行すると続きから再開できる |
 
 ## 声を平板にしないために：`[m]erge` を優先する
@@ -327,7 +328,7 @@ python alexandria_compare.py \
 
 ## 出力
 
-修正済みの JSONL は既定で `metadata_corrected.jsonl` に書き出されます（入力 JSONL の隣）。`[k]` で保持した項目と自動承認された項目は変更されません。テキストが変わるのは `[a]` accept と `[e]` edit の項目だけです。
+修正済みの JSONL は既定で `metadata_corrected.jsonl` に書き出されます（入力 JSONL の隣）。`[k]` で保持した項目と自動承認された項目は変更されません。テキストが変わるのは `[a]` accept、`[m]` merge、`[e]` edit の項目だけです。
 
 出力先は別に指定できます。
 
@@ -340,7 +341,7 @@ python alexandria_compare.py \
 
 ## しきい値の調整
 
-既定のしきい値 `0.90` は、単語の 90% 以上が元のテキストと一致する項目を黙って承認するという意味です。下げるとより多くの項目を確認できます。
+既定のしきい値 `0.90` は、単語の 90% 以上が元のテキストと一致する項目を黙って承認するという意味です。上げるとより多くの項目を確認できます。
 
 ```bash
 # See everything with less than 95% match

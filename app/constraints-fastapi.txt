@@ -1,2 +1,2 @@
-# FastAPI 0.143.3 passes positional arguments to get_logger that 1.46 rejects.
-opentelemetry-api==1.45.3
+# FastAPI 0.143.3 (kept on Python 3.10) passes positional arguments to get_logger that 1.46 rejects.
+opentelemetry-api==1.45.3; python_version < "3.11"

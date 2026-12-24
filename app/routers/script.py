@@ -3,7 +3,7 @@ from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery
 from script_recovery_facts import get_saved_script_recovery_manifest
 from review_report import save_review_report
 from file_access import get_task_failure_text
-from book_state_transaction import (ensure_book_state, apply_book_input_selection,
+from book_state_transaction import (ensure_book_state, raise_if_saved_book_journal_invalid, apply_book_input_selection,
                                      apply_book_state_locked, get_book_operation_token,
                                      book_operator_locked, cancel_book_worker_handoff_locked,
                                      finish_book_worker_handoff,
@@ -229,7 +229,7 @@ from core import (
     _task_log_path,
     _warn_corrupted_json,
     check_global_gpu_lock,
-    claim_gpu_task, schedule_claimed_background_task, ensure_book_switch_allowed,
+    claim_gpu_task, schedule_claimed_background_task, ensure_active_book_usable, ensure_book_switch_allowed,
     ensure_saved_book_destination_available, get_saved_book_destination_path,
     reserve_background_task, register_claimed_background_task, release_gpu_task_claim,
     guard_script_worker_launch,
@@ -2459,6 +2459,8 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
             raise HTTPException(status_code=400, detail='DOCX preview cannot also confirm an upload.')
     elif docx_preview or docx_confirmed or docx_preview_digest is not None:
         raise HTTPException(status_code=400, detail='DOCX confirmation options require a DOCX file.')
+    if select_active:
+        await asyncio.to_thread(ensure_active_book_usable)  # Before the file is stored, not after.
     await asyncio.to_thread(os.makedirs, UPLOADS_DIR, exist_ok=True)
     # The lease is outside uploads so it is neither listed nor quota-counted.
     # Acquire in a worker; waiting for another upload must not block the loop.
@@ -7349,6 +7351,7 @@ def _start_batch_review(request, background_tasks):
     check_global_gpu_lock("batch_review")
     if not request.script_names:
         raise HTTPException(status_code=400, detail="No scripts selected.")
+    raise_if_saved_book_journal_invalid(SCRIPTS_DIR)
 
     _, window = get_validated_context_setting(
         CONTEXT_MODE_ENTRIES, request.context_window, 0, minimum=0)
@@ -8409,6 +8412,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
     same command single-book generation runs (build_generate_script_command)."""
     check_global_gpu_lock("batch_script")
     prepared_jobs = await asyncio.to_thread(get_prepared_batch_script_jobs, request)
+    await asyncio.to_thread(raise_if_saved_book_journal_invalid, SCRIPTS_DIR)
 
     def _run():
         with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):

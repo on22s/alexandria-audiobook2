@@ -86,10 +86,23 @@ def get_recovery_status(report, journal_status):
     return {'absent': 'clean', 'legacy': 'migration_required'}.get(journal_status, 'pending')
 
 
+def _get_unreadable_reason(root, report):
+    """Why nothing can act on the journal: 'folder' | 'newer' | 'damaged' (#3884)."""
+    import book_state_transaction as books
+    error = books.get_book_journal_diagnostic(root)[1]
+    if 'retained_error' in report or isinstance(getattr(error, '__cause__', None) or error, OSError):
+        return 'folder'
+    version = report['journal'].get('version')
+    if type(version) is int and version > books._EXCHANGE_JOURNAL_VERSION:
+        return 'newer'
+    return 'damaged'
+
+
 def get_book_recovery_summary(data_dir, *, wait=0.25):
     """-> what the app shows about a book's recovery state (#1660).
 
     {'status': 'clean' | 'pending' | 'migration_required' | 'manual_resolution' | 'unreadable',
+     'reason': None, or for 'unreadable' why: see _get_unreadable_reason,
      'phase', 'locked', 'retained': [{'name', 'kind', 'state', 'forced'}],
      'leftovers': {'orphaned_staging', 'journal_temporaries', 'bytes'} | None,
      'commands': [{'purpose', 'command'}]}, the commands in the order to try
@@ -146,7 +159,8 @@ def get_book_recovery_summary(data_dir, *, wait=0.25):
         leftovers = {'orphaned_staging': len(staging),
                      'journal_temporaries': len(temporaries),
                      'bytes': sum(entry.get('bytes') or 0 for entry in staging + temporaries)}
-    return {'status': status, 'phase': journal.get('phase'), 'locked': locked,
+    return {'status': status, 'reason': _get_unreadable_reason(root, report) if status == 'unreadable' else None,
+            'phase': journal.get('phase'), 'locked': locked,
             'retained': retained, 'leftovers': leftovers, 'commands': commands}
 
 
@@ -161,7 +175,8 @@ def _run_inspect(books, data_dir, wait, no_lock, hashes):
             report, journal_status = inspect(root)
     return {
         'unreadable': (EXIT_REFUSED, 'The book state could not be read, or its journal is not '
-                                     'valid; see the report.'),
+                                     'valid; see the report. The guide docs/guides/'
+                                     'BOOK_SWITCH_RECOVERY.md says what to do.'),
         'manual_resolution': (EXIT_REFUSED, 'The Start Over journal and its backups need manual recovery.'),
         'clean': (EXIT_OK, 'No book switch is pending.'),
         'migration_required': (EXIT_MIGRATION, MIGRATION_MESSAGE),

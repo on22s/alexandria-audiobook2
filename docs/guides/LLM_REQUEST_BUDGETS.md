@@ -2,13 +2,13 @@
 
 # LLM request budgets
 
-In **Setup → LLM Settings**, each Local or Remote profile has three optional token limits:
+Turn on **Expert settings** in the Setup sidebar, then open **Limits & retries**. Each Local or Remote profile has three optional token limits:
 
 | Setting | Blank behavior | Effect |
 | --- | --- | --- |
-| Total context budget | Use detected loaded context, when available | Bounds the combined prompt, output and safety reserve. A declaration cannot raise a smaller detected context. |
-| Input ceiling | Inherit the optional Advanced global input ceiling | Bounds the estimated complete prompt, including instructions, cast and surrounding text. |
-| Output ceiling | No profile cap: each task keeps its own retry ceiling | When set, bounds completion allowances and retry escalation, including reasoning where the provider counts it toward output. |
+| Total context budget (tokens) | Use detected loaded context, when available | Bounds the combined prompt, output, and safety reserve. A declaration cannot raise a smaller detected context. |
+| Input ceiling (tokens) | Inherit **Global input ceiling (tokens)** from **Generation** | Bounds the estimated complete prompt, including instructions, cast, and surrounding text. |
+| Output ceiling (tokens) | No profile cap: each task keeps its own retry ceiling | When set, bounds completion allowances and retry escalation, including reasoning where the provider counts it toward output. |
 
 Values must be positive whole numbers. There is no universal upper cap or unlimited/bypass setting. Input and output ceilings are separate constraints, not evidence that their sum fits the loaded context. For example, an input ceiling and output ceiling of 4,096 each cannot both be consumed in a 4,096-token context.
 

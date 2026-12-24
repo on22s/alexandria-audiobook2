@@ -12,18 +12,23 @@ Web 界面做的每一件事都是一次 HTTP 调用，所以应用可以被脚�
 - **认证：**默认关闭。如果你设置了 `ALEXANDRIA_AUTH_PASSWORD`，每个请求都需要 HTTP Basic 凭据——见 README 的 [Authentication](../../README.md#authentication-optional) 一节。
 - **后台任务：**长任务在后台启动。轮询 `GET /api/status/<task>` 直到 `running` 为 false，或用 `GET /api/status/eta` 查看正在运行的任务的进度和剩余时间。
 
-可以轮询的任务名：
+可以轮询的任务名（调用 `GET /api/status` 可动态列出所有已注册任务名）：
 
 | task | 由什么启动 |
 |---|---|
-| `script` | 生成脚本 |
+| `script` / `batch_script` | 生成一个脚本 / 批量生成脚本 |
 | `review` / `batch_review` | 审阅一个脚本 / 多个脚本 |
-| `nicknames` | 查找昵称 |
+| `nicknames` / `cast_list` | 查找昵称 / 构建角色表 |
 | `persona` | 生成人设 |
 | `voices` | 推荐 LoRA 声音 |
 | `audio` | 渲染音频 |
-| `audacity_export` / `chapter_export` | 导出 |
-| `drift_check` | Check Voices |
+| `audacity_export` / `chapter_export` / `m4b_export` | Audacity、分章与 M4B 导出 |
+| `readalong_sidecar` / `readaloud_epub` | 伴读 sidecar / EPUB 3 伴读导出 |
+| `drift_check` / `outlier_check` | 检查声音 / 声学异常扫描 |
+| `speaker_review` / `speech_verification` | 说话人标签审阅 / 语音内容校验 |
+| `word_timing` | 词级计时和句子间隔分析 |
+| `report_explanation` | 解释此报告 |
+| `llm_test` / `lmstudio_optimize` | 测试连接 / LM Studio 优化 |
 | `lora_training` / `lora_test` | 训练 / 测试声音适配器 |
 | `voice_design` | Voice Designer 预览 |
 | `dataset_builder` | Dataset Builder 批量生成 |
@@ -96,11 +101,11 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 |---|---|---|
 | `type` | 全部 | `custom`、`builtin_lora`、`clone`、`lora`、`design` 或 `ensemble` |
 | `voice` | custom | 内置声音名称（Aiden、Dylan、Eric……） |
-| `character_style` | custom、lora | 随每一行发送的身份锚点 |
-| `style_timeline` | custom、lora | 变化点：`{"from_index": N, "character_style": "..."}` |
+| `character_style` | custom、builtin_lora、lora | 随每一行发送的身份锚点 |
+| `style_timeline` | custom、builtin_lora、lora | 变化点：`{"from_index": N, "character_style": "..."}` |
 | `seed` | 全部 | 随机 seed；`"-1"` 表示随机 |
 | `ref_audio`、`ref_text` | clone | 参考音频及其确切文字稿 |
-| `adapter_id`、`adapter_path` | lora | 适配器 |
+| `adapter_id`、`adapter_path` | builtin_lora、lora | 适配器 ID 与路径（内置为 `builtin_lora/<id>`，自训练为 `lora_models/<id>`） |
 | `description` | design | 基础声音描述 |
 | `members` | ensemble | 一起说话的说话人 |
 | `alias_of` | 任意 | 使用另一个说话人的声音 |
@@ -142,6 +147,8 @@ curl -X POST http://127.0.0.1:4200/api/cancel_persona
 候选的创建/选择/收藏以及批准/审计端点接受可选的 `version_id` 和 `book_token` 字段，以作用于某个状态版本。候选删除以查询参数接受它们。状态操作需要当前 token 和已校验的来源身份；省略版本选择器则保留旧的角色级行为。`POST /api/suggest_voices` 接受 `state_version`、`book_token`，以及 `characters` 中恰好一个角色，只用该状态的证据/人设来匹配。通过按版本限定的候选端点保存/选择这些建议。
 
 状态卡表单的编辑使用现有的 revision 保护 `/api/voice_config/save`，保留父条目及其同级版本。`/api/voices/{speaker}/version_timeline` 仍是显式的应用步骤；生成的状态版本必须匹配其当前脚本和确切的分块边界。过期、缺失、歧义或已合并的边界会返回冲突，而不是猜测位置。
+
+对明确未配置的说话人发送空点列表时，只要 `expected_timeline_revision` 与 `GET /api/voices/{speaker}/state_timeline` 返回的 revision 一致，就会在不保存的情况下成功。省略该 revision 返回 422；过期的 revision 返回 409。
 
 两个整配置保存端点也会拒绝无效的生成状态时间线边界，以及删除已应用的版本。保留已有过期时间线的普通编辑仍然支持。通用版本保存在覆盖某个状态 ID 时必须保留当前的生成来源信息；保存基础的新的手动副本不会复制生成状态的来源信息。
 
@@ -186,7 +193,12 @@ curl -X POST http://127.0.0.1:4200/api/scripts/save \
 
 curl -X POST http://127.0.0.1:4200/api/scripts/load \
   -H "Content-Type: application/json" -d '{"name": "my-novel"}'
+
+# 只读：被中断的保存或切换、移开的证据以及恢复命令（应用在工作区显示相同摘要）
+curl http://127.0.0.1:4200/api/book/recovery
 ```
+
+`GET /api/book/recovery` 不会修改任何文件。它报告 `status`（`clean`、`pending`、`migration_required` 或 `unreadable`）、事务日志阶段、是否有其他操作持有书籍锁、已移开的文件夹及其回执状态、崩溃残留的数量和字节数，以及按顺序尝试的恢复命令。详见[被中断的书籍保存与切换](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
 
 ## Voice Designer
 
@@ -411,7 +423,7 @@ if (!mergeResponse.ok) { throw new Error('Merge refused; check the current snaps
 
 用 `POST /api/speech_verification/cancel` 请求取消，用 `GET /api/status/speech_verification` 查看任务状态。在提供方的子进程和私有临时文件清理完毕之前，占用权会一直保留，包括发起请求的 HTTP 连接断开之后。CPU ASR 与词级时间共享一个由 close 持有的私有租约，所以提供方繁忙时会报告不可用。
 
-Editor 的撤销使用 `DELETE /api/chunks/{index}` 返回的 `undo_token`。在 60 秒内把该 token、返回的 `deleted` 对象作为 `chunk`，以及原始的 `at_index` 发送到 `POST /api/chunks/restore`。一个回执只能在同一活动书籍版本中恢复它原本的那次删除，且只能一次；过期、被修改或重复的请求返回 409。
+Editor 的撤销使用 `DELETE /api/chunks/{index}` 返回的 `undo_token`。在 1,800 秒（30 分钟）内把该 token、返回的 `deleted` 对象作为 `chunk`，以及原始的 `at_index` 发送到 `POST /api/chunks/restore`。一个回执只能在同一活动书籍版本中恢复它原本的那次删除，且只能一次；过期、被修改或重复的请求返回 409。
 
 批量上传的调用方可以用 `POST /api/upload?select_active=false` 保存来源而不改变当前书。普通上传默认会选中它。
 

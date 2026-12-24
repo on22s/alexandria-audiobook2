@@ -42,7 +42,7 @@ unzip alexandria_dataset.zip -d my_dataset/
 复制粘贴这条命令（把路径换成你实际的路径）：
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_compare.py \
   --jsonl /path/to/my_dataset/metadata.jsonl \
   --source /path/to/original/book.epub
@@ -59,7 +59,7 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 ```
 
 **每个键做什么：**
-- **`a` (accept)：** AI 是对的——保留 AI 的版本
+- **`a` (accept)：** 用纯原文替换 AI 的文本，并移除所有演绎标记（保留演绎标记请按 **`m`**，原样保留 AI 版本请按 **`k`**）
 - **`m` (merge)：** 合并两个版本——通常这是最好的选择，因为它既保留书里正确的拼写，又保留 AI 加上去的演绎标记
 - **`k` (keep)：** 原样保留 AI 的版本
 - **`e` (edit)：** 自己输入修正
@@ -111,7 +111,7 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-然后在 `>` 提示符处直接输入你的选择（`a`、`k`、`e`、`s` 或 `q`）。
+然后在 `>` 提示符处直接输入你的选择（`a`、`m`、`k`、`e`、`s`、`u` 或 `q`）。只有可以合并时才会出现 `m`；`u` 撤销上一次选择。
 
 ## 用法
 
@@ -130,7 +130,7 @@ python alexandria_compare.py \
 
 如果你的数据集已经被打成 zip，先从里面解出 `metadata.jsonl`：
 ```bash
-unzip alexandria_dataset.zip dataset_temp/metadata.jsonl
+unzip alexandria_dataset.zip metadata.jsonl
 ```
 
 ## 选项
@@ -260,6 +260,7 @@ ORIGINAL  :  He walked slowly across the room, pausing to look
 | `k` | 原样保留当前的标注文本 |
 | `e` | 输入自定义替换内容（你写的会原封不动进入 JSONL） |
 | `s` | 跳过这个条目——它保持不变，本次会话不会再出现（下次运行还会显示） |
+| `u` | 撤销上一次选择，并重新显示那个条目 |
 | `q` | 保存进度并退出——重跑同一条命令即可继续 |
 
 ## 别让声音变平：优先用 `[m]erge`
@@ -314,7 +315,7 @@ python alexandria_compare.py \
 
 ## 输出
 
-修正后的 JSONL 默认写到 `metadata_corrected.jsonl`（就在输入 JSONL 旁边）。你选了 `[k]` 保留的条目和被自动通过的条目保持不变。只有 `[a]` 接受和 `[e]` 编辑的条目文本不同。
+修正后的 JSONL 默认写到 `metadata_corrected.jsonl`（就在输入 JSONL 旁边）。你选了 `[k]` 保留的条目和被自动通过的条目保持不变。只有 `[a]` 接受、`[m]` 合并和 `[e]` 编辑的条目文本不同。
 
 你可以指定别的输出路径：
 ```bash
@@ -326,7 +327,7 @@ python alexandria_compare.py \
 
 ## 阈值调整
 
-默认阈值 `0.90` 意味着与原文有 ≥ 90% 的词匹配的条目会被静默通过。想看到更多条目就把它调低：
+默认阈值 `0.90` 意味着与原文有 ≥ 90% 的词匹配的条目会被静默通过。想看到更多条目就把它调高：
 
 ```bash
 # See everything with less than 95% match
