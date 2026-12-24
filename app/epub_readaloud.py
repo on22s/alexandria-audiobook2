@@ -1620,6 +1620,16 @@ _LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
 _GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS
 
 
+def _get_labels_before_words(labels, segment_words):
+    """Move the navigation labels of a silent ornament to the next segment with words, or to the end."""
+    moved = {}
+    for index, names in sorted((labels or {}).items()):
+        while index < len(segment_words) and not segment_words[index]:
+            index += 1
+        moved.setdefault(index, []).extend(names)
+    return moved
+
+
 def _get_structure_hint(elements):
     # Even a case mismatch in XML should tell the reader what to split.
     tags = {_local(el.tag).lower() for el in elements if _namespace(el.tag) == XHTML_NS}
@@ -1629,16 +1639,6 @@ def _get_structure_hint(elements):
     if tags & _LIST_PARTS:
         hints.append("Split the chunk between list items.")
     return " " + " ".join(hints) if hints else ""
-
-
-def _get_labels_before_words(labels, segment_words):
-    """Move the navigation labels of a silent ornament to the next segment with words, or to the end."""
-    moved = {}
-    for index, names in sorted((labels or {}).items()):
-        while index < len(segment_words) and not segment_words[index]:
-            index += 1
-        moved.setdefault(index, []).extend(names)
-    return moved
 
 
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
@@ -1718,9 +1718,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     # EPUB text is compared as it would be spoken (#1844), the way every
     # script chunk was: prepared_text is already speech-prepared.
     segment_words = [get_spoken_words(segment["text"]) for segment in spine_segments]
-    optional_titles = _get_labels_before_words(optional_titles, segment_words)
     inserted_titles = None
     skipped_labels = {}
+    optional_titles = _get_labels_before_words(optional_titles, segment_words)
     mapping = []
     cursor = start
     segment_index = -1
