@@ -293,9 +293,10 @@ def get_version_fields(voice_data, version_id):
     version = versions.get(version_id) if isinstance(versions, dict) else None
     if not isinstance(version, dict):
         return None
-    return {key: value for key, value in version.items()
-            if key not in VERSION_OVERLAY_EXCLUDED
-            and not (key in ("alias_of", "alias") and value is None)}
+    # Only an empty text ends the entry's link. Without a text in either field, the version says nothing about it (#3701).
+    has_link = version.get("alias_of") is not None or version.get("alias") is not None
+    return {key: value for key, value in version.items() if key not in VERSION_OVERLAY_EXCLUDED
+            and (has_link or key not in ("alias_of", "alias"))}
 
 
 def get_voice_config_for_version(voice_data, version_id):
@@ -626,24 +627,27 @@ def get_effective_saved_alias(voice_config, name, chunk_index):
 def get_configured_narrator_spelling(voice_config):
     """The spelling the narrator resolver reads first, or None (Rule 15).
 
-    Consults NARRATOR before Narrator, preferring the first spelling that holds
-    an active (non-global) narrator strategy unless an earlier spelling carries
-    an alias or is malformed (#2170 R1, #3843).
+    `resolve_narrator_voice_config` consults NARRATOR, then Narrator. Every
+    alias-precedence decision must consult that same entry, or the reached
+    spelling and the resolver disagree across mixed spellings (#2170 R1).
+    A strategy on Narrator counts when the NARRATOR card has none (#3843).
     """
-    voices = voice_config or {}
-    first = None
-    for key in NARRATOR_SPELLINGS:
-        entry = voices.get(key)
-        if not entry:
-            continue
-        if first is None:
-            first = key
-        if not isinstance(entry, dict) or get_voice_alias(entry) is not None:
-            return first
-        strategy = entry.get("narrator_strategy")
-        if isinstance(strategy, str) and strategy != "global":
-            return key
-    return first
+    saved = [key for key in NARRATOR_SPELLINGS if (voice_config or {}).get(key)]
+    if len(saved) > 1:
+        cards = [voice_config[key] for key in saved]
+        if all(isinstance(card, dict) and get_voice_alias(card) is None for card in cards) and [
+                card.get("narrator_strategy") in (None, "", "global") for card in cards] == [True, False]:
+            return saved[1]
+    return saved[0] if saved else None
+
+
+def is_narrator_strategy_for(name, spelling, voice_config):
+    """Whether the narrator card ``spelling`` chooses the voice of ``name``.
+
+    A strategy that counts because the NARRATOR card has none is for Narrator
+    only, and every other spelling keeps its own voice (#3843).
+    """
+    return name == spelling or spelling == NARRATOR_SPELLINGS[0] or not voice_config.get(NARRATOR_SPELLINGS[0])
 
 
 def finalize_resolved_voice_config(resolved, speaker=None, names=None):
@@ -778,7 +782,7 @@ def resolve_row_narrators(voices, effective, speaker, chunk, chunk_index, root_s
             # An explicit alias (raw or from the active version) is what
             # dispatch follows; never replace it with the sibling's target.
             continue
-        if not isinstance(selection, dict):
+        if not isinstance(selection, dict) or not is_narrator_strategy_for(name, spelling, voices):
             continue
         applied = _apply_narrator_selection(
             resolved, name, selection, selection_chain, selection_target, chunk_index)
@@ -1103,8 +1107,8 @@ def resolve_narrator_voice_config(speaker, voice_config, chunk=None):
     if str(speaker or "").upper() != "NARRATOR":
         return voice_config
     spelling = get_configured_narrator_spelling(voice_config)
-    narrator = (voice_config or {}).get(spelling) if spelling else {}
-    if not isinstance(narrator, dict):
+    narrator = voice_config[spelling] if spelling else {}
+    if not isinstance(narrator, dict) or not is_narrator_strategy_for(speaker, spelling, voice_config):
         # A malformed optional strategy is "no override", not an error for an
         # unrelated row; the reached root spelling is rejected earlier (#2170 N1).
         return voice_config
@@ -1149,8 +1153,9 @@ def resolve_narrator_voice_config(speaker, voice_config, chunk=None):
     if selected is narrator:
         return voice_config
     resolved = dict(voice_config)
-    resolved["NARRATOR"] = dict(selected)
-    resolved[speaker] = resolved["NARRATOR"]
+    resolved[speaker] = dict(selected)
+    if is_narrator_strategy_for("NARRATOR", spelling, voice_config):
+        resolved["NARRATOR"] = resolved[speaker]
     return resolved
 
 
