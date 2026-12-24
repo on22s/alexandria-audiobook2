@@ -584,6 +584,65 @@ class AlternateSpellingPageFlowTests(FinishedBookCase):
         self.assertFalse(is_same_person_card("ANN ABELL", "ANNA BELL"))
         self.assertEqual((None, None), get_voice_card_entry({"ANNA BELL": LORA_OAK}, "ANN ABELL", same_person_only=True))
 
+    def test_a_chosen_line_needs_a_persona_of_the_same_person(self):
+        described = {**LORA_OAK, "description": "Warm voice."}
+        self.open_with("NOR ABELL", "NORA BELL", described)
+        with self.assertRaises(rv.HTTPException) as refused:
+            rv.require_chosen_design_line(rv.GeneratePersonasRequest(speaker="NORA BELL", ref_text=LINES[0]))
+        self.assertEqual(409, refused.exception.status_code)
+
+    def test_a_suggestion_keeps_the_details_of_the_other_spelling(self):
+        self.open_with("Jose", "JOSÉ", {**LORA_OAK, "description": "Warm voice.", "voice_presentation": "male"})
+        adapter = {**LORA_ELM, "name": "Dark alto"}
+        with patch.object(rv, "_build_lora_candidates", return_value=[adapter]), patch.object(rv, "_script_line_counts", lambda: {"JOSÉ": len(LINES)}):
+            response = self.client.post("/api/suggest_voices/apply", json={"character": "JOSÉ", "suggestion": {"adapter_id": "dark_alto"}})
+        self.assertEqual((200, ["JOSÉ"]), (response.status_code, response.json().get("applied")), response.text)
+        card = self.read_voices()["JOSÉ"]
+        self.assertEqual(("dark_alto", "Warm voice.", "male"), (card["adapter_id"], card.get("description"), card.get("voice_presentation")))
+        self.assertEqual(["warm_tenor"], [voice.get("adapter_id") for voice in card["candidates"]])  # the replaced voice stays in the list
+
+    def test_one_voice_for_the_book_lists_no_change_for_a_spelling_that_has_it(self):
+        script = [{"speaker": name, "text": "Hi."} for name in ("JOSÉ", "BOB")]
+        proposal = rv.build_single_voice_proposal({"Jose": {**LORA_OAK, "ready": True}, "BOB": LORA_OAK}, script, "BOB")
+        changes = {row["name"]: row["changes"] for row in proposal["speakers"]}
+        self.assertNotIn("voice changed", changes["JOSÉ"])
+        self.assertTrue(any(change.startswith("ready reset") for change in changes["JOSÉ"]), changes)
+
+    def test_new_states_do_not_replace_the_voice_that_a_link_of_another_spelling_gives(self):
+        for link in ("alias", "alias_of"):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                script = [{"speaker": "ZOË", "text": line, "speaker_gender": "female", "speaker_age_group": age}
+                          for age in ("teen", "adult") for line in LINES * 15]
+                voices = {"LEE": LORA_OAK, "Zoe": {"type": "custom", "voice": "Aiden", "seed": "-1", link: "LEE"}}
+                for name, data in (("annotated_script", script), ("voice_config", voices), ("config", {}), ("state", {"active_book_id": "book", "book_generation": "one"})):
+                    (root / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+                run_main(folder, ["--advanced", "--speaker", "ZOË"], engine=FakeEngine(folder),
+                         reply=lambda *_arguments, **_options: {"description": "Bright clear voice.", "ref_text": LINES[0]})
+                card = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))["ZOË"]
+                self.assertEqual("warm_tenor", card.get("adapter_id"))
+                self.assertEqual(2, len(card["versions"]))
+
+    def test_the_other_narrator_spelling_gets_no_strategy_with_the_new_voice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved, designed = _run_main_with_fake_llm(Path(folder), {"Narrator": RYAN, "NARRATOR": {**RYAN, "narrator_strategy": "scene"}}, ["Narrator", "NARRATOR"], [])
+        self.assertEqual(1, len(designed))
+        self.assertEqual(saved["Narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
+        self.assertEqual({"NARRATOR": "scene"}, {name: card["narrator_strategy"] for name, card in saved.items() if "narrator_strategy" in card})
+
+    def test_a_name_that_follows_the_link_of_another_spelling_gets_no_card(self):
+        before = {"Jose": {"alias_of": "ANA"}, "ANA": LORA_OAK, "BOB": LORA_ELM}
+        after = {**before, "ANA": {"alias_of": "BOB"}}
+        self.assertEqual(after, get_voices_with_kept_names(before, after, ["JOSÉ", "ANA", "BOB"]))
+
+    def test_a_run_for_one_name_says_why_it_made_no_voice(self):
+        for card in (None, {"alias_of": "Lee"}):
+            with self.subTest(card=card), tempfile.TemporaryDirectory() as folder, patch("builtins.print") as printed:
+                saved, designed = _run_main_with_fake_llm(Path(folder), {"Lee": LORA_OAK, **({"LEE": card} if card else {})}, ["LEE", "Lee"], ["--speaker", "LEE"])
+                self.assertEqual(([], LORA_OAK, "Lee"), (designed, saved["Lee"], saved["LEE"]["alias_of"]))
+                self.assertIn("No new voice was made for LEE, because it uses the voice of Lee. To change the voice of both, regenerate Lee.",
+                              [str(call.args[0]) for call in printed.call_args_list if call.args])
+
     def test_unified_card_lookup_covers_narrator_preview_chosen_line_and_single_voice(self):
         # preview_narrator finds NARRATOR when script says Narrator.
         self.open_with("NARRATOR", "Narrator", LORA_OAK)
@@ -851,7 +910,8 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
             }
             saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Maria", "MARIA"], ["--recovered-speaker", "Maria"])
             self.assertEqual([], calls)
-            self.assertEqual("Maria", tts.get_resolved_speaker("MARIA", saved))
+            self.assertEqual(saved["Maria"]["ref_audio"], saved["MARIA"]["ref_audio"])
+            self.assertIn("Old note.", [candidate.get("description") for candidate in saved["MARIA"]["candidates"]])
 
         # Mutant 22: saved spelling with a card is preferred over an earlier unsaved spelling.
         with tempfile.TemporaryDirectory() as td:

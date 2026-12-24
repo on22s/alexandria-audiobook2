@@ -18,11 +18,11 @@ import unittest
 from unittest.mock import patch
 
 import generate_personas
-from replaced_voice_lines import get_voices_with_kept_names
+from replaced_voice_lines import get_speaking_name, get_voices_with_kept_names
 from speaker_traits import PERSIST_LINES, get_persona_state_targets
 from tests.test_voice_design_text_range import FakeEngine, run_main
 import tts
-from voice_collisions import require_one_voice_per_person
+from voice_collisions import get_person_key, require_one_voice_per_person
 
 SPELLINGS = (("Pip", "PIP", "pip", "Pip."), ("Narrator", "NARRATOR", "narrator"), ("Jose", "JOSÉ", "José", "JOSE"))
 TRAINED = {"type": "lora", "adapter_id": "oak", "adapter_path": "lora_models/oak", "seed": 7}
@@ -277,6 +277,9 @@ def is_on_purpose(result, row, index, after):
     chain = get_chain(user, name)
     arguments = result["book"]["arguments"]
     asked = [value.split(",") for option, value in zip(arguments, arguments[1:], strict=False) if option in ("--speaker", "--speakers")]
+    first = result["book"]["cards"].get(get_chain(result["book"]["cards"], name)[-1])
+    if tts.is_narrator_name(name) and not (isinstance(first, dict) and tts.voice_is_set(first)) and any(map(tts.is_narrator_name, makers)):
+        return True  # it had no voice, so it gets the one that the run made for another narrator spelling
     if tts.is_narrator_name(name) and (not asked or name in asked[0]) and any(
             path in sound for path, speaker in result["made"].items() if speaker in makers and tts.is_narrator_name(speaker) for sound in after):
         return True  # a narrator spelling cannot take a link, so the run gives each spelling that it works on the one new voice
@@ -295,6 +298,9 @@ def is_on_purpose(result, row, index, after):
                              or any("version_timeline" in str(user.get(card)) for card in reached)):  # a state inherits what it lacks from the new voice
         return True
     for card in result["linked"].keys() & reached:
+        if result["linked"][card] in makers and ("version_timeline" in str(user.get(card)) or any(
+                path in sound for path, speaker in result["made"].items() if speaker == result["linked"][card] for sound in after)):
+            return True  # a card with a voice of its own gets a copy instead of the link
         target = get_chain(saved, card)[-1]
         if members or target in makers and target == get_chain(saved, result["linked"][card])[-1] or after == get_sound(user, {**row, "speaker": target}, index):
             return True
@@ -361,6 +367,11 @@ def get_faults(result):
                     faults.add(("the new voice is saved and not used", name))
         if result["skips"]:
             faults.add(("an event says that a change was skipped, and nobody changed anything", ""))
+        for name in {row["speaker"] for row in result["rows"]} if "--alias-check" not in result["book"]["arguments"] else ():
+            link = tts.get_voice_alias(saved.get(name))
+            if link and get_speaking_name(name, user) == name and tts.voice_is_set(user[name]) and get_person_key(link) == get_person_key(name) \
+                    and any(user[name].get(field) for field in generate_personas.CARD_DETAILS):
+                faults.add(("a link switches off the card of a name with a voice", name))  # its styles, timeline and Ready tick go with it
     for name in result["deleted"]:
         if isinstance(saved.get(name), dict) and "old" in (saved[name].get("versions") or {}):
             faults.add(("a state that the user deleted is back", name))
@@ -476,6 +487,30 @@ class PersonaRunCaseTests(unittest.TestCase):
             with self.subTest(target=target):
                 saved = self.check(("MR. SMITH",), {"Mr Smith": TRAINED, "Mr. Smith": target}, ("Mr Smith", "MR. SMITH"))
                 self.assertEqual(TRAINED, saved["Mr Smith"])
+
+    def test_a_run_keeps_the_styles_the_ready_tick_and_the_states_of_a_name_with_a_voice(self):
+        """PIP and Pip have a card each with one voice. PIP also has a style change, a Ready tick and lines at two ages."""
+        details = {"ready": True, "style_timeline": [{"from_index": 1, "character_style": "Hushed"}]}
+        for name, other in (("PIP", "Pip"), ("JOSÉ", "Jose")):
+            for speakers in ((name,), (name, other), (other, name)):
+                for arguments, new in (([], speakers), (["--speaker", name], (name,)), (["--advanced"], ()), (["--advanced", "--new-only"], ())):
+                    with self.subTest(speakers=speakers, arguments=arguments):
+                        saved = self.check(new, {name: {**TRAINED, **details}, other: TRAINED}, speakers, arguments, states=name)
+                        self.assertEqual((details, None), ({field: saved[name].get(field) for field in details}, saved[name].get("alias_of")))
+                        self.assertEqual(2 if "--advanced" in arguments else 0, len(saved[name].get("versions", {})))
+                        if new == speakers and len(speakers) > 1:
+                            self.assertEqual(saved[name]["ref_audio"], saved[other]["ref_audio"])  # one new voice for the person
+            saved = self.check((), {name: TRAINED, other: TRAINED}, (name, other), ["--advanced"], states=True)
+            self.assertEqual({name: 2, other: 2}, {spelling: len(card["versions"]) for spelling, card in saved.items()})  # each has lines at two ages
+
+    def test_a_voice_does_not_go_to_the_end_of_the_link_of_another_spelling(self):
+        """PIP is linked to TOM, who gets his first voice in this run. Pip has a voice of its own."""
+        for link in ("alias", "alias_of"):
+            for tom in ({}, {"TOM": {}}, {"TOM": {"alias_of": "KIM"}}):
+                with self.subTest(link=link, tom=tom):
+                    saved = run_book(make_case({"PIP": {link: "TOM"}, "Pip": TRAINED, **tom}, ["Pip", "KIM" if tom.get("TOM") else "TOM"]))["saved"]
+                    self.assertEqual("Pip", tts.get_resolved_speaker("Pip", saved))
+                    self.assertEqual("oak", saved["Pip"]["adapter_id"])
 
     def test_a_link_can_lead_to_a_name_that_is_a_link_itself(self):
         """The run links Pip to Pip. and makes a voice for P.I.P. Pip keeps the voice that Pip. gets from its own link."""

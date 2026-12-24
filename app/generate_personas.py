@@ -289,16 +289,23 @@ def has_old_link_to_a_voice(speaker: str, voice_config: dict, speakers: set[str]
     return end in speakers or voice_is_set(speaking) or bool(speaking.get("voice"))
 
 
-def is_link_in_the_way(name: str, speaker: str, voice_config: dict, speakers: set[str], is_requested: bool) -> bool:
+# What the user can set on a card beside its voice.
+CARD_DETAILS = ("ready", "style_timeline", "version_timeline", "versions", "voice_presentation", "narrator_strategy")
+
+
+def is_link_in_the_way(name: str, speaker: str, voice_config: dict, speakers: set[str], is_requested: bool, keeps_card: bool = False) -> bool:
     """Whether a link to `name` would keep `speaker` from a voice of its own (#3728).
 
     Only the `speakers` have lines, so no run makes a voice for another card. A character that the user names gets a new
-    voice, and so does one without a voice. A link stays right if it keeps two spellings together.
+    voice, and so does one without a voice. A link stays right if it keeps two spellings together. `keeps_card` says
+    that a link would switch off something on the card of `speaker`. A voice never goes to the end of another name's link.
     """
     speaking = get_speaking_name(name, voice_config)
     end = speaking or name
     has_voice = speaking is not None and voice_is_set(voice_config[speaking])
     has_own_voice = get_speaking_name(speaker, voice_config) == speaker and voice_is_set(voice_config[speaker])
+    if keeps_card and (end in speakers or has_voice) or has_own_voice and get_voice_alias(voice_config.get(name)):  # that end can get a voice in this run
+        return True
     if not is_requested and (end in speakers or has_voice or has_own_voice and not speaking):  # the save doesn't let an empty card take a voice
         return False
     others = [other for other in speakers if other != speaker and get_person_key(other) == get_person_key(speaker)]
@@ -2259,17 +2266,25 @@ def main():
     damaged = {name for name, card in voice_config.items() if not isinstance(card, dict)}  # the run names such a speaker as failed, and links nobody to it
     exact_aliases = {speaker: None if speaker in damaged else get_exact_alias_proposal(speaker, voice_config) for speaker in selected_speakers}
     designed_here = {None, *selected_speakers} - original_aliases.keys() - damaged  # a name with a saved link gets no voice of its own
+    own_voices = {name for name in selected_speakers if get_speaking_name(name, voice_config) == name and voice_is_set(voice_config[name])}
+    keep_voice = {name for name in own_voices if args.advanced and state_targets.get(name)}  # new states go beside it
+    # A link switches a card off, with all that the user set on it. Only a character that the user names, with no more than a voice, can take one.
+    keep_card = {name for name in own_voices if not is_requested or name in keep_voice or any(voice_config[name].get(field) for field in CARD_DETAILS)}
     outside = {speaker: exact_aliases[speaker] for speaker in selected_speakers if exact_aliases[speaker] not in designed_here}
     accepted = get_safe_persona_alias_proposals(
-        {speaker: name for speaker, name in outside.items() if not is_link_in_the_way(name, speaker, voice_config, samples.keys() - damaged, is_requested)},
+        {speaker: name for speaker, name in outside.items() if not is_link_in_the_way(name, speaker, voice_config, samples.keys() - damaged, is_requested, speaker in keep_card)},
         list(voice_config) + selected_speakers, original_aliases, voice_config=voice_config)
     # One refused link means a new voice for the person, and then the other spellings link to that and not to an old card.
     designed_people = {get_person_key(speaker) for speaker in selected_speakers if speaker not in accepted}
+    # The last spelling with a voice speaks for the person. One that gets new states here keeps its voice, so it goes last.
     batch_spelling_aliases, protected_reps = get_batch_spelling_groups(
-        [speaker for speaker in selected_speakers if get_person_key(speaker) in designed_people and speaker not in damaged],
+        sorted((speaker for speaker in selected_speakers if get_person_key(speaker) in designed_people and speaker not in damaged),
+               key=lambda name: name in keep_voice),
         voice_config, original_aliases, requested_speaker=args.speaker.strip(),
         recovered_speaker=args.recovered_speaker or (args.speaker.strip() if args.state_version or args.age_group.strip() else ""),
     )
+    # Two spellings that both keep their voice each get their own states.
+    batch_spelling_aliases = {name: other for name, other in batch_spelling_aliases.items() if not {name, other} <= keep_voice}
     skipped_protected_duplicates = {
         name for name in selected_speakers
         if (person := get_person_key(name)) in protected_reps and protected_reps[person] != name
@@ -2291,7 +2306,8 @@ def main():
     if batch_spelling_aliases or skipped_protected_duplicates:
         for speaker, canonical in batch_spelling_aliases.items():
             print(f"Exact-name alias detected: {speaker} -> {canonical}")
-            resolved_aliases[speaker] = canonical
+            if speaker not in keep_card:  # a kept card gets a copy of the new voice below
+                resolved_aliases[speaker] = canonical
         remaining_speakers = [
             speaker for speaker in remaining_speakers
             if speaker not in batch_spelling_aliases and speaker not in skipped_protected_duplicates
@@ -2367,7 +2383,7 @@ def main():
             selected_speakers, resolved_aliases, voice_config, original_aliases, args.speaker.strip())
         if speaker not in skipped_protected_duplicates
     ]
-    # A saved link can rule out a new link between two spellings of a person. Then a copy keeps them together.
+    # A saved link or a kept card can rule out a new link between two spellings of a person. Then a copy keeps them together.
     unlinkable = {speaker: name for speaker, name in batch_spelling_aliases.items() if speaker in unique_speakers and name in unique_speakers}
     unique_speakers = [name for name in unique_speakers if name not in unlinkable]
     if is_requested:
@@ -2377,7 +2393,7 @@ def main():
     else:
         # A spelling with a saved link keeps its voice here, and then the other spellings of the person keep theirs.
         # New states go beside the voice that a name has, so they are still made.
-        others = samples.keys() - {*unique_speakers, *resolved_aliases, *skipped_protected_duplicates}
+        others = samples.keys() - {*unique_speakers, *resolved_aliases, *skipped_protected_duplicates, *unlinkable}
         kept_people = {get_person_key(name) for name in others if (voice := get_speaking_name(name, voice_config)) is not None
                        and (get_person_key(voice) != get_person_key(name) if voice in unique_speakers else voice_is_set(get_speaking_card(name, voice_config)))}
         kept = [name for name in unique_speakers
@@ -2437,6 +2453,9 @@ def main():
             raise
 
     print(f"Generating personas for {len(unique_speakers)} unique speakers...")
+    if (asked := args.speaker.strip()) and not unique_speakers:
+        if shared := final_alias_proposals.get(asked) or get_speaking_name(asked, voice_config):
+            print(f"No new voice was made for {asked}, because it uses the voice of {shared}. To change the voice of both, regenerate {shared}.")
 
     if args.advanced:
         publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot, samples)

@@ -44,6 +44,7 @@ KNOWN_PLACES = {
     ("generate_personas.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
     ("tts.py", "resolve_narrator_voice_config"): (1, "asks for both usual spellings of the narrator"),
     ("voice_library.py", "_require_undamaged_voices"): (1, "a damaged card of another spelling does not stop a cast"),
+    ("voices.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),
     ("voices.py", "apply_updates"): (1, "asks whether the card that the shared lookup found is that of the name"),
     # Two functions have this name. One of the lines refuses to clear a damaged timeline that another spelling has.
     ("voices.py", "update"): (6, "asks whether the card that the shared lookup found is that of the name"),
@@ -148,7 +149,7 @@ class ExactNameTripwireTests(unittest.TestCase):
         for home, name, wrap in ((voice_config_store, "read_voice_config", get_watched_reader), (utils, "safe_load_json", get_watched_reader),
                                  (gp, "get_book_snapshot", get_watched_snapshot)):
             real = getattr(home, name)
-            for module in [gp] if home is gp else list(sys.modules.values()):
+            for module in [gp, rv] if home is gp else list(sys.modules.values()):
                 if getattr(module, name, None) is real:
                     watched = patch.object(module, name, wrap(real))
                     watched.start()
@@ -160,6 +161,7 @@ class ExactNameTripwireTests(unittest.TestCase):
         count_lines, member = core._script_line_counts, {"name": "zoe", "config": ALTO}
         with tempfile.TemporaryDirectory(prefix="exact-name-") as folder, Book(folder, SPEAKERS, copy.deepcopy(VOICES)).patched() as book, \
                 patch.object(vl, "_script_line_counts", lambda path=None: count_lines(path or str(book.root / "annotated_script.json"))), \
+                patch.object(rv, "_script_line_counts", lambda: count_lines(str(book.root / "annotated_script.json"))), \
                 patch.object(rv, "_build_lora_candidates", return_value=[{**TENOR, "name": "Warm tenor"}]):
             book.write("chunks", book.finished)
             book.write("voice_library", {"favorites": [], "shared": {}, "casts": {"series": {"members": {"zoe": member}}}})
@@ -183,10 +185,11 @@ class ExactNameTripwireTests(unittest.TestCase):
                     (f"{CASTS}/match", {"name": "series"}), (f"{CASTS}/apply", {"cast": "series", "mapping": {speaker: "zoe"}}),
                     ("/api/narrator/strategy", {"strategy": "gender"}), ("/api/narrator/preview", {"strategy": "gender"}),
                     ("/api/voice_config/seed_unseeded", {}), ("/api/voice_config/single-voice-preview", {"source_speaker": speaker}),
-                    ("/api/suggest_voices/apply", {"character": speaker, "suggestion": {"adapter_id": TENOR["adapter_id"], "book_id": "book"}, "clear_overrides": True})):
+                    ("/api/suggest_voices/apply", {"character": speaker, "suggestion": {"adapter_id": TENOR["adapter_id"]}, "clear_overrides": True})):
                 with self.subTest(path, speaker=speaker), self.open_book() as (book, page):
                     response = book.client.post(path, json={"book_token": page["book_token"], "revision": page["revision"], **values})
                     self.assertTrue(response.is_success, response.text)
+                    self.assertNotEqual([], response.json().get("applied"), "The request must reach the card of the speaker.")
         found = {place: len(lines) for place, lines in WatchedVoices.places.items()}
         self.assertEqual({place: count for place, (count, _reason) in KNOWN_PLACES.items()}, found, dict(WatchedVoices.places))
 
