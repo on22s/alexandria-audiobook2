@@ -243,11 +243,7 @@ def get_safe_persona_alias_proposals(
         elif (variant not in existing and is_speaker_merge_allowed(variant, canonical)
               and (canonical in {*existing, *existing.values()} or variant not in existing.values())):
             # A saved link of another spelling or of a near name is no reason for a second voice (#3728).
-            target = canonical
-            for _ in existing:
-                target = existing.get(target, target)
-            if not is_speaker_merge_allowed(variant, target):
-                target = canonical  # the user linked the person to the narrator
+            target = existing.get(canonical, canonical)  # both spellings must link to the same name
         else:
             continue
         candidate_graph = {**existing, **safe, variant: target}
@@ -321,7 +317,9 @@ def get_batch_spelling_groups(
             configured = [name for name in group if name in voice_config]
             with_voice = [name for name in configured if voice_is_set(voice_config.get(name))]
             with_speaking = [name for name in configured if get_speaking_name(name, voice_config)]
-            linked_to = [name for name in group if name in original_aliases.values()]  # the links of the user stay as they are
+            # The links of the user stay as they are. A link between two spellings of the person lets only its end speak for a third one.
+            linked_to = [name for name in group if name in original_aliases.values() and is_speaker_merge_allowed(*group[:2])]
+            linked_to.sort(key=lambda name: any(end == name and get_person_key(link) == person for link, end in original_aliases.items()))
             representative = (linked_to or with_voice or with_speaking or configured or group[:1])[-1]
         for other in group:
             if other == representative:
@@ -1944,8 +1942,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 print(f"  [skip] alias proposal for '{speaker}': voice entry changed during generation")
                 continue
             proposals[speaker] = canonical
+        user_aliases = {name: link for name, link in existing_aliases.items() if name in merged}  # not those of an earlier save
         accepted = get_safe_persona_alias_proposals(
-            proposals, list(roster) + list(merged), existing_aliases, voice_config=merged
+            proposals, list(roster) + list(merged), user_aliases, voice_config=merged
         )
         for speaker in accepted:  # save the name that the run printed. `accepted` can hold another spelling of it
             voice = merged.setdefault(speaker, {})
@@ -1960,10 +1959,10 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         for speaker, canonical in accepted.items():  # reads `kept` only, so the order of the names has no effect
             if kept[speaker].get("alias_of") != proposals[speaker]:
                 continue  # the printed name has no voice, and the speaker keeps its own
-            if not (speaking := get_speaking_name(speaker, kept)):
+            if not get_speaking_name(speaker, kept):
                 merged[speaker]["alias_of"] = canonical
             elif isinstance(target := kept.get(proposals[speaker]), dict) and target.get("alias_of"):
-                merged[speaker]["alias_of"] = speaking  # the end of a chain of links, found by exact names
+                merged[speaker]["alias_of"] = target["alias_of"]  # two spellings with links to different names would stop the next run
         merged = get_voices_with_kept_names(voices, merged, names, texts)
         get_validated_voice_alias_map(merged)
         written = merged != current or not os.path.exists(path)
@@ -2325,7 +2324,8 @@ def main():
         # A spelling with a saved link keeps its voice here, and then the other spellings of the person keep theirs.
         # New states go beside the voice that a name has, so they are still made.
         others = {*map(_entry_speaker, script)} - {None, *unique_speakers, *resolved_aliases, *skipped_protected_duplicates}
-        kept_people = {get_person_key(name) for name in others if get_speaking_name(name, voice_config) not in (None, *unique_speakers)}
+        kept_people = {get_person_key(name) for name in others if (voice := get_speaking_name(name, voice_config)) is not None
+                       and not (voice in unique_speakers and get_person_key(voice) == get_person_key(name))}
         kept = [name for name in unique_speakers
                 if get_person_key(name) in kept_people and get_speaking_name(name, voice_config) is not None
                 and not (args.advanced and state_targets.get(name) and voice_is_set(get_speaking_card(name, voice_config)))]
@@ -2355,10 +2355,12 @@ def main():
                     and not is_speaker_merge_allowed(speaker, representative)
                     and isinstance(voice_config.get(representative), dict)
                     and get_voice_source(voice_config[representative]) != get_voice_source(initial_voice_config.get(representative) or {})):
-                archived = get_entry_with_current_candidate(card) if shown == speaker else {}
-                voice_config[speaker] = get_entry_with_current_candidate({**archived, **{
+                own, kept = {}, ("candidates", "active_candidate")
+                if shown == speaker:
+                    own, kept = get_entry_with_current_candidate(card), (*VERSION_OVERLAY_EXCLUDED, "voice_presentation", "ready")
+                voice_config[speaker] = get_entry_with_current_candidate({**own, **{
                     key: value for key, value in voice_config[representative].items()
-                    if key not in VERSION_OVERLAY_EXCLUDED and key not in ("narrator_strategy", "alias", "alias_of")}})
+                    if key not in (*kept, "narrator_strategy", "alias", "alias_of")}})
         # Never write an alias from a voiceless spelling to a failed voiceless representative (#3728 / Finding 8a).
         effective_alias_proposals = {
             speaker: canonical for speaker, canonical in final_alias_proposals.items()

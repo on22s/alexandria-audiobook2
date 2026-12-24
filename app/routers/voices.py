@@ -75,7 +75,7 @@ from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, 
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version,
                  resolve_narrator_voice_config, validate_ensemble_members, voice_category, voice_is_set)
-from replaced_voice_lines import get_speaking_card, get_voice_card_entry, is_same_person_card
+from replaced_voice_lines import get_speaking_card, get_speaking_name, get_voice_card_entry, is_same_person_card
 from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryClipRecordError,
                             get_delivery_clip_record, get_delivery_line_index,
                             get_validated_delivery_lines, is_delivery_version_id, is_orphaned_delivery_line)
@@ -417,9 +417,13 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
                 backup_holder["path"] = backup_path
             # A new card for another spelling starts as a copy of the card that speaks for the name.
             # The lines keep their audio unless the copy sounds different.
-            before_for_invalidation = {**current, **{
-                name: card for name in updated if name not in current
-                and isinstance((card := get_voice_card_entry(current, name)[1]), dict)}}
+            copies = {name: card for name in updated if name not in current
+                      and isinstance((card := get_voice_card_entry(current, name)[1]), dict)}
+            before_for_invalidation = {**copies, **current}
+            for name, card in current.items():
+                # A saved link to the new card led to no voice until now, so the lines with that link sound different.
+                if isinstance(card, dict) and get_voice_alias(card) in copies and get_speaking_name(name, current) is None:
+                    before_for_invalidation[name] = {key: value for key, value in card.items() if key not in ("alias", "alias_of")}
             if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
                 # Damaged version_timeline entries (e.g. non-integer from_index) raise
                 # ValueError inside active_version_id during invalidation; replace with a

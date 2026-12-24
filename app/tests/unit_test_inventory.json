@@ -16232,7 +16232,8 @@
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_property_voice_workflow": [
-    "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_no_step_changes_a_voice_that_it_does_not_name"
+    "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_books_that_once_broke_the_rule"
+    , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_no_step_changes_a_voice_that_it_does_not_name"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_voices_page_unedited_save": [

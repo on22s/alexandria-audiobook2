@@ -12,8 +12,9 @@ from project import ProjectManager
 from review_startup import get_safe_error
 from speaker_identity import get_person_key, get_validated_alias_graph
 from take_retention import admit_take_history_edit
-from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
-                 get_voice_alias, get_voice_config_key, resolve_flat_ensemble_members, voice_category)
+from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_configured_narrator_spelling, get_effective_saved_alias,
+                 get_resolved_speaker, get_row_narrator_selection, get_voice_alias, get_voice_config_key,
+                 resolve_flat_ensemble_members, voice_category)
 from utils import file_lock
 from voice_candidates import USED_BY_CATEGORY, get_voice_identity
 from voice_manifest import get_resolved_adapter_path
@@ -109,6 +110,9 @@ def get_voice_card_entry(
     if speaker in voices:
         return speaker, voices[speaker]
     key = get_voice_config_key(speaker, voices)
+    if key not in voices and key in NARRATOR_SPELLINGS:  # the link of one spelling speaks for the other one too
+        linked = get_configured_narrator_spelling(voices)
+        key = linked if linked and get_effective_saved_alias(voices, linked, 0) else key
     if key in voices and isinstance(voices[key], dict):
         if same_person_only and not is_same_person_card(speaker, key):
             return None, None
