@@ -3797,7 +3797,7 @@ MAN, WOMAN, LEADER, MOTHER = (
 GROUP_MENTION_CASTS = {
     # The build counts aliases in a row with a group or plural label. A label that mentions a group must not count.
     "a group row": ([[("THE CROWD", [MAN, WOMAN])]], {"THE CROWD": []}),
-    "a group row with a name": ([[("THE TWINS", [MOTHER, "NORA"])]], {"THE TWINS": []}),
+    "a group row with a name": ([[("THE TWINS", [MOTHER, "NORA"])]], {"THE TWINS": [], "NORA": []}),
     "a plural row with a name": ([[("THE GUARDS", [MAN, "NORA"])]], {"THE GUARDS": ["NORA"]}),
     "a plural row with a plural": ([[("THE GUARDS", [MAN, "THE SOLDIERS"])]], {"THE GUARDS": ["THE SOLDIERS"]}),
     "a plural row with one man": ([[("THE GUARDS", [MAN])]], {"THE GUARDS": []}),
@@ -3821,8 +3821,8 @@ GROUP_MENTION_CASTS = {
     "a later claim on the row's own label": ([[(MAN, ["TOM"])], [("TOM", []), ("CLARA", [MAN])]],
                                              {MAN: [], "TOM": [], "CLARA": []}),
     "a later claim and a row": (
-        [[("NORA", [MAN])], [("IVO", [MAN]), (MAN, ["TOM"])]], {"NORA": [], "IVO": [], MAN: [], "TOM": []}),
-    "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {"IVO": ["TOM", MAN]}),
+        [[("NORA", [MAN])], [("IVO", [MAN]), (MAN, ["TOM"])]], {"NORA": [], "IVO": [], MAN: ["TOM"]}),
+    "a later owner": ([[(MAN, ["TOM"])], [("IVO", ["TOM"])]], {MAN: [], "IVO": ["TOM"]}),
     "one reply lists both": ([[("NORA", [WOMAN]), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
     "a later reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])]], {"NORA": [], WOMAN: []}),
     "a later reply lists both and a third": (
@@ -3834,19 +3834,20 @@ GROUP_MENTION_CASTS = {
     "a middle reply lists both": ([[("NORA", [WOMAN])], [("NORA", []), (WOMAN, [])], [("TOM", [])]],
                                   {"NORA": [], WOMAN: [], "TOM": []}),
     "an earlier row": ([[(WOMAN, [])], [("NORA", [WOMAN])]], {WOMAN: [], "NORA": []}),
-    # #3798: a second proper name under a group-mention label is never lost; two people stay apart without evidence.
-    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [], WOMAN: [], "CLARA": []}),
-    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: [], "TOM": [], "IVO": []}),
-    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: [], "TOM": [], "IVO": []}),
-    "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [], "IVO": [], MAN: []}),
-    "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": ["CLARA", WOMAN]}),
+    # A later window doesn't know about the alias, so the label or the name gets a row of its own.
+    # Two scenes can use one label for two people. No reply says that Clara is Nora. But nobody's name is lost (#3798).
+    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN], "CLARA": []}),
+    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: ["TOM"], "IVO": []}),
+    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: ["TOM"], "IVO": []}),
+    "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [MAN], "IVO": []}),
+    "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
     "a later row for the name": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", ["DORA"])]],
-                                 {"CLARA": ["MRS. SMITH", "DORA", MOTHER]}),
+                                 {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
     "a later row for the first name": ([[(MOTHER, ["CLARA", "MRS. SMITH"])], [("CLARA", ["DORA"])]],
-                                       {"CLARA": ["MRS. SMITH", "DORA", MOTHER]}),
+                                       {"CLARA": ["DORA", MOTHER, "MRS. SMITH"]}),
     "later rows for two names": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", [])], [("MRS. SMITH", [])]],
-                                 {"CLARA": ["MRS. SMITH", MOTHER]}),
-    "a later claim by the same person": ([[("NORA", [WOMAN, LEADER])], [(LEADER, [WOMAN])]], {"NORA": [WOMAN, LEADER]}),
+                                 {"MRS. SMITH": [MOTHER], "CLARA": []}),
+    "a later claim by the same person": ([[("NORA", [WOMAN, LEADER])], [(LEADER, [WOMAN])]], {"NORA": [LEADER, WOMAN]}),
     "a chain that ends with both": ([[("NORA", [WOMAN])], [(WOMAN, [LEADER])], [("NORA", []), (LEADER, [])]],
                                     {"NORA": [WOMAN], LEADER: []}),
     "a run-together spelling of a group": ([[(MAN, ["THE REST OF THECROWD"])], [("THE REST OF THE CROWD", [])]],

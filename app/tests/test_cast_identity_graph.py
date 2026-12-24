@@ -1,660 +1,355 @@
-"""Order-independent Cast Identity Graph tests and Hypothesis invariants.
+"""Who is who in a cast build: #3796, #3798, #3799, #3800, #3826, #3827, #3828, #3850 and #3851.
 
-Covers #3796, #3798, #3799, #3800, #3826, #3827, #3828, #3850, #3851 across
-English, German, French, Spanish, Russian, Japanese, and Chinese synthetic texts.
+A whole-book build uses the merge and its last steps. A build in parts uses the same merge for names, and _get_people for
+descriptions and titles. The rule for both: two people never get one voice because a label fits both. All texts are invented.
 """
 import json
 import random
 import re
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hypothesis import HealthCheck, example, given, settings
+import tests.hypothesis_profile  # noqa: F401  (the bounded profile, also on GitHub)
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 import cast_list
-from speaker_identity import get_speaker_identity_key
-from three_pass_generate import get_cast_from_data, load_cast
+from speaker_identity import get_speaker_identity_key as get_key
+from three_pass_generate import get_cast_from_data
+
+CONTESTED = "more than one character claims it"
+CASED, UNCASED = "Now {} spoke. ", "{}は言った。"
 
 
-def _is_question(req):
-    return "PASSAGES:\n" in req["messages"][0]["content"]
+def write_text(labels, sentence=CASED):
+    """A text with each label of the string ``labels``, which separates them with commas."""
+    return "".join(sentence.format(label.strip()) for label in labels.split(",")) * 3
 
 
-def _get_question_names(req):
-    head = req["messages"][0]["content"].split("PASSAGES:\n", 1)[0]
-    return [json.loads(names) for names in re.findall(r'\["[^\]]*\](?!\})', head)[:2]]
+def get_groups(cast):
+    return {frozenset((row["name"], *row["aliases"])) for row in cast}
 
 
-def _write_rows(rows):
-    return json.dumps([{"name": name, "aliases": aliases} for name, aliases in rows], ensure_ascii=False)
+def is_one_row(cast, one, other):
+    return any({one, other} <= group for group in get_groups(cast))
 
 
-class _OracleClient:
-    def __init__(self, windows, people=(), answers=None):
-        self.windows = windows
-        self.keyed = [{get_speaker_identity_key(n) for n in group} for group in people]
-        self.answers = iter(answers) if answers is not None else None
-        self.questions = []
-        self.two_people_answers = []
-        self.requests = []
+class Model:
+    """A stand-in model. It gives the prepared rows for each window, and answers a question by the people it knows."""
+
+    def __init__(self, windows, people, clear=True):
+        self.windows, self.people, self.clear = windows, [{*map(get_key, person)} for person in people], clear
+        self.questions, self.two_people = [], []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
-    def create(self, **kwargs):
-        self.requests.append(kwargs)
-        if _is_question(kwargs):
-            known, new = _get_question_names(kwargs)
-            self.questions.append((known, new))
-            if self.answers is not None:
-                content = next(self.answers, "[]")
-            elif self.keyed:
-                k_keys = {get_speaker_identity_key(x) for x in known}
-                n_keys = {get_speaker_identity_key(x) for x in new}
-                is_one = any((k_keys & g) and (n_keys & g) for g in self.keyed)
-                if is_one:
-                    content = _write_rows([(known[0], new)])
-                else:
-                    self.two_people_answers.append((known, new))
-                    content = _write_rows([(known[0], known[1:]), (new[0], new[1:])])
+    def create(self, **request):
+        prompt = request["messages"][0]["content"]
+        if "PASSAGES:\n" in prompt:
+            sides = [json.loads(names) for names in re.findall(r'\["[^\]]*\](?!\})', prompt.split("PASSAGES:\n")[0])[:2]]
+            self.questions.append(sides)
+            one, other = ({*map(get_key, side)} for side in sides)
+            if not self.clear:
+                rows = []
+            elif any(one & person and other & person for person in self.people):
+                rows = [(sides[0][0], [sides[1][0]])]
             else:
-                content = "[]"
+                rows = [(side[0], []) for side in sides]
+                self.two_people.append(tuple(side[0] for side in sides))
         else:
-            prompt = kwargs["messages"][0]["content"]
-            idx = int(prompt.rsplit("Window ", 1)[1].split(".", 1)[0])
-            content = _write_rows(self.windows[idx])
-        return SimpleNamespace(
-            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=content))],
-            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
-        )
+            rows = self.windows[int(prompt.rsplit("Window ", 1)[1].split(".", 1)[0])]
+        content = json.dumps([{"name": name, "aliases": aliases} for name, aliases in rows], ensure_ascii=False)
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=content))],
+                               usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5))
 
 
-def _run_inc(windows, text, *, people=(), answers=None):
-    parts = [f"Window {i}. {text}\n\n" for i in range(len(windows))]
-    client = _OracleClient(windows, people=people, answers=answers)
+def build_parts(windows, text, people=(), clear=True):
+    """(cast, dropped, model, windows of the report) of a build in parts. The finished cast must be one that a book accepts."""
+    parts, model = [f"Window {number}. {text}\n\n" for number in range(len(windows))], Model(windows, people, clear)
     with patch.object(cast_list, "log_malformed_cast_reply"):
-        cast, win_meta, dropped = cast_list.request_incremental_cast(
-            client, "fixture", "".join(parts), len(parts[0]), 8000,
-        )
+        cast, report, dropped = cast_list.request_incremental_cast(model, "fixture", "".join(parts), len(parts[0]), 8000)
     if cast:
         get_cast_from_data(cast)
-    return cast, client, win_meta, dropped
+    return cast, dropped, model, report
 
 
-def _key_groups(cast):
-    return {
-        frozenset(get_speaker_identity_key(lbl) for lbl in (row["name"], *row["aliases"]))
-        for row in cast
-    }
+def build_whole(rows, text):
+    """(cast, dropped) of a whole-book build after the reply ``rows``."""
+    cast, dropped, _, _ = cast_list._finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows], text)
+    if cast:
+        get_cast_from_data(cast)
+    return cast, dropped
 
 
-def _same_row(cast, a, b):
-    ka, kb = get_speaker_identity_key(a), get_speaker_identity_key(b)
-    return any({ka, kb} <= g for g in _key_groups(cast))
+GUARD, TALL, CROWD = "THE GUARD", "THE TALL MAN", "A MAN IN THE CROWD"
+ENGLISH = write_text("Toby, Toby Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
+                     "Lionel, Mabel, Ned, Louis, the guard, the tall man, a man in the crowd, a woman in the crowd, the Captain, "
+                     "the Doctor, the old man, the old woman, Your Majesty, my Lord, the guards, the soldiers")
+
+# issue: (windows, people that the model knows, rows of the cast, number of questions)
+PARTS = {
+    "#3796 a Japanese description that comes back often": (
+        write_text("庭の男, 太郎, 次郎", UNCASED), [[("庭の男", ["太郎"])], [("庭の男", ["次郎"])]],
+        ["太郎", "次郎"], ["庭の男", "太郎", "次郎"], 1),
+    "#3796 a Chinese description": (
+        write_text("黑衣人, 张三, 李四", "{}说道。"), [[("黑衣人", ["张三"])], [("黑衣人", ["李四"])]],
+        ["张三", "李四"], ["黑衣人", "张三", "李四"], 1),
+    "#3798 two men in the crowd": (
+        ENGLISH, [[(CROWD, ["TOBY"])], [(CROWD, ["MILES"])]], ["TOBY", "MILES"], [CROWD + "|TOBY", "MILES"], 0),
+    "#3799 the name first": (
+        ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
+    "#3799 the name last": (
+        ENGLISH, [[(GUARD, ["TOBY"])], [("MILES", [GUARD])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
+    "#3799 one person": (
+        ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["TOBIAS"])]], ["TOBY|TOBIAS"], [f"TOBY|TOBIAS|{GUARD}"], 1),
+    "#3800 a third name that both claim": (
+        ENGLISH, [[("TOBY", [TALL])], [(TALL, ["MILES"])], [("TOBY", ["MILO"]), ("MILES", ["MILO"]), ("MILO", [])]],
+        ["TOBY", "MILES", "MILO"], [TALL, "TOBY", "MILES", "MILO"], 1),
+    "#3827 two people with one family name": (
+        ENGLISH, [[(GUARD, ["TOBY HART"])], [(GUARD, ["MR. HART"])]], ["TOBY HART", "MR. HART"], [GUARD, "TOBY HART", "MR. HART"], 1),
+    "#3827 one person with one family name": (
+        ENGLISH, [[(GUARD, ["TOBY HART"])], [(GUARD, ["MR. HART"])]], ["TOBY HART|MR. HART"], [f"{GUARD}|TOBY HART|MR. HART"], 1),
+    "#3828 a character with a row of his own": (
+        ENGLISH, [[("EDWARD", [])], [(GUARD, ["TOBY"])], [(GUARD, ["EDWARD"])], [(GUARD, ["MILES"])], [("MILES", ["EDWARD"])]],
+        ["EDWARD|MILES", "TOBY"], [GUARD, "TOBY", "EDWARD|MILES"], 2),
+    "#3850 a title between two names": (
+        ENGLISH, [[(GUARD, ["LIONEL"])], [(GUARD, ["THE DOCTOR"])], [(GUARD, ["MABEL"])]],
+        ["LIONEL", "MABEL|THE DOCTOR"], [GUARD, "LIONEL", "MABEL|THE DOCTOR"], 3),
+    "#3851 a title and a name in one reply": (
+        ENGLISH, [[(GUARD, ["MABEL"])], [(GUARD, ["THE DOCTOR"]), (GUARD, ["NED"])]],
+        ["MABEL|NED", "THE DOCTOR"], [GUARD, "MABEL|NED", "THE DOCTOR"], 2),
+    "two descriptions with one name are two people": (
+        ENGLISH, [[("THE OLD MAN", ["HART"])], [("THE OLD WOMAN", ["HART"])]],
+        ["THE OLD MAN", "THE OLD WOMAN"], ["THE OLD MAN", "THE OLD WOMAN", "HART"], 1),
+    "#3826 two descriptions with one name are one person": (
+        ENGLISH, [[(GUARD, ["TOBY"])], [(TALL, ["TOBY"])]], [f"{GUARD}|{TALL}|TOBY"], [f"{GUARD}|{TALL}|TOBY"], 1),
+    "two descriptions with one name in one reply": (
+        ENGLISH, [[(GUARD, ["HART"]), (TALL, ["HART"])], []], [], [GUARD, TALL, "HART"], 0),
+    "two sisters with one family name in brackets": (
+        write_text("しのぶ, ほのか, 白石", UNCASED), [[("しのぶ", ["白石"])], [("ほのか", ["白石"])]], ["しのぶ", "ほのか"], ["しのぶ", "ほのか"], 0),
+    "one teacher for two hiragana names": (
+        write_text("先生, しのぶ, 若紫", UNCASED), [[("先生", ["しのぶ"])], [("先生", ["若紫"])]], ["しのぶ", "若紫"], ["先生", "しのぶ", "若紫"], 1),
+    "a name with の": (
+        write_text("紫の上, 若紫, 老人", UNCASED), [[("老人", ["紫の上"])], [("老人", ["若紫"])]], ["紫の上", "若紫"], ["老人", "紫の上", "若紫"], 1),
+    "relatives and a woman in the crowd": (
+        ENGLISH, [[("A WOMAN IN THE CROWD", ["HARRIET BELL", "BELL"])], [("EDWARD BELL", ["BELL"])]],
+        ["HARRIET BELL", "EDWARD BELL"], ["A WOMAN IN THE CROWD|HARRIET BELL", "EDWARD BELL|BELL"], 0),
+    "one guard twice in one reply": (
+        ENGLISH, [[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []],
+        ["TOBY|TOBIAS", "MILES"], [GUARD, "TOBY", "MILES"], 1),
+    "a description with a known full name": (
+        ENGLISH, [[("MILES VANE", ["MILES"])], [(TALL, ["MILES", "MILES VANE"])]], ["MILES VANE|MILES"], [f"MILES VANE|MILES|{TALL}"], 0),
+    "a full name that only a title claims too": (
+        ENGLISH, [[("HART", ["TOBY HART"])], [("THE CAPTAIN", ["TOBY HART"])]], [], ["HART|TOBY HART", "THE CAPTAIN"], 1),
+    "a new name next to a name that the build knows": (     # EDWARD BELL is known. The tall man can be him or Ned.
+        ENGLISH, [[("EDWARD BELL", [])], [(TALL, ["EDWARD BELL", "NED"])]], [], [TALL, "EDWARD BELL", "NED"], 0),
+    "a full form of a name that the build knows": (
+        ENGLISH, [[("MILES", [])], [(TALL, ["MILES", "MILES VANE"])]], [], [f"MILES|MILES VANE|{TALL}"], 0),
+    "a description that an earlier part had with the name": (
+        ENGLISH, [[("EDWARD BELL", [TALL])], [(TALL, ["EDWARD BELL", "NED"])]], [], [f"EDWARD BELL|NED|{TALL}"], 0),
+    "relatives that a family name could join": (
+        ENGLISH, [[("THE DOCTOR", ["BELL", "HARRIET BELL"])], [(TALL, ["EDWARD BELL", "BELL", "NED"])]], [],
+        ["THE DOCTOR|HARRIET BELL|BELL", TALL, "EDWARD BELL|NED"], 0),
+    "a name of another person never moves": (
+        ENGLISH, [[("BELL", ["HARRIET BELL"])], [("NED", ["EDWARD"])], [("NED", ["BELL"])], [("BELL", ["EDWARD"])]], [],
+        ["BELL|HARRIET BELL", "NED"], 0),
+    "two descriptions, and only one is known to be Toby": (
+        ENGLISH, [[(GUARD, [TALL])], [(TALL, ["TOBY"])]], [], [GUARD, f"{TALL}|TOBY"], 0),
+    "a shared name of two known people": (
+        ENGLISH, [[("MABEL", ["HART"])], [("TOBY", ["HART"])]], [], ["MABEL", "TOBY"], 0),
+    "Your Majesty": (
+        ENGLISH, [[("YOUR MAJESTY", ["LOUIS"])], [("YOUR MAJESTY", ["EDWARD"])]], ["LOUIS", "EDWARD"], ["YOUR MAJESTY", "LOUIS", "EDWARD"], 1),
+    "my Lord": (
+        ENGLISH, [[("MY LORD", ["LOUIS"])], [("MY LORD", ["EDWARD"])]], ["LOUIS", "EDWARD"], ["MY LORD", "LOUIS", "EDWARD"], 1),
+    "d'Artagnan is a name": (
+        write_text("d'Artagnan, Athos, the musketeer"), [[("THE MUSKETEER", ["D'ARTAGNAN"])], [("THE MUSKETEER", ["ATHOS"])]],
+        ["D'ARTAGNAN", "ATHOS"], ["THE MUSKETEER", "D'ARTAGNAN", "ATHOS"], 1),
+    "von Aarfeld is a name": (
+        write_text("von Aarfeld, Ludwig, der Hauptmann", "Nun sprach {}. "), [[("DER HAUPTMANN", ["VON AARFELD"])], [("DER HAUPTMANN", ["LUDWIG"])]],
+        ["VON AARFELD", "LUDWIG"], ["DER HAUPTMANN", "VON AARFELD", "LUDWIG"], 1),
+    "a French landlady": (
+        write_text("Marie Dupont, M. Dupont, la vieille femme", "Alors {} parla. "),
+        [[("LA VIEILLE FEMME", ["MARIE DUPONT"])], [("LA VIEILLE FEMME", ["M. DUPONT"])]],
+        ["MARIE DUPONT", "M. DUPONT"], ["LA VIEILLE FEMME", "MARIE DUPONT", "M. DUPONT"], 1),
+    "a Spanish guard": (
+        write_text("Sofía García, Sr. García, el guarda", "Ahora {} habló. "), [[("EL GUARDA", ["SOFÍA GARCÍA"])], [("EL GUARDA", ["SR. GARCÍA"])]],
+        ["SOFÍA GARCÍA", "SR. GARCÍA"], ["EL GUARDA", "SOFÍA GARCÍA", "SR. GARCÍA"], 1),
+    "a Russian watchman": (
+        write_text("Алексей, Саша, старый сторож", "Тут {} сказал. "), [[("АЛЕКСЕЙ", ["СТАРЫЙ СТОРОЖ"])], [("СТАРЫЙ СТОРОЖ", ["САША"])]],
+        ["АЛЕКСЕЙ|САША"], ["АЛЕКСЕЙ|САША|СТАРЫЙ СТОРОЖ"], 1),
+}
 
 
-def _all_keys(cast):
-    return {k for g in _key_groups(cast) for k in g}
+# reply: rows of the cast. The first group is the cast of the build before #3826, the second has the names that it lost.
+WHOLE = {
+    "#3826 two descriptions with one name": (ENGLISH, [(GUARD, ["TOBY"]), (TALL, ["TOBY"])], [GUARD, TALL], ["TOBY"]),
+    "a couple with one family name": (ENGLISH, [("THE OLD MAN", ["HART"]), ("THE OLD WOMAN", ["HART"])], ["THE OLD MAN", "THE OLD WOMAN"], ["HART"]),
+    "a German couple": (write_text("Keller, der alte Mann, die alte Frau", "Nun sprach {}. "),
+                        [("DER ALTE MANN", ["KELLER"]), ("DIE ALTE FRAU", ["KELLER"])], ["DER ALTE MANN", "DIE ALTE FRAU"], ["KELLER"]),
+    "a Chinese couple": (write_text("欧阳, 老板, 老太太", "{}说道。"), [("老板", ["欧阳"]), ("老太太", ["欧阳"])], ["老板", "老太太"], ["欧阳"]),
+    "a Chinese couple with a family name of one character": (
+        write_text("王夫人, 王熙凤, 王", "{}说道。"), [("王夫人", ["王"]), ("王熙凤", ["王"])], ["王夫人", "王熙凤"], []),
+    "a lady of the palace": (write_text("紫の上, 老人, 少年", UNCASED), [("老人", ["紫の上"]), ("少年", ["紫の上"])], ["老人", "少年"], ["紫の上"]),
+    "a teacher of two pupils": (write_text("先生, 老人, 少年", UNCASED), [("老人", ["先生"]), ("少年", ["先生"])], ["老人", "少年"], []),
+    "two sisters": (write_text("しのぶ, ほのか, 白石", UNCASED), [("しのぶ", ["白石"]), ("ほのか", ["白石"])], ["しのぶ", "ほのか"], []),
+    "a name that a person with a name has too": (ENGLISH, [("HART", ["TOBY HART"]), ("THE CAPTAIN", ["TOBY HART"])], ["HART", "THE CAPTAIN"], ["TOBY HART"]),
+    "a name of two people with names": (ENGLISH, [("MABEL", ["HART"]), ("TOBY", ["HART"])], ["MABEL", "TOBY"], []),
+    "a name with a row": (ENGLISH, [(GUARD, ["TOBY"]), (TALL, ["TOBY"]), ("TOBY", [])], [GUARD, TALL, "TOBY"], []),
+    "#3798 two men in the crowd": (ENGLISH, [(CROWD, ["TOBY"]), (CROWD, ["MILES"])], [CROWD + "|TOBY"], ["MILES"]),
+    "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
+                                     ["THE DOCTOR", "TOBY", "MILES"], []),
+    "two groups with one name": (ENGLISH, [("THE GUARDS", ["MABEL"]), ("THE SOLDIERS", ["MABEL"])], ["THE GUARDS", "THE SOLDIERS"], ["MABEL"]),
+    "one reply that says who the guard is": (ENGLISH, [(GUARD, ["TOBY", "MR. HART"]), ("MILES", [])], [f"{GUARD}|TOBY|MR. HART", "MILES"], []),
+}
 
 
-_HYP_NAMES = ["TOBY", "MILES", "EDWARD", "LIONEL", "MABEL", "NED"]
-_HYP_DESCS = ["THE GUARD", "THE PORTER", "THE TALL MAN", "THE OLD MAN", "A MAN IN THE CROWD"]
-_HYP_TITLES = ["THE DOCTOR", "THE COLONEL", "THE CAPTAIN"]
-_HYP_TEXT = (
-    "Now Toby spoke. Now Miles spoke. Now Edward spoke. Now Lionel spoke. "
-    "Now Mabel spoke. Now Ned spoke. "
-    "Now the guard spoke. Now the porter spoke. Now the tall man spoke. "
-    "Now the old man spoke. Now a man in the crowd spoke. "
-    "Now the Doctor spoke. Now the Colonel spoke. Now the Captain spoke. "
-) * 2
+class WholeBookTests(unittest.TestCase):
+    def test_only_a_lost_name_changes_the_cast(self):
+        for case, (text, rows, before, lost) in WHOLE.items():
+            with self.subTest(case=case):
+                cast, dropped = build_whole(rows, text)
+                self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
+                self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
+                missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
+                self.assertLessEqual(missing, {alias for alias, _, _ in dropped})
 
 
-def _window_strategy():
-    pool = _HYP_NAMES[:4] + _HYP_DESCS[:3] + _HYP_TITLES[:2]
-    row_st = st.tuples(
-        st.sampled_from(pool),
-        st.lists(st.sampled_from(pool), min_size=0, max_size=2, unique=True),
-    ).map(lambda pair: (pair[0], [a for a in pair[1] if a != pair[0]]))
-    return st.lists(st.lists(row_st, min_size=1, max_size=3), min_size=2, max_size=4)
+class PartsTests(unittest.TestCase):
+    def test_each_case_of_the_issues(self):
+        for case, (text, windows, people, rows, questions) in PARTS.items():
+            with self.subTest(case=case):
+                cast, _, model, _ = build_parts(windows, text, [person.split("|") for person in people])
+                self.assertEqual({frozenset(row.split("|")) for row in rows}, get_groups(cast))
+                self.assertEqual(questions, len(model.questions), model.questions)
+
+    def test_a_label_that_disappears_is_named_in_a_message(self):
+        for case, windows, messages in (
+                ("two people with one description", [[("TOBY", [GUARD])], [("MILES", [GUARD])]], [(GUARD, "TOBY", CONTESTED), (GUARD, "MILES", CONTESTED)]),
+                ("two people with one title", [[("TOBY", ["THE DOCTOR"])], [("MILES", ["THE DOCTOR"])]],
+                 [("THE DOCTOR", "TOBY", CONTESTED), ("THE DOCTOR", "MILES", CONTESTED)]),
+                ("two people with one name", [[("TOBY", ["HART"])], [("MILES", ["HART"])]], [("HART", "TOBY", CONTESTED), ("HART", "MILES", CONTESTED)])):
+            with self.subTest(case=case):
+                cast, dropped, model, _ = build_parts(windows, ENGLISH)
+                self.assertEqual({frozenset({"TOBY"}), frozenset({"MILES"})}, get_groups(cast))
+                self.assertEqual(sorted(messages), sorted(dropped))
+                self.assertEqual([], model.questions)       # The label has no lines of its own, so an answer changes nothing.
+
+    def test_no_message_for_a_label_that_stays_with_its_person(self):
+        for windows in ([[(GUARD, ["TOBY"])], [("TOBY", [GUARD])]], [[(GUARD, [])], [("TOBY", [GUARD])]], [[(GUARD, [TALL, "TOBY"])], [(TALL, ["TOBY"])]]):
+            with self.subTest(windows=windows):
+                cast, dropped, _, _ = build_parts(windows, ENGLISH)
+                self.assertEqual((1, []), (len(cast), dropped))
+
+    def test_two_people_stay_two_people(self):
+        """No later reply undoes the answer, and no shared label does."""
+        first = [[(GUARD, ["TOBY"])], [(GUARD, ["MILES"])]]
+        for later in ([("TOBY", ["MILES"])], [("MILES", ["TOBY"])], [("TOBY", ["TOBIAS"]), ("TOBIAS", ["MILES"])], [(TALL, ["TOBY", "MILES"])],
+                      [(CROWD, ["TOBY", "MILES"])], [("THE GUARDS", ["TOBY"])], [(GUARD, ["TOBY", "MILES"])], [("MILES", [GUARD]), ("TOBY", [])]):
+            for windows in ([*first, later], [*first, later, later], [first[0], later, first[1]]):
+                with self.subTest(windows=windows):
+                    cast, _, model, _ = build_parts(windows, ENGLISH, [["TOBY", "TOBIAS"], ["MILES"]])
+                    if model.two_people:
+                        self.assertFalse(is_one_row(cast, "TOBY", "MILES"), cast)
+                    self.assertLessEqual({"TOBY", "MILES"}, set().union(*get_groups(cast)))
+
+    def test_the_model_never_sees_two_people_in_one_row(self):
+        """A later reply repeats what the prompt shows, and then it looks like a proof."""
+        windows = [[(CROWD, ["MRS. HART", "THE OLD WOMAN"])], [(CROWD, ["THE OLD WOMAN", "HART"]), ("EDWARD BELL", ["BELL", CROWD])], []]
+        prompts = []
+        with patch.object(cast_list, "build_incremental_prompt", side_effect=lambda text, cast, **_: prompts.append(cast) or text):
+            build_parts(windows, ENGLISH.replace("Mr. Hart", "Mrs. Hart"))
+        self.assertFalse(is_one_row(prompts[2], "EDWARD BELL", "HART"), prompts[2])
 
 
-@st.composite
-def _graph_order_input(draw):
-    """Draw connected multi-row inputs across title-heavy, description-heavy, and mixed sub-pools."""
-    mode = draw(st.sampled_from(["titles", "descs", "mixed"]))
-    if mode == "titles":
-        n_names, n_titles, n_descs = draw(st.integers(1, 2)), draw(st.integers(2, 3)), draw(st.integers(0, 1))
-    elif mode == "descs":
-        n_names, n_titles, n_descs = draw(st.integers(1, 2)), 0, draw(st.integers(3, 4))
-    else:
-        n_names, n_titles, n_descs = draw(st.integers(1, 3)), draw(st.integers(1, 3)), draw(st.integers(1, 3))
-    pool = _HYP_NAMES[:n_names] + _HYP_TITLES[:n_titles] + _HYP_DESCS[:n_descs]
-    row_st = st.tuples(
-        st.sampled_from(pool),
-        st.lists(st.sampled_from(pool), min_size=1, max_size=2, unique=True),
-    ).map(lambda p: (p[0], [a for a in p[1] if a != p[0]]))
-    rows = draw(st.lists(row_st, min_size=3, max_size=5))
-    person_pool = _HYP_NAMES[:n_names] + _HYP_TITLES[:n_titles]
-    pair_st = st.tuples(st.sampled_from(person_pool), st.sampled_from(person_pool))
-    same_idx = draw(st.lists(pair_st, max_size=2))
-    diff_idx = draw(st.lists(pair_st, max_size=2))
-    seed = draw(st.integers(min_value=0, max_value=10000))
-    return rows, same_idx, diff_idx, seed
+class LabelKindTests(unittest.TestCase):
+    def test_which_labels_are_names(self):
+        """Only a clear name connects two replies. None is the safe answer: such a label is a person of its own."""
+        french, german, spanish = "Alors {} parla. ", "Nun sprach {} leise. ", "Ahora {} habló. "
+        for sentence, kind, labels in (
+                (CASED, "name", "Toby, Mr. Hart, d'Artagnan, McLeod, O'Brien"), (CASED, "words", "the guard, his mother, don't know, a man in the yard, a man in the crowd"),
+                (CASED, None, "the Doctor, Your Majesty, my Lord, I, The Colonel"), (CASED, "closed", "the guards, the twins, narrator, two men"),
+                (german, "name", "von Aarfeld, Frau Keller, Ludwig von Aarfeld"), (german, "words", "der alte mann, von oben"), (german, None, "der Hauptmann, Eure Hoheit"),
+                (french, "name", "d'Artagnan, Mme Morrel, Dantès"), (french, None, "le Comte, l'Abbé, Votre Majesté"), (french, "words", "la vieille femme"),
+                (spanish, "name", "don Diego, Inés del Río"), (spanish, None, "el Capitán"), ("Тут {} сказал. ", "name", "Анна Петровна, Родя"),
+                ("Тут {} сказал. ", "words", "высокий мужчина"), (UNCASED, "name", "田中太郎, しのぶ, ほのか, あやの, のり子, 白石しのぶ, 若紫"),
+                (UNCASED, None, "庭の男, 先生, 少年, 紫の上, 隣のおじさん, あのひと, 社長, 門番の男"), ("{}说道。", "name", "林黛玉, 张三, 王熙凤"),
+                ("{}说道。", None, "黑衣人, 年轻人, 花园里的男人, 师父, 老板, 王")):
+            text = write_text(labels, sentence) * 4
+            for label in map(str.strip, labels.split(",")):
+                with self.subTest(label=label):
+                    self.assertEqual(kind, cast_list._get_label_kind(label.upper(), text))
+
+    def test_a_rare_japanese_label_is_never_a_clear_name(self):
+        text = "庭野は言った。門番は言った。"
+        self.assertEqual([None, None], [cast_list._get_label_kind(label, text) for label in ("庭野", "門番")])
 
 
-def _truth_strategy():
-    items = _HYP_NAMES[:4] + _HYP_TITLES[:2]
-    return st.lists(st.integers(min_value=0, max_value=len(items) - 1),
-                    min_size=len(items), max_size=len(items)).map(
-        lambda buckets: [
-            [items[i] for i, b in enumerate(buckets) if b == target]
-            for target in sorted(set(buckets))
-        ]
-    )
+NAMES = ["TOBY", "MILES", "EDWARD", "LIONEL", "HART", "TOBY HART"]
+OTHERS = [GUARD, TALL, "THE OLD MAN", CROWD, "THE DOCTOR", "THE CAPTAIN", "THE GUARDS"]
+rows_strategy = st.lists(st.tuples(st.sampled_from(NAMES + OTHERS), st.lists(st.sampled_from(NAMES + OTHERS), max_size=3, unique=True)).map(
+    lambda row: (row[0], [alias for alias in row[1] if alias != row[0]])), min_size=1, max_size=4)
+people_strategy = st.lists(st.integers(0, 3), min_size=len(NAMES + OTHERS), max_size=len(NAMES + OTHERS)).map(lambda numbers: [
+    [label for label, number in zip(NAMES + OTHERS, numbers, strict=True) if number == person] for person in range(4)])
 
 
-class CastIdentityGraphPropertyTests(unittest.TestCase):
-    """Hypothesis property tests for Rules 1-6 and save safety of the Cast Identity Graph."""
+class CastPropertyTests(unittest.TestCase):
+    """Random replies. Each example is a case that failed in an earlier version."""
 
-    @settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-    @given(windows=_window_strategy(), truth=_truth_strategy())
-    @example(
-        windows=[[("A MAN IN THE CROWD", ["TOBY"])], [("A MAN IN THE CROWD", ["MILES"])]],
-        truth=[["TOBY"], ["MILES"]],
-    )
-    @example(
-        windows=[[("THE GUARD", ["TOBY"])], [("THE TALL MAN", ["TOBY"])]],
-        truth=[["TOBY"]],
-    )
-    @example(
-        windows=[[("EDWARD", [])], [("THE GUARD", ["TOBY"])], [("THE GUARD", ["EDWARD"])],
-                 [("THE GUARD", ["MILES"])], [("MILES", ["EDWARD"])]],
-        truth=[["EDWARD", "MILES"], ["TOBY"]],
-    )
-    @example(
-        windows=[[("THE PORTER", ["LIONEL"])], [("THE PORTER", ["THE DOCTOR"])], [("THE PORTER", ["MABEL"])]],
-        truth=[["LIONEL"], ["MABEL", "THE DOCTOR"]],
-    )
-    @example(
-        windows=[[("THE PORTER", ["MABEL"])], [("THE PORTER", ["THE DOCTOR"]), ("THE PORTER", ["NED"])]],
-        truth=[["MABEL", "NED"], ["THE DOCTOR"]],
-    )
-    @example(
-        windows=[[("THE DOCTOR", ["THE COLONEL"])], [("TOBY", ["THE COLONEL"])], [("MILES", ["THE COLONEL"])]],
-        truth=[["THE DOCTOR"], ["TOBY"], ["MILES"]],
-    )
-    @example(
-        windows=[[("THE GUARD", ["TOBY"]), ("THE PORTER", ["TOBY", "MILES"])],
-                 [("THE TALL MAN", ["TOBY", "MILES"])]],
-        truth=[["TOBY", "MILES"]],
-    )
-    def test_rules_1_2_3_6_on_incremental_builds(self, windows, truth):
-        cast, client, win_meta, _ = _run_inc(windows, _HYP_TEXT, people=truth)
-        # Rule 2 & H1: every key belongs to at most one row and get_cast_from_data accepts the cast.
-        seen = set()
-        for row in cast:
-            for lbl in (row["name"], *row["aliases"]):
-                k = get_speaker_identity_key(lbl)
-                self.assertNotIn(k, seen)
-                seen.add(k)
-        # Rule 1 (updated): a proper name from an accepted window is never lost unless it was
-        # contested as a shared alias by claimants where at least one already has a proper name
-        # (including when a later window echoes that alias alone as a row name).
-        name_keys = {get_speaker_identity_key(n) for n in _HYP_NAMES}
-        accepted_windows = [
-            win for win, meta in zip(windows, win_meta, strict=True)
-            if meta.get("status") == "completed"
-        ]
-        independent_owners = set()
-        named_alias_claimants = {}
-        for win in accepted_windows:
-            win_owners = {get_speaker_identity_key(rn) for rn, _ in win}
-            for rn, als in win:
-                ok = get_speaker_identity_key(rn)
-                if ok in name_keys and ok not in named_alias_claimants:
-                    independent_owners.add(ok)
-                elif ok in name_keys and (named_alias_claimants.get(ok, set()) & win_owners):
-                    independent_owners.add(ok)
-                for a in als:
-                    ak = get_speaker_identity_key(a)
-                    if ak != ok and ak in name_keys:
-                        named_alias_claimants.setdefault(ak, set()).add(ok)
-        must_keep = {
-            k for k in (independent_owners | set(named_alias_claimants))
-            if k in name_keys and (
-                k in independent_owners
-                or not (len(named_alias_claimants.get(k, ())) >= 2
-                        and (named_alias_claimants[k] & name_keys))
-            )
-        }
-        self.assertTrue(must_keep <= seen, f"missing={must_keep - seen} cast={cast}")
-        # Rule 3 (strengthened): a "two people" answer is NEVER undone, even by a later direct row.
-        groups = _key_groups(cast)
-        for known, new in client.two_people_answers:
-            ka, kb = get_speaker_identity_key(known[0]), get_speaker_identity_key(new[0])
-            self.assertFalse(any({ka, kb} <= g for g in groups), f"undone ({known[0]}, {new[0]}) in {cast}")
-        # Rule 6: question count stays within MAX_NAME_QUESTIONS.
-        self.assertLessEqual(len(client.questions), cast_list.MAX_NAME_QUESTIONS)
+    @given(windows=st.lists(rows_strategy, min_size=2, max_size=5), people=people_strategy, clear=st.booleans())
+    @example(windows=[[("MILES", [GUARD])], [(GUARD, ["TOBY"]), (TALL, ["TOBY"])]], people=[["TOBY"], ["MILES"]], clear=True)
+    @example(windows=[[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []], people=[["TOBY"], ["MILES"]], clear=True)
+    @example(windows=[[("EDWARD", [])], [(GUARD, ["TOBY"])], [(GUARD, ["EDWARD"])], [(GUARD, ["MILES"])], [("MILES", ["EDWARD"])]],
+             people=[["EDWARD", "MILES"], ["TOBY"]], clear=True)
+    @example(windows=[[("THE DOCTOR", ["THE CAPTAIN"])], [("TOBY", ["THE CAPTAIN"])], [("MILES", ["THE CAPTAIN"])]], people=[["TOBY"], ["MILES"]], clear=True)
+    def test_a_build_in_parts_joins_nobody_and_loses_nobody(self, windows, people, clear):
+        cast, dropped, model, report = build_parts(windows, ENGLISH, people, clear)     # Each label is in one row, or this fails.
+        labels = [label for row in cast for label in (row["name"], *row["aliases"])]
+        self.assertEqual(len(labels), len({*map(get_key, labels)}))
+        for one, other in model.two_people:
+            self.assertFalse(is_one_row(cast, one, other), (one, other, cast))
+        self.assertLessEqual(len(model.questions), cast_list.MAX_NAME_QUESTIONS)
+        self.assertEqual(len(model.questions), len({json.dumps(sides) for sides in model.questions}), model.questions)
+        said = {label for rows, window in zip(windows, report, strict=True) if window["status"] == "completed" for name, aliases in rows for label in (name, *aliases)}
+        self.assertEqual(set(), said - {*labels} - {alias for alias, _, _ in dropped})
 
-    @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-    @given(data=_graph_order_input())
-    def test_rule_5_graph_order_independence(self, data):
-        rows, same_idx, diff_idx, seed = data
-        same_pairs = {frozenset((get_speaker_identity_key(a), get_speaker_identity_key(b)))
-                      for a, b in same_idx if a != b}
-        diff_pairs = {frozenset((get_speaker_identity_key(a), get_speaker_identity_key(b)))
-                      for a, b in diff_idx if a != b} - same_pairs
-        g1, c1, k1 = cast_list._resolve_cast_graph(rows, _HYP_TEXT, same_pairs=same_pairs, diff_pairs=diff_pairs)
-        base_groups = _key_groups(g1)
-        base_cands = {(c[0], frozenset(c[1:])) for c in c1}
-        if g1:
-            get_cast_from_data(g1)
-        rng = random.Random(seed)
-        perms = [list(reversed(rows))]
-        for _ in range(3):
-            p = list(rows)
-            rng.shuffle(p)
-            perms.append(p)
-        for shuffled in perms:
-            g2, c2, k2 = cast_list._resolve_cast_graph(shuffled, _HYP_TEXT, same_pairs=same_pairs, diff_pairs=diff_pairs)
-            self.assertEqual(base_groups, _key_groups(g2))
-            self.assertEqual(base_cands, {(c[0], frozenset(c[1:])) for c in c2})
-            self.assertEqual(k1, k2)
-            if g2:
-                get_cast_from_data(g2)
+    @given(windows=st.lists(rows_strategy, min_size=1, max_size=4), seed=st.integers(0, 999))
+    @example(windows=[[("TOBY", [TALL])], [("THE OLD MAN", [GUARD])], [(GUARD, [TALL])]], seed=1)
+    @example(windows=[[("THE DOCTOR", ["THE CAPTAIN"])], [("TOBY", ["THE DOCTOR"])], [("MILES", ["THE CAPTAIN"])]], seed=1)
+    def test_the_order_of_the_rows_changes_nobody(self, windows, seed):
+        cast, labels, rows = [], {}, []
+        for number, window in enumerate(windows):
+            reply = [{"name": name, "aliases": aliases} for name, aliases in window]
+            named, described, _ = cast_list._get_reply_rows(reply, cast, cast, {}, labels, ENGLISH)
+            rows += [(number, row) for row in described]
+            cast, _, _ = cast_list.merge_cast_window(cast, named)
+        people, doubts, names = cast_list._get_people(cast, rows, [], labels, ENGLISH)
+        random.Random(seed).shuffle(rows)
+        again, doubts_again, names_again = cast_list._get_people(cast, rows, [], dict(random.Random(seed).sample([*labels.items()], len(labels))), ENGLISH)
+        self.assertEqual(get_groups(people), get_groups(again))
+        self.assertEqual(names, names_again)
+        self.assertEqual(*({(label, frozenset(map(frozenset, sides))) for label, *sides in found} for found in (doubts, doubts_again)))
 
-    @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-    @given(
-        shared=st.sampled_from(_HYP_DESCS + _HYP_TITLES),
-        pair=st.lists(st.sampled_from(_HYP_NAMES), min_size=2, max_size=2, unique=True),
-        flip1=st.booleans(),
-        flip2=st.booleans(),
-    )
-    def test_rule_4_description_or_title_joins_nobody_without_evidence(self, shared, pair, flip1, flip2):
-        a, b = pair
-        row1 = (a, [shared]) if flip1 else (shared, [a])
-        row2 = (b, [shared]) if flip2 else (shared, [b])
-        cast, client, _, _ = _run_inc([[row1], [row2]], _HYP_TEXT, answers=["[]"])
-        self.assertEqual(1, len(client.questions))
-        self.assertFalse(_same_row(cast, a, b))
-        self.assertTrue({get_speaker_identity_key(a), get_speaker_identity_key(b)} <= _all_keys(cast))
+    @given(rows=rows_strategy)
+    @example(rows=[(GUARD, ["TOBY"]), (TALL, ["TOBY"])])
+    @example(rows=[("THE OLD MAN", ["HART"]), (GUARD, ["HART"]), ("TOBY", ["HART"])])
+    def test_a_whole_book_build_only_adds_lost_names(self, rows):
+        reply = [{"name": name, "aliases": aliases} for name, aliases in rows]
+        with patch.object(cast_list, "_get_lost_names", return_value=[]):
+            before, dropped_before = build_whole(rows, ENGLISH)
+        cast, dropped = build_whole(rows, ENGLISH)
+        self.assertEqual((before, dropped_before), (cast[:len(before)], dropped))
+        for row in cast[len(before):]:
+            self.assertEqual([], row["aliases"])
+            self.assertEqual("name", cast_list._get_label_kind(row["name"], ENGLISH))
+            self.assertTrue(any(row["name"] in item["aliases"] for item in reply))
 
-    @settings(max_examples=120, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-    @given(
-        rows=st.lists(
-            st.tuples(
-                st.sampled_from(_HYP_NAMES[:4] + _HYP_DESCS[:4] + _HYP_TITLES[:3] + ["THE GUARDS"]),
-                st.lists(st.sampled_from(_HYP_NAMES[:4] + _HYP_DESCS[:4] + _HYP_TITLES[:3] + ["THE GUARDS"]),
-                         min_size=0, max_size=2, unique=True),
-            ).map(lambda p: {"name": p[0], "aliases": [a for a in p[1] if a != p[0]]}),
-            min_size=1, max_size=6,
-        ),
-    )
-    def test_random_whole_book_builds_never_refused_at_save(self, rows):
-        wb_text = _HYP_TEXT + "Now the guards spoke. " * 2
-        cast, _, _, _ = cast_list._finalize_whole_book_cast(rows, wb_text)
-        if cast:
-            get_cast_from_data(cast)
-
-
-class CastIdentityGraphRegressionTests(unittest.TestCase):
-    """Targeted regression tests for all 9 issues and held-out multilingual cases."""
-
-    def test_3799_all_three_row_orderings_match_and_ask_once(self):
-        text = "Now Toby spoke. Now Tobias spoke. Now the guard spoke." * 2
-        orderings = (
-            [[("TOBY", ["THE GUARD"])], [("THE GUARD", ["TOBIAS"])]],
-            [[("THE GUARD", ["TOBY"])], [("TOBIAS", ["THE GUARD"])]],
-            [[("THE GUARD", ["TOBY"])], [("THE GUARD", ["TOBIAS"])]],
-        )
-        for truth, expected_same in (([["TOBY", "TOBIAS"]], True), ([["TOBY"], ["TOBIAS"]], False)):
-            groups_list = []
-            for windows in orderings:
-                cast, client, _, _ = _run_inc(windows, text, people=truth)
-                self.assertEqual(1, len(client.questions))
-                self.assertEqual(expected_same, _same_row(cast, "TOBY", "TOBIAS"))
-                groups_list.append(_key_groups(cast))
-            self.assertEqual(groups_list[0], groups_list[1])
-            self.assertEqual(groups_list[1], groups_list[2])
-
-    def test_3800_contested_third_name_with_own_row_never_bridges(self):
-        text = "Now Tom spoke. Now Harry spoke. Now Milo spoke. Now a man in the yard spoke." * 2
-        windows = [
-            [("TOM", ["A MAN IN THE YARD"])],
-            [("A MAN IN THE YARD", ["HARRY"])],
-            [("TOM", ["MILO"]), ("HARRY", ["MILO"]), ("MILO", [])],
-        ]
-        cast, _, _, _ = _run_inc(windows, text, people=[["TOM"], ["HARRY"], ["MILO"]])
-        self.assertFalse(_same_row(cast, "TOM", "HARRY"))
-        self.assertIn(get_speaker_identity_key("MILO"), _all_keys(cast))
-
-    def test_3828_no_chance_join_through_character_with_own_row(self):
-        text = "Now Edward spoke. Now Miles spoke. Now Toby spoke. Now the guard spoke." * 2
-        windows = [
-            [("EDWARD", [])],
-            [("THE GUARD", ["TOBY"])],
-            [("THE GUARD", ["EDWARD"])],
-            [("THE GUARD", ["MILES"])],
-            [("MILES", ["EDWARD"])],
-        ]
-        cast, _, _, _ = _run_inc(windows, text, people=[["EDWARD", "MILES"], ["TOBY"]])
-        self.assertTrue(_same_row(cast, "EDWARD", "MILES"))
-        self.assertFalse(_same_row(cast, "TOBY", "MILES"))
-        self.assertFalse(_same_row(cast, "TOBY", "EDWARD"))
-
-    def test_3850_and_3851_titles_under_shared_description(self):
-        text = "Now Lionel spoke. Now Mabel spoke. Now Ned spoke. Now the Doctor spoke. Now the porter spoke." * 2
-        # #3850 case 1
-        c1, _, _, _ = _run_inc(
-            [[("THE PORTER", ["LIONEL"])], [("THE PORTER", ["THE DOCTOR"])], [("THE PORTER", ["MABEL"])]],
-            text, people=[["LIONEL"], ["MABEL", "THE DOCTOR"]],
-        )
-        self.assertTrue(_same_row(c1, "MABEL", "THE DOCTOR"))
-        self.assertFalse(_same_row(c1, "LIONEL", "THE DOCTOR"))
-        # #3850 case 2
-        c2, _, _, _ = _run_inc(
-            [[("THE PORTER", ["MABEL"]), ("THE PORTER", ["THE DOCTOR"])], [("THE PORTER", ["LIONEL"])]],
-            text, people=[["LIONEL"], ["MABEL", "THE DOCTOR"]],
-        )
-        self.assertTrue(_same_row(c2, "MABEL", "THE DOCTOR"))
-        self.assertFalse(_same_row(c2, "LIONEL", "THE DOCTOR"))
-        # #3851
-        c3, _, _, _ = _run_inc(
-            [[("THE PORTER", ["MABEL"])], [("THE PORTER", ["THE DOCTOR"]), ("THE PORTER", ["NED"])]],
-            text, people=[["MABEL", "NED"], ["THE DOCTOR"]],
-        )
-        self.assertTrue(_same_row(c3, "MABEL", "NED"))
-        self.assertFalse(_same_row(c3, "MABEL", "THE DOCTOR"))
-        self.assertFalse(_same_row(c3, "NED", "THE DOCTOR"))
-
-    def test_3798_and_3826_no_proper_name_lost_under_group_mention_or_two_descriptions(self):
-        # #3798 incremental & direct get_cast_with_held_aliases
-        txt98 = "Now Toby spoke. Now Miles spoke. Now a man in the crowd spoke." * 2
-        c98, _, _, _ = _run_inc(
-            [[("A MAN IN THE CROWD", ["TOBY"])], [("A MAN IN THE CROWD", ["MILES"])]],
-            txt98, people=[["TOBY"], ["MILES"]],
-        )
-        self.assertTrue({"toby", "miles"} <= _all_keys(c98))
-        self.assertFalse(_same_row(c98, "TOBY", "MILES"))
-        # #3826 incremental & whole-book
-        txt26 = "Now Toby spoke. Now the guard spoke. Now the tall man spoke." * 2
-        c26, _, _, _ = _run_inc([[("THE GUARD", ["TOBY"])], [("THE TALL MAN", ["TOBY"])]], txt26)
-        self.assertEqual(1, len(c26))
-        self.assertIn("toby", _all_keys(c26))
-        wb_cast, *_ = cast_list._finalize_whole_book_cast(
-            [{"name": "THE GUARD", "aliases": ["TOBY"]}, {"name": "THE TALL MAN", "aliases": ["TOBY"]}],
-            txt26,
-        )
-        self.assertEqual(1, len(wb_cast))
-        self.assertIn("toby", _all_keys(wb_cast))
-
-    def test_3796_cjk_descriptions_never_taken_for_names_even_when_frequent(self):
-        # Japanese: 庭の男 and 門番 x5
-        for desc in ("庭の男", "門番", "見知らぬ男"):
-            text = f"{desc}が太郎と次郎と話した。" * 5
-            self.assertEqual("words", cast_list._get_label_style(desc, text))
-            cast, client, _, _ = _run_inc(
-                [[(desc, ["太郎"])], [(desc, ["次郎"])]], text, people=[["太郎"], ["次郎"]],
-            )
-            self.assertEqual(1, len(client.questions))
-            self.assertFalse(_same_row(cast, "太郎", "次郎"))
-        # Chinese: 花园里的男人, 门卫, 陌生人, 黑衣人 x5 (held-out descriptions included)
-        for desc in ("花园里的男人", "门卫", "陌生人", "黑衣人", "戴帽子的老人"):
-            text = f"{desc}和张三还有李四说话。" * 5
-            self.assertEqual("words", cast_list._get_label_style(desc, text))
-            cast, client, _, _ = _run_inc(
-                [[(desc, ["张三"])], [(desc, ["李四"])]], text, people=[["张三"], ["李四"]],
-            )
-            self.assertEqual(1, len(client.questions))
-            self.assertFalse(_same_row(cast, "张三", "李四"))
-        # Near case: CJK surname+title (田中先生, 王医生) is still treated as a name, not a generic description.
-        self.assertFalse(cast_list._is_cjk_description("田中先生"))
-        self.assertFalse(cast_list._is_cjk_description("王医生"))
-
-    def test_3827_shared_surname_relatives_ask_while_anna_keller_can_join(self):
-        # Relatives stay apart when model says "two people"
-        txt = "Now Toby Hart spoke. Now Mr. Hart spoke. Now Toby spoke. Now the guard spoke." * 2
-        c1, cl1, _, _ = _run_inc(
-            [[("THE GUARD", ["TOBY HART"])], [("THE GUARD", ["MR. HART"])]],
-            txt, people=[["TOBY HART"], ["MR. HART"]],
-        )
-        self.assertEqual(1, len(cl1.questions))
-        self.assertFalse(_same_row(c1, "TOBY HART", "MR. HART"))
-        # "two people" answer not undone by later TOBY [TOBY HART]
-        c2, _, _, _ = _run_inc(
-            [[("THE GUARD", ["TOBY"])], [("THE GUARD", ["MR. HART"])], [("TOBY", ["TOBY HART"])]],
-            txt, people=[["TOBY", "TOBY HART"], ["MR. HART"]],
-        )
-        self.assertTrue(_same_row(c2, "TOBY", "TOBY HART"))
-        self.assertFalse(_same_row(c2, "TOBY HART", "MR. HART"))
-        # German: Anna Keller and Frau Keller CAN be one person via question or direct row
-        txt_de = "Nun sprach Anna Keller. Nun sprach Frau Keller. Nun sprach die alte Frau." * 2
-        c_de, cl_de, _, _ = _run_inc(
-            [[("DIE ALTE FRAU", ["ANNA KELLER"])], [("DIE ALTE FRAU", ["FRAU KELLER"])]],
-            txt_de, people=[["ANNA KELLER", "FRAU KELLER"]],
-        )
-        self.assertEqual(1, len(cl_de.questions))
-        self.assertTrue(_same_row(c_de, "ANNA KELLER", "FRAU KELLER"))
-
-    def test_held_out_multilingual_cases(self):
-        # Held-out French: Marie Dupont & M. Dupont under le portier (relatives apart) + le Docteur title (#3850)
-        txt_fr = "Alors Marie Dupont parla. Alors M. Dupont parla. Alors le Docteur parla. Alors le portier parla." * 2
-        c_fr, cl_fr, _, _ = _run_inc(
-            [[("LE PORTIER", ["MARIE DUPONT"])], [("LE PORTIER", ["LE DOCTEUR"])], [("LE PORTIER", ["M. DUPONT"])]],
-            txt_fr, people=[["MARIE DUPONT", "LE DOCTEUR"], ["M. DUPONT"]],
-        )
-        self.assertTrue(_same_row(c_fr, "MARIE DUPONT", "LE DOCTEUR"))
-        self.assertFalse(_same_row(c_fr, "MARIE DUPONT", "M. DUPONT"))
-        self.assertGreaterEqual(len(cl_fr.questions), 2)
-        # Held-out Spanish: Sofía García & Sr. García under el guarda (relatives apart)
-        txt_es = "Luego Sofía García habló. Luego Sr. García habló. Luego el guarda habló." * 2
-        c_es, cl_es, _, _ = _run_inc(
-            [[("EL GUARDA", ["SOFÍA GARCÍA"])], [("EL GUARDA", ["SR. GARCÍA"])]],
-            txt_es, people=[["SOFÍA GARCÍA"], ["SR. GARCÍA"]],
-        )
-        self.assertEqual(1, len(cl_es.questions))
-        self.assertFalse(_same_row(c_es, "SOFÍA GARCÍA", "SR. GARCÍA"))
-        # Held-out Russian: Алексей and Саша sharing старый сторож in reversed row order (#3799)
-        txt_ru = "Потом Алексей сказал. Потом Саша сказал. Потом старый сторож сказал." * 2
-        c_ru1, _, _, _ = _run_inc(
-            [[("АЛЕКСЕЙ", ["СТАРЫЙ СТОРОЖ"])], [("СТАРЫЙ СТОРОЖ", ["САША"])]],
-            txt_ru, people=[["АЛЕКСЕЙ", "САША"]],
-        )
-        c_ru2, _, _, _ = _run_inc(
-            [[("СТАРЫЙ СТОРОЖ", ["АЛЕКСЕЙ"])], [("САША", ["СТАРЫЙ СТОРОЖ"])]],
-            txt_ru, people=[["АЛЕКСЕЙ", "САША"]],
-        )
-        self.assertEqual(_key_groups(c_ru1), _key_groups(c_ru2))
-        self.assertTrue(_same_row(c_ru1, "АЛЕКСЕЙ", "САША"))
-
-    def test_biconnected_conflict_breaker_removes_only_conflict_paths(self):
-        # TOBIAS -- TOBY -- EDWARD -- MILES -- MILEY with diff(TOBY, MILES):
-        # removes TOBY--EDWARD and EDWARD--MILES, keeps TOBIAS--TOBY and MILES--MILEY.
-        adj = {
-            "tobias": {"toby"},
-            "toby": {"tobias", "edward"},
-            "edward": {"toby", "miles"},
-            "miles": {"edward", "miley"},
-            "miley": {"miles"},
-        }
-        removed = cast_list._get_conflict_path_edges(adj, "toby", "miles")
-        self.assertEqual({frozenset(("toby", "edward")), frozenset(("edward", "miles"))}, removed)
-
-    def test_rule_7_old_saved_cast_and_partial_state_remain_compatible(self):
-        # An old saved cast.json and partial.json produced before this change load/refuse cleanly.
-        with tempfile.TemporaryDirectory() as directory:
-            cast_path = Path(directory) / "old_cast.json"
-            old_saved = {
-                "cast": [{"name": "ANNA KELLER", "aliases": ["FRAU KELLER"]}, {"name": "THE GUARD", "aliases": []}],
-                "provenance": {"incremental": True, "windows": [{"start": 0, "end": 100, "status": "completed"}]},
-            }
-            cast_path.write_text(json.dumps(old_saved), encoding="utf-8")
-            loaded = load_cast(cast_path)
-            self.assertEqual({"FRAU KELLER": "ANNA KELLER"}, loaded["alias_to_name"])
-            partial_path = Path(directory) / "old_cast.json.partial.json"
-            partial_path.write_text(json.dumps({"accepted_rows": old_saved["cast"], "provenance": {}}), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                load_cast(partial_path)
-
-    def test_h1_shared_title_pair_never_refused_at_save_and_no_phantom_row(self):
-        text = ("Now Toby spoke. Now Miles spoke. Now Edward spoke. "
-                "Now the Doctor spoke. Now the Professor spoke. Now the guard spoke. Now the porter spoke. ") * 2
-        # Parts build: title pair shared by two proper names never collides at save and emits no phantom row.
-        cast, client, _, _ = _run_inc(
-            [[("THE DOCTOR", ["THE PROFESSOR"])], [("TOBY", ["THE PROFESSOR"])], [("MILES", ["THE PROFESSOR"])]],
-            text, people=[["TOBY"], ["MILES"], ["THE DOCTOR"]],
-        )
-        self.assertEqual({frozenset({"thedoctor"}), frozenset({"toby"}), frozenset({"miles"})}, _key_groups(cast))
-        self.assertEqual(3, len(client.questions))
-        # Whole build with shared title pair + #3826 desc-only name saves cleanly without phantom THE PROFESSOR.
-        wb, *_ = cast_list._finalize_whole_book_cast([
-            {"name": "THE DOCTOR", "aliases": ["THE PROFESSOR"]},
-            {"name": "TOBY", "aliases": ["THE PROFESSOR"]},
-            {"name": "MILES", "aliases": ["THE PROFESSOR"]},
-            {"name": "THE GUARD", "aliases": ["EDWARD"]},
-            {"name": "THE PORTER", "aliases": ["EDWARD"]},
-        ], text)
-        get_cast_from_data(wb)
-        self.assertEqual(
-            {frozenset({"thedoctor"}), frozenset({"toby"}), frozenset({"miles"}),
-             frozenset({"edward", "theguard", "theporter"})},
-            _key_groups(wb),
-        )
-
-    def test_m1_shared_name_with_named_claimant_gets_no_phantom_row(self):
-        text = "Now Mabel spoke. Now Toby spoke. Now Miss Hart spoke. Now the Captain spoke. Now the guards spoke. Now the soldiers spoke. " * 2
-        # Whole build: MABEL [MISS HART], TOBY [MISS HART] -> no third MISS HART row.
-        wb, *_ = cast_list._finalize_whole_book_cast(
-            [{"name": "MABEL", "aliases": ["MISS HART"]}, {"name": "TOBY", "aliases": ["MISS HART"]}], text
-        )
-        self.assertEqual({frozenset({"mabel"}), frozenset({"toby"})}, _key_groups(wb))
-        # Parts build: same rule for shared name and alias-only shared title.
-        c_parts, _, _, _ = _run_inc(
-            [[("MABEL", ["MISS HART"])], [("TOBY", ["MISS HART"])]], text, people=[["MABEL"], ["TOBY"]],
-        )
-        self.assertEqual({frozenset({"mabel"}), frozenset({"toby"})}, _key_groups(c_parts))
-        c_title, cl_title, _, _ = _run_inc(
-            [[("MABEL", ["THE CAPTAIN"])], [("TOBY", ["THE CAPTAIN"])]], text, people=[["MABEL"], ["TOBY"]],
-        )
-        self.assertEqual(1, len(cl_title.questions))
-        self.assertEqual({frozenset({"mabel"}), frozenset({"toby"})}, _key_groups(c_title))
-        # Contrast: when NO claimant has a proper name of their own, the name keeps a row so it never vanishes.
-        c_closed, _, _, _ = _run_inc(
-            [[("THE GUARDS", ["MABEL"])], [("THE SOLDIERS", ["MABEL"])]], text, people=[["MABEL"]],
-        )
-        self.assertIn("mabel", _all_keys(c_closed))
-
-    def test_m2_title_pair_and_description_chain_are_order_independent(self):
-        text = ("Now Toby spoke. Now Miles spoke. Now the Doctor spoke. Now the Professor spoke. "
-                "Now the guard spoke. Now the porter spoke. Now the tall man spoke. ") * 2
-        c1, _, _, _ = _run_inc(
-            [[("THE DOCTOR", ["THE PROFESSOR"])], [("TOBY", ["THE DOCTOR"])], [("MILES", ["THE PROFESSOR"])]],
-            text, people=[["TOBY"], ["MILES"]],
-        )
-        c2, _, _, _ = _run_inc(
-            [[("THE PROFESSOR", ["THE DOCTOR"])], [("MILES", ["THE PROFESSOR"])], [("TOBY", ["THE DOCTOR"])]],
-            text, people=[["TOBY"], ["MILES"]],
-        )
-        self.assertEqual(_key_groups(c1), _key_groups(c2))
-        self.assertFalse(_same_row(c1, "TOBY", "THE DOCTOR"))
-        self.assertFalse(_same_row(c1, "MILES", "THE PROFESSOR"))
-        r1 = [("TOBY", ["THE TALL MAN"]), ("THE PORTER", ["THE GUARD"]), ("THE GUARD", ["THE TALL MAN"])]
-        r2 = [("TOBY", ["THE TALL MAN"]), ("THE GUARD", ["THE TALL MAN"]), ("THE PORTER", ["THE GUARD"])]
-        g1, _, _ = cast_list._resolve_cast_graph(r1, text)
-        g2, _, _ = cast_list._resolve_cast_graph(r2, text)
-        self.assertEqual(_key_groups(g1), _key_groups(g2))
-
-    def test_m3_two_people_answer_is_never_undone(self):
-        text = ("Now Toby spoke. Now Tobias spoke. Now Miles spoke. Now Mr. Hart spoke. Now Mabel spoke. "
-                "Now the guard spoke. Now the porter spoke. Now the guards spoke. ") * 2
-        # Closed label alias on Miles must not rewrite THE GUARDS [MR. HART] into MILES [MR. HART].
-        c1, _, _, _ = _run_inc(
-            [[("THE PORTER", ["MABEL"]), ("THE GUARD", [])],
-             [("MR. HART", ["THE PORTER"]), ("TOBY", [])],
-             [("MILES", ["THE GUARDS", "THE PORTER"])],
-             [("THE GUARDS", ["MR. HART"])]],
-            text, people=[["MABEL"], ["MR. HART"], ["MILES"], ["TOBY"]],
-        )
-        self.assertFalse(_same_row(c1, "MR. HART", "MILES"))
-        # Later alias row TOBIAS [MILES] must not undo (TOBY, MILES) and must keep TOBY with TOBIAS.
-        c2, _, _, _ = _run_inc(
-            [[("TOBY", ["TOBIAS"])], [("THE GUARD", ["TOBY"])], [("THE GUARD", ["MILES"])], [("TOBIAS", ["MILES"])]],
-            text, people=[["TOBY", "TOBIAS"], ["MILES"]],
-        )
-        self.assertTrue(_same_row(c2, "TOBY", "TOBIAS"))
-        self.assertFalse(_same_row(c2, "TOBY", "MILES"))
-        self.assertFalse(_same_row(c2, "TOBIAS", "MILES"))
-
-    def test_m4_names_with_small_first_letter_are_names(self):
-        t_fr = "Then d'Artagnan spoke. Then Athos spoke. Then the musketeer spoke. " * 3
-        c_fr, cl_fr, _, _ = _run_inc(
-            [[("THE MUSKETEER", ["D'ARTAGNAN"])], [("THE MUSKETEER", ["ATHOS"])]],
-            t_fr, people=[["D'ARTAGNAN"], ["ATHOS"]],
-        )
-        self.assertEqual(1, len(cl_fr.questions))
-        self.assertFalse(_same_row(c_fr, "D'ARTAGNAN", "ATHOS"))
-        t_es = "Ahora habló don Diego. Ahora Don Diego salió. Ahora habló Diego. Ahora habló Diego Vega. Ahora habló the rider. " * 2
-        c_es, cl_es, _, _ = _run_inc(
-            [[("DON DIEGO", ["DIEGO"])], [("DON DIEGO", ["THE RIDER"])], [("THE RIDER", ["DIEGO VEGA"])]],
-            t_es, people=[["DON DIEGO", "DIEGO", "DIEGO VEGA"]],
-        )
-        self.assertEqual(1, len(cl_es.questions))
-        self.assertTrue(_same_row(c_es, "DON DIEGO", "DIEGO VEGA"))
-        t_de = "Then Baron von Aarfeld spoke. Then von Aarfeld spoke. Then Ludwig spoke. Then the guard spoke. " * 3
-        c_de, cl_de, _, _ = _run_inc(
-            [[("THE GUARD", ["VON AARFELD"])], [("THE GUARD", ["LUDWIG"])]],
-            t_de, people=[["VON AARFELD"], ["LUDWIG"]],
-        )
-        self.assertEqual(1, len(cl_de.questions))
-        self.assertFalse(_same_row(c_de, "VON AARFELD", "LUDWIG"))
-
-    def test_l4_whole_book_closed_group_never_loses_valid_alias(self):
-        text = "Now Mrs. Hart spoke. Now Mabel spoke. Now the guards spoke. Now a man in the crowd spoke. " * 2
-        wb, *_ = cast_list._finalize_whole_book_cast([
-            {"name": "THE GUARDS", "aliases": ["MRS. HART", "MABEL"]},
-            {"name": "A MAN IN THE CROWD", "aliases": ["MABEL"]},
-        ], text)
-        get_cast_from_data(wb)
-        self.assertEqual([{"name": "THE GUARDS", "aliases": ["MRS. HART"]},
-                          {"name": "A MAN IN THE CROWD", "aliases": []}], wb)
-
-    def test_l2_five_surviving_mutants_killed(self):
-        text = ("Now Toby spoke. Now Toby Hart spoke. Now Miles Hart spoke. Now Hart spoke. "
-                "Now Miles spoke. Now the guard spoke. Now the guards spoke. Now the Doctor spoke. Now I spoke. ") * 2
-        # 1. Title respects "two people" answer even when co-occurring only with that person later.
-        c_title, _, _, _ = _run_inc(
-            [[("THE GUARD", ["TOBY"])], [("THE GUARD", ["THE DOCTOR"])], [("THE DOCTOR", ["TOBY"])]],
-            text, people=[["TOBY"], ["THE DOCTOR"]],
-        )
-        self.assertFalse(_same_row(c_title, "TOBY", "THE DOCTOR"))
-        # 2. Closed label respects separation / diff_pairs.
-        g_closed, _, _ = cast_list._resolve_cast_graph(
-            [("TOBY", ["THE GUARDS"])], text, diff_pairs={frozenset(("toby", "theguards"))},
-        )
-        self.assertFalse(_same_row(g_closed, "TOBY", "THE GUARDS"))
-        # 3. Ambiguous name form (HART matching both TOBY HART and MILES HART) never bridges them.
-        g_ambig, _, _ = cast_list._resolve_cast_graph(
-            [("THE GUARD", ["TOBY HART"]), ("THE GUARD", ["MILES HART"]), ("THE GUARD", ["HART"])], text,
-        )
-        self.assertFalse(_same_row(g_ambig, "TOBY HART", "MILES HART"))
-        self.assertFalse(_same_row(g_ambig, "TOBY HART", "HART"))
-        self.assertFalse(_same_row(g_ambig, "MILES HART", "HART"))
-        # 4. Contested 'other' label (pronoun I as both alias and owner) never bridges claimants.
-        g_other, _, _ = cast_list._resolve_cast_graph(
-            [("TOBY", ["I"]), ("MILES", ["I"]), ("I", ["TOBY"]), ("I", ["MILES"])], text,
-        )
-        self.assertFalse(_same_row(g_other, "TOBY", "MILES"))
-        # 5. CJK prefix+suffix rule catches descriptions outside the fixed word list and without の/的.
-        for desc in ("若い男", "老いた女", "年轻医生", "黑袍老者"):
-            cjk_text = f"{desc}和张三还有李四说话。" * 5
-            self.assertEqual("words", cast_list._get_label_style(desc, cjk_text))
-            c_cjk, cl_cjk, _, _ = _run_inc(
-                [[(desc, ["张三"])], [(desc, ["李四"])]], cjk_text, people=[["张三"], ["李四"]],
-            )
-            self.assertEqual(1, len(cl_cjk.questions))
-            self.assertFalse(_same_row(c_cjk, "张三", "李四"))
+    @given(shared=st.sampled_from(OTHERS[:4]), names=st.lists(st.sampled_from(NAMES[:4]), min_size=2, max_size=2, unique=True),
+           flips=st.tuples(st.booleans(), st.booleans()), whole=st.booleans())
+    def test_a_shared_label_without_an_answer_joins_nobody(self, shared, names, flips, whole):
+        rows = [(name, [shared]) if flip else (shared, [name]) for name, flip in zip(names, flips, strict=True)]
+        cast = build_whole(rows, ENGLISH)[0] if whole else build_parts([[row] for row in rows], ENGLISH, clear=False)[0]
+        self.assertFalse(is_one_row(cast, *names), cast)
+        self.assertLessEqual({*names}, set().union(*get_groups(cast)))
 
 
 if __name__ == "__main__":

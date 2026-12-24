@@ -34,19 +34,21 @@ def write_novel(capitals, share=1, sentences=200):
 
 
 class ChanceJoinTests(unittest.TestCase):
-    def build(self, windows, text):
-        """Run the cast command. One window is a whole-book build. Return the exit code, the saved cast, the drop report
-        and the prompts."""
+    def build(self, windows, text, second_replies=()):
+        """Run the cast command. One window is a whole-book build. Return the saved cast, the drop report and the prompts.
+        ``second_replies`` has the rows for a window that the build sends again."""
         from three_pass_generate import load_cast
-        client = Client([])
+        client, second, seen = Client([]), dict(second_replies), set()
 
         def answer(_):
             prompt = client.requests[-1]["messages"][0]["content"]
-            if "PASSAGES:\n" in prompt:
-                client.replies = iter([[]])     # Unclear answer on name questions keeps people apart.
+            if "PASSAGES:\n" in prompt:     # A question about two names. This model doesn't know.
+                client.replies = iter([[]])
                 return
             index = int(prompt.rsplit("Window ", 1)[1][0]) if len(windows) > 1 else 0
-            client.replies = iter([[{"name": name, "aliases": aliases} for name, aliases in windows[index]]])
+            rows = windows[index] if index not in seen or index not in second else second[index]
+            seen.add(index)
+            client.replies = iter([[{"name": name, "aliases": aliases} for name, aliases in rows]])
 
         client.action = answer
         with tempfile.TemporaryDirectory() as directory:
@@ -63,11 +65,10 @@ class ChanceJoinTests(unittest.TestCase):
             data = json.loads(out.read_text(encoding="utf-8"))
         return ({row["name"]: row["aliases"] for row in data["cast"]},
                 [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])],
-                [request["messages"][0]["content"] for request in client.requests
-                 if "PASSAGES:\n" not in request["messages"][0]["content"]])
+                [prompt for request in client.requests if "PASSAGES:\n" not in (prompt := request["messages"][0]["content"])])
 
-    def assert_cast(self, expected, windows, text):
-        cast, dropped, _ = self.build(windows, text)
+    def assert_cast(self, expected, windows, text, second_replies=()):
+        cast, dropped, _ = self.build(windows, text, second_replies)
         self.assertEqual(expected, cast)
         return dropped
 
@@ -79,19 +80,18 @@ class ChanceJoinTests(unittest.TestCase):
         self.assertEqual([(YARD, "TOM", SHARED), ("HARRY", YARD, JOINED)],
                          self.assert_cast(apart, [[("TOM", [YARD])], [(YARD, ["HARRY"])]], text))
 
-    def test_a_later_reply_with_the_roster_name_is_about_the_same_person(self):
-        """A shared description alone does not merge two names without a clear 'one person' answer (#3799)."""
+    def test_a_later_reply_with_the_roster_name_and_another_name_is_a_question(self):
+        """Two people can be the guest. Without an answer the two names stay apart (#3799)."""
         text = write_passage(["Hawley", "Griffin", "Miss Vane"], ["the guest"])
         for windows in ([[("THE GUEST", [])], [("THE GUEST", ["HAWLEY"])], [("THE GUEST", ["GRIFFIN"])]],
                         [[("THE GUEST", ["HAWLEY"])], [("MISS VANE", [])], [("THE GUEST", ["GRIFFIN"])]],
                         [[("THE GUEST", ["HAWLEY"])], [("The  guest.", ["GRIFFIN"])]]):
             with self.subTest(windows=windows):
                 cast, dropped, prompts = self.build([*windows, []], text)
-                self.assertEqual([], cast["THE GUEST"])
-                self.assertIn("HAWLEY", cast)
-                self.assertIn("GRIFFIN", cast)
-                self.assertTrue(any(d[0] == "HAWLEY" and d[2] == JOINED for d in dropped))
-                self.assertTrue(any(d[0] == "GRIFFIN" and d[2] == JOINED for d in dropped))
+                self.assertEqual({"THE GUEST": [], "HAWLEY": [], "GRIFFIN": []}, {name: cast[name] for name in ("THE GUEST", "HAWLEY", "GRIFFIN")})
+                self.assertEqual([("HAWLEY", "THE GUEST", JOINED), ("GRIFFIN", "THE GUEST", JOINED)], dropped)
+                self.assertIn("HAWLEY and GRIFFIN share the label THE GUEST.", self.log.getvalue())
+                self.assertIn('{"name": "HAWLEY", "aliases": []}', prompts[-1])
         # An alias as the row's name says nothing about the roster's person.
         self.assert_cast({"HAWLEY": [], "THE GUEST": [], "GRIFFIN": []},
                          [[("HAWLEY", ["THE GUEST"])], [("THE GUEST", ["GRIFFIN"])]], text)
@@ -119,12 +119,13 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({**apart, "TOM": ["TOMMY"]}, [*first, [("TOM", ["TOMMY"]), ("HARRY", [])]], text)
 
     def test_a_plural_label_for_one_man_costs_the_other_no_alias(self):
+        """Harry is a known person here, so the build asks the model again, as for each known person."""
         text = write_passage(["Tom", "Harry", "Hal", "Tommy"], ["a man in the yard", "the guards"])
         first = [[("TOM", [YARD])], [(YARD, ["HARRY", "HAL"])]]
         for later in ([("TOM", ["TOMMY"]), ("HARRY", ["THE GUARDS"])], [("HARRY", ["THE GUARDS"]), ("TOM", ["TOMMY"])]):
             with self.subTest(later=later):
-                dropped = self.assert_cast({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL"]}, [*first, later], text)
-                self.assertIn(("THE GUARDS", "HARRY", "group label cannot merge multiple people"), dropped)
+                self.assert_cast({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL"]}, [*first, later], text,
+                                 {2: [("TOM", ["TOMMY"]), ("HARRY", [])]})
 
     def test_an_alias_as_the_row_name_is_about_the_person_who_has_it(self):
         text = write_passage(["Tom", "Harry", "Hal", "Harrison"], ["a man in the yard"])
@@ -158,9 +159,8 @@ class ChanceJoinTests(unittest.TestCase):
         text = write_passage(["Tom", "Harry", "Milo"], ["a man in the yard", crowd.lower()])
         first = [[("TOM", [YARD])], [(YARD, ["HARRY"])], [("HARRY", [crowd])]]
         self.assert_cast({"TOM": [], YARD: [], "HARRY": [crowd]}, [*first, []], text)
-        cast, _, _ = self.build([*first, [("MILO", ["HARRY"])]], text)
-        # HARRY is never lost when another character later claims HARRY; TOM and MILO stay apart.
-        self.assertTrue({"TOM", "MILO", "HARRY"} <= cast.keys() - {YARD})
+        # Harry has a row of his own from the second reply on, so Milo can't take his name away any more.
+        self.assert_cast({"TOM": [], YARD: [], "HARRY": [crowd], "MILO": []}, [*first, [("MILO", ["HARRY"])]], text)
 
     def test_the_log_lists_a_move_from_a_name_that_an_earlier_window_refused(self):
         text = write_passage(["Tom", "Harry"], ["a man in the yard"])
@@ -209,21 +209,17 @@ class ChanceJoinTests(unittest.TestCase):
             self.assert_cast({"TOM": ["TOMMY"], YARD: [], "HARRY": ["HAL", "THE BAKER"], "CLARA": []}, windows, text))
 
     def test_a_label_that_is_not_clearly_a_description_still_joins(self):
-        # A title fitting two people (THE COLONEL) joins nobody by itself (#3850); non-title labels still join.
-        for label, written in (("COLONEL MOORE", ["colonel Moore"]),
+        for label, written in (("THE COLONEL", ["the Colonel"]), ("COLONEL MOORE", ["colonel Moore"]),
                                ("I", ["I"]), ("BAKER", ["baker", "baker"]), ("CLARA'S BROTHER", ["and Clara's brother"]),
                                ("OLD TOWN", ["old town", "and Old Town", "and Old Town"]),
                                ("THE GUEST", ["and the guest", "and The Guest", "and The Guest", "and The Guest"])):
             text = write_passage(["Tom", "Harry"], written) + " Tom, Baker and Harry sat."
             with self.subTest(label=label):
                 self.assertEqual([], self.assert_cast({label: ["TOM", "HARRY"]}, [[(label, ["TOM"]), (label, ["HARRY"])]], text))
-        text_col = write_passage(["Tom", "Harry"], ["the Colonel"])
-        self.assert_cast({"THE COLONEL": [], "TOM": [], "HARRY": []},
-                         [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]], text_col)
 
-    def test_a_row_with_one_clear_name_stays(self):
-        # A title (THE COLONEL) starts its own person candidate under a shared description (#3850).
+    def test_a_title_and_a_name_with_one_description_are_a_question(self):
         text = write_passage(["Tom"], ["the Colonel", "a man in the yard"])
+        # The Colonel can be another man in the yard (#3850). Without an answer Tom doesn't get the title.
         self.assert_cast({"THE COLONEL": [], YARD: [], "TOM": []}, [[("THE COLONEL", [YARD])], [(YARD, ["TOM"])]], text)
 
     def test_only_a_clear_name_becomes_a_person(self):
@@ -242,14 +238,13 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({YARD: [], "TOM": [], "HARRY": []}, [[(YARD, ["TOM"]), (YARD, ["HARRY"])]], text)
 
     def test_two_names_with_the_same_last_word_can_be_one_person(self):
-        # #3827: sharing a surname under a description does not merge relatives automatically.
         text = write_passage(["Mr. Barlow", "Tom Barlow", "Mr. Ladd"], ["the old man"])
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM BARLOW"])]
-        self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "TOM BARLOW": []}, [rows], text)
+        self.assertEqual([], self.assert_cast({"THE OLD MAN": ["MR. BARLOW", "TOM BARLOW"]}, [rows], text))
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["TOM LEE BARLOW"])]
         for order in (rows, rows[::-1]):
-            self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "TOM LEE BARLOW": []},
-                             [order], text + " Now Tom Lee Barlow spoke.")
+            joined = {"THE OLD MAN": [alias for _, aliases in order for alias in aliases]}
+            self.assertEqual([], self.assert_cast(joined, [order], text + " Now Tom Lee Barlow spoke."))
         rows = [("THE OLD MAN", ["MR. BARLOW"]), ("THE OLD MAN", ["MR. LADD"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": [], "MR. LADD": []}, [rows], text)
         rows = [("THE OLD MAN", ["MR. BARLOW", "THE FAT BAKER"]), ("THE OLD MAN", ["MR. LADD", "THE THIN BAKER"])]
@@ -305,13 +300,12 @@ class ChanceJoinTests(unittest.TestCase):
                          [[("THE OLD MAN", ["HARRY", "THE GUARD"])], [("THE GUARD", ["TOM", "THE OLD MAN"])],
                           [("HARRY", [crowd])]], text)
 
-    def test_a_later_reply_with_a_group_mention_as_the_roster_name_is_about_the_same_person(self):
-        # Without a clear "one person" answer, shared descriptions keep HAWLEY and GRIFFIN apart (#3798, #3799).
+    def test_a_later_reply_with_a_group_mention_as_the_roster_name_can_be_about_another_man(self):
         crowd, tall = "A MAN IN THE CROWD", "THE TALL MAN"
         text = write_passage(["Hawley", "Griffin"], [crowd.lower(), tall.lower()])
         for first in ([], [[(crowd, [tall])]]):
             with self.subTest(first=first):
-                self.assert_cast({crowd: [], tall: [], "HAWLEY": [], "GRIFFIN": []},
+                self.assert_cast({crowd: [], tall: [], "HAWLEY": [], "GRIFFIN": []},       # Two scenes, two men (#3798).
                                  [*first, [(crowd, [tall, "HAWLEY"])], [(crowd, [tall, "GRIFFIN"])]], text)
 
     def test_a_bare_group_mention_in_a_later_reply_joins_nobody(self):
@@ -329,12 +323,11 @@ class ChanceJoinTests(unittest.TestCase):
         self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, novel + passage)
         self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith,
                          novel + passage.replace("Nun sprach der", "Nach dem Essen, der") * 2)
-        # German article + capitalized noun ('der Schmied') is a title/description even in short passages.
-        self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, passage)
+        self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, passage)     # Too little text to see the German capitals.
         for novel_text in (write_novel(True, share=.5), write_novel(True, sentences=90)):   # 17% capitals, or 270 words.
-            self.assert_cast({"DER SCHMIED": [], "HANS": [], "PETER": []}, smith, novel_text + passage)
+            self.assert_cast({"DER SCHMIED": ["HANS", "PETER"]}, smith, novel_text + passage)
         colonel = [[("THE COLONEL", ["TOM"]), ("THE COLONEL", ["HARRY"])]]
-        self.assert_cast({"THE COLONEL": [], "TOM": [], "HARRY": []}, colonel,
+        self.assert_cast({"THE COLONEL": ["TOM", "HARRY"]}, colonel,
                          write_novel(capitals=False) + " " + write_passage(["Tom", "Harry"], ["and the Colonel"]))
         noble = [[("VON AARFELD", ["LUDWIG"]), ("VON AARFELD", ["LUTZ"])]]
         passage = " Nun sprach Ludwig. Nun sprach Lutz. Nun sprach Baron von Aarfeld. Nun sprach Baron von Aarfeld. " \
@@ -345,8 +338,7 @@ class ChanceJoinTests(unittest.TestCase):
         text = "太郎は言った。次郎は言った。" * 3 + "庭の男は笑った。"
         rows = [("庭の男", ["太郎"]), ("庭の男", ["次郎"])]
         self.assert_cast({"庭の男": [], "太郎": [], "次郎": []}, [rows], text)
-        # #3796: Japanese description 庭の男 stays a description even when it occurs 3+ times.
-        self.assert_cast({"庭の男": [], "太郎": [], "次郎": []}, [rows], text + "庭の男は笑った。" * 2)
+        self.assert_cast({"庭の男": ["太郎", "次郎"]}, [rows], text + "庭の男は笑った。" * 2)
         rows = [("清", ["太郎"]), ("清", ["次郎"])]     # A count can't confirm one character.
         self.assert_cast({"清": ["太郎", "次郎"]}, [rows], text + "清は笑った。" * 9)
         text = "太郎は言った。田中太郎は言った。" * 3 + "庭の男は笑った。"
@@ -385,8 +377,9 @@ class ChanceJoinTests(unittest.TestCase):
     def test_an_alias_that_two_people_claim_joins_nobody(self):
         text = write_passage(["Tom", "Harry", "Sir", "Will"], ["the old man"])
         windows = [[("TOM", ["THE OLD MAN"])], [("TOM", ["WILL"])], [("THE OLD MAN", ["HARRY"])], [("HARRY", ["WILL"])]]
-        # A shared alias claimed by two characters who already have proper names gets no phantom row of its own.
-        self.assert_cast({"THE OLD MAN": [], "TOM": [], "HARRY": []}, windows, text)
+        # Tom and Harry both claim Will, and both have a name of their own. So Will gets no row, and a message says so.
+        self.assertIn(("WILL", "HARRY", "more than one character claims it"),
+                      self.assert_cast({"THE OLD MAN": [], "TOM": [], "HARRY": []}, windows, text))
         rows = [("TOM BARLOW", ["THE OLD MAN"]), ("TOM BARLOW", ["TOM"]), ("THE OLD MAN", ["HARRY"]), ("HARRY", ["TOM"])]
         cast, _, _ = self.build([[row] for row in rows], write_passage(["Tom Barlow", "Harry"], ["and Tom", "the old man"]))
         self.assertEqual({"THE OLD MAN": [], "TOM BARLOW": [], "HARRY": []}, cast)
