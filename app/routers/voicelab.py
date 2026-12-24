@@ -474,6 +474,12 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
               "datasets": [], "summary": {}, "uncertain": []}
     )
     if "train" in stages and language_info["uncertain"] and not request.language:
+        # batch_train_lora.py skips a dataset that already has a voice.
+        from tools.voice_lab.batch_train_lora import sanitize
+        trained_ids = {row.get("dataset_id") for row in _load_manifest(LORA_MODELS_MANIFEST)}
+        language_info["uncertain"] = [item for item in language_info["uncertain"]
+                                      if sanitize(item["dataset"]) not in trained_ids]
+    if "train" in stages and language_info["uncertain"] and not request.language:
         names = ", ".join(item["dataset"] for item in language_info["uncertain"][:3])
         extra = f" (+{len(language_info['uncertain']) - 3} more)" if len(language_info["uncertain"]) > 3 else ""
         finding(
