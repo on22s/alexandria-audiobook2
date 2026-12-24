@@ -3359,6 +3359,7 @@
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_a_two_word_description_at_the_start_of_a_sentence_joins_nobody"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_an_alias_as_the_row_name_is_about_the_person_who_has_it"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_an_alias_as_the_row_name_is_its_own_person_if_the_reply_lists_both"
+    , "tests.test_cast_chance_joins.ChanceJoinTests.test_an_alias_does_not_prove_who_a_new_name_is"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_an_alias_that_two_people_claim_joins_nobody"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_each_person_keeps_the_aliases_that_their_own_rows_gave"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_german_nouns_have_capitals_and_german_names_can_start_small"

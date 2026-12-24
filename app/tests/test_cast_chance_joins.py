@@ -194,12 +194,19 @@ class ChanceJoinTests(unittest.TestCase):
                 ([[("ANNA", ["ANNCHEN"])], [("ANNCHEN", ["FRAU KELLER"])]], {"ANNA": ["ANNCHEN", "FRAU KELLER"]}),
                 ([[("THE OLD WOMAN", ["ANNA"])], [("THE OLD WOMAN", ["FRAU KELLER"])], [("ANNA", ["FRAU KELLER"])]],
                  {"THE OLD WOMAN": ["ANNA", "FRAU KELLER"]}),
-                ([[("THE OLD WOMAN", ["FRAU KELLER"])], [("FRAU KELLER", ["ANNA"])], [("THE OLD WOMAN", ["ANNCHEN", "ANNA"])]],
-                 {"THE OLD WOMAN": ["FRAU KELLER", "ANNA", "ANNCHEN"]}),
                 ([[("THE OLD WOMAN", ["ANNA"])], [("THE OLD WOMAN", ["ANNCHEN", "FRAU KELLER"])],
                   [("ANNCHEN", ["ANNA"])]], {"THE OLD WOMAN": ["ANNA", "ANNCHEN", "FRAU KELLER"]})):
             with self.subTest(windows=windows):
                 self.assertEqual([], self.assert_cast(joined, windows, text))
+
+    def test_an_alias_does_not_prove_who_a_new_name_is(self):
+        """Two relatives can have ANNA or KELLER as an alias. The prompt asks for the roster's name of a known person."""
+        text = write_passage(["Anna", "Annchen", "Frau Keller"], ["the old woman"])
+        windows = [[("THE OLD WOMAN", ["FRAU KELLER"])], [("FRAU KELLER", ["ANNA"])]]
+        self.assert_cast({"THE OLD WOMAN": [], "FRAU KELLER": ["ANNA"], "ANNCHEN": []},
+                         [*windows, [("THE OLD WOMAN", ["ANNCHEN", "ANNA"])]], text)
+        self.assertEqual([], self.assert_cast({"THE OLD WOMAN": ["FRAU KELLER", "ANNA", "ANNCHEN"]},
+                                              [*windows, [("THE OLD WOMAN", ["ANNCHEN", "FRAU KELLER"])]], text))
 
     def test_each_person_keeps_the_aliases_that_their_own_rows_gave(self):
         text = write_passage(["Tom", "Harry", "Hal", "Tommy", "Clara"], ["a man in the yard", "the baker"])

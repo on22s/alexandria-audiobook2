@@ -138,9 +138,12 @@ PARTS = {
     "relatives and a woman in the crowd": (
         ENGLISH, [[("A WOMAN IN THE CROWD", ["HARRIET BELL", "BELL"])], [("EDWARD BELL", ["BELL"])]],
         ["HARRIET BELL", "EDWARD BELL"], ["A WOMAN IN THE CROWD|HARRIET BELL", "EDWARD BELL|BELL"], 0),
+    "a title of a named person and of a man in the crowd": (
+        ENGLISH, [[("CLARA HART", [CROWD, "THE DOCTOR"])], [(CROWD, ["TOBY", "THE DOCTOR"])]],
+        ["CLARA HART", "TOBY"], [f"CLARA HART|{CROWD}|THE DOCTOR", "TOBY"], 0),
     "one guard twice in one reply": (
         ENGLISH, [[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []],
-        ["TOBY|TOBIAS", "MILES"], [GUARD, "TOBY", "MILES"], 0),
+        ["TOBY|TOBIAS", "MILES"], [GUARD + "|MILES", "TOBY"], 0),
     "a description with a known full name": (
         ENGLISH, [[("MILES VANE", ["MILES"])], [(TALL, ["MILES", "MILES VANE"])]], ["MILES VANE|MILES"], [f"MILES VANE|MILES|{TALL}"], 0),
     "a full name that only a title claims too": (
@@ -368,11 +371,18 @@ NAMES = ["TOBY", "MILES", "EDWARD", "LIONEL", "HART", "TOBY HART"]
 OTHERS = [GUARD, TALL, "THE OLD MAN", CROWD, "THE DOCTOR", "THE CAPTAIN", "THE GUARDS"]
 rows_strategy = st.lists(st.tuples(st.sampled_from(NAMES + OTHERS), st.lists(st.sampled_from(NAMES + OTHERS), max_size=3, unique=True)).map(
     lambda row: (row[0], [alias for alias in row[1] if alias != row[0]])), min_size=1, max_size=4)
-# Each row is true: its labels are labels of one person. Clara and Toby have one family name, and a description fits anybody.
-RELATIVES = [["CLARA HART", "MABEL", "HART"], ["TOBY", "TOBY HART", "HART"], ["MILES", "MILES VANE"]]
-true_rows_strategy = st.lists(st.tuples(st.integers(0, 2), st.lists(st.sampled_from([0, 1, 2, *OTHERS[:5]]), min_size=1, max_size=4, unique=True)),
-                              min_size=1, max_size=3, unique_by=lambda row: row[0]).map(lambda rows: [
-    list(dict.fromkeys(RELATIVES[person][label % len(RELATIVES[person])] if isinstance(label, int) else label for label in labels)) for person, labels in rows])
+RELATIVES = [["CLARA HART", "MABEL"], ["TOBY", "TOBY HART"], ["MILES", "MILES VANE"]]
+
+
+def write_true_row(person, labels, has_family_name):
+    """A row with labels of one person. Clara and Toby have one family name, HART, and a description fits anybody."""
+    labels = [RELATIVES[person][label] if isinstance(label, int) else label for label in labels]
+    return labels + ["HART"] * (has_family_name and person < 2 and not {*labels}.isdisjoint(RELATIVES[person]))
+
+
+true_rows_strategy = st.lists(
+    st.tuples(st.integers(0, 2), st.lists(st.sampled_from([0, 1, *OTHERS[:5]]), min_size=1, max_size=4, unique=True), st.booleans()),
+    min_size=1, max_size=3, unique_by=lambda row: row[0]).map(lambda rows: [write_true_row(*row) for row in rows if row[1][0] != CROWD])
 people_strategy = st.lists(st.integers(0, 3), min_size=len(NAMES + OTHERS), max_size=len(NAMES + OTHERS)).map(lambda numbers: [
     [label for label, number in zip(NAMES + OTHERS, numbers, strict=True) if number == person] for person in range(4)])
 
@@ -400,16 +410,20 @@ class CastPropertyTests(unittest.TestCase):
     @given(windows=st.lists(true_rows_strategy, min_size=2, max_size=4), clear=st.booleans())
     @example(windows=[[["THE OLD MAN", "MABEL", "HART"]], [["MABEL"], ["THE OLD MAN", "TOBY HART"]]], clear=False)
     @example(windows=[[["THE OLD MAN", "MABEL", "HART"]], [[GUARD, "MABEL"], ["THE OLD MAN", "TOBY HART", "HART"]]], clear=False)
+    @example(windows=[[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART", "MABEL", "HART"]]], clear=False)
+    @example(windows=[[["CLARA HART", "HART", GUARD]], [[GUARD, "TOBY", "HART"]]], clear=False)
+    @example(windows=[[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART"]], [[GUARD, "CLARA HART", "MABEL", "HART"]]], clear=False)
     def test_true_rows_never_join_two_relatives(self, windows, clear):
-        """A row that a family name leads is not in this test. Such a row can be about each of the relatives."""
-        rows = [[*{name: aliases for name, *aliases in window if name != "HART"}.items()] for window in windows]
-        cast, _, _, _ = build_parts(rows, ENGLISH, RELATIVES, clear)
+        """HART comes after a name of its own in each row: THE GUARD [HART, TOBY] can be about each of the relatives. No row
+        belongs to A MAN IN THE CROWD, because such a row takes the same way as in a whole-book build."""
+        cast, _, _, _ = build_parts([[(name, aliases) for name, *aliases in window] for window in windows], ENGLISH, RELATIVES, clear)
         for group in get_groups(cast):
-            self.assertLessEqual(sum(not group.isdisjoint({*person} - {"HART"}) for person in RELATIVES), 1, cast)
+            self.assertLessEqual(sum(not group.isdisjoint(person) for person in RELATIVES), 1, cast)
 
     @given(windows=st.lists(rows_strategy, min_size=1, max_size=4), seed=st.integers(0, 999))
     @example(windows=[[("TOBY", [TALL])], [("THE OLD MAN", [GUARD])], [(GUARD, [TALL])]], seed=1)
     @example(windows=[[("THE DOCTOR", ["THE CAPTAIN"])], [("TOBY", ["THE DOCTOR"])], [("MILES", ["THE CAPTAIN"])]], seed=1)
+    @example(windows=[[("TOBY", []), (GUARD, ["TOBY"]), (GUARD, ["MILES"])]], seed=0)
     def test_the_order_of_the_rows_changes_nobody(self, windows, seed):
         cast, labels, rows = [], {}, []
         for number, window in enumerate(windows):

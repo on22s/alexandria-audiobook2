@@ -1285,13 +1285,14 @@ def _get_reply_rows(reply, cast, people, near_names, text):
             item = forms[0] if len(forms) == 1 else None
         # The row says that GRETA, whom the build knows, and FRAU KELLER are one landlady. That counts if an earlier part
         # had the landlady with GRETA, or if the new name is a form of each name of GRETA. Else the two stay apart.
-        # HART next to TOBY HART doesn't count. A relative can have that name too.
+        # Only the person's name in the cast counts. HART can be an alias of CLARA and the family name of TOBY too.
         its_names = [label for label in (item["name"], *item["aliases"]) if _get_label_kind(label, text) == "name"] if item else []
         its_keys = {*map(get_speaker_identity_key, its_names)}
-        strange = [key for key in leads if its_names and key not in known and (near.isdisjoint(its_keys) or all(
-                       _is_part_of(label, own[key]) for label in its_names if get_speaker_identity_key(label) in leads))
+        cast_name = get_cast_name(item) if its_names else None
+        strange = [key for key in leads if its_names and known.get(key) is not item and (cast_name not in own or key not in known and (
+                       near.isdisjoint(its_keys) or _is_part_of(own[cast_name], own[key])))
                    and not all(_is_form_of(label, own[key]) for label in its_names)]
-        lead = next((label for label in its_names if get_speaker_identity_key(label) == get_cast_name(item)), own[name])
+        lead = next((label for label in its_names if get_speaker_identity_key(label) == cast_name), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
         if strange:
             named.append({**row, "name": own[strange[0]], "aliases": [own[key] for key in strange[1:]]})
@@ -1340,9 +1341,9 @@ def _get_people(cast, rows, answers, labels, text):
     home = {key: number for number, keys in enumerate(people) for key in keys}
     owners = {key: set() for key in labels if key not in home and kind[key] not in ("name", "closed")}
     near, claims = _get_row_links(rows)
-    led = {}
+    led = {}        # A reply can have two rows for THE GUARD.
     for number, (reply, row) in enumerate(rows):
-        led.setdefault(row[0], {})[reply] = number
+        led.setdefault(row[0], {}).setdefault(reply, []).append(number)
 
     told = {}
     for one, other, answer in answers:
@@ -1359,7 +1360,8 @@ def _get_people(cast, rows, answers, labels, text):
     def fits(key, number):
         """True if nothing tells the label and the person apart. THE GUARD [TOBY] next to MILES [] says only that Toby is not Miles."""
         return not any(key != other and (has_answer({key}, {other}, "two people") or any(
-            reply in led.get(other, ()) and named[row] <= {number} for reply, row in led.get(key, {}).items())) for other in people[number])
+            reply in led.get(other, ()) and any(named[row] <= {number} for row in its_rows)
+            for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
     def is_proof(key, row):
         """True if ``key`` tells whom the row is about. Not if two descriptions claim it: they can be one family."""
@@ -2298,8 +2300,11 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     people_labels = [(item["name"], *item["aliases"]) for item in people]
     with_name = {get_speaker_identity_key(label) for its_labels in people_labels
                  if any(_get_label_kind(label, text) == "name" for label in its_labels) for label in its_labels}
-    dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and get_speaker_identity_key(alias) in with_name
-                and is_group_mention(name) and _get_label_kind(alias, text) != "name" else reason) for alias, name, reason in dropped]
+    in_crowd = {(alias, row["name"]) for reply in replies for row in reply if is_group_mention(row["name"]) for alias in row["aliases"]
+                if get_speaker_identity_key(alias) in with_name and _get_label_kind(alias, text) != "name"}
+    dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and (alias, name) in in_crowd else reason)
+               for alias, name, reason in dropped]
+    replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text)
     return cast, windows, dropped
 
