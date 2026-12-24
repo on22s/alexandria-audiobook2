@@ -1789,6 +1789,7 @@
   "error.preparer.missing_model": "Enter the path of the primary GGUF model under Advanced. The Preparer needs it for every book.",
   "error.preparer.missing_runtime": "Preparer needs an interpreter with torch and llama-cpp; re-run Install to create preparer_env.",
   "error.preparer.missing_script": "Preparer is not installed; re-run Install.",
+  "error.preparer.missing_speaker_packages": "Speaker detection is not available: the Preparer does not have all the packages for it (pyannote.audio and intervaltree). On Linux with an AMD card, click Update in Pinokio to add them. On other computers, the installer cannot add them yet. Leave Speaker Diarization off.",
   "error.preparer.zip_unavailable": "The dataset ZIP could not be published safely; check the server log and retry.",
   "error.prompts.saved_unescaped_braces": "Saved {step} prompt preset \"{preset}\" has single curly braces ({ and }) that are not a supported placeholder ({allowed}). Open Setup, double any JSON example braces like {{ and }} (or switch back to Default), save Setup, and try again.",
   "error.prompts.step.single_pass": "Single-pass",
