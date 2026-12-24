@@ -262,9 +262,9 @@ class ProfileTests(unittest.TestCase):
 
         configured = hypothesis_profile.given_test_settings(
             test_property_dialogue_spans)
-        # 11 direct @given methods + 9 well-formed + 9 inch-mark per-convention
+        # 12 direct @given methods + 9 well-formed + 9 inch-mark per-convention
         # properties must all be surfaced and bound to ACTIVE_SETTINGS.
-        self.assertEqual(11 + 2 * len(PAIRED), len(configured), sorted(configured))
+        self.assertEqual(12 + 2 * len(PAIRED), len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

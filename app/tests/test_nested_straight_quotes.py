@@ -154,14 +154,118 @@ class NestedStraightQuoteTests(unittest.TestCase):
                          [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_a_long_run_of_marks_is_read_in_linear_time(self):
-        # Four times the text took sixteen times as long: about 3 s here.
+        # Measure growth over a deterministic sample of the 753 1-3 sign
+        # straight-quote patterns (4x input size: linear ~4x, quadratic ~16x).
+        import itertools
         import time
-        for unit in ('\u2014"', '"/', '"[', '\n\n"'):
-            with self.subTest(unit=unit):
-                text = (unit * 12000)[:12000]
+
+        alphabet = ('"', "\u2014", "-", ".", ",", "\u2026", "(", "a", " ", "'",
+                    "[", "1", "_", "\n", "/", "\u300d")
+        all_753 = [
+            "".join(pat)
+            for length in (1, 2, 3)
+            for pat in itertools.product(alphabet, repeat=length)
+            if '"' in pat
+        ]
+        self.assertEqual(753, len(all_753))
+        sample = list(dict.fromkeys(
+            ['\u2014"', '"/', '"[', '\n\n"', '\u2014"-', '\u2014"/'] + all_753[::10]
+        ))
+
+        def measure(size):
+            total = 0.0
+            worst = 0.0
+            worst_pat = ""
+            for unit in sample:
+                text = (unit * (size // len(unit) + 1))[:size]
                 began = time.process_time()
                 spoken_spans(text, "paired_quotes")
-                self.assertLess(time.process_time() - began, 1.0)
+                elapsed = time.process_time() - began
+                total += elapsed
+                if elapsed > worst:
+                    worst = elapsed
+                    worst_pat = unit
+            return total, worst, worst_pat
+
+        small_total, _small_worst, _ = measure(1000)
+        large_total, large_worst, worst_pat = measure(4000)
+        self.assertLess(
+            large_total,
+            8.0 * max(small_total, 0.04),
+            f"super-linear growth across {len(sample)}/753 patterns: "
+            f"1k={small_total:.3f}s 4k={large_total:.3f}s worst={worst_pat!r} ({large_worst:.3f}s)",
+        )
+        self.assertLess(
+            large_worst,
+            0.25,
+            f"slow pattern {worst_pat!r} took {large_worst:.3f}s at 4000 chars",
+        )
+        # Also verify linear growth on the all-reopen / mostly-neutral patterns at 2k vs 8k.
+        for unit in ('\n\n"', '\n"\n', '\u2014"'):
+            began = time.process_time()
+            spoken_spans((unit * (2000 // len(unit) + 1))[:2000], "paired_quotes")
+            t2 = time.process_time() - began
+            began = time.process_time()
+            spoken_spans((unit * (8000 // len(unit) + 1))[:8000], "paired_quotes")
+            t8 = time.process_time() - began
+            self.assertLess(
+                t8,
+                8.0 * max(t2, 0.015),
+                f"super-linear growth on {unit!r}: 2k={t2:.3f}s 8k={t8:.3f}s",
+            )
+
+    def test_unspaced_cjk_note_marks_comma_dashes_and_inner_space_stay_intact(self):
+        cases = (
+            ('"高塔在春天倒了。"[4]向导停下脚步。"没有人受伤。"12', ["高塔在春天倒了。", "没有人受伤。"]),
+            ('"高塔在春天倒了。"4向导停下脚步。"没有人受伤。"12', ["高塔在春天倒了。", "没有人受伤。"]),
+            ('"高塔在春天倒了。"*向导停下脚步。"没有人受伤。"', ["高塔在春天倒了。", "没有人受伤。"]),
+            ('他看了看日历。"4月1日出发。"他说。', ["4月1日出发。"]),
+            ('"好吧，"——他说——"我们走吧。"', ["好吧，", "我们走吧。"]),
+            ('"待って、"――彼女が叫んだ――"まだ早い。"', ["待って、", "まだ早い。"]),
+            ('"塔は春に崩れた。"[4]案内人は黙った。"けが人はいなかった。"12', ["塔は春に崩れた。", "けが人はいなかった。"]),
+            ('但是"差不多 "的事實又發生了，因爲他根據了他的"差不多說"，', ["差不多", "差不多說"]),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_japanese_single_newline_lost_closer_does_not_invert_following_narration(self):
+        text = (
+            '"今夜ここへ来た"\n'
+            '"一人なのか"\n'
+            '"いいや\n'
+            '"それじゃ駄目だ"\n'
+            '"どうして"\n'
+            '"もう九時だ"と時計を見て言ったが"灯りを消せ"\n'
+            'おれは机の上の灯りを消して黙って待った。\n'
+            '"来たぞ"\n"静かにしろ"'
+        )
+        got = [text[a:b] for a, b in spoken_spans(text, "paired_quotes")]
+        self.assertIn("もう九時だ", got)
+        self.assertIn("灯りを消せ", got)
+        self.assertIn("来たぞ", got)
+        self.assertFalse(any("時計を見て" in span or "机の上の灯り" in span for span in got), got)
+
+    def test_doubled_opening_mark_skips_duplicate_while_keeping_real_nested_start(self):
+        for text, expected in (
+            ('""And so I went home," he said.\n\n"Why?" she asked.', ["And so I went home,", "Why?"]),
+            ('""And so I went home," he said. She frowned. "Why?"', ["And so I went home,", "Why?"]),
+            ('Clara looked up and said: ""Bring the lantern."\nTom answered: "I have it ready."',
+             ["Bring the lantern.", "I have it ready."]),
+            ('""Never!" he cried." She sighed. "Oh."', ['"Never!" he cried.', "Oh."]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_hindi_danda_and_arabic_semicolon_closers_stay_intact(self):
+        for text, expected in (
+            ('"मीनार गिर गई।"[4] गाइड रुका। "कोई चोट नहीं।" उसने कहा।', ["मीनार गिर गई।", "कोई चोट नहीं।"]),
+            ('"रास्ता साफ है।"—मीरा ने कहा—"चलो चलते हैं।"', ["रास्ता साफ है।", "चलो चलते हैं।"]),
+            ('"الطريق مفتوح؛" قالت سلمى. "لنمض الآن."', ["الطريق مفتوح؛", "لنمض الآن."]),
+            ('"انتظر!"—صاحت—"ليس بعد."', ["انتظر!", "ليس بعد."]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_a_paragraph_that_starts_on_a_stop_is_part_of_the_speech(self):
         for start in (".45 men came", "?Quick as the squadrons fell"):
@@ -210,10 +314,10 @@ class NestedStraightQuoteTests(unittest.TestCase):
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
 
-    def test_crlf_hard_wrapped_cjk_opener_keeps_neutral_shape(self):
-        text = '"走吧 "她問道"\r\n"走吧\r\n"寫著是'
+    def test_hard_wrapped_cjk_opener_keeps_neutral_shape(self):
+        text = '"Go." 他寫著是"\n賈氏宗祠" "No."'
         self.assertEqual(
-            ["她問道"],
+            ["Go.", "賈氏宗祠", "No."],
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
 
