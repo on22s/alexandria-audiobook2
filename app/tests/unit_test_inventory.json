@@ -7620,6 +7620,7 @@
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_load_epub_decides_hidden_from_the_xml_walk_not_an_html_scan"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_load_epub_hidden_script_only_is_not_entirely_hidden"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_load_epub_hidden_void_only_document_is_not_entirely_hidden"
+    , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_load_epub_omits_complete_doctype_subset_and_keeps_body_text_on_malformed_xhtml"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_malformed_text_html_omits_hidden_text"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_malformed_xhtml_keeps_hidden_text_in_the_html_projection"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_malformed_xhtml_keeps_its_ruby_and_graphic_reading"
@@ -8689,6 +8690,7 @@
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_every_japanese_result_names_its_package"
     , "tests.test_experiment_language_packages.OpenJTalkVersionsTest.test_two_packages_in_one_folder_are_refused"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_every_package_an_experiment_asks_for_has_a_pin"
+    , "tests.test_experiment_language_packages.RequirementFilesTest.test_experiments_and_preparer_pins_support_python_314_and_stay_aligned"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_the_app_does_not_install_them"
     , "tests.test_experiment_language_packages.RequirementFilesTest.test_the_tests_use_the_versions_the_experiments_use"
   ]
@@ -8862,8 +8864,10 @@
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_failed_descriptor_wrapping_closes_its_owned_descriptor"
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_head_ranges_if_range_and_pathsend_keep_the_pinned_generation"
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_multiple_readers_keep_old_identity_while_new_output_keeps_source_identity"
+    , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_pinned_stream_never_reopens_unlinked_path"
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_readers_keep_original_bytes_during_replace_and_backup_publication"
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_refused_alias_or_hardlink_never_enters_native_replacement"
+    , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_refused_and_excessive_ranges_and_the_background_task"
     , "tests.test_export_download_sharing.ExportDownloadSharingTests.test_refused_publication_preserves_old_and_pending_bytes"
   ]
   , "test_export_frame_timeline": [
@@ -12823,6 +12827,7 @@
     , "tests.test_local_unit_shards.LocalAggregationTests.test_missing_receipt_counter_is_unknown_not_zero"
     , "tests.test_local_unit_shards.LocalAggregationTests.test_missing_shard_is_not_a_successful_partial_run"
     , "tests.test_local_unit_shards.LocalAggregationTests.test_missing_test_dependencies_are_named_before_shards_start"
+    , "tests.test_local_unit_shards.LocalAggregationTests.test_python_version_markers_in_test_requirements_select_active_pin_only"
     , "tests.test_local_unit_shards.LocalAggregationTests.test_windows_environment_keeps_hidden_drive_state_and_clears_git_routing"
     , "tests.test_local_unit_shards.LocalAggregationTests.test_wrong_test_dependency_version_is_refused"
     , "tests.test_local_unit_shards.LocalVerifierRouteTests.test_ci_shard_keeps_legacy_path_even_when_ready_selects_local_default"
@@ -14846,6 +14851,8 @@
   ]
   , "test_pcm_mux_worker": [
     "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_diagnostic_reader_failure_stops_real_native_child_without_hanging"
+    , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_every_python_installs_the_pyav_its_mux_profile_names"
+    , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_iter_mux_packets_aligns_trailing_discards_across_lavf_versions"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_native_packets_full_pcm_and_gapless_metadata_match_for_raw_and_mastered"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_output_guard_refuses_before_allowance_is_crossed"
     , "tests.test_pcm_mux_worker.PCMMuxWorkerTests.test_request_refuses_untrusted_shape_and_settings_before_capture_or_spawn"
@@ -18011,6 +18018,7 @@
     , "tests.test_release_verifier.CiEnvParityTests.test_ci_installs_shared_unit_test_requirements_from_app"
     , "tests.test_release_verifier.CiEnvParityTests.test_ci_jobs_declare_bounded_timeouts_consistent_with_shard_gate"
     , "tests.test_release_verifier.CiEnvParityTests.test_ci_runs_the_shared_release_verifier"
+    , "tests.test_release_verifier.CiEnvParityTests.test_ci_workflow_tool_and_runtime_pins_are_current"
     , "tests.test_release_verifier.CiEnvParityTests.test_local_unit_shards_reads_shared_unit_test_requirements"
     , "tests.test_release_verifier.CiEnvParityTests.test_mark_ready_parses_https_and_ssh_origins"
     , "tests.test_release_verifier.CiEnvParityTests.test_mark_ready_requires_current_mergeable_head_and_successful_checks"
