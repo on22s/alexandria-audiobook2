@@ -171,6 +171,35 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
         for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
             self.assert_kept(book, rows[index], book.rows[index], expected)
 
+    def test_non_ascii_and_cjk_speaker_merges_keep_audio(self):
+        before = [
+            {"speaker": "アリス", "text": "朝の駅で待っていた。"},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "アリ", "text": "列車は時間通りに着いた。"},
+            {"speaker": "José", "text": "Buenos días."},
+            {"speaker": "Bob", "text": "Another pause."},
+            {"speaker": "Pepe", "text": "Hasta pronto."},
+        ]
+        after = [
+            {"speaker": "アリス", "text": "朝の駅で待っていた。"},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "アリス", "text": "列車は時間通りに着いた。"},
+            {"speaker": "José", "text": "Buenos días."},
+            {"speaker": "Bob", "text": "Another pause."},
+            {"speaker": "José", "text": "Hasta pronto."},
+        ]
+        voices = {
+            "アリス": dict(PRESET),
+            "アリ": {**PRESET, "ref_text": "stale"},
+            "José": dict(SERENA),
+            "Pepe": {**SERENA, "character_style": ""},
+            "Bob": dict(PRESET),
+        }
+        book = self.seed_book(before, voices)
+        rows = self.publish_review(book, after, {"アリ": "アリス", "Pepe": "José"})
+        for index, expected in ((0, "アリス"), (1, "Bob"), (2, "アリス"), (3, "José"), (4, "Bob"), (5, "José")):
+            self.assert_kept(book, rows[index], book.rows[index], expected)
+
     def test_chain_a_to_b_to_c_keeps_all_same_sound_lines(self):
         before = [
             {"speaker": "A", "text": "First line."},

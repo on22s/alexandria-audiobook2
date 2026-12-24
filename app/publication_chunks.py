@@ -2,6 +2,7 @@
 from collections import Counter
 from dataclasses import asdict
 import logging
+import math
 from pathlib import Path
 
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
@@ -135,7 +136,10 @@ def _require_valid_voice_card(card):
         if value is not None and not isinstance(value, str):
             raise ValueError(f'Damaged {field} on voice card')
     seed = card.get('seed')
-    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, (int, float, str))):
+    if seed is not None and (
+            isinstance(seed, bool)
+            or not isinstance(seed, (int, float, str))
+            or (isinstance(seed, float) and not math.isfinite(seed))):
         raise ValueError('Damaged seed on voice card')
 
 
