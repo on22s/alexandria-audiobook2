@@ -412,19 +412,19 @@ class WindowsStageDirectory:
             raise StageDirectoryChanged('Staging recovery guard requires explicit recovery')
         self._remove_children(self.path, retained_names, 0, admitted_children)
 
-    def open_owner_stream(self, *, create=False):
+    def _open_owner_stream_at(self, base, *, create=False):
         self.check()
-        guard = _Handle(self.api, self.path / OWNER_FILE, create=create)
+        guard = _Handle(self.api, base / OWNER_FILE, create=create)
         stream = None
         try:
             info = guard.information()
             if info.attributes & (0x10 | 0x400) or info.links != 1:
                 raise StageDirectoryChanged('Unsafe staging owner lock')
-            stream = (self.path / OWNER_FILE).open('r+b')
+            stream = (base / OWNER_FILE).open('r+b')
             opened = os.fstat(stream.fileno())
             if (opened.st_dev, opened.st_ino) != _identity(info):
                 raise StageDirectoryChanged('Staging owner lock was replaced')
-            self.check_owner_stream(stream)
+            self.check_owner_stream(stream, base=base)
             return stream
         except BaseException:
             if stream is not None:
@@ -438,14 +438,17 @@ class WindowsStageDirectory:
                     stream.close()
                 raise
 
+    def open_owner_stream(self, *, create=False):
+        return self._open_owner_stream_at(self.path, create=create)
+
     def read_marker_bytes(self, limit):
         return self._read_metadata('.export-staging.json', limit)[0]
 
-    def _read_metadata(self, name, limit):
+    def _read_metadata(self, name, limit, *, base=None):
         if type(limit) is not int or not 0 < limit <= 4096:
             raise ValueError('Invalid staging marker read limit')
         self.check()
-        path = self.path / name
+        path = (self.path if base is None else base) / name
         guard = _Handle(self.api, path)
         try:
             info = guard.information()
@@ -500,23 +503,148 @@ class WindowsStageDirectory:
                 raise StageDirectoryChanged('Staging marker replaced during creation')
         self.check()
 
-    def check_owner_stream(self, stream):
+    def check_owner_stream(self, stream, *, base=None):
         self.check()
-        opened, named = os.fstat(stream.fileno()), (self.path / OWNER_FILE).lstat()
+        root = self.path if base is None else base
+        opened, named = os.fstat(stream.fileno()), (root / OWNER_FILE).lstat()
         if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_size > 4096
                 or not stat.S_ISREG(named.st_mode) or named.st_nlink != 1
                 or getattr(named, 'st_file_attributes', 0) & 0x400
                 or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
             raise StageDirectoryChanged('Unsafe or replaced staging owner lock')
 
+    @staticmethod
+    def _has_staging_metadata(path):
+        for name in ('.export-staging.json', OWNER_FILE, RECOVERY_FILE):
+            try:
+                (path / name).lstat()
+            except FileNotFoundError:
+                continue
+            return True
+        return False
+
+    def _check_nested_handle(self, handle, expected):
+        self.check()
+        info = handle.information()
+        if (not info.attributes & 0x10 or info.attributes & 0x400
+                or _identity(info) != expected):
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+
+    def _retire_nested_stage(self, nested_path, nested_handle, nested_expected, depth):
+        """Retire a verified abandoned nested public stage while holding its lock.
+
+        Mirrors export_staging.py: only a known hidden staging prefix whose
+        marker matches this exact parent, has no recovery guard or rollback
+        backup, and whose owner lock can be acquired non-blocking may be
+        removed. Any live, foreign, torn, or guarded nested stage fails closed
+        without touching its payload or outer siblings.
+        """
+        from export_staging import (MARKER, MAX_MARKER_BYTES, OWNER_LOCK, _candidate,
+                                    _matches_parent, decode_staging_marker,
+                                    owner_identity_matches)
+        from utils import file_lock
+
+        if depth > 64:
+            raise StageDirectoryChanged('Staging cleanup nesting limit exceeded')
+        self._check_nested_handle(nested_handle, nested_expected)
+        kind, prefix = _candidate(nested_path)
+        if kind is None or not prefix.startswith('.'):
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+        if (self.has_recovery_guard(base=nested_path)
+                or self.has_rollback_backup(base=nested_path)):
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+
+        try:
+            (nested_path / MARKER).lstat()
+            marker_present = True
+        except FileNotFoundError:
+            marker_present = False
+
+        if not marker_present:
+            # Crash point: marker was unlinked while owner lock was held, then
+            # the process exited before removing OWNER_FILE. Only an otherwise
+            # empty stage with a non-blocking lockable OWNER_FILE may finish.
+            with os.scandir(nested_path) as entries:
+                names = {entry.name for entry in entries}
+            if names != {OWNER_FILE}:
+                raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+            try:
+                stream = self._open_owner_stream_at(nested_path)
+            except (OSError, ValueError) as error:
+                raise StageDirectoryChanged('Nested staging owner requires explicit recovery') from error
+            try:
+                with file_lock(nested_path / OWNER_LOCK, timeout=0, lock_handle=stream):
+                    self._check_nested_handle(nested_handle, nested_expected)
+                    self.check_owner_stream(stream, base=nested_path)
+                    with os.scandir(nested_path) as entries:
+                        if {entry.name for entry in entries} != {OWNER_FILE}:
+                            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                    opened = os.fstat(stream.fileno())
+                    owner_identity = (opened.st_dev, opened.st_ino)
+            except (TimeoutError, OSError, ValueError) as error:
+                raise StageDirectoryChanged('Nested staging owner requires explicit recovery') from error
+            finally:
+                stream.close()
+            self._unlink_file(OWNER_FILE, base=nested_path, expected_identity=owner_identity)
+            return
+
+        try:
+            raw, _ = self._read_metadata(MARKER, MAX_MARKER_BYTES, base=nested_path)
+        except (OSError, ValueError) as error:
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery') from error
+        marker = decode_staging_marker(raw)
+        if (marker is None or marker['kind'] != kind or marker['prefix'] != prefix
+                or not _matches_parent(marker, nested_path.parent)
+                or marker.get('owner_identity') is None):
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+
+        try:
+            stream = self._open_owner_stream_at(nested_path)
+        except (OSError, ValueError) as error:
+            raise StageDirectoryChanged('Nested staging owner requires explicit recovery') from error
+        try:
+            if not owner_identity_matches(marker, stream):
+                raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+            try:
+                lock = file_lock(nested_path / OWNER_LOCK, timeout=0, lock_handle=stream)
+                lock.__enter__()
+            except TimeoutError as error:
+                raise StageDirectoryChanged('Nested staging owner requires explicit recovery') from error
+            try:
+                self._check_nested_handle(nested_handle, nested_expected)
+                if (self.has_recovery_guard(base=nested_path)
+                        or self.has_rollback_backup(base=nested_path)):
+                    raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                self.check_owner_stream(stream, base=nested_path)
+                if not owner_identity_matches(marker, stream):
+                    raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                if self._read_metadata(MARKER, MAX_MARKER_BYTES, base=nested_path)[0] != raw:
+                    raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                self._remove_children(nested_path, frozenset((MARKER, OWNER_FILE, RECOVERY_FILE)),
+                                      depth, None)
+                self._check_nested_handle(nested_handle, nested_expected)
+                self.check_owner_stream(stream, base=nested_path)
+                if self._read_metadata(MARKER, MAX_MARKER_BYTES, base=nested_path)[0] != raw:
+                    raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                # Retire the public marker while the nested owner lock is held.
+                self._unlink_file(MARKER, base=nested_path)
+            finally:
+                lock.__exit__(None, None, None)
+        finally:
+            stream.close()
+        self._unlink_file(OWNER_FILE, base=nested_path,
+                          expected_identity=tuple(marker['owner_identity']))
+
     def _remove_children(self, path, retained_names, depth, admitted_children=None):
         if depth > 64:
             raise StageDirectoryChanged('Staging cleanup nesting limit exceeded')
         if depth:
-            # A nested stage has an independent owner. Its Windows retirement
-            # protocol is not qualified here, so preserve it before touching
-            # either metadata or payload, including when the marker is torn.
-            for name in ('.export-staging.json', OWNER_FILE, '.export-staging-recovery'):
+            # Direct calls into a nested directory preserve staging metadata
+            # before opening any payload handle; _retire_nested_stage explicitly
+            # retains the verified stage's own metadata files while draining it.
+            for name in ('.export-staging.json', OWNER_FILE, RECOVERY_FILE):
+                if name in retained_names:
+                    continue
                 try:
                     (path / name).lstat()
                 except FileNotFoundError:
@@ -529,32 +657,54 @@ class WindowsStageDirectory:
             pass
         else:
             raise StageDirectoryChanged('Nested export registry requires explicit recovery')
+        nested_names = []
+        regular_names = []
         with os.scandir(path) as entries:
             for entry in entries:
                 if entry.name in retained_names:
                     continue
                 if entry.name == DIRECTORY:
                     raise StageDirectoryChanged('Nested export registry requires explicit recovery')
-                self.check()
-                if admitted_children is None:
-                    before = os.stat(path / entry.name, follow_symlinks=False)
-                    expected = before.st_dev, before.st_ino
-                else:
-                    names = (path / entry.name).relative_to(self.path).parts
-                    expected = admitted_children.get(names)
-                    if expected is None:
-                        raise StageDirectoryChanged('Staging child was not admitted at creation')
-                child = _Handle(self.api, path / entry.name, delete=True)
+                child_path = path / entry.name
                 try:
-                    info = child.information()
-                    if _identity(info) != expected:
-                        raise StageDirectoryChanged('Staging child was replaced')
-                    if info.attributes & 0x10 and not info.attributes & 0x400:
-                        self._remove_children(path / entry.name, frozenset(), depth + 1,
+                    child_stat = os.stat(child_path, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                is_plain_dir = (stat.S_ISDIR(child_stat.st_mode)
+                                and not getattr(child_stat, 'st_file_attributes', 0) & 0x400)
+                if is_plain_dir and self._has_staging_metadata(child_path):
+                    nested_names.append(entry.name)
+                else:
+                    regular_names.append(entry.name)
+        # Retire nested stages before touching outer payloads so a live, torn,
+        # or foreign nested stage fails closed without deleting outer siblings.
+        for name in (*nested_names, *regular_names):
+            self.check()
+            child_path = path / name
+            if admitted_children is None:
+                before = os.stat(child_path, follow_symlinks=False)
+                expected = before.st_dev, before.st_ino
+            else:
+                names = child_path.relative_to(self.path).parts
+                expected = admitted_children.get(names)
+                if expected is None:
+                    raise StageDirectoryChanged('Staging child was not admitted at creation')
+            child = _Handle(self.api, child_path, delete=True)
+            try:
+                info = child.information()
+                if _identity(info) != expected:
+                    raise StageDirectoryChanged('Staging child was replaced')
+                if info.attributes & 0x10 and not info.attributes & 0x400:
+                    if self._has_staging_metadata(child_path):
+                        if admitted_children is not None:
+                            raise StageDirectoryChanged('Nested staging owner requires explicit recovery')
+                        self._retire_nested_stage(child_path, child, expected, depth + 1)
+                    else:
+                        self._remove_children(child_path, frozenset(), depth + 1,
                                               admitted_children)
-                    child.delete()
-                finally:
-                    child.close()
+                child.delete()
+            finally:
+                child.close()
 
     def unlink(self, name):
         if not _member(name):
@@ -580,27 +730,30 @@ class WindowsStageDirectory:
             raise StageDirectoryChanged('Staging recovery guard is missing')
         self._unlink_file(name)
 
-    def _unlink_file(self, name):
-        child = _Handle(self.api, self.path / name, delete=True)
+    def _unlink_file(self, name, *, base=None, expected_identity=None):
+        child = _Handle(self.api, (self.path if base is None else base) / name, delete=True)
         try:
             info = child.information()
-            if info.attributes & 0x10:
+            if info.attributes & (0x10 | 0x400):
                 raise StageDirectoryChanged('Staging metadata is a directory')
+            if expected_identity is not None and _identity(info) != expected_identity:
+                raise StageDirectoryChanged('Staging metadata was replaced')
             child.delete()
         finally:
             child.close()
 
-    def has_rollback_backup(self):
+    def has_rollback_backup(self, *, base=None):
         self.check()
+        root = self.path if base is None else base
         try:
-            guard = _Handle(self.api, self.path / 'old')
+            guard = _Handle(self.api, root / 'old')
         except FileNotFoundError:
             return False
         try:
             info = guard.information()
             if not info.attributes & 0x10 or info.attributes & 0x400:
                 return True
-            with os.scandir(self.path / 'old') as entries:
+            with os.scandir(root / 'old') as entries:
                 populated = next(entries, None) is not None
             self.check()
             return populated
@@ -613,10 +766,11 @@ class WindowsStageDirectory:
             raise StageDirectoryChanged('Staging recovery guard requires explicit recovery')
         self.stage.delete()
 
-    def has_recovery_guard(self):
+    def has_recovery_guard(self, *, base=None):
         self.check()
+        root = self.path if base is None else base
         try:
-            (self.path / '.export-staging-recovery').lstat()
+            (root / '.export-staging-recovery').lstat()
         except FileNotFoundError:
             return False
         return True

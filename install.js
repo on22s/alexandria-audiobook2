@@ -172,18 +172,17 @@ module.exports = {
       message: "uv cache clean"
     }
   }, ...get_environment_steps("app"), {
-    when: "{{!exists('whisper.cpp')}}",
+    // Finish an interrupted whisper.cpp clone without re-fetching a complete
+    // checkout or deleting user changes, and check whether the model needs
+    // downloading before calling fs.download (#3849).
     method: "shell.run",
     params: {
-      message: [
-        "git init whisper.cpp",
-        `git -C whisper.cpp remote add origin ${whisperAssets.source_repo}`,
-        `git -C whisper.cpp fetch --depth 1 origin ${whisperAssets.source_commit}`,
-        "git -C whisper.cpp checkout --detach FETCH_HEAD"
-      ]
+      venv: "app/env",
+      message: "python tools/verify_whisper_assets.py --prepare",
+      on: [{ event: "/whisper_model_status: download/" }]
     }
   }, {
-    when: "{{!exists('models/whisper.cpp/ggml-small.en.bin')}}",
+    when: "{{input.event}}",
     method: "fs.download",
     params: {
       url: `https://huggingface.co/${whisperAssets.model_repo}/resolve/${whisperAssets.model_revision}/${whisperAssets.model_filename}`,

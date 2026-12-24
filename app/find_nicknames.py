@@ -81,12 +81,24 @@ def _prompt_char_budget(context_length, max_tokens, system_chars):
     return budget
 
 
+def _is_damaged_entry(e):
+    """Whether this row is left out. The line counts leave out the same rows (get_script_line_counts)."""
+    return (not isinstance(e, dict) or not isinstance(e.get("speaker") or e.get("type") or "", str)
+            or not isinstance(e.get("text") or "", str))
+
+
 def _entry_speaker(e):
-    return (e.get("speaker") or e.get("type") or "").strip()
+    if not isinstance(e, dict):
+        return ""
+    speaker = e.get("speaker") or e.get("type")  # as get_script_line_counts reads it
+    return speaker.strip() if isinstance(speaker, str) else ""
 
 
 def _entry_text(e):
-    return (e.get("text") or "").strip()
+    if not isinstance(e, dict):
+        return ""
+    text = e.get("text")
+    return text.strip() if isinstance(text, str) else ""
 
 
 def _fold_name_words(text):
@@ -323,6 +335,10 @@ def find_nicknames(client, model_name, entries, existing_aliases=None,
         raise ValueError("Nickname concurrency must be a positive integer")
     trusted_aliases = get_validated_alias_graph({} if existing_aliases is None else existing_aliases)
     existing_aliases = trusted_aliases
+    damaged = sum(map(_is_damaged_entry, entries))
+    if damaged:
+        print(f"WARNING: {damaged} script line(s) have a damaged speaker name or text, so they were left out. "
+              "A character who speaks only there is not in the result.")
     speakers, samples, cooccur = collect_context(entries)
     if len(speakers) < 2:
         return {}, {}
