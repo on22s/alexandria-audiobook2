@@ -529,6 +529,7 @@
     "'Source preview is unavailable for this file format; inspect the extracted text in Script instead.'",
     "'Source preview is unavailable for this saved book: no retained original prose is linked to its saved script, and the annotated JSON is not original prose. Inspect the saved script in Script instead.'",
     "'Source upload storage limit reached.'",
+    "'Speaker detection is not available: the Preparer does not have all the packages for it (pyannote.audio and intervaltree). On Linux with an AMD card, click Update in Pinokio to add them. On other computers, the installer cannot add them yet. Leave Speaker Diarization off.'",
     "'Speaker diarization requires a Hugging Face token with Community-1 access.'",
     "'Speaker is not present in the active script'",
     "'Speaker is not present in the active script'",

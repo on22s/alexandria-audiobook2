@@ -81,6 +81,7 @@ class PreparerDualDecodeTests(unittest.TestCase):
                      patch.object(p, 'resolve_cuda_device', return_value='cpu'), \
                      patch.object(p, 'log_torch_info'), \
                      patch.object(p, 'mark_artifact_complete') as receipt, \
+                     patch.object(p, 'get_missing_speech_model_message', return_value=None), \
                      patch.object(p, 'choose_and_transcribe', side_effect=fail):
                     with self.assertLogs('alexandria', 'ERROR') as logs:
                         self.assertEqual(1, p.main())
@@ -103,7 +104,7 @@ class PreparerDualDecodeTests(unittest.TestCase):
                     output = command[-1]
                     Path(output).write_bytes(b'partial raw output')
                     raise subprocess.CalledProcessError(1, command)
-                with patch.object(sys, 'argv', ['preparer', '--audio', 'source.wav', '--phase', 'asr']), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_preparer_logging', return_value='fixture.log'), patch.object(p, 'get_run_identity', return_value={}), patch.object(p, 'ensure_run_manifest'), patch.object(p, 'validate_scratch_path'), patch.object(p, '_wav_overflow_info', return_value=(True, 601, 1)), patch.object(p, '_lazy_import_torch'), patch.object(p, 'resolve_cuda_device', return_value='cpu'), patch.object(p, 'log_torch_info'), patch.object(p, 'mark_artifact_complete') as receipt, patch.object(p.subprocess, 'run', side_effect=fail), patch.object(p, 'choose_and_transcribe') as transcribe:
+                with patch.object(sys, 'argv', ['preparer', '--audio', 'source.wav', '--phase', 'asr']), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_preparer_logging', return_value='fixture.log'), patch.object(p, 'get_run_identity', return_value={}), patch.object(p, 'ensure_run_manifest'), patch.object(p, 'validate_scratch_path'), patch.object(p, '_wav_overflow_info', return_value=(True, 601, 1)), patch.object(p, '_lazy_import_torch'), patch.object(p, 'resolve_cuda_device', return_value='cpu'), patch.object(p, 'log_torch_info'), patch.object(p, 'mark_artifact_complete') as receipt, patch.object(p.subprocess, 'run', side_effect=fail), patch.object(p, 'get_missing_speech_model_message', return_value=None), patch.object(p, 'choose_and_transcribe') as transcribe:
                     with self.assertLogs('alexandria', 'ERROR') as logs:
                         self.assertEqual(1, p.main())
                     self.assertIn('returned non-zero exit status 1', '\n'.join(logs.output))

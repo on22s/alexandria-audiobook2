@@ -134,6 +134,7 @@ class PreparerM4aInputTests(unittest.TestCase):
                      patch.object(preparer, "resolve_cuda_device", return_value="cpu"), \
                      patch.object(preparer, "log_torch_info"), \
                      patch.object(preparer, "mark_artifact_complete"), \
+                     patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
                      patch.object(preparer, "choose_and_transcribe", side_effect=fake_transcribe), \
                      patch.object(preparer, "clear_vram"):
                     rc = preparer.main()
@@ -376,6 +377,7 @@ class PreparerM4aInputTests(unittest.TestCase):
                 "with patch.object(p, '_lazy_import_torch'), \\\n"
                 "     patch.object(p, 'resolve_cuda_device', return_value='cpu'), \\\n"
                 "     patch.object(p, 'log_torch_info'), \\\n"
+                "     patch.object(p, 'get_missing_speech_model_message', return_value=None), \\\n"
                 "     patch.object(p, 'choose_and_transcribe', side_effect=fake), \\\n"
                 "     patch.object(p, 'clear_vram'):\n"
                 "    sys.exit(p.main())\n",
