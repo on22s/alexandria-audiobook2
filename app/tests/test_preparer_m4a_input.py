@@ -247,6 +247,22 @@ class PreparerM4aInputTests(unittest.TestCase):
                     self.assertEqual(1, len(warnings))
                     self.assertIn("of 30.0s could be read", warnings[0])
 
+    def test_wav_header_length_ignores_only_the_sizes_that_mean_unknown(self):
+        info = {"format": "WAV", "subtype": "PCM_16", "samplerate": 44100, "channels": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "book.wav")
+            for size, chunk, changed, known in (
+                    (0x7FFFEFFF, b"", {}, True), (0x7FFFF000, b"", {}, False), (0x7FFFFFFF, b"", {}, False),
+                    (0x80000000, b"", {}, True), (0xC0000000, b"", {}, True), (0xFFFFFEFF, b"", {}, True),
+                    (0xFFFFFF00, b"", {}, False), (0xFFFFFFFF, b"", {}, False),
+                    (4000, b"LIST\x03\x00\x00\x00abc\x00", {}, True),  # an odd chunk has one byte of padding
+                    (4000, b"", {"samplerate": 0}, False), (4000, b"", {"channels": 0}, False),
+                    (4000, b"", {"subtype": "MS_ADPCM"}, False), (4000, b"", {"format": "FLAC"}, False)):
+                with self.subTest(size=hex(size), chunk=chunk, changed=changed):
+                    path.write_bytes(b"RIFF\x24\x00\x00\x00WAVE" + chunk + b"data" + size.to_bytes(4, "little"))
+                    seconds = support.preparer.get_declared_wav_duration(str(path), SimpleNamespace(**{**info, **changed}))
+                    self.assertEqual(size / (44100 * 4) if known else 0.0, seconds)
+
     def test_good_vbr_mp3_without_xing_ogg_and_m4a_edit_list_do_not_warn_as_cut(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
