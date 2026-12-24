@@ -92,7 +92,7 @@ uv pip install ebooklib beautifulsoup4 selectolax==1.0.2
 pip install ebooklib beautifulsoup4 selectolax==1.0.2
 ```
 
-对比脚本还会 import `alexandria_alignment.py`（同目录下的兄弟模块），用于源文加载、模糊对齐和专有名词词表。读取 EPUB 时还会用到同目录下的 `epub_html5.py`。这三个文件必须放在一起。
+对比脚本还会 import `alexandria_alignment.py`（同目录下的兄弟模块），用于源文加载、模糊对齐和专有名词词表。读取 EPUB 时还会用到同目录下的 `epub_html5.py`、`epub_html5_helper.py` 和 `app` 文件夹。请把它们都放在一起。
 
 ## 你在 Preparer 里用过 `--source` 吗？
 

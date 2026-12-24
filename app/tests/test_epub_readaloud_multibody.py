@@ -21,8 +21,10 @@ from epub_readaloud import (
     validate_epub_readaloud,
 )
 from routers.script import extract_epub_text
+from tests.test_support import keep_html5_helper
 
 
+setUpModule = keep_html5_helper  # hundreds of books
 XHTML_NS = 'http://www.w3.org/1999/xhtml'
 MULTI_BODY_IDS = ['flow-before', 'first-p', 'flow-between', 'second-p', 'flow-after']
 MULTI_BODY_TEXTS = ['FLOW BEFORE', 'FIRST BODY', 'FLOW BETWEEN', 'SECOND BODY', 'FLOW AFTER']

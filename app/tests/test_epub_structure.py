@@ -22,6 +22,9 @@ from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
 from tests.test_epub_readaloud_title_prefix import _build, _clips, get_export_book
 from tests.test_epub_readaloud_uri import make_epub2, make_epub3
+from tests.test_support import keep_html5_helper
+
+setUpModule = keep_html5_helper  # hundreds of books
 
 
 def _load_fuzz_common():
@@ -167,7 +170,6 @@ class EpubStructureTests(unittest.TestCase):
         # is a real visible paragraph in all three readers and exports cleanly.
         # Without selectolax, the legacy XML path still treats <head> as metadata
         # and refuses.
-        import epub_html5
         for head in ('head', 'HEAD', 'Head'):
             meta = f'<{head}><p>Meta.</p></{head}>'
             for block, text in ((f'<h1>{meta}<div>Text.</div></h1>', 'Text.'),
@@ -178,7 +180,7 @@ class EpubStructureTests(unittest.TestCase):
                 for aligned in (False, True):
                     with self.subTest(block=block, aligned=aligned):
                         _build(raw, chunks[1:], qwen=aligned)
-                        with patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+                        with patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')):
                             with self.assertRaisesRegex(ValueError, "No unambiguous synchronization .*spoken 'meta'"):
                                 _build(raw, chunks[1:], qwen=aligned)
 

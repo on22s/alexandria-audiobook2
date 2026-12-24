@@ -95,6 +95,12 @@ in another order, the app reads the chapter by the rules above instead. A browse
 the text of a badly nested table, for example. It does the same if `selectolax` isn't installed or
 fails. The import result and the log then name the reason.
 
+`selectolax` runs in a separate process (`epub_html5_helper.py`), because a damaged page can make
+it crash, run for minutes, or fill the memory. The app starts that process at the first HTML
+chapter of a book and ends it after the last one. The rules above read a chapter if the process
+stops, needs more than 10 seconds or 400 MB for it, or cannot start, and if the chapter has more
+than 8 MB. After three such failures, or 60 seconds in total, they read the rest of the book.
+
 The report counts the hidden elements of these media types in the same `hidden_content`
 row. When all text of a book is hidden, `load_epub` refuses it with the same message as
 for XHTML.

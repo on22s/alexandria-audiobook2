@@ -7656,6 +7656,27 @@
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_text_html_wholly_hidden_book_is_refused_by_alignment"
     , "tests.test_epub_hidden_attribute.HtmlMediaTypeHiddenPolicyTests.test_well_formed_text_html_hidden_is_omitted_by_every_reader"
   ]
+  , "test_epub_html5_helper": [
+    "tests.test_epub_html5_helper.BadPageTests.test_a_book_without_html_chapters_starts_no_helper"
+    , "tests.test_epub_html5_helper.BadPageTests.test_a_good_book_uses_one_helper_and_leaves_none"
+    , "tests.test_epub_html5_helper.BadPageTests.test_each_bad_page_ends_only_its_helper"
+    , "tests.test_epub_html5_helper.BadPageTests.test_one_bad_page_in_a_long_book"
+    , "tests.test_epub_html5_helper.BadPageTests.test_ordinary_and_long_pages_go_to_the_parser"
+    , "tests.test_epub_html5_helper.HelperTests.test_a_message_keeps_every_byte_and_its_limit"
+    , "tests.test_epub_html5_helper.HelperTests.test_an_idle_helper_ends_with_the_app_and_ignores_an_interrupt"
+    , "tests.test_epub_html5_helper.HelperTests.test_linux_ends_the_helper_and_writes_no_copy_of_its_memory"
+    , "tests.test_epub_html5_helper.HelperTests.test_macos_ends_a_helper_that_grows_too_much"
+    , "tests.test_epub_html5_helper.HelperTests.test_the_helper_ends_with_the_app_also_while_it_is_busy"
+    , "tests.test_epub_html5_helper.HelperTests.test_the_helper_gets_no_open_file_of_the_app"
+    , "tests.test_epub_html5_helper.HelperTests.test_two_threads_read_two_books_at_once"
+    , "tests.test_epub_html5_helper.HelperTests.test_windows_gives_the_helper_a_job_before_it_gets_a_page"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_book_that_takes_too_long_is_left_to_the_older_code"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_busy_helper_ends_at_the_deadline"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_page_may_not_fill_the_memory"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_page_may_not_grow_too_much_or_be_too_large"
+    , "tests.test_epub_html5_helper.LimitTests.test_after_three_failures_the_older_code_reads_the_rest"
+    , "tests.test_epub_html5_helper.LimitTests.test_the_older_reading_of_a_page_has_the_same_deadline"
+  ]
   , "test_epub_html5_parser": [
     "tests.test_epub_html5_parser.AriaHiddenAndCrossBoundaryTests.test_issue_3756_aria_hidden_follows_html5_nesting_and_foster_parenting"
     , "tests.test_epub_html5_parser.AriaHiddenAndCrossBoundaryTests.test_issue_3758_end_tag_crossing_table_button_select_or_heading"
@@ -7665,8 +7686,6 @@
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_issue_3651_inline_style_rewritten_for_text_html_only_not_strict_xhtml"
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_names_after_classes_and_in_nested_rules"
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_rewriter_lowercases_html_type_selectors_and_preserves_case_sensitive_tokens"
-    , "tests.test_epub_html5_parser.GrowthTests.test_a_long_book_of_ordinary_pages_goes_to_the_parser"
-    , "tests.test_epub_html5_parser.GrowthTests.test_the_older_reader_takes_pages_that_would_grow_too_much"
     , "tests.test_epub_html5_parser.Html5ThreeReaderPropertyTests.test_three_readers_agree_on_spoken_words_for_generated_text_html"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_chapters_own_prefix_neither_refuses_nor_reaches_the_next_book"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_deeply_nested_page_still_exports"
@@ -27191,7 +27210,8 @@
     , "tests.test_windows_read_only_file.ReadOnlyDeleteTests.test_another_refusal_is_reported_as_it_is"
   ]
   , "test_windows_subprocess_job": [
-    "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_close_waits_for_an_inflight_job_query"
+    "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_a_memory_limit_holds_for_each_process_and_a_crash_shows_no_window"
+    , "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_close_waits_for_an_inflight_job_query"
     , "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_close_waits_for_inflight_termination_and_rejects_late_termination"
     , "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_failed_close_retains_the_live_handle_for_retry"
     , "tests.test_windows_subprocess_job.WindowsJobBoundaryTests.test_failed_configuration_closes_unadmitted_job"

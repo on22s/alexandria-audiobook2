@@ -12,8 +12,10 @@ from routers.script import extract_epub_text
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import _build, _clips, get_export_book
 from tests.test_qwen_timing_repair import FAKE, _capability
+from tests.test_support import keep_html5_helper
 
 
+setUpModule = keep_html5_helper  # hundreds of books
 SVG = 'http://www.w3.org/2000/svg'
 XHTML = 'application/xhtml+xml'
 HTML = 'text/html'
@@ -248,7 +250,7 @@ class TextReaderTests(unittest.TestCase):
                 self.assertEqual(drawn, reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
                 self.check_builds(raw, [printed])
                 for aligned in (False, True):
-                    with patch('epub_html5.SELECTOLAX_AVAILABLE', False), \
+                    with patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')), \
                             self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
                         _build(raw, [printed], qwen=aligned)
 
@@ -297,7 +299,7 @@ class TextReaderTests(unittest.TestCase):
         for _, tree in self.check_builds(raw, [shown]):
             self.assertEqual(shown, ''.join(tree.find('.//{*}p').itertext()))
         for aligned in (False, True):
-            with patch('epub_html5.SELECTOLAX_AVAILABLE', False), \
+            with patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')), \
                     self.assertRaisesRegex(ValueError, r"No unambiguous synchronization for spine text: 'See x\.'"):
                 _build(raw, [shown], qwen=aligned)
 
@@ -325,7 +327,8 @@ class TextReaderTests(unittest.TestCase):
         # Only the HTML parser reads a page with an open <br> for the export.
         self.check_builds(broken, ['One two.'])
         for aligned in (False, True):
-            with patch('epub_html5.SELECTOLAX_AVAILABLE', False), self.assertRaisesRegex(ValueError, 'malformed'):
+            with patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')), \
+                    self.assertRaisesRegex(ValueError, 'malformed'):
                 _build(broken, ['One two.'], qwen=aligned)
         # Writing utf-8 over a shorter name must not push a declaration past
         # the size that every reader accepts.

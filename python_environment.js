@@ -125,7 +125,7 @@ const get_environment = (folder, name, rest) => ({
 const preparer = get_environment(__dirname, "preparer_env", {
   user: "the Preparer",
   packages: ["torch", "torchaudio", "transformers", "librosa", "soundfile", "mutagen",
-    "intervaltree", "ebooklib", "bs4", "selectolax", "pyannote.audio"],
+    "intervaltree", "ebooklib", "bs4", "selectolax.lexbor", "pyannote.audio"],
   program: [__dirname, "alexandria_preparer_rocm_compatible.py", "--help"],
   ready: "usage:",
   renewed: [],

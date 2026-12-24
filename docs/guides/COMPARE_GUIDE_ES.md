@@ -97,8 +97,8 @@ pip install ebooklib beautifulsoup4 selectolax==1.0.2
 
 El script compare también importa `alexandria_alignment.py` (un módulo hermano
 en el mismo directorio) para la carga de fuentes, la alineación difusa y el
-léxico de nombres propios. Para leer un EPUB también usa `epub_html5.py`, del
-mismo directorio. Mantén los tres archivos juntos.
+léxico de nombres propios. Para leer un EPUB también usa `epub_html5.py`,
+`epub_html5_helper.py` y la carpeta `app`, del mismo directorio. Mantén todo junto.
 
 ## ¿Usaste `--source` en el preparer?
 

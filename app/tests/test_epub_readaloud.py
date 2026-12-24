@@ -305,7 +305,6 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
             'APPLICATION/XHTML+XML; charset=utf-8')
 
     def test_genuinely_non_xhtml_text_html_chapter_still_refuses(self):
-        import epub_html5
         source = _make_single_chapter_epub(
             'text/html', '<html><body><p>No XHTML namespace.</p></body></html>')
         entries = [{"index": 0, "prepared_text": "No XHTML namespace.",
@@ -316,7 +315,7 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
             audio_filename="audiobook.mp3", script_entries=entries)
         validate_epub_readaloud(built)
         # On legacy fallback (selectolax hidden), the old namespace refusal remains.
-        with mock.patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+        with mock.patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')):
             with self.assertRaisesRegex(
                     ValueError, 'Spine document is not in the XHTML namespace'):
                 build_epub_readaloud(
@@ -324,7 +323,6 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
                     audio_filename="audiobook.mp3", script_entries=entries)
 
     def test_malformed_text_html_chapter_still_refuses(self):
-        import epub_html5
         source = _make_single_chapter_epub(
             'text/html',
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed')
@@ -336,7 +334,7 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
             audio_filename="audiobook.mp3", script_entries=entries)
         validate_epub_readaloud(built)
         # On legacy fallback (selectolax hidden), malformed text/html still refuses.
-        with mock.patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+        with mock.patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')):
             with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
                 build_epub_readaloud(
                     retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",

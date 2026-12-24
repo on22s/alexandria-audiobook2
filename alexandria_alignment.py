@@ -4940,7 +4940,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
                                        for item in manifest.iterfind(f'{opf}item'))
 
 
-def load_epub(path: str | BinaryIO) -> str:
+def load_epub(path: str | BinaryIO, html5_reader=None) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
             "EPUB support requires:\n"
@@ -4948,7 +4948,10 @@ def load_epub(path: str | BinaryIO) -> str:
             "or:\n"
             "  pip install ebooklib beautifulsoup4"
         )
-    from epub_html5 import get_html5_chapter  # it imports this module
+    if html5_reader is None:
+        from epub_html5 import Html5Reader  # it imports this module
+        with Html5Reader() as html5_reader:
+            return load_epub(path, html5_reader)
     validate_epub_archive(path)
     _validate_epub_package_manifest_ids(path)
     book = _read_epub_book(path, options=None, recover_manifest_properties=True,
@@ -4971,7 +4974,7 @@ def load_epub(path: str | BinaryIO) -> str:
             continue
         media_type = getattr(item, 'media_type', '')
         content = getattr(item, 'content', None) or b''
-        chapter = get_html5_chapter(content, media_type, item.get_name())
+        chapter = html5_reader.get_chapter(content, media_type, item.get_name())
         if chapter is not None:
             content, media_type = chapter.xhtml, _XHTML_MEDIA_TYPE
         # ``ebooklib``/lxml decodes a BOM-less UTF-16 chapter as UTF-8, which

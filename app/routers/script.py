@@ -155,8 +155,7 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
-import epub_html5
-from epub_html5 import get_html5_chapter
+from epub_html5 import Html5Reader
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -1441,7 +1440,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     else:
         validate_epub_archive(epub_path, archive_bytes=archive_bytes)
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
-    with zipfile.ZipFile(source, 'r') as zf:
+    with zipfile.ZipFile(source, 'r') as zf, Html5Reader() as html5_reader:
         # Share the package parser with bounded publication metadata review.
         if report is not None:
             opf_path, opf, package_details = get_epub_package(
@@ -1714,7 +1713,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
-            html5 = get_html5_chapter(html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
+            html5 = html5_reader.get_chapter(
+                html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
             try:
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
                     *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
@@ -1870,7 +1870,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         # The page writes this sentence in its own language, after any other.
         extracted['html_reader_warning'] = {
             'count': len(reader_warnings), 'resource': resource[:480],
-            'command': '' if epub_html5.SELECTOLAX_AVAILABLE else epub_html5.INSTALL_SELECTOLAX_COMMAND}
+            'command': html5_reader.install_command}
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:

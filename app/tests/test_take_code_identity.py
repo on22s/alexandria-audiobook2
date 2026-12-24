@@ -800,7 +800,7 @@ class ReviewTests(unittest.TestCase):
         'Adds a folder of this repository to the places that Python imports from': (
             'alexandria_alignment._ensure_head_body_decision: sys.path',
             'alexandria_run_manifest._ensure_app_modules_importable: sys.path',
-            'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
+            'epub_html5._Helper.__init__: sys.path', 'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
             'repair_voice_config.<import>: sys.path', 'repair_voice_config.main: sys.path',
             'training_preflight.<import>: sys.path', 'voice_reference.<import>: sys.path'),
         'Changes how a crash is printed': (

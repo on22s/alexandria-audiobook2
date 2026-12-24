@@ -78,7 +78,8 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
-from epub_html5 import get_html5_chapter, get_xhtml_stylesheet
+from epub_html5 import Html5Reader
+from epub_html5_helper import get_xhtml_stylesheet
 from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
                           UnsafeEpubMember, EpubNavigationEvidence,
                           get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
@@ -4569,7 +4570,7 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
     items = {item.get('id'): item for item in package.iter(namespace + 'item')}
     buffer = io.BytesIO(archive_bytes)
     written, stylesheets = {}, {}
-    with zipfile.ZipFile(buffer, 'a') as archive:
+    with zipfile.ZipFile(buffer, 'a') as archive, Html5Reader() as html5_reader:
         member_index = _get_archive_member_index(archive.infolist())
         read = partial(_read_archive_member_bounded, archive, member_index=member_index)
 
@@ -4602,7 +4603,7 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
             path = item['path']
             if item['linear'] is False:
                 continue
-            chapter = get_html5_chapter(
+            chapter = html5_reader.get_chapter(
                 read(path, MAX_EPUB_READALOUD_XML_BYTES), item['media_type'], path, on_warning=on_warning,
                 get_stylesheet=partial(get_stylesheet, posixpath.dirname(path)))
             if chapter is not None:

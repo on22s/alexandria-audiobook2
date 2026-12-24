@@ -44,7 +44,9 @@ from routers.script import (
     extract_epub_text,
 )
 from tests.test_readaloud_extraction_followups import _clips, _script, _tokens
+from tests.test_support import keep_html5_helper
 
+setUpModule = keep_html5_helper  # hundreds of books
 
 ISSUE_SNIPPET = (
     '<p>Seen first.</p><p hidden="hidden">Never shown.</p>\n'
@@ -543,7 +545,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                     _build(book, expected.split('\n\n'))
                 if not name.startswith('bare_'):
                     # The older code maps by XML nesting.
-                    with mock.patch('epub_html5.SELECTOLAX_AVAILABLE', False), \
+                    with mock.patch('epub_html5._Helper', side_effect=ImportError('selectolax is not installed')), \
                             self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
                         _build(book, expected.split('\n\n'))
 

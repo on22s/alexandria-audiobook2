@@ -1,8 +1,9 @@
 """``text/html`` chapters are read as a browser reads them, by one function for every reader.
 
-The XHTML that :func:`epub_html5.get_html5_chapter` writes goes to the code that
-reads XHTML chapters. Without the parser, or if it fails, the older HTML code
-reads the chapter. Synthetic text only.
+The XHTML that :meth:`epub_html5.Html5Reader.get_chapter` writes goes to the code
+that reads XHTML chapters. Without the parser, or if it fails, the older HTML code
+reads the chapter. ``test_epub_html5_helper`` covers the process that runs the
+parser. Synthetic text only.
 """
 import contextlib
 import hashlib
@@ -14,13 +15,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 import zipfile
 
 from hypothesis import example, given, settings, strategies as st
 
 import epub_html5
+import epub_html5_helper
 import epub_readaloud as reader
 import review_startup
 from routers.script import extract_epub_text
@@ -28,9 +30,11 @@ from tests import hypothesis_profile as _hypothesis_profile
 from tests.test_epub_hidden_attribute import _is_legacy_tokenizer, _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import _build, get_export_book
 from tests.test_readaloud_hidden_text_refusal import _book
+from tests.test_support import keep_html5_helper
 
 assert _hypothesis_profile.ACTIVE_SETTINGS is not None
 
+setUpModule = keep_html5_helper  # hundreds of books
 HTML = "text/html"
 XHTML = "application/xhtml+xml"
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -72,6 +76,15 @@ def _fresh_warnings():
         epub_html5._warned.clear()
 
 
+def _without_package():
+    return patch.object(epub_html5, "_Helper", side_effect=ImportError("selectolax is not installed"))
+
+
+def _get_chapter(page, media_type=HTML, **options):
+    with epub_html5.Html5Reader() as html5_reader:
+        return html5_reader.get_chapter(page, media_type, "ch1", **options)
+
+
 class AriaHiddenAndCrossBoundaryTests(unittest.TestCase):
     """#3756 and #3758: badly nested text/html keeps its visible words in all three readers."""
 
@@ -109,14 +122,15 @@ class OlderReaderTests(unittest.TestCase):
     """If the parser is missing or fails, the older HTML code reads the chapter, and the user can see it."""
 
     PAGE = "<p>Hello world.</p><p hidden=''>Secret.</p><p>Again.</p>"
-    HINT = "uv pip install -r app/requirements.txt or pip install selectolax==1.0.2"
+    HINT = ("uv pip install --reinstall-package selectolax -r app/requirements.txt or "
+            "pip install --force-reinstall selectolax==1.0.2")
 
     def test_a_missing_package_warns_in_the_log_and_the_diagnostics(self):
         raw = make_epub(self.PAGE, media_type=HTML, toc_links=[])
         for read in (_import, _load_bytes):
             with self.subTest(read=read.__name__), tempfile.TemporaryDirectory() as folder, \
                     patch.dict(os.environ, ALEXANDRIA_DATA_DIR=folder), \
-                    patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
+                    _without_package(), _fresh_warnings() as lines:
                 self.assertEqual("Hello world. Again.", _norm(read(raw)))
                 self.assertEqual(1, len(lines), lines)
                 self.assertIn("selectolax is not installed", lines[0])
@@ -137,7 +151,7 @@ class OlderReaderTests(unittest.TestCase):
                         {"include_navigation_only": True, "include_report": True}):
             with self.subTest(options=options):
                 self.assertNotIn("readaloud_warning", get_notice(**options) or {})
-                with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
+                with _without_package(), _fresh_warnings() as lines:
                     notice = get_notice(**options)
                 self.assertEqual(1, len(lines), lines)
                 self.assertEqual(lines[0] + " (3 chapters)", notice["readaloud_warning"])
@@ -156,7 +170,7 @@ class OlderReaderTests(unittest.TestCase):
         options = {"archive_bytes": raw, "include_navigation_only": True}
         before = extract_epub_text("t.epub", **options)[1]
         self.assertEqual("script.upload.ambiguous-navigation", before["readaloud_warning_key"])
-        with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
+        with _without_package(), _fresh_warnings() as lines:
             after = extract_epub_text("t.epub", **options)[1]
         self.assertEqual(f"{before['readaloud_warning']} {lines[0]}", after["readaloud_warning"])
         self.assertEqual(before["readaloud_warning_key"], after["readaloud_warning_key"])
@@ -171,16 +185,21 @@ class OlderReaderTests(unittest.TestCase):
             package.mkdir()
             package.joinpath("__init__.py").touch()
             package.joinpath("lexbor.py").write_text("raise OSError('DLL load failed')", encoding="utf-8")
-            code = ("import epub_html5 as e; e.get_html5_chapter(b'<p>One.</p>', 'text/html', 'ch1', on_warning=print)")
+            code = ("import epub_html5 as e\nwith e.Html5Reader() as reader:\n"
+                    "    reader.get_chapter(b'<p>One.</p>', 'text/html', 'ch1', on_warning=print)")
             paths = os.pathsep.join([folder, str(Path(epub_html5.__file__).parent)])
             result = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
                                     capture_output=True, text=True, check=True, timeout=60)
+            package.joinpath("lexbor.py").write_text("import os; os._exit(3)", encoding="utf-8")
+            crashed = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
+                                     capture_output=True, text=True, check=True, timeout=60)
             package.joinpath("lexbor.py").unlink()
             missing = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
                                      capture_output=True, text=True, check=True, timeout=60)
         self.assertIn("selectolax does not load (DLL load failed);", result.stdout)
         self.assertIn(self.HINT, result.stdout)
         self.assertIn("selectolax is not installed;", missing.stdout)
+        self.assertIn("selectolax does not load;", crashed.stdout)
 
     def test_a_fault_in_the_first_build_is_logged_and_the_book_still_exports(self):
         raw = make_epub("<p title='a\x01b'>One.</p>", media_type=HTML)
@@ -196,8 +215,8 @@ class OlderReaderTests(unittest.TestCase):
     def test_a_refused_export_names_the_package(self):
         raw = make_epub("", raw_document="<html><body><p>One.<p>Two.", media_type=HTML)
         _build(raw, ["One.", "Two."])
-        with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings(), \
-                self.assertRaisesRegex(ValueError, r"malformed.*\(selectolax is not installed.*pip install selectolax==1\.0\.2"):
+        with _without_package(), _fresh_warnings(), \
+                self.assertRaisesRegex(ValueError, r"malformed.*\(selectolax is not installed.*pip install --force-reinstall selectolax==1\.0\.2"):
             _build(raw, ["One.", "Two."])
 
     def test_any_error_of_the_library_reads_the_page_as_before(self):
@@ -206,24 +225,27 @@ class OlderReaderTests(unittest.TestCase):
 
         raw = make_epub(self.PAGE, media_type=HTML)
         for error in (LibraryError("odd"), OSError("odd"), ValueError("odd"), MemoryError("odd"), RecursionError("odd")):
+            # The helper sends the text of the error, and the app raises it again.
+            self.assertEqual((b"odd",), epub_html5_helper._get_answer(Mock(side_effect=error), b"[]", b"<p>One."))
             with self.subTest(error=type(error).__name__), _fresh_warnings() as lines, \
-                    patch.object(epub_html5, "LexborHTMLParser", side_effect=error):
+                    patch.object(epub_html5._Helper, "get_answer", side_effect=error):
                 self.assertEqual("Chapter One Hello world. Again.", _norm(_import(raw)))
                 self.assertEqual("Hello world. Again.", _norm(_load_bytes(raw)))
                 _build(raw, ["Hello world.", "Again."])
                 # The import and the export name the file in the archive, and the alignment the item.
                 self.assertEqual(["OEBPS/ch1.xhtml is read with the older HTML reader: odd",
                                   "ch1.xhtml is read with the older HTML reader: odd"], sorted(lines))
+        self.assertEqual((b"MemoryError",), epub_html5_helper._get_answer(Mock(side_effect=MemoryError), b"[]", b"<p>One."))
 
     def test_a_reading_that_lacks_a_word_is_not_taken(self):
         raw = make_epub(self.PAGE, media_type=HTML)
-        write = epub_html5._get_xhtml
+        read = epub_html5._Helper.get_answer
 
         def lose_a_word(*args):
-            xhtml, shown = write(*args)
-            return xhtml.replace("world", ""), [text.replace("world", "") for text in shown]
+            xhtml, shown = read(*args)
+            return xhtml.replace(b"world", b""), shown.replace("world", "")
 
-        with patch.object(epub_html5, "_get_xhtml", side_effect=lose_a_word), _fresh_warnings() as lines:
+        with patch.object(epub_html5._Helper, "get_answer", autospec=True, side_effect=lose_a_word), _fresh_warnings() as lines:
             self.assertEqual("Chapter One Hello world. Again.", _norm(_import(raw)))
             self.assertEqual("Hello world. Again.", _norm(_load_bytes(raw)))
         self.assertIn("leaves out, joins or moves some of its words", lines[0])
@@ -235,7 +257,7 @@ class OlderReaderTests(unittest.TestCase):
                 (XHTML, False), ("Application/XHTML+xml; charset=utf-8", False), ("text/plain", False),
                 ("text/x-oeb1-document", False), ("image/svg+xml", False), ("", False), (None, False)):
             with self.subTest(media_type=media_type):
-                self.assertEqual(taken, epub_html5.get_html5_chapter(page, media_type, "ch1") is not None)
+                self.assertEqual(taken, _get_chapter(page, media_type) is not None)
 
     def test_a_chapter_with_damaged_bytes_is_refused_as_before(self):
         for damaged in (b"<html><body><p>One \xff\xfe day.</p></body></html>", b"<html><body><p>One \x00 day.</p></body></html>"):
@@ -243,13 +265,13 @@ class OlderReaderTests(unittest.TestCase):
             refusals = []
             for available in (True, False):
                 for read in (_import, _load_bytes, lambda raw: _build(raw, ["One day."])):
-                    with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", available), _fresh_warnings(), \
+                    with contextlib.nullcontext() if available else _without_package(), _fresh_warnings(), \
                             self.assertRaises(ValueError) as refusal:
                         read(raw)
                     refusals.append(str(refusal.exception).partition(" (selectolax is not")[0])
             with self.subTest(damaged=damaged):
                 self.assertEqual(refusals[:3], refusals[3:])
-                self.assertIsNone(epub_html5.get_html5_chapter(damaged, HTML, "ch1", on_warning=self.fail))
+                self.assertIsNone(_get_chapter(damaged, on_warning=self.fail))
 
     def test_an_error_in_the_converted_book_exports_the_book_as_it_is(self):
         raw = make_epub("<p>One.</p>", media_type=HTML)
@@ -318,7 +340,7 @@ class OldScriptAndDamagedPageTests(unittest.TestCase):
                      "<p>One<hr>Two", "<p hidden>No<p>One", "<table><tr><td>One<td>Two<tr><td>Three</table>",
                      "<p>\u4f60\u597d\uff0c<ruby>\u6f22<rt>\u304b\u3093<rt>\u3058</ruby>co&shy;op cafe\u0301</p>"):
             with self.subTest(page):
-                chapter = epub_html5.get_html5_chapter(page.encode(), HTML, "ch1", on_warning=self.fail)
+                chapter = _get_chapter(page.encode(), on_warning=self.fail)
                 self.assertIsNotNone(chapter)
 
     def test_a_script_of_the_old_reading_order_still_exports(self):
@@ -484,8 +506,8 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
             '@media screen { BLOCKQUOTE P { padding-left: 1em; } }\n'
             'svg linearGradient, svg|text, SVG[viewBox="0 0 9 9"] { fill: Black; }\n'
         )
-        out = epub_html5.get_xhtml_stylesheet(src)
-        self.assertEqual(out, epub_html5.get_xhtml_stylesheet(out))
+        out = epub_html5_helper.get_xhtml_stylesheet(src)
+        self.assertEqual(out, epub_html5_helper.get_xhtml_stylesheet(out))
         self.assertIn('/* P { color: Red; } */', out)
         self.assertIn('p[data-stage="Lead"] { font-style: italic; font-family: "Times New Roman"; --MyVar: Red; }', out)
         self.assertIn('.ChapterTitle, #IntroHeading { color: Navy; background: url(Images/BG.png); }', out)
@@ -501,7 +523,7 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
                           ("@keyframes Slide{FROM{}}P{}", "@keyframes Slide{from{}}p{}"),
                           ("P:NOT(" * 5000 + "P{}", "p:NOT(" * 5000 + "p{}")):
             with self.subTest(css=css[:30]):
-                self.assertEqual(want, epub_html5.get_xhtml_stylesheet(css))
+                self.assertEqual(want, epub_html5_helper.get_xhtml_stylesheet(css))
 
     def test_issue_3651_inline_style_rewritten_for_text_html_only_not_strict_xhtml(self):
         css = 'P[data-stage="Lead"] { font-style: italic; } .KeepCase { color: Red; }'
@@ -615,7 +637,7 @@ class UnclosedXmpTests(unittest.TestCase):
                 self.assertEqual(expected, _norm(_import(raw)))
                 self.assertEqual(expected, _norm(_load_bytes(raw)))
                 self.assertEqual(expected, _norm(_read_along(raw)))
-            with self.subTest(doc=doc, mode="fallback"), patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False):
+            with self.subTest(doc=doc, mode="fallback"), _without_package():
                 if _is_legacy_tokenizer() and b"<b>" in doc:
                     expected = "One. tail & raw &am"  # Python 3.10.11 reads the tags in <xmp>
                 self.assertEqual(expected, _norm(_import(raw)))
@@ -719,67 +741,9 @@ class ConverterMarkupTests(unittest.TestCase):
                 self.assertEqual(words, _norm(_load_bytes(raw)))
                 for qwen in (False, True):
                     _build(raw, [part for part in text.split("\n\n")[1:] if part.strip(" \n\xa0■")], qwen=qwen)
-                with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings():
+                with _without_package(), _fresh_warnings():
                     self.assertEqual(text, _import(raw))
                     self.assertEqual(words, _norm(_load_bytes(raw)))
-
-
-class GrowthTests(unittest.TestCase):
-    """A small file cannot make the reader slow or fill the memory. Each of these took seconds or gigabytes."""
-
-    def test_the_older_reader_takes_pages_that_would_grow_too_much(self):
-        words = "word " * 12
-        for name, body in (
-                ("unclosed ids", "".join(f'<p><b id="b{i}">w{i}' for i in range(3000))),
-                ("unclosed fonts", "".join(f"<p><font size={i}>w{i}" for i in range(3000))),
-                # The memory for these grew with the square of the rows: 1 MB took 2.4 GB.
-                ("rows", "<table>" + "".join(f"<tr>{words}<td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
-                ("cells without a table", "".join(f'<tr class="r"><td class="c">{words}w{i}</td></tr>' for i in range(3000))),
-                ("plain cells after a class", "".join(f'<tr class="r"><td>{words}w{i}</td></tr>' for i in range(3000))),
-                ("forms in a table", "<table>" + "".join(f"<form>{words}</form><tr><td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
-                ("an open form in a table", "<table><form>" + "".join(f"{words}w{i}<!-- c -->" for i in range(3000))),
-                ("forms in a form", "<form>" + "".join(f'<form class="c">{words}w{i}' for i in range(3000))),
-                ("forms in dropped rows", "".join(f'{words}w{i}<tr class="c"><form class="c">' for i in range(3000))),
-                ("columns", "".join(f'<col class="c">{words}w{i}' for i in range(3000))),
-                ("text before the table", words * 3000 + "<table>" + "".join(f"<tr>x<td>w{i}</td></tr>" for i in range(3000))),
-                ("text of an outer cell", f"<table><tr><td>{words * 3000}<table>" + "".join(f"<tr>x<td>w{i}</td></tr>" for i in range(3000))),
-                ("end tags in a cell", f"<table><tr><td>{words * 3000}" + "".join(f'</i class="c">w{i}' for i in range(3000))),
-                ("indented pictures", "<table>" + f'\n{" " * 24}<img src="a.png">' * 5000 + "<tr><td>w2999</td></tr></table>"),
-                ("indented paragraphs", "<table>" + "".join(f'\n{" " * 24}<p>w{i}</p>' for i in range(5000)) + "</table>"),
-                ("rows in a moved <div>", "<table><div>" + "".join(f'{words}w{i}<tr class="r"><td>c</td></tr>' for i in range(3000))),
-                ("a table that </div> does not close", "<div><table></div>" + "".join(f'\n{" " * 24}<p>w{i}</p>' for i in range(5000))),
-                ("blank text", words * 3000 + '\n</i class="c">' * 3000 + "w2999"),
-                ("columns in a cell", "<table><td>" + "".join(f'{words}w{i}<col class="c">' for i in range(3000))),
-                ("comments after </body>", "".join(f"{words}w{i}</body><!-- c -->" for i in range(3000))),
-                ("rows in a template", "<template><thead>" + "".join(f"{words}w{i}<!-- c -->" for i in range(3000))),
-                ("bodies", "".join(f'{words}w{i}<body class="c">' for i in range(3000))),
-                ("end tags", "".join(f'{words}w{i}</i class="c">' for i in range(3000))),
-                ("document types", "".join(f"{words}w{i}<!DOCTYPE html>" for i in range(3000))),
-                ("attributes", "<p " + " ".join(f'a{i}="1"' for i in range(40000)) + ">w2999"),
-                ("open tags", "<p " * 20000 + ">w2999")):
-            raw = make_epub("", raw_document=f"<html><body>{body}</body></html>", media_type=HTML)
-            with self.subTest(name), _fresh_warnings() as lines, \
-                    patch.object(epub_html5, "LexborHTMLParser", side_effect=AssertionError) as parse:
-                self.assertIn("w2999", _import(raw))
-                self.assertIn("w2999", _load_bytes(raw))
-                parse.assert_not_called()
-                self.assertRegex(lines[0], "too (many (unclosed formatting tags|attributes)|much text between damaged tags)$")
-
-    def test_a_long_book_of_ordinary_pages_goes_to_the_parser(self):
-        body = "".join(f'<p class="c" id="p{i}"><b>Word</b> <i>number</i> w{i}.</p>' for i in range(3000))
-        words = "word " * 12
-        rows = "".join(f'\n  <tr class="r">\n    <td class="c">{words}</td>\n    <td><b>w{i}</b></td>\n  </tr>' for i in range(20000))
-        for page in (body, body.replace("</b>", "", 40), "<table><tr><td>One.</td></tr></table>" + body,
-                     "w</i class=c>" + "word <!-- c -->" * 6000,
-                     # No text is loose here. The indentation of a long table does not count.
-                     f"<table>\n  <caption>{words}</caption>{rows}\n</table>", "<table><form>" + rows + "</form></table>",
-                     "".join(f'<div><td class="c">{words}</td></div>' for _ in range(600)),
-                     "".join(f"<table>{words}<tr><td>w{i}</td></tr></table>" for i in range(600)),
-                     f"<table>{(words + '<!-- c -->') * 300}</table>",
-                     f"<html><body class='c'>{'word ' * 200_000}{'</font>w' * 200}</body></html>",
-                     # The limit is the product. A long chapter may have some damage.
-                     f"<html><body>{f'<p>{words}</p>' * 30_000}{'</i class=c>w' * 100}</body></html>"):
-            self.assertIsNotNone(epub_html5.get_html5_chapter(page.encode(), HTML, "ch1"))
 
 
 class UnclosedAndJoinedTests(unittest.TestCase):

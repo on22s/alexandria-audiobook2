@@ -24,7 +24,7 @@ RUN pip install --no-cache-dir -r app/requirements.txt && \
 COPY app/ /alexandria/app/
 COPY default_prompts.txt review_prompts.txt persona_prompts.txt /alexandria/
 COPY alexandria_alignment.py alexandria_file_lock.py alexandria_preparer_rocm_compatible.py \
-     alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py epub_html5.py gpu_stats.py llm_enricher.py \
+     alexandria_run_manifest.py alexandria_zip_publication.py app_venv.py epub_html5.py epub_html5_helper.py gpu_stats.py llm_enricher.py \
      /alexandria/
 COPY tools/voice_lab/ /alexandria/tools/voice_lab/
 COPY icon.png /alexandria/

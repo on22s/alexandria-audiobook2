@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/**'
       - 'alexandria_alignment/**'
+      - 'epub_html5*.py'
       - '.github/workflows/qwen-readalong.yml'
       - 'tools/ci/install_ffmpeg_windows.ps1'
   merge_group:
@@ -112,4 +113,5 @@ jobs:
           tests.test_epub_readaloud tests.test_epub_readaloud_conformance
           tests.test_readalong_r2 tests.test_readalong_r4
           tests.test_book_workspace_js tests.test_local_ui_assets tests.test_readalong_sidecar
+          tests.test_epub_html5_helper
           tests.test_audio_take_history.AudioTakeHistoryTests.test_source_hardlinks_refuse_without_symlink_privilege

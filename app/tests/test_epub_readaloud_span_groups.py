@@ -23,7 +23,9 @@ from tests.test_epub_readaloud_uri import _rewrite
 from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
 from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips, get_export_book
 from tests.test_epub_readaloud_sentences import SMIL, XHTML, _source_epub
+from tests.test_support import keep_html5_helper
 
+setUpModule = keep_html5_helper  # hundreds of books
 BODY = '<h2>Chapter 3: River Survey (2)</h2><p>The test began at dawn.</p>'
 SPANNING = [{"index": 0,
              "prepared_text": "Chapter 3: River Survey (2). The test began at dawn.",

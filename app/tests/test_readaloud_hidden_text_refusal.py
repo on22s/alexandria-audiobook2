@@ -12,7 +12,9 @@ import epub_readaloud
 from epub_readaloud import build_epub_readaloud
 from tests.test_epub_readaloud_title_prefix import (
     XHTML_NS, _aligned_rows, _build, _chapter, _make_epub, _script_entries)
+from tests.test_support import keep_html5_helper
 
+setUpModule = keep_html5_helper  # hundreds of books
 MEDIA_TYPES = ('application/xhtml+xml', 'text/html')
 NEW_SCRIPT = ('If an older version of the app imported this book, '
               'you can also import it again and generate a new script.')
