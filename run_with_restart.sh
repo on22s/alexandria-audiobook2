@@ -196,18 +196,22 @@ while true; do
     else
         # Make --resume idempotent — only add it if the user didn't already
         # supply it (e.g. they're rerunning after an aborted previous run).
+        # --force started the first attempt from scratch. A retry must keep that work.
         already_resume=0
+        retry_args=()
         for arg in "$@"; do
+            if [[ "$arg" == "--force" ]]; then
+                continue
+            fi
             if [[ "$arg" == "--resume" ]]; then
                 already_resume=1
-                break
             fi
+            retry_args+=("$arg")
         done
-        if (( already_resume == 1 )); then
-            run_preparer "$@"
-        else
-            run_preparer "$@" --resume
+        if (( already_resume == 0 )); then
+            retry_args+=(--resume)
         fi
+        run_preparer "${retry_args[@]}"
         rc=$?
     fi
 
