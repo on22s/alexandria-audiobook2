@@ -1554,26 +1554,39 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
         saved_book, saved_spoken, saved_end, saved_checked = (
             len(book), len(spoken), end, checked)
         if not _try_words(words):
-            if not (source_normalizations and spine_segments is not None):
-                return None, cursor, False, (), {}
             del book[saved_book:]
             del spoken[saved_spoken:]
             end, checked = saved_end, saved_checked
-            mapped_text, used = map_recorded_source_normalizations(
-                spine_segments[index]["text"], source_normalizations,
-                consumed=trial_consumed)
-            if not used:
+            matched_alt = False
+            if source_normalizations and spine_segments is not None:
+                mapped_text, used = map_recorded_source_normalizations(
+                    spine_segments[index]["text"], source_normalizations,
+                    consumed=trial_consumed)
+                if used:
+                    mapped_spoken = get_spoken_text(mapped_text)
+                    mapped_words = get_normalized_words(mapped_spoken)
+                    if not mapped_words:
+                        trial_consumed.update(used)
+                        continue
+                    if _try_words(mapped_words):
+                        trial_consumed.update(used)
+                        local_overrides[index] = mapped_spoken
+                        words = mapped_words
+                        matched_alt = True
+                    else:
+                        del book[saved_book:]
+                        del spoken[saved_spoken:]
+                        end, checked = saved_end, saved_checked
+            if not matched_alt and spine_segments is not None and any(
+                    ch in _LEGACY_SPOKEN_TRIGGER for ch in spine_segments[index]["text"]):
+                legacy_spoken = _get_legacy_spoken_text(spine_segments[index]["text"])
+                legacy_words = get_normalized_words(legacy_spoken)
+                if legacy_words and legacy_words != words and _try_words(legacy_words):
+                    local_overrides[index] = legacy_spoken
+                    words = legacy_words
+                    matched_alt = True
+            if not matched_alt:
                 return None, cursor, False, (), {}
-            mapped_spoken = get_spoken_text(mapped_text)
-            mapped_words = get_normalized_words(mapped_spoken)
-            if not mapped_words:
-                trial_consumed.update(used)
-                continue
-            if not _try_words(mapped_words):
-                return None, cursor, False, (), {}
-            trial_consumed.update(used)
-            local_overrides[index] = mapped_spoken
-            words = mapped_words
         members.append((index, saved_book, saved_book + len(words)))
         if len(spoken) == len(book):
             # A lone segment exactly covered by whole chunks is the plain

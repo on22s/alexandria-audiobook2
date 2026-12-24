@@ -683,6 +683,17 @@ class SavedBreakLayoutTests(unittest.TestCase):
                 mapping, cursor, _ = map_spine_to_chunks(spine, spoken, require_full_coverage=True)
                 self.assertEqual(len(recorded_texts), cursor)
                 self.assertTrue(mapping)
+        # Span group where one old main chunk spans multiple segments containing ❤️ and ○.
+        span_spine = [{"fragment": None, "text": text}
+                      for text in ("I ❤️ you!", "那是一九○三年的事。", "Mr. *** was old.")]
+        span_spoken = [
+            {"index": 0, "prepared_text": "I \ufe0f you! 那是一九 三年的事。 Mr.",
+             "start_frame": 0, "end_frame": 24000, "sample_rate": 24000},
+            {"index": 1, "prepared_text": "was old.",
+             "start_frame": 24000, "end_frame": 48000, "sample_rate": 24000},
+        ]
+        mapping, cursor, _ = map_spine_to_chunks(span_spine, span_spoken, allow_span=True, require_full_coverage=True)
+        self.assertEqual((2, [0, 1, 2]), (cursor, [row["segment_index"] for row in mapping]))
         # Genuine word differences still refuse cleanly.
         with self.assertRaises(ValueError):
             map_spine_to_chunks(
