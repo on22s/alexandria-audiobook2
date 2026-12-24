@@ -178,13 +178,13 @@ class VoicesTests(unittest.TestCase):
         self.assertIsNone(tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "ended")))
         self.assertEqual("ANNA", tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "kept")))
         # Saving a version from a card with alias_of=None or alias_of='ANNA' never copies alias_of into the version.
-        for initial_alias in (None, "ANNA"):
-            with self.subTest(initial_alias=initial_alias), tempfile.TemporaryDirectory() as tmp:
+        for link in ({"alias_of": None}, {"alias_of": "ANNA"}, {"alias": "ANNA"}):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp:
                 script_path = os.path.join(tmp, "script.json")
                 voice_path = os.path.join(tmp, "voices.json")
                 Path(script_path).write_text(json.dumps([{"speaker": "BEN"}, {"speaker": "ANNA"}]))
                 Path(voice_path).write_text(json.dumps({
-                    "BEN": {"type": "custom", "voice": "Eric", "alias_of": initial_alias},
+                    "BEN": {"type": "custom", "voice": "Eric", **link},
                     "ANNA": anna,
                 }))
                 with patch.object(voices_module, "SCRIPT_PATH", script_path), \

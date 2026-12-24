@@ -382,6 +382,15 @@ class TitleSharesChunkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
                 _build(raw, ['Chapter One', 'Alpha.', 'Intermission', 'Chapter Two', 'Beta.'])
 
+    def test_two_titles_around_a_silent_ornament_are_both_spoken(self):
+        for ornament in ('* * *', '♥ ◆ ♥', '❦'):
+            raw = _make_epub({'ch1.xhtml': _chapter(f'<p>{ornament}</p><p id="two">Alpha.</p><p>Beta.</p>')},
+                             [('ch1.xhtml', 'Chapter One'), ('ch1.xhtml#two', 'The Gate')])
+            for texts in (['Chapter One', 'The Gate', 'Alpha.', 'Beta.'], ['Chapter One', 'The Gate Alpha.', 'Beta.']):
+                with self.subTest(ornament=ornament, texts=texts):
+                    output, _ = _build(raw, texts)
+                    self.assertEqual(['Alpha.', 'Beta.'], [row[1] for row in _clips(output)[0]])
+
 
 if __name__ == '__main__':
     unittest.main()

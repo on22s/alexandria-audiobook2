@@ -8118,6 +8118,7 @@
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_chunk_running_into_the_next_document_is_refused"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_with_several_paragraphs_in_one_chunk"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_labels_that_both_fit_are_refused_as_ambiguous"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_titles_around_a_silent_ornament_are_both_spoken"
   ]
   , "test_epub_readaloud_uri": [
     "tests.test_epub_readaloud_uri.UriEncodingTests.test_build_smil_document_encodes_path_fragment_and_audio"

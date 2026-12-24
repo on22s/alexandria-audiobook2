@@ -407,11 +407,15 @@ class SignContextTests(unittest.TestCase):
             ("一九三○至一九四○", "一九三〇至一九四〇"),  # any word can follow one zero, or nothing
             ("他跑了三○公里。", "他跑了三〇公里。"),
             ("他二○岁。", "他二〇岁。"),
+            ("五○○多人来了。", "五〇〇多人来了。"),
+            ("三○○餘年。", "三〇〇餘年。"),
+            ("一九○○到一九○五年。", "一九〇〇到一九〇五年。"),
+            ("三○○至五○○人。", "三〇〇至五〇〇人。"),
         ):
             with self.subTest(source=source):
                 self.assertEqual([(expected, None)], get_takes(source))
                 self.assertEqual(expected, normalize_for_speech(source).removesuffix("." if expected[-1] == "〇" else ""))
-        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二", "第一○○中学", "他有二十○个。"):
+        for guard in ("（○○と○○）", "ある○月○日に出会った。", "一 ○ 二", "第一○○中学", "他有二十○个。", "王五○○到了。"):
             with self.subTest(guard=guard):
                 self.assertNotIn("〇", normalize_for_speech(guard))
         self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
@@ -429,7 +433,7 @@ class SignContextTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{line}\nShe stayed.")])
-        for framed in ("【◆第三章◆】", "[◆ Chapter 3 ◆]", "(■ Chapter 3 ■)", "–_– The Gate –_–", "____[The Gate]____"):
+        for framed in ("【◆第三章◆】", "[◆ Chapter 3 ◆]", "(■ Chapter 3 ■)", "【●●第一章●●】", "–_– The Gate –_–", "____[The Gate]____"):
             with self.subTest(framed=framed):
                 pauses = [pause for _, pause in get_takes(f"He left.\n{framed}\nShe stayed.")]
                 self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS))

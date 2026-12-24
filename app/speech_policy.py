@@ -320,13 +320,15 @@ def _has_opener(line, marks, end):
 
 # Everything from here to `_get_sign_reading` came after #3768. A book that was saved before it keeps its layout and its
 # audio, so `get_inline_sign_text` can leave these rules out. This names that reading, beside True and False.
+# If you change these rules after a release, add a reading for the rules as they are now. Otherwise the books that they
+# cut lose their layout.
 SIGNS_OF_3768 = "3768"
 
 # "○" as a zero (#3831). After one sign the text goes on in any way, as in "三○公里". Two signs can also hide a name, as
 # in "第一○○中学", so a number, a unit or nothing follows them. After "十" only a digit shows a zero: "百○三", but "二十○个".
 _ZERO_RE = re.compile(
     r"(?<=[〇零一二三四五六七八九])(?:○(?!○)|○+(?=[〇零一二三四五六七八九十百千万萬億年号號番室回話话章节節条條页頁月日時时分秒"
-    r"円元块塊歳岁代階层層度世人名个個本冊册米公里斤克吨％%、。，．；：！？）」』】》\s]|$))"
+    r"円元块塊歳岁代階层層度世人名个個本冊册米公里斤克吨多餘余幾几％%、。，．；：！？）」』】》\s]|[至到][〇零一二三四五六七八九]|$))"
     r"|(?<=[十百千万萬億])○+(?=[〇零一二三四五六七八九])")
 _PICTURE = r"[\u2600-\u2668\u2670-\u27BF\u2B00-\u2BFF\U0001F300-\U0001FAFF][\uFE0E\uFE0F]?"
 # A line without a word divides with a drawn ornament, two emoji, or three signs such as "—" (#3832, #3834, #3877, #3878).
