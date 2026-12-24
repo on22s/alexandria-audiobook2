@@ -79,6 +79,7 @@ DEP001 = [
     # environment installs them, so DEP003 covers them.
     "triton",
     "qwen_tts",
+    "qwen_asr",
     "llama_cpp",
     # Optional backends behind an ImportError guard, never in requirements.txt:
     # argostranslate (translated_edition.py reports "not available"),
@@ -117,8 +118,10 @@ DEP002 = [
     "python-multipart",
     # pydub imports it on Python 3.13 and later.
     "audioop-lts",
-    # requirements-qwen.txt: imported only inside the probe source string in
-    # qwen_runtime.py, which deptry does not parse.
+    # requirements-qwen.txt: imported by qwen-asr (installed with --no-deps) or
+    # inside the probe source string in qwen_runtime.py, which deptry does not parse.
+    "nagisa",
+    "soynlp",
     "nvidia-ml-py",
     "cuda-bindings",
     # Security floors for transitive dependencies in requirements-experiments.txt.
@@ -133,6 +136,7 @@ DEP003 = [
     "torchaudio",
     "triton",
     "qwen_tts",
+    "qwen_asr",
     # The HIP build comes from llama_cpp.js; the PyPI wheel is CPU-only
     # (requirements.txt says why it is not listed).
     "llama_cpp",
