@@ -126,11 +126,13 @@ def _take_notes():
 @contextlib.contextmanager
 def expect_give_up(name):
     """Say that the app must give up on the lock `name` in this block, and fail if it does not."""
-    _unanswered.extend(_take_notes())
-    yield
-    notes = _take_notes()
-    others = [note for note in notes if not note.startswith(f'{name!r} after ')]
-    _unanswered.extend(others)
+    earlier = _take_notes()
+    try:
+        yield
+    finally:
+        notes = _take_notes()
+        others = [note for note in notes if not note.startswith(f'{name!r} after ')]
+        _unanswered.extend(earlier + others)
     if len(others) == len(notes):
         raise AssertionError(f'The app did not give up on the lock {name!r}')
 

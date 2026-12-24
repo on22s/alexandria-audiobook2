@@ -1270,7 +1270,7 @@ class FixtureCapabilityTests(unittest.TestCase):
     def test_growth_and_not_the_speed_of_the_computer_decides_about_linear_time(self):
         from types import SimpleNamespace
         for power, seconds, disturbed in ((1, .001, 0), (1, 1, 0), (1, 1, 900), (2, .001, 0), (2, 1, 0)):
-            now, delays = [0], [0, disturbed]
+            now, delays = [0], [disturbed, 0]   # the longer text is the second one read
             def read(text, now=now, delays=delays, power=power, seconds=seconds):
                 now[0] += seconds * (len(text) / 5) ** power + (delays.pop() if delays else 0)
             with self.subTest(power=power, seconds=seconds, disturbed=disturbed), \

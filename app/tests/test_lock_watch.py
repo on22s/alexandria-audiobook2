@@ -92,6 +92,9 @@ class LockWatchTests(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, 'written by the block'), utils.file_lock(self.book):
             self.assertEqual('busy', give_up(self.book, 0))
             raise TimeoutError('written by the block')
+        lock = utils.file_lock(self.book)   # this name keeps the lock object alive after the block
+        with lock:
+            self.assertEqual('busy', give_up(self.book, 0))
         self.assertEqual('saved', give_up(self.book, 0))
 
     def test_a_wait_in_a_cleanup_counts_and_an_early_call_of_the_cleanups_hides_nothing(self):
@@ -104,21 +107,36 @@ class LockWatchTests(unittest.TestCase):
         self.assertEqual(2, failure.count("gave up on the lock 'book.json'"))
 
     def test_the_inner_of_two_tests_takes_the_blame(self):
-        def body(case):
+        failures = []
+
+        def inner(case):
+            give_up(self.book, .25)
+
+        def outer(case):
+            with utils.file_lock(self.book):
+                failures.extend(self.run_test(inner, id=lambda case: 'the inner test'))
+        self.assertEqual([], self.run_test(outer))
+        self.assertIn('The wait began in the inner test', failures[0])
+
+        def outer_too(case):
+            outer(case)
             with utils.file_lock(self.book):
                 give_up(self.book, .25)
-            self.assertEqual([], self.run_test(lambda case: None))   # not from this inner one
-        # An inner test that starts takes no note of the outer one: that one fails itself.
-        self.assertEqual(1, len(self.run_test(body)))
-        self.assertEqual([], self.run_test(lambda case: None))
+        failure, = self.run_test(outer_too, id=lambda case: 'the outer test')
+        self.assertEqual(1, failure.count('gave up'))
+        self.assertIn('The wait began in the outer test', failure)
 
     def test_an_emptied_environment_and_a_replaced_open_hide_nothing(self):
+        def open_other_files(path, *args, real_open=open):
+            self.assertNotEqual(lock_watch._record, path)
+            return real_open(path, *args)
+
         def body(case):
             with utils.file_lock(self.book):
-                wait = utils.file_lock(self.book, timeout=.25)
-                with patch.dict(os.environ, clear=True), self.assertRaises(TimeoutError), wait:
-                    self.fail('the lock is not exclusive')
-        self.assertEqual(1, len(self.run_test(body)))
+                with patch.dict(os.environ, clear=True), patch('builtins.open', open_other_files):
+                    case.assertEqual('busy', give_up(self.book, .25))
+        failure, = self.run_test(body)
+        self.assertIn("gave up on the lock 'book.json'", failure)
 
     def test_a_thread_that_outlives_its_test_names_that_test(self):
         waiters = []
@@ -152,13 +170,14 @@ class LockWatchTests(unittest.TestCase):
         self.assertEqual([], self.run_test(announced))
 
         def another(case):
-            with utils.file_lock(self.book), utils.file_lock(self.root / 'voices.json'), \
-                    lock_watch.expect_give_up('book.json'):
-                give_up(self.book, .25)
-                give_up(self.root / 'voices.json', .25)
+            with utils.file_lock(self.book), utils.file_lock(self.root / 'voices.json'):
+                give_up(self.book, .25)   # too early to be the announced one
+                with lock_watch.expect_give_up('book.json'):
+                    give_up(self.book, .25)
+                    give_up(self.root / 'voices.json', .25)
         failure, = self.run_test(another)
-        self.assertIn("gave up on the lock 'voices.json'", failure)
-        self.assertNotIn("'book.json'", failure)
+        self.assertEqual(1, failure.count("gave up on the lock 'book.json'"))
+        self.assertEqual(1, failure.count("gave up on the lock 'voices.json'"))
 
         def announced_in_vain(case):
             with lock_watch.expect_give_up('book.json'):
