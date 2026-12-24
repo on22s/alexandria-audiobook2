@@ -1271,7 +1271,17 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         closed = [own[key] for key in own if kind[key] in ("closed", "held")]
         leads = [key for key in own if kind[key] == "name"]
         if kind[first] in ("name", "closed"):
-            named.append({**row, "aliases": [own[key] for key in own if kind[key] in ("name", "closed", "held") and key != first]})
+            its = [key for key in own if kind[key] in ("name", "closed", "held")]
+            # ORTEGA [PABLO ORTEGA] after LUCÍA ORTEGA [ORTEGA]: the family name leads the row, but Pablo is not Lucía.
+            item = known.get(first)
+            here = [own[key] for key in leads if key != first]
+            there = [label for label in (item["name"], *item["aliases"]) if _get_label_kind(label, text) == "name"
+                     and get_speaker_identity_key(label) != first] if item else []
+            full = [label for label in here if _is_part_of(own[first], label)]
+            if full and any(_is_part_of(own[first], label) for label in there) and not any(
+                    _is_form_of(one, other) for one in here for other in there):
+                its.sort(key=lambda key: own[key] != full[0])
+            named.append({**row, "name": own[its[0]], "aliases": [own[key] for key in its[1:]]})
             continue
         if not leads:
             dropped.extend((label, row["name"], _SEPARATE_SPEAKER_REASON) for label in closed)
