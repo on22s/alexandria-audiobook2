@@ -1536,7 +1536,7 @@ class TaskClaimMiddleware:
         claims = _RequestTaskClaims()
         token = _request_task_claims.set(claims)
         try:
-            with allow_damaged_export_records() if scope["method"] in ("GET", "HEAD") else nullcontext():
+            with allow_damaged_export_records() if scope.get("method") in ("GET", "HEAD") else nullcontext():
                 await self.app(scope, receive, send)
         finally:
             with _gpu_lock:
