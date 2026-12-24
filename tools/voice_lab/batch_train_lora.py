@@ -342,11 +342,8 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
 
     # Resolve language through the single shared dispatcher (Rule 15).
     try:
-        lang_override = getattr(args, "_resume_language_override", None)
-        if lang_override is None:
-            lang_override = args.language
         resolution = resolve_dataset_language(
-            dataset_dir, override=lang_override, fallback=getattr(args, "fallback_language", None))
+            dataset_dir, override=args.language, fallback=getattr(args, "fallback_language", None))
     except (OSError, ValueError) as exc:
         fail(f"resolving dataset language: {get_safe_error(exc)}")
         return None
@@ -647,20 +644,23 @@ def main() -> int:
                             # Pre-update intents lacked 'language' because training always used 'english'.
                             prior_language = pending_registration['settings'].get('language', 'english')
                             restart_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
-                            if prior_language:
-                                restart_settings["language"] = prior_language
+                            # The retry starts at epoch 0 in a new folder: a known or chosen language wins,
+                            # and the earlier one only fills in for a dataset that cannot say.
+                            retry_fallback = args.fallback_language or prior_language
+                            planned = resolve_dataset_language(zip_path, override=args.language, fallback=retry_fallback)
+                            restart_settings["language"] = planned.training_language
                             restart_incomplete_batch_registration(args.models_dir, dataset_id, zip_path,
                                 replacement_id, restart_settings)
                         adapter_id = replacement_id
                         pending_registration = None
                         args._batch_dataset_path = tempfile.mkdtemp(prefix=dataset_id + '-', dir=args.datasets_dir)
-                        args._resume_language_override = prior_language
+                        chosen_fallback, args.fallback_language = args.fallback_language, retry_fallback
                         attempted += 1
                         print(f"[{i:3d}/{len(zips)}] RETRY incomplete training {os.path.basename(zip_path)} (prior artifacts preserved)", flush=True)
                         try:
                             result = train_one(zip_path, dataset_id, adapter_id, args)
                         finally:
-                            args._resume_language_override = None
+                            args.fallback_language = chosen_fallback
                     else:
                         print(f"[{i:3d}/{len(zips)}] RECOVER registration {os.path.basename(zip_path)}", flush=True)
                 else:
