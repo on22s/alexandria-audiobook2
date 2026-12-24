@@ -377,7 +377,6 @@ app/generate_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_
 app/generate_personas.py	BLE001	0cc8a53d88128286 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
 app/generate_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
-app/generate_script.py	B905	9f213ed78592fa3c	Preserve zip truncation until input lengths are checked.
 app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
@@ -398,8 +397,7 @@ app/media_process.py	BLE001	1a7259e859ccc79c 1a7259e859ccc79c	read_errors, read_
 app/mlx_tts_worker.py	B007	af91109c925f0b21	Retain the existing loop unpacking.
 app/mlx_tts_worker.py	BLE001	d4a7fb3d7a61b84d	main - Boundary reports failure or records an unavailable result.
 app/pass_quality.py	B007	c3e05204644d8b9f 55b0d674d3464348	Retain the existing loop unpacking.
-app/pass_quality.py	B034	4ef7c04f94ee1662 89e417aff6d5bf56 77521381b5b56baa c54b4ab71a2c2475 e09e57f72dcb1506	Preserve positional regex arguments.
-app/pass_quality.py	B905	211dca850b4f48ed 3af0365bdbf5549c e4cc6028a4809bd4 1487bdd6744d0360 8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1 eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
+app/pass_quality.py	B905	3af0365bdbf5549c e4cc6028a4809bd4 1487bdd6744d0360 8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1 eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
 app/pass_quality.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
@@ -957,7 +955,6 @@ app/tests/test_rejected_persona_aliases.py	B023	12f3de89ac620067 b500622454ebc52
 app/tests/test_rejected_persona_aliases.py	B905	4fc3357d0e8f8a67	Preserve zip truncation until input lengths are checked.
 app/tests/test_release_verifier.py	B007	a12dfad9c8ee66af	Retain the existing loop unpacking.
 app/tests/test_release_verifier.py	B023	d14ab7be117761a3 9a3726ae5cc95e41 4150e69437c7eea6 9a3726ae5cc95e41 5abe744a5be13b22 7f6075b145611fa1	Keep loop closure binding pending a lifetime review.
-app/tests/test_release_verifier.py	B034	27a055323a0b124f 27a055323a0b124f	Preserve positional regex arguments.
 app/tests/test_remote_tts_asset_cleanup.py	B023	01269e97e6fbeb31 3c3b700dae67266d 3c3b700dae67266d 7668c025192140ef	Keep loop closure binding pending a lifetime review.
 app/tests/test_remote_tts_asset_cleanup.py	BLE001	f7e420c88004b87e	test_cleanup_failure_is_visible_without_masking_primary_cancel_or_failure - Fixture captures exceptions for observation or cleanup.
 app/tests/test_repair_snapshot.py	B023	9fda1c66e3433f96 f0a2fc906142688f c15deef0141ad81c c09cbc2fb7047117 205786b624e7a798 99feccdc445e1ddf e3cd1e451f791d3c	Keep loop closure binding pending a lifetime review.
@@ -1153,7 +1150,7 @@ app/tests/test_word_timing.py	B023	db64a948e883d19f 6836f57133bf8dda	Keep loop c
 app/tests/test_workspace_guidance.py	B905	274fa8daf8ca31fc	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
 app/three_pass_generate.py	B023	66707b4e804936f3 5fa9d48d7d208a98	Size singleton requests with the roster rebuilt after each accepted subdivision.
-app/three_pass_generate.py	B905	b353a1a1f0c83402 0d8dca40d9ed24db 6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 39fcafcfece9eb0a 717f318353c4786c 7659de90ff59ecc1 22b3818550b16ac4 e937a28d95f7a500	Preserve zip truncation until input lengths are checked.
+app/three_pass_generate.py	B905	6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be 717f318353c4786c 7659de90ff59ecc1	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	BLE001	cf65096692473d7e	run_three_pass - Boundary reports failure or records an unavailable result.
 app/train_lora.py	B905	0e1343bba620d7d2 897e1b796f704414 0e1343bba620d7d2	Preserve zip truncation until input lengths are checked.
 app/train_lora.py	BLE001	09ae0066155b8133	module - Boundary reports failure or records an unavailable result.

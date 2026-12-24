@@ -320,6 +320,16 @@
             return lines.join('; ') || fallback;
         }
 
+        function formatPromptStepLabel(step) {
+            const labels = {
+                'Step 1': () => t('error.prompts.step.step1', 'Step 1'),
+                'Step 2': () => t('error.prompts.step.step2', 'Step 2'),
+                'Step 3': () => t('error.prompts.step.step3', 'Step 3'),
+                'Single-pass': () => t('error.prompts.step.single_pass', 'Single-pass'),
+            };
+            return Object.hasOwn(labels, step) ? labels[step]() : step;
+        }
+
         // The one decision about which text a server refusal shows (Rule 15).
         function describeApiError(error) {
             const english = error?.message || String(error);
@@ -334,6 +344,10 @@
             }
             if (key === 'error.generation.delivery_clips_unusable' && error?.data?.delivery_problems) {
                 values = {...values, lines: formatDeliveryProblems(error.data.delivery_problems, values.lines)};
+            }
+            if ((key === 'error.prompts.unescaped_braces' || key === 'error.prompts.saved_unescaped_braces')
+                    && typeof values.step === 'string') {
+                values = {...values, step: formatPromptStepLabel(values.step)};
             }
             const hasValues = Object.keys(values).length > 0;
             if (key.startsWith('safety') && !hasValues) {
@@ -2295,7 +2309,10 @@
                     `Delete preset "${preset.name}" and switch the active attribution prompt to "michel2_full"? This also saves your current Setup settings.`, async () => {
                         const presets = promptPresets.filter(p => p !== preset).map(item => ({...item}));
                         const submitted = promptBoxes();
-                        await persistPromptPresets({prompts: {attribution_preset: 'michel2_full'}, prompt_presets: presets.filter(item => !item.builtin)},
+                        const next = presets.find(item => item.name === 'michel2_full');
+                        // The box still holds the deleted preset's text; send the text it shows next.
+                        await persistPromptPresets({prompts: {attribution_preset: 'michel2_full',
+                            ...(next ? {system_prompt: next.system_prompt || '', user_prompt: next.user_prompt || ''} : {})}, prompt_presets: presets.filter(item => !item.builtin)},
                             () => applyPromptPresetSave('attribution', presets, 'michel2_full', submitted));
                         showToast(t('setup.prompts.deleted', 'Prompt preset deleted.'), 'success');
                     });
