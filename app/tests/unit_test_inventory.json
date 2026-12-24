@@ -15029,6 +15029,7 @@
     , "tests.test_persona_name_lookup.AlternateSpellingPageFlowTests.test_the_second_narrator_spelling_gets_the_new_voice_and_keeps_its_saved_voices"
     , "tests.test_persona_name_lookup.AlternateSpellingPageFlowTests.test_the_space_makes_two_people_and_the_second_one_still_needs_a_voice"
     , "tests.test_persona_name_lookup.AlternateSpellingPageFlowTests.test_unified_card_lookup_covers_narrator_preview_chosen_line_and_single_voice"
+    , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_a_spelling_that_the_run_links_gets_no_copy_of_the_voice"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_failed_preview_keeps_existing_voice_or_names_all_voiceless_spellings"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_item5_one_person_rule_and_user_rejected_link_or_hand_set_voices"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_old_link_to_preset_target_is_also_preserved_until_named"
@@ -16325,7 +16326,8 @@
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_property_voice_workflow": [
-    "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_books_that_once_broke_the_rule"
+    "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_a_failed_preview_names_each_spelling_without_a_voice"
+    , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_books_that_once_broke_the_rule"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_no_step_changes_a_voice_that_it_does_not_name"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_the_shared_profile_is_in_force"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_who_gets_the_new_voice"

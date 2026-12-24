@@ -156,11 +156,16 @@ def get_names_with_two_decisions(cards: dict, speakers: list[str]) -> set[str]:
 
 
 def get_names_with_a_dead_end(cards: dict, speakers: list[str]) -> set[str]:
-    """The names (`get_speaker_identity_key`) with a spelling that the user linked to a card without a voice and without lines."""
+    """The names (`get_speaker_identity_key`) with a spelling that the user linked to a card without a voice and without lines.
+
+    If that card is of the same person, a run can still give it the voice of another spelling that has lines and no link.
+    """
     shared = {get_main_speaker_identity_key(name) for name in speakers if name not in cards}
     names = {*speakers, *(name for name in cards if get_main_speaker_identity_key(name) in shared)}
+    unlinked = {get_person_key(name) for name in speakers if not get_linked(cards, name)}
     return {get_speaker_identity_key(name) for name in names if get_linked({name: cards.get(tts.get_voice_config_key(name, cards))}, name)
-            and get_speaking_name(name, cards) not in speakers and not tts.voice_is_set(get_speaking_card(name, cards))}
+            and (end := get_speaking_name(name, cards)) not in speakers and not tts.voice_is_set(get_speaking_card(name, cards))
+            and not (end and get_person_key(end) == get_person_key(name) in unlinked)}
 
 
 def is_spoken_for(cards: dict, name: str) -> bool:
@@ -359,6 +364,9 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
     may_change = {"style": {"style_timeline"}, "recover": {"versions"}, "link": {"alias", "alias_of"}, "one": {"alias"}}.get(step, {step})
     sounds = [(row["speaker"], get_sound(before, row, index), get_sound(after, row, index)) for index, row in enumerate(book.finished)]
     silent = {found for found in {*book.speakers, *before} if get_sound(before, {"speaker": found, "text": "A line."}, 0) is None}
+    if is_run:  # a saved link stays, so a preset without lines at its end gets the new voice of the person
+        named = named | {last for link in book.speakers if link not in designed and get_linked(before, link) and (last := get_speaking_name(link, before)) not in (None, *book.speakers)
+                         and get_person_key(last) == get_person_key(link) and not tts.voice_is_set(before[last])}
     decided = get_names_with_two_decisions(before, book.speakers)
     edited = {get_speaker_identity_key(name)} if step in (*EDITS, "one") else set()  # near names too: the renderer reads them as one name
     remade = {found for found, card in before.items() if is_run and isinstance(card, dict) and card.get("alias") and not card.get("alias_of")
@@ -504,6 +512,21 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                  {"Maria": {"voice_status": "approved"}, "MARIA": {**TENOR, "alias": "Maria"}}),
                 ("old links lead from narrator to narrator and on to somebody without a voice", "all", ["NARRATOR", "Narrator", "narrator", "TOM"],
                  {"TOM": {"voice_status": "approved"}, "NARRATOR": {**TENOR, "alias": "narrator"}, "narrator": {**TENOR, "alias": "TOM"}}),
+                *((f"a saved link ends at a preset of the same person, and the third spelling has a card or none: {step}", step, [linked, third],
+                   {linked: {field: end}, end: PRESET, **card})
+                  for linked, end, third in (("MARIA", "Maria", "Mar\u00eda"), ("NARRATOR", "Narrator", "narrator")) for card in ({}, {third: PRESET})
+                  for field in ("alias_of", "alias") for step in ("all", "unset", "one", "advanced")),
+                *((f"a saved link rules out a link between two other spellings: {step}", step, ["JOS\u00c9", "Jose\u0301", "Jos\u00e9"],
+                   {"Jose": PRESET, "Jose\u0301": {"alias_of": "Jose"}}) for step in ("all", "unset", "one", "advanced")),
+                *((f"another spelling without lines is linked to a preset: {step}", step, [name, "BOB"], {end: PRESET, link: {"alias_of": end}, "BOB": CLONE})
+                  for name, link, end in (("MARIA", "Maria", "Mar\u00eda"), ("NARRATOR", "narrator", "Narrator")) for step in ("all", "unset", "one", "advanced")),
+                *((f"one of two spellings is linked to the preset of somebody without lines: {step}", step, ["Mar\u00eda", "Maria"],
+                   {"Maria": {"alias_of": "TOM"}, "TOM": PRESET, "Mar\u00eda": PRESET}) for step in ("all", "unset", "one", "advanced")),
+                *((f"one of two spellings is linked to an older one that has a voice: {step}", step, ["Mar\u00eda", "Maria"],
+                   {"Maria": {"alias_of": "MARIA"}, "MARIA": TENOR, "Mar\u00eda": card}) for card in (PRESET, TENOR) for step in ("all", "unset", "one", "advanced")),
+                *((f"an old link leads to a preset of the same person: {step}", step, ["MARIA", "Mar\u00eda"], {"Maria": PRESET, "Mar\u00eda": {"alias": "Maria"}})
+                  for step in ("all", "unset", "one", "advanced")),
+                ("a run that replaces an old link leaves the card at its end alone", "one", ["Anna Bell"], {"ANNA BELL": PRESET, "Anna Bell": {"alias": "ANNA BELL"}}),
                 ("a third narrator follows the link of the first one to a new voice", "one", ["PIP", "narrator", "NARRATOR", "Narrator"],
                  {"PIP": {"alias": "BOB"}, "narrator": {"alias": "PIP"}, "BOB": TENOR}),
                 ("the user linked a spelling to one that differs by case from a speaker", "advanced_unset", ["Jose\u0301", "Jose"],
@@ -586,7 +609,7 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                 ("somebody is linked to the other spelling", ["--speaker", "Anna Bell"], ["Anna Bell", "ANN ABELL", "ANNA BELL"], {"ANN ABELL": linked("ANNA BELL")},
                  ["ANNA BELL"], ["ANNA BELL"] * 3, {"ANNA BELL": None}),
                 ("the saved links refuse a link between two Unicode forms", ["--speaker", jose], [jose, jose_nfd], {"JOSE": {"alias": "JOS\u00c9"}, "JOS\u00c9": linked("JOSE", **PRESET)},
-                 [jose], [jose] * 2, {jose: None}),
+                 [jose_nfd], [jose, jose_nfd], {jose: None, jose_nfd: None}),
                 ("a link of a spelling with a voice leaves nobody else silent", ["--advanced"], [jose, "Jose"], {"Jose": CLONE, "JOSE": linked("Jose"), "JOS\u00c9": linked(jose)},
                  [jose], [jose, "Jose"], {jose: None}),
                 ("a narrator with an old link to itself", ["--new-only"], ["NARRATOR", "Narrator", "narrator"],
@@ -594,13 +617,31 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                 ("a character gets its states beside a voice that another spelling keeps", ["--advanced", "--new-only"], ["MARIA", maria, "Maria"],
                  {"Maria": ALTO, "GUARD": linked("MARIA")}, ["MARIA"], ["MARIA", "Maria", "Maria"], {"MARIA": None, maria: "Maria"}),
                 ("an age version stays with the name that the user chose", ["--speaker", "Pip", "--age-group", "teen"], ["Pip", "PIP"], {"GUARD": linked("PIP")},
-                 ["Pip"], ["Pip"] * 2, {"Pip": None}),
-                ("a narrator speaks with the card of another spelling", [], ["Narrator", "narrator"], {"narrator": TENOR}, ["narrator"], ["narrator"] * 2, {})):
+                 ["Pip"], ["Pip", "PIP"], {"Pip": None, "PIP": None}),
+                *(("an old link leads from the voice of an older spelling to nowhere", arguments, ["Maria"], {maria: {**TENOR, "alias": "MARIA"}}, ["Maria"], ["Maria"], {"Maria": None})
+                  for arguments in ([], ["--speaker", "Maria"])),
+                ("a near name has no card, and a saved link leads to the preset beside it", ["--advanced"], ["ANNA BELL", "Anna Bell", "ANN ABELL"],
+                 {"ANNA BELL": linked("Anna Bell"), "Anna Bell": PRESET}, ["Anna Bell"], ["Anna Bell"] * 3, {}),
+                ("a narrator has the voice of another spelling, and a third one has a link", [], ["narrator", "BOB"], {"Narrator": CLONE, "NARRATOR": linked("BOB")},
+                 ["BOB"], ["narrator", "BOB"], {"narrator": None, "BOB": None}),
+                ("a saved link leads nowhere, and the other spelling gets a voice", ["--speaker", maria], [maria, "Maria"], {maria: linked("MARIA")}, ["Maria"], [None, "Maria"], {"Maria": None}),
+                ("a saved link rules out a link between two other spellings", [], ["JOS\u00c9", jose_nfd, jose], {"Jose": PRESET, jose_nfd: linked("Jose")},
+                 [jose], ["JOS\u00c9", "Jose", jose], {jose: None, "JOS\u00c9": None}),
+                ("the narrator speaks with the card of another spelling", [], ["Narrator", "narrator"], {"narrator": TENOR}, ["narrator"], ["narrator"] * 2, {})):
             with self.subTest(label), tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, Book(folder, speakers, copy.deepcopy(cards)).patched() as book:
                 found, end = book.run_personas(arguments)
                 saved = book.read()
                 self.assertEqual((designed, spoken, added, ""), (list(dict.fromkeys(found)), [get_speaking_name(name, saved) for name in speakers],
                                                                  {name: card.get("alias_of") for name, card in saved.items() if name not in cards}, end))
+
+    def test_a_failed_preview_names_each_spelling_without_a_voice(self):
+        jose, jose_nfd = "Jos\u00e9", "Jose\u0301"
+        for speakers, cards, failed in (
+                (["Jose", jose_nfd, "JOSE"], {"Jose": {"alias_of": "JOSE"}, "JOS\u00c9": {"alias_of": jose_nfd}}, "JOSE, Jose\u0301"),
+                (["JOSE", jose, "TOM"], {"Jose": PRESET, jose_nfd: {"alias_of": "JOS\u00c9"}, "GUARD": {"alias_of": jose}}, "JOSE, Jos\u00e9"),
+                (["ANNA BELL", "ANN ABELL"], {"ANN ABELL": {"alias": "TOM"}}, "ANN ABELL, ANNA BELL")):  # a link to a near name
+            with self.subTest(failed), tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, Book(folder, speakers, cards).patched() as book:
+                self.assertEqual("RuntimeError: Persona generation failed for: " + failed, book.run_personas([], fail=1)[1])
 
     def test_the_shared_profile_is_in_force(self):
         for name, active in hypothesis_profile.given_test_settings(sys.modules[__name__]).items():

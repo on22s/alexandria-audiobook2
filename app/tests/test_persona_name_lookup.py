@@ -742,6 +742,15 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
             self.assertEqual([], calls)
             self.assertEqual(initial, saved)
 
+    def test_a_spelling_that_the_run_links_gets_no_copy_of_the_voice(self):
+        with tempfile.TemporaryDirectory() as td:
+            saved, calls = _run_main_with_fake_llm(
+                Path(td), {"MARIA": RYAN, "Mar\u00eda": {"alias": "MARIA"}}, ["Maria", "MARIA", "Mar\u00eda"], ["--speaker", "Maria"]
+            )
+            self.assertEqual(["PERSONA Maria"], calls)
+            self.assertEqual({**RYAN, "alias_of": "Maria"}, {field: value for field, value in saved["MARIA"].items() if field != "seed" or "seed" in RYAN})
+            self.assertEqual(["Maria"] * 3, [get_speaking_name(name, saved) for name in ("Maria", "MARIA", "Mar\u00eda")])
+
     def test_old_link_to_preset_target_is_also_preserved_until_named(self):
         for target_card in (RYAN, {"voice": "Serena"}):
             with self.subTest(target_card=target_card), tempfile.TemporaryDirectory() as td:
@@ -780,14 +789,15 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
             self.assertEqual(1, len(designed_jose))
             require_one_voice_per_person(saved, ["Jose", "JOSÉ", "TOM"], ["Jose", "JOSÉ", "TOM"])
 
-        # Found by 20k-step workflow: another spelling linking to a configured human root (José -> Jose)
-        # must follow that root under --new-only instead of designing a second voice and raising 409.
+        # Found by 20k-step workflow: a saved link (José -> Jose) ends at a preset that has no lines. The person gets one
+        # voice, and the preset gets it too, because the link stays. A voice for JOSE alone would stop the audio start (409).
         with tempfile.TemporaryDirectory() as td:
             initial = {"Jose": {"type": "custom", "voice": "Aiden", "seed": "-1"}, "Jose\u0301": {"alias_of": "Jose", "seed": -1}}
             speakers = ["Jose\u0301", "JOSE", "JOSÉ"]
             saved, calls = _run_main_with_fake_llm(Path(td), initial, speakers, ["--new-only"])
-            self.assertEqual([], calls)
-            self.assertEqual("Jose", saved["JOSE"]["alias_of"])
+            self.assertEqual(["PERSONA JOSE"], calls)
+            self.assertEqual("Jose", saved["Jose\u0301"]["alias_of"])
+            self.assertEqual([True] * 3, [tts.voice_is_set(saved[get_speaking_name(name, saved)]) for name in speakers])
             require_one_voice_per_person(saved, speakers, speakers)
 
     def test_surviving_mutants_legacy_alias_save_guards(self):
