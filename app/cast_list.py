@@ -930,6 +930,10 @@ def get_cast_without_refused_aliases(cast):
     return kept_cast, dropped
 
 
+# Japanese and Chinese write a foreign name with its own order and a mark between the parts: ジョン・スミス, 约翰·史密斯.
+_FOREIGN_NAME_RE = re.compile(r"\w[^\w\s]\w")
+
+
 def _get_words(label):
     return [get_speaker_identity_key(word) for word in _ATTESTATION_TOKEN_RE.findall(label)]
 
@@ -948,9 +952,9 @@ def _is_form_of(label, other):
 
 
 def _is_first_name_of(label, other):
-    """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎."""
+    """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
-    if not _has_cased_letter(label):
+    if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(other):
         return get_speaker_identity_key(other).endswith(get_speaker_identity_key(label))
     words = _get_words(label)
     return _get_words(other)[:len(words)] == words
@@ -1072,7 +1076,7 @@ def _get_lost_names(cast, rows, text):
     known = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
     keyed = [({get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])},
               _is_cast_group_or_plural_label(row["name"])) for row in rows]
-    # FRED and GEORGE behind THE TWINS are two people. So each of them gets a row, unless a row for one person has the name.
+    # OTTO and EMIL behind THE TWINS are two people. So each of them gets a row, unless a row for one person has the name.
     single = {key for own, is_group in keyed if not is_group for key in own}
     claimed = {key for own, is_group in keyed if not is_group for key, alias in own.items() if any(     # TOBY HART says more than HART.
         other in known and _get_label_kind(label, text) == "name" and not _is_part_of(label, alias) for other, label in own.items())}
@@ -1304,7 +1308,7 @@ def _get_reply_rows(reply, cast, people, near_names, text):
                      if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             full = [label for label in here if _is_part_of(own[first], label)]
             # ANNA [ANNA KELLER] after ANNA [ANNCHEN] is one Anna: relatives share a family name, seldom a first name.
-            is_first_name = all(_is_first_name_of(own[first], label) for label in full) and not any(_is_part_of(own[first], label) for label in there)
+            is_first_name = any(_is_first_name_of(own[first], label) for label in full) and not any(_is_part_of(own[first], label) for label in there)
             if full and there and not is_first_name and not any(_is_form_of(one, other) for one in here for other in there):
                 its, described[-1] = (sorted(keys, key=lambda key: own[key] != full[0]) for keys in (its, described[-1]))
             named.append({**row, "name": own[its[0]], "aliases": [own[key] for key in its[1:]]})

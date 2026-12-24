@@ -285,8 +285,17 @@ PARTS = {
         ENGLISH, [[("TOBY", ["TOBIAS"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBIAS|TOBY HART"], 0),
     "a first name with a title first, and later the full name": (
         ENGLISH, [[("TOBY", ["MR. HART"])], [("TOBY", ["TOBY HART", "HART"])]], [], ["TOBY|MR. HART|TOBY HART|HART"], 0),
+    "a nickname first, and later the full name and a title": (
+        write_text("Elizabeth, Lizzy, Miss Elizabeth, Elizabeth Bennet"), [[("ELIZABETH", ["LIZZY"])], [("ELIZABETH", ["MISS ELIZABETH", "ELIZABETH BENNET"])]],
+        [], ["ELIZABETH|LIZZY|MISS ELIZABETH|ELIZABETH BENNET"], 0),
+    "a full name that adds a word in the middle": (
+        write_text("Mary Bell, Molly, Mary Ann Bell"), [[("MARY BELL", ["MOLLY"])], [("MARY BELL", ["MARY ANN BELL"])]], ["MOLLY", "MARY ANN BELL"], ["MARY BELL|MOLLY", "MARY ANN BELL"], 1),
     "a Japanese nickname first, and later the full name": (
         write_text("太郎, 若紫, 田中太郎", UNCASED), [[("太郎", ["若紫"])], [("太郎", ["田中太郎"])]], [], ["太郎|若紫|田中太郎"], 0),
+    "a Western nickname in Japanese, and later the full name with the first name first": (
+        write_text("ノラ, 銀狐, ノラ・ベルク", UNCASED), [[("ノラ", ["銀狐"])], [("ノラ", ["ノラ・ベルク"])]], [], ["ノラ|銀狐|ノラ・ベルク"], 0),
+    "a Western family name in Chinese, and later the full name of a relative": (
+        write_text("贝克, 安娜, 托马斯·贝克", UNCASED), [[("贝克", ["安娜"])], [("贝克", ["托马斯·贝克"])]], ["安娜", "托马斯·贝克"], ["贝克|安娜", "托马斯·贝克"], 1),
     "a family name with a first name, and later with a title": (
         write_text("Winterbourne, Frederick, Mr. Winterbourne"), [[("WINTERBOURNE", ["FREDERICK"])], [("WINTERBOURNE", ["MR. WINTERBOURNE"])]],
         ["FREDERICK|MR. WINTERBOURNE"], ["WINTERBOURNE|FREDERICK|MR. WINTERBOURNE"], 1),
