@@ -1274,8 +1274,8 @@ def _get_script_words(text, *, stream=False):
     return words
 
 
-# True while a book is matched that was cut before #3831 (see build_epub_readaloud).
-_is_former_book = ContextVar("is_former_book", default=False)
+# For the book that is matched now: its sign rules (see get_inline_sign_text), and the spoken text of each text so far.
+_matched_book = ContextVar("matched_book", default=(True, None))
 
 
 def get_spoken_text(text):
@@ -1286,11 +1286,12 @@ def get_spoken_text(text):
     after the same preparation rather than raw. One function for both
     sides: the renderer and this mapper must never disagree about it.
     """
-    from speech_policy import SIGNS_OF_3768
-    from speech_text import get_speech_normalization, get_speech_preparation
-    if _is_former_book.get():
-        return get_speech_normalization(text or "", SIGNS_OF_3768)["text"]
-    return get_speech_preparation(text or "")["text"]
+    from speech_text import get_speech_normalization
+    contextual_breaks, texts = _matched_book.get()
+    text, texts = text or "", {} if texts is None else texts
+    if text not in texts:
+        texts[text] = get_speech_normalization(text, contextual_breaks)["text"]
+    return texts[text]
 
 
 def get_former_entries(script_entries):
@@ -4413,22 +4414,31 @@ def build_epub_readaloud(*, script_entries, **inputs):
 
     A book that was cut before #3831 has takes with other words, such as
     "star" for "――☆――". If the EPUB does not fit today's words, both are read
-    the way they were then.
+    the way they were then. This takes as long again, so a book that reads the
+    same both ways is refused at once.
     """
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization
+    texts = {}
+    today = _matched_book.set((True, texts))
     try:
         return _build_epub_readaloud(script_entries=script_entries, **inputs)
     except _ExportCancelledError:
         raise
     except ValueError as refusal:
-        former = _is_former_book.set(True)
+        former = get_former_entries(script_entries)
+        former_texts = {text: get_speech_normalization(text, SIGNS_OF_3768)["text"] for text in texts}
+        if (former, former_texts) == (script_entries, texts):
+            raise
+        _matched_book.set((SIGNS_OF_3768, former_texts))
         try:
-            return _build_epub_readaloud(script_entries=get_former_entries(script_entries), **inputs)
+            return _build_epub_readaloud(script_entries=former, **inputs)
         except _ExportCancelledError:
             raise
         except ValueError:
             raise refusal from None
-        finally:
-            _is_former_book.reset(former)
+    finally:
+        _matched_book.reset(today)
 
 
 def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,

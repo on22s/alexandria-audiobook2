@@ -150,7 +150,7 @@ class SavedSignLayoutTests(unittest.TestCase):
                 with self.subTest(paragraphs=paragraphs, cut=cut):
                     build = {"retained_epub_bytes": get_epub([paragraphs]), "script_entries": entries, **audio}
                     epub_readaloud.build_epub_readaloud(**build)
-                    self.assertFalse(epub_readaloud._is_former_book.get())
+                    self.assertEqual((True, None), epub_readaloud._matched_book.get())
                     entries[-1].update(text="I am very old.", prepared_text="I am very old.")
                     with self.assertRaises(ValueError) as refusal:
                         epub_readaloud._build_epub_readaloud(**build)
