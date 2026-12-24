@@ -5511,6 +5511,9 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
 
 
+_LONE_DASHES = re.compile(r"\s*[—–―‒-][\s—–―‒-]*")
+
+
 def _is_outer_system_quote(source, start, end, row_words, *, at_row_start, continuations=()):
     """Drop the pair around a whole message, even before the narrator's punctuation."""
     if at_row_start and end is not None and row_words and any(
@@ -5609,11 +5612,17 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         row = current[2] if current is not None else len(entries) - 1 if previous_row is None else previous_row
         return None, (row, offset)
 
+    def consume_narration(pos, stop):
+        # Nobody hears a dash of its own between two quotations or beside one (`‘I was not there.’—‘Then go.’`, #3784).
+        return (_LONE_DASHES.fullmatch(source, pos, stop) is not None and (
+            current is None or current[2] != previous_row and current[:2] != (source[pos:stop].strip()[:1], "NARRATOR"))
+                or consume(pos, stop, "NARRATOR"))
+
     def consume_quotations(pos, stop, quotations):
         """Read the narration of `source[pos:stop]` and the quotations in it. -> where the walk stopped, or None."""
         open_end = None
         for start, end, role in quotations:
-            if not consume(pos, start, "NARRATOR"):
+            if not consume_narration(pos, start):
                 return stopped(failed_at)
             if isinstance(role, OpenSpeech):
                 failure = consume_open_speech(start, end + 1, role)
@@ -5623,7 +5632,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if failure:
                 return failure
             pos = end + 1
-        return None if consume(pos, stop, "NARRATOR") else stopped(failed_at)
+        return None if consume_narration(pos, stop) else stopped(failed_at)
 
     def consume_open_speech(start, stop, speech):
         """Read a range of `_get_single_speeches` as the reply does, see `OpenSpeech`. -> as `consume_quotations`."""
