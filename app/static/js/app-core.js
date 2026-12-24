@@ -6504,7 +6504,11 @@
         const AVAILABLE_VOICES = ["Aiden", "Dylan", "Eric", "Ono_anna", "Ryan", "Serena", "Sohee", "Uncle_fu", "Vivian"];
 
         function getVoiceCandidateMarkup(candidates, activeCandidate) {
-            return Array.isArray(candidates) && candidates.length ? `<div class="small mt-2"><strong>${t('voice.candidate.saved-title', 'Saved candidates')}</strong>${getCandidatesNewestFirst(candidates).map(candidate => `<div class="d-flex align-items-center gap-1 mt-1"><span class="text-truncate" title="${escapeHtml(candidate.candidate_id || '')}">${escapeHtml(getCandidateLabel(candidate))}${candidate.rank ? ` · #${candidate.rank}` : ''}${candidate.type === 'clone' && candidate.ref_text ? ` · “${escapeHtml(String(candidate.ref_text).slice(0, 40))}${String(candidate.ref_text).length > 40 ? '…' : ''}”` : ''}</span>${getCandidateAudioUrl(candidate) ? `<button class="btn btn-sm btn-outline-primary py-0 candidate-play" type="button" data-label="${escapeHtml(getCandidateLabel(candidate))}" aria-label="${escapeHtml(t('voice.candidate.play-aria', 'Play candidate {candidate}', {candidate: getCandidateLabel(candidate)}))}" onclick="toggleCandidatePlayback(this, ${getInlineStringArgument(candidate.candidate_id || '')})"><i class="fas fa-play"></i></button>` : ''}<button class="btn btn-sm ${candidate.favorite ? 'btn-warning' : 'btn-outline-warning'} py-0" type="button" data-voice-focus-key="${escapeHtml('candidate-favorite:' + (candidate.candidate_id || ''))}" aria-label="${escapeHtml(candidate.favorite ? t('voice.candidate.unfavourite-aria', 'Unfavourite candidate {candidate}', {candidate: candidate.candidate_id || ''}) : t('voice.candidate.favourite-aria', 'Favourite candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="favoriteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')}, ${candidate.favorite ? 'false' : 'true'})">★</button>${candidate.candidate_id && candidate.candidate_id === activeCandidate ? `<button class="btn btn-sm btn-success py-0" type="button" disabled aria-label="${escapeHtml(t('voice.candidate.in-use-aria', 'Candidate {candidate} is in use', {candidate: candidate.candidate_id}))}">${t('voice.candidate.in-use', 'In use')}</button>` : `<button class="btn btn-sm btn-outline-success py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.use-aria', 'Use candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="selectVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">${t('voice.candidate.use', 'Use')}</button>`}<button class="btn btn-sm btn-outline-danger py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.delete-aria', 'Delete candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="deleteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">×</button></div>`).join('')}</div>` : '';
+            if (candidates && !Array.isArray(candidates) && (typeof candidates !== 'object' || Object.keys(candidates).length > 0)) {
+                return `<div class="small text-warning mt-2" role="status">${escapeHtml(t('voice.candidate.damaged', 'Saved voices on this card are damaged. Restore voice_config.json from a backup before editing this character.'))}</div>`;
+            }
+            const valid = Array.isArray(candidates) ? candidates.filter(candidate => !!candidate && typeof candidate === 'object' && !Array.isArray(candidate)) : [];
+            return valid.length ? `<div class="small mt-2"><strong>${t('voice.candidate.saved-title', 'Saved candidates')}</strong>${getCandidatesNewestFirst(valid).map(candidate => `<div class="d-flex align-items-center gap-1 mt-1"><span class="text-truncate" title="${escapeHtml(candidate.candidate_id || '')}">${escapeHtml(getCandidateLabel(candidate))}${candidate.rank ? ` · #${candidate.rank}` : ''}${candidate.type === 'clone' && candidate.ref_text ? ` · “${escapeHtml(String(candidate.ref_text).slice(0, 40))}${String(candidate.ref_text).length > 40 ? '…' : ''}”` : ''}</span>${getCandidateAudioUrl(candidate) ? `<button class="btn btn-sm btn-outline-primary py-0 candidate-play" type="button" data-label="${escapeHtml(getCandidateLabel(candidate))}" aria-label="${escapeHtml(t('voice.candidate.play-aria', 'Play candidate {candidate}', {candidate: getCandidateLabel(candidate)}))}" onclick="toggleCandidatePlayback(this, ${getInlineStringArgument(candidate.candidate_id || '')})"><i class="fas fa-play"></i></button>` : ''}<button class="btn btn-sm ${candidate.favorite ? 'btn-warning' : 'btn-outline-warning'} py-0" type="button" data-voice-focus-key="${escapeHtml('candidate-favorite:' + (candidate.candidate_id || ''))}" aria-label="${escapeHtml(candidate.favorite ? t('voice.candidate.unfavourite-aria', 'Unfavourite candidate {candidate}', {candidate: candidate.candidate_id || ''}) : t('voice.candidate.favourite-aria', 'Favourite candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="favoriteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')}, ${candidate.favorite ? 'false' : 'true'})">★</button>${candidate.candidate_id && candidate.candidate_id === activeCandidate ? `<button class="btn btn-sm btn-success py-0" type="button" disabled aria-label="${escapeHtml(t('voice.candidate.in-use-aria', 'Candidate {candidate} is in use', {candidate: candidate.candidate_id}))}">${t('voice.candidate.in-use', 'In use')}</button>` : `<button class="btn btn-sm btn-outline-success py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.use-aria', 'Use candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="selectVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">${t('voice.candidate.use', 'Use')}</button>`}<button class="btn btn-sm btn-outline-danger py-0" type="button" aria-label="${escapeHtml(t('voice.candidate.delete-aria', 'Delete candidate {candidate}', {candidate: candidate.candidate_id || ''}))}" onclick="deleteVoiceCandidate(this, ${getInlineStringArgument(candidate.candidate_id || '')})">×</button></div>`).join('')}</div>` : '';
         }
 
         // Newest first (#1300). Candidates are stored in saving order, so the list
@@ -7034,15 +7038,22 @@
                                                     const models = (window._loraModelsCache || []).filter(m => m.builtin);
                                                     const males = models.filter(m => m.gender === 'male');
                                                     const females = models.filter(m => m.gender === 'female');
+                                                    const others = models.filter(m => m.gender !== 'male' && m.gender !== 'female');
+                                                    const renderOption = m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`;
                                                     let html = '';
                                                     if (males.length) {
                                                         html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-male', 'Male')) + '">';
-                                                        html += males.map(m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`).join('');
+                                                        html += males.map(renderOption).join('');
                                                         html += '</optgroup>';
                                                     }
                                                     if (females.length) {
                                                         html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-female', 'Female')) + '">';
-                                                        html += females.map(m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''} ${m.downloaded === false ? 'disabled' : ''}>${m.favorite ? '★ ' : ''}${escapeHtml(m.name)}${m.downloaded === false ? ' ' + escapeHtml(t('voice.card.not-downloaded', '(not downloaded)')) : ''} — ${escapeHtml(m.description || '')}</option>`).join('');
+                                                        html += females.map(renderOption).join('');
+                                                        html += '</optgroup>';
+                                                    }
+                                                    if (others.length) {
+                                                        html += '<optgroup label="' + escapeHtml(t('voice.card.builtin-other', 'Other')) + '">';
+                                                        html += others.map(renderOption).join('');
                                                         html += '</optgroup>';
                                                     }
                                                     return html + getSavedAdapterOption(voiceType === 'builtin_lora' ? config.adapter_id : '', models);
@@ -8152,12 +8163,16 @@
 
         // One suggestion -> saved candidate conversion for base and state cards
         // (#1040 review C40): an unknown adapter path stays null, never guessed.
+        // Trained catalog rows carry no path field (#3678), so a known trained
+        // LoRA entry resolves to lora_models/<id> while unknown adapters stay null.
         function getSuggestionCandidateConfig(suggestion, adapterId, rank, modelsById = getLoraModelsById()) {
-            const model = modelsById.get(adapterId) || {};
+            const entry = modelsById.get(adapterId);
+            const model = entry || {};
+            const type = model.builtin ? 'builtin_lora' : (suggestion.type || 'lora');
             return {
-                type: model.builtin ? 'builtin_lora' : (suggestion.type || 'lora'),
+                type,
                 adapter_id: adapterId,
-                adapter_path: model.path || model.adapter_path || null,
+                adapter_path: model.path || model.adapter_path || (entry && !model.builtin && type === 'lora' && adapterId ? `lora_models/${adapterId}` : null),
                 description: model.description || '',
                 age_group: model.age_group || suggestion.voice_age_group || 'unknown',
                 gender: model.gender || suggestion.voice_gender || 'unknown',
@@ -9093,6 +9108,7 @@
             }
             const wasDisabled = button.disabled;
             const empty = !target.innerHTML.trim();
+            const canReplaceError = empty || target.innerHTML.includes('data-voice-states-error="1"');
             pendingVoiceStateLoads.set(target, true);
             button.disabled = true;
             button.setAttribute('aria-busy', 'true');
@@ -9112,9 +9128,32 @@
             } catch (e) {
                 console.debug('Could not load voice changes:', e);
                 if (!isCurrent()) { return; }
-                const message = t('voice.states.load-failed', 'Voice changes could not be loaded. Check that Alexandria is running, then retry.');
-                if (empty && getVoiceStateEditorSnapshot(target) === snapshot) {
-                    target.innerHTML = `<div class="small text-warning" role="status">${escapeHtml(message)} <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openVoiceStates(this)">${t('voice.states.retry', 'Retry voice changes')}</button></div>`;
+                const isDamaged = e?.messageKey === 'error.voice.timeline_malformed'
+                    || e?.messageKey === 'error.voice.timeline_invalid_voice_data';
+                const canClear = isDamaged && e?.data?.can_clear === true
+                    && typeof e?.data?.timeline_revision === 'string' && e.data.timeline_revision.length > 0;
+                let message;
+                if (canClear) {
+                    window._voiceStateSuggestions = window._voiceStateSuggestions || {};
+                    window._voiceStateSuggestions[speaker] = {
+                        timeline_revision: e.data.timeline_revision,
+                        damaged: true,
+                    };
+                    message = t('voice.states.load-damaged-clearable', 'Saved voice changes for {speaker} are damaged. Clear them to reset voice changes (a backup copy is saved first), or restore voice_config.json.', {speaker});
+                } else if (isDamaged) {
+                    message = t('voice.states.load-damaged', 'Saved voice changes could not be read because voice_config.json is damaged. Restore voice_config.json from a backup, then retry.');
+                } else if (typeof e?.status === 'number') {
+                    const described = (typeof e.messageKey === 'string' && e.messageKey && typeof describeApiError === 'function')
+                        ? describeApiError(e) : '';
+                    message = described || t('voice.states.load-refused', 'Voice changes could not be loaded (server error {status}). Reload Voices and retry.', {status: e.status});
+                } else {
+                    message = t('voice.states.load-failed', 'Voice changes could not be loaded. Check that Alexandria is running, then retry.');
+                }
+                if (canReplaceError && getVoiceStateEditorSnapshot(target) === snapshot) {
+                    const clearBtn = canClear
+                        ? ` <button type="button" class="btn btn-sm btn-outline-danger" aria-label="${escapeHtml(t('voice.states.clear-aria', 'Clear voice changes for {speaker}', {speaker}))}" onclick="clearVoiceStates(this)">${t('voice.states.clear', 'Clear')}</button>`
+                        : '';
+                    target.innerHTML = `<div class="small text-warning" role="status" data-voice-states-error="1">${escapeHtml(message)}${clearBtn} <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openVoiceStates(this)">${t('voice.states.retry', 'Retry voice changes')}</button></div>`;
                 }
                 showToast(message, 'warning');
             } finally {
@@ -9276,16 +9315,23 @@
         async function clearVoiceStates(button) {
             const speaker = button.closest('.voice-card')?.dataset.voice;
             if (!speaker) { return; }
-            const revision = window._voiceStateSuggestions?.[speaker]?.timeline_revision;
+            const stateInfo = window._voiceStateSuggestions?.[speaker];
+            const revision = stateInfo?.timeline_revision;
+            const confirmText = stateInfo?.damaged === true
+                ? formatUiSafetyText('safety.voice.clear_states_damaged', 'Clear all saved voice changes for {speaker}? All lines of {speaker}, and of characters that use this voice, will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.', {speaker})
+                : formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker});
             try {
                 await applyVoiceStateSave(button, speaker, t('voice.states.clearing', 'Clearing…'), async (isCurrent, bookToken) => {
                     if (!revision) { throw new Error(t('voice.states.reload-first', 'Reload Voices before saving changes for this book.')); }
                     const query = new URLSearchParams({book_token: bookToken, expected_timeline_revision: revision});
-                    await API.del(`/api/voices/${encodeURIComponent(speaker)}/version_timeline?${query}`);
+                    const result = await API.del(`/api/voices/${encodeURIComponent(speaker)}/version_timeline?${query}`);
                     if (!isCurrent()) { return; }
                     await loadVoices();
-                    showToast(t('voice.states.cleared', '{speaker} uses the main voice throughout. Affected lines are pending; use Render Pending in the Editor.', {speaker}), 'success');
-                }, formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker}));
+                    const message = result?.backup
+                        ? t('voice.states.cleared-backup', '{speaker} uses the main voice throughout. A backup of the previous voice_config.json was saved as {backup}. Affected lines are pending; use Render Pending in the Editor.', {speaker, backup: result.backup})
+                        : t('voice.states.cleared', '{speaker} uses the main voice throughout. Affected lines are pending; use Render Pending in the Editor.', {speaker});
+                    showToast(message, 'success');
+                }, confirmText);
             } catch (e) { showActionError(t('voice.states.clear-failed', 'Could not clear voice changes'), e, t('voice.states.clear-recovery', 'Reload Voices to check whether the saved changes were cleared before trying again.')); }
         }
 
@@ -9331,6 +9377,8 @@
             // serialized entry, not invoke the Object.prototype __proto__
             // setter and silently drop the assignment.
             const config = Object.create(null);
+            const skippedDamaged = new Set();
+            const editedCards = new Set();
             const modelsById = getLoraModelsById();
 
             cards.forEach(card => {
@@ -9442,7 +9490,11 @@
                 // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
                 // (#3674). After an edit the page's values count until the next redraw, because an edit
                 // that was saved and then undone has to be saved again.
-                if (!card.dataset.voiceEdited && isSavedVoiceShown(metadata, config[name])) {
+                // The server refuses every save of a character with damaged saved data, so there
+                // an undone edit was never saved.
+                const refused = isVoiceSaveRefused(window._voicesByName?.[card.dataset.voice]?.config);
+                const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, config[name]);
+                if (voiceUnedited) {
                     for (const key of getVoiceFormKeys(type)) {
                         delete config[name][key];
                         // A save replaces a whole state version, so that one carries its saved values.
@@ -9451,26 +9503,154 @@
                 } else {
                     card.dataset.voiceEdited = '1';
                 }
+                const detailsUnedited = (refused || !card.dataset.detailsEdited)
+                    && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);
+                if (!detailsUnedited) { card.dataset.detailsEdited = '1'; }
+                const cardUnedited = voiceUnedited && detailsUnedited;
+                if (!cardUnedited) { editedCards.add(name); }
+                if (cardUnedited) {
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'voice_presentation')) {
+                        delete config[name].voice_presentation;
+                    }
+                    if (!card.dataset.version
+                            && !Object.prototype.hasOwnProperty.call(metadata, 'alias_of')
+                            && !Object.prototype.hasOwnProperty.call(metadata, 'alias')) {
+                        delete config[name].alias_of;
+                    }
+                    if (!Object.prototype.hasOwnProperty.call(metadata, 'ready')) {
+                        delete config[name].ready;
+                    }
+                }
+                // A state version is saved as a whole, whatever its saved voices look like.
+                if (card.dataset.version) { return; }
+                if (cardUnedited && !isCardMetadataSendable(metadata)) {
+                    skippedDamaged.add(name);
+                } else {
+                    config[name] = getEntryWithSendableCandidates(config[name]);
+                }
             });
             const merged = Object.create(null);
             cards.forEach(card => {
                 const name = card.dataset.voice;
-                if (!card.dataset.version) { merged[name] = config[getVoiceCardKey(card)]; }
+                if (!card.dataset.version) {
+                    const key = getVoiceCardKey(card);
+                    if (skippedDamaged.has(key)) { return; }
+                    merged[name] = config[key];
+                }
             });
             cards.forEach(card => {
                 if (!card.dataset.version) { return; }
                 const name = card.dataset.voice;
-                const fields = config[getVoiceCardKey(card)];
+                const key = getVoiceCardKey(card);
+                const fields = config[key];
                 fields.description ??= getVoiceCardDescription(card);
                 delete fields.alias_of;
                 const metadata = getVoiceCardMetadata(card);
                 // Pending cards must not become generated voices merely by rendering.
                 const source = window._voicesByName?.[name]?.persona_states?.find(state => state.version_id === card.dataset.version);
                 if (!metadata.persona_state || (source && source.current !== true)) { return; }
-                merged[name] ||= {...(window._voicesByName?.[name]?.config || {})};
+                if (!merged[name]) {
+                    if (skippedDamaged.has(name) && !editedCards.has(key)) { return; }
+                    merged[name] = getEntryWithSendableCandidates({...(window._voicesByName?.[name]?.config || {})});
+                }
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
             return merged;
+        }
+
+        function isPlainVoiceObject(value) {
+            return !!value && typeof value === 'object' && !Array.isArray(value);
+        }
+
+        function hasUnsendableVoiceCandidates(metadata) {
+            if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, 'candidates') || metadata.candidates === undefined) {
+                return false;
+            }
+            if (!Array.isArray(metadata.candidates)) {
+                return true;
+            }
+            return metadata.candidates.some(item => !isPlainVoiceObject(item));
+        }
+
+        // The rule of _has_damaged_candidates in routers/voices.py.
+        function hasDamagedVoiceCandidates(entry) {
+            const saved = entry?.candidates;
+            return !!saved && !Array.isArray(saved) && (typeof saved !== 'object' || Object.keys(saved).length > 0);
+        }
+
+        // The save route takes a list of objects only. An empty list for damaged saved voices makes it
+        // refuse the save and name the character (#3866). A list with a bad row is left out and stays as saved.
+        function getEntryWithSendableCandidates(entry) {
+            if (!hasUnsendableVoiceCandidates(entry)) { return entry; }
+            const {candidates, ...rest} = entry;
+            return hasDamagedVoiceCandidates(entry) ? {...rest, candidates: []} : rest;
+        }
+
+        // Damaged saved voices or another damaged field. A list of saved voices with a bad row can be saved.
+        function isVoiceSaveRefused(entry) {
+            const {candidates, ...rest} = entry || {};
+            return hasDamagedVoiceCandidates(entry) || !isCardMetadataSendable(rest);
+        }
+
+        function isCardMetadataSendable(metadata) {
+            if (hasUnsendableVoiceCandidates(metadata)) {
+                return false;
+            }
+            if (Object.prototype.hasOwnProperty.call(metadata, 'versions') && metadata.versions !== undefined) {
+                if (!isPlainVoiceObject(metadata.versions) || Object.values(metadata.versions).some(v => !isPlainVoiceObject(v))) {
+                    return false;
+                }
+            }
+            for (const key of ['style_timeline', 'version_timeline']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== null && metadata[key] !== undefined) {
+                    if (!Array.isArray(metadata[key]) || metadata[key].some(item => item !== null && !isPlainVoiceObject(item))) {
+                        return false;
+                    }
+                }
+            }
+            if (Object.prototype.hasOwnProperty.call(metadata, 'adapter_generation_sha256')
+                    && metadata.adapter_generation_sha256 !== null && metadata.adapter_generation_sha256 !== undefined) {
+                if (typeof metadata.adapter_generation_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(metadata.adapter_generation_sha256)) {
+                    return false;
+                }
+            }
+            for (const key of ['persona_status', 'voice_status']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== undefined && typeof metadata[key] !== 'string') {
+                    return false;
+                }
+            }
+            for (const key of ['active_version', 'active_candidate', 'age_group']) {
+                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== null && metadata[key] !== undefined && typeof metadata[key] !== 'string') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        function isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox) {
+            if (presentation) {
+                // As the one-line box shows it: no line breaks, and a number as text.
+                const savedPresentation = String(metadata.voice_presentation || '').replace(/[\r\n]/g, '').trim();
+                if (presentation.value.trim() !== savedPresentation) {
+                    return false;
+                }
+            }
+            if (!card.dataset.version && card.querySelector('.alias-select')) {
+                const rawAlias = metadata.alias_of || metadata.alias || '';
+                const savedAlias = (typeof rawAlias === 'string' && rawAlias.trim()) ? rawAlias : '';
+                if ((alias || '') !== savedAlias) {
+                    return false;
+                }
+            }
+            if (readyBox && !!readyBox.checked !== !!metadata.ready) {
+                return false;
+            }
+            const persona = card.querySelector('.voice-type:checked')?.value === 'clone' ? card.querySelector('.persona-description') : null;
+            const getLines = value => String(value ?? '').replace(/\r\n?/g, '\n').replace(/^\n/, '');
+            if (persona && getLines(persona.value) !== getLines(metadata.description)) {
+                return false;
+            }
+            return true;
         }
 
         // The fields that make a card's voice. Only Voice Design speaks its description.
