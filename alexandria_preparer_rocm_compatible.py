@@ -129,10 +129,10 @@ from audio_channels import get_validated_audio_channel_filter
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
 from alexandria_zip_publication import apply_zip_volume_set
 from alexandria_run_manifest import (
-    LOCK_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts, ensure_run_manifest,
-    run_phase_with_lock, sync_run_directory,
-    get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
-    validate_scratch_path, write_json_atomic, get_file_identity,
+    LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
+    ensure_run_manifest, get_file_identity, get_kept_work_dir, get_run_identity,
+    get_sample_path, is_verified_artifact, mark_artifact_complete, prepare_work_directory,
+    run_phase_with_lock, sync_run_directory, validate_scratch_path, write_json_atomic,
 )
 import zipfile
 import shutil
@@ -547,7 +547,9 @@ def _is_mp3_without_duration_header(path) -> bool:
                 return False
             offset = 0
             # Some taggers put a second ID3v2 tag in front of the first one.
-            while len(head) == 10 and head[:3] == b"ID3":
+            for _ in range(16):
+                if len(head) != 10 or head[:3] != b"ID3":
+                    break
                 size = (
                     ((head[6] & 0x7F) << 21)
                     | ((head[7] & 0x7F) << 14)
@@ -580,7 +582,8 @@ def get_declared_wav_duration(path, info) -> float:
     libsndfile shortens info.duration to the bytes on disk, which hides a cut file.
     """
     bytes_per_sample = {'PCM_U8': 1, 'PCM_16': 2, 'PCM_24': 3, 'PCM_32': 4, 'FLOAT': 4, 'DOUBLE': 8}.get(info.subtype)
-    if info.format not in ('WAV', 'WAVEX') or not bytes_per_sample or not _is_riff_wav(path):
+    if (info.format not in ('WAV', 'WAVEX') or not bytes_per_sample
+            or info.samplerate <= 0 or info.channels <= 0 or not _is_riff_wav(path)):
         return 0.0
     try:
         with open(path, "rb") as stream:
@@ -588,8 +591,10 @@ def get_declared_wav_duration(path, info) -> float:
             while len(header := stream.read(8)) == 8:
                 size = int.from_bytes(header[4:], "little")
                 if header[:4] == b"data":
-                    # Writers to a pipe put a placeholder of 2 or 4 GiB here.
-                    return 0.0 if size >= 0x7FFFF000 else size / (info.samplerate * info.channels * bytes_per_sample)
+                    # Writers to a pipe put a 2 GiB (0x7FFFF000..0x7FFFFFFF) or 4 GiB (>=0xFFFFFF00) placeholder here.
+                    if 0x7FFFF000 <= size <= 0x7FFFFFFF or size >= 0xFFFFFF00:
+                        return 0.0
+                    return size / (info.samplerate * info.channels * bytes_per_sample)
                 stream.seek(size + size % 2, 1)
     except OSError:
         pass
@@ -674,6 +679,9 @@ def validate_inputs(args):
                 f"(header reported {header_dur:.2f}s — wrapped), {info.channels}ch"
             )
             return true_dur
+        if not 0 <= info.duration < UNKNOWN_LENGTH_SECONDS:
+            logger.info(f"Audio file: {info.samplerate}Hz, unknown duration, {info.channels}ch")
+            return 0.0
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
         return max(info.duration, get_declared_wav_duration(args.audio, info))
     except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
@@ -3474,20 +3482,26 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     logger.info(f"✓ ALL VOLUMES COMPLETED.")
 
 
-def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None) -> List[str]:
+def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None,
+                        resume: bool = False) -> List[str]:
     """Forward user arguments while replacing only the internal phase option."""
     forwarded = []
     index = 0
+    has_resume = False
     while index < len(argv):
         arg = argv[index]
         if arg == '--phase':
             index += 2
             continue
-        if arg.startswith('--phase='):
+        if arg.startswith('--phase=') or arg == '--force':
             index += 1
             continue
+        if arg == '--resume':
+            has_resume = True
         forwarded.append(arg)
         index += 1
+    if resume and not has_resume:
+        forwarded.append('--resume')
     if output is not None:
         forwarded.extend(['--output', output])
     return [sys.executable, __file__, '--phase', phase, *forwarded]
@@ -3531,6 +3545,8 @@ def main():
                              "Any other value is used verbatim.")
     parser.add_argument("--resume", action="store_true",
                         help="Resume from existing dataset_temp/ instead of starting over")
+    parser.add_argument("--force", action="store_true",
+                        help="Discard unfinished work in dataset_temp/ and any kept work for this audio before starting fresh")
     parser.add_argument("--val-split", type=float, default=0.10,
                         help="Ratio of segments to carve out for validation (default: 0.10)")
     parser.add_argument("--zip-max-files", type=int, default=200,
@@ -3600,6 +3616,8 @@ def main():
 
     if args.skip_annotation:
         parser.error("--skip-annotation is not implemented; omit it and provide --model")
+    if args.resume and args.force:
+        parser.error("--resume and --force cannot be used together")
     if args.alignment_report and (args.phase != 'asr' or not args.source):
         parser.error('--alignment-report requires --phase asr and --source')
     if (args.auto_detect_speakers or args.diarize) and not args.hf_token:
@@ -3635,6 +3653,41 @@ def main():
     try:
         run_lock_fd = acquire_run_lock('dataset_temp')
         run_identity = get_run_identity(args)
+        inherited_lock = (
+            os.environ.get(LOCK_ENV) is not None
+            or os.environ.get(LOCK_HANDLE_ENV) is not None
+        )
+        should_prepare_dir = not inherited_lock and (
+            args.phase in (None, 'asr')
+            or (
+                args.resume
+                and not (Path('dataset_temp') / 'asr_segments.json').exists()
+                and Path(get_kept_work_dir('dataset_temp', args.audio)).is_dir()
+            )
+        )
+        if should_prepare_dir:
+            extra_hints: tuple[Path, ...] = ()
+            cwd_path = Path.cwd().resolve()
+            if cwd_path.name == 'app':
+                extra_hints = (cwd_path.parent / 'dataset_temp',)
+            prep_result = prepare_work_directory(
+                'dataset_temp',
+                args.audio,
+                force=args.force,
+                run_identity=run_identity if isinstance(run_identity, dict) and 'audio' in run_identity else None,
+                lock_fd=run_lock_fd,
+                extra_hint_temp_dirs=extra_hints,
+            )
+            for warning in prep_result.warnings:
+                logger.warning(f"⚠ {warning}")
+            for note in prep_result.notes:
+                logger.info(f"▶ {note}")
+            if prep_result.resume and not args.resume:
+                logger.info(
+                    "▶ Found unfinished work for this audio; resuming automatically "
+                    "(pass --force to discard it and start fresh)."
+                )
+                args.resume = True
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
     except (RunStateError, OSError) as error:
@@ -3660,7 +3713,7 @@ def main():
             should_run_asr = False
 
         if should_run_asr:
-            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output)
+            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
             res = run_phase(asr_cmd)
@@ -3682,7 +3735,7 @@ def main():
                 sys.exit(1)
 
             # Run enrichment as a subprocess to reuse the same chunking logic
-            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output)
+            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching LLM Enrichment Phase...")
             res = run_phase(enrich_cmd)
@@ -3691,7 +3744,7 @@ def main():
                 sys.exit(res.returncode)
 
         # 3. Run Annotation Phase
-        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output)
+        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output, resume=args.resume)
 
         logger.info("▶ Launching Annotation Phase...")
         res = run_phase(ann_cmd)
