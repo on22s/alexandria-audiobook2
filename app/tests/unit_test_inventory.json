@@ -8264,7 +8264,8 @@
     , "tests.test_epub_readaloud_span_groups.StructuredChunkTests.test_whole_lists_and_table_keep_their_structure"
   ]
   , "test_epub_readaloud_title_prefix": [
-    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_bodyless_paragraphs_accept_only_the_inserted_title"
+    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_a_title_before_a_silent_ornament_belongs_to_the_next_text"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_bodyless_paragraphs_accept_only_the_inserted_title"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_cdata_cannot_change_speech_or_move_the_title"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_cdata_keeps_the_title_at_its_spoken_boundary"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_inline_anchor_must_precede_the_spoken_words_of_its_segment"
@@ -8282,6 +8283,7 @@
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_chunk_running_into_the_next_document_is_refused"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_with_several_paragraphs_in_one_chunk"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_labels_that_both_fit_are_refused_as_ambiguous"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_titles_around_a_silent_ornament_are_both_spoken"
   ]
   , "test_epub_readaloud_uri": [
     "tests.test_epub_readaloud_uri.UriEncodingTests.test_build_smil_document_encodes_path_fragment_and_audio"
@@ -12179,6 +12181,7 @@
     "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_line_is_done_only_if_a_render_would_make_the_same_take_today"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_proof_without_a_seed_is_never_done"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_replaced_voice_file_with_the_same_name_is_never_done"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_take_with_the_words_from_before_the_newer_sign_rules_is_never_done"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_crash_points_during_rerender_write_sequence"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_interrupted_rerender_with_proven_intact_audio_restores_done"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_one_line_that_breaks_the_check_leaves_every_line_pending"
@@ -17053,6 +17056,14 @@
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
+  , "test_property_spoken_signs": [
+    "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_a_sign_between_words_is_read_as_before"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_adding_a_divider_between_paragraphs_preserves_spoken_words_and_pauses"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_no_letter_or_digit_is_lost_or_added"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_ornament_row_alone_gives_only_a_pause"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_same_text_twice_gives_same_result"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_uses_shared_hypothesis_profile"
+  ]
   , "test_property_voices_page_unedited_save": [
     "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_loading_and_saving_without_edits_returns_exact_same_file"
     , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_the_file_holds_what_the_card_shows_after_any_saved_edits"
@@ -17100,7 +17111,9 @@
   , "test_publication_keeps_work": [
     "tests.test_publication_keeps_work.PublicationTests.test_a_book_that_both_layouts_explain_gets_todays_cuts"
     , "tests.test_publication_keeps_work.PublicationTests.test_a_line_cut_at_a_drawn_dash_keeps_its_cuts_and_its_audio"
+    , "tests.test_publication_keeps_work.PublicationTests.test_a_line_cut_before_the_newer_sign_rules_keeps_its_cuts_and_its_audio"
     , "tests.test_publication_keeps_work.PublicationTests.test_a_line_cut_inside_a_quotation_keeps_its_cuts_and_its_audio"
+    , "tests.test_publication_keeps_work.PublicationTests.test_a_take_with_the_words_from_before_the_newer_sign_rules_survives"
     , "tests.test_publication_keeps_work.PublicationTests.test_ambiguous_pair_resets_even_when_count_is_unchanged"
     , "tests.test_publication_keeps_work.PublicationTests.test_an_unknown_symbol_in_a_new_line_is_reported"
     , "tests.test_publication_keeps_work.PublicationTests.test_changed_back_never_resurrects_old_take"
@@ -18791,6 +18804,8 @@
   , "test_repeated_work_efficiency": [
     "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_actual_comparison_cli_aligns_once_and_preserves_saved_report"
     , "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_emoji_replacement_and_count_use_one_regex_pass"
+    , "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_long_rows_of_signs_and_spaces_take_linear_time"
+    , "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_spoken_text_spacing_is_linear_on_long_space_runs"
   ]
   , "test_repetition_scan": [
     "tests.test_repetition_scan.RepetitionScanTests.test_disabled_phrase_width_preserves_source"
@@ -20702,6 +20717,17 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_uploads_fallback_still_works_without_a_binding"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_uploads_folder_wording_uses_the_scanned_directory"
   ]
+  , "test_saved_sign_layouts": [
+    "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_a_heart_that_ends_a_saved_book_needs_no_audio"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_books_with_a_heart_in_a_take_export_with_word_timing"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_every_saved_book_still_exports"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_one_cancel_stops_the_export_in_both_readings"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_saved_books_export_through_the_real_route"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_aligner_gets_the_same_words_for_an_html_chapter"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_former_reading_covers_every_file_and_every_take"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_other_readings_are_tried_only_for_a_script_that_needs_them"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_saved_layout_is_recognised"
+  ]
   , "test_saved_system_quote_gate": [
     "tests.test_saved_system_quote_gate.SavedSystemQuoteGateTests.test_chunk_end_requires_marks_with_and_without_saved_counts"
     , "tests.test_saved_system_quote_gate.SavedSystemQuoteGateTests.test_live_gate_requires_marks_on_saved_speech_guess"
@@ -21778,17 +21804,22 @@
     , "tests.test_sign_context.SignContextTests.test_a_whole_line_in_italics_or_quotation_marks_leaves_no_pause"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_line_is_read_like_a_divider"
     , "tests.test_sign_context.SignContextTests.test_an_ornament_with_stars_makes_a_frame"
+    , "tests.test_sign_context.SignContextTests.test_bracketed_hidden_name_lines_give_no_title_pauses"
+    , "tests.test_sign_context.SignContextTests.test_cjk_zero_sign_between_digits_is_spoken_as_zero"
     , "tests.test_sign_context.SignContextTests.test_emoji_and_arrows_make_a_frame"
     , "tests.test_sign_context.SignContextTests.test_emoji_rows_make_no_list"
     , "tests.test_sign_context.SignContextTests.test_every_mark_that_sets_a_star_off_makes_a_frame"
     , "tests.test_sign_context.SignContextTests.test_every_sign_in_a_frame_is_left_out_of_the_title"
     , "tests.test_sign_context.SignContextTests.test_every_sign_on_a_line_without_words_divides"
+    , "tests.test_sign_context.SignContextTests.test_inline_signs_inside_sentences_make_no_scene_break"
     , "tests.test_sign_context.SignContextTests.test_nested_marks_leave_no_pause_in_any_order"
+    , "tests.test_sign_context.SignContextTests.test_ornament_and_emoji_dividers_pause_without_speaking"
     , "tests.test_sign_context.SignContextTests.test_quotation_marks_and_brackets_between_stars_open_italics"
     , "tests.test_sign_context.SignContextTests.test_stars_and_halfwidth_marks_are_read_as_before"
     , "tests.test_sign_context.SignContextTests.test_text_without_such_a_sign_is_untouched"
     , "tests.test_sign_context.SignContextTests.test_the_text_for_the_voice_model_agrees_with_the_takes"
     , "tests.test_sign_context.SignContextTests.test_todays_rule_is_the_default"
+    , "tests.test_sign_context.SignContextTests.test_unambiguous_rare_title_frames_keep_both_pauses"
   ]
   , "test_silent_word_characters": [
     "tests.test_silent_word_characters.BooksWithoutTheCharactersTests.test_no_changed_function_moves_for_a_book_without_the_characters"
@@ -22999,6 +23030,7 @@
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_native_batch_handoff_preserves_cues_without_mutating_source"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_prose_without_symbol_renderings_keeps_existing_punctuation_spacing"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_scene_rules_match_chunk_pauses_and_direct_normalized_boundaries"
+    , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_spaced_music_notes_leave_a_sung_line"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_unknown_glyph_review_and_final_drop_share_the_same_classification"
   ]
   , "test_speech_symbol_rendering": [
@@ -23015,6 +23047,7 @@
     , "tests.test_speech_verbalization.VerbalizationTest.test_currency_is_not_treated_as_unspeakable"
     , "tests.test_speech_verbalization.VerbalizationTest.test_drops_are_recorded_rather_than_silent"
     , "tests.test_speech_verbalization.VerbalizationTest.test_every_verbalized_symbol_actually_maps_to_words"
+    , "tests.test_speech_verbalization.VerbalizationTest.test_heart_variation_selectors_and_emoji_zwj"
     , "tests.test_speech_verbalization.VerbalizationTest.test_named_symbols_are_spoken_as_words"
     , "tests.test_speech_verbalization.VerbalizationTest.test_no_unspeakable_category_survives_a_mixed_line"
     , "tests.test_speech_verbalization.VerbalizationTest.test_replacement_character_never_survives"
@@ -27556,6 +27589,7 @@
     , "tests.test_voices_regressions.VoicesTests.test_major_characters_get_distinct_voices_before_minor_reuse"
     , "tests.test_voices_regressions.VoicesTests.test_mixed_llm_trait_acceptance_does_not_merge_conflicting_evidence"
     , "tests.test_voices_regressions.VoicesTests.test_narrator_preview_reports_selected_version_without_writing"
+    , "tests.test_voices_regressions.VoicesTests.test_narrator_strategy_on_title_case_survives_uppercase_card"
     , "tests.test_voices_regressions.VoicesTests.test_narrator_strategy_requires_narrator_and_persists"
     , "tests.test_voices_regressions.VoicesTests.test_numbered_generic_cast_keys_are_book_scoped"
     , "tests.test_voices_regressions.VoicesTests.test_numeric_age_boundaries_and_precedence"
@@ -27570,6 +27604,7 @@
     , "tests.test_voices_regressions.VoicesTests.test_prompt_construction_errors_return_marked_copy_without_calling_model"
     , "tests.test_voices_regressions.VoicesTests.test_ready_flag_round_trips_and_survives_a_cast_apply"
     , "tests.test_voices_regressions.VoicesTests.test_recurring_mismatch_requires_authoritative_trait_confidence"
+    , "tests.test_voices_regressions.VoicesTests.test_saved_version_does_not_override_card_alias_with_null_or_copy_alias"
     , "tests.test_voices_regressions.VoicesTests.test_selective_enrichment_prompt"
     , "tests.test_voices_regressions.VoicesTests.test_shared_narrator_is_reused_and_counted"
     , "tests.test_voices_regressions.VoicesTests.test_stale_suggestion_is_rejected"

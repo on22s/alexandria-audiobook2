@@ -119,7 +119,8 @@ class NumberedChapterBoundariesTests(unittest.TestCase):
         self.assertEqual(1600, chunks[-1]["pause_after"])
 
     def test_heading_split_preserves_punctuation_and_native_final_pause(self):
-        for marks, expected in (("---", "Before. CHAPTER II. ---"),
+        for marks, expected in (("--", "Before. CHAPTER II. --"),
+                                ("---", "Before. CHAPTER II."),  # a divider since #3832
                                 ("***", "Before. CHAPTER II.")):
             with self.subTest(marks=marks):
                 text = "Before.\nCHAPTER II.\n" + marks
