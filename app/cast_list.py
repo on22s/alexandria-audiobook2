@@ -1288,14 +1288,15 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         leads = [key for key in own if kind[key] == "name"]
         if kind[first] in ("name", "closed"):
             its = [key for key in own if kind[key] in ("name", "closed", "held")]
-            # ORTEGA [PABLO ORTEGA] after LUCÍA ORTEGA [ORTEGA]: the family name leads the row, but Pablo is not Lucía.
-            item = known.get(first)
+            # ORTEGA [PABLO ORTEGA] after or next to ORTEGA [LUCÍA ORTEGA]: the family name leads the row, but Pablo is not Lucía.
+            same = [known.get(first), *(other for number, other in enumerate(reply) if number != row_number and row_keys[number][0] == first)]
             here = [own[key] for key in leads if key != first]
-            there = [label for label in (item["name"], *item["aliases"]) if _get_label_kind(label, text) == "name"
-                     and get_speaker_identity_key(label) != first] if item else []
+            there = [label for item in filter(None, same) for label in (item["name"], *item["aliases"])
+                     if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             full = [label for label in here if _is_part_of(own[first], label)]
             if full and there and not any(_is_form_of(one, other) for one in here for other in there):
                 its.sort(key=lambda key: own[key] != full[0])
+                described[-1].sort(key=lambda key: own[key] != full[0])
             named.append({**row, "name": own[its[0]], "aliases": [own[key] for key in its[1:]]})
             continue
         if not leads:
@@ -1323,9 +1324,11 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         its_names = [label for label in (item["name"], *item["aliases"]) if _get_label_kind(label, text) == "name"] if item else []
         its_keys = {*map(get_speaker_identity_key, its_names)}
         cast_name = get_cast_name(item) if its_names else None
-        strange = [key for key in leads if its_names and known.get(key) is not item and (cast_name not in own or key not in known and (
+        is_shared = cast_name in own and any(_is_part_of(own[cast_name], label) for label in its_names if get_speaker_identity_key(label) != cast_name)
+        strange = [key for key in leads if its_names and known.get(key) is not item and (cast_name not in own or is_shared or key not in known and (
                        near.isdisjoint(its_keys) or _is_part_of(own[cast_name], own[key])))
-                   and not all(_is_form_of(label, own[key]) for label in its_names)]
+                   and not all(_is_form_of(label, own[key]) for label in its_names) and not (cast_name in own and _is_part_of(own[key], own[cast_name]))]
+        strange = [key for key in leads if strange and (key in strange or key not in known)]     # All new names of a row are one person's.
         lead = next((label for label in its_names if get_speaker_identity_key(label) == cast_name), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
         if strange:     # HART can be a name of TOBY too. So a new name leads the row, or CLARA HART becomes Toby.
@@ -1389,12 +1392,9 @@ def _get_people(cast, rows, answers, labels, text):
             for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
     def add_person(keys):
-        """A new person with these labels. A label that is apart from another one is a person of its own."""
-        alone = [key for key in sorted(keys, key=order.get) if any(is_apart(key, other) for other in keys)]
-        for part in [keys - {*alone}, *({key} for key in alone)]:
-            for key in part:
-                owners[key].add(len(people))
-            people.append(part)
+        for key in keys:
+            owners[key].add(len(people))
+        people.append(keys)
 
     # 1. The rows with a named person. The person is known by the row's own name, or by the names that a description has.
     about, loose = [], []
@@ -2249,7 +2249,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             raise ValueError(f"{label} has invalid names or aliases") from None
         contested = next_contested
         # THE GUARD [TOBY, MILES] was TOBY [MILES] in the merge. _get_people_drops names the guard, as the reply did.
-        renamed = _get_claims(contribution) - _get_claims(replies[-1])
+        renamed = _get_claims(contribution) - {pair for claim in _get_claims(replies[-1]) for pair in (claim, claim[::-1])}
         dropped.extend(drop for drop in refused if drop[2] == _SEPARATE_SPEAKER_REASON or renamed.isdisjoint(_get_claims([
             {"name": drop[1], "aliases": drop[:1]}])))
         people, doubts, near_names = _get_people(cast, rows, answers, labels, text)
@@ -2303,12 +2303,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     if contested_out is not None:
         contested_out.update((get_speaker_identity_key(alias), alias) for alias, _, reason in reversed(dropped)
                              if reason == "more than one character claims it")
-    # Only a name joins A MAN IN THE CROWD and a person who has a name. The doctor in the crowd can be another doctor.
+    # Only a name joins A MAN IN THE CROWD and a person who has a name or two labels. The doctor in the crowd can be another doctor.
     people_labels = [(item["name"], *item["aliases"]) for item in people]
-    with_name = {get_speaker_identity_key(label) for its_labels in people_labels
-                 if any(_get_label_kind(label, text) == "name" for label in its_labels) for label in its_labels}
+    persons = {get_speaker_identity_key(label) for its_labels in people_labels
+               if len(its_labels) > 1 or _get_label_kind(its_labels[0], text) == "name" for label in its_labels}
     in_crowd = {(alias, row["name"]) for reply in replies for row in reply if is_group_mention(row["name"]) for alias in row["aliases"]
-                if get_speaker_identity_key(alias) in with_name and _get_label_kind(alias, text) != "name"}
+                if get_speaker_identity_key(alias) in persons and _get_label_kind(alias, text) != "name"}
     dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and (alias, name) in in_crowd else reason)
                for alias, name, reason in dropped]
     replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]

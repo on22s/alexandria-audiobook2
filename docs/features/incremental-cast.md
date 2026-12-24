@@ -51,29 +51,40 @@ off, the build stops at that window. It then saves a partial file only if it alr
 refused an earlier window. Other unfinished or unknown completion
 reasons are refused in experimental mode even if the JSON parses. No repair of truncated JSON is attempted.
 
-Only a name joins the rows of two parts. A description such as "the guard" or a title
-such as "the Doctor" does not, because two characters can share it. If only one character
-fits the description, the description goes into the row of that character. If two
-characters fit, the builder asks the model one short question: are the two one person?
-The question contains short passages from the book. The builder also asks if two
-descriptions have the same name, such as "the old man [Hart]" and "the old woman [Hart]".
+A description such as "the guard" or a title such as "the Doctor" does not join the rows
+of two characters, because two characters can share it. That is also true if neither of
+them has a name, such as the cook and the landlady. If only one character fits the
+description, the description goes into the row of that character. If two characters fit,
+the builder asks the model one short question: are the two one person? The question
+contains short passages from the book. The builder also asks if two descriptions have the
+same name, such as "the old man [Hart]" and "the old woman [Hart]".
+
+A name does join rows. A family name alone does not, if the two rows also have different
+full names, such as Clara Hart and Toby Hart.
 
 If the answer is one person, the two rows become one row. If the answer is two people,
 each character keeps a row, and no later part puts them into one row. The rows also stay
 separate if the model gives no clear answer or if the request fails, and the build
 continues. A description that fits two characters gets its own row.
 
-The builder asks no question if the answer cannot change the cast. One example is a
-description that no reply gave a row of its own. Another is a label for one person of
-many, such as "a man in the crowd". Such a label doesn't join two names.
+The builder does not ask about a description that never came first in a row of a reply. It
+also does not ask about a label for one person of many, such as "a man in the crowd". Such
+a label doesn't join two names.
 
 One build asks at most 20 questions. After that, the rows stay separate, and the task
 log says that no questions are left. A question uses the same reply budget and the same
 three attempts as a window. The task log shows each question and its answer. The window
 record in the provenance lists them under `questions`.
 
-If two descriptions claim one name and no other row has it, the name gets its own row.
-The default whole-book mode does the same. So a character does not disappear from the cast.
+So one character can have two rows. To join them, open **Review character identities and
+source quotes** in the **Script** tab and use the current cast as a draft. Select the two
+rows, choose **Merge selected** and approve the draft. Or give both rows the same voice.
+
+Two descriptions can claim one name, such as "the guard [Toby]" and "the tall man [Toby]".
+Then Toby gets his own row, so that he does not disappear from the cast. The default
+whole-book mode does the same. The name gets no row if a character who claims it already
+has another name in the cast. A group is more than one person. So if a row for a group has
+two names or more, and no other row has them, each of these names gets its own row.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the

@@ -3382,6 +3382,7 @@
     "tests.test_cast_identity_graph.CastPropertyTests.test_a_build_in_parts_joins_nobody_and_loses_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_shared_label_without_an_answer_joins_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_whole_book_build_only_adds_lost_names"
+    , "tests.test_cast_identity_graph.CastPropertyTests.test_no_later_reply_undoes_the_answer_two_people"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_the_order_of_the_rows_changes_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_true_replies_never_join_two_people"
     , "tests.test_cast_identity_graph.LabelKindTests.test_a_rare_japanese_label_is_never_a_clear_name"

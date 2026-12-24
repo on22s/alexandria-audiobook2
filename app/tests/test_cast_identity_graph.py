@@ -84,7 +84,7 @@ def build_whole(rows, text):
 GUARD, TALL, CROWD = "THE GUARD", "THE TALL MAN", "A MAN IN THE CROWD"
 ENGLISH = write_text("Toby, Toby Hart, Clara Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
                      "Lionel, Mabel, Ned, Louis, the guard, the tall man, a man in the crowd, a woman in the crowd, the Captain, "
-                     "the Doctor, the old man, the old woman, Your Majesty, my Lord, the guards, the soldiers, the cook, the fat man, the landlady, the Colonel")
+                     "the Doctor, the old man, the old woman, Your Majesty, my Lord, the guards, the soldiers, the cook, the fat man, the landlady, the Colonel, the porter, Porter")
 
 # issue: (windows, people that the model knows, rows of the cast, number of questions)
 PARTS = {
@@ -231,6 +231,23 @@ PARTS = {
         ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["TOBY HART"])]], [], ["CLARA HART", "TOBY HART"], 0),
     "a relative before the build knows a full name": (
         ENGLISH, [[("TOBY", ["HART"])], [("HART", ["CLARA HART"])]], [], ["TOBY", "CLARA HART"], 0),
+    "two relatives in one reply": (
+        ENGLISH, [[("HART", ["CLARA HART"]), ("HART", ["TOBY HART", "TOBY"])]], [], ["CLARA HART", "TOBY HART|TOBY"], 0),
+    "all new names of a relative go together": (
+        ENGLISH, [[("HART", ["CLARA HART", GUARD])], [(GUARD, ["HART", "TOBY HART", "TOBY"])]],
+        ["CLARA HART", "TOBY HART|TOBY"], ["HART|CLARA HART", "TOBY HART|TOBY", GUARD], 1),
+    "a family name and a description that two relatives share": (
+        ENGLISH, [[("HART", ["CLARA HART", GUARD])], [(GUARD, ["TOBY", "HART"])]], ["CLARA HART", "TOBY"], ["HART|CLARA HART", "TOBY", GUARD], 1),
+    "a family name and a description that two relatives share, twice": (
+        ENGLISH, [[("HART", ["CLARA HART", GUARD])], [(GUARD, ["TOBY", "HART"]), (GUARD, [])], [(GUARD, ["TOBY", "HART"])]], ["CLARA HART", "TOBY"],
+        ["HART|CLARA HART", "TOBY", GUARD], 1),
+    "a man in the crowd is not a cook who shares his description": (
+        ENGLISH, [[(GUARD, ["THE COOK"])], [(CROWD, ["MABEL", GUARD])]], [], [f"{GUARD}|THE COOK", f"{CROWD}|MABEL"], 0),
+    "a relative keeps the row that a family name led": (
+        ENGLISH, [[("HART", ["TOBY HART", GUARD])], [("HART", ["CLARA HART"]), ("TOBY HART", [])], [(GUARD, ["CLARA HART", "HART"])]],
+        ["CLARA HART", "TOBY HART"], ["HART|TOBY HART", "CLARA HART", GUARD], 0),
+    "a part of the full name in the same row is no stranger": (
+        ENGLISH, [[("TOBY HART", ["MR. HART"])], [(GUARD, ["TOBY HART", "TOBY"])]], [], [f"TOBY HART|MR. HART|{GUARD}|TOBY"], 0),
     "a family name and then the full name of the same person": (
         ENGLISH, [[("TOBY", ["HART"])], [("HART", ["TOBY HART"])]], [], ["TOBY|HART|TOBY HART"], 0),
     "a new relative behind a title": (
@@ -290,6 +307,7 @@ WHOLE = {
     "#3798 two men in the crowd": (ENGLISH, [(CROWD, ["TOBY"]), (CROWD, ["MILES"])], [CROWD + "|TOBY"], ["MILES"]),
     "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
+    "two short names of one person": (ENGLISH, [("TOBY", ["TOBY HART"]), ("HART", ["TOBY HART"])], ["TOBY", "HART"], []),
     "two groups with one name": (ENGLISH, [("THE GUARDS", ["MABEL"]), ("THE SOLDIERS", ["MABEL"])], ["THE GUARDS", "THE SOLDIERS"], ["MABEL"]),
     "a group of two people who have no other row": (ENGLISH, [("THE GUARDS", ["TOBY", "MILES"])], ["THE GUARDS"], ["TOBY", "MILES"]),
     "a group and a person who has another name": (     # LOUIS is Edward's, so only the other two need a row.
@@ -412,6 +430,11 @@ def write_rows(labels):
         lambda row: (row[0], [alias for alias in row[1] if alias != row[0]])), min_size=1, max_size=4)
 
 
+def write_first_rows(shared, *people):
+    """Two replies that give the label ``shared`` to two people."""
+    return st.tuples(*(st.sampled_from([[(shared, [person])], [(person, [shared])]]) for person in people))
+
+
 rows_strategy = write_rows(NAMES + OTHERS)
 # Few labels, so that the replies meet again and again.
 windows_strategy = st.lists(st.sampled_from(NAMES + OTHERS), min_size=3, max_size=6, unique=True).flatmap(
@@ -420,7 +443,7 @@ windows_strategy = st.lists(st.sampled_from(NAMES + OTHERS), min_size=3, max_siz
 # name has no name at all. The last two are groups.
 BOOKS = {
     "English": (ENGLISH, "HART", [["CLARA HART", "MABEL"], ["TOBY HART", "TOBY"], ["MILES VANE", "MILES"], ["THE COOK", "THE FAT MAN"], ["THE LANDLADY"],
-                                  ["THE COLONEL"], ["THE GUARDS"], ["THE SOLDIERS"]], [GUARD, TALL, "THE DOCTOR", "THE CAPTAIN"]),
+                                  ["THE COLONEL"], ["THE GUARDS"], ["THE SOLDIERS"]], [GUARD, TALL, "THE DOCTOR", "THE CAPTAIN", "PORTER"]),
     "Japanese": (write_text("田中花子, 花子, 田中太郎, 太郎, 田中, 白石しのぶ, しのぶ, 太った男, 傷のある男, 老婆, 社長, 衛兵たち, 庭の男, 先生, 少年, 門番, 群衆の男", UNCASED), "田中",
                  [["田中花子", "花子"], ["田中太郎", "太郎"], ["白石しのぶ", "しのぶ"], ["太った男", "傷のある男"], ["老婆"], ["社長"], ["衛兵たち"]],
                  ["庭の男", "先生", "少年", "門番"])}
@@ -430,10 +453,12 @@ GROUPS = ("THE GUARDS", "THE SOLDIERS", "衛兵たち")
 @st.composite
 def write_true_replies(draw):
     """(book, replies). Each row is a list of labels of one person, with the name of the row first. HART leads a row only next to
-    the full name, and only one person is the man in the crowd: such a row takes the same way as in a whole-book build."""
+    the full name. Only one person is the man in the crowd, without HART: such a row takes the way of a whole-book build, where HART
+    is still enough to join him to a relative."""
     book = draw(st.sampled_from(sorted(BOOKS)))
     _, family, people, shared = BOOKS[book]
-    people = draw(st.lists(st.sampled_from(people), min_size=2, max_size=3, unique_by=tuple))
+    people = draw(st.one_of(st.lists(st.sampled_from(people), min_size=2, max_size=3, unique_by=tuple),
+                            st.sampled_from(people[2:]).map(lambda other: [*people[:2], other])))
     shared = draw(st.lists(st.sampled_from(shared), min_size=1, max_size=2, unique=True))
     in_crowd = draw(st.sampled_from([[], *people])) if book == "English" else []
     replies = []
@@ -447,7 +472,7 @@ def write_true_replies(draw):
             if family in person[0] and not {*person}.isdisjoint(row) and draw(st.booleans()):
                 row.insert(0 if person[0] in row and draw(st.booleans()) else len(row), family)
             if person == in_crowd and draw(st.booleans()):
-                row.insert(0, CROWD)
+                row = [CROWD, *(label for label in row if label != family)]
             replies[-1].append(row)
     return book, replies
 
@@ -459,7 +484,7 @@ people_strategy = st.lists(st.integers(0, 3), min_size=len(NAMES + OTHERS), max_
 class CastPropertyTests(unittest.TestCase):
     """Random replies. Each example is a case that failed in an earlier version."""
 
-    @given(windows=windows_strategy, people=people_strategy, clear=st.booleans())
+    @given(windows=windows_strategy, people=st.just([]) | people_strategy, clear=st.booleans())
     @example(windows=[[("MILES", [GUARD])], [(GUARD, ["TOBY"]), (TALL, ["TOBY"])]], people=[["TOBY"], ["MILES"]], clear=True)
     @example(windows=[[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []], people=[["TOBY"], ["MILES"]], clear=True)
     @example(windows=[[("EDWARD", [])], [(GUARD, ["TOBY"])], [(GUARD, ["EDWARD"])], [(GUARD, ["MILES"])], [("MILES", ["EDWARD"])]],
@@ -490,29 +515,46 @@ class CastPropertyTests(unittest.TestCase):
                 missing = {label for label in missing if not any(label in other and not is_it for other, is_it in rows)}
             self.assertFalse(missing and (is_group or names.isdisjoint(labels)), (names, cast))
 
-    @given(replies=write_true_replies(), clear=st.booleans())
-    @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [["MABEL"], ["THE OLD MAN", "TOBY HART"]]]), clear=False)
-    @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [[GUARD, "MABEL"], ["THE OLD MAN", "TOBY HART", "HART"]]]), clear=False)
-    @example(replies=("English", [[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART", "MABEL", "HART"]]]), clear=False)
-    @example(replies=("English", [[["CLARA HART", "HART", GUARD]], [[GUARD, "TOBY", "HART"]]]), clear=False)
-    @example(replies=("English", [[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART"]], [[GUARD, "CLARA HART", "MABEL", "HART"]]]), clear=False)
-    @example(replies=("English", [[["THE COOK", GUARD]], [["THE LANDLADY", GUARD]]]), clear=False)
-    @example(replies=("English", [[["CLARA HART", "HART"]], [["HART", "TOBY HART"]]]), clear=True)
-    @example(replies=("English", [[["TOBY", "TOBY HART", "HART"]], [["THE DOCTOR", "HART", "TOBY HART"]], [["HART", "MABEL", "CLARA HART"]]]), clear=True)
-    def test_true_replies_never_join_two_people(self, replies, clear):
+    @given(replies=write_true_replies(), clear=st.booleans(), limit=st.sampled_from([0, 20]))
+    @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [["MABEL"], ["THE OLD MAN", "TOBY HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [[GUARD, "MABEL"], ["THE OLD MAN", "TOBY HART", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART", "MABEL", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["CLARA HART", "HART", GUARD]], [[GUARD, "TOBY", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART"]], [[GUARD, "CLARA HART", "MABEL", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["THE COOK", GUARD]], [["THE LANDLADY", GUARD]]]), clear=False, limit=20)
+    @example(replies=("English", [[["CLARA HART", "HART"]], [["HART", "TOBY HART"]]]), clear=True, limit=20)
+    @example(replies=("English", [[["TOBY", "TOBY HART", "HART"]], [["THE DOCTOR", "HART", "TOBY HART"]], [["HART", "MABEL", "CLARA HART"]]]), clear=True, limit=20)
+    @example(replies=("English", [[["HART", "CLARA HART"], ["HART", "TOBY HART", "TOBY"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["HART", "CLARA HART", GUARD]], [[GUARD, "TOBY", "HART"], [GUARD]], [[GUARD, "TOBY", "HART"], [GUARD]]]), clear=False, limit=20)
+    @example(replies=("English", [[["HART", "CLARA HART", "MABEL", GUARD]], [[GUARD, "TOBY", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[["HART", "TOBY HART", "TOBY", GUARD]], [["HART", "CLARA HART"], ["TOBY HART"]], [[GUARD, "CLARA HART", "HART"]]]), clear=False, limit=20)
+    @example(replies=("English", [[[GUARD, "THE COOK"]], [[CROWD, "CLARA HART", "MABEL", GUARD]]]), clear=False, limit=20)
+    @example(replies=("English", [[["HART", "CLARA HART", GUARD]], [[GUARD, "HART", "TOBY HART", "TOBY"]]]), clear=False, limit=20)
+    def test_true_replies_never_join_two_people(self, replies, clear, limit):
         """People with names, relatives, people without names, titles and groups. No answer is needed to keep two of them apart."""
         book, replies = replies
-        text, _, people, _ = BOOKS[book]
-        cast, dropped, _, report = build_parts([[(name, aliases) for name, *aliases in reply] for reply in replies], text, people, clear)
+        text, family, people, _ = BOOKS[book]
+        with patch.object(cast_list, "MAX_NAME_QUESTIONS", limit):
+            cast, dropped, _, report = build_parts([[(name, aliases) for name, *aliases in reply] for reply in replies], text, people, clear)
         groups, rows = get_groups(cast), [row for reply, window in zip(replies, report, strict=True) if window["status"] == "completed" for row in reply]
         labels = set().union(*groups)
         self.assertEqual(set(), {label for row in rows for label in row} - labels - {alias for alias, _, _ in dropped})
         for group in groups:
             self.assertLessEqual(sum(not group.isdisjoint(person) for person in people), 1, cast)
-        for person in people[:3]:       # A person with a name never vanishes. Rows that all start with one name are one row.
+        for person in people[:3]:       # A person with a name never vanishes.
             its_rows = [row for row in rows if not {*person}.isdisjoint(row)]
-            self.assertFalse(its_rows and labels.isdisjoint(person), (person, cast))
-            if len({row[0] for row in its_rows}) == 1 and its_rows[0][0] in person:
+            own = {label for row in its_rows for label in row} & {*person, family}
+            self.assertFalse(own and own.isdisjoint(labels), (person, cast))
+            if not its_rows or CROWD in (row[0] for row in its_rows):
+                continue
+            one_row = {row[0] for row in its_rows} in ({label} for label in person)
+            # With an answer to each question, a person whose full name is in each row has one row with all names. Not if HART leads
+            # a row, or if a reply has two rows for one description.
+            if clear and limit == 20 and all(person[0] in row and row[0] not in person[1:] for row in its_rows) and family not in (
+                    row[0] for row in rows) and all(len({row[0] for row in reply}) == len(reply) for reply in replies):
+                self.assertLessEqual(own - {family}, labels, (person, cast))
+                one_row = True
+            if one_row:
                 self.assertEqual(1, sum(not group.isdisjoint(person) for group in groups), (person, cast))
 
     @given(windows=windows_strategy, seed=st.integers(0, 999))
@@ -549,6 +591,10 @@ class CastPropertyTests(unittest.TestCase):
             self.assertEqual([], row["aliases"])
             self.assertEqual("name", cast_list._get_label_kind(row["name"], ENGLISH))
             self.assertTrue(any(row["name"] in item["aliases"] for item in reply))
+            for item in reply:      # Nobody who claims the name has another name in the cast. TOBY HART says more than HART.
+                if row["name"] in item["aliases"] and item["name"] != "THE GUARDS":
+                    others = {item["name"], *item["aliases"]} & {label for group in get_groups(before) for label in group}
+                    self.assertEqual([], [label for label in others if cast_list._get_label_kind(label, ENGLISH) == "name" and label not in row["name"].split()])
         self.assert_each_row_keeps_a_name(rows, cast)
 
     @given(shared=st.sampled_from(OTHERS[:4]), names=st.lists(st.sampled_from(NAMES[:4]), min_size=2, max_size=2, unique=True),
@@ -558,6 +604,13 @@ class CastPropertyTests(unittest.TestCase):
         cast = build_whole(rows, ENGLISH)[0] if whole else build_parts([[row] for row in rows], ENGLISH, clear=False)[0]
         self.assertFalse(is_one_row(cast, *names), cast)
         self.assertLessEqual({*names}, set().union(*get_groups(cast)))
+
+    @given(windows=st.permutations([*NAMES[:3], *OTHERS[:3], "THE DOCTOR", "THE CAPTAIN"]).flatmap(lambda labels: st.tuples(
+        write_first_rows(*labels[:3]), st.lists(write_rows(labels[:4]), min_size=1, max_size=3)).map(lambda parts: [*parts[0], *parts[1]])))
+    def test_no_later_reply_undoes_the_answer_two_people(self, windows):
+        cast, _, model, _ = build_parts(windows, ENGLISH)       # This model says "two people" each time.
+        for one, other in model.two_people:
+            self.assertFalse(is_one_row(cast, one, other), (one, other, cast))
 
 
 if __name__ == "__main__":
