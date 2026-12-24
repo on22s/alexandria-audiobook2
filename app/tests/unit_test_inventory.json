@@ -7675,10 +7675,13 @@
     , "tests.test_epub_html5_helper.HelperTests.test_windows_gives_the_helper_a_job_before_it_gets_a_page"
     , "tests.test_epub_html5_helper.LimitTests.test_a_book_that_takes_too_long_is_left_to_the_older_code"
     , "tests.test_epub_html5_helper.LimitTests.test_a_busy_helper_ends_at_the_deadline"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_lower_limit_of_the_system_stays"
+    , "tests.test_epub_html5_helper.LimitTests.test_a_missing_package_is_asked_for_only_once_in_a_book"
     , "tests.test_epub_html5_helper.LimitTests.test_a_page_may_not_fill_the_memory"
     , "tests.test_epub_html5_helper.LimitTests.test_a_page_may_not_grow_too_much_or_be_too_large"
     , "tests.test_epub_html5_helper.LimitTests.test_after_three_failures_the_older_code_reads_the_rest"
     , "tests.test_epub_html5_helper.LimitTests.test_the_older_reading_of_a_page_has_the_same_deadline"
+    , "tests.test_epub_html5_helper.LimitTests.test_the_second_try_has_the_deadline_of_the_first"
   ]
   , "test_epub_html5_parser": [
     "tests.test_epub_html5_parser.AriaHiddenAndCrossBoundaryTests.test_issue_3756_aria_hidden_follows_html5_nesting_and_foster_parenting"
@@ -7712,6 +7715,7 @@
     , "tests.test_epub_html5_parser.OlderReaderTests.test_only_html_chapters_go_to_the_parser"
     , "tests.test_epub_html5_parser.OlderReaderTests.test_the_import_result_keeps_the_other_warnings"
     , "tests.test_epub_html5_parser.OlderReaderTests.test_the_import_result_names_the_package_once_for_all_chapters"
+    , "tests.test_epub_html5_parser.OlderReaderTests.test_the_link_to_a_stylesheet_keeps_its_special_letters"
     , "tests.test_epub_html5_parser.ReadAloudHtml5ParityTests.test_cloned_formatting_id_dropped_only_when_id_occurs_once_in_source"
     , "tests.test_epub_html5_parser.ReadAloudHtml5ParityTests.test_issue_3703_bare_svg_and_math_get_real_xml_namespaces_and_case"
     , "tests.test_epub_html5_parser.ReadAloudHtml5ParityTests.test_issue_3757_textarea_markup_and_prefixed_svg_export_in_readaloud"

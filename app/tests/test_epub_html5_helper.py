@@ -186,6 +186,29 @@ class LimitTests(unittest.TestCase):
                 self.assertIn("The HTML chapters after OEBPS/ch3.xhtml are read with the older HTML reader: "
                               "the new one failed on 3 chapters", logs.output[3])
 
+    def test_a_missing_package_is_asked_for_only_once_in_a_book(self):
+        with patch.object(epub_html5, "_Helper", side_effect=ImportError("selectolax is not installed")) as start, \
+                patch("epub_html5._log_fallback"):
+            self.assertEqual(3, _import(_book(["<p>One.", "<p>Two.", "<p>Three."], HTML))[1])
+        self.assertEqual(1, start.call_count)
+
+    def test_the_second_try_has_the_deadline_of_the_first(self):
+        helpers = [Mock(**{"get_answer.side_effect": side_effect}) for side_effect in (
+            [(b"<p>One.</p>", "\0One.\0"), RuntimeError("damaged")], [RuntimeError("it takes too long")])]
+        with patch.object(epub_html5, "_Helper", side_effect=helpers), patch("epub_html5._log_fallback"), \
+                epub_html5.Html5Reader() as html5_reader:
+            self.assertTrue(_read(html5_reader, "<p>One."))
+            self.assertFalse(_read(html5_reader, "<p>One."))
+        (_, first), (second,) = (helper.get_answer.call_args_list for helper in helpers)
+        self.assertEqual(first, second)
+
+    def test_a_lower_limit_of_the_system_stays(self):
+        code = ("import resource as r, epub_html5_helper as h; r.setrlimit(r.RLIMIT_CPU, (500, 500))\n"
+                "h._set_limit(r.RLIMIT_CPU, 900); print(*r.getrlimit(r.RLIMIT_CPU)); h._set_limit(r.RLIMIT_CPU, 90); print(*r.getrlimit(r.RLIMIT_CPU))")
+        if sys.platform != "win32":
+            paths = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "app")])}
+            self.assertEqual(b"500 500\n90 500\n", subprocess.run([sys.executable, "-c", code], env=paths, capture_output=True, timeout=300).stdout)
+
     def test_a_book_that_takes_too_long_is_left_to_the_older_code(self):
         raw = _book([f"<p>w{i}" for i in range(9)], HTML)
         with patch.object(epub_html5, "_MAX_BOOK_SECONDS", 0), _started() as processes, \
@@ -305,6 +328,10 @@ class HelperTests(unittest.TestCase):
             order.job.assert_called_once_with(memory_limit=400 * 1024 * 1024)
             order.job().apply_process_membership.assert_called_once_with(*handles)
             self.assertEqual(8, order.start.call_args.kwargs["creationflags"])
+            # A command-line tool starts without the folder of these modules.
+            with patch.object(sys, "path", [str(ROOT)]):
+                epub_html5._Helper().close()
+                self.assertEqual([str(ROOT), str(ROOT / "app")], sys.path)
             # Without its limits, no helper may read a page.
             order.job().apply_process_membership.side_effect = OSError("refused")
             order.send.reset_mock(side_effect=False)

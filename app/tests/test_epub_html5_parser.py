@@ -250,6 +250,19 @@ class OlderReaderTests(unittest.TestCase):
             self.assertEqual("Hello world. Again.", _norm(_load_bytes(raw)))
         self.assertIn("leaves out, joins or moves some of its words", lines[0])
 
+        def show_a_damaged_byte(*args):
+            xhtml, shown = read(*args)
+            return xhtml, shown + "\ufffd"
+
+        with patch.object(epub_html5._Helper, "get_answer", autospec=True, side_effect=show_a_damaged_byte), _fresh_warnings():
+            self.assertIsNone(_get_chapter(self.PAGE.encode()))
+
+    def test_the_link_to_a_stylesheet_keeps_its_special_letters(self):
+        page = b"<link rel=stylesheet href='a.css?b=1&amp;c=\"<2'><p>One."
+        for get_stylesheet, expected in ((None, 'a.css?b=1&c="<2'), (lambda href: f"new/{href}", 'new/a.css?b=1&c="<2')):
+            root = ET.fromstring(_get_chapter(page, get_stylesheet=get_stylesheet).xhtml)
+            self.assertEqual([expected], [link.get("href") for link in root.iter(f"{{{XHTML_NS}}}link")])
+
     def test_only_html_chapters_go_to_the_parser(self):
         page = b"<html><body><p>One.<p>Two.</body></html>"
         for media_type, taken in (
