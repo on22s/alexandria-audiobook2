@@ -20,6 +20,7 @@ from book_state_transaction import ensure_book_state
 from synthesis_recovery_context import RecoveryParent
 import synthesis_workspace as workspace
 from task_ownership import ensure_startup_recovery
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 
 @contextmanager
@@ -238,7 +239,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
         variants=['zero','window','parent','published','default-zero','default-parent','default-published']
         if shutil.which('ffmpeg'):
             variants += ['encoded','rendered','default-encoded','default-rendered']
-        for variant in variants:
+        for variant in iterate_until_hang(variants):
             phase=variant.removeprefix('default-');policies_off=variant.startswith('default-')
             with self.subTest(phase=variant),tempfile.TemporaryDirectory() as tmp:
                 bound=Path(tmp);note=bound/'note.json'
@@ -248,7 +249,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
                     cwd=Path(__file__).resolve().parents[1],env=env,stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
                 try:
-                    deadline=time.monotonic()+20
+                    deadline=time.monotonic()+HANG_SECONDS
                     while not note.with_suffix('.ready').exists() and child.poll() is None and time.monotonic()<deadline:
                         time.sleep(.01)
                     if child.poll() is not None:self.fail(child.stderr.read()[-4000:])
@@ -292,11 +293,11 @@ class SynthesisWorkspaceTests(unittest.TestCase):
     def test_project_list_batch_hard_exit_reclaims_both_registered_parents(self):
         modes=['windowed','default']
         if shutil.which('ffmpeg'):modes += ['windowed:encoded','windowed:rendered','default:encoded','default:rendered']
-        for mode in modes:
+        for mode in iterate_until_hang(modes):
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as bound:
                 note=Path(bound)/'batch-note.json';env=dict(os.environ,TMPDIR=bound,PYTHONDONTWRITEBYTECODE='1')
                 result=subprocess.run([sys.executable,'-B','-c',_PROJECT_BATCH_CHILD,str(note),mode],
-                    cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,text=True,timeout=40)
+                    cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                 self.assertEqual(76,result.returncode,result.stderr)
                 proof=json.loads(note.read_text());root=Path(proof['root'])
                 self.assertTrue(root.resolve().is_relative_to(Path(bound).resolve()))

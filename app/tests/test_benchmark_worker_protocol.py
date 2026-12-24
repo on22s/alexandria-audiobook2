@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from benchmark_execution import BenchmarkCancelled
 import benchmark_worker_protocol as protocol
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 WORKERS = ('tts_benchmark','export_benchmark','dataset_builder_benchmark','profiling_benchmark',
            'naming_benchmark','dedup_benchmark','lora_training_benchmark','preparer_benchmark')
@@ -28,7 +29,7 @@ class WorkerProtocolTests(unittest.TestCase):
         script = "import json;print(%r+json.dumps({'status':'failed','error':'x'*8192+'tail'}))" % marker
         with self.assertRaises(RuntimeError) as failure:
             benchmark_runner.run_benchmark_worker([sys.executable, '-c', script], marker,
-                'worker failed', timeout=5, error_limit=32, raise_failed=True)
+                'worker failed', timeout=HANG_SECONDS, error_limit=32, raise_failed=True)
         self.assertEqual(str(failure.exception), 'x' * 28 + 'tail')
 
     def invoke(self, name, result=None, error=None, encoded=None, stdin=None):
@@ -101,13 +102,13 @@ class WorkerProtocolTests(unittest.TestCase):
         self.native_results=[]
         with tempfile.TemporaryDirectory() as tmp:
             env=dict(os.environ,ALEXANDRIA_DATA_DIR=tmp)
-            for name in (*WORKERS,'llm_benchmark_worker'):
+            for name in iterate_until_hang((*WORKERS,'llm_benchmark_worker')):
                 with self.subTest(worker=name):
                     path=Path(__file__).resolve().parent.parent/(name+'.py')
                     args=['--stage','fixture','--payload-stdin'] if name=='llm_benchmark_worker' else ['--payload','!!!!']
                     if name=='tts_benchmark':args+=['--output-dir',str(Path(tmp,'audio'))]
                     result=subprocess.run([sys.executable,str(path),*args],input='{invalid' if name=='llm_benchmark_worker' else None,
-                                          capture_output=True,text=True,env=env,timeout=20)
+                                          capture_output=True,text=True,env=env,timeout=HANG_SECONDS)
                     self.assertEqual(0,result.returncode,result.stderr)
                     marker='LLM_BENCHMARK_RESULT=' if name=='llm_benchmark_worker' else name.removesuffix('_benchmark').upper()+'_BENCHMARK_RESULT='
                     lines=[line for line in result.stdout.splitlines() if line.startswith(marker)]

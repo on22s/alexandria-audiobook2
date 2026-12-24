@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests import test_dataset_builder_ownership as fixtures
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 
 def generate_in_foreign_server(root, ready, release, result):
@@ -52,7 +53,7 @@ class DatasetBuilderForeignOwnershipTests(unittest.TestCase):
                                 args=(str(root), ready, release, result))
             child.start()
             try:
-                self.assertTrue(ready.wait(8), 'foreign server never entered synthetic generation')
+                self.assertTrue(ready.wait(HANG_SECONDS), 'foreign server never entered synthetic generation')
                 before = {p: p.read_bytes() for p in work.iterdir() if p.is_file()}
                 if operation == 'edit_rows':
                     from routers.dataset_builder import get_dataset_row_revision
@@ -78,12 +79,12 @@ class DatasetBuilderForeignOwnershipTests(unittest.TestCase):
             self.assertEqual(200, outcome[0], outcome)
 
     def test_mutations_refuse_foreign_generation_and_preserve_project_bytes(self):
-        for operation, payload in (
+        for operation, payload in iterate_until_hang((
                 ('delete', None),
                 ('update_meta', {'name': 'voice', 'description': 'Changed'}),
                 ('update_rows', {'name': 'voice', 'rows': []}),
                 ('edit_rows', None),
-                ('save', {'name': 'voice', 'ref_index': 0})):
+                ('save', {'name': 'voice', 'ref_index': 0}))):
             with self.subTest(operation=operation):
                 self.exercise(operation, payload)
 

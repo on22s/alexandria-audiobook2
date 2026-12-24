@@ -11,7 +11,7 @@ import unittest
 
 from tests.test_identity_gate_completion import make_inputs, measured_document
 from tests.test_gpu_lock_owner import run_owned_cpu_chain
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 REPO = Path(__file__).resolve().parents[2]
 BASELINES = ('husky_baritone_40s_m_2', 'husky_baritone_40s_m_scifi',
@@ -107,7 +107,7 @@ out.write_text(json.dumps(doc))
 
     def run_chain(self, expected):
         result = run_owned_cpu_chain(['bash', str(self.root / 'run_chains/remaining_goal_work.sh')],
-            self.root, env=self.env, capture_output=True, text=True, timeout=20)
+            self.root, env=self.env, capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
         self.assertEqual(expected == 0, 'REMAINING GOAL WORK COMPLETE' in result.stdout)
         calls = [json.loads(line) for line in (self.root / 'calls.jsonl').read_text().splitlines()]

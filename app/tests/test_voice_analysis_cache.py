@@ -21,7 +21,7 @@ import numpy as np
 from scipy.spatial.distance import pdist, squareform, cdist
 from review_startup import get_safe_file_name
 from voice_analysis_cache import get_voice_analysis_stage_identity
-from tests.test_support import get_fixture_process_context
+from tests.test_support import HANG_SECONDS, get_fixture_process_context
 
 
 SOURCE = Path(__file__).resolve().parent.parent.parent / "tools/voice_lab/voice_analysis.py"
@@ -73,7 +73,7 @@ def _atomic_writer_worker(value, delay, path_string, paused, release, ready, pub
                 split = len(data) // 2
                 handle.write(data[:split]); handle.flush()
                 paused.set()
-                if not release.wait(5):
+                if not release.wait(HANG_SECONDS):
                     raise RuntimeError('test did not release serializer')
                 handle.write(data[split:])
             def replace(source, destination):
@@ -275,9 +275,9 @@ class AtomicPickleWriterTests(unittest.TestCase):
                                 args=(second, False, str(path), paused, release, ready, publish, outcomes))
             a.start()
             try:
-                self.assertTrue(paused.wait(5),'first writer must pause after partial serialization')
+                self.assertTrue(paused.wait(HANG_SECONDS),'first writer must pause after partial serialization')
                 self.assertEqual(old,path.read_bytes(),'partial pickle must not touch published cache')
-                b.start(); b.join(5)
+                b.start(); b.join(HANG_SECONDS)
                 self.assertFalse(b.is_alive(),'independent snapshot writer must complete')
                 self.assertEqual(second,pickle.loads(path.read_bytes()))
                 release.set()

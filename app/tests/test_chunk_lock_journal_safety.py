@@ -432,7 +432,7 @@ class CancelLockOrderTests(unittest.TestCase):
             process = subprocess.Popen([sys.executable, '-c', owner, str(root)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
             try:
-                ready = time.monotonic() + 5
+                ready = time.monotonic() + HANG_SECONDS
                 while not (root / 'lease-ready').exists() and time.monotonic() < ready:
                     time.sleep(0.01)
                 self.assertTrue((root / 'lease-ready').exists(), 'foreign lease never started')

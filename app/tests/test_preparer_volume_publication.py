@@ -21,7 +21,7 @@ import alexandria_zip_publication as publication
 import alexandria_batch_processor as batch
 import corpus_run_report as corpus
 from tools.voice_lab import batch_train_lora as training
-from tests.test_support import skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 
 class VolumePublicationTests(unittest.TestCase):
@@ -199,7 +199,7 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
 '''
         result = subprocess.run([sys.executable, '-c', code, str(ROOT), str(self.output),
                                  phase, json.dumps(self.new)], cwd=self.root,
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(73, result.returncode, result.stdout + result.stderr)
 
     def test_owned_process_death_at_publication_phases_is_fenced_and_recovers_old_set(self):

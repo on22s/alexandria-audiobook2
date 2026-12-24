@@ -27,6 +27,7 @@ from project import ProjectManager
 from routers import editor, pronunciation_panel, script, scripts_library
 from script_selection_binding import (BINDING_NAME, capture_generation_selection,
     publish_generated_script)
+from tests.test_support import HANG_SECONDS
 
 
 class JournalIdentityCases(unittest.TestCase):
@@ -1019,8 +1020,8 @@ class ExportLateBoundaryTests(JournalIdentityCases):
                                         json={"name": "other"})
                 self.assertTrue(at_book.wait(3))
                 allow.set()
-                switch_result = switching.result(timeout=5)
-                export_result = exporting.result(timeout=5)
+                switch_result = switching.result(timeout=HANG_SECONDS)
+                export_result = exporting.result(timeout=HANG_SECONDS)
             self.assertIn(switch_result.status_code, (200, 409), switch_result.text)
             # Integrated main lets the load win and cleanly refuses the export
             # ("Task admission or startup recovery is in progress"); the

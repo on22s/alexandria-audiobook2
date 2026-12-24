@@ -32,7 +32,7 @@ from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_TIMEOUT = 25
-STARTUP_TIMEOUT = 30.0
+STARTUP_TIMEOUT = 120.0  # 6.6 s at a load of 47; the wait ends when the server is ready
 
 
 def _legacy_factory(fixtures, payloads, fail=(), calls=None, failover_used=False):

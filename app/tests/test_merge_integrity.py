@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
 from tests.test_chapter_export import _project
+from tests.test_support import HANG_SECONDS
 
 
 class MergeIntegrityAdmission(unittest.TestCase):
@@ -1188,9 +1189,9 @@ class SourceIntegritySnapshotTests(unittest.TestCase):
                  'r=unittest.TextTestRunner().run(s); raise SystemExit(not r.wasSuccessful())']
         try:
             result=subprocess.run(command,cwd=Path(__file__).resolve().parent.parent,
-                                  capture_output=True,text=True,timeout=10)
+                                  capture_output=True,text=True,timeout=HANG_SECONDS)
         except subprocess.TimeoutExpired:
-            self.fail('Native owned HTTP task admission deadlocked or exceeded its 10-second bound')
+            self.fail('Native owned HTTP task admission did not finish: it deadlocked')
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_native_preparation_accepts_publisher_cleanup_and_rejects_wrong_settings(self):

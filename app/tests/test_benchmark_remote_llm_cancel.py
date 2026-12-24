@@ -13,6 +13,7 @@ import unittest
 
 import benchmark_execution as execution
 from tests import test_benchmark_remote_transport_cancel as transport_tests
+from tests.test_support import HANG_SECONDS
 
 
 @unittest.skipUnless(sys.platform=='linux','native Linux cooperative remote worker proof')
@@ -53,20 +54,20 @@ def _run_persona_case(fixture,client,model,context):
                          'model_name':'fixture','fixtures':[{'id':str(i)} for i in range(3)],'repetitions':2}
                 command[2]=shlex.join([sys.executable,str(app/'llm_benchmark_worker.py'),'--stage','persona_generation','--payload-stdin'])
                 def steer():
-                    if started.wait(5):
+                    if started.wait(HANG_SECONDS):
                         if action=='cancel':state['cancel']=True
                         else:os.kill(json.loads(pids.read_text())[1],signal.SIGKILL)
                 steering=threading.Thread(target=steer);steering.start()
                 try:
                     if action=='cancel':
                         try:
-                            result=execution.run_benchmark_subprocess(command,input=json.dumps(payload),capture_output=True,text=True,timeout=8,env=worker_env)
+                            result=execution.run_benchmark_subprocess(command,input=json.dumps(payload),capture_output=True,text=True,timeout=HANG_SECONDS,env=worker_env)
                         except execution.BenchmarkCancelled:
                             pass
                         else:
                             self.fail('Cancellation did not propagate: '+result.stderr)
                     else:
-                        result=execution.run_benchmark_subprocess(command,input=json.dumps(payload),capture_output=True,text=True,timeout=8,env=worker_env)
+                        result=execution.run_benchmark_subprocess(command,input=json.dumps(payload),capture_output=True,text=True,timeout=HANG_SECONDS,env=worker_env)
                         self.assertNotEqual(0,result.returncode)
                     self.assertTrue(started.is_set(),'actual SDK request must start: '+(result.stderr if action=='disconnect' else ''))
                     self.assertTrue(finished.is_set(),'current response must finish before shutdown proof')

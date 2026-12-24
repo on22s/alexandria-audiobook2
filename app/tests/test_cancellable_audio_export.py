@@ -10,6 +10,7 @@ from unittest.mock import patch
 from pydub import AudioSegment
 import audio_export
 from tts import ExportCancelled
+from tests.test_support import HANG_SECONDS
 
 
 class CancellableAudioExportTests(unittest.TestCase):
@@ -111,7 +112,7 @@ time.sleep(60)
                 process=start([sys.executable,'-c',script,command[3],str(marker)],**kwargs)
                 processes.append(process)
                 return process
-            deadline=time.monotonic()+10
+            deadline=time.monotonic()+HANG_SECONDS
             def cancel():
                 if time.monotonic()>deadline:
                     self.fail('worker did not reach cancellation fixture')

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from text_diff import get_comparison_words, word_diff
+from tests.test_support import HANG_SECONDS
 
 
 class LargeBookDiffTests(unittest.TestCase):
@@ -94,7 +95,7 @@ entries=[{'text':' '.join(changed[i:i+500])} for i in range(0,len(changed),500)]
 started=time.monotonic();result=word_diff(' '.join(source),entries)
 print(json.dumps({'elapsed':time.monotonic()-started,'result':result}))
 '''
-        completed=subprocess.run([sys.executable,'-c',program],capture_output=True,text=True,timeout=10)
+        completed=subprocess.run([sys.executable,'-c',program],capture_output=True,text=True,timeout=HANG_SECONDS)
         self.assertEqual(0,completed.returncode,completed.stderr)
         measured=json.loads(completed.stdout);result=measured['result']
         self.assertEqual((100000,100000),tuple(result['totals'][k] for k in ('source_words','script_words')))

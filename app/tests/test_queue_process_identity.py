@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 import uuid
-from tests.test_support import get_bash_executable, get_bash_path, requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, get_bash_executable, get_bash_path, iterate_until_hang, requires_linux_queue_tools
 from tests.test_support import run_bash_fixture
 
 
@@ -39,7 +39,7 @@ class QueueProcessTests(unittest.TestCase):
 
     def check(self, helper=LIB):
         return run_bash_fixture(['-c','source "$1"; chain_running "$2"',
-            'fixture',str(helper),self.name],capture_output=True,text=True,timeout=5)
+            'fixture',str(helper),self.name],capture_output=True,text=True,timeout=HANG_SECONDS)
 
     @requires_linux_queue_tools
     def test_mentions_in_other_programs_command_strings_and_stale_suffixes_are_not_chains(self):
@@ -64,15 +64,16 @@ class QueueProcessTests(unittest.TestCase):
         child = self.start([get_bash_executable(),str(self.script)])
         polls = self.root/'polls'
         def release_after_poll():
-            deadline = time.monotonic()+4
+            deadline = time.monotonic()+30
             while not polls.exists() and time.monotonic()<deadline: time.sleep(.01)
             child.communicate('finish\n',timeout=3)
         release = threading.Thread(target=release_after_poll);release.start()
         try:
             result = run_bash_fixture(['-c',
                 'set -euo pipefail; source "$1"; poll_log="$3"; sleep() { printf "%s\\n" "$1" >> "$poll_log"; command sleep .02; }; wait_for_chain "$2"',
-                'fixture',str(LIB),self.name,str(polls)],capture_output=True,text=True,timeout=5)
-        finally: release.join(timeout=4)
+                'fixture',str(LIB),self.name,str(polls)],capture_output=True,text=True,timeout=HANG_SECONDS)
+        finally: release.join(timeout=HANG_SECONDS)
+        self.assertFalse(release.is_alive())
         self.assertEqual(0,result.returncode,result.stderr)
         self.assertIn('finished',result.stdout)
         self.assertTrue(polls.exists())
@@ -100,7 +101,7 @@ class LegacyChainPredicateTests(unittest.TestCase):
             "regate_finish_20260818.sh",
         )
         repo = LIB.parents[2]
-        for name in names:
+        for name in iterate_until_hang(names):
             with self.subTest(chain=name):
                 source = (repo / "run_chains" / name).read_text()
                 wiring = next(line for line in source.splitlines()
@@ -116,7 +117,7 @@ class LegacyChainPredicateTests(unittest.TestCase):
                     return run_bash_fixture(
                         ["-c", command, "fixture", str(repo), target],
                         env={**os.environ, "REPO": str(repo)},
-                        capture_output=True, text=True, timeout=5)
+                        capture_output=True, text=True, timeout=HANG_SECONDS)
                 mention = self.start([os.sys.executable, "-c",
                     'import pathlib,sys;pathlib.Path(sys.argv[-1]).write_text("ready");input()',
                     str(self.script)])

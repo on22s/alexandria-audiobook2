@@ -17,6 +17,7 @@ from routers import lora
 from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
                                 ensure_adapter_fixture_context)
 from utils import file_lock
+from tests.test_support import HANG_SECONDS
 
 # An isolated saved source can reproduce the old defect without editing the tree.
 if os.environ.get("PROMOTION_BASELINE_FILE"):
@@ -269,7 +270,8 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                         self.assertTrue(ready.wait(10), "child did not reach promotion admission")
                         self.assertFalse(entered.wait(0.15))
                         self.assertTrue(child.is_alive())
-                    child.join(10)
+                    child.join(HANG_SECONDS)
+                    self.assertFalse(child.is_alive(), 'promotion never finished after the lock was free')
                     self.assertEqual(0, child.exitcode)
                     self.assertTrue(entered.is_set())
                 finally:
@@ -347,7 +349,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             fixture = self.fixture(Path(tmp)); models, _source, _gates, _backups = fixture
             with self.configured(fixture):
                 child = start_adapter_fixture_process(_run_crash, "promotion", "first", fixture)
-                child.join(10)
+                child.join(HANG_SECONDS)
                 if child.is_alive():
                     child.kill(); child.join(5); self.fail("Dry-run crash fixture hung")
                 self.assertEqual(73, child.exitcode)

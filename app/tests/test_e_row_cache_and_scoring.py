@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from tests.test_support import skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -54,7 +54,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_MODE')=='score_fail' else 0)
         return path
 
     def run_chain(self,name,**env):
-        return subprocess.run(['bash',str(self.root/'run_chains'/name)],cwd=self.root.parent,env=dict(self.env,**env),capture_output=True,text=True,timeout=15)
+        return subprocess.run(['bash',str(self.root/'run_chains'/name)],cwd=self.root.parent,env=dict(self.env,**env),capture_output=True,text=True,timeout=HANG_SECONDS)
 
     @skip_unless_symlink
     def test_widened_run_preserves_previous_measurement_and_resumes_each_scoped_sample(self):

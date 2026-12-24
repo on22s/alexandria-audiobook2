@@ -12,7 +12,7 @@ import unittest
 
 from tests.test_gpu_lock_owner import run_owned_cpu_chain
 from tests.test_owned_server_cleanup import ROOT, is_running, cleanup_fixture
-from tests.test_support import get_bash_executable, get_bash_path, requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, get_bash_executable, get_bash_path, requires_linux_queue_tools
 from tests.test_support import run_bash_fixture
 
 
@@ -44,7 +44,7 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),Handler).serve_forever()
 ''')
             attempts=100 if mode=='healthy' else 12
             # Give a healthy child's lease probe CPU time before spending all
-            # readiness attempts; the owned runner still caps the fixture at 10s.
+            # readiness attempts; the owned runner still stops a fixture that hangs.
             delay='.1' if mode=='healthy' else '.02'
             program=root/'chain.sh';program.write_text('REPO='+shlex.quote(tmp)+'\n'+
                 'source "$REPO/run_chains/lib/managed_server.sh" || exit 1\n'+
@@ -59,7 +59,7 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),Handler).serve_forever()
                      FIXTURE_LEASE_DELAY=str(lease_delay))
             pid=None
             try:
-                result=run_owned_cpu_chain([get_bash_executable(),get_bash_path(program)],root,env=env,capture_output=True,text=True,timeout=10)
+                result=run_owned_cpu_chain([get_bash_executable(),get_bash_path(program)],root,env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                 if (root/'server.pid').exists():pid=int((root/'server.pid').read_text())
                 self.assertIsNotNone(pid,result.stdout+result.stderr)
                 expected={'INT':130,'TERM':143,'HUP':129}.get(sent_signal,1 if duplicate or mode!='healthy' else 0)

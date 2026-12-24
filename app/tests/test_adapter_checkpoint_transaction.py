@@ -20,6 +20,7 @@ from lora_evidence import get_file_sha256
 from utils import file_lock
 from tests.test_support import (write_test_adapter, assert_file_lock_released,
                                 start_adapter_fixture_process, can_symlink, skip_unless_symlink)
+from tests.test_support import HANG_SECONDS
 
 SCRIPT=Path(__file__).resolve().parent.parent/'adapter_checkpoint_transaction.py'
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
@@ -226,7 +227,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
                 except Exception as error:errors.append(error)
             publishing=threading.Thread(target=publish);publishing.start();self.assertTrue(arrived.wait(5));reader=threading.Thread(target=inspect);reader.start()
             try:time.sleep(.05);self.assertEqual([],read);self.assertTrue(reader.is_alive())
-            finally:release.set();publishing.join(5);reader.join(5)
+            finally:release.set();publishing.join(HANG_SECONDS);reader.join(HANG_SECONDS)
             self.assertFalse(publishing.is_alive());self.assertFalse(reader.is_alive());self.assertEqual([],errors);self.assertEqual('generation 2',read[0]['ref_sample_text'])
 
     def test_shared_family_admission_refuses_pending_cli_or_legacy_swap(self):

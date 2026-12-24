@@ -86,7 +86,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                     self.assertEqual(loaded, book.read_bytes())
                     checkpoint.write_bytes(b'synthetic resumable review checkpoint')
                     entered.set()
-                    if not release.wait(5):
+                    if not release.wait(HANG_SECONDS):
                         raise AssertionError('review worker not released')
                     if not states['batch_review']['cancel']:
                         book.write_bytes(loaded)
@@ -254,7 +254,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                     self.assertTrue(attempted.wait(2), 'batch refusal must not wait for Save file I/O')
                 finally:
                     release.set()
-                    saver.join(5)
+                    saver.join(HANG_SECONDS)
                     if worker.ident is not None:
                         worker.join(5)
             self.assertFalse(saver.is_alive() or worker.is_alive())
@@ -344,7 +344,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                 worker, saver = threading.Thread(target=generate), threading.Thread(target=save)
                 worker.start()
                 try:
-                    self.assertTrue(entered.wait(2))
+                    self.assertTrue(entered.wait(HANG_SECONDS))
                     saver.start()
                     self.assertTrue(save_entered.wait(2))
                     acquired = core._gpu_lock.acquire(blocking=False)
@@ -355,7 +355,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                     proceed.set()
                     worker.join(5)
                     if saver.ident is not None:
-                        saver.join(5)
+                        saver.join(HANG_SECONDS)
             self.assertFalse(worker.is_alive() or saver.is_alive())
             self.assertEqual([], errors)
             self.assertEqual([200], statuses)

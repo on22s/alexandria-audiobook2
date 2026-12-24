@@ -333,7 +333,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 yield
         def worker():
             try:
-                self.assertTrue(entered.wait(5))
+                self.assertTrue(entered.wait(HANG_SECONDS))
                 self.assertTrue(core.claim_gpu_task('m4b_export', cpu_only=True))
                 interrupt()
             except BaseException as exc:
@@ -769,7 +769,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 [sys.executable, '-c',
                  'from tests.test_audio_publish_mutex_2163 import _run_speech_lock_schedule as run; run()'],
                 cwd=str(Path(__file__).resolve().parent.parent), env=env,
-                capture_output=True, text=True, timeout=90)
+                capture_output=True, text=True, timeout=HANG_SECONDS)
         except subprocess.TimeoutExpired as error:
             self.fail('speech/Editor lock order schedule did not return (containment '
                       f'timeout; oracle did not report a cycle): {(error.stdout or "")!r}')

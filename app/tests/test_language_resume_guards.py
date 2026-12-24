@@ -1,5 +1,5 @@
 """CPU providers and complete isolated chains exercise resume decisions."""
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment, iterate_until_hang
 from contextlib import ExitStack
 import builtins
 import copy
@@ -136,7 +136,7 @@ class StopGateChainTests(unittest.TestCase):
             (None,True,0,1,True),(None,False,3,1,False),({'passed':False},False,3,1,False),
             ('{bad',False,0,1,False),({'passed':False},True,3,1,False),
             (None,'malformed',0,1,False))
-        for cached,fresh,rc,gate_calls,allowed in cases:
+        for cached,fresh,rc,gate_calls,allowed in iterate_until_hang(cases):
             with self.subTest(cached=cached,fresh=fresh,rc=rc),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);(root/'run_chains/lib').mkdir(parents=True);(root/'app/experiments').mkdir(parents=True)
                 source=ROOT/'run_chains/hifitts_9017_20260913.sh'
@@ -168,7 +168,7 @@ class StopGateChainTests(unittest.TestCase):
                 env={**get_isolated_git_environment(),'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'PYTHON':sys.executable,
                     'CONFIG':str(config),'CALLS':str(marker),'FRESH':'malformed' if fresh=='malformed' else str(fresh).lower(),
                     'GATE_RC':str(rc)}
-                result=subprocess.run(['bash',str(root/'run_chains/chain.sh')],env=env,text=True,capture_output=True,timeout=15)
+                result=subprocess.run(['bash',str(root/'run_chains/chain.sh')],env=env,text=True,capture_output=True,timeout=HANG_SECONDS)
                 calls=marker.read_text().splitlines() if marker.exists() else []
                 self.assertEqual(gate_calls,calls.count('verify_adapter_stops.py'),result.stdout+result.stderr)
                 self.assertEqual(allowed,'ljspeech_generate.py' in calls,result.stdout+result.stderr)

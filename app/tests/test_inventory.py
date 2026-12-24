@@ -1,4 +1,4 @@
-from tests.test_support import get_isolated_git_environment, isolate_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment, isolate_git_environment
 import ast
 import atexit
 import contextlib
@@ -1861,7 +1861,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
             input="",
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=3 * HANG_SECONDS,  # 26 s at a load of 47, 84 s on a third of a core
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertNotIn("ResourceWarning", result.stderr)

@@ -24,6 +24,7 @@ import lmstudio_settings
 import review_script as review
 from completed_review_receipt import get_review_receipt_path
 from utils import atomic_json_write
+from tests.test_support import HANG_SECONDS
 
 
 SOURCE = [{'speaker': 'ALICE', 'text': 'Alice waited in the room.', 'instruct': '', 'pause_after': 700},
@@ -272,7 +273,7 @@ class LlmProfileAdmissionTests(unittest.TestCase):
                 'LlmProfileAdmissionTests()._run_manual_workflows()')
         env = get_workflow_environment(sys.path)
         result = subprocess.run([sys.executable, '-c', code], env=env,
-                                capture_output=True, text=True, timeout=50, stdin=subprocess.DEVNULL)
+                                capture_output=True, text=True, timeout=HANG_SECONDS, stdin=subprocess.DEVNULL)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def _run_manual_workflows(self):

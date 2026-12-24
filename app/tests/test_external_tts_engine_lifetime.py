@@ -17,6 +17,7 @@ import wave
 from tests.test_external_tts_client_process import FAKE_SDK, is_alive
 from project import ProjectManager
 import tts
+from tests.test_support import HANG_SECONDS
 
 
 def read_events(path, allow_partial=False):
@@ -278,7 +279,7 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
             " raise RuntimeError('SDK did not block')\n"
             "print('engine-exit-ready',flush=True)\n")
         result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).parents[1],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn('engine-exit-ready', result.stdout)
         events = self.events()

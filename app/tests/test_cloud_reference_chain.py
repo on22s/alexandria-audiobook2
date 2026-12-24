@@ -1,5 +1,5 @@
 """Run the real cloud reference chain with CPU-only artifact producers."""
-from tests.test_support import get_bash_path, run_bash_fixture, write_bash_fixture
+from tests.test_support import HANG_SECONDS, get_bash_path, iterate_until_hang, run_bash_fixture, write_bash_fixture
 import json
 import os
 import re
@@ -34,12 +34,13 @@ class CloudReferenceChainTests(unittest.TestCase):
                                  [(c['stage'], c['arm']) for c in calls])
 
     def test_arm0_is_checked_before_any_expensive_worker(self):
-        for value in ('missing', '{', '[]', '{}',
-                      '{"summary":{"clone":{"ecapa":null,"n":2}}}',
-                      '{"summary":{"clone":{"ecapa":NaN,"n":2}}}',
-                      '{"summary":{"clone":{"ecapa":1.1,"n":2}}}',
-                      '{"summary":{"clone":{"ecapa":true,"n":2}}}',
-                      '{"summary":{"clone":{"ecapa":0.7,"n":0}}}'):
+        for value in iterate_until_hang((
+                'missing', '{', '[]', '{}',
+                '{"summary":{"clone":{"ecapa":null,"n":2}}}',
+                '{"summary":{"clone":{"ecapa":NaN,"n":2}}}',
+                '{"summary":{"clone":{"ecapa":1.1,"n":2}}}',
+                '{"summary":{"clone":{"ecapa":true,"n":2}}}',
+                '{"summary":{"clone":{"ecapa":0.7,"n":0}}}')):
             with self.subTest(arm0=value):
                 result, calls, prior, remaining, compared = self._run(arm0=value)
                 self.assertNotEqual(0, result.returncode)
@@ -143,7 +144,7 @@ output.write_text(json.dumps(doc))
             environment = dict(os.environ, REAL_COMPARE=str(REPO / "app/experiments/reference_spread_compare.py"), FIXTURE_FAILED_STAGE=failed_stage or "",
                                FIXTURE_FAILED_ARM=str(failed_arm), FIXTURE_FAILURE_CODE=str(failure_code))
             result = run_bash_fixture([str(script)], cwd=root, env=environment,
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, text=True, timeout=HANG_SECONDS)
             if repeat:
                 before_repeat = {path: Path(path).read_bytes() for path in prior}
                 if damage == 'receipt':
@@ -152,7 +153,7 @@ output.write_text(json.dumps(doc))
                     (work / 'arm3/line1__clone.wav').write_bytes(b'broken audio')
                 (root / 'calls.jsonl').unlink()
                 result = run_bash_fixture([str(script)], cwd=root, env=environment,
-                                        capture_output=True, text=True, timeout=10)
+                                        capture_output=True, text=True, timeout=HANG_SECONDS)
                 if damage is None:
                     self.assertEqual(before_repeat, {path: Path(path).read_bytes() for path in prior})
             calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()] if (root / "calls.jsonl").exists() else []

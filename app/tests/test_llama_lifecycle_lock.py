@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,7 +93,7 @@ class LlamaLifecycleLockTest(unittest.TestCase):
         return process
 
     def finish(self, process):
-        out,err = process.communicate(timeout=5)
+        out,err = process.communicate(timeout=HANG_SECONDS)
         self.assertEqual(0,process.returncode,out+err)
         return out
 

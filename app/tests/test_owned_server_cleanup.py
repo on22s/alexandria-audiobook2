@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
-from tests.test_support import requires_linux_queue_tools, run_bash_fixture
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools, run_bash_fixture
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -129,7 +129,7 @@ class OwnedServerLauncherTests(unittest.TestCase):
             sentinel=subprocess.Popen(['sleep','60'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             pid=None
             try:
-                result=run_bash_fixture([str(script)],env=env,capture_output=True,text=True,timeout=8)
+                result=run_bash_fixture([str(script)],env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                 pid=int((root/'server.pid').read_text())
                 self.assertEqual(1,result.returncode,result.stdout+result.stderr)
                 self.assertFalse(is_running(pid),'readiness failure left launched child alive')
@@ -160,7 +160,7 @@ class OwnedServerLauncherTests(unittest.TestCase):
                 root=Path(tmp);script,env,model=self.fixture(root,script_name,'delayed')
                 pid=None
                 try:
-                    result=run_bash_fixture([str(script)],env=env,capture_output=True,text=True,timeout=8)
+                    result=run_bash_fixture([str(script)],env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                     self.assertEqual(0,result.returncode,result.stdout+result.stderr)
                     pid=int((root/'server.pid').read_text());self.assertTrue(is_running(pid))
                     self.assertFalse((root/'term_seen').exists())

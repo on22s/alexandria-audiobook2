@@ -10,7 +10,7 @@ import unittest
 
 from experiments.pdnc_results import get_pdnc_result, print_goal13_summary
 from tests import test_llm_campaign_ownership as campaign
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 
 class PdncResultTests(unittest.TestCase):
@@ -80,7 +80,7 @@ class PdncChainResumeTests(unittest.TestCase):
         path.write_text('{"emma":')
         process = self.launch(campaign.CHAINS[0])
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         self.assertEqual(0, process.returncode, stdout + stderr)
@@ -114,7 +114,7 @@ class PdncChainResumeTests(unittest.TestCase):
         evaluator.write_text('raise SystemExit(0)\n')
         process = self.launch(campaign.CHAINS[0])
         try:
-            stdout, stderr = process.communicate(timeout=15)
+            stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         finally:
             self.cleanup_server()
         self.assertEqual(1, process.returncode, stdout + stderr)

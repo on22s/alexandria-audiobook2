@@ -1,5 +1,5 @@
 """Run complete chains in a disposable Git checkout with CPU worker stand-ins."""
-from tests.test_support import copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
+from tests.test_support import HANG_SECONDS, copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
 from tests.test_support import get_isolated_git_environment
 from tests.test_support import requires_linux_queue_tools
 import json
@@ -64,7 +64,7 @@ if '--out' in args:
 
     def run_chain(self, name):
         result=run_bash_fixture([str(self.root/'run_chains'/name)],env=self.env,cwd=self.root,
-                              capture_output=True,text=True,timeout=15)
+                              capture_output=True,text=True,timeout=HANG_SECONDS)
         calls=self.root/'calls'
         return result,[json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 

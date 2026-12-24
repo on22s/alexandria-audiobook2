@@ -19,7 +19,7 @@ from project_scope_apply import (apply_source_scope, apply_source_scope_undo,
                                  get_source_scope_undo_preview, FILES, UNDO)
 from project_scope_plan import get_scope_preview
 from take_retention import get_captured_take
-from tests.test_support import book_publication_mutations
+from tests.test_support import HANG_SECONDS, book_publication_mutations, iterate_until_hang
 
 
 class InjectedScopeFault(OSError):
@@ -136,7 +136,7 @@ class ScopeFailureTests(unittest.TestCase):
         for mode in ('apply','undo'):
             points=self.mutation_points(mode)
             chosen=sorted({1,max(1,points//2),points})
-            for boundary in tuple(str(n) for n in chosen)+('committed',):
+            for boundary in iterate_until_hang(tuple(str(n) for n in chosen)+('committed',)):
                 with self.subTest(mode=mode,boundary=boundary),tempfile.TemporaryDirectory() as tmp:
                     root=Path(tmp).resolve();get_fixture(root)
                     with admission(root):
@@ -145,7 +145,7 @@ class ScopeFailureTests(unittest.TestCase):
                     command=[sys.executable,'-c',
                         'from pathlib import Path; import sys; from tests.test_project_scope_failures import run_crash_child; '
                         'run_crash_child(Path(sys.argv[1]),sys.argv[2],sys.argv[3])',str(root),mode,boundary]
-                    result=subprocess.run(command,cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=15)
+                    result=subprocess.run(command,cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=HANG_SECONDS)
                     self.assertEqual(73,result.returncode,result.stdout+result.stderr)
                     self.assertTrue((root/transaction.JOURNAL).exists())
                     published=get_bytes(root)
