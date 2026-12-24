@@ -241,11 +241,11 @@ def _get_book_workspace_sync():
 
     try:
         with ensure_book_state(DATA_DIR, recover=False):
+            # A stopped export: finish it now, or say why the book can't be changed (#3958).
+            fault = get_export_record_fault(DATA_DIR, recover=True)
             workspace = get_book_workspace(DATA_DIR, {"MP3": AUDIOBOOK_PATH, "M4B": M4B_PATH},
                                           get_voice_rows, project_manager.get_chunk_audio_path, export_states=process_state)
             workspace["collection_overview_limit"] = MAX_OVERVIEW_BOOKS
-            # A stopped export: finish it now, or say why the book can't be changed (#3958).
-            fault = get_export_record_fault(DATA_DIR, recover=True)
             if isinstance(fault, ExportTransactionError):
                 workspace["export_record"] = {"files": list(fault.files), "reason": fault.reason}
             return workspace
