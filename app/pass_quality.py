@@ -6030,7 +6030,7 @@ def _get_silent_marks(source, spans, continuations, is_in_row):
         silent.update(at for at in _get_spelling_pieces(source, max(start, 0) + 1, end)[0]
                       if at not in continuations and (
                           source[at] in _PAIRED_QUOTE_CHARS or not (
-                              source[at - 1].isalnum() and source[at + 1].isalnum() or is_apostrophe_shaped(source, at)
+                              source[at - 1].isalnum() and source[at + 1:at + 2].isalnum() or is_apostrophe_shaped(source, at)
                               or _STRAIGHT_SINGLE_ELISION.match(source, at + 1))))
     return silent
 

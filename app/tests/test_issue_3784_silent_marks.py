@@ -45,6 +45,13 @@ class SilentMarksTests(Step1TestCase):
             typed = put_straight(said)
             self.assert_book_text(f"'{typed}' said Mara.", ("+" + typed, TAG), ("+" + curl(typed), TAG))
 
+    def test_an_apostrophe_can_be_the_last_character_of_a_chunk(self):
+        for spell in (str, put_straight):
+            for last in ("It is the top o’", "They like rock ’n’"):
+                chunk, later = spell(f"Mara said, ‘{last}"), (spell("the hill,’ and she sat down."),)
+                right = ("-Mara said,", "+" + spell(last))
+                self.assert_book_text(chunk, right, ("-Mara said,", "+" + put_straight(last)), ("-Mara said,", "+" + curl(last)), later=later)
+
     def test_a_lost_letter_is_heard(self):
         for said, *wrong in (("We’ll go home,", "Well go home,", "We go home,"), ("It’s late,", "Its late,"),
                              ("I was goin’ home,", "I was going home,", "I was goin home,"),
