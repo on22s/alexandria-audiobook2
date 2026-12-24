@@ -2627,11 +2627,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         if not after_ch.isspace() and after_ch not in _CLOSING_STOPS:
                             # `著"□` or `問"那`: glued CJK before a non-space non-stop is neutral.
                             return _SHAPE_NEUTRAL
-                        if after_ch in "\r\n":
-                            nxt = position + (3 if text.startswith("\r\n", position + 1) else 2)
-                            if nxt < len(text) and text[nxt] != opener and _UNSPACED.match(text, nxt):
-                                # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
-                                return _SHAPE_NEUTRAL
+                        if (after_ch == "\n" and position + 2 < len(text)
+                                and text[position + 2] != opener and _UNSPACED.match(text, position + 2)):
+                            # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
+                            return _SHAPE_NEUTRAL
                     if not before_ch.isspace():
                         # `"'All was "good."'` and `"'All was "good."'"`: only
                         # single quote(s) and outer marks follow this closer.
