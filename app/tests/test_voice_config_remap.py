@@ -2,6 +2,8 @@
 import copy
 import itertools
 import json
+from pathlib import Path
+import re
 import unittest
 
 import review_script as review
@@ -90,8 +92,8 @@ class ChosenVoiceTests(unittest.TestCase):
     RYAN = {"type": "custom", "voice": "Ryan", "seed": 42}
     SERENA = {"type": "custom", "voice": "Serena", "seed": 5}
     CLONE = {"type": "clone", "ref_audio": "a.wav", "ref_text": "Hi.", "seed": 7}
-    # What the Voices page saves for a character that nobody gave a voice.
-    UNSET = {"type": "custom", "voice": "Ryan", "seed": "-1", "character_style": "", "alias_of": None, "ready": False,
+    # What the Voices page saves for a character that nobody gave a voice: the first voice of its list.
+    UNSET = {"type": "custom", "voice": "Aiden", "seed": "-1", "character_style": "", "alias_of": None, "ready": False,
              "voice_status": "unassigned", "persona_status": "unreviewed"}
 
     def join(self, cards, mapping=None, **options):
@@ -106,7 +108,25 @@ class ChosenVoiceTests(unittest.TestCase):
                     self.assertEqual({**voice, **(alice if label == "a note" else {})},
                                      {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
 
-    def test_ryan_is_a_chosen_voice_when_somebody_set_something_for_it(self):
+    def test_the_voice_that_nobody_chose_is_the_first_one_of_the_page(self):
+        page = (Path(review.__file__).parent / "static/js/app-core.js").read_text(encoding="utf-8")
+        self.assertEqual(review._PAGE_DEFAULT_VOICE, re.search(r'const AVAILABLE_VOICES = \["(\w+)"', page).group(1))
+
+    def test_a_preset_that_was_picked_on_the_page_is_never_replaced(self):
+        for voice in ("Ryan", "Serena"):  # the page saves nothing but the name for it
+            for al in (self.UNSET, self.CLONE, self.SERENA):
+                with self.subTest(voice, al=al):
+                    alice = {**self.UNSET, "voice": voice}
+                    self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(al)})["Alice"])
+
+    def test_a_kind_of_voice_without_its_recording_does_not_replace_a_working_one(self):
+        for al in ({"type": "clone", "ref_audio": "", "ref_text": ""}, {"type": "clone", "ref_audio": "a.wav", "ref_text": ""},
+                   {"type": "lora", "adapter_id": "", "adapter_path": ""}, {"type": "design", "description": ""}, {"alias_of": "Bob"}):
+            with self.subTest(al):
+                card = self.join({"Alice": dict(self.UNSET), "Al": {"seed": "-1", **al}, "Bob": {"type": "clone", "seed": "-1"}})["Alice"]
+                self.assertEqual(self.UNSET, {key: card[key] for key in self.UNSET})
+
+    def test_the_default_voice_counts_as_chosen_when_somebody_set_something_for_it(self):
         for sign in ({"seed": "42"}, {"ready": True}, {"voice_status": "approved"}, {"voice_status": "assigned"},
                      {"character_style": "stern"}, {"style_timeline": [{"from_index": 0, "character_style": "old"}]}):
             with self.subTest(sign):

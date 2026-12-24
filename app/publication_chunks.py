@@ -181,6 +181,8 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         old_index, row = saved[key]
         if _key(old) != _key(row):
             continue
+        if row.get('status') == 'generating' and row['speaker'] != group['speaker']:
+            continue  # the render that is under way was asked for the old name, so nobody would finish this row
         matched.add(old_index)
         if (get_recovery_digest({**_get_script_inputs(old), 'speaker': group['speaker']})
                 != get_recovery_digest(_get_script_inputs(group))

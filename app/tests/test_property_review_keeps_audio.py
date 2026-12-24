@@ -38,9 +38,9 @@ MAPPINGS = ({"Al": "Alice"}, {"Al": "Alice", "Ally": "Alice"}, {"Ally": "Al", "A
 RYAN = {"type": "custom", "voice": "Ryan", "seed": 42}
 SERENA = {"type": "custom", "voice": "Serena", "seed": 5}
 CLONE = {"type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": "Sample.", "seed": 7}
-UNSET = {"type": "custom", "voice": "Ryan", "seed": "-1", "character_style": "", "alias_of": None, "voice_status": "unassigned"}
+UNSET = {"type": "custom", "voice": "Aiden", "seed": "-1", "character_style": "", "alias_of": None, "voice_status": "unassigned"}
 NEVER_SET = (UNSET, {}, {"description": "A note."})
-VOICES = (RYAN, SERENA, CLONE, {**RYAN, "seed": "42", "character_style": "", "ref_text": "old"}, {"voice": "Ryan", "seed": 42, "description": "A note."},
+VOICES = (RYAN, SERENA, CLONE, {**UNSET, "voice": "Ryan"}, {**RYAN, "seed": "42", "character_style": "", "ref_text": "old"}, {"voice": "Ryan", "seed": 42, "description": "A note."},
           {**SERENA, "character_style": "stern"}, {**CLONE, "ref_audio": "designed_voices/b.wav"}, {"type": "design", "description": "Low.", "seed": 3},
           {"type": "lora", "adapter_id": "a", "adapter_path": "lora_models/a", "seed": 3}, {"type": "builtin_lora", "adapter_id": "b", "adapter_path": "lora_models/a", "seed": 3})
 
@@ -241,7 +241,7 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         return self.engine.get_requests(manager, voices, rows), dict(zip(NAMES, starts, strict=True))
 
     # The bug that this feature repairs: one voice, stored in two forms.
-    @example(get_example({"Al": VOICES[3]}))
+    @example(get_example({"Al": VOICES[4]}))
     # Five faults of the first version. 1: the card is linked to the joined name, as the Voices page saves it.
     @example(get_example({"Alice": {**UNSET, "alias_of": "Al"}, "Al": dict(CLONE)}))
     # 2: a rule for one voice stops applying, because the voice has another name now.

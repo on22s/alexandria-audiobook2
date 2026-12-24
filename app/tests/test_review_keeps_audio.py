@@ -26,6 +26,7 @@ from project import ProjectManager, group_into_chunks
 from pronunciation import get_occurrence_pronunciation_candidates
 import publication_chunks
 import review_script
+from timeline_anchors import resolve_timeline_anchors
 from routers import script as script_routes
 import script_selection_binding as binding
 from speech_verification_receipt import get_speech_verification_chunk_digest
@@ -336,6 +337,45 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
         rows_again = self.publish_review(book, after)
         for index, kept_row in enumerate(rows):
             self.assert_kept(book, rows_again[index], kept_row, kept_row["speaker"])
+
+    def test_a_line_that_loses_its_audio_in_a_later_round_does_not_stop_the_review(self):
+        """Al's older voice starts at Cy's line. That line is reset, so the start moves behind Al's line and Al sounds different."""
+        from tests.test_take_publication import TakePublicationTests
+        fixture = TakePublicationTests()
+        with fixture.fixture() as (root, manager, _, _), fixture.owner():
+            engine = fixture.engine()
+            before = [{"speaker": "Cy", "text": "Look over there at the station."}, {"speaker": "Bob", "text": "A brief pause."},
+                      {"speaker": "Al", "text": "The train arrived on time."}]
+            after = [{**entry, "speaker": {"Cy": "Dee", "Al": "Alice"}.get(entry["speaker"], entry["speaker"])} for entry in before]
+            Path(manager.config_path).write_bytes(encode({"tts": engine.get_model_settings()}))
+            Path(manager.script_path).write_bytes(encode(before))
+            Path(manager.chunks_path).unlink(missing_ok=True)
+            source = root / "source.txt"
+            source.write_bytes(" ".join(e["text"] for e in before).encode("utf-8"))
+            state = root / "state.json"
+            state.write_bytes(encode({**json.loads(state.read_bytes()), "input_file_path": str(source)}))
+            sel = binding.capture_generation_selection(str(root), str(source))
+            (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+                sel["book_token"], sel["source_sha256"], encode(before), source_path=str(source))))
+            rows = manager.load_chunks()
+            older = {"versions": {"old": dict(SERENA)},
+                     "version_timeline": [{"from_index": 9, "from_uid": rows[0]["uid"], "version_id": "old"}]}
+            voices = {"Cy": dict(SERENA), "Dee": {**SERENA, "voice": "Vivian"}, "Bob": dict(SERENA), "Al": {**PRESET, **older}}
+            Path(manager.voice_config_path).write_bytes(encode(voices))
+            resolved = resolve_timeline_anchors(voices, rows)
+            for index, row in enumerate(rows):
+                parent = manager._capture_synthesis_recovery_parent(engine, index, row)
+                spoken = manager.get_chunk_render_voice_config(resolved, row["speaker"], row, index)
+                admission = manager._capture_take_publication_admission(engine, parent, index, row, spoken, row["speaker"])
+                pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
+                manager._publish_generated_chunk_audio({**row, "_synthesis_receipt": synthesis, "_speech_input": observed}, str(pcm),
+                                                       row["speaker"], recovery_parent=parent, publication_admission=admission)
+            self.assertTrue(all(row.get("take_publication") for row in manager.load_chunks()))
+            binding.publish_controlled_script_edit(
+                str(root), encode(before), encode(after), voice_config_path=str(manager.voice_config_path),
+                voice_mapping={"Cy": "Dee", "Al": "Alice"}, remap_voice_config=review_script._remapped_voice_config)
+            self.assertEqual([("Dee", "pending"), ("Bob", "done"), ("Alice", "pending")],
+                             [(row["speaker"], row["status"]) for row in manager.load_chunks()])
 
     def test_real_take_proof_survives_rename_and_rejects_tampered_proof(self):
         from tests.test_take_publication import TakePublicationTests
@@ -706,7 +746,7 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
     """A card that is linked to the joined name, or a line that speaks through it."""
 
     # What the Voices tab saves for a character that is linked to Al and never had a voice of its own.
-    LINKED = {"type": "custom", "voice": "Ryan", "seed": "-1", "alias_of": "Al", "voice_status": "unassigned"}
+    LINKED = {"type": "custom", "voice": "Aiden", "seed": "-1", "alias_of": "Al", "voice_status": "unassigned"}
     BEFORE = [
         {"speaker": "Alice", "text": "Morning at the station."},
         {"speaker": "Bob", "text": "A brief pause."},
@@ -754,6 +794,14 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
     def test_a_finished_line_stays_when_neither_name_has_a_voice(self):
         book, rows, _ = self.review({})
         self.assert_all_kept(book, rows)
+
+    def test_a_line_that_is_being_rendered_is_never_left_without_a_renderer(self):
+        """The render was asked for Al's line. It is refused for Alice's line, so that one starts again."""
+        def start_render(_root, rows, _token):
+            rows[2].update(status="generating")
+        book, rows, _ = self.review({"Alice": dict(CLONE), "Al": dict(CLONE)}, modify_rows=start_render)
+        self.assertEqual("pending", rows[2]["status"])
+        self.assertNotEqual(book.rows[2]["uid"], rows[2]["uid"])
 
     def test_the_older_link_name_follows_a_join(self):
         for label, voices, expected in (

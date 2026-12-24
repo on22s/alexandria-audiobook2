@@ -1861,11 +1861,15 @@ _CARD_VOICE_FIELDS = frozenset((
     "alias_of", "alias", "ready", "voice_status", *_CARD_STATES))
 
 
+# The first voice of AVAILABLE_VOICES in app-core.js. A browser shows it for a character without a card.
+_PAGE_DEFAULT_VOICE = "Aiden"
+
+
 def _has_own_voice(card):
     """Whether somebody chose the voice on this card, or linked it to another one.
 
-    The Voices page saves Ryan with seed -1 for every character that it shows, and a card can hold only
-    a note or a state. The renderer speaks both as stock Ryan, but nobody chose that voice."""
+    One edit on the Voices page saves the first voice of its list with seed -1 for every character without
+    a card, and a card can hold only a note or a state. Nobody chose those voices. Any other preset was picked."""
     from tts import get_voice_alias, voice_category
     if not isinstance(card, dict):
         return False
@@ -1873,7 +1877,7 @@ def _has_own_voice(card):
         return True
     if "voice" not in card:
         return False
-    return (card["voice"] not in (None, "", "Ryan") or card.get("seed") not in (None, "", -1, "-1")
+    return (card["voice"] not in (None, "", _PAGE_DEFAULT_VOICE) or card.get("seed") not in (None, "", -1, "-1")
             or any(card.get(field) for field in _CARD_STATES)
             or bool(card.get("ready")) or card.get("voice_status") in ("assigned", "reviewed", "approved"))
 
@@ -1925,8 +1929,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
 
     def can_speak(name):
         """Whether generation can use the voice of `name`. One that it refuses must not replace a voice that works."""
-        return (get_speaking_name(name, cfg) is not None and not get_refused_fields(cfg[name])
-                and isinstance(cfg[name].get("character_style") or "", str))
+        speaking = cfg.get(get_speaking_name(name, cfg)) or {}
+        # The kind of voice was picked, but not the recording, the adapter or the description.
+        needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",)}
+        return (bool(speaking) and all(speaking.get(field) for field in needed.get(voice_category(speaking), ()))
+                and not get_refused_fields(cfg[name]) and isinstance(cfg[name].get("character_style") or "", str))
 
     def get_joined_card(root):
         own, names = cfg.get(root), [name for name in joined if joined[name] == root]
