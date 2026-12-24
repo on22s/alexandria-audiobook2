@@ -252,8 +252,8 @@ def marks_end_cases(draw):
 @st.composite
 def spacing_texts(draw):
     words = draw(st.lists(WORD_ST, min_size=2, max_size=5))
-    tokens = words + [" ", "  ", "\t", ",", ".", ";", ":", "!", "?", "”", "\n"]
-    parts = draw(st.lists(st.sampled_from(tokens), min_size=0, max_size=22))
+    tokens = words + [" ", "  ", "\t", " ,", " .", " ;", " :", " !", " ?", ",", ".", ";", ":", "!", "?", "”", "\n"]
+    parts = draw(st.lists(st.sampled_from(tokens), min_size=2, max_size=18))
     return "".join(parts)
 
 

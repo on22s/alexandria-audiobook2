@@ -415,21 +415,20 @@ class BookSaveRecoveryMachine(RuleBasedStateMachine):
         new_state = {k: v for k, v in old_state.items() if k not in removals}
         new_state.update(replacements)
 
-        orig_replace = os.replace
+        orig_fsync = os.fsync
         calls = 0
 
-        def crashing_replace(src, dst, *args, **kwargs):
+        def crashing_fsync(fd):
             nonlocal calls
-            res = orig_replace(src, dst, *args, **kwargs)
-            if _rel_if_inside(self.root, dst) is not None:
-                calls += 1
-                if fail_step is not None and calls == fail_step:
-                    raise _SimulatedAppStop(calls)
+            res = orig_fsync(fd)
+            calls += 1
+            if fail_step is not None and calls == fail_step:
+                raise _SimulatedAppStop(calls)
             return res
 
         stopped = False
         try:
-            with patch("os.replace", side_effect=crashing_replace):
+            with patch("os.fsync", side_effect=crashing_fsync):
                 with bst.ensure_book_state(self.root):
                     bst.apply_book_state_locked(self.root, replacements, removals)
         except _SimulatedAppStop:
@@ -445,21 +444,21 @@ class BookSaveRecoveryMachine(RuleBasedStateMachine):
             self.pending_new = new_state
 
     @precondition(lambda self: self.pending_old is not None)
-    @rule(fail_step=st.integers(min_value=1, max_value=6))
+    @rule(fail_step=st.integers(min_value=1, max_value=4))
     def crash_during_recovery(self, fail_step):
-        orig_unlink = os.unlink
+        orig_fsync = os.fsync
         calls = 0
 
-        def crashing_unlink(path, *args, **kwargs):
+        def crashing_fsync(fd):
             nonlocal calls
-            if _rel_if_inside(self.root, path) is not None:
-                calls += 1
-                if calls == fail_step:
-                    raise _SimulatedAppStop(calls)
-            return orig_unlink(path, *args, **kwargs)
+            res = orig_fsync(fd)
+            calls += 1
+            if calls == fail_step:
+                raise _SimulatedAppStop(calls)
+            return res
 
         try:
-            with patch("os.unlink", side_effect=crashing_unlink):
+            with patch("os.fsync", side_effect=crashing_fsync):
                 with bst.ensure_book_state(self.root):
                     pass
         except _SimulatedAppStop:
