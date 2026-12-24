@@ -502,7 +502,9 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
             candidate_result["evidence"]["evaluation_spec_sha256"]):
         raise HTTPException(status_code=409, detail="Production and candidate evaluation specifications do not match")
     recommendation = production_result.get("candidate_recommendation") or {}
-    serving_identity = _get_promotion_serving_identity(synthesis_settings, promotion_observation)
+    # The app's engine keeps the app's language; the evaluation used the voice's own.
+    serving_identity = _get_promotion_serving_identity(
+        get_tts_model_settings(base_config), promotion_observation)
     serving_error = next((error for result in (production_result, candidate_result)
         if (error := get_evaluation_serving_identity_error(result, serving_identity))), None)
     comparison = {
