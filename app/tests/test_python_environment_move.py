@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STUBS = dict.fromkeys(('torchaudio', 'transformers', 'qwen_tts', 'peft', 'llama_cpp', 'fastapi', 'librosa',
                        'soundfile', 'pydub', 'speechbrain'), '')
 PREPARER_STUBS = dict.fromkeys(('torchaudio', 'transformers', 'llama_cpp', 'librosa', 'soundfile', 'mutagen',
-                                'intervaltree', 'ebooklib', 'bs4', 'pyannote.audio'), '')
+                                'intervaltree', 'ebooklib', 'bs4', 'selectolax.lexbor', 'pyannote.audio'), '')
 STUBS['torch'] = PREPARER_STUBS['torch'] = '''class cuda:
     is_available = staticmethod(lambda: True)
 class backends:
@@ -817,7 +817,7 @@ fs.promises.rename = async (from, to) => { if (tries++ < 3) { throw new Error('i
     def test_packages_wait_for_pytorch(self):
         """Without PyTorch, the packages would install one that does not fit the GPU."""
         for environment, constraints, installed in (
-                ('app', 'torch-constraints.txt', ['uv pip uninstall google-genai gradio orjson', 'uv pip install -r requirements.txt',
+                ('app', 'torch-constraints.txt', ['uv pip uninstall google-genai gradio orjson', 'uv pip install --reinstall-package selectolax -r requirements.txt',
                                                   'uv pip install --no-deps qwen-tts==0.1.1']),
                 # One command: a second one can replace the numpy of the first (pytorch-metric-learning wants a newer one).
                 ('preparer', '../preparer_env/torch-constraints.txt',

@@ -90,14 +90,15 @@ La herramienta compare:
 
 Las fuentes de texto plano no necesitan paquetes extra. La compatibilidad con EPUB requiere:
 ```bash
-uv pip install ebooklib beautifulsoup4
+uv pip install ebooklib beautifulsoup4 selectolax==1.0.2
 # or
-pip install ebooklib beautifulsoup4
+pip install ebooklib beautifulsoup4 selectolax==1.0.2
 ```
 
 El script compare también importa `alexandria_alignment.py` (un módulo hermano
 en el mismo directorio) para la carga de fuentes, la alineación difusa y el
-léxico de nombres propios. Ambos archivos deben quedarse uno al lado del otro.
+léxico de nombres propios. Para leer un EPUB también usa `epub_html5.py`,
+`epub_html5_helper.py` y la carpeta `app`, del mismo directorio. Mantén todo junto.
 
 ## ¿Usaste `--source` en el preparer?
 

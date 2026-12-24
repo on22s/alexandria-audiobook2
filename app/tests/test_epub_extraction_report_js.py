@@ -25,6 +25,14 @@ for(const locale of ['en','zh-CN','ja','es-419']){
     const both=context.getReadaloudWarning({readaloud_warning_key:prior,readaloud_warning_values:{members:'nav.xhtml'},
         readaloud_warning:'Fallback',ambiguous_navigation_encoding:true});
     assert.equal(both,catalog[prior].replace('{members}','nav.xhtml')+' '+catalog[key]);
+    // The older reader of HTML chapters: one sentence in this language, after any other.
+    context.t=(id,english,values)=>catalog[id].replace(/\{(\w+)\}/g,(all,name)=>values[name]);
+    const reader={count:3,resource:'ch1.html',command:''};
+    const older=context.getReadaloudWarning({readaloud_warning:'Fallback',html_reader_warning:reader});
+    assert.ok(older.includes('3')&&older.includes('ch1.html')&&!older.includes('Fallback')&&!older.includes('{'),older);
+    const missing=context.getReadaloudWarning({readaloud_warning:'Fallback',readaloud_warning_key:key,
+        html_reader_warning:{...reader,command:'pip install x'}});
+    assert.ok(missing.startsWith(catalog[key]+' ')&&missing.includes('pip install x')&&!missing.includes('Fallback'),missing);
 }
 '''
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)

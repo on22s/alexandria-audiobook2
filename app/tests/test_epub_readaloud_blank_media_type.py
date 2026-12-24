@@ -352,11 +352,11 @@ class BlankMediaTypeRefusalTests(unittest.TestCase):
                                'epub:type="toc"><ol><li><a href="a.xhtml">Chapter A</a>'
                                '</li></ol></nav>')}, nav=False),
                 ValueError, 'nav document is not an XHTML manifest item'),
-            'malformed_text_html': (
-                _make_epub([('a', 'a.xhtml', XHTML), ('m', 'm.html', 'media-type="text/html"')],
+            'malformed_xhtml': (
+                _make_epub([('a', 'a.xhtml', XHTML), ('m', 'm.xhtml', XHTML)],
                            ['a', 'm'], [('a.xhtml', 'Chapter A')],
                            {'a.xhtml': CHAPTER_A,
-                            'm.html': f'<html xmlns="{XHTML_NS}"><body><p>Unclosed'}),
+                            'm.xhtml': f'<html xmlns="{XHTML_NS}"><body><p>Unclosed'}),
                 ValueError, 'Spine document is malformed'),
             'svg_with_text': (
                 _make_epub([('s', 's.svg', 'media-type="image/svg+xml"'),
