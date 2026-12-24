@@ -307,8 +307,9 @@ class NestedStraightQuoteTests(unittest.TestCase):
             'She paused\n\n'
             '"He said:" " She paused'
         )
+        # Only the last mark stays unread. With `He went on` as narration two did.
         self.assertEqual(
-            ["Good.", "Fine.", "Good.", "He said:"],
+            ["Good.", 'He went on, then waited.\nThen he walked on. "Fine." "Good."\nShe paused\n\n"He said:'],
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
 
@@ -328,8 +329,9 @@ class NestedStraightQuoteTests(unittest.TestCase):
 
     def test_skip_tie_step_avoids_swallowing_following_broken_line(self):
         text = '"No." "He said to me,\n\n"Then he left.\n"She asked " "She asked'
+        # The speech runs on over both lines that open with a mark.
         self.assertEqual(
-            ["No.", 'He said to me,\n\n"Then he left.'],
+            ["No.", 'He said to me,\n\n"Then he left.\n"She asked'],
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
 

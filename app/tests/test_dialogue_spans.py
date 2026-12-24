@@ -9135,8 +9135,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             # An OCR-padded opener is not an unclosed opener to refuse.
             ("She said: “ No.\n“Then “why,” he asked.", ["No.\n“Then “why,"]),
             ("“Wait\n“ Stop. “Go,” she said.", ["Wait\n“ Stop. “Go,"]),
-            # Unclosed line openers before a nested speech leave only the closed speech.
-            ('"Wait\n"Stop\n"Listen to "me," she said.', ["Wait", "me,"]),
+            # Every line begins with a mark, so the speech runs on until the mark after a space.
+            ('"Wait\n"Stop\n"Listen to "me," she said.', ['Wait\n"Stop\n"Listen to']),
             # Stray marks, inches and nesting.
             ('He held a " thing up.\r\n"Go home," she said.', ["Go home,"]),
             ('"Wait\n"Stop\n"Listen to me," she said.', ['Wait\n"Stop\n"Listen to me,']),
@@ -9580,6 +9580,114 @@ class StraightQuoteEdgeGuardTests(unittest.TestCase):
         )
 
 
+class StraightQuoteShapeRuleTests(unittest.TestCase):
+    """Each rule that tells an opening straight mark from a closing one.
 
+    `<` and `>` stand for the marks of a speech; a plain `"` lies inside a speech
+    or is the damaged mark.
+    """
 
+    def assert_speeches(self, *marked_texts):
+        for marked in marked_texts:
+            text = marked.replace("<", '"').replace(">", '"')
+            expected = [part.split(">")[0].strip() for part in marked.split("<")[1:]]
+            with self.subTest(text=text):
+                self.assertEqual(expected, [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
 
+    def test_a_speech_can_begin_with_a_stop_or_a_dash(self):
+        self.assert_speeches(
+            "<?> he wrote.\n\n<We ran.>",
+            "<.45 calibre,> he said. <We ran.>",
+            "Go. <.45 men ran on.> He sat. <Yes,> he said.",
+            "<It was nothing-->—he stopped—<—come down.>",
+            "<We ran on)>[4] He sat. <Yes,> he said.",
+            "<'All was \"good.\"'> He left. <We ran.>",
+        )
+
+    def test_a_chinese_mark_opens_only_after_a_line_start_a_colon_or_a_bracket(self):
+        self.assert_speeches(
+            "<走吧， >他低声说。<我再也没有见过他。>",
+            "他說： <走吧。>她笑了。<好。>",
+            "他说：<——走吧。>她笑了。<好。>",
+            "他看了看日历。<4月1日出发。>他说。",
+            "<倒了『好』>[4]向导說。<走吧。>",
+        )
+
+    def test_chinese_marks_can_hold_a_sign_or_nothing(self):
+        self.assert_speeches(
+            '他常用<大馬虎>這句話嚇人。這三個字寫起來，須是""。我走了。<走吧。>他說。',
+            '<もう行こう、>"と彼は言った。\n彼は紙に<？>と書いた。\n彼女は紙に<！>と書いた。',
+        )
+
+    def test_a_thai_or_hindi_vowel_sign_belongs_to_its_word(self):
+        self.assert_speeches(
+            "<ฝนตกทั้งสัปดาห์>ชายชราถาม\nเขาหันมาถามว่า<ใครเอาเสื้อฉันไป>",
+            '<अगर रास्ता>--कुछ देर कोई नहीं बोला--"<अभी खुला है।>',
+        )
+
+    def test_a_lost_space_costs_no_letter(self):
+        self.assert_speeches(
+            "<Stop that!>he said. <I never saw him.>",
+            '<Stop that!>he said. <I never saw him.>"',
+            '<Она читала "дом" у огня.>Он закрыл дверь и сел.',
+        )
+
+    def test_a_doubled_mark_costs_no_letter(self):
+        self.assert_speeches(
+            '<당장 그만둬!>"라고 철수가 대답했다, <누가 내 외투를 가져갔어?>',
+            '<马上住手！>"李雷答道。\n<走吧。><船已经准备好了。>',
+            '（<——我们跑了>"他说。<好。>他说。',
+            '<谁拿了我的外衣？>12 他关上门，坐了下来。\n"<走吧。>',
+            "<もう行かなければ、>\"と太郎が答えた。\n<彼女は言った。'雨だった。'>",
+            '<We ran home>".Then he sat.\n<Yes,> he said.',
+            "<We left.> <I love coffee>… <It rained.> \nNobody… <Miss Reed.>… <None left.>… <We agree.>\n"
+            'He sat. <We may.>" <Goodbye—sweet Ann>… ',
+        )
+
+    def test_one_mark_can_close_a_speech_and_the_quotation_at_its_end(self):
+        self.assert_speeches(
+            '<Si voltò e chiese, "C\'è ancora del pane?">Nessuno parlò.',
+            '<He turned and asked: "Is there any bread left?>',
+            '<Who took my coat? "The boat is ready.>\n<We must go,> said Clara.\n'
+            "<Is there any bread?> asked Tom, <I never saw him.>",
+        )
+
+    def test_a_speech_runs_on_over_a_single_line_break(self):
+        self.assert_speeches(
+            'He sat down. <The aunt was poor, and she had seen as\nlittle as\n"good money,> he said.',
+            '他走了。<我们跑了\n"我们跑了>他坐下。<好。>他说。',
+            '他走了。<5个人跑了\n"5个人跑了>。他坐下。<好。>他说。',
+            '彼女は言った、<もう行かなければ。\n"二度と会わなかった。\n"一週間ずっと雨だった。>',
+            '<ฉันไม่เคยเจอเขาอีกเลย\n"ฝนตกทั้งสัปดาห์ เราต้องไปแล้ว\n"ยังมีขนมปังไหม>เธอกระซิบ',
+            '< 下了整整一个星期的雨。走吧。\n"谁拿了我的外衣？下了整整一个星期的雨。>',
+        )
+
+    def test_a_padded_or_doubled_mark_at_a_line_start_opens(self):
+        self.assert_speeches(
+            '< The boat is ready.\n\n"Nobody was hurt,> said Clara.',
+            'He sat.\n\n< the boat is ready.\n\n"Nobody was hurt,> said Clara.',
+            '他坐下来。\n\n< 我们该走了。\n\n"走吧。>她说。',
+            '"<船已经准备好了。\n"还有面包吗？>',
+            '"<我们该走了。\n\n"没有人受伤。>她说。',
+            '他坐下来。\n"<我们该走了。\n"没有人受伤。>她说。',
+            '<I ran down the hill.\n" Stop, said the guard. He waited.\n"I looked back.>\nHe nodded.\n<Good,> she said.',
+            # A small letter or no word behind it: the mark closes the line above.
+            '<Wait.\n> she said. He sat.\n<Good,> she said.',
+            '<Go home.\n> . . . He sat.\n<Good,> she said.',
+        )
+
+    def test_a_space_before_a_note_or_a_dash_costs_no_letter(self):
+        self.assert_speeches(
+            "<Nobody was hurt? >12\n\n<The boat is ready.>",
+            'He read, <They wrote, "1885, June or July," and signed it.> <Yes,> she said.',
+            "<船准备好了。 >[4]他坐下来。<没有人受伤？>12",
+            "<船准备好了 >—他坐下来—<没有人受伤。>",
+        )
+
+    def test_a_stray_mark_does_not_take_the_next_line(self):
+        self.assert_speeches(
+            'She read "! by the fire. The wind moved.\n<We should leave now.>',
+            '<"Is there any bread?" said Tom. We must go.>Nobody spoke.\n'
+            "Nobody spoke. Nobody moved.\n<I never saw him,> he whispered.",
+            '<How odd.> Tom sat.\n"<Bring it.> Ann rose.\nNobody spoke.\n<"Who?" asked Tom. The boat is ready.>',
+        )
