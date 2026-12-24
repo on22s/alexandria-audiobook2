@@ -599,6 +599,27 @@ class InvariantTests(unittest.TestCase):
             text, spoken, _paragraph = build_straight_page(page, lang)
             self.assertEqual([], misread_letters(text, spoken), f"{lang}: {text!r}")
 
+    @given(page=straight_page(), width=st.integers(20, 40))
+    @example(page=StraightPage(("alone", "speech_tag"), "\n", (0, 1, 2), 0), width=22)
+    def test_lines_of_one_width_keep_every_letter_in_chinese_and_japanese(self, page, width):
+        if "runs_on" in page.shapes:
+            # A known limit: a full last line and a line inside a speech look alike.
+            page = page._replace(line_break="\n\n")
+        for lang in ("zh", "ja"):
+            text, spoken, _paragraph = build_straight_page(page, lang)
+            told = _STRAIGHT_WORDS[lang][2].replace("|", "") * 10 + _STRAIGHT_WORDS[lang][4][2]
+            text, spoken = told + page.line_break + text, [False] * len(told + page.line_break) + spoken
+            cut, flags, column = [], [], 0
+            for char, inside in zip(text, spoken, strict=True):
+                column = 0 if char == "\n" else column + 1
+                if column > width:
+                    cut += "\n"
+                    flags += [inside]
+                    column = 1
+                cut += char
+                flags += [inside]
+            self.assertEqual([], misread_letters("".join(cut), flags), f"{lang}: {''.join(cut)!r}")
+
     # Where every paragraph is one line, a slip can also change the next line.
     @given(page=straight_page(line_breaks=("\n\n",)))
     @example(page=StraightPage(("speech_tag", "alone"), "\n\n", (0, 1, 2), 1))
@@ -661,6 +682,7 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech",
             "InvariantTests.test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags",
             "InvariantTests.test_undamaged_straight_quotes_keep_every_letter_in_all_app_languages",
+            "InvariantTests.test_lines_of_one_width_keep_every_letter_in_chinese_and_japanese",
             "InvariantTests.test_one_slip_beside_a_straight_quote_costs_no_letter",
             "InvariantTests.test_a_lost_straight_quote_costs_no_letter_in_another_paragraph",
             "InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not",

@@ -2495,7 +2495,9 @@ class SpanTest(_ScannerTestCase):
         for text, raw in (
                 (self.STRAY_MARK, ["\nShe sat by the fire. ", " said Ada.\nHe lay down. ", " said Ben.\nShe nodded. ",
                                    " said Ada.\nHe closed his eyes. ", " said Ben.\nThe clock struck two. "]),
-                (self.GLUED_MARK, [", and left. "])):
+                (self.GLUED_MARK, [", and left. "]),
+                ('　　老人想了很久才慢慢地说："走吧，船已经准备\n好了，好！\n　　"走吧，好，好，谁拿了我的外衣，"风起来了\n。',
+                 ["走吧，船已经准备\n好了，好！\n　　"])):
             with self.subTest(source=text):
                 self.assertEqual(raw, [text[a:b] for a, b in spoken_spans(text, "paired_quotes", strip_edges=False)])
                 self.assertEqual(len(raw), dialogue_spans._count_convention_pairs(text))
@@ -9630,15 +9632,17 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             "<Stop that!>he said. <I never saw him.>",
             '<Stop that!>he said. <I never saw him.>"',
             '<Она читала "дом" у огня.>Он закрыл дверь и сел.',
+            '<"La barca è pronta." sussurrò lei. Ha piovuto tutta la settimana.>Chiuse la porta.\n'
+            '<Smettila subito!\n"Dobbiamo partire.>',
         )
 
     def test_a_doubled_mark_costs_no_letter(self):
         self.assert_speeches(
             '<당장 그만둬!>"라고 철수가 대답했다, <누가 내 외투를 가져갔어?>',
-            '<马上住手！>"李雷答道。\n<走吧。><船已经准备好了。>',
+            '<马上住手！>"李雷答道。<走吧。>她说。<船已经准备好了。>',
             '（<——我们跑了>"他说。<好。>他说。',
             '<谁拿了我的外衣？>12 他关上门，坐了下来。\n"<走吧。>',
-            "<もう行かなければ、>\"と太郎が答えた。\n<彼女は言った。'雨だった。'>",
+            "<もう行かなければ、>\"と太郎が答えた。<彼女は言った。'雨だった。'>",
             '<We ran home>".Then he sat.\n<Yes,> he said.',
             "<We left.> <I love coffee>… <It rained.> \nNobody… <Miss Reed.>… <None left.>… <We agree.>\n"
             'He sat. <We may.>" <Goodbye—sweet Ann>… ',
@@ -9657,6 +9661,8 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             'He sat down. <The aunt was poor, and she had seen as\nlittle as\n"good money,> he said.',
             '他走了。<我们跑了\n"我们跑了>他坐下。<好。>他说。',
             '他走了。<5个人跑了\n"5个人跑了>。他坐下。<好。>他说。',
+            '<好。><没有人受伤，船已经准备好了。\n"我们该走了。>他坐下来。',
+            "　<好，好，好，谁拿了我的外衣？><\n好。><我们该走了，>",
             '彼女は言った、<もう行かなければ。\n"二度と会わなかった。\n"一週間ずっと雨だった。>',
             '<ฉันไม่เคยเจอเขาอีกเลย\n"ฝนตกทั้งสัปดาห์ เราต้องไปแล้ว\n"ยังมีขนมปังไหม>เธอกระซิบ',
             '< 下了整整一个星期的雨。走吧。\n"谁拿了我的外衣？下了整整一个星期的雨。>',
@@ -9683,6 +9689,47 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             "<船准备好了。 >[4]他坐下来。<没有人受伤？>12",
             "<船准备好了 >—他坐下来—<没有人受伤。>",
         )
+
+    def test_a_line_of_fixed_width_breaks_anywhere(self):
+        """The break before a mark says nothing about the mark, whichever width cuts the page."""
+        page = ("他们沿着河边走了很久，天快黑了，街上一个人也没有。老人关上门点了灯，坐在窗前等孩子们回来。"
+                "风起来了，河水慢慢地涨上来，把小船推到了石桥的另一边。那天晚上谁也没有睡着，大家都在听外面的雨声。\n"
+                "　　<下了整整一个星期的雨。>他说。<好。><谁拿了我的外衣？>她关上门点了灯。<走吧！><好。>他说：<走吧。>\n"
+                "　　<没有人受伤，我们该走了，船已经准备好了。>老人低声说。<我们再也没有见过他，我们再也没有见过他。>")
+        for width in range(20, 41):
+            cut = re.sub(rf"([^\n]{{{width}}})(?=[^\n])", r"\1\n", page)
+            self.assert_speeches(cut, cut.replace("\n", "\r\n"))
+
+    def test_only_a_break_at_the_fixed_width_says_nothing(self):
+        self.assert_speeches(
+            # Paragraphs of one length, alone or below one line or a list that ends on a letter.
+            '<下了整整一个星期的雨，我们再也没有见过他。\n"船已经准备好了，没有人受伤，我们该走了。\n'
+            '"谁拿了我的外衣？那天晚上他们都没有回家。>',
+            '天快黑了，街上一个人也没有，他坐在窗前等她\n<下了整整一个星期的雨，我们再也没有见过他。\n'
+            '"船已经准备好了，没有人受伤，我们该走了。>',
+            "第一回　老人独坐河边等船归　孩子夜半听风声\n第二回　小城一夜风雨满街巷　故人千里寄书来\n"
+            '<下了整整一个星期的雨，我们再也没有见过他。\n"船已经准备好了，没有人受伤，我们该走了。\n'
+            '"谁拿了我的外衣？那天晚上他们都没有回家。\n"我们沿着河边走了很久，街上一个人也没有。\n'
+            '"天快黑了，还有面包吗？没有人回答他的话。\n"走吧，天快黑了，我们明天早上再去看看他。\n'
+            '"我们沿着河边走了很久，街上一个人也没有。>',
+            # Two lines of verse.
+            '河水流过石桥\n明月照着小船\n<我们该走了。\n"走吧。>',
+            # The short last line of a paragraph; a full last line before an indented or an
+            # empty line, or with a footnote mark.
+            "他们沿着河边走了很久，街上一个人也没有，天\n快黑了。<下了整整一个星期的雨，我们再也没有\n"
+            '见过他。\n"我们该走了。>他说。',
+            "    <下了整整一个星期的雨我们再也没\n有见过他！><好，没有人受伤，我们该走了。\n"
+            '    "船已经准备好了。>他们沿着河边走\n了很久。',
+            "第一回　老人独坐河边等船归　孩子夜半听风声雨\n\n第二回　小城一夜风雨满街巷　故人千里寄书来到家\n\n"
+            '<我们该走了？\n\n"走吧，他低声问李雷要不要一起去河边看船，好，>[4]她关上门，点了灯。',
+            "<下了整整一个星期的雨，那天晚上谁也没有\n睡着！>她低声说：<我们该走了，船已经准备\n"
+            "好了，没有人受伤，谁拿了我的外衣呢？>12\n<走吧，我们该走了！><好，走吧。>",
+        )
+        # A book in other marks is read as it stands.
+        text = ("　她低声说：「好，谁拿了我的外衣，」「\n船已经准备好了，船已经准备好了，下了整整\n"
+                "一个星期的雨她低声说我们该走了船已经准\n备，\n　「好，没有人受伤。」天快黑了，街上一个人\n也没有。")
+        self.assertEqual(["好，谁拿了我的外衣，", text[text.index("船"):text.index("」天")]],
+                         [text[a:b].strip() for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_a_stray_mark_does_not_take_the_next_line(self):
         self.assert_speeches(

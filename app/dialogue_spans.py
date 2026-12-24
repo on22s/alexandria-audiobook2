@@ -1605,6 +1605,8 @@ def is_opener_shaped(text, position):
 _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
 _UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
 _UNSPACED_BEFORE = re.compile(rf"[\u3040-\u30ff\u3400-\u9fff](?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
+_PARAGRAPH_BEGIN = re.compile(r"[\r\n]|\s\s")  # an empty or an indented line
+_STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
@@ -2458,7 +2460,41 @@ def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
             and _is_independent_quote_turn(text, pairs, index + 1, corroborated_names))
 
 
+def _join_fixed_width_lines(text):
+    """-> (`text` without its fixed-width line breaks, the offset of each character kept).
+
+    A Chinese or Japanese file with lines of one width breaks them anywhere,
+    also between a speech and its closing mark. Such a break says nothing about
+    the mark behind it. The full lines of such a file end inside a sentence, on
+    a letter; paragraphs that happen to be equally long do not. Every other text
+    comes back whole.
+    """
+    breaks = [found.span() for found in _LINE_BREAK_RE.finditer(text)]
+    starts = [0, *(after for _at, after in breaks)]
+    widths = [at - start for (at, _after), start in zip(breaks, starts, strict=False)]
+    inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
+                     if width >= 20 and _UNSPACED.match(text[at - 1]))
+    full = max(inside, key=inside.get, default=0)
+    lines = [abs(width - full) <= 1 for width in widths]
+    count = sum(inside[full + step] for step in (-1, 0, 1))
+    kept, start = [], 0
+    if count >= 2 and 4 * count > sum(lines):
+        for (at, after), is_full in zip(breaks, lines, strict=True):
+            # A footnote mark ends a paragraph (`"走吧。"[4]⏎"好。"`).
+            if is_full and text[at - 1] not in "0123456789]*†‡" and not _PARAGRAPH_BEGIN.match(text, after):
+                kept.append(range(start, at))
+                start = after
+    kept.append(range(start, len(text)))
+    return ("".join(text[part.start:part.stop] for part in kept),
+            [offset for part in kept for offset in part])
+
+
 def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True):
+    if by_shape and _STRAIGHT_BESIDE_UNSPACED.search(text):
+        joined, offsets = _join_fixed_width_lines(text)
+        if len(joined) < len(text):
+            return [(offsets[start - 1] + 1, offsets[end]) for start, end in _paired_spans(
+                joined, release_mixed=release_mixed, speaker_names=speaker_names)]
     corroborated_names = _get_corroborated_names(speaker_names) if release_mixed else frozenset()
     spans = []
     split_pairs = {}
@@ -2755,10 +2791,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     return out
 
                 shapes = [mark_shape(p) for p in seg]
-                # Marks at a line start. The second mark of a doubled one stands where
-                # the first one stands.
-                begins_line = {p for p in seg if not p or line_starts.get(p)
-                               or text[p - 1] == opener and (p == 1 or line_starts.get(p - 1))}
+                # Marks at a line start, also the second one of a text that begins with two.
+                begins_line = {p for p in seg if not p or line_starts.get(p) or p == 1 and text[0] == opener}
                 # A speech runs on for free only from a mark that surely opens.
                 opening = begins_line | {p for p, shape in zip(seg, shapes, strict=True) if shape == _SHAPE_OPEN}
 
@@ -2840,10 +2874,11 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             relax(i + 2, 0, c0, -1, i, 0, (p + 1, seg[i + 1]))
                         # 3. Skip stray / unclosed mark at depth 0. A doubled mark is one
                         # slip: where neither a space nor a word shows which of the two
-                        # is right (`走吧。""他說`), dropping one costs half.
+                        # is right (`走吧。""他說`), dropping one costs half, and a little
+                        # more than a speech that runs on (`"好。""走吧。⏎"快點。"`).
                         doubled = (shape == _SHAPE_NEUTRAL and i > 0 and p - seg[i - 1] == 1
                                    or i + 1 < n and seg[i + 1] - p == 1 and shapes[i + 1] == _SHAPE_NEUTRAL)
-                        relax(i + 1, 0, c0 + (1 if doubled else _DEPTH_SKIP_COST) * stride + 1, -1, i, 0, None)
+                        relax(i + 1, 0, c0 + (stride + 4 if doubled else _DEPTH_SKIP_COST * stride + 1), -1, i, 0, None)
 
                     for state, c_val, d2_state, nested_outer in (
                         (1, c1, 3, False),
