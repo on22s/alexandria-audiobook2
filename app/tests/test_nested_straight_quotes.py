@@ -136,8 +136,12 @@ class NestedStraightQuoteTests(unittest.TestCase):
         # A saved book is recognised by cutting its script again. A new reading
         # of the straight marks must not move those cuts.
         from dialogue_spans import get_other_speech_spans
-        for text, expected in (('Why" “\n" go\n"Why', []), ('" go\n"“ ",\n, go', [(7, 15)])):
+        from project import get_chunk_quotations
+        for text, expected, chunk_expected in (
+                ('Why" “\n" go\n"Why', [], [(3, 8)]),
+                ('" go\n"“ ",\n, go', [(7, 15)], [(0, 6), (6, 15)])):
             self.assertEqual(expected, get_other_speech_spans(text, "paired_quotes", by_shape=False), text)
+            self.assertEqual(chunk_expected, get_chunk_quotations(text, 200), text)
 
     def test_a_note_in_brackets_after_a_closer_keeps_a_continued_speech(self):
         for note in ("[4]", "[a]", "*", "12"):
@@ -234,17 +238,18 @@ class NestedStraightQuoteTests(unittest.TestCase):
             '"今夜ここへ来た"\n'
             '"一人なのか"\n'
             '"いいや\n'
-            '"それじゃ駄目だ"\n'
-            '"どうして"\n'
+            '彼は"それじゃ駄目だ"\n'
             '"もう九時だ"と時計を見て言ったが"灯りを消せ"\n'
             'おれは机の上の灯りを消して黙って待った。\n'
-            '"来たぞ"\n"静かにしろ"'
+            '"来たぞ"と小声で言ったが"静かにしろ"と答えた\n'
+            '"よし"と言った"待て"'
         )
         got = [text[a:b] for a, b in spoken_spans(text, "paired_quotes")]
+        self.assertIn("それじゃ駄目だ", got)
         self.assertIn("もう九時だ", got)
         self.assertIn("灯りを消せ", got)
         self.assertIn("来たぞ", got)
-        self.assertFalse(any("時計を見て" in span or "机の上の灯り" in span for span in got), got)
+        self.assertFalse(any("彼は" in span or "時計を見て" in span or "机の上の灯り" in span for span in got), got)
 
     def test_doubled_opening_mark_skips_duplicate_while_keeping_real_nested_start(self):
         for text, expected in (
