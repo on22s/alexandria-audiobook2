@@ -152,6 +152,45 @@ class VoicesTests(unittest.TestCase):
                 self.assertEqual(current["active_version"], saved["active_version"])
                 self.assertEqual(base["type"], saved["type"])
 
+    def test_saved_version_does_not_override_card_alias_with_null_or_copy_alias(self):
+        """A saved version never wipes a later alias with alias_of=None and save_voice_version omits alias (#3701)."""
+        ben = {
+            "type": "custom", "voice": "Eric", "alias_of": "ANNA",
+            "versions": {"v1": {"type": "custom", "voice": "Eric", "alias_of": None}},
+            "version_timeline": [{"from_index": 3, "version_id": "v1"}],
+        }
+        anna = {"type": "custom", "voice": "Ryan"}
+        voices = {"BEN": ben, "ANNA": anna}
+        # Lines 0..2 and line 3+ (with version v1) all resolve through BEN's alias to ANNA.
+        for chunk_index in (0, 3):
+            effective = tts_module.voice_config_for_chunk(voices, "BEN", chunk_index)
+            resolved = tts_module.get_resolved_speaker("BEN", effective)
+            self.assertEqual("ANNA", resolved, chunk_index)
+            self.assertEqual("Ryan", effective[resolved]["voice"], chunk_index)
+        # Explicit non-empty version alias and explicit empty-string alias clear both stay supported.
+        explicit = {"type": "custom", "voice": "Eric", "versions": {"v1": {"type": "custom", "alias_of": "ANNA"}}}
+        self.assertEqual("ANNA", tts_module.get_voice_config_for_version(explicit, "v1").get("alias_of"))
+        cleared = {"type": "custom", "voice": "Eric", "alias_of": "ANNA",
+                   "versions": {"v1": {"type": "custom", "voice": "Dylan", "alias_of": ""}}}
+        self.assertEqual("", tts_module.get_voice_config_for_version(cleared, "v1").get("alias_of"))
+        # Saving a version from a card with alias_of=None or alias_of='ANNA' never copies alias_of into the version.
+        for initial_alias in (None, "ANNA"):
+            with self.subTest(initial_alias=initial_alias), tempfile.TemporaryDirectory() as tmp:
+                script_path = os.path.join(tmp, "script.json")
+                voice_path = os.path.join(tmp, "voices.json")
+                Path(script_path).write_text(json.dumps([{"speaker": "BEN"}, {"speaker": "ANNA"}]))
+                Path(voice_path).write_text(json.dumps({
+                    "BEN": {"type": "custom", "voice": "Eric", "alias_of": initial_alias},
+                    "ANNA": anna,
+                }))
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+                    result = asyncio.run(voices_module.save_voice_version(
+                        "BEN", voices_module.VoiceVersionRequest(version_id="v1", age_group="adult")))
+                self.assertNotIn("alias_of", result["versions"]["v1"])
+                self.assertNotIn("alias", result["versions"]["v1"])
+
+
     def test_voice_versions_and_candidates_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             script_path = os.path.join(tmp, "script.json")

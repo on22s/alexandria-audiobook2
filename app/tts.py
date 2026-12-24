@@ -293,7 +293,9 @@ def get_version_fields(voice_data, version_id):
     version = versions.get(version_id) if isinstance(versions, dict) else None
     if not isinstance(version, dict):
         return None
-    return {key: value for key, value in version.items() if key not in VERSION_OVERLAY_EXCLUDED}
+    return {key: value for key, value in version.items()
+            if key not in VERSION_OVERLAY_EXCLUDED
+            and not (key in ("alias_of", "alias") and value is None)}
 
 
 def get_voice_config_for_version(voice_data, version_id):

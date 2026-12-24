@@ -26472,6 +26472,7 @@
     , "tests.test_voices_regressions.VoicesTests.test_prompt_construction_errors_return_marked_copy_without_calling_model"
     , "tests.test_voices_regressions.VoicesTests.test_ready_flag_round_trips_and_survives_a_cast_apply"
     , "tests.test_voices_regressions.VoicesTests.test_recurring_mismatch_requires_authoritative_trait_confidence"
+    , "tests.test_voices_regressions.VoicesTests.test_saved_version_does_not_override_card_alias_with_null_or_copy_alias"
     , "tests.test_voices_regressions.VoicesTests.test_selective_enrichment_prompt"
     , "tests.test_voices_regressions.VoicesTests.test_shared_narrator_is_reused_and_counted"
     , "tests.test_voices_regressions.VoicesTests.test_stale_suggestion_is_rejected"

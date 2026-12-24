@@ -925,7 +925,8 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
     def save_version(current):
         _versions = _require_versions_dict(speaker, current)
         config = dict(request.config or {key: value for key, value in current.items()
-                                         if key not in VERSION_OVERLAY_EXCLUDED and key != "delivery_lines"})
+                                         if key not in VERSION_OVERLAY_EXCLUDED
+                                         and key not in ("delivery_lines", "alias_of", "alias")})
         if config.get("type") not in {None, "custom", "clone", "design", "lora", "builtin_lora", "ensemble"}:
             raise HTTPException(status_code=422, detail="Unsupported voice version type")
         previous = _versions.get(request.version_id) or {}
