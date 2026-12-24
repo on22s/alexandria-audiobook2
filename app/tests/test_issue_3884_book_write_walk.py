@@ -139,7 +139,15 @@ class TaskDoorTests(unittest.TestCase):
 
     def test_the_book_is_asked_before_the_gpu_mutex_is_taken(self):
         held = []
-        with patch.object(core, "ensure_active_book_usable", lambda: held.append(core._gpu_lock.locked())):
+
+        def ask():
+            # Another thread may hold the mutex for a moment. This one never gets it if the claim holds it.
+            free = core._gpu_lock.acquire(timeout=5)
+            if free:
+                core._gpu_lock.release()
+            held.append(not free)
+
+        with patch.object(core, "ensure_active_book_usable", ask):
             self.claim("audio")
         self.assertEqual([False], held)
 
@@ -164,9 +172,9 @@ class TaskDoorTests(unittest.TestCase):
         for folder, url, words in (
                 (scripts, "/api/review_script/batch/start", saved),
                 (scripts, "/api/generate_script/batch/start", saved),
-                (self.root, "/api/scripts/demo/preflight", ("active book", "Home page")),
+                (self.root, "/api/scripts/demo/preflight", ("active book", "Workspace")),
                 (scripts, "/api/scripts/demo/preflight", saved),
-                (self.root, "/api/speaker_review/preview", ("active book", "Home page")),
+                (self.root, "/api/speaker_review/preview", ("active book", "Workspace")),
                 (scripts, "/api/speaker_review/preview", saved)):
             with self.subTest(folder=folder.name, url=url):
                 (folder / books.JOURNAL).write_bytes(b"{bad")
@@ -178,9 +186,9 @@ class TaskDoorTests(unittest.TestCase):
         (scripts / books.JOURNAL).write_bytes(b"{bad")
         with self.assertLogs("AlexandriaUI", "WARNING"):
             self.assertEqual(books.SavedBookTransactionError.DETAIL, client.get("/api/scripts").json()["detail"])
-        for word in ("active book", books.JOURNAL, "Nothing was deleted", "Home page"):
+        for word in ("active book", books.JOURNAL, "Nothing was deleted", "Workspace"):
             self.assertIn(word, books.BookTransactionError.DETAIL)
-        self.assertNotIn("Home page", books.SavedBookTransactionError.DETAIL)
+        self.assertNotIn("Workspace", books.SavedBookTransactionError.DETAIL)
 
     def test_the_saved_books_admission_keeps_its_options_and_the_cause(self):
         scripts = self.root / "scripts"

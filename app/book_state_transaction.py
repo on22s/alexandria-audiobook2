@@ -50,11 +50,11 @@ class BookTransactionError(ValueError):
 
     DETAIL = ('Alexandria cannot finish or undo the last change of the active book from its record '
               '(.active_book_transaction.json), so the book cannot be changed. Nothing was deleted. '
-              'The Home page says what to do.')
+              'Workspace says what to do.')
 
 
 class SavedBookTransactionError(BookTransactionError):
-    """The same for the saved books, which the Home page says nothing about."""
+    """The same for the saved books, which Workspace says nothing about."""
 
     DETAIL = ('Alexandria cannot finish or undo the last change of the saved books from its record '
               '(scripts/.active_book_transaction.json), so the saved books cannot be opened or changed. '
@@ -66,7 +66,7 @@ class ActiveBookFirstError(BookTransactionError):
     """The saved books wait for a stopped change of the active book."""
 
     DETAIL = ('The last change of the active book must be finished before saved books can be opened or changed. '
-              'The Home page says what to do.')
+              'Workspace says what to do.')
 
 
 BOOK_STATE_BUSY_KEY = 'error.book.busy'
