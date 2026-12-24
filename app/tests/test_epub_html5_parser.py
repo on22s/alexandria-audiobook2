@@ -202,5 +202,116 @@ class ReadAloudHtml5ParityTests(unittest.TestCase):
                     reader.get_xhtml_segments(raw_dup, "OEBPS/ch1.xhtml")
 
 
+class CssTypeSelectorRewriteTests(unittest.TestCase):
+    """#3651: preserve uppercase HTML CSS type selectors when converting text/html to XHTML."""
+
+    def test_rewriter_lowercases_html_type_selectors_and_preserves_case_sensitive_tokens(self):
+        src = (
+            '/* P { color: Red; } */\n'
+            'P[DATA-STAGE="Lead"] { font-style: italic; font-family: "Times New Roman"; --MyVar: Red; }\n'
+            '.ChapterTitle, #IntroHeading { color: Navy; background: url(Images/BG.png); }\n'
+            'DIV > H1 + P:not(.Lead):is(SPAN, EM) { margin-top: 1em; }\n'
+            '@media screen { BLOCKQUOTE P { padding-left: 1em; } }\n'
+            'svg linearGradient, svg|text, SVG[viewBox="0 0 9 9"] { fill: Black; }\n'
+        )
+        out = epub_html5.rewrite_html_css_type_selectors(src)
+        self.assertIn('/* P { color: Red; } */', out)
+        self.assertIn('p[data-stage="Lead"] { font-style: italic; font-family: "Times New Roman"; --MyVar: Red; }', out)
+        self.assertIn('.ChapterTitle, #IntroHeading { color: Navy; background: url(Images/BG.png); }', out)
+        self.assertIn('div > h1 + p:not(.Lead):is(span, em) { margin-top: 1em; }', out)
+        self.assertIn('@media screen { blockquote p { padding-left: 1em; } }', out)
+        self.assertIn('svg linearGradient, svg|text, svg[viewBox="0 0 9 9"] { fill: Black; }', out)
+
+    def test_issue_3651_inline_style_rewritten_for_text_html_only_not_strict_xhtml(self):
+        css = 'P[data-stage="Lead"] { font-style: italic; } .KeepCase { color: Red; }'
+        html_doc = (
+            f'<!DOCTYPE html><html><head><title>T</title><style>{css}</style></head>'
+            '<body><P data-stage="Lead">Hello world.</P></body></html>'
+        )
+        raw_html = make_epub("", media_type=HTML, raw_document=html_doc.encode("utf-8"),
+                             toc_links=[("ch1.xhtml", "Ch1")])
+        built_html, _ = _build(raw_html, ["Hello world."], qwen=False)
+        reader.validate_epub_readaloud(built_html)
+        with zipfile.ZipFile(io.BytesIO(built_html)) as zf:
+            ch = zf.read("OEBPS/ch1.xhtml").decode("utf-8")
+        self.assertIn('p[data-stage="Lead"]', ch)
+        self.assertIn('.KeepCase', ch)
+        self.assertNotIn('P[data-stage="Lead"]', ch)
+
+        # Strict application/xhtml+xml must NOT have its <style> rewritten.
+        xhtml_doc = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<html xmlns="{epub_html5.XHTML_NS}"><head><title>T</title><style>{css}</style></head>'
+            '<body><p data-stage="Lead">Hello world.</p></body></html>'
+        )
+        raw_xhtml = make_epub("", media_type=XHTML, raw_document=xhtml_doc.encode("utf-8"),
+                              toc_links=[("ch1.xhtml", "Ch1")])
+        built_xhtml, _ = _build(raw_xhtml, ["Hello world."], qwen=False)
+        reader.validate_epub_readaloud(built_xhtml)
+        with zipfile.ZipFile(io.BytesIO(built_xhtml)) as zf:
+            ch_x = zf.read("OEBPS/ch1.xhtml").decode("utf-8")
+        self.assertIn('P[data-stage="Lead"]', ch_x)
+
+    def test_issue_3651_external_and_shared_css_stylesheets(self):
+        # Build a 2-chapter EPUB sharing style.css: ch1 is text/html, ch2 is application/xhtml+xml.
+        css_bytes = b'P[data-stage="Lead"] { font-style: italic; }\n.ClassStay { color: Red; }\n'
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            zf.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0"?><container version="1.0" '
+                'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                'media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            zf.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                '<dc:identifier id="id">urn:css:1</dc:identifier>'
+                '<dc:title>CSS Test</dc:title><dc:language>en</dc:language>'
+                '</metadata><manifest>'
+                '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                '<item id="css" href="style.css" media-type="text/css"/>'
+                '<item id="c1" href="ch1.html" media-type="text/html"/>'
+                '<item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>'
+                '</manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+            )
+            zf.writestr(
+                "OEBPS/nav.xhtml",
+                f'<?xml version="1.0"?><html xmlns="{epub_html5.XHTML_NS}" '
+                'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title></head>'
+                '<body><nav epub:type="toc"><ol>'
+                '<li><a href="ch1.html">One</a></li><li><a href="ch2.xhtml">Two</a></li>'
+                '</ol></nav></body></html>',
+            )
+            zf.writestr("OEBPS/style.css", css_bytes)
+            zf.writestr(
+                "OEBPS/ch1.html",
+                '<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"/></head>'
+                '<body><P data-stage="Lead">Chapter one.</P></body></html>',
+            )
+            zf.writestr(
+                "OEBPS/ch2.xhtml",
+                f'<?xml version="1.0"?><html xmlns="{epub_html5.XHTML_NS}"><head>'
+                '<link rel="stylesheet" href="style.css"/></head>'
+                '<body><p>Chapter two.</p></body></html>',
+            )
+        built, _ = _build(buf.getvalue(), ["Chapter one.", "Chapter two."], qwen=False)
+        reader.validate_epub_readaloud(built)
+        with zipfile.ZipFile(io.BytesIO(built)) as zf:
+            # Original shared style.css stays untouched for strict XHTML ch2.
+            self.assertEqual(css_bytes, zf.read("OEBPS/style.css"))
+            # Cloned style_2.css has lowercased selector and ch1 links to it.
+            self.assertIn("OEBPS/style_2.css", zf.namelist())
+            cloned = zf.read("OEBPS/style_2.css").decode("utf-8")
+            self.assertIn('p[data-stage="Lead"]', cloned)
+            self.assertIn('.ClassStay', cloned)
+            self.assertIn('style_2.css', zf.read("OEBPS/ch1.html").decode("utf-8"))
+            self.assertIn('style.css', zf.read("OEBPS/ch2.xhtml").decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

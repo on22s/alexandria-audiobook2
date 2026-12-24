@@ -84,6 +84,7 @@ from epub_html5 import (
     SELECTOLAX_AVAILABLE,
     SVG_NS,
     html5_to_xhtml_element,
+    rewrite_html_css_type_selectors,
     select_epub_chapter_parser,
     warn_html5_fallback,
 )
@@ -3909,6 +3910,35 @@ def _ensure_html5_doctype(data):
     return b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + data
 
 
+def _collect_stylesheet_links(root, chapter_path):
+    """Return ``(link_element, archive_path)`` pairs for local CSS ``<link>`` tags."""
+    links = []
+    chapter_dir = posixpath.dirname(chapter_path)
+    for el in root.iter():
+        if _namespace(el.tag) != XHTML_NS or _local(el.tag) != 'link':
+            continue
+        rel_tokens = {tok.lower() for tok in (el.get('rel') or '').split()}
+        if 'stylesheet' not in rel_tokens:
+            continue
+        href = (el.get('href') or '').strip()
+        if not href:
+            continue
+        parsed = split_epub_href(href)
+        if parsed is None or parsed.scheme or parsed.netloc or not parsed.path:
+            continue
+        try:
+            target = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
+        except ValueError:
+            continue
+        links.append((el, target))
+    return links
+
+
+def _serialize_chapter_xhtml(root):
+    xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
+
+
 def _opf_dir(opf_path):
     parent = str(PurePosixPath(opf_path).parent)
     return '' if parent == '.' else parent
@@ -4651,6 +4681,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     chapter_titles = {}
     encoding_warnings = []
     modified_xhtml = {}
+    html_css_links = {}   # css_path -> list of (chapter_path, root, link_el)
+    xhtml_linked_css = set()
     cursor = 0
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
@@ -4902,9 +4934,19 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 if key.startswith(f"{{{XHTML_NS}}}"):
                     root.set("xmlns:aa2x", XHTML_NS)
                     el.set("aa2x:" + _local(key), el.attrib.pop(key))
-        xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
-        xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
-        modified_xhtml[spine_item["path"]] = xhtml_bytes
+        # #3651: when a text/html chapter is converted to case-sensitive XHTML,
+        # lowercase uppercase HTML type selectors in inline <style> blocks and
+        # track linked stylesheets without touching strict application/xhtml+xml.
+        if get_normalized_media_type(mtype) != XHTML_MEDIA_TYPE:
+            for el in root.iter():
+                if _namespace(el.tag) == XHTML_NS and _local(el.tag) == 'style' and el.text:
+                    el.text = rewrite_html_css_type_selectors(el.text)
+            for link_el, css_path in _collect_stylesheet_links(root, spine_item["path"]):
+                html_css_links.setdefault(css_path, []).append((spine_item["path"], root, link_el))
+        else:
+            for _link_el, css_path in _collect_stylesheet_links(root, spine_item["path"]):
+                xhtml_linked_css.add(css_path)
+        modified_xhtml[spine_item["path"]] = _serialize_chapter_xhtml(root)
         smil_name = PurePosixPath(spine_item["path"]).with_suffix('.smil').as_posix()
         # If every TOC link is dead, use a short opening excerpt for a chapter without a heading.
         smil_records.append({"smil_path": smil_name, "spine_path": spine_item["path"],
@@ -5045,6 +5087,64 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             metadata_el.remove(meta_el)
     existing_ids = {item.get('id') for item in manifest_el.findall(namespace + 'item')
                     if item.get('id')}
+    # #3651: rewrite uppercase HTML type selectors in external stylesheets linked
+    # by converted text/html chapters. If a stylesheet is shared with a strict
+    # application/xhtml+xml chapter, clone a rewritten copy so XHTML stays untouched.
+    if html_css_links:
+        with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _css_src:
+            css_member_index = _get_archive_member_index(_css_src.infolist())
+            # Also check untouched auxiliary XHTML members for shared CSS links.
+            for item_info in manifest.values():
+                item_path = item_info["path"]
+                if (item_info.get("media_type") == XHTML_MEDIA_TYPE
+                        and item_path not in modified_xhtml
+                        and item_path in css_member_index):
+                    try:
+                        aux_raw = _read_archive_member_bounded(
+                            _css_src, item_path, _get_retained_xml_limit(), member_index=css_member_index)
+                        aux_root = parse_epub_xhtml_chapter(aux_raw, item_path)
+                    except (ValueError, ET.ParseError, EpubXmlEncodingError):
+                        continue
+                    for _link_el, css_path in _collect_stylesheet_links(aux_root, item_path):
+                        xhtml_linked_css.add(css_path)
+            reserialize_chapters = {}
+            for css_path, refs in html_css_links.items():
+                if css_path not in css_member_index or css_path in output_members:
+                    continue
+                try:
+                    css_raw = _read_archive_member_bounded(
+                        _css_src, css_path, _get_retained_xml_limit(), member_index=css_member_index)
+                    css_text = css_raw.decode("utf-8-sig")
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                rewritten_css = rewrite_html_css_type_selectors(css_text)
+                if rewritten_css == css_text:
+                    continue
+                rewritten_bytes = rewritten_css.encode("utf-8")
+                if css_path not in xhtml_linked_css:
+                    output_members[css_path] = rewritten_bytes
+                else:
+                    cloned_css = _stepped_path(css_path, taken)
+                    taken.add(cloned_css)
+                    output_members[cloned_css] = rewritten_bytes
+                    css_id = _fresh_id(existing_ids, 'aa2-css')
+                    existing_ids.add(css_id)
+                    ET.SubElement(manifest_el, namespace + 'item', {
+                        'id': css_id,
+                        'href': _relative_to_opf(cloned_css, base_dir),
+                        'media-type': 'text/css',
+                    })
+                    for ch_path, ch_root, link_el in refs:
+                        ch_dir = posixpath.dirname(ch_path)
+                        rel_href = posixpath.relpath(cloned_css, ch_dir) if ch_dir else cloned_css
+                        link_el.set('href', _encode_uri_path(rel_href))
+                        reserialize_chapters[ch_path] = ch_root
+            for ch_path, ch_root in reserialize_chapters.items():
+                ET.register_namespace('', XHTML_NS)
+                ET.register_namespace('epub', OPS_NS)
+                ch_bytes = _serialize_chapter_xhtml(ch_root)
+                modified_xhtml[ch_path] = ch_bytes
+                output_members[ch_path] = ch_bytes
     # Preserve the existing page when filling an empty TOC from the NCX.
     if points:
         nav_path = (f"{base_dir}/nav.xhtml" if base_dir else "nav.xhtml")
