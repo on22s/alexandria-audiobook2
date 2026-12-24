@@ -2632,40 +2632,39 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             if nxt < len(text) and text[nxt] != opener and _UNSPACED.match(text, nxt):
                                 # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
                                 return _SHAPE_NEUTRAL
-                if position > 0 and position + 1 < len(text) and not text[position - 1].isspace():
-                    before_ch, after_ch = text[position - 1], text[position + 1]
-                    # `"'All was "good."'` and `"'All was "good."'"`: only
-                    # single quote(s) and outer marks follow this closer.
-                    after = position + 1
-                    while text.startswith(("'", "’"), after):
-                        after += 1
-                    if (after > position + 1
-                            and (after >= len(text) or text[after].isspace() or text[after] == opener)):
-                        return _SHAPE_CLOSE
-                    # British-style period outside quote (`"folks". On`), not `...` or `".txt"`.
-                    if (after_ch == "." and not text.startswith("..", position + 1)
-                            and (position + 2 >= len(text) or not text[position + 2].isalnum())):
-                        return _SHAPE_CLOSE
-                    # Trailing ellipsis after closer (`"order"… That's`, `"good."… I`) unless
-                    # glued to a reply word (`he said"...no`, `:"…fine"`).
-                    if after_ch == "…" or text.startswith("...", position + 1):
-                        after_ell = position + (2 if after_ch == "…" else 4)
-                        if (after_ell >= len(text) or text[after_ell].isspace()
-                                or text[after_ell] in _CLOSING_STOPS
-                                or text[after_ell] in "—–-"):
-                            # `he stopped—"… But` can open as well.
-                            return _SHAPE_NEUTRAL if before_ch in "—–-:([{" else _SHAPE_CLOSE
-                    # Closing stop or quote glued to a dash (`."—he`, `?"—"No"`, `""—`).
-                    if after_ch in "—–-":
-                        if before_ch in ".,?!;)…_*'’।؟؛" or before_ch == opener:
+                    if not before_ch.isspace():
+                        # `"'All was "good."'` and `"'All was "good."'"`: only
+                        # single quote(s) and outer marks follow this closer.
+                        after = position + 1
+                        while text.startswith(("'", "’"), after):
+                            after += 1
+                        if (after > position + 1
+                                and (after >= len(text) or text[after].isspace() or text[after] == opener)):
                             return _SHAPE_CLOSE
-                        if before_ch in "—–-":
-                            # `"I was--"—he stopped—"—never"`: both look the same.
-                            return _SHAPE_NEUTRAL
-                    # A footnote mark glued after a closing stop or quote (`."30`, `."[4]`, `."*`).
-                    if ((before_ch in ".?!,—–-…।؟؛。！？，、" or before_ch == opener)
-                            and _FOOTNOTE_MARK.match(text, position + 1)):
-                        return _SHAPE_CLOSE
+                        # British-style period outside quote (`"folks". On`), not `...` or `".txt"`.
+                        if (after_ch == "." and not text.startswith("..", position + 1)
+                                and (position + 2 >= len(text) or not text[position + 2].isalnum())):
+                            return _SHAPE_CLOSE
+                        # Trailing ellipsis after closer (`"order"… That's`, `"good."… I`) unless
+                        # glued to a reply word (`he said"...no`, `:"…fine"`).
+                        if after_ch == "…" or text.startswith("...", position + 1):
+                            after_ell = position + (2 if after_ch == "…" else 4)
+                            if (after_ell >= len(text) or text[after_ell].isspace()
+                                    or text[after_ell] in _CLOSING_STOPS
+                                    or text[after_ell] in "—–-"):
+                                # `he stopped—"… But` can open as well.
+                                return _SHAPE_NEUTRAL if before_ch in "—–-:([{" else _SHAPE_CLOSE
+                        # Closing stop or quote glued to a dash (`."—he`, `?"—"No"`, `""—`).
+                        if after_ch in "—–-":
+                            if before_ch in ".,?!;)…_*'’।؟؛" or before_ch == opener:
+                                return _SHAPE_CLOSE
+                            if before_ch in "—–-":
+                                # `"I was--"—he stopped—"—never"`: both look the same.
+                                return _SHAPE_NEUTRAL
+                        # A footnote mark glued after a closing stop or quote (`."30`, `."[4]`, `."*`).
+                        if ((before_ch in ".?!,—–-…।؟؛。！？，、" or before_ch == opener)
+                                and _FOOTNOTE_MARK.match(text, position + 1)):
+                            return _SHAPE_CLOSE
                 if (begins_speech(position) or _is_glued_opener_shaped(text, position)
                         or (position > 0 and position + 1 < len(text)
                             and not text[position - 1].isalnum()
@@ -2726,7 +2725,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
 
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
                                       continued_starts, blank_line_paras=False,
-                                      spacing=spacing, blank_lines=blank_lines):
+                                      blank_lines=blank_lines):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2739,21 +2738,6 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 n = len(seg)
                 if n < 2:
                     return []
-                if (spacing == 0 and n % 2 == 0
-                        and all(
-                            _is_inner_space(text[seg[k] + 1]) and _is_inner_space(text[seg[k + 1] - 1])
-                            and (is_spaced_punct_pair(seg[k], seg[k + 1])
-                                 or (seg[k] > 0 and seg[k + 1] + 1 < len(text)
-                                     and not (text[seg[k] - 1].isascii() and text[seg[k + 1] + 1].isascii())))
-                            for k in range(0, n, 2)
-                        )):
-                    # Spaced-quote segment with no edge signal (e.g. Thai/CJK/French).
-                    out = []
-                    for k in range(0, n, 2):
-                        a, b = seg[k], seg[k + 1]
-                        if b - a > 1 and (is_opener_shaped(text, a) or _is_unbroken(stops, a, b)):
-                            out.append((a + 1, b))
-                    return out
 
                 shapes = [mark_shape(p, line_starts) for p in seg]
                 if n >= 4 and 2 * shapes.count(_SHAPE_NEUTRAL) > n:
