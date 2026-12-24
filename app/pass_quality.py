@@ -5773,9 +5773,13 @@ _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # #2928: a comma right before the quote, and a comma or a full stop in it, leave a guess to the model.
 _AUTO_HINT_LEAD_COMMAS = ",，"
 _AUTO_HINT_SOFT_MARKS = re.compile(r"[,，、。]|(?<!\.)\.(?!\.)")
-# `“You said,” he went on, “that …”`: the comma in the quote before shows that this one goes on with its sentence.
+# The marks that close a quote in one language or another.
+_AUTO_HINT_CLOSERS = "”\"’'»」』“‘«›‹"
+# `“You said,” he went on, “that …”`: the comma beside the mark before shows that this quote goes on with its sentence.
+# The comma can stand behind the mark too (`»Ja«, sagte sie, »das ist er.«`).
 _AUTO_HINT_INTERRUPTED = re.compile(
-    r"[,，][”\"’'»」』](?:[^“”\"„«»‘’'「」『』.!?…。！？]|(?<=\w)['’](?=\w))*[,，]\s*$")
+    rf"(?:[,，][{_AUTO_HINT_CLOSERS}]|[{_AUTO_HINT_CLOSERS}][,，])"
+    r"(?:[^“”\"„«»‘’'「」『』.!?…。！？]|(?<=\w)['’])*[,，]\s*$")
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
 # shapes below build on the same list (Rule 15, #2893).
 _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
@@ -5816,6 +5820,9 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
         return False
     if words == body and len(body.split()) == 1 and "-" not in body:
         return True
+    if words != body and lead[-1] in _AUTO_HINT_CLOSERS and not lead[-2:-1].isalnum():
+        # Behind another quote a speech answers it, as behind the marks of `_AUTO_HINT_SENTENCE_END` (`»Zu?« »Ja, fest.«`).
+        return False
     has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
     if has_comma:
         # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She said to him, “…”",

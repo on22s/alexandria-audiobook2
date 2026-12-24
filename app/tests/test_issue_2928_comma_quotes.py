@@ -154,6 +154,25 @@ class CommaQuotesTests(unittest.TestCase):
                 analysis = next(pq.iter_chunk_quote_analyses([chunk]))
                 self.assertIn((start, chunk.index("”", start), None), pq.get_auto_quote_reply_spans(chunk, analysis, True))
 
+    def test_an_interrupted_speech_binds_the_next_quote_in_every_style(self):
+        # `“Yes,” she said, “it is.”` with other marks, and with the comma behind the mark.
+        for marks in ("“”", "„“", "»«", "«»", "””", "‚‘", "›‹"):
+            for first in ("{Die Tür ist zu,} sagte die Köchin, ", "{Die Tür ist zu}, sagte die Köchin, ",
+                          "{Die Tür ist zu}, und l'uomo de' campi stand auf, "):
+                self.assert_bound(marks, first, "{denn es ist kalt. Der Wind geht.}")
+            self.assert_bound(marks, "{Die Tür ist zu?} ", "{Nur angelehnt, gute Frau}")
+            # A quote alone, or behind the end of a sentence, still goes to the model.
+            for first in ("Über der Tür stand auf blauem Grund, ", "{Die Tür ist zu}, sagte sie. Auf dem Schild stand, "):
+                self.assert_bound(marks, first, "{Mehl, Brot und Salz}", bound=False)
+
+    def assert_bound(self, marks, first, second, bound=True):
+        first, second = ((part.replace("{", marks[0]).replace("}", marks[1])) for part in (first, second))
+        text = first + second
+        with self.subTest(text=text):
+            self.assertEqual(not bound, pq._is_auto_quote_hint(text, len(first), len(text) - 1))
+            # Older saved books keep their reading.
+            self.assertFalse(pq._is_auto_quote_hint(text, len(first), len(text) - 1, soft_marks=False))
+
     def test_the_marks_never_answer_for_a_quote_they_show_nothing_about(self):
         plain = "He copied the old motto “We never close” in blue paint."
         soft = "Over the door ran the old motto, “We never close” in blue."

@@ -11163,6 +11163,7 @@
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_long_book_keeps_its_cuts_and_is_not_refused"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_reply_that_narrates_the_tagged_line_is_still_refused"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_a_speech_verb_in_the_sentence_before_the_quote_binds_it"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_an_interrupted_speech_binds_the_next_quote_in_every_style"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_only_native_auto_has_an_earlier_reading"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_do_not_answer_for_a_system_message"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_marks_never_answer_for_a_quote_they_show_nothing_about"
