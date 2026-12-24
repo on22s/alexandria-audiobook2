@@ -59,6 +59,7 @@ document.getElementById=id=>{let node=lookup(id);if(!node){node=new Element('inp
 context.getNumFieldValue=(_id,fallback)=>fallback;context.showToast=()=>{};
 context.createTaskLogRenderer=()=>()=>{};context.notifyJobDone=()=>{};
 context.getTaskCompletionOutcome=state=>state.status;context.escapeHtml=String;
+document.getElementById('prep-model').value='model.gguf';context.setFieldFeedback=()=>{};
 const polls=[];context._startPolling=(name,fetch,options)=>polls.push({name,options});
 vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),context);
 const begin=workbench.indexOf('let prepBatchQueue =');
@@ -99,6 +100,6 @@ for(const batch of [false,true]){
  owned.consumeStage(token);assert.strictEqual(owned.getSelection().token,fresh,'stale acknowledgement cannot clear a new preview');
  owned.dispose();await flush();
 }
-assert.deepEqual(accepted.map(run=>run.force),[true,false,undefined,undefined],'start over counts for one start');
+assert.deepEqual(accepted.map(run=>run.force),[true,false,false,false],'start over counts for one start');
 assert.strictEqual(accepted.length,4);assert.strictEqual(staged,4);
 ''')

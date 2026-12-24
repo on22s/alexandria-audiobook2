@@ -504,8 +504,9 @@ class BatchProcessor:
                         "reason": "Already processed (use --force to reprocess)"
                     })
                     continue
-                if not self.report_deleted_volumes(audio_file, expected_output) and not self.force and (
-                        os.path.exists(expected_output + ".complete.json") or get_output_volumes(expected_output)):
+                if not self.report_deleted_volumes(audio_file, expected_output) and (
+                        os.path.exists(expected_output + ".complete.json") or
+                        get_output_volumes(expected_output)) and not self.force:
                     logger.warning(f"  ⚠ Dataset completion record missing or invalid, reprocessing: {expected_output}")
 
                 file_size_mb = audio_path.stat().st_size / (1024 * 1024)

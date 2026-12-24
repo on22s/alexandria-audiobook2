@@ -76,7 +76,7 @@ class ApiContractTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         app = FastAPI()
         app.include_router(preparer_router.router)
-        request = {"tasks": [{"audio_filename": "clip.wav", "output_filename": "dataset.zip"}]}
+        request = {"model": "model.gguf", "tasks": [{"audio_filename": "clip.wav", "output_filename": "dataset.zip"}]}
         with patch.object(preparer_router, "_resolve_preparer_interpreter", return_value="fixture-python"), \
              patch.object(preparer_router, "check_global_gpu_lock") as check, \
              patch.object(preparer_router, "check_disk_space", return_value=(True, 10)), \
@@ -222,7 +222,7 @@ class ApiContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             upload_path = Path(tmp, "book.wav")
             upload_path.write_bytes(b"existing audio")
-            config = json.dumps({"audio_filename": "book.wav", "source_filename": "book.wav"})
+            config = json.dumps({"model": "model.gguf", "audio_filename": "book.wav", "source_filename": "book.wav"})
             audio = StarletteUpload(io.BytesIO(b"audio"), filename="book.wav")
             source = StarletteUpload(io.BytesIO(b"source"), filename="book.wav")
             with patch.object(preparer_router, "UPLOADS_DIR", tmp), \
@@ -253,7 +253,7 @@ class ApiContractTests(unittest.TestCase):
         state = preparer_router.process_state["preparer"]
         original_running = state["running"]
         state["running"] = False
-        config = json.dumps({"audio_filename": "book.wav", "output_filename": "out.zip"})
+        config = json.dumps({"model": "model.gguf", "audio_filename": "book.wav", "output_filename": "out.zip"})
         real_save = preparer_router._save_upload_limited
 
         async def slow_save(upload, path, max_bytes):

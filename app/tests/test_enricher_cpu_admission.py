@@ -71,7 +71,7 @@ class EnricherCpuAdmissionTests(unittest.TestCase):
             with self.subTest(allowed=allowed), patch.object(preparer, '_stream_subprocess_to_logs', return_value=(0, [])) as stream:
                 async def start():
                     tasks = BackgroundTasks()
-                    await preparer.preparer_start(tasks, json.dumps({'audio_filename':'book.wav', 'enrich_with_llm':True, 'llm_model_path':'fixture.gguf', 'enrich_emotional_tone':True, 'allow_cpu_fallback':allowed}), UploadFile(filename='book.wav', file=io.BytesIO(b'audio')), None)
+                    await preparer.preparer_start(tasks, json.dumps({'model':'model.gguf', 'audio_filename':'book.wav', 'enrich_with_llm':True, 'llm_model_path':'fixture.gguf', 'enrich_emotional_tone':True, 'allow_cpu_fallback':allowed}), UploadFile(filename='book.wav', file=io.BytesIO(b'audio')), None)
                     await tasks()
                 asyncio.run(start())
                 self.assertEqual(allowed, '--allow-cpu-fallback' in stream.call_args.args[0])

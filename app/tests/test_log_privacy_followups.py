@@ -1888,6 +1888,7 @@ class RouteRedactionTests(unittest.TestCase):
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': '..'},
                     {'audio_filename': 'Zq7 Dir/b.wav', 'output_filename': 'Zq7 Out/dataset.zip'},
                 ],
+                'model': 'model.gguf',
                 'lang': 'English',
                 'min_confidence': 0.85,
                 'min_snr': 25,
