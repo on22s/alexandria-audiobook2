@@ -7,6 +7,7 @@ Each case is a text that the test builds together with its right rows.
 - The same rows in another spelling, which nobody hears, pass too: typed or curly apostrophes, `--` for `—`, `...` for `…`,
   and the marks of a quotation inside a speech left out or typed another way. Where the marks alone do not settle the
   chunk, the text of the book is saved.
+- A comma or a full stop right behind the closing mark (`‘Go home’, he said.`) may be left out or stand in the speech.
 - Where the marks show the speech, rows with a moved border, a lost apostrophe or a swapped role are refused or repaired.
 
 Known limits, which the texts leave out: a speech whose last word ends in an apostrophe right before the closing mark
@@ -138,6 +139,16 @@ class BritishReplyPropertyTests(unittest.TestCase):
         chunk = spell("\n\n".join(text for text, _ in cases))
         analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))
         self.assertIn(saved, [rows] if analysis.get("auto_quote_spans") else [rows, reply])
+
+    @given(st.lists(st.one_of(told_speeches(), narration), max_size=2), sentences,
+           st.sampled_from(((",", "said Mara."), (".", "She sat down."), (";", "then he sat down."))), st.booleans(), spells)
+    @example([], "Now the boys’ boat is gone", (",", "said Mara."), False, str)
+    def test_a_sign_behind_the_closing_mark_may_be_left_out_or_moved_into_the_speech(self, before, said, end, moved, spell):
+        sign, told = end
+        cases = [*before, (f"‘{said}’{sign} {told}", [("SPOKEN", said), ("NARRATOR", told)])]
+        rows = get_rows(cases)
+        reply = [*rows[:-2], ("SPOKEN", said + sign * moved), rows[-1]]
+        self.assertIn(run_step1(cases, reply, spell), [spell_rows(rows, spell), spell_rows(reply, spell)])
 
     @given(told_speeches(), spells)
     def test_kept_marks_are_taken_off_and_no_apostrophe_is(self, case, spell):

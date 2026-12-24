@@ -64,6 +64,24 @@ class SilentMarksTests(Step1TestCase):
                 self.assert_refused(spell(f"‘{said}’ said Mara."), ("+" + re.sub("[{}]", "", body), "+said Mara."),
                                     ("-" + re.sub("[{}]", "", body), TAG), ("+So " + re.sub("[{}]", "", body), TAG))
         self.assert_book_text("‘He said ‘run’ to me,’ said Mara.", ("+He said ‘run’ to me,", TAG), ("+He said run to me,", TAG))
+        for said in ("He told the boys’ dog ‘run’,", "He told the dog ‘run’,"):
+            self.assert_book_text(f"‘{said}’ said Mara.", ("+" + said, TAG), ("+" + put_straight(said), TAG))
+        self.assert_book_text("‘The girls’ aunt cried “Go home!” said Mara.", ("+The girls’ aunt cried “Go home!”", TAG), ("+The girls’ aunt cried Go home!", TAG))
+        # The mark that a reply keeps can stand behind another one that it leaves out.
+        motto = "-Over the door ran the motto, “The boys say ‘go.’”"
+        self.assert_book_text(motto[1:], (motto,), ("-Over the door ran the motto, “The boys say go.”",))
+
+    def test_a_reopened_paragraph_in_one_row(self):
+        self.assert_book_text("‘We went home.\n\n‘The boys’ hats were gone,’ said Mara.", ("+We went home. The boys’ hats were gone,", TAG),
+                              ("+We went home. The boys' hats were gone,", TAG))
+
+    def test_without_the_quote_rules_a_reply_is_judged_as_it_is_typed(self):
+        chunk = "The boys’ boat was old——‘I don’t know! ‘She cried, “Go home!” and I left…"
+        rows = read_rows("-The boys' boat was old—", "+I don't know!", "+She cried, Go home! and I left…")
+        analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))
+        self.assertIsNot(rows, pq.get_book_spelled_rows(chunk, rows, analysis))
+        for rules in ({"auto_quote_roles": False}, {"auto_quote_roles": True, "unquoted_must_be_narrator": False}):
+            self.assertFalse(pq.validate_segment_quality(chunk, rows, analysis, **rules)["passed"], rules)
 
     def test_a_row_of_its_own_for_a_quotation_is_saved_with_its_marks(self):
         # The later steps need the marks to see that Mara says this word too.
@@ -86,6 +104,34 @@ class SilentMarksTests(Step1TestCase):
     def test_other_signs_stay_the_reply_s_to_copy(self):
         self.assert_refused("‘No, I don’t know! Is it *late*?’ said Mara.", ("+No I don't know! Is it *late*?", TAG), ("+No, I don't know. Is it *late*?", TAG),
                             ("+No, I don't know! Is it late?", TAG), ("+No , I don't know! Is it *late*?", TAG))
+        # Also at the start and at the end of a row.
+        self.assert_refused("‘*Late* or not, I don’t know!’ said Mara.", ("+Late* or not, I don't know!", TAG), ("+*Late* or not, I don't know.", TAG),
+                            ("+*Late* or not, I don't know!", "-*said* Mara."))
+        self.assert_refused("‘Hats o’ the boys’, goin’!’ said Mara.", ("+Hats o' the boys', goin!", TAG))
+
+    def test_a_sign_behind_the_closing_mark_belongs_to_no_speech(self):
+        """`„Geh“, sagte er.`: the row behind can begin without the comma, and a model can write it into the speech as American books do."""
+        for lead, said, sign, told in (
+                ((), "‘The boys’ hats are gone’", ",", "he said."), ((), "'The boys' hats are gone'", ",", "he said."),
+                (("-He told us",), "‘the boys’ hats are gone’", ".", "Then he left."), (("-He told us",), "‘the boys’ hats are gone’", ".", ""),
+                (MOTTO_ROWS, "“Go home”", ",", "he said."), (("-Auf dem Schild stand „Mehl, Brot und Salz“.",), "„Geh heim“", ",", "sagte er.")):
+            text = said[1:-1]
+            chunk = f"{MOTTO if lead == MOTTO_ROWS else ''.join(row[1:] + ' ' for row in lead)}{said}{sign} {told}".strip()
+            self.assert_book_text(chunk, (*lead, "+" + text, f"-{sign} {told}".strip()))
+            rest = ("-" + told,) if told else ()
+            self.assert_book_text(chunk, (*lead, "+" + text, *rest), (*lead, "+" + text + sign, *rest),
+                                  (*lead, f"+{said[0]}{text}{sign}{said[-1]}", *rest))
+            self.assert_refused(chunk, (*lead, f"+{text}{sign} {told}x"), (*lead, "+" + text, "-so " + told),
+                                *([(*lead, "-" + text, *rest), (*lead, f"+{text}{sign} {told}")] if sign == "," else ()))
+        self.assert_book_text("Au mur on lit « pain, vin et sel ». « Va chez toi », dit-il.", ("-Au mur on lit « pain, vin et sel ».", "+Va chez toi", "-dit-il."))
+        chunk = "‘The boys’ hats are gone’, he said."
+        analysis = next(pq.iter_chunk_quote_analyses([chunk]))
+        self.assertEqual(read_rows("+‘The boys’ hats are gone’", "-he said."),
+                         pq.get_book_spelled_rows(chunk, read_rows("+‘The boys' hats are gone,’", "-he said."), analysis))
+        # It stays with a term that the narrator reads. The point of a number is no such sign.
+        self.assert_book_text("The boys’ dog was a ‘Queen’, ‘Go home!’ said Mara.", ("-The boys’ dog was a ‘Queen’,", "+Go home!", TAG),
+                              ("-The boys' dog was a 'Queen',", "+Go home!", TAG))
+        self.assert_refused("The boys’ price was ‘ten’ .5 he said. ‘Go.’", ("-The boys’ price was", "+ten", "-5 he said.", "+Go."))
 
     def test_a_right_reply_with_the_text_of_the_book_is_saved_as_it_is(self):
         chunk = "‘He said “run”\nto the boys’ dog,’ said Mara. The _Tern_ lay off--there."
@@ -103,6 +149,7 @@ class SilentMarksTests(Step1TestCase):
         self.assert_book_text(chunk, ("+…—", "+I don’t know,", TAG), ("+…—", "+I don't know,", TAG))
         self.assert_refused(chunk, ("+…", "+I don't know,", TAG), ("+‘…’", "+I don't know,", TAG), ("+'…'", "+I don’t know,", TAG), ("+...—", "+I don't know,", TAG), ("+—…", "+I don't know,", TAG),
                             ("-…—", "+I don't know,", TAG), ("+I don't know,", TAG))
+        self.assert_book_text("‘…’\n\n‘I don’t know,’ said Mara.", ("+‘…’", "+I don’t know,", TAG), ("+‘…’", "+I don't know,", TAG))
 
     def test_a_pause_or_a_dash_in_a_row_of_its_own(self):
         self.assert_book_text("‘Wait—’ … ‘I can’t,’ said Mara.", ("+Wait—", "-…", "+I can’t,", TAG), ("+Wait—", "-…", "+I can't,", TAG))
@@ -119,6 +166,9 @@ class SilentMarksTests(Step1TestCase):
                 self.assert_refused(chunk, ("+I was not there.", "-Then I will go,", TAG), ("+I was not there. Then I will go,", TAG),
                                     (right[0], "+" + dash.strip(), *right[1:]))
             self.assert_book_text(spell("—‘Go home.’—"), ("+Go home.",))
+            for dash in ("—", " … "):  # The second one belongs to the speech.
+                self.assert_book_text(spell(f"‘Go home!’{dash}‘{dash.strip()}and be quick!’ said Mara."),
+                                      ("+Go home!", f"+{dash.strip()}and be quick!", TAG))
             for dots in ("…", "..."):
                 chunk = spell(f"‘Go home.’ {dots} ‘I will,’ said Mara.")
                 self.assert_book_text(chunk, ("+Go home.", "+I will,", TAG))
@@ -137,10 +187,15 @@ class SilentMarksTests(Step1TestCase):
                     self.assert_book_text(spell(text), rows)
                     self.assert_refused(spell(text), (rows[0], "+" + told[1:], rows[2]), (rows[0], told[:3], rows[2]), (rows[0], rows[2]))
         # Dots right behind a word, and a dash that no quotation stands beside, are the narrator's own. So is a minus.
+        self.assert_refused("—he went home. ‘The boys’ hats!’ said Mara.", ("-he went home.", "+The boys’ hats!", TAG))
         for text, *rows in (("‘The boys’ boat!’ She waited… ‘Where?’", "+The boys’ boat!", "-She waited", "+Where?"),
                             ("‘The boys’ boat!’ She sat—", "+The boys’ boat!", "-She sat"),
                             ("‘The boys’ boat!’ -5 it was. ‘Where?’", "+The boys’ boat!", "-5 it was.", "+Where?")):
             self.assert_refused(text, rows)
+        # Inside one row it is a pause that the narrator makes.
+        motto = "Over the door ran the motto, “Waste not” — and he smiled."
+        self.assert_book_text(motto, ("-" + motto,))
+        self.assert_refused(motto, ("-" + motto.replace(" —", ""),))
 
     def test_a_typed_closer_without_a_space_behind_it(self):
         for text, *right in (("'I'll go!'He nodded. 'Now,' said Mara.", "+I'll go!", "-He nodded.", "+Now,", TAG),
@@ -148,6 +203,8 @@ class SilentMarksTests(Step1TestCase):
                              ("'I went,'Tom said, 'and slept.'", "+I went,", "-Tom said,", "+and slept.")):
             self.assert_book_text(text, tuple(right))
             self.assert_refused(text, (right[0], "+" + right[1][1:], *right[2:]), ("-" + right[0][1:], "+" + right[1][1:], *right[2:]))
+        self.assert_book_text("'Run' Tom said,'Mara, wait!'", ("+Run", "-Tom said,", "+Mara, wait!"))
+        self.assert_refused("'Run' Tom said,'Mara, wait!'", ("+Run' Tom said,'Mara, wait!",), ("-'Run' Tom said,'Mara, wait!'",))
         # Without a speech that is open, the same mark opens one.
         self.assert_book_text("Tom said,'Go home.' He nodded.", ("-Tom said,", "+Go home.", "-He nodded."))
 
@@ -157,7 +214,8 @@ class LongRunTests(GrowthCase):
         """A run between two words or beside a quotation is read once (#3807)."""
         for unit in (" ", ".", "… ", "—", ". ", "— "):
             for text, *rows in (("‘The boys’ boat!’ {} ‘I don’t know,’ said Mara.", "+The boys' boat!", "+I don't know,", TAG),
-                                ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat {} is gone,", TAG)):
+                                ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat {} is gone,", TAG),
+                            ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat is gone,", TAG)):
                 def make(size):
                     run = (unit * size)[:size]
                     chunk = text.replace("{}", run)
@@ -180,6 +238,7 @@ class LostCloserTests(Step1TestCase):
                 ("‘I was goin’ home, said the lad, ‘when I saw the light.’", ("+I was goin’ home,", "-said the lad,", "+when I saw the light.")),
                 ("‘Three miles, sir, answered the carter. ‘Four by the road.’", ("+Three miles, sir,", "-answered the carter.", "+Four by the road.")),
                 ("Then Mara spoke. ‘I saw him go, she said. ‘He had a bag.’", ("-Then Mara spoke.", "+I saw him go,", "-she said.", "+He had a bag.")),
+                ("‘It is ‘late’ now, said Mara, ‘so go.’", ("+It is ‘late’ now,", "-said Mara,", "+so go.")),
                 ("‘Father is asleep, whispered Anne, ‘so be quiet.’ She sat.", ("+Father is asleep,", "-whispered Anne,", "+so be quiet.", "-She sat."))):
             at = next(at for at, row in enumerate(right) if row[0] == "+")
             for before, after in (("", ""), ("‘Who is it?’ asked Tom.\n\n", ""), ("", "\n\n‘Nobody,’ said Idris."),
@@ -206,6 +265,9 @@ class LostCloserTests(Step1TestCase):
         chunk = "'I went up to him, and says I, 'Go away,' and he went.'"
         rows = ("+I went up to him, and says I, 'Go away,' and he went.",)
         self.assert_replies(chunk, rows, ("+I went up to him,", "-and says I,", "+Go away, and he went."))
+        story = "I saw the boys’ boat, said Tom, and ‘Go home,’ said Anne, and I went,"
+        self.assert_replies(f"‘{story}’ {TAG[1:]}", ("+" + story, TAG),
+                            ("+I saw the boys’ boat,", "-said Tom, and", "+Go home,", "-said Anne, and I went,’ said Mara."))
         analysis = next(pq.iter_chunk_quote_analyses(["‘I went, and says I, ‘Go,’ and he went,’ said Mara."]))
         self.assertFalse(any(isinstance(role, pq.OpenSpeech) for *_, role in analysis["auto_quote_spans"]))
 

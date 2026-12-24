@@ -164,6 +164,11 @@ class CommaQuotesTests(unittest.TestCase):
             # A quote alone, or behind the end of a sentence, still goes to the model.
             for first in ("Über der Tür stand auf blauem Grund, ", "{Die Tür ist zu}, sagte sie. Auf dem Schild stand, "):
                 self.assert_bound(marks, first, "{Mehl, Brot und Salz}", bound=False)
+        for marks in ("„“", "»«"):
+            # Behind a name in marks it can be a second sign. Without a comma the quote behind another one was a question before.
+            self.assert_bound(marks, "Über der Tür stand {Zum Eber} ", "{Gutes Bier, gute Betten}", bound=False)
+            text = f"{marks[0]}Zu?{marks[1]} {marks[0]}Ja fest{marks[1]}"
+            self.assertTrue(all(pq._is_auto_quote_hint(text, 6, len(text) - 1, soft_marks=soft) for soft in (True, False)), text)
 
     def assert_bound(self, marks, first, second, bound=True):
         first, second = ((part.replace("{", marks[0]).replace("}", marks[1])) for part in (first, second))

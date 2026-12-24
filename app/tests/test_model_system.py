@@ -1439,7 +1439,8 @@ class ModelSystemTests(unittest.TestCase):
                         if valid is None:
                             speech = [*prefix, *get_rows(("SPOKEN", "Level up" + left), ("NARRATOR", tail))]
                             valid = tp.validate_segment_for_params(chunk, speech, support.get_params(mode))["passed"]
-                            self.assertEqual(mode != "auto" or "sign" not in lead, valid)
+                            # The comma may be left out everywhere (#3784). Twice is another sign than the book has.
+                            self.assertEqual(mode != "auto" or "sign" not in lead or not left, valid)
                         reply = [*prefix, *get_rows(("SYSTEM", "Level up" + left), ("NARRATOR", tail))]
                         report = tp.validate_segment_for_params(chunk, reply, params)
                         self.assertEqual(valid, report["passed"], report["findings"])

@@ -11775,13 +11775,16 @@
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_lost_letter_is_heard"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_pause_or_a_dash_in_a_row_of_its_own"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_quoted_pause_has_only_its_marks"
+    , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_reopened_paragraph_in_one_row"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_right_reply_with_the_text_of_the_book_is_saved_as_it_is"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_row_of_its_own_for_a_quotation_is_saved_with_its_marks"
+    , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_sign_behind_the_closing_mark_belongs_to_no_speech"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_typed_closer_without_a_space_behind_it"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_an_apostrophe_may_be_typed_the_other_way"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_dashes_and_dots_may_be_typed_another_way"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_other_signs_stay_the_reply_s_to_copy"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_the_marks_inside_a_speech_may_be_left_out_or_typed_another_way"
+    , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_without_the_quote_rules_a_reply_is_judged_as_it_is_typed"
   ]
   , "test_issue_3784_sure_and_open_speeches": [
     "tests.test_issue_3784_sure_and_open_speeches.SureAndOpenSpeechesTests.test_a_capital_behind_a_comma_opens_a_speech"
@@ -16248,7 +16251,8 @@
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_replacement_audition_sends_original_and_draft_rule_together"
   ]
   , "test_property_british_replies": [
-    "tests.test_property_british_replies.BritishReplyPropertyTests.test_kept_marks_are_taken_off_and_no_apostrophe_is"
+    "tests.test_property_british_replies.BritishReplyPropertyTests.test_a_sign_behind_the_closing_mark_may_be_left_out_or_moved_into_the_speech"
+    , "tests.test_property_british_replies.BritishReplyPropertyTests.test_kept_marks_are_taken_off_and_no_apostrophe_is"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_in_another_spelling_save_the_text_of_the_book"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"

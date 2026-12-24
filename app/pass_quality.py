@@ -5722,10 +5722,12 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         return current is None or current[2] != previous_row and (current[0] != source[at] or current[1] == "SPOKEN")
 
     def consume_narration(pos, stop, is_before_quotation=False):
-        # Nobody hears a dash beside a quotation, or dots of their own there (`‘Go.’—‘No.’`, `‘Go!’ … said Mara`, #3784).
-        lead = _SILENT_LEAD.match(source, pos, stop) if pos > 0 else None
-        if lead and is_left_out(lead.start(1)):
-            pos = lead.end()
+        # Nobody hears a dash beside a quotation, or dots of their own there (`‘Go.’—‘No.’`, `‘Go!’ … said Mara`, #3784),
+        # nor a comma or a full stop that stands behind its closing mark (`„Geh“, sagte er.`).
+        for silent in (_SIGN_BEHIND_CLOSER, _SILENT_LEAD):
+            lead = silent.match(source, pos, stop) if pos > 0 else None
+            if lead and is_left_out(lead.start(1)):
+                pos = lead.end()
         tail = _SILENT_TAIL.search(source, pos, stop) if is_before_quotation else None
         if not consume(pos, tail.start(1) if tail else stop, "NARRATOR"):
             return False
@@ -5964,6 +5966,8 @@ _SPELLING_PIECE = re.compile(
     rf"(?P<mark>[{re.escape(''.join(sorted(_PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS))))}])"
     r"|(?P<dots>[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[^\S\n]*\.)+)|(?P<dash>[—–―‒-]+)|[^\w\s]")
 _SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
+# A comma or a full stop right behind the mark that closes a quotation. `.5` and `…` are no such sign.
+_SIGN_BEHIND_CLOSER = re.compile(r"\s*([,.;:，。；：、])(?![.…\d])")
 
 
 def _fold_spelling(text):
@@ -6085,6 +6089,15 @@ def get_book_spelled_rows(source, entries, analysis):
         number = bisect.bisect_right(word_ends, at)
         return 0 < number < len(book) and owners[number - 1] == owners[number]
 
+    def get_row_stop(number, start, tail, cut):
+        # `Go home,` for `‘Go home’,`: the speech ends at its mark, and the sign behind it is no part of it.
+        stop, _, lost = cut
+        for at in _get_spelling_pieces(source, start, stop)[0] if entries[number]["type"] == "SPOKEN" else ():
+            sign = _SIGN_BEHIND_CLOSER.match(source, at + 1)
+            if sign and sign.end() == stop and at not in silent and (at in lost or not tail.rstrip().endswith(sign[1])):
+                return at + (at not in lost)
+        return stop
+
     silent = _get_silent_marks(source, spans, analysis.get("auto_quote_continuations", ()), is_in_row)
     bounds, left_out = [[0, 0] for _ in entries], set()
     start, word, left, tail, wordless = 0, 0, None, "", []
@@ -6114,7 +6127,7 @@ def get_book_spelled_rows(source, entries, analysis):
             if cut is None:
                 return entries
             if left is not None:
-                bounds[left][1] = cut[0]
+                bounds[left][1] = get_row_stop(left, start, tail, cut)
                 left_out |= cut[2]
             bounds[number] = place
             start, left, tail = place[1], None, ""
@@ -6123,7 +6136,7 @@ def get_book_spelled_rows(source, entries, analysis):
         if cut is None:
             return entries
         if left is not None:
-            bounds[left][1] = cut[0]
+            bounds[left][1] = get_row_stop(left, start, tail, cut)
         left_out |= cut[2]
         if right is None:
             break
