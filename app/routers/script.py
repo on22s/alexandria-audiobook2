@@ -3743,20 +3743,20 @@ def _get_discard_confirmation(captured, state):
     }
 
 
-def _validate_saved_script_prompts(config):
+def _validate_saved_script_prompts(config, *, step1_uses_model=None):
     """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
     from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
     try:
-        validate_active_saved_script_prompts(config)
+        validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
     except PromptTemplateBraceError as error:
-        allowed = error.allowed
+        step, preset, allowed = error.step, error.preset, error.allowed
         raise AppError(
             400,
-            f"A saved custom prompt has single curly braces ({{ and }}) that are not a "
-            f"supported placeholder ({allowed}). Open Setup, double any JSON example braces "
-            f"like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
+            f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
+            f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
             key="error.prompts.saved_unescaped_braces",
-            values={"allowed": allowed},
+            values={"step": step, "preset": preset, "allowed": allowed},
         ) from error
 
 
@@ -3806,7 +3806,11 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
+            except (KeyError, IndexError):
+                _validate_saved_script_prompts(config, step1_uses_model=True)
+                raise
             except (OSError, ValueError) as exc:
+                _validate_saved_script_prompts(config, step1_uses_model=True)
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Size a resumed run only after obtaining its saved plan: Auto can
@@ -8298,7 +8302,11 @@ def get_prepared_batch_script_jobs(request):
             prepared.append({**job, "prepared_source": cached})
         refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
                                      config=config, settings=settings, admission=(context, None))
+    except (KeyError, IndexError):
+        _validate_saved_script_prompts(config, step1_uses_model=True)
+        raise
     except (OSError, ValueError) as exc:
+        _validate_saved_script_prompts(config, step1_uses_model=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)

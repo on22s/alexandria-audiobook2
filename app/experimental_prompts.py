@@ -1,4 +1,7 @@
 """Strict preset selection for the experimental three-pass request formats."""
+import _string
+from dataclasses import dataclass
+import re
 from string import Formatter
 
 EXPERIMENTAL_PROMPT_FIELDS = {
@@ -11,40 +14,77 @@ _PASSAGE_ATTRIBUTION_VARIANTS = frozenset({
 _TEMPLATE_ATTRIBUTION_VARIANTS = frozenset({
     "default", "aliases", "incremental", "continuity",
 })
+_SPEC_NUMBER = re.compile(r"\d+")
+_MAX_FORMAT_WIDTH = 1000
+
+
+@dataclass(frozen=True, slots=True)
+class PromptTemplateCheck:
+    """One custom prompt template that must survive str.format() (#3925)."""
+    step: str
+    preset: str
+    text: str
+    allowed_fields: tuple[str, ...]
 
 
 class PromptTemplateBraceError(ValueError):
     """Raised when a custom prompt template contains unescaped curly braces (#3925)."""
 
-    def __init__(self, allowed: str):
+    def __init__(self, allowed: str, *, step: str = "Custom", preset: str = "custom"):
         self.allowed = allowed
+        self.step = step
+        self.preset = preset
         super().__init__(
-            f"This custom prompt has single curly braces ({{ and }}) that are not a "
-            f"supported placeholder ({allowed}). If you included a JSON example, double "
-            f"every brace like {{{{ and }}}}, then save again."
+            f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). If you included a "
+            f"JSON example, double every brace like {{{{ and }}}}, then save again."
         )
 
 
-def validate_prompt_template_braces(template, allowed_fields):
+def validate_prompt_template_braces(template, allowed_fields, *, step: str = "Custom", preset: str = "custom"):
     """Verify a str.format user prompt has no unescaped braces or unsupported placeholders.
 
     Empty strings and None stay allowed (they mean "use the checked-in default").
-    Doubled braces ({{ and }}) are valid literal JSON examples.
+    Doubled braces ({{ and }}) are valid literal JSON examples. Standard
+    string conversions, format specs, and indexing on allowed fields (such as
+    {chunk!s}, {chunk:s}, {chunk[0]}) stay allowed because str.format accepts them.
     """
     if template is None or template == "":
         return template
     allowed_tuple = tuple(allowed_fields)
     allowed_text = ", ".join(f"{{{name}}}" for name in allowed_tuple)
     if not isinstance(template, str):
-        raise PromptTemplateBraceError(allowed_text)
+        raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
     try:
         parsed = list(Formatter().parse(template))
     except ValueError as error:
-        raise PromptTemplateBraceError(allowed_text) from error
-    for _, name, spec, conversion in parsed:
-        if name is not None and (spec or conversion or name not in allowed_tuple):
-            raise PromptTemplateBraceError(allowed_text)
+        raise PromptTemplateBraceError(allowed_text, step=step, preset=preset) from error
+    for _, name, spec, _conversion in parsed:
+        if name is None:
+            continue
+        try:
+            first, rest = _string.formatter_field_name_split(name)
+        except ValueError as error:
+            raise PromptTemplateBraceError(allowed_text, step=step, preset=preset) from error
+        if first not in allowed_tuple:
+            raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
+        for is_attr, index_value in rest:
+            if is_attr or not isinstance(index_value, int) or not -100 <= index_value <= 100:
+                raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
+        if spec:
+            if "{" in spec or "}" in spec:
+                raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
+            if any(int(match.group(0)) > _MAX_FORMAT_WIDTH for match in _SPEC_NUMBER.finditer(spec)):
+                raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
+    try:
+        template.format(**{field: "SAMPLE" for field in allowed_tuple})
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as error:
+        raise PromptTemplateBraceError(allowed_text, step=step, preset=preset) from error
     return template
+
+
+def _get_field(item, key, default=None):
+    return item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
 
 
 def _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_presets=None):
@@ -56,14 +96,9 @@ def _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_prese
     """
     if isinstance(prompt_presets, list):
         for preset in prompt_presets:
-            if isinstance(preset, dict):
-                name = preset.get("name")
-                variant = preset.get("variant")
-                text = preset.get("user_prompt")
-            else:
-                name = getattr(preset, "name", None)
-                variant = getattr(preset, "variant", None)
-                text = getattr(preset, "user_prompt", None)
+            name = _get_field(preset, "name")
+            variant = _get_field(preset, "variant")
+            text = _get_field(preset, "user_prompt")
             if (name == attribution_preset
                     and variant in _PASSAGE_ATTRIBUTION_VARIANTS
                     and text == user_prompt):
@@ -80,73 +115,182 @@ def _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_prese
 def _get_effective_attribution_variant(attribution_preset, prompt_presets=None):
     if isinstance(prompt_presets, list):
         for preset in prompt_presets:
-            name = preset.get("name") if isinstance(preset, dict) else getattr(preset, "name", None)
-            if name == attribution_preset:
-                variant = preset.get("variant") if isinstance(preset, dict) else getattr(preset, "variant", None)
-                return variant or "default"
+            if _get_field(preset, "name") == attribution_preset:
+                return _get_field(preset, "variant") or "default"
     return attribution_preset
 
 
-def validate_user_prompt_templates(prompts, *, prompt_presets=None):
-    """Validate single-pass, Step 1, and Step 3 user prompt templates at save time (#3925)."""
-    if not isinstance(prompts, dict):
-        return
-    user_prompt = prompts.get("user_prompt")
-    if isinstance(user_prompt, str) and user_prompt:
-        attribution_preset = prompts.get("attribution_preset") or "michel2_full"
-        effective_variant = _get_effective_attribution_variant(attribution_preset, prompt_presets)
-        if (effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS
-                and ("{roster}" in user_prompt or "{batch}" in user_prompt)):
-            allowed = ("roster", "batch")
-        else:
-            allowed = ("context", "chunk")
-        try:
-            validate_prompt_template_braces(user_prompt, allowed)
-        except PromptTemplateBraceError:
-            if not _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_presets):
-                raise
-    for list_key, allowed_fields in (
-        ("pass1_prompt_presets", ("chunk",)),
-        ("pass3_prompt_presets", ("batch",)),
-    ):
-        presets = prompts.get(list_key)
-        if not isinstance(presets, list):
-            continue
-        for preset in presets:
-            text = preset.get("user_prompt") if isinstance(preset, dict) else getattr(preset, "user_prompt", None)
-            if isinstance(text, str) and text:
-                validate_prompt_template_braces(text, allowed_fields)
+def _get_saved_prompt_texts_by_scope(saved_config):
+    """-> {scope: set[str]} of prompt texts already stored in config.json."""
+    if not isinstance(saved_config, dict):
+        return {"user_box": frozenset(), "pass1": frozenset(), "pass3": frozenset(), "step2": frozenset()}
+    prompts = saved_config.get("prompts")
+    prompts = prompts if isinstance(prompts, dict) else {}
+    step2 = {
+        text for preset in (saved_config.get("prompt_presets") or [])
+        if isinstance(text := _get_field(preset, "user_prompt"), str) and text
+    }
+    user_box = set(step2)
+    saved_user = prompts.get("user_prompt")
+    if isinstance(saved_user, str) and saved_user:
+        user_box.add(saved_user)
+    pass1 = {
+        text for preset in (prompts.get("pass1_prompt_presets") or [])
+        if isinstance(text := _get_field(preset, "user_prompt"), str) and text
+    }
+    pass3 = {
+        text for preset in (prompts.get("pass3_prompt_presets") or [])
+        if isinstance(text := _get_field(preset, "user_prompt"), str) and text
+    }
+    return {"user_box": frozenset(user_box), "pass1": frozenset(pass1),
+            "pass3": frozenset(pass3), "step2": frozenset(step2)}
 
 
-def validate_active_saved_script_prompts(config):
-    """Validate the active saved custom script prompts before starting a run (#3925)."""
+def get_prompt_templates_to_check(
+    config,
+    *,
+    mode: str,
+    prompt_presets=None,
+    saved_config=None,
+    step1_uses_model: bool | None = None,
+) -> list[PromptTemplateCheck]:
+    """Single source of truth deciding which prompt presets are brace-checked (#3925, Rule 15).
+
+    Used by saving, deleting (mode="save") and starting generation (mode="start").
+    - mode="save": Setup submits every preset on each save or delete, so text
+      already saved on disk in the same family is never judged again. New or
+      edited text in Single-pass, Step 1, Step 3, and template-shaped Step 2
+      presets (selected or unselected) is checked.
+    - mode="start": checks only the active saved presets that the run will
+      actually format. Step 1 is checked only when the model performs Step 1
+      (mode="llm" with ordinary format, or when sizing confirms llm_chunks > 0).
+    """
+    if mode not in ("save", "start"):
+        raise ValueError(f"Unsupported prompt check mode: {mode!r}")
     if not isinstance(config, dict):
-        return
-    prompts = config.get("prompts") or {}
+        return []
+    if "prompts" in config:
+        prompts = config.get("prompts")
+        presets_list = config.get("prompt_presets") if prompt_presets is None else prompt_presets
+        generation = config.get("generation") or {}
+    else:
+        prompts = config
+        presets_list = prompt_presets
+        generation = {}
     if not isinstance(prompts, dict):
-        return
-    for pass_name, allowed_fields in (("pass1", ("chunk",)), ("pass3", ("batch",))):
+        return []
+    presets_list = presets_list if isinstance(presets_list, list) else []
+    generation = generation if isinstance(generation, dict) else {}
+    checks: list[PromptTemplateCheck] = []
+
+    if mode == "save":
+        saved = _get_saved_prompt_texts_by_scope(saved_config)
+        user_prompt = prompts.get("user_prompt")
+        if isinstance(user_prompt, str) and user_prompt and user_prompt not in saved["user_box"]:
+            attribution_preset = prompts.get("attribution_preset") or "michel2_full"
+            if not _is_passage_shaped_instruction(user_prompt, attribution_preset, presets_list):
+                effective_variant = _get_effective_attribution_variant(attribution_preset, presets_list)
+                if (effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS
+                        and ("{roster}" in user_prompt or "{batch}" in user_prompt)):
+                    checks.append(PromptTemplateCheck(
+                        step="Step 2", preset=str(attribution_preset),
+                        text=user_prompt, allowed_fields=("roster", "batch"),
+                    ))
+                else:
+                    checks.append(PromptTemplateCheck(
+                        step="Single-pass", preset="User Prompt",
+                        text=user_prompt, allowed_fields=("context", "chunk"),
+                    ))
+        for scope, list_key, step_label, allowed_fields in (
+            ("pass1", "pass1_prompt_presets", "Step 1", ("chunk",)),
+            ("pass3", "pass3_prompt_presets", "Step 3", ("batch",)),
+        ):
+            presets = prompts.get(list_key)
+            if not isinstance(presets, list):
+                continue
+            for preset in presets:
+                text = _get_field(preset, "user_prompt")
+                if isinstance(text, str) and text and text not in saved[scope]:
+                    name = _get_field(preset, "name") or "default"
+                    checks.append(PromptTemplateCheck(
+                        step=step_label, preset=str(name),
+                        text=text, allowed_fields=allowed_fields,
+                    ))
+        for preset in presets_list:
+            if _get_field(preset, "builtin"):
+                continue
+            variant = _get_field(preset, "variant") or "default"
+            if variant not in _TEMPLATE_ATTRIBUTION_VARIANTS:
+                continue
+            text = _get_field(preset, "user_prompt")
+            if isinstance(text, str) and text and text not in saved["step2"]:
+                name = _get_field(preset, "name") or variant
+                checks.append(PromptTemplateCheck(
+                    step="Step 2", preset=str(name),
+                    text=text, allowed_fields=("roster", "batch"),
+                ))
+        return checks
+
+    # mode == "start"
+    pass1_format = generation.get("three_pass_pass1_format") or "ordinary"
+    uses_step1 = (
+        step1_uses_model if step1_uses_model is not None
+        else (generation.get("three_pass_segmentation") == "llm" and pass1_format != "compact")
+    )
+    delivery_direction = generation.get("three_pass_delivery_direction") or "off"
+    pass_specs = []
+    if uses_step1:
+        pass_specs.append(("pass1", "Step 1", ("chunk",)))
+    if delivery_direction == "off":
+        pass_specs.append(("pass3", "Step 3", ("batch",)))
+    for pass_name, step_label, allowed_fields in pass_specs:
         active = prompts.get(f"{pass_name}_preset") or "default"
         if active == "default":
             continue
         for preset in prompts.get(f"{pass_name}_prompt_presets") or []:
-            name = preset.get("name") if isinstance(preset, dict) else getattr(preset, "name", None)
-            if name == active:
-                text = preset.get("user_prompt") if isinstance(preset, dict) else getattr(preset, "user_prompt", None)
+            if _get_field(preset, "name") == active:
+                text = _get_field(preset, "user_prompt")
                 if isinstance(text, str) and text:
-                    validate_prompt_template_braces(text, allowed_fields)
+                    checks.append(PromptTemplateCheck(
+                        step=step_label, preset=str(active),
+                        text=text, allowed_fields=allowed_fields,
+                    ))
                 break
     active_attr = prompts.get("attribution_preset")
     if isinstance(active_attr, str) and active_attr:
-        for preset in config.get("prompt_presets") or []:
-            name = preset.get("name") if isinstance(preset, dict) else getattr(preset, "name", None)
-            builtin = preset.get("builtin") if isinstance(preset, dict) else getattr(preset, "builtin", False)
-            variant = (preset.get("variant") if isinstance(preset, dict) else getattr(preset, "variant", None)) or "default"
+        for preset in presets_list:
+            name = _get_field(preset, "name")
+            builtin = _get_field(preset, "builtin", False)
+            variant = _get_field(preset, "variant") or "default"
             if name == active_attr and not builtin and variant in _TEMPLATE_ATTRIBUTION_VARIANTS:
-                text = preset.get("user_prompt") if isinstance(preset, dict) else getattr(preset, "user_prompt", None)
+                text = _get_field(preset, "user_prompt")
                 if isinstance(text, str) and text:
-                    validate_prompt_template_braces(text, ("roster", "batch"))
+                    checks.append(PromptTemplateCheck(
+                        step="Step 2", preset=str(active_attr),
+                        text=text, allowed_fields=("roster", "batch"),
+                    ))
                 break
+    return checks
+
+
+def validate_user_prompt_templates(prompts, *, prompt_presets=None, saved_config=None):
+    """Validate newly written or edited prompt templates at save/delete time (#3925)."""
+    for check in get_prompt_templates_to_check(
+        prompts, mode="save", prompt_presets=prompt_presets, saved_config=saved_config
+    ):
+        validate_prompt_template_braces(
+            check.text, check.allowed_fields, step=check.step, preset=check.preset
+        )
+
+
+def validate_active_saved_script_prompts(config, *, step1_uses_model: bool | None = None):
+    """Validate the active saved custom script prompts before starting a run (#3925)."""
+    for check in get_prompt_templates_to_check(
+        config, mode="start", step1_uses_model=step1_uses_model
+    ):
+        validate_prompt_template_braces(
+            check.text, check.allowed_fields, step=check.step, preset=check.preset
+        )
 
 
 def get_template_fields(template, label):

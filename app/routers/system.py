@@ -1794,18 +1794,20 @@ async def ensure_finite_settings_body(request: Request):
     validate_submitted_raw_sections(payload)
     if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
         from experimental_prompts import PromptTemplateBraceError, validate_user_prompt_templates
+        saved = await asyncio.to_thread(load_app_config, CONFIG_PATH)
         try:
             validate_user_prompt_templates(
-                payload["prompts"], prompt_presets=payload.get("prompt_presets"))
+                payload["prompts"], prompt_presets=payload.get("prompt_presets"),
+                saved_config=saved)
         except PromptTemplateBraceError as error:
-            allowed = error.allowed
+            step, preset, allowed = error.step, error.preset, error.allowed
             raise AppError(
                 422,
-                f"This custom prompt has single curly braces ({{ and }}) that are not a "
-                f"supported placeholder ({allowed}). If you included a JSON example, double "
-                f"every brace like {{{{ and }}}}, then save again.",
+                f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+                f"that are not a supported placeholder ({allowed}). If you included a "
+                f"JSON example, double every brace like {{{{ and }}}}, then save again.",
                 key="error.prompts.unescaped_braces",
-                values={"allowed": allowed},
+                values={"step": step, "preset": preset, "allowed": allowed},
             ) from error
 
 

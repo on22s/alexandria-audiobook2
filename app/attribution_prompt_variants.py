@@ -434,7 +434,7 @@ def validate_preset_texts(variant, texts):
                         "the character list and the entries.")
             from experimental_prompts import PromptTemplateBraceError, validate_prompt_template_braces
             try:
-                validate_prompt_template_braces(user, ("roster", "batch"))
+                validate_prompt_template_braces(user, ("roster", "batch"), step="Step 2", preset=str(variant))
             except PromptTemplateBraceError as error:
                 return str(error)
     return None

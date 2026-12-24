@@ -1,6 +1,5 @@
 """Shared config.json models and shape-safe loading boundary."""
 
-import contextvars
 import copy
 import json
 import logging
@@ -22,8 +21,6 @@ from speech_verification_settings import get_speech_verification_settings
 from speech_retry import get_speech_retry_settings
 
 logger = logging.getLogger(__name__)
-_prompt_presets_context: contextvars.ContextVar[list | None] = contextvars.ContextVar(
-    "_prompt_presets_context", default=None)
 
 @dataclass(frozen=True)
 class ConfigWarning:
@@ -337,26 +334,15 @@ class PromptConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_review_user_prompt(self):
-        """Refuse an active review template that lost a payload (#2093), and
-        refuse single-pass/Step 1/Step 3 templates with unescaped braces (#3925).
+        """Refuse an active review template that lost a payload (#2093).
 
         Deliberately a model validator, not a field validator: the Save/POST
         boundary validates the whole PromptConfig, while load_app_config's
         per-field adapters do not. An existing config.json holding a bad
         template therefore still loads and Setup still opens.
         """
-        from experimental_prompts import validate_user_prompt_templates
         from review_prompts import validate_active_review_user_prompt
         validate_active_review_user_prompt(self.review_user_prompt)
-        validate_user_prompt_templates(
-            {
-                "user_prompt": self.user_prompt,
-                "attribution_preset": self.attribution_preset,
-                "pass1_prompt_presets": self.pass1_prompt_presets,
-                "pass3_prompt_presets": self.pass3_prompt_presets,
-            },
-            prompt_presets=_prompt_presets_context.get(),
-        )
         return self
 
 
@@ -408,17 +394,6 @@ class AppConfig(BaseModel):
     prompts: Optional[PromptConfig] = None
     prompt_presets: List[PromptPreset] = Field(default_factory=list, max_length=50)
     generation: Optional[GenerationConfig] = None
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def bind_prompt_presets_for_validation(cls, data, handler):
-        """Expose submitted prompt_presets while PromptConfig validates user_prompt (#3925)."""
-        presets = data.get("prompt_presets") if isinstance(data, dict) else None
-        token = _prompt_presets_context.set(presets if isinstance(presets, list) else None)
-        try:
-            return handler(data)
-        finally:
-            _prompt_presets_context.reset(token)
 
     @model_validator(mode="before")
     @classmethod
