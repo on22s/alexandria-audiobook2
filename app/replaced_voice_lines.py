@@ -6,10 +6,11 @@ The routes do this in `routers.voices._apply_book_voice_update`.
 from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
+from typing import Any
 
 from project import ProjectManager
 from review_startup import get_safe_error
-from speaker_identity import get_validated_alias_graph
+from speaker_identity import get_person_key, get_validated_alias_graph
 from take_retention import admit_take_history_edit
 from tts import (NARRATOR_SPELLINGS, _resolve_asset_path, get_resolved_speaker, get_row_narrator_selection,
                  get_voice_alias, get_voice_config_key, resolve_flat_ensemble_members, voice_category)
@@ -74,6 +75,45 @@ class _BookLines(ProjectManager):
                 except (OSError, ValueError):  # a rename was interrupted: compare the names as they are
                     pass
         return self._adapters[path]
+
+
+def get_person_words(name: str) -> tuple[str, ...]:
+    """Word tokens of `get_person_key(name)`: punctuation variants (`Pip.`/`pip`, `Mr. Smith`/`Mr Smith`)
+    share words while space-split people (`ANNA BELL`/`ANN ABELL`) differ (#3699)."""
+    return tuple(part for part in get_person_key(name) if any(ch.isalnum() for ch in part))
+
+
+def is_same_person_card(name: str, card_name: str) -> bool:
+    """Whether a card found by its spelling belongs to the person, and not to one whose name has the space elsewhere."""
+    return name == card_name or bool(words := get_person_words(name)) and words == get_person_words(card_name)
+
+
+def get_voice_card_entry(
+    voices: dict | None,
+    speaker: str,
+    *,
+    same_person_only: bool = False,
+) -> tuple[str | None, Any]:
+    """The single shared lookup of a saved voice card by speaker name (Rule 15).
+
+    Returns ``(stored_key, entry)``. Exact keys are returned verbatim (including
+    canonical ``None`` and malformed non-dict entries so exact-key validators
+    keep failing loudly). When ``speaker`` is absent, resolves through
+    ``tts.get_voice_config_key`` and returns only a valid dict card (so a
+    damaged card under another spelling never closes or breaks ``speaker``).
+    With ``same_person_only=True``, ignores a cross-person space-split match
+    such as ``ANNA BELL`` for ``ANN ABELL``.
+    """
+    if not isinstance(voices, dict):
+        return None, None
+    if speaker in voices:
+        return speaker, voices[speaker]
+    key = get_voice_config_key(speaker, voices)
+    if key in voices and isinstance(voices[key], dict):
+        if same_person_only and not is_same_person_card(speaker, key):
+            return None, None
+        return key, voices[key]
+    return None, None
 
 
 def get_speaking_name(name, voices):
