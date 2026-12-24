@@ -1224,7 +1224,6 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ChunkStatusJournal(p_ch, book).get_rows()
 
-    @known_bug("object has no attribute 'strip'", AttributeError)  # Open bug #3927: non-string speaker/text in damaged JSON raises AttributeError
     @given(bad_value=st.one_of(st.integers(1, 999), st.lists(st.sampled_from(WORDS), min_size=1, max_size=2)))
     @example(42)
     def test_r6_find_nicknames_non_string_fields_do_not_crash_issue_3927(self, bad_value):

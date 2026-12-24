@@ -1,9 +1,19 @@
 """Voice-config remap is order-independent for chains and fails loud on cycles."""
+import contextlib
 import copy
+from functools import partial
+import io
 import itertools
 import json
+from pathlib import Path
+import re
+import tempfile
+import types
 import unittest
+import unittest.mock
 
+from lora_evidence import GENERATION_FILES
+from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
 
 
@@ -83,6 +93,351 @@ class VoiceConfigRemapTests(unittest.TestCase):
         self.assertEqual('{"C": {"v": "c"}}', json.dumps(result, sort_keys=True))
         self.assertEqual(2, moved)
         self.assertEqual(before, cfg, 'caller config must be left untouched')
+
+
+class ChosenVoiceTests(unittest.TestCase):
+    """A join never replaces a chosen voice, and every link follows it. `main` in a comment is the old answer."""
+    RYAN = {"type": "custom", "voice": "Ryan", "seed": 42}
+    SERENA = {"type": "custom", "voice": "Serena", "seed": 5}
+    CLONE = {"type": "clone", "ref_audio": "a.wav", "ref_text": "Hi.", "seed": 7}
+    # What the Voices page saves for a character that nobody gave a voice: the first voice of its list.
+    UNSET = {"type": "custom", "voice": "Aiden", "seed": "-1", "character_style": "", "alias_of": None, "ready": False,
+             "voice_status": "unassigned", "persona_status": "unreviewed"}
+
+    def join(self, cards, mapping=None, **options):
+        return review._remapped_voice_config(cards, mapping or {"Al": "Alice"}, **options)[0]
+
+    def save_adapter(self, folder):
+        folder.mkdir(parents=True)
+        for name in GENERATION_FILES:
+            Path(folder, name).write_bytes(b"RIFF")
+
+    def test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one(self):
+        for label, alice in {"as the page saves it": self.UNSET, "a note": {"description": "Kind."}, "a type": {"type": "custom"},
+                             "a seed": {"seed": 9}, "nothing": {}, "null": None}.items():
+            for voice in (self.CLONE, self.SERENA, {"alias_of": "Bob"}, {"type": "ensemble", "members": ["Bob"]}):
+                with self.subTest(label, voice=voice):  # main: stock Ryan, or a mix of both cards
+                    card = self.join({"Alice": alice, "Al": dict(voice), "Bob": dict(self.RYAN)})["Alice"]
+                    self.assertEqual({**voice, **(alice if label == "a note" else {})},
+                                     {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
+
+    def test_the_voice_that_nobody_chose_is_the_first_one_of_the_page(self):
+        page = (Path(review.__file__).parent / "static/js/app-core.js").read_text(encoding="utf-8")
+        self.assertEqual(review._PAGE_DEFAULT_VOICE, re.search(r'const AVAILABLE_VOICES = \["(\w+)"', page).group(1))
+
+    def test_a_preset_that_was_picked_on_the_page_is_never_replaced(self):
+        for voice in ("Ryan", "Serena"):  # the page saves nothing but the name for it
+            for al in (self.UNSET, self.CLONE, self.SERENA):
+                with self.subTest(voice, al=al):
+                    alice = {**self.UNSET, "voice": voice}
+                    self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(al)})["Alice"])
+
+    def test_a_kind_of_voice_without_its_recording_does_not_replace_a_working_one(self):
+        for al in ({"type": "clone", "ref_audio": "", "ref_text": ""}, {"type": "clone", "ref_audio": "a.wav", "ref_text": ""},
+                   {"type": "lora", "adapter_id": "", "adapter_path": ""}, {"type": "design", "description": ""}, {"alias_of": "Bob"}):
+            with self.subTest(al):
+                card = self.join({"Alice": dict(self.UNSET), "Al": {"seed": "-1", **al}, "Bob": {"type": "clone", "seed": "-1"}})["Alice"]
+                self.assertEqual(self.UNSET, {key: card[key] for key in self.UNSET})
+
+    def test_the_first_voice_of_the_page_was_picked_when_the_card_shows_it(self):
+        """The page keeps what a clone or an adapter left on the card. Only a cast or a suggestion writes voice_gender."""
+        for label, sign in (("it replaced a clone", {"ref_audio": "b.wav", "ref_text": "Hi."}), ("it replaced an adapter", {"adapter_id": "x", "adapter_path": "lora_models/x"}),
+                            ("it replaced a group", {"members": ["Bob"]}), ("it came with a cast", {"voice_gender": "unknown"})):
+            with self.subTest(label):
+                alice = {**self.UNSET, **sign}
+                self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(self.SERENA)})["Alice"])
+
+    def test_the_button_for_stable_seeds_chooses_no_voice(self):
+        cards = apply_unseeded_voice_seeds({"Alice": dict(self.UNSET), "Al": {**self.UNSET, "voice": "Serena"}, "Ally": dict(self.UNSET)})
+        self.assertNotIn(cards["Alice"]["seed"], ("-1", cards["Ally"]["seed"]))
+        self.assertEqual("Serena", self.join(cards)["Alice"]["voice"])
+        self.assertEqual("Aiden", self.join({**cards, "Alice": {**cards["Alice"], "seed": cards["Ally"]["seed"]}})["Alice"]["voice"])
+        # The seed belongs to the name on the card, not to the name that it is joined into.
+        cards = {"Alice": cards["Alice"], "Ally": cards["Ally"], "Al": cards["Al"]}
+        self.assertEqual("Serena", self.join(cards, {"Ally": "Alice", "Al": "Alice"})["Alice"]["voice"])
+        self.assertEqual("Aiden", self.join({"Alice": {"description": "Kind."}, "Ally": cards["Ally"]}, {"Ally": "Alice"})["Alice"]["voice"])
+
+    def test_the_review_of_a_loose_script_checks_the_voice_too(self):
+        """`review_script.py --remap-voice-config` has a join of its own, apart from the open and the saved book."""
+        rows = [{"speaker": "Alice", "text": "Hello.", "instruct": "calm"}, {"speaker": "Al", "text": "Bye.", "instruct": "calm"}]
+        design = {"type": "design", "description": "Low.", "seed": 3}
+        answer = types.SimpleNamespace(usage=None, choices=[types.SimpleNamespace(
+            finish_reason="stop", message=types.SimpleNamespace(content=json.dumps(rows)))])
+        client = types.SimpleNamespace(close=lambda: None, chat=types.SimpleNamespace(
+            completions=types.SimpleNamespace(create=lambda **_request: answer)))
+        for mode, speaks in (("local", "design"), ("external", "custom")):
+            with self.subTest(mode), tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+                script, voices, aliases = (Path(folder, name) for name in ("book.json", "voices.json", "aliases.json"))
+                for path, content in ((script, rows), (voices, {"Alice": dict(self.UNSET), "Al": design}), (aliases, {})):
+                    path.write_text(json.dumps(content), encoding="utf-8")
+                for name, value in {"load_app_config": {"tts": {"mode": mode}}, "get_active_llm_config": {}, "make_run_client": client,
+                                    "ensure_ideal_settings": (False, {}, "fixture"), "get_current_status": {"loaded": False},
+                                    "wait_for_vram_headroom": True, "ensure_cached_or_benchmarked_concurrency": 1,
+                                    "dedupe_speakers": review.DedupeResult({"Al": "Alice"}, 1, [(1, "speaker", "Alice")])}.items():
+                    stack.enter_context(unittest.mock.patch.object(review, name, return_value=value))
+                stack.enter_context(unittest.mock.patch("generate_script.get_response_log_path", return_value=folder + "/response.log"))
+                stack.enter_context(unittest.mock.patch("sys.argv", ["review", "--input", str(script), "--dedupe-speakers", "--alias-registry", str(aliases),
+                                                                     "--remap-voice-config", str(voices)]))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                review.main()
+                self.assertEqual({"Alice": speaks}, {name: card["type"] for name, card in json.loads(voices.read_text(encoding="utf-8")).items()})
+
+    def test_no_part_of_a_voice_that_takes_over_is_unfinished(self):
+        empty = {"type": "clone", "ref_audio": "", "ref_text": "", "seed": "-1"}
+        point = {"version_timeline": [{"from_index": 0, "version_id": "old"}]}
+        for label, al, works in (
+                ("a group with an unfinished member", {"type": "ensemble", "members": ["Bob", "Carol"]}, False),
+                ("a group", {"type": "ensemble", "members": ["Bob", "Dora"]}, True),
+                ("an unfinished voice for a part of the book", {**self.UNSET, **point, "versions": {"old": dict(empty)}}, False),
+                ("a voice for a part of the book", {**self.UNSET, **point, "versions": {"old": dict(self.CLONE), "unused": dict(empty)}}, True)):
+            with self.subTest(label):
+                card = self.join({"Alice": dict(self.UNSET), "Al": al, "Bob": dict(self.SERENA), "Carol": dict(empty), "Dora": dict(self.CLONE)})["Alice"]
+                self.assertEqual(works, card != self.UNSET)
+
+    def test_her_own_unfinished_voice_gives_way_but_a_link_does_not(self):
+        empty = {**self.UNSET, "type": "clone", "voice": None}
+        self.assertEqual("Serena", self.join({"Alice": dict(empty), "Al": dict(self.SERENA)})["Alice"]["voice"])
+        for al in (dict(self.UNSET), dict(empty)):  # nobody has a voice that works, so hers stays and generation says what is missing
+            self.assertEqual("clone", self.join({"Alice": dict(empty), "Al": al})["Alice"]["type"])
+        linked = {**empty, "alias_of": "Bob"}
+        self.assertEqual(linked, self.join({"Alice": dict(linked), "Al": dict(self.SERENA), "Bob": dict(self.CLONE)})["Alice"])
+
+    def test_the_renderer_says_which_cards_a_voice_that_takes_over_is_made_of(self):
+        """A link, a group and a voice change can stand inside each other, and each line from the first one on counts."""
+        empty = {**self.UNSET, "type": "clone", "voice": None, "ref_audio": "", "ref_text": ""}
+        late, early = ({"versions": {"v": dict(voice)}, "version_timeline": [{"from_index": line, "version_id": "v"}]} for voice, line in ((empty, 5), (self.CLONE, 0)))
+        group = {"type": "ensemble", "members": ["Bob", "Dora"]}
+        for label, al, dora, works in (
+                ("a link to a voice that changes to an unfinished one", {"alias_of": "Dora"}, {**self.CLONE, **late}, False),
+                ("a link to an empty voice that a finished one replaces", {"alias_of": "Dora"}, {**empty, **early}, True),
+                ("a group with a member that changes to an unfinished one", group, {**self.CLONE, **late}, False),
+                ("a group with an empty member that a finished one replaces", group, {**empty, **early}, True),
+                ("an empty voice that a finished one replaces", {**empty, **early}, self.SERENA, True),
+                ("an empty voice that a finished one replaces only later", {**empty, **early, "version_timeline": late["version_timeline"]}, self.SERENA, False),
+                ("a change to a link to an unfinished voice", {**self.SERENA, **late, "versions": {"v": {"alias_of": "Dora"}}}, empty, False),
+                ("a change to a group with an unknown member", {**self.SERENA, **late, "versions": {"v": {"type": "ensemble", "members": ["Zed"]}}}, self.SERENA, False)):
+            with self.subTest(label):
+                card = self.join({"Alice": dict(self.UNSET), "Al": copy.deepcopy(al), "Bob": dict(self.SERENA), "Dora": copy.deepcopy(dora)})["Alice"]
+                self.assertEqual(works, card != self.UNSET)
+
+    def test_her_own_voice_stays_if_a_line_can_use_it(self):
+        empty, design = ({**self.UNSET, "type": kind, "voice": None, "description": ""} for kind in ("clone", "design"))
+        change = {"versions": {"v": dict(self.CLONE)}, "version_timeline": [{"from_index": 5, "version_id": "v"}]}
+        for label, own, mode, stays in (
+                ("the local model speaks a design voice without a description", design, "local", True), ("an external server does not", design, "external", False),
+                ("a finished voice from line 5 on", {**empty, **change}, "local", True), ("a link from line 5 on", {**empty, **change, "versions": {"v": {"alias_of": "Bob"}}}, "local", True),
+                ("nothing finished", {**empty, **change, "versions": {"v": dict(empty)}}, "local", False),
+                ("a group without members", {**empty, "type": "ensemble", "members": []}, "local", False),
+                ("a finished clone under an unfinished change", {**self.CLONE, "versions": {"v": {**empty, "ref_audio": ""}}, "version_timeline": [{"from_index": 0, "version_id": "v"}]}, "local", True),
+                ("an unfinished clone from the first line on", {**design, "versions": {"v": dict(empty)}, "version_timeline": [{"from_index": 0, "version_id": "v"}]}, "local", False),
+                ("a damaged voice change", {**design, "version_timeline": [{"from_index": "x", "version_id": "v"}]}, "local", True)):
+            with self.subTest(label):
+                card = self.join({"Alice": copy.deepcopy(own), "Al": dict(self.SERENA), "Bob": dict(self.SERENA)},
+                                 is_usable=partial(review._is_voice_usable, config={"tts": {"mode": mode}}))["Alice"]
+                self.assertEqual(own if stays else "Serena", card if stays else card["voice"])
+
+    def test_a_busy_adapter_list_costs_one_wait_and_a_renamed_adapter_keeps_its_recording(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a", "b"):
+                self.save_adapter(Path(folder, name))
+            Path(folder, "manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}, {"id": "b"}]), encoding="utf-8")
+            for path, usable in (("before/ref_sample.wav", True), ("a/ref_sample.wav", True), ("a", False), ("before/gone.wav", False)):
+                with self.subTest(path):
+                    self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, path))}, {}))
+            self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, "before"))}, {}))
+            with unittest.mock.patch.dict("os.environ", ALEXANDRIA_DATA_DIR=folder):  # the form in which the app saves a path
+                for path, usable in (("a/ref_sample.wav", True), ("a/gone.wav", False)):
+                    self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": path}, {}))
+            busy = set()
+            with unittest.mock.patch("voice_manifest.get_resolved_adapter_path", side_effect=TimeoutError) as wait:
+                for name in ("a", "b"):
+                    self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, name))}, {}, busy))
+            self.assertEqual(({folder}, 1), (busy, wait.call_count))
+            busy = set()
+            with unittest.mock.patch("voice_manifest.get_adapter_asset_snapshot", side_effect=TimeoutError) as wait:
+                for name in ("old_a", "old_b"):
+                    self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, name, "ref_sample.wav"))}, {}, busy))
+            self.assertEqual(({folder}, 1), (busy, wait.call_count))
+
+    def test_a_voice_whose_files_are_only_half_there_does_not_take_over(self):
+        """Generation refuses an adapter without one of its files and a recording without a byte."""
+        with tempfile.TemporaryDirectory() as folder:
+            adapter, wav = Path(folder, "lora_models", "a"), Path(folder, "a.wav")
+            self.save_adapter(adapter)
+            wav.write_bytes(b"")
+            Path(adapter, "training_meta.json").unlink()
+            for voice in ({**self.CLONE, "ref_audio": str(wav)}, {"type": "lora", "adapter_id": "a", "adapter_path": str(adapter), "seed": 1}):
+                with self.subTest(voice["type"]):
+                    self.assertEqual(self.UNSET, self.join({"Alice": dict(self.UNSET), "Al": voice}, is_usable=partial(review._is_voice_usable, config={}))["Alice"])
+
+    def test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            wav, adapter = Path(folder, "a.wav"), Path(folder, "lora_models", "a")
+            wav.write_bytes(b"RIFF")
+            self.save_adapter(adapter)
+            clone, lora = {**self.CLONE, "ref_audio": str(wav)}, {"type": "lora", "adapter_id": "a", "adapter_path": str(adapter), "seed": 1}
+            for label, voice, mode, usable in (
+                    ("clone", clone, "local", True), ("clone, external", clone, "external", True), ("clone, no file", {**clone, "ref_audio": folder + "/b.wav"}, "local", False),
+                    ("adapter", lora, "local", True), ("adapter, external", lora, "external", False), ("adapter, no folder", {**lora, "adapter_path": str(adapter) + "2"}, "local", False),
+                    ("built-in adapter, not downloaded yet", {**lora, "type": "builtin_lora", "adapter_path": "builtin_lora/builtin_none"}, "local", True),
+                    ("design", {"type": "design", "description": "Low."}, "local", True), ("design, external", {"type": "design", "description": "Low."}, "external", False),
+                    ("preset", self.SERENA, "external", True), ("a path outside the data folder", {**clone, "ref_audio": "../a.wav"}, "local", False)):
+                config = {"tts": {"mode": mode}}
+                with self.subTest(label):
+                    self.assertEqual(usable, review._is_voice_usable(voice, config))
+                    card = self.join({"Alice": dict(self.UNSET), "Al": dict(voice)}, is_usable=partial(review._is_voice_usable, config=config))["Alice"]
+                    self.assertEqual(voice if usable else self.UNSET, {key: card[key] for key in (voice if usable else self.UNSET)})
+                    chosen = {"Alice": {**self.UNSET, **voice}, "Al": dict(self.SERENA)}  # her own voice stays: she picked it, and it can come back
+                    self.assertEqual(chosen["Alice"], self.join(chosen, is_usable=partial(review._is_voice_usable, config=config))["Alice"])
+            with unittest.mock.patch("voice_manifest.get_resolved_adapter_path", side_effect=TimeoutError):
+                self.assertTrue(review._is_voice_usable(lora, {}))
+            for damaged in ({"tts": None}, {"tts": {"mode": "gone"}}, {"tts": {"synthesis_windows": 5}}):
+                self.assertFalse(review._is_voice_usable(clone, damaged))
+
+    def test_the_default_voice_counts_as_chosen_when_somebody_set_something_for_it(self):
+        for sign in ({"seed": "42"}, {"ready": True}, {"voice_status": "approved"}, {"voice_status": "assigned"}, {"voice_status": "reviewed"},
+                     {"character_style": "stern"}, {"style_timeline": [{"from_index": 0, "character_style": "old"}]}):
+            with self.subTest(sign):
+                alice = {**self.UNSET, **sign}
+                self.assertEqual(alice, self.join({"Alice": alice, "Al": dict(self.CLONE)})["Alice"])
+
+    def test_the_first_joined_name_gives_the_voice(self):
+        cards = {"Alice": dict(self.UNSET), "Al": dict(self.CLONE), "Allie": dict(self.SERENA)}
+        for names in (("Al", "Allie"), ("Allie", "Al")):
+            with self.subTest(names):  # as on main, which filled the card up in this order
+                card = self.join(cards, dict.fromkeys(names, "Alice"))["Alice"]
+                self.assertEqual(cards[names[0]], {key: card[key] for key in cards[names[0]]})
+
+    def test_a_state_or_a_style_that_was_set_before_a_voice_is_not_lost(self):
+        states = {"versions": {"old": dict(self.SERENA)}, "version_timeline": [{"from_index": 0, "version_id": "old"}]}
+        self.assertEqual(states, self.join({"Alice": dict(states), "Al": dict(self.CLONE)})["Alice"])  # she speaks as Serena
+        for style in ({"character_style": "stern"}, {"versions": {"old": dict(self.SERENA)}}, {"narrator_strategy": "chapter"}):
+            with self.subTest(style):  # no voice yet
+                self.assertEqual({**self.CLONE, **style}, self.join({"Alice": dict(style), "Al": dict(self.CLONE)})["Alice"])
+
+    def test_what_belongs_to_the_joined_voice_is_not_added_to_a_chosen_voice(self):
+        for field, value in {"style_timeline": [{"from_index": 2, "character_style": "aged"}], "narrator_strategy": "chapter",
+                             "version_timeline": [{"from_index": 2, "version_id": "old"}], "versions": {"old": {"voice": "Serena"}},
+                             "character_style": "stern", "alias_of": "Bob", "alias": "Bob", "active_version": "old"}.items():
+            with self.subTest(field):
+                cards = {"Alice": dict(self.RYAN), "Al": {**self.RYAN, field: value}, "Bob": dict(self.SERENA)}
+                self.assertEqual(self.RYAN, self.join(cards)["Alice"])
+
+    def test_a_description_stays_as_a_note_but_never_changes_a_designed_voice(self):
+        design, note = {"type": "design", "description": "Low.", "seed": 3}, {"description": "Kind."}
+        self.assertEqual({**self.CLONE, **note}, self.join({"Alice": dict(self.CLONE), "Al": dict(note)})["Alice"])
+        self.assertEqual(design, self.join({"Alice": dict(note), "Al": dict(design)})["Alice"])
+        self.assertEqual({"type": "design", "seed": 3}, self.join({"Alice": {"type": "design", "seed": 3}, "Al": dict(note)})["Alice"])
+
+    def test_a_link_to_another_character_is_a_chosen_voice(self):
+        for link in ("alias_of", "alias"):
+            with self.subTest(link):
+                cards = {"Alice": {link: "Bob"}, "Al": dict(self.CLONE), "Bob": dict(self.RYAN)}
+                self.assertEqual({link: "Bob"}, self.join(cards)["Alice"])
+
+    def test_a_voice_that_leads_back_to_alice_is_not_taken(self):
+        for al in ({"alias_of": "Alice"}, {"alias": "Alice"}, {"type": "ensemble", "members": ["Alice", "Bob"]},
+                   {"alias_of": "Carol"}, {"type": "ensemble", "members": ["Bob", "Carol"]}):
+            with self.subTest(al):  # main: Alice could not be rendered any more
+                cards = {"Alice": dict(self.UNSET), "Al": al, "Bob": dict(self.RYAN), "Allie": dict(self.CLONE), "Carol": {"alias_of": "Alice"}}
+                self.assertEqual(self.UNSET, self.join(cards)["Alice"])
+                alice = self.join(cards, {"Al": "Alice", "Allie": "Alice"})["Alice"]
+                self.assertEqual(self.CLONE, {key: value for key, value in alice.items() if key in review._CARD_VOICE_FIELDS})
+
+    def test_a_voice_that_cannot_speak_does_not_replace_one_that_does(self):
+        loop = {"Bob": {"alias_of": "Carol"}, "Carol": {"alias_of": "Bob"}}
+        for label, al, more in (("a link to nobody", {"alias_of": "Nobody"}, {}), ("a loop", {"alias_of": "Bob"}, loop),
+                                ("a member is gone", {"type": "ensemble", "members": ["Nobody"]}, {}),
+                                ("a seed that is no number", {**self.CLONE, "seed": "x"}, {}),
+                                ("a style that is no text", {**self.SERENA, "character_style": 5}, {})):
+            with self.subTest(label):
+                self.assertEqual(self.UNSET, self.join({"Alice": dict(self.UNSET), "Al": al, **more})["Alice"])
+                self.assertEqual(al, self.join({"Al": al, **more})["Alice"])  # no other voice: generation says what is wrong
+
+    def test_the_voice_that_alice_was_linked_to_is_taken_whole(self):
+        for label, cards, voice in (
+                ("directly", {"Alice": {**self.UNSET, "alias_of": "Al"}, "Al": self.CLONE}, self.CLONE),
+                ("the older link", {"Alice": {**self.SERENA, "alias": "Al"}, "Al": self.CLONE}, self.CLONE),
+                ("through Bob", {"Alice": {"alias_of": "Bob"}, "Bob": {"alias_of": "Al"}, "Al": self.CLONE}, self.CLONE),
+                ("through both", {"Alice": {"alias_of": "Al"}, "Al": {"alias_of": "Allie"}, "Allie": self.CLONE}, self.CLONE),
+                ("on to Bob", {"Alice": {"alias_of": "Al"}, "Al": {"alias_of": "Bob"}, "Bob": self.RYAN}, {"alias_of": "Bob"}),
+                ("a joined link", {"Alice": self.UNSET, "Al": {"alias_of": "Allie"}, "Allie": self.CLONE}, self.CLONE)):
+            with self.subTest(label):  # main: no voice, or stock Ryan
+                card = self.join(cards, {"Al": "Alice", "Allie": "Alice"})["Alice"]
+                self.assertEqual(voice, {key: value for key, value in card.items() if key in review._CARD_VOICE_FIELDS})
+
+    def test_groups_and_links_of_other_characters_follow_the_join(self):
+        cards = {"Alice": dict(self.RYAN), "Al": dict(self.RYAN), "Carol": {"type": "ensemble", "members": ["Al", "Alice", "Bob"]},
+                 "Dora": {**self.RYAN, "versions": {"old": {"alias_of": "Al"}, "odd": 5}}, "Eve": {"alias": "Al", "alias_of": ""},
+                 "Finn": {"type": "ensemble", "members": {"Al": 1, "Bob": 1}}, "Gus": {"type": "ensemble", "members": "Al"},
+                 "Hal": {"type": "ensemble", "members": ["Bob", "Al", "Bob"]}}
+        result = self.join(cards)
+        self.assertEqual({"type": "ensemble", "members": ["Alice", "Bob"]}, result["Carol"])
+        self.assertEqual({"old": {"alias_of": "Alice"}, "odd": 5}, result["Dora"]["versions"])
+        self.assertEqual({"alias_of": "Alice"}, result["Eve"])
+        self.assertEqual((["Alice", "Bob"], ["Alice"]), (result["Finn"]["members"], result["Gus"]["members"]))
+        self.assertEqual(["Bob", "Alice", "Bob"], result["Hal"]["members"])  # the user has Bob speak twice
+        self.assertEqual(["Alice", "Bob"], self.join(cards, {"Al": "Alice", "Dora": "Alice"})["Carol"]["members"])
+
+    def test_a_state_of_alice_that_was_linked_to_al_speaks_with_his_voice(self):
+        lora = {"type": "lora", "adapter_path": "x", "adapter_generation_sha256": "f" * 64, "seed": 3, "character_style": "stern"}
+        cards = {"Alice": {**lora, "versions": {"old": {"label": "Old", "alias_of": "Al"}}}, "Al": {**self.CLONE, "gender": "male"}}
+        card = self.join(cards)["Alice"]
+        state = {**card, **card["versions"]["old"]}  # as the renderer reads it
+        self.assertLessEqual({**self.CLONE, "label": "Old", "character_style": "", "adapter_generation_sha256": None}.items(), state.items())
+        self.assertNotIn("alias_of", state)
+        self.assertEqual(lora, {key: card[key] for key in lora})
+
+    def test_a_group_or_a_loop_that_cannot_speak_stays_as_it_is(self):
+        """Generation refuses these and names the group or the loop. A guess would be a wrong voice without a word."""
+        for cards in ({"Alice": {"type": "ensemble", "members": ["Al", "Bob"]}, "Al": dict(self.CLONE)},
+                      {"Alice": {"alias_of": "Alice"}, "Al": dict(self.CLONE)},
+                      {"Alice": {"alias_of": "Bob"}, "Bob": {"alias_of": "Alice"}, "Al": dict(self.CLONE)}):
+            with self.subTest(cards):
+                self.assertEqual(cards["Alice"], self.join(cards)["Alice"])
+
+    def test_whisper_recordings_and_their_lines_are_united_and_alice_wins(self):
+        lines = [{"from_index": 2, "from_uid": "u2", "clip": "whisper"}, {"from_index": 3, "from_uid": "u3", "clip": "shout"}]
+        cards = {"Alice": {**self.CLONE, "delivery_clips": {"whisper": "hers"}, "delivery_lines": [{**lines[0], "clip": None}]},
+                 "Al": {**self.CLONE, "delivery_clips": {"whisper": "his", "shout": "his"}, "delivery_lines": lines}}
+        card = self.join(cards)["Alice"]
+        self.assertEqual({"whisper": "hers", "shout": "his"}, card["delivery_clips"])
+        self.assertEqual([*lines, {**lines[0], "clip": None}], card["delivery_lines"])  # the renderer takes the last one of a line
+        for damaged in ({"delivery_clips": 5}, {"delivery_lines": "x"}):
+            with self.subTest(damaged):
+                card = self.join({"Alice": {**cards["Alice"], **damaged}, "Al": cards["Al"]})["Alice"]
+                self.assertLessEqual(damaged.items(), card.items())
+
+    def test_a_name_that_stays_keeps_its_card_and_its_links(self):
+        cards = {"NARRATOR": dict(self.RYAN), "SYSTEM": dict(self.SERENA), "Carol": {"alias_of": "SYSTEM"},
+                 "Crowd": {"type": "ensemble", "members": ["SYSTEM"]}}
+        before = copy.deepcopy(cards)
+        self.assertEqual((before, 0), review._remapped_voice_config(cards, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",)))
+        self.assertEqual(({"SYSTEM": self.SERENA, "NARRATOR": self.SERENA}, 1), review._remapped_voice_config(
+            {"SYSTEM": dict(self.SERENA)}, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",)))
+        # SYSTEM is another character, so the narrator does not start to speak with that voice.
+        cards = {"NARRATOR": dict(self.UNSET), "SYSTEM": dict(self.SERENA)}
+        self.assertEqual((cards, 0), review._remapped_voice_config(cards, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",)))
+        self.assertEqual(self.SERENA["voice"], self.join(cards, {"SYSTEM": "NARRATOR"})["NARRATOR"]["voice"])
+
+    def test_the_marks_and_the_saved_takes_of_a_voice_go_with_it(self):
+        al = {**self.UNSET, "ready": True, "voice_status": "approved", "candidates": [{"candidate_id": "c1", "seed": 1}], "active_candidate": "c1"}
+        hers = [{"candidate_id": "c1", "seed": 2}, {"candidate_id": "c2"}]
+        alice = self.join({"Alice": {**self.UNSET, "candidates": hers}, "Al": al})["Alice"]
+        self.assertEqual({**al, "candidates": [*al["candidates"], hers[1]]}, alice)  # both can still be chosen
+        alice = self.join({"Alice": {**self.CLONE, "candidates": hers, "active_candidate": "c2"}, "Al": al})["Alice"]
+        self.assertEqual((hers, "c2", "clone"), (alice["candidates"], alice["active_candidate"], alice["type"]))
+        for damaged, expected in (5, 5), ([5, {"candidate_id": ["c"]}], [*al["candidates"], 5, {"candidate_id": ["c"]}]):
+            with self.subTest(damaged):
+                self.assertEqual(expected, self.join({"Alice": {**self.CLONE, "candidates": damaged}, "Al": al})["Alice"]["candidates"])
+        self.assertEqual({**self.CLONE, "candidates": al["candidates"]}, self.join({"Alice": dict(self.CLONE), "Al": {
+            key: value for key, value in al.items() if key != "persona_status"}})["Alice"])  # her voice is not marked for his
+
+    def test_damaged_cards_and_names_without_a_card_change_nothing_else(self):
+        self.assertEqual(({"Alice": self.CLONE}, 1), review._remapped_voice_config({"Alice": dict(self.CLONE), "Al": 5}, {"Al": "Alice"}))
+        self.assertEqual({"Alice": self.CLONE}, self.join({"Alice": ["damaged"], "Al": dict(self.CLONE)}))
+        self.assertEqual({"Alice": "damaged"}, self.join({"Al": "damaged"}))
+        self.assertEqual(({"Bob": {"alias_of": "Al"}}, 0), review._remapped_voice_config({"Bob": {"alias_of": "Al"}}, {"Al": "Alice"}))
 
 
 if __name__ == '__main__':
