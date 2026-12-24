@@ -293,6 +293,7 @@ curl -fL --create-dirs -o models/whisper.cpp/ggml-small.bin https://huggingface.
 
 - The Preparer finds every `ggml-*.bin` model for many languages in `models/whisper.cpp`, and after that in `whisper.cpp/models`. If a folder has more than one, it uses the largest file.
 - To use a model in another place, set the environment variable `ALEXANDRIA_WHISPER_CPP_MODEL` to its path. Then the Preparer uses only this model, also for English.
+- For Cantonese (`--lang yue`), use `ggml-large-v3-turbo-q5_0.bin` (574 MB) from the same place. Smaller models do not know it.
 - In Japanese and Chinese, which have no spaces between words, one time entry covers a whole phrase.
 
 **Without Pinokio**, the program whisper.cpp can be missing too. You need Git and a C++ compiler (on Windows, the Visual Studio Build Tools). Run these commands in the Alexandria folder with the Python of the app. On Windows, that is `app\env\Scripts\python`, and `curl` is `curl.exe`:
@@ -304,7 +305,7 @@ app/env/bin/python -m pip install cmake==3.31.10
 app/env/bin/python tools/build_whisper.py cpu
 ```
 
-For a graphics card, write `cuda` (NVIDIA), `hip` (AMD on Linux) or `metal` (Mac) instead of `cpu`.
+For a graphics card, write `cuda` (NVIDIA), `hip` (AMD on Linux) or `metal` (Mac) instead of `cpu`. Before that, install the NVIDIA CUDA Toolkit for `cuda`, or ROCm for `hip`.
 
 ### Speaker diarization (optional)
 Attribute transcribed words to diarized speakers via pyannote.audio. Requires

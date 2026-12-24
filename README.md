@@ -1754,7 +1754,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 |---|---|---|
 | `POST` | `/api/preparer/start` | Upload audio (and optionally a source EPUB/TXT) and run the preparer |
 | `POST` | `/api/preparer/cancel` | preparer cancel |
-| `GET` | `/api/preparer/speaker_packages` | Say which packages for speaker detection the Preparer lacks. null means that this is unknown. |
+| `POST` | `/api/preparer/speaker_packages` | Say which packages for speaker detection the Preparer lacks. null means that this is unknown. |
 | `GET` | `/api/preparer/list` | List completed dataset ZIP files available for download. |
 | `GET` | `/api/preparer/download/{filename:path}` | Download a generated dataset ZIP. |
 | `POST` | `/api/preparer/batch/start` | Process previously uploaded audio files sequentially. |

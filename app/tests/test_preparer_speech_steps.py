@@ -145,11 +145,28 @@ class MissingModelMessageTests(SpeechCase):
                           preparer.get_missing_speech_model_message("de"))
         self.program.unlink()
         message = preparer.get_missing_speech_model_message("de")
-        self.assertIn("The program whisper.cpp is missing too. First click Install in Pinokio.", message)
+        self.assertIn("The program whisper.cpp is missing too. First stop Alexandria and click Reinstall in Pinokio.", message)
         write_model(self.models / "ggml-small.bin", MULTILINGUAL)
         message = preparer.get_missing_speech_model_message("de")
         self.assertIn("this program is not installed", message)
         self.assertNotIn("Download", message)
+
+    def test_the_menu_of_an_installed_app_has_the_entry_that_the_message_names(self):
+        menu = (ROOT / "pinokio.js").read_text(encoding="utf-8").split("// STATE: INSTALLED")[1]
+        for entry in ("Reinstall", "Update"):
+            self.assertIn(f'text: "{entry}"', menu)
+
+    def test_cantonese_needs_a_large_model(self):
+        # A smaller model reads the number of Cantonese as the order to translate.
+        write_model(self.models / "ggml-small.bin", MULTILINGUAL, 300)
+        message = preparer.get_missing_speech_model_message("yue")
+        self.assertIn("cannot transcribe Cantonese (yue)", message)
+        self.assertNotIn("ggml-small.bin", message)
+        self.assertIsNone(preparer.get_whisper_cpp_model("yue"))
+        large = write_model(self.models / "ggml-large-v3-turbo-q5_0.bin", LARGE_V3, 200)
+        self.assertIn(Path(large).name, message)
+        self.assertIsNone(preparer.get_missing_speech_model_message("yue"))
+        self.assertEqual(large, preparer.get_whisper_cpp_model("yue-HK"))
 
     def test_an_unknown_code_gets_no_download_advice(self):
         for has_model in (False, True):
@@ -235,9 +252,20 @@ class EarlyStopTests(MainCase):
                     self.assertIn("click Update in Pinokio", text)
                     self.assertNotIn("skipped", text)
                     self.assertNotIn("requires --hf-token", text)
+        self.missing = ["intervaltree"]
+        code, phases, text = self.run_main("--diarize")
+        self.assertEqual((2, []), (code, phases))
+        self.assertIn(f"Install intervaltree==3.2.1 in this Python, then start again: {sys.executable}", text)
         self.assertEqual((9, ["asr"]), self.run_main()[:2])
         self.missing = []
         self.assertEqual((9, ["asr"]), self.run_main("--diarize")[:2])
+
+    def test_an_output_folder_that_cannot_be_used_stops_before_the_first_phase(self):
+        error = PermissionError(13, "Permission denied", "out")
+        with patch.object(preparer, "ensure_zip_output_ready", side_effect=error):
+            code, phases, text = self.run_main()
+        self.assertEqual((2, []), (code, phases))
+        self.assertIn("Permission denied: 'out'", text)
 
     def test_force_deletes_no_work_for_a_run_that_cannot_start(self):
         self.assertEqual((9, ["asr"]), self.run_main()[:2])
@@ -296,7 +324,7 @@ class SpeakerPackagesPageTests(RouteCase):
     def ask(self, interpreter):
         with patch.object(routes, "BASE_DIR", str(ROOT / "app")), \
                 patch.object(routes, "_resolve_preparer_interpreter", return_value=interpreter):
-            answer = self.client.get("/api/preparer/speaker_packages")
+            answer = self.client.post("/api/preparer/speaker_packages")
         self.assertEqual(200, answer.status_code, answer.text)
         return answer.json()
 
@@ -308,6 +336,12 @@ class SpeakerPackagesPageTests(RouteCase):
             with self.subTest(printed=printed), patch.object(
                     routes.subprocess, "run", return_value=SimpleNamespace(stdout=printed)):
                 self.assertEqual({"missing": None}, self.ask("python"))
+
+    def test_another_website_cannot_start_the_program_of_the_check(self):
+        # request_origin.py refuses a POST of another website, but no GET.
+        with patch.object(routes.subprocess, "run") as run:
+            self.assertEqual(405, self.client.get("/api/preparer/speaker_packages").status_code)
+        run.assert_not_called()
 
     def test_a_start_that_must_fail_is_refused_before_an_upload_is_kept(self):
         for missing, allowed in ((["pyannote.audio"], False), (["intervaltree"], False), ([], True), (None, True)):
@@ -340,7 +374,7 @@ const run = async (answer, chosen) => {
     setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }};
   const note = {hidden: true}, console = {warn() {}};
   const document = {getElementById: id => ({'prep-diarization-mode': select, 'prep-diarization-missing': note})[id]};
-  const API = {get: async url => { if (url !== '/api/preparer/speaker_packages' || !answer) { throw Error('no answer'); } return answer; }};
+  const API = {post: async url => { if (url !== '/api/preparer/speaker_packages' || !answer) { throw Error('no answer'); } return answer; }};
   FUNCTION
   await loadPreparerSpeakerPackages();
   const first = [select.value, select.options.map(option => option.disabled), note.hidden, {...select.attributes}];

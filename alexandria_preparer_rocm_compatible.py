@@ -903,11 +903,17 @@ def is_english_language(language: str) -> bool:
     return language.lower().split("-", 1)[0] == "en"
 
 
+def _get_multilingual_runtime(language):
+    """Only a large-v3 model (51866 tokens) knows Cantonese. An older one reads its number as "translate"."""
+    cantonese = language.lower().split("-", 1)[0] == "yue"
+    return get_whisper_cpp_runtime(script_dir, multilingual=True, least_tokens=51866 if cantonese else 51865)
+
+
 def get_whisper_cpp_model(language):
     """Return the installed whisper.cpp model that knows this language, or None."""
     if is_english_language(language):
         return WHISPER_CPP_MODEL if WHISPER_CPP_AVAILABLE else None
-    runtime = get_whisper_cpp_runtime(script_dir, multilingual=True)
+    runtime = _get_multilingual_runtime(language)
     return runtime['model'] if runtime['available'] else None
 
 
@@ -915,7 +921,7 @@ def get_missing_speech_model_message(language):
     """Say why no installed speech model can do this language and what the user can do, or return None."""
     if WHISPERX_AVAILABLE:
         return None
-    install = ('click Install in Pinokio. Without Pinokio, follow "Other languages" in '
+    install = ('stop Alexandria and click Reinstall in Pinokio. Without Pinokio, follow "Other languages" in '
                'docs/guides/PREPARER_GUIDE.md.')
     if is_english_language(language):
         if TRANSFORMERS_WHISPER_AVAILABLE or WHISPER_CPP_AVAILABLE:
@@ -930,7 +936,7 @@ def get_missing_speech_model_message(language):
     if LANGUAGES and code not in LANGUAGES:
         return (f"The speech models do not know the language code '{language}'.\n"
                 "Use a code such as en, zh, fr, de, ja or es after --lang.")
-    runtime = get_whisper_cpp_runtime(script_dir, multilingual=True)
+    runtime = _get_multilingual_runtime(language)
     if runtime['available']:
         return None
     name = f"{LANGUAGES[code].title()} ({code})" if LANGUAGES else f"the language '{code}'"
@@ -939,10 +945,13 @@ def get_missing_speech_model_message(language):
                 f"To install it, {install}")
     with open(os.path.join(script_dir, "whisper_assets.json"), encoding="utf-8") as f:
         assets = json.load(f)
-    url = f"https://huggingface.co/{assets['model_repo']}/resolve/{assets['model_revision']}/ggml-small.bin"
+    file, about = (("ggml-large-v3-turbo-q5_0.bin", "that also knows Cantonese (574 MB)") if code == "yue"
+                   else ("ggml-small.bin", "for about 100 languages (488 MB)"))
+    url = f"https://huggingface.co/{assets['model_repo']}/resolve/{assets['model_revision']}/{file}"
     folder = os.path.join(script_dir, "models", "whisper.cpp")
-    lines = [f"The installed speech models know only English, so they cannot transcribe {name}.",
-             "What works: ggml-small.bin, a whisper.cpp model for about 100 languages (488 MB)."]
+    lines = [f"The installed speech models do not know this language, so they cannot transcribe {name}."
+             if code == "yue" else f"The installed speech models know only English, so they cannot transcribe {name}.",
+             f"What works: {file}, a whisper.cpp model {about}."]
     if not os.path.isfile(runtime['binary']):
         lines.append(f"The program whisper.cpp is missing too. First {install}")
     lines += [f"1. Download {url}",
@@ -950,7 +959,7 @@ def get_missing_speech_model_message(language):
               "3. Start again. The Preparer finds the model by itself.",
               "Or do steps 1 and 2 with this command:",
               f'{"curl.exe" if sys.platform == "win32" else "curl"} -fL --create-dirs '
-              f'-o "{os.path.join(folder, "ggml-small.bin")}" {url}']
+              f'-o "{os.path.join(folder, file)}" {url}']
     if os.environ.get("ALEXANDRIA_WHISPER_CPP_MODEL"):
         lines.append("Also remove the setting ALEXANDRIA_WHISPER_CPP_MODEL: it names another model.")
     return "\n".join(lines)
@@ -1212,6 +1221,9 @@ def get_missing_speaker_packages_message():
     missing = get_missing_speaker_packages()
     if not missing:
         return None
+    if missing == ["intervaltree"]:
+        return ("Speaker detection needs the package intervaltree too. "
+                f"Install intervaltree==3.2.1 in this Python, then start again: {sys.executable}")
     return (f"Speaker detection needs {' and '.join(missing)}. Not installed in this Python: {sys.executable}\n"
             "On Linux with an AMD card, click Update in Pinokio. Then the page uses the Python in preparer_env, "
             "which has all packages. In a terminal, use that Python too.\n"

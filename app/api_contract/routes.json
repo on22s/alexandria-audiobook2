@@ -3142,7 +3142,7 @@
   {
     "index": 350,
     "methods": [
-      "GET"
+      "POST"
     ],
     "name": "preparer_speaker_packages",
     "path": "/api/preparer/speaker_packages",

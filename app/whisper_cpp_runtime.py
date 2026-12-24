@@ -6,27 +6,28 @@ import math
 import struct
 
 
-def is_multilingual_whisper_cpp_model(path):
+def is_multilingual_whisper_cpp_model(path, least_tokens=51865):
     """Read the header of a model file. whisper.cpp decides by the same number of tokens."""
     try:
         with open(path, 'rb') as model:
             magic, tokens = struct.unpack('<2i', model.read(8))
     except (OSError, ValueError, struct.error):
         return False
-    return magic == 0x67676d6c and tokens >= 51865
+    return magic == 0x67676d6c and tokens >= least_tokens
 
 
-def _get_multilingual_model(root):
+def _get_multilingual_model(root, least_tokens):
     """Return the best multilingual model that the user has put in place, or an empty string."""
     # The first folder is the one that the Preparer names to the user.
     for folder in ('models/whisper.cpp', 'whisper.cpp/models'):
-        models = [path for path in (root/folder).glob('ggml-*.bin') if is_multilingual_whisper_cpp_model(path)]
+        models = [path for path in (root/folder).glob('ggml-*.bin')
+                  if is_multilingual_whisper_cpp_model(path, least_tokens)]
         if models:
             return str(max(models, key=lambda path: (path.stat().st_size, path.name)))
     return ''
 
 
-def get_whisper_cpp_runtime(root, multilingual=False):
+def get_whisper_cpp_runtime(root, multilingual=False, least_tokens=51865):
     """Return the installed program and model. With multilingual, only a model for other languages counts."""
     root = Path(root)
     candidates = [root/'whisper.cpp/build/bin/whisper-cli',
@@ -36,9 +37,9 @@ def get_whisper_cpp_runtime(root, multilingual=False):
         (path for path in candidates if path.is_file()), candidates[0]))
     model = os.environ.get('ALEXANDRIA_WHISPER_CPP_MODEL')
     if not model:
-        model = (_get_multilingual_model(root) if multilingual
+        model = (_get_multilingual_model(root, least_tokens) if multilingual
                  else str(root/'models/whisper.cpp/ggml-small.en.bin'))
-    elif multilingual and not is_multilingual_whisper_cpp_model(model):
+    elif multilingual and not is_multilingual_whisper_cpp_model(model, least_tokens):
         model = ''
     return {'binary': binary, 'model': model,
             'available': os.path.isfile(binary) and os.access(binary, os.X_OK) and os.path.isfile(model)}

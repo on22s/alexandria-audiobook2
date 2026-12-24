@@ -14354,9 +14354,9 @@
       }
     },
     "/api/preparer/speaker_packages": {
-      "get": {
+      "post": {
         "description": "Say which packages for speaker detection the Preparer lacks. null means that this is unknown.",
-        "operationId": "preparer_speaker_packages_api_preparer_speaker_packages_get",
+        "operationId": "preparer_speaker_packages_api_preparer_speaker_packages_post",
         "responses": {
           "200": {
             "content": {

@@ -585,7 +585,8 @@ async def preparer_cancel():
     return _apply_preparer_cancel("preparer", "No preparer is currently running.")
 
 
-@router.get("/api/preparer/speaker_packages")
+# A POST, because it starts a program: request_origin.py lets any website send a GET.
+@router.post("/api/preparer/speaker_packages")
 def preparer_speaker_packages():
     """Say which packages for speaker detection the Preparer lacks. null means that this is unknown."""
     return {"missing": get_missing_preparer_packages(_resolve_preparer_interpreter())}

@@ -2403,12 +2403,11 @@
             });
         }
 
-        // List/download the dataset ZIPs produced by completed preparer runs.
         // The browser can restore an old choice that this computer cannot run.
         async function loadPreparerSpeakerPackages() {
             let missing = [];
             try {
-                missing = (await API.get('/api/preparer/speaker_packages')).missing || [];
+                missing = (await API.post('/api/preparer/speaker_packages', {})).missing || [];
             } catch (e) {
                 console.warn(e);
             }
@@ -2425,6 +2424,7 @@
             document.getElementById('prep-diarization-missing').hidden = !missing.length;
         }
 
+        // List/download the dataset ZIPs produced by completed preparer runs.
         async function loadPreparerOutputs() {
             const el = document.getElementById('preparer-outputs');
             if (!el) { return; }
