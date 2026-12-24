@@ -19811,6 +19811,7 @@
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_every_saved_book_still_exports"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_one_cancel_stops_the_export_in_both_readings"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_saved_books_export_through_the_real_route"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_former_reading_covers_every_file_and_every_take"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_other_readings_are_tried_only_for_a_script_that_needs_them"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_saved_layout_is_recognised"
   ]
