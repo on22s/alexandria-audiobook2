@@ -40,7 +40,7 @@ from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
 from alexandria_run_manifest import get_file_identity, list_unfinished_work
-from alexandria_zip_publication import (ensure_zip_archive_readable, ensure_zip_family_readable,
+from alexandria_zip_publication import (ensure_recovered_zip_folder, ensure_zip_archive_readable, ensure_zip_family_readable,
                                        get_zip_archive_family, ZipPublicationError)
 
 
@@ -365,13 +365,16 @@ def _is_output_name_used(name: str, files: set) -> bool:
     """Say whether a new dataset must not take this name. files has the comparison key of every name in the folder.
 
     A dataset of several volumes has no file with its own name, only "book_vol01.zip" and so on. The Preparer would
-    replace them, or refuse the name at the end of its work (see apply_zip_volume_set).
+    replace them, or refuse the name at the end of its work (see apply_zip_volume_set). A ZIP with a list of its own
+    is another dataset. One without a list can be an old volume, for example "book_SPEAKER_00.zip".
     """
     key = _get_preparer_name_key(name)
-    prefix = os.path.splitext(key)[0] + "_"
-    volume = r"\.zip$" if key + ".volumes.json" in files else r"_vol\d+\.zip$"
+    base, suffix = os.path.splitext(key)
+    listed = key + ".volumes.json" in files
     return key in files or any(
-        other.startswith(prefix) and re.search(volume, other, re.IGNORECASE) for other in files)
+        other.startswith(base + "_") and other.endswith(suffix) and not other.endswith(".json")
+        and (listed or other + ".volumes.json" not in files or re.search(r"_vol\d+$", os.path.splitext(other)[0]))
+        for other in files)
 
 
 def _get_unfinished_work_hint() -> str:
@@ -759,6 +762,10 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 state["tasks"][i]["status"] = "failed"
                 continue
 
+            # A stop can interrupt the exchange of the ZIP files. Until that is settled, no name beside them can be used.
+            for error in ensure_recovered_zip_folder(PREPARER_OUTPUT_DIR):
+                logger.error("Preparer ZIP recovery failed: %s", error)
+
             # Ensure unique filename across directory and current batch
             existing_outputs = set(chosen_outputs)
             if os.path.exists(PREPARER_OUTPUT_DIR):
@@ -784,7 +791,13 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             safe_output = candidate
 
             # --resume stops a book that has nothing to go on with, and a batch also has new books.
-            resume = request.resume and _has_unfinished_work(audio_path)
+            try:
+                resume = request.resume and _has_unfinished_work(audio_path)
+            except OSError as error:
+                logger.error("Preparer batch audio cannot be read: %s", error)
+                state["logs"].append(f"[{i+1}] Failed (the audio file cannot be read): {safe_audio_label}")
+                state["tasks"][i]["status"] = "failed"
+                continue
             if request.resume and not resume:
                 state["logs"].append(f"[{i+1}] No unfinished work for this book. It starts from the beginning.")
             cmd = get_preparer_command(

@@ -167,6 +167,58 @@ class PreparerBatchRouteTests(RouteCase):
             path.unlink()
         self.assertEqual(["three.zip"], get_names("three.wav"))
 
+    def test_a_dataset_without_a_volume_list_or_an_extension_is_not_replaced(self):
+        outputs = self.root / "outputs"
+        outputs.mkdir(exist_ok=True)
+
+        def get_name(output):
+            self.runs.clear()
+            tasks = [{"audio_filename": "one.wav", "output_filename": output}]
+            answer = self.client.post("/api/preparer/batch/upload_start",
+                                      data={"config_json": json.dumps({**SETTINGS, "tasks": tasks})},
+                                      files=[("audio_files", ("one.wav", b"one", "audio/wav"))])
+            self.assertEqual(200, answer.status_code, answer.text)
+            return self.runs[0][0][3]
+
+        # Another dataset has a list of its own, so its name does not count.
+        for name in ("old_SPEAKER_00.zip", "book_two.zip", "book_two.zip.volumes.json", "mine_vol01",
+                     "bookshelf_vol01.zip"):
+            (outputs / name).write_bytes(b"{}")
+        self.assertEqual(["old_1.zip", "book.zip", "mine_1"], [get_name(name) for name in ("old.zip", "book.zip", "mine")])
+
+    def test_a_stop_while_the_zips_are_published_does_not_lock_the_book(self):
+        """The volumes that are already in place look like another dataset, and no name beside them can be published."""
+        output, replace = self.root / "outputs/one.zip", os.replace
+        output.parent.mkdir(exist_ok=True)
+
+        def stop(source, target):
+            replace(source, target)
+            if "volumes-stage" in str(source):
+                raise SystemExit
+
+        names = ["one_vol01.zip", "one_vol02.zip"]
+        with patch.object(os, "replace", stop), patch.object(publication, "_recover_publication", side_effect=SystemExit), \
+                self.assertRaises(publication.ZipPublicationError):
+            with publication.apply_zip_volume_set(output, names) as stage:
+                for name in names:
+                    (stage / name).write_bytes(b"half")
+        self.assertTrue((output.parent / "one_vol01.zip").exists())
+        self.assertEqual("one.zip", self.get_runs(["one.wav"], SETTINGS, batch=True)[0][0][3])
+        self.assertEqual([], [path.name for path in output.parent.iterdir() if not path.name.endswith(".lock")])
+
+    def test_a_book_that_cannot_be_read_stops_only_itself(self):
+        def check(audio_path):
+            if audio_path.endswith("two.wav"):
+                raise PermissionError(13, "Permission denied", audio_path)
+            return True
+
+        self.stack.enter_context(patch.object(preparer, "_has_unfinished_work", check))
+        with self.assertLogs(preparer.logger, "ERROR"):
+            runs = self.get_runs(["one.wav", "two.wav", "three.wav"], {**SETTINGS, "resume": True}, batch=True)
+        self.assertEqual(["one.wav", "three.wav"], [command[1] for command, _, _ in runs])
+        self.assertEqual(["done", "failed", "done"], [task["status"] for task in self.state["batch_preparer"]["tasks"]])
+        self.assertNotIn(str(self.root), "\n".join(self.state["batch_preparer"]["logs"]))
+
     def test_a_second_tab_cannot_change_a_running_batch(self):
         second = []
         run_book = self.run_book
@@ -190,7 +242,9 @@ class PreparerBatchRouteTests(RouteCase):
             return preparer.HTTPException(400, "The model is gone") if len(checked) == 2 else None
 
         self.stack.enter_context(patch.object(preparer, "_revalidate_voicelab_paths", side_effect=check))
-        self.assertEqual(1, len(self.get_runs(["one.wav", "two.wav"], {**SETTINGS, "fallback_model": "small.gguf"}, batch=True)))
+        books = ["one.wav", "two.wav", "three.wav"]
+        self.assertEqual(1, len(self.get_runs(books, {**SETTINGS, "fallback_model": "small.gguf"}, batch=True)))
+        self.assertEqual(["done", "failed", "pending"], [task["status"] for task in self.state["batch_preparer"]["tasks"]])
         self.assertEqual(("model.gguf", "small.gguf", "llm.gguf"),
                          tuple(checked[0][name] for name in ("model", "fallback_model", "llm_model_path")))
         self.assertIn("Aborted: The model is gone", self.state["batch_preparer"]["logs"])

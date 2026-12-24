@@ -3,10 +3,13 @@
 The batch command and the ZIP publication are the real ones. Only the Preparer child is a stand-in: it publishes a new
 set of volumes the way the Preparer does.
 """
+from contextlib import contextmanager, suppress
+import errno
 import io
 import itertools
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -236,6 +239,62 @@ class DeletedDatasetTests(DeletedDatasetCase):
         self.assertFalse(self.run_batch(self.one, self.two))
         self.assertEqual([("two.wav", False)], self.started)
         self.assertEqual([str(self.one)], [row["file"] for row in self.results["failed"]])
+
+    @contextmanager
+    def unreadable_volumes(self, error):
+        """The drive with the ZIP volumes of the first book answers every question about them with this error."""
+        def get_answer(look):
+            def answer(path, *arguments, **options):
+                if re.search(r"_one_\w+_vol\d+\.zip\Z", str(path)):
+                    raise error
+                return look(path, *arguments, **options)
+            return answer
+
+        with patch.object(os, "stat", get_answer(os.stat)), patch.object(os, "lstat", get_answer(os.lstat)), \
+                patch.object(Path, "stat", get_answer(Path.stat)), patch.object(Path, "lstat", get_answer(Path.lstat)):
+            yield
+
+    def test_a_volume_that_cannot_be_read_now_is_not_gone(self):
+        """A drive that does not answer must not start hours of work that replaces the dataset."""
+        for code in (errno.EIO, errno.EACCES, errno.ESTALE):
+            with self.subTest(errno.errorcode[code]):
+                self.make_project()
+                self.volumes = 2
+                self.run_batch(self.one)
+                before = self.get_files()
+                with self.unreadable_volumes(OSError(code, "the drive does not answer")):
+                    self.assertFalse(self.run_batch(self.one, self.two))
+                self.assertEqual([("two.wav", False)], self.started)
+                self.assertIn("the drive does not answer", self.log)
+                self.assertLessEqual(before.items(), self.get_files().items(), "the dataset of the first book changed")
+
+    def test_a_stop_while_the_zips_are_exchanged_does_not_lock_the_book(self):
+        """The Preparer can stop between two moves of the ZIP files: a power cut, or Cancel."""
+        replace = os.replace
+        for volumes, moves in itertools.product((1, 2), range(1, 6)):
+            with self.subTest(volumes=volumes, moves=moves):
+                self.make_project()
+                self.volumes = volumes
+                self.run_batch(self.one)
+                output = str(self.get_zips(self.one)[0]).replace("_vol01", "")
+                names = [path.name for path in self.get_zips(self.one)]
+                done = []
+
+                def stop(source, target, moves=moves, done=done):
+                    if len(done) >= moves and "volumes-stage" in f"{source}{target}":
+                        raise SystemExit
+                    replace(source, target)
+                    done.extend(["move"] * ("volumes-stage" in f"{source}{target}"))
+
+                with patch.object(os, "replace", stop), patch.object(publication, "_recover_publication", side_effect=SystemExit), \
+                        suppress(publication.ZipPublicationError, SystemExit):
+                    with publication.apply_zip_volume_set(output, names) as stage:
+                        for name in names:
+                            (stage / name).write_bytes(b"new")
+                next(self.root.glob("*.complete.json")).unlink()
+                self.assertTrue(self.run_batch(self.one, self.two), self.log)
+                self.assertEqual(volumes, len(self.get_zips(self.one)))
+                self.assertEqual([], list(self.root.glob("*.pending.json")) + list(self.root.glob(".*.volumes-stage-*")))
 
     def test_the_message_comes_once_for_each_book(self):
         self.run_batch(self.one, self.two)
