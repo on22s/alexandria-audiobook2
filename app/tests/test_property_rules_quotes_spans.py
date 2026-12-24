@@ -745,28 +745,42 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         for sent in mp_texts:
             self.assertTrue(any(sent in chunk for chunk in pq_spoken), (sname, n_paras, sent, pq_spoken))
 
-    @known_bug('quote_region_misclassified')  # Open bug #3784 (fixed on fix/3784-3786-2928-auto-quotes): British single-quoted multi-paragraph speech forced to narration
+    @known_bug('quote_region_misclassified')  # Open bug #3784 (fixed on fix/3784-3786-2928-auto-quotes): British single-quoted long (>500-char) or multi-paragraph speech forced to narration
     @given(WORD_ST, WORD_ST, WORD_ST, WORD_ST, NAME_ST, VERB_ST)
     @example("harbor", "lantern", "bridge", "corridor", "Clara", "said")
-    def test_q6_british_single_multiparagraph_speech_issue_3784(self, w1, w2, w3, w4, speaker, verb):
-        """If this breaks, a British single-quoted speech spanning paragraphs switches to the narrator voice (#3784).
+    def test_q6_british_single_long_speech_issue_3784(self, w1, w2, w3, w4, speaker, verb):
+        """If this breaks, a British single-quoted speech over 500 characters or spanning paragraphs switches to the narrator voice (#3784).
 
-        Promise: app/pass_quality.py (fix/3784-3786-2928-auto-quotes #3784).
+        Promise: app/pass_quality.py (`iter_chunk_quote_analyses`, `validate_segment_quality`).
         """
+        sentence = f"I walked past the {w1} and saw the {w2} near the {w3} pier."
+        long_speech = " ".join([sentence] * 11)
+        self.assertGreater(len(long_speech), 500)
+        long_source = f"‘Good morning,’ {verb} {speaker}.\n\n‘{long_speech}’ Arthur asked."
+        long_reply = [
+            {"type": "SPOKEN", "text": "Good morning,"},
+            {"type": "NARRATOR", "text": f"{verb} {speaker}."},
+            {"type": "SPOKEN", "text": long_speech},
+            {"type": "NARRATOR", "text": "Arthur asked."},
+        ]
+        long_analysis = next(pq.iter_chunk_quote_analyses([long_source]))
+        long_rep = pq.validate_segment_quality(long_source, long_reply, quote_analysis=long_analysis, auto_quote_roles=True)
+        self.assertTrue(long_rep["passed"], long_rep.get("findings"))
+
         p0 = f"‘{w1.capitalize()} {w2} now.’ Arthur asked."
         s1 = f"{w3.capitalize()} {w4} stood by the pier."
         s2 = f"{w2.capitalize()} {w1} waited near the ferry,"
-        source = f"{p0}\n\n‘{s1}\n\n‘{s2}’ {speaker} {verb}."
-        reply = [
+        mp_source = f"{p0}\n\n‘{s1}\n\n‘{s2}’ {speaker} {verb}."
+        mp_reply = [
             {"type": "SPOKEN", "text": f"{w1.capitalize()} {w2} now."},
             {"type": "NARRATOR", "text": "Arthur asked."},
             {"type": "SPOKEN", "text": s1},
             {"type": "SPOKEN", "text": s2},
             {"type": "NARRATOR", "text": f"{speaker} {verb}."},
         ]
-        analysis = next(pq.iter_chunk_quote_analyses([source]))
-        rep = pq.validate_segment_quality(source, reply, quote_analysis=analysis, auto_quote_roles=True)
-        self.assertTrue(rep["passed"], rep.get("findings"))
+        mp_analysis = next(pq.iter_chunk_quote_analyses([mp_source]))
+        mp_rep = pq.validate_segment_quality(mp_source, mp_reply, quote_analysis=mp_analysis, auto_quote_roles=True)
+        self.assertTrue(mp_rep["passed"], mp_rep.get("findings"))
 
     @given(q7_clean_gate_case())
     def test_q7_pass_quality_accepts_right_reply_and_refuses_single_flip(self, case):

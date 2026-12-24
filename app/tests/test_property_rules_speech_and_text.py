@@ -605,6 +605,31 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         chunks = project.group_into_chunks(entries, max_chars=limit)
         self.assertEqual(expected_words, _extract_words(" ".join(c["text"] for c in chunks)))
 
+    @given(
+        FULL_NAME_ST,
+        st.lists(WORD_ST, min_size=3, max_size=3),
+        st.integers(100, 1500),
+    )
+    def test_t1_joined_rows_keep_trailing_pause_and_block_merge_past_it(self, speaker, words, pause_ms):
+        """If this breaks, merging two rows drops the trailing pause or merges the next line past that pause.
+
+        Promise: app/project.py (`group_into_chunks`).
+        """
+        sp_name = speaker.upper()
+        entries = [
+            {"speaker": sp_name, "text": f"{words[0].capitalize()} one."},
+            {"speaker": sp_name, "text": f"{words[1].capitalize()} two.", "pause_after": pause_ms},
+            {"speaker": sp_name, "text": f"{words[2].capitalize()} three."},
+        ]
+        chunks = project.group_into_chunks(entries, max_chars=500)
+        self.assertEqual(2, len(chunks), chunks)
+        self.assertEqual(pause_ms, chunks[0].get("pause_after"), chunks)
+        self.assertIsNone(chunks[1].get("pause_after"), chunks)
+        self.assertEqual(
+            _extract_words(" ".join(e["text"] for e in entries)),
+            _extract_words(" ".join(c["text"] for c in chunks)),
+        )
+
     @given(t2_long_line_case())
     def test_t2_spoken_words_of_cut_takes_equal_whole_line(self, case):
         """If this breaks, cutting a long line into multiple takes alters or drops spoken words at the split boundary.

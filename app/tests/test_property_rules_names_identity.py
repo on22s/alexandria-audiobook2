@@ -1,5 +1,11 @@
 """Hypothesis rules for speaker identity (R13-R18) and cast/name merging (N1-N7).
 
+N8 (equivalence between merging a whole cast at once vs across two incremental
+windows in ``cast_list.merge_cast_window``) is intentionally omitted: same-window
+alias-vs-name conflict refusal drops an alias that matches another row's
+canonical name in the same window, whereas splitting across two windows merges
+through the earlier alias (open product design question from REPORT_rules2.md).
+
 All inputs are synthetic and built from ``tests.property_rules_pools``. Expected
 person/role answers come from tables maintained outside the modules under test.
 Bounded and deterministic in CI via ``tests.hypothesis_profile``.
@@ -390,7 +396,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """Every property test in this module stays on the shared CI profile."""
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(13, len(configured), sorted(configured))
+        self.assertEqual(14, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -658,6 +664,22 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
             self.assertNotIn(shared, safe, ("safe proposals assigned ambiguous label", tag, kind, safe))
             for grp in _upper_groups_from_proposals(roster, safe):
                 self.assertFalse({a_can, b_can} <= grp, ("safe proposals joined", tag, kind, grp))
+
+    @given(
+        st.lists(st.sampled_from(PEOPLE), min_size=3, max_size=3, unique=True),
+        st.permutations([0, 1, 2]),
+    )
+    def test_n2_disputed_alias_claimed_by_three_people_stays_unassigned(self, trio, order):
+        """If this breaks, a third conflicting proposal wins a disputed alias that two earlier proposals already contested.
+
+        Promise: app/speaker_identity.py (`get_safe_alias_proposals`).
+        """
+        roster = [p.full.upper() for p in trio]
+        disputed = f"THE_{trio[0].surname.upper()}_GUIDE"
+        proposals = [{disputed: roster[i]} for i in order]
+        for flatten in (True, False):
+            safe = si.get_safe_alias_proposals(proposals, roster, flatten=flatten)
+            self.assertNotIn(disputed, safe, (order, flatten, safe))
 
     @given(chain_group_case())
     def test_n3_every_pair_in_merged_group_is_directly_allowed(self, case):

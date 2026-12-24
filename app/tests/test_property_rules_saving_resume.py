@@ -51,6 +51,7 @@ from generation_checkpoint_shards import (
     load_generation_shard_checkpoint,
 )
 from pass_quality import split_outer_quote_regions
+import source_upload_publication as sup
 import three_pass_generate as tp
 import utils
 from tests import hypothesis_profile
@@ -141,11 +142,34 @@ def _restore_tree(root: Path, snap: dict[str, bytes | None]) -> None:
             target.write_bytes(data)
 
 
-def _rel_if_inside(root: Path, raw_path) -> str | None:
+def _dir_for_fd(root: Path, dir_fd: int | None) -> Path | None:
+    if dir_fd is None:
+        return None
+    try:
+        info = os.fstat(dir_fd)
+    except OSError:
+        return None
+    for path in (root, *root.rglob("*")):
+        try:
+            if path.is_dir() and os.path.samestat(info, path.stat()):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def _rel_if_inside(root: Path, raw_path, *, dir_fd: int | None = None) -> str | None:
     if isinstance(raw_path, int):
         return None
     try:
-        resolved = Path(os.fspath(raw_path)).resolve()
+        path = Path(os.fspath(raw_path))
+        if dir_fd is not None and not path.is_absolute():
+            base = _dir_for_fd(root, dir_fd)
+            if base is None:
+                return None
+            resolved = (base / path).resolve()
+        else:
+            resolved = path.resolve()
         return resolved.relative_to(root).as_posix()
     except (OSError, TypeError, ValueError):
         return None
@@ -161,6 +185,8 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
     orig_path_mkdir = Path.mkdir
     orig_rmdir = os.rmdir
     orig_fsync = os.fsync
+    orig_move_excl = sup.move_source_upload_exclusively
+    orig_exchange = sup.exchange_source_upload_names
 
     ops: list[dict] = []
     step_snaps: list[dict[str, bytes | None]] = []
@@ -172,29 +198,51 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
         step_snaps.append(_snapshot_tree(root))
 
     def hooked_replace(src, dst, *args, **kwargs):
+        src_fd = kwargs.get("src_dir_fd")
+        dst_fd = kwargs.get("dst_dir_fd")
+        src_rel = _rel_if_inside(root, src, dir_fd=src_fd)
+        dst_rel = _rel_if_inside(root, dst, dir_fd=dst_fd)
         res = orig_replace(src, dst, *args, **kwargs)
-        rel = _rel_if_inside(root, dst)
-        if rel is not None:
-            _record("replace", rel, {"src": _rel_if_inside(root, src)})
+        if dst_rel is not None:
+            _record("replace", dst_rel, {"src": src_rel})
         return res
 
     def hooked_rename(src, dst, *args, **kwargs):
+        src_fd = kwargs.get("src_dir_fd")
+        dst_fd = kwargs.get("dst_dir_fd")
+        src_rel = _rel_if_inside(root, src, dir_fd=src_fd)
+        dst_rel = _rel_if_inside(root, dst, dir_fd=dst_fd)
         res = orig_rename(src, dst, *args, **kwargs)
-        rel = _rel_if_inside(root, dst)
-        if rel is not None:
-            _record("rename", rel, {"src": _rel_if_inside(root, src)})
+        if dst_rel is not None:
+            _record("rename", dst_rel, {"src": src_rel})
+        return res
+
+    def hooked_move_excl(src, dst, *, source_dir_fd=None, destination_dir_fd=None):
+        src_rel = _rel_if_inside(root, src, dir_fd=source_dir_fd)
+        dst_rel = _rel_if_inside(root, dst, dir_fd=destination_dir_fd)
+        res = orig_move_excl(src, dst, source_dir_fd=source_dir_fd, destination_dir_fd=destination_dir_fd)
+        if dst_rel is not None:
+            _record("replace", dst_rel, {"src": src_rel})
+        return res
+
+    def hooked_exchange(src, dst, *, source_dir_fd=None, destination_dir_fd=None):
+        src_rel = _rel_if_inside(root, src, dir_fd=source_dir_fd)
+        dst_rel = _rel_if_inside(root, dst, dir_fd=destination_dir_fd)
+        res = orig_exchange(src, dst, source_dir_fd=source_dir_fd, destination_dir_fd=destination_dir_fd)
+        if dst_rel is not None or src_rel is not None:
+            _record("exchange", dst_rel or src_rel, {"src": src_rel})
         return res
 
     def hooked_unlink(path, *args, **kwargs):
-        rel = _rel_if_inside(root, path)
+        rel = _rel_if_inside(root, path, dir_fd=kwargs.get("dir_fd"))
         res = orig_unlink(path, *args, **kwargs)
         if rel is not None:
             _record("unlink", rel)
         return res
 
     def hooked_mkdir(path, *args, **kwargs):
+        rel = _rel_if_inside(root, path, dir_fd=kwargs.get("dir_fd"))
         res = orig_mkdir(path, *args, **kwargs)
-        rel = _rel_if_inside(root, path)
         if rel is not None:
             _record("mkdir", rel)
         return res
@@ -207,7 +255,7 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
         return res
 
     def hooked_rmdir(path, *args, **kwargs):
-        rel = _rel_if_inside(root, path)
+        rel = _rel_if_inside(root, path, dir_fd=kwargs.get("dir_fd"))
         res = orig_rmdir(path, *args, **kwargs)
         if rel is not None:
             _record("rmdir", rel)
@@ -217,19 +265,36 @@ def _record_fs_ops_and_flushes(root: Path, work_fn):
         res = orig_fsync(fd)
         info = os.fstat(fd)  # a closed descriptor's number is used again, so ask the file itself
         for path in (root, *root.rglob("*")):
-            if os.path.samestat(info, path.stat()):
-                _record("fsync_dir" if path.is_dir() else "fsync_file", path.relative_to(root).as_posix())
-                break
+            try:
+                if os.path.samestat(info, path.stat()):
+                    _record("fsync_dir" if path.is_dir() else "fsync_file", path.relative_to(root).as_posix())
+                    break
+            except OSError:
+                continue
         return res
 
+    patched_dir_fd = set(os.supports_dir_fd)
+    for orig_fn, hooked_fn in (
+        (orig_replace, hooked_replace),
+        (orig_rename, hooked_rename),
+        (orig_unlink, hooked_unlink),
+        (orig_mkdir, hooked_mkdir),
+        (orig_rmdir, hooked_rmdir),
+    ):
+        if orig_fn in patched_dir_fd:
+            patched_dir_fd.add(hooked_fn)
+
     with (
-        patch("os.replace", side_effect=hooked_replace),
-        patch("os.rename", side_effect=hooked_rename),
-        patch("os.unlink", side_effect=hooked_unlink),
-        patch("os.mkdir", side_effect=hooked_mkdir),
+        patch.object(os, "replace", hooked_replace),
+        patch.object(os, "rename", hooked_rename),
+        patch.object(os, "unlink", hooked_unlink),
+        patch.object(os, "mkdir", hooked_mkdir),
         patch.object(Path, "mkdir", hooked_path_mkdir),
-        patch("os.rmdir", side_effect=hooked_rmdir),
-        patch("os.fsync", side_effect=hooked_fsync),
+        patch.object(os, "rmdir", hooked_rmdir),
+        patch.object(os, "fsync", hooked_fsync),
+        patch.object(os, "supports_dir_fd", patched_dir_fd),
+        patch.object(sup, "move_source_upload_exclusively", hooked_move_excl),
+        patch.object(sup, "exchange_source_upload_names", hooked_exchange),
     ):
         work_fn()
 
@@ -248,6 +313,21 @@ def _find_unflushed_files(trace: dict) -> list[str]:
             durable[rel] = durable.pop(op["src"], None)
             if durable[rel] != snap[rel]:
                 bad.append(f"{rel} was replaced before the new file was flushed")
+        elif op["kind"] == "exchange":
+            src = op["src"]
+            d_src, d_dst = durable.get(src), durable.get(rel)
+            if d_src is None:
+                durable.pop(rel, None)
+            else:
+                durable[rel] = d_src
+            if d_dst is None:
+                durable.pop(src, None)
+            else:
+                durable[src] = d_dst
+            if rel in snap and snap[rel] is not None and durable.get(rel) != snap[rel]:
+                bad.append(f"{rel} was exchanged before the new file was flushed")
+            if src in snap and snap[src] is not None and durable.get(src) != snap[src]:
+                bad.append(f"{src} was exchanged before the new file was flushed")
         elif op["kind"] == "unlink":
             durable.pop(rel, None)
     return bad + [f"{rel} was not flushed after its last write" for rel, data in trace["final_snap"].items()
@@ -631,6 +711,26 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 if sys.platform != "win32":  # Windows can't flush a folder
                     self.assertEqual([], _find_unflushed_dir_pairs(trace["ops"]))
 
+    def test_r3_book_state_transaction_flushes_journal_and_files(self):
+        """If this breaks, a power cut during a book switch can lose an unflushed book journal or staged file.
+
+        Promise: app/book_state_transaction.py (`apply_book_state_locked`, `_write_book_journal`).
+        """
+        with tempfile.TemporaryDirectory(prefix="aa2-r3-bst-") as d:
+            root = Path(d).resolve()
+            (root / "state.json").write_bytes(b'{"v": 0}')
+
+            def work():
+                with bst.ensure_book_state(root):
+                    bst.apply_book_state_locked(root, {"state.json": b'{"v": 1}'}, [])
+
+            trace = _record_fs_ops_and_flushes(root, work)
+            self.assertEqual([], _find_unflushed_files(trace))
+            self.assertTrue(
+                any(op["kind"] == "replace" and op["path"] == bst.JOURNAL for op in trace["ops"]),
+                "Expected journal publication replace to be traced",
+            )
+
     @known_bug('Unflushed mkdir before header replace')  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
     @given(word=st.sampled_from(WORDS))
     @example("harbor")
@@ -777,57 +877,129 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 st.sampled_from(LINES_POOL),
             ),
             min_size=2,
-            max_size=4,
+            max_size=3,
         ),
         stop_fraction=st.floats(min_value=0.0, max_value=0.99),
     )
     def test_r5_single_pass_shard_checkpoint_resume_same_book(self, paras, stop_fraction):
         """If this breaks, resuming a single-pass script run loses earlier chunks or pays for finished chunks twice.
 
-        Promise: app/generate_script.py:397-439,3085-3170.
+        Promise: app/generate_script.py (`main`, `load_generation_checkpoint`, `save_generation_checkpoint`).
         """
-        chunks = [_build_synthetic_book([p]) for p in paras]
-        source = "\n\n".join(chunks)
-        params = LLMGenParams(max_tokens=500, structured_output="off")
-        fp = gs.get_generation_fingerprint(source, chunks, "fixture", "http://local", params, 90)
+        source = _build_synthetic_book(paras)
+        chunks = gs.split_into_chunks(source, max_size=90)
+        self.assertGreaterEqual(len(chunks), 2)
         stop_chunk = max(1, min(len(chunks), int(stop_fraction * len(chunks)) + 1))
 
-        def run_loop(output_path: str, call_log: Path, stop_at: int | None):
-            accepted = gs.load_generation_checkpoint(output_path, fp)
-            writer = gs.GenerationCheckpointShards(gs.get_generation_checkpoint_path(output_path), fp)
-            all_entries = [e for item in accepted for e in item["entries"]]
-            for i, _chunk in enumerate(chunks, 1):
-                if i <= len(accepted):
-                    continue
+        def _make_single_pass_client(call_log: Path, stop_at: int | None):
+            def _infer_speaker(text: str, full_chunk: str) -> str:
+                for sp in SPEAKERS_POOL:
+                    if sp.title() in text or sp in text:
+                        return sp
+                for sp in SPEAKERS_POOL:
+                    if sp.title() in full_chunk or sp in full_chunk:
+                        return sp
+                return SPEAKERS_POOL[0]
+
+            def create(**kwargs):
+                messages = kwargs.get("messages", [])
+                user = messages[-1]["content"] if messages else ""
+                chunk_text = user.split("SOURCE:\n", 1)[-1].strip()
+                key = hashlib.sha256(chunk_text.encode("utf-8")).hexdigest()[:16]
                 with call_log.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"chunk": i}) + "\n")
-                if stop_at is not None and i == stop_at:
-                    return None
-                sp = paras[i - 1][0]
-                entries = [
-                    {"speaker": "NARRATOR", "text": f"{sp.title()} paused near pillar {i}.", "instruct": "Neutral."},
-                    {"speaker": sp, "text": paras[i - 1][2], "instruct": "Steady."},
+                    fh.write(json.dumps({"chunk": key}) + "\n")
+                    fh.flush()
+                count = len(_read_external_calls(call_log))
+                if stop_at is not None and count >= stop_at:
+                    raise _SimulatedAppStop(stop_at)
+                regions = [
+                    r for r in split_outer_quote_regions(chunk_text)
+                    if r.get("text", "").strip()
                 ]
-                all_entries.extend(entries)
-                accepted.append({
-                    "chunk_number": i,
-                    "source_sha256": fp["chunk_sha256"][i - 1],
-                    "entries": entries,
-                    "quality": {"passed": True},
-                    "near_miss_accepted": False,
-                })
-                gs.save_generation_checkpoint(output_path, fp, accepted, writer=writer)
-            return all_entries
+                payload = [
+                    {
+                        "speaker": "NARRATOR" if r["type"] != "SPOKEN" else _infer_speaker(r["text"], chunk_text),
+                        "text": r["text"],
+                        "instruct": "Neutral." if r["type"] != "SPOKEN" else "Steady.",
+                    }
+                    for r in regions
+                ] or [{"speaker": "NARRATOR", "text": chunk_text, "instruct": "Neutral."}]
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)), finish_reason="stop")],
+                    usage=None,
+                )
+
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        def _run_main(run_dir: Path, output_path: Path, call_log: Path, stop_at: int | None):
+            src_path = run_dir / "book.txt"
+            src_path.write_text(source, encoding="utf-8")
+            cfg = {
+                "llm_mode": "local",
+                "llm": {"base_url": "http://local", "api_key": "local", "model_name": "fixture", "structured_output": "off"},
+                "generation": {"max_tokens": 500},
+                "prompts": {"system_prompt": "Fixture.", "user_prompt": "{context}\nSOURCE:\n{chunk}"},
+            }
+            (run_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            client = _make_single_pass_client(call_log, stop_at)
+            with (
+                patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(run_dir)}),
+                patch.object(sys, "argv", ["generate_script.py", str(src_path), "--output", str(output_path), "--chunk-size", "90"]),
+                patch("attribution_adapter.check_adapter", return_value=(True, "ok")),
+                patch.object(gs, "ensure_ideal_settings", return_value=(False, {"context_length": 32768, "parallel": 1}, "ok")),
+                patch.object(gs, "make_run_client", return_value=client),
+                patch.object(gs, "get_response_log_path", side_effect=lambda name="llm_responses.log": str(run_dir / name)),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                try:
+                    gs.main()
+                    return True, json.loads(output_path.read_text(encoding="utf-8"))
+                except _SimulatedAppStop:
+                    return False, None
 
         with tempfile.TemporaryDirectory(prefix="aa2-r5-sp-") as d:
-            base = run_loop(str(Path(d) / "base.json"), Path(d) / "base.jsonl", None)
-            out = str(Path(d) / "res.json")
-            log = Path(d) / "res.jsonl"
-            self.assertIsNone(run_loop(out, log, stop_chunk))
-            resumed = run_loop(out, log, None)
-            calls = _read_external_calls(log)
-        self.assertEqual(base, resumed)
-        self.assertEqual(len(chunks) + 1, len(calls))
+            base_dir = Path(d) / "base"
+            res_dir = Path(d) / "res"
+            base_dir.mkdir()
+            res_dir.mkdir()
+            base_log = base_dir / "base.jsonl"
+            ok_b, base_book = _run_main(base_dir, base_dir / "annotated_script.json", base_log, None)
+            self.assertTrue(ok_b)
+            base_calls = _read_external_calls(base_log)
+
+            res_out = res_dir / "annotated_script.json"
+            res_log = res_dir / "res.jsonl"
+            ok1, _ = _run_main(res_dir, res_out, res_log, stop_chunk)
+            self.assertFalse(ok1)
+            ok2, resumed_book = _run_main(res_dir, res_out, res_log, None)
+            self.assertTrue(ok2)
+            all_calls = _read_external_calls(res_log)
+        self.assertEqual(base_book, resumed_book)
+        self.assertEqual(len(base_calls) + 1, len(all_calls))
+
+    @given(words=st.lists(st.sampled_from(WORDS), min_size=2, max_size=4))
+    def test_r5_checkpoint_shards_appends_in_place_without_new_folder(self, words):
+        """If this breaks, incremental single-pass checkpoint saves write a brand-new shard folder on every chunk.
+
+        Promise: app/generation_checkpoint_shards.py (`GenerationCheckpointShards.save_chunks`).
+        """
+        fp = {"chunk_sha256": [hashlib.sha256(w.encode("utf-8")).hexdigest() for w in words]}
+        chunks = [
+            {"entries": [{"speaker": "CLARA", "text": f"{w}."}], "source_sha256": h, "quality": {"passed": True}}
+            for w, h in zip(words, fp["chunk_sha256"], strict=True)
+        ]
+        with tempfile.TemporaryDirectory(prefix="aa2-r5-shapp-") as d:
+            root = Path(d).resolve()
+            cp = root / "cp.json"
+            writer = GenerationCheckpointShards(cp, fp)
+            writer.save_chunks(chunks[:1])
+            first_dir = writer.directory
+            self.assertIsNotNone(first_dir)
+            for count in range(2, len(chunks) + 1):
+                writer.save_chunks(chunks[:count])
+                self.assertEqual(first_dir, writer.directory)
+            self.assertEqual(1, len(list(root.glob("cp.json.parts-*"))))
+            self.assertEqual(chunks, load_generation_shard_checkpoint(cp)["accepted_chunks"])
 
     @given(
         mode=st.sampled_from(("empty", "truncate", "flip")),
