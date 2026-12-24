@@ -29,7 +29,7 @@ from core import (
     check_global_gpu_lock,
     claim_gpu_task, reserve_background_task, register_claimed_background_task,
     release_gpu_task_claim,
-    process_state,
+    process_state, set_running_task_flag,
 )
 from utils import secure_filename
 from diagnostics import redact_text
@@ -487,7 +487,7 @@ def _apply_preparer_cancel(task_name, idle_detail):
     state = process_state[task_name]
     if not state["running"]:
         raise HTTPException(status_code=400, detail=idle_detail)
-    state["cancel"] = True
+    set_running_task_flag(state, "cancel")
     proc = state.get("process")
     if proc and proc.poll() is None:
         try:

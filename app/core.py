@@ -46,7 +46,8 @@ from hf_utils import fetch_builtin_manifest, get_local_builtin_manifest, is_adap
 from run_history import finish_run, prune_runs, record_artifact, start_run
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
-                            ensure_task_resources_available, TaskOwnershipBusy)
+                            ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
+                            TaskResourceBusy)
 from file_access import get_task_failure_text
 from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
                             get_safe_file_name, record_failure)
@@ -940,8 +941,11 @@ def get_task_lifecycle(task_name, states=None):
                 'worker_pending': True}
     retained = bool(state.get('_windows_cleanup_failed'))
     running = is_task_running(task_name, states=states) and not retained
+    status = state.get('status')
+    if state.get('stopped_by_cancel') and not running and status in (None, 'idle', 'running'):
+        status = 'cancelled'
     return {'running': running, 'ownership_unconfirmed': retained,
-            'status': 'failed' if retained else state.get('status') or ('running' if running else 'idle')}
+            'status': 'failed' if retained else status or ('running' if running else 'idle')}
 
 
 def check_global_gpu_lock(new_task_name: str, *, cpu_only=False, llm_on_gpu=None):
@@ -990,6 +994,11 @@ def get_saved_book_destination_path(path):
     return get_task_resource_path(path)
 
 
+def raise_task_admission_busy(error):
+    """The one refusal when another step kept the admission lock for the whole wait (#3912)."""
+    raise AppError(409, 'Alexandria is still busy with another step, such as opening a book. Nothing was changed. Try again in a moment.', key='error.task.admission_busy') from error
+
+
 @contextmanager
 def ensure_saved_book_destination_available(path):
     """Reserve a snapshot destination without holding the task mutex on I/O."""
@@ -1010,8 +1019,12 @@ def ensure_saved_book_destination_available(path):
         try:
             with ensure_task_resources_available(DATA_DIR, ('batch_review',), (destination,), mutation_timeout=10):
                 yield
+        except TaskAdmissionBusy as error:
+            raise_task_admission_busy(error)
+        except TaskResourceBusy as error:
+            raise AppError(409, 'Another save of this book is still running. Wait for it to finish, then try again.', key='error.book.save_running') from error
         except TaskOwnershipBusy as error:
-            raise AppError(409, 'This saved book is owned by batch review or another save. Wait for it to finish or cancel it.', key='error.book.owned_or_saving') from error
+            raise AppError(409, 'This saved book is owned by batch review. Wait for it to finish or cancel it.', key='error.book.owned_by_batch_review') from error
     finally:
         with _gpu_lock:
             remaining = _saved_book_publications[destination] - 1
@@ -1068,9 +1081,38 @@ def _reap_gpu_leases():
 _AUDIO_LIFECYCLE_FIELDS = ('status', 'error')
 
 
+def _apply_stopped_task_flags(state):
+    """A stopped job is neither paused nor being cancelled (#3943).
+
+    The caller has set running=False already; see set_running_task_flag. A job
+    that reports no end of its own keeps the fact that it was cancelled, which
+    only the flag told before. Status readers hold this same dict.
+    """
+    if state.get('cancel') and state.get('status') in (None, 'idle', 'running'):
+        state['stopped_by_cancel'] = True
+    for flag in ('paused', 'cancel'):
+        if flag in state:
+            state[flag] = False
+
+
+def set_running_task_flag(state, flag):
+    """Set `paused` or `cancel`; -> False when the job has stopped, whose flags stay clear.
+
+    Set first and look second, while a job that ends does it the other way
+    round: whichever comes last sees the other. So this needs no lock, and
+    callers may hold _gpu_lock.
+    """
+    state[flag] = True
+    if state.get('running'):
+        return True
+    state[flag] = False
+    return False
+
+
 def _publish_task_claim_state(task_name, cpu_only, owner=None):
     """Initialize the live task entry while holding the admission mutex."""
     state = process_state[task_name]
+    state.pop('stopped_by_cancel', None)
     if task_name == 'nicknames':
         state.pop('discovered_aliases', None)
     if "cancel" in state:
@@ -1244,6 +1286,7 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                     if start_reaper:
                         threading.Thread(target=_reap_gpu_leases, daemon=True).start()
                 state.update(running=False, status='failed')
+                _apply_stopped_task_flags(state)
                 return False
             if state.pop('_windows_cleanup_failed', False):
                 state.update(process=None, pid=None, processes=[])
@@ -1265,6 +1308,7 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                             state[key] = prior[key]
                         else:
                             state.pop(key, None)
+            _apply_stopped_task_flags(state)
         _task_claims.pop(task_name, None)
         handle = _gpu_leases.pop(task_name, None)
         try:
@@ -1861,7 +1905,8 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
     proc = state.get("process")
     _resume_if_paused(state, proc)
 
-    state["cancel"] = True
+    if not set_running_task_flag(state, "cancel"):
+        raise HTTPException(status_code=400, detail=exited_msg)
     pid = state.get("pid")
     if not pid:
         # Pre-Popen race window: flag is checked by run_process immediately after Popen
@@ -1888,7 +1933,7 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
 
 def _batch_cancel_helper(state_key: str):
     state = process_state[state_key]
-    state["cancel"] = True
+    set_running_task_flag(state, "cancel")
     processes = list(state.get("processes") or ([state.get("process")] if state.get("process") else []))
     for proc in processes:
         _resume_if_paused(state, proc)
@@ -2382,6 +2427,8 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 state["process"] = None
             if state.get("pid") == process.pid:
                 state["pid"] = None
+            if state.get("paused") and not state.get("processes") and state.get("process") is None:
+                state["paused"] = False  # the paused worker is gone; a batch goes on with the next book
             if reader is not None and reader.is_alive():
                 reader.join(timeout=1)
             if process.stdout is not None and (reader is None or not reader.is_alive()):
@@ -3286,7 +3333,8 @@ def _pause_task(state_key: str, not_running_msg: str, starting_up_msg: str, log_
         raise HTTPException(status_code=503, detail=starting_up_msg)
     for proc in processes:
         _posix_signal(proc, "SIGSTOP")
-    state["paused"] = True
+    if not set_running_task_flag(state, "paused"):
+        raise HTTPException(status_code=400, detail=not_running_msg)
     state["logs"].append(f"[PAUSED] {log_label} paused.")
     return {"status": "paused"}
 

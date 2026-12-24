@@ -25,7 +25,7 @@ from core import (
     check_global_gpu_lock,
     claim_gpu_task, reserve_background_task, start_claimed_task_thread,
     release_gpu_task_claim,
-    process_state, is_task_running, get_task_lifecycle,
+    process_state, is_task_running, get_task_lifecycle, set_running_task_flag,
     project_manager,
 )
 from dataset_metadata import get_sample_log_summary
@@ -33,7 +33,8 @@ from dataset_publication import apply_dataset_publication
 from file_access import get_task_failure_text
 from review_startup import get_exception_evidence, get_safe_error, get_safe_file_name
 from utils import atomic_json_write
-from task_ownership import ensure_task_resources_available, TaskOwnershipBusy
+from task_ownership import (ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
+                            TaskResourceBusy)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -125,6 +126,10 @@ def ensure_builder_project_mutation(name, detail):
             with ensure_task_resources_available(core.DATA_DIR, ('dataset_builder',),
                                                   (_get_builder_project_key(name),), mutation_timeout=10):
                 yield
+        except TaskAdmissionBusy as error:
+            core.raise_task_admission_busy(error)
+        except TaskResourceBusy as error:
+            raise AppError(409, 'Another change of this dataset is still running. Try again in a moment.', key='error.dataset.change_running') from error
         except TaskOwnershipBusy as error:
             raise HTTPException(status_code=409, detail=detail) from error
 
@@ -958,7 +963,7 @@ async def dataset_builder_cancel(name: Optional[str] = None):
         activity = get_builder_activity(safe_name) if safe_name is not None else None
         busy = activity["busy"] if activity is not None else is_task_running("dataset_builder", states=process_state)
         if busy:
-            process_state["dataset_builder"]["cancel"] = True
+            set_running_task_flag(process_state["dataset_builder"], "cancel")
             return {"status": "cancelling"}
         return {"status": "not_running"}
 

@@ -593,7 +593,6 @@ class JobsOpenBugTests(unittest.TestCase):
         finally:
             session.close()
 
-    @known_bug('still reports paused=True')  # #3943: a paused worker that dies leaves paused=True
     @given(start_over=st.booleans())
     @example(False)
     def test_paused_worker_death_clears_paused_flag_issue_3943(self, start_over):
@@ -626,7 +625,6 @@ class JobsOpenBugTests(unittest.TestCase):
         finally:
             machine.teardown()
 
-    @known_bug('still reports cancel=True')  # #3943: a cancelled single-line render leaves cancel=True
     @given(chunk_idx=st.integers(0, 2))
     @example(0)
     def test_single_chunk_cancel_clears_cancel_flag_on_exit_issue_3943(self, chunk_idx):

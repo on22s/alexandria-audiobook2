@@ -75,7 +75,7 @@ from core import (
     check_global_gpu_lock,
     claim_gpu_task, schedule_claimed_background_task,
     reserve_background_task, register_claimed_background_task, release_gpu_task_claim,
-    process_state, is_task_running, update_claimed_task_state,
+    process_state, is_task_running, set_running_task_flag, update_claimed_task_state,
     project_manager,
 )
 from generation_checkpoint_deltas import load_generation_checkpoint_document
@@ -334,7 +334,7 @@ def audition_take_snapshot(version: Annotated[str, PathParameter(pattern=r"^[0-9
 async def cancel_word_timing():
     if not process_state['word_timing'].get('running'):
         raise HTTPException(status_code=400, detail='No word-timing task is running.')
-    process_state['word_timing']['cancel'] = True
+    set_running_task_flag(process_state['word_timing'], 'cancel')
     return {'status': 'cancellation requested'}
 
 
@@ -3919,7 +3919,7 @@ def _apply_audio_cancel():
     """Cancel ongoing audio generation and reset in-progress chunks."""
     def request_owned_cancel():
         if is_task_running("audio", process_state):
-            process_state["audio"]["cancel"] = True
+            set_running_task_flag(process_state["audio"], "cancel")
             process_state["audio"]["logs"].append("[CANCEL] Cancellation requested")
             return {"status": "cancelling"}
         return None
@@ -4086,7 +4086,7 @@ async def cancel_report_explanation(request: ReportExplanationCancelRequest):
     state = process_state["report_explanation"]
     if not state["running"] or state.get("run_id") != request.run_id:
         raise HTTPException(status_code=409, detail="This explanation run is no longer active")
-    state["cancel"] = True
+    set_running_task_flag(state, "cancel")
     return {"status":"cancel_requested"}
 
 
