@@ -2724,7 +2724,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
 
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
                                       continued_starts, blank_line_paras=False,
-                                      blank_lines=blank_lines):
+                                      spacing=spacing, blank_lines=blank_lines):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2737,6 +2737,21 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 n = len(seg)
                 if n < 2:
                     return []
+                if (spacing == 0 and n % 2 == 0
+                        and all(
+                            _is_inner_space(text[seg[k] + 1]) and _is_inner_space(text[seg[k + 1] - 1])
+                            and (is_spaced_punct_pair(seg[k], seg[k + 1])
+                                 or (seg[k] > 0 and seg[k + 1] + 1 < len(text)
+                                     and not (text[seg[k] - 1].isascii() and text[seg[k + 1] + 1].isascii())))
+                            for k in range(0, n, 2)
+                        )):
+                    # Spaced-quote segment with no edge signal (e.g. Thai/CJK/French).
+                    out = []
+                    for k in range(0, n, 2):
+                        a, b = seg[k], seg[k + 1]
+                        if b - a > 1 and (is_opener_shaped(text, a) or _is_unbroken(stops, a, b)):
+                            out.append((a + 1, b))
+                    return out
 
                 shapes = [mark_shape(p, line_starts) for p in seg]
                 if n >= 4 and 2 * shapes.count(_SHAPE_NEUTRAL) > n:
