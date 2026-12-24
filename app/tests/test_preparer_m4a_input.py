@@ -145,6 +145,52 @@ class PreparerM4aInputTests(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
+    def test_annotate_phase_recreates_missing_m4a_scratch_through_ffmpeg_without_librosa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cwd = Path.cwd()
+            os.chdir(tmp)
+            recreated = []
+
+            def fake_annotate(word_segments, model_path, chunk_size, scratch_path, **kwargs):
+                info = sf.info(scratch_path)
+                recreated.append((info.samplerate, info.channels, info.duration))
+                return []
+
+            try:
+                audio = Path(tmp) / "short.m4a"
+                model = Path(tmp) / "model.gguf"
+                output = Path(tmp) / "out.zip"
+                _make_synthetic_m4a(audio, duration=2.0)
+                model.write_bytes(b"fixture")
+                temp_dir = Path("dataset_temp")
+                temp_dir.mkdir()
+                (temp_dir / "asr_segments.json").write_text(
+                    '{"detected_lang": "en", "word_segments": [{"word": "hello", "start": 0.0, "end": 0.5}]}',
+                    encoding="utf-8",
+                )
+                with patch.object(sys, "argv", [
+                        "preparer", "--audio", str(audio), "--model", str(model),
+                        "--output", str(output), "--phase", "annotate", "--resume"]), \
+                     patch.object(preparer, "LLAMA_CPP_AVAILABLE", True), \
+                     patch.object(preparer, "acquire_run_lock", return_value=1), \
+                     patch.object(preparer, "ensure_preparer_logging", return_value="fixture.log"), \
+                     patch.object(preparer, "get_run_identity", return_value={"audio": "m4a"}), \
+                     patch.object(preparer, "ensure_run_manifest"), \
+                     patch.object(preparer, "is_verified_artifact", side_effect=lambda _d, _i, name, _p: name == "asr"), \
+                     patch.object(preparer, "validate_scratch_path"), \
+                     patch.object(preparer, "mark_artifact_complete"), \
+                     patch.object(preparer, "_lazy_import_librosa",
+                                  side_effect=AssertionError("must not call librosa for m4a")), \
+                     patch.object(preparer, "annotate_chunks", side_effect=fake_annotate), \
+                     patch.object(preparer, "_create_zip_dataset"):
+                    rc = preparer.main()
+                self.assertEqual(0, rc)
+                self.assertEqual(1, len(recreated))
+                self.assertEqual((24000, 1), recreated[0][:2])
+                self.assertGreater(recreated[0][2], 1.5)
+            finally:
+                os.chdir(old_cwd)
+
     def test_a_cut_m4a_says_how_much_is_missing(self):
         for expected, decoded, warns in ((30.0, 14.8, True), (30.0, 29.9, False), (0.0, 30.0, False),
                                          (36000.0, 35990.0, False), (36000.0, 30000.0, True)):
@@ -152,6 +198,108 @@ class PreparerM4aInputTests(unittest.TestCase):
                  patch.object(preparer.logger, "warning") as warning:
                 preparer.warn_if_audio_is_cut(expected, decoded)
                 self.assertEqual(warns, warning.called)
+
+    def test_good_vbr_mp3_without_xing_ogg_and_m4a_edit_list_do_not_warn_as_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sr = 44100
+            quiet = np.zeros(2 * sr, dtype=np.float32)
+            t = np.arange(8 * sr) / sr
+            rng = np.random.default_rng(7)
+            rich = (0.2 * np.sin(2 * np.pi * 300 * t) + 0.15 * rng.standard_normal(len(t))).astype(np.float32)
+            ref = root / "ref.wav"
+            sf.write(str(ref), np.concatenate([quiet, rich]), sr, subtype="PCM_16")
+
+            vbr_noxing = root / "vbr_noxing.mp3"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", str(ref), "-c:a", "libmp3lame", "-q:a", "4", "-write_xing", "0", str(vbr_noxing)],
+                check=True,
+            )
+            ogg = root / "good.ogg"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", str(ref), "-c:a", "libvorbis", "-q:a", "4", str(ogg)],
+                check=True,
+            )
+            m4a_src = root / "good.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", str(ref), "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(m4a_src)],
+                check=True,
+            )
+            m4a_elst = root / "good_elst.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", str(m4a_src), "-ss", "0.5", "-c:a", "copy", "-movflags", "+faststart", str(m4a_elst)],
+                check=True,
+            )
+            self.assertTrue(preparer._is_mp3_without_duration_header(str(vbr_noxing)))
+            self.assertFalse(preparer._is_mp3_without_duration_header(str(ogg)))
+            self.assertFalse(preparer._is_mp3_without_duration_header(str(m4a_elst)))
+
+            # Even when libsndfile overestimates the Xing-less VBR MP3, warn_if_audio_is_cut stays silent.
+            with patch.object(preparer.logger, "warning") as warning:
+                preparer.warn_if_audio_is_cut(sf.info(str(vbr_noxing)).duration, 10.0, str(vbr_noxing))
+                preparer.warn_if_audio_is_cut(sf.info(str(ogg)).duration, 10.0, str(ogg))
+                preparer.warn_if_audio_is_cut(preparer._probe_audio_with_ffprobe(str(m4a_elst))[1], 9.49, str(m4a_elst))
+                warning.assert_not_called()
+
+            # A real MP3 with a Xing header still warns when cut.
+            mp3_xing = root / "with_xing.mp3"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-i", str(ref), "-c:a", "libmp3lame", "-b:a", "96k", str(mp3_xing)],
+                check=True,
+            )
+            cut_mp3 = root / "cut_xing.mp3"
+            raw = mp3_xing.read_bytes()
+            cut_mp3.write_bytes(raw[: len(raw) // 2])
+            self.assertFalse(preparer._is_mp3_without_duration_header(str(cut_mp3)))
+            with patch.object(preparer.logger, "warning") as warning:
+                preparer.warn_if_audio_is_cut(10.0, 5.0, str(cut_mp3))
+                warning.assert_called_once()
+
+    def test_cut_m4a_warning_reaches_preparer_tab_log(self):
+        import core
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            full_m4a = root / "full.m4a"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+                    "-c:a", "aac", "-movflags", "+faststart", "-f", "ipod", str(full_m4a),
+                ],
+                check=True,
+            )
+            cut_m4a = root / "cut.m4a"
+            raw = full_m4a.read_bytes()
+            cut_m4a.write_bytes(raw[: len(raw) // 2])
+            runner = root / "run_asr_cut.py"
+            runner.write_text(
+                "import sys\n"
+                "from unittest.mock import patch\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "import alexandria_preparer_rocm_compatible as p\n"
+                "def fake(samples, *a, **k): return ([{'word':'hi','start':0.0,'end':0.5,'confidence':1.0}], 'en')\n"
+                "with patch.object(p, '_lazy_import_torch'), \\\n"
+                "     patch.object(p, 'resolve_cuda_device', return_value='cpu'), \\\n"
+                "     patch.object(p, 'log_torch_info'), \\\n"
+                "     patch.object(p, 'choose_and_transcribe', side_effect=fake), \\\n"
+                "     patch.object(p, 'clear_vram'):\n"
+                "    sys.exit(p.main())\n",
+                encoding="utf-8",
+            )
+            state = {"running": True, "logs": [], "status": "running", "cancel": False, "process": None}
+            rc, _ = core._stream_subprocess_to_logs(
+                [sys.executable, "-u", str(runner), "--audio", str(cut_m4a), "--phase", "asr"],
+                str(root), state,
+            )
+            self.assertEqual(0, rc)
+            matched = [line for line in state["logs"] if "could be read" in line]
+            self.assertTrue(matched, state["logs"])
+            self.assertIn("of 10.0s", matched[0])
 
     def test_two_audio_streams_use_the_stream_that_was_checked(self):
         with tempfile.TemporaryDirectory() as tmp:

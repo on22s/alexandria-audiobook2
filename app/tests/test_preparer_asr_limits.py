@@ -98,7 +98,7 @@ class PreparerAsrLimitTests(unittest.TestCase):
                         if handler not in existing_handlers:
                             preparer.logger.removeHandler(handler)
                             handler.close()
-                mocks['warn_if_audio_is_cut'].assert_called_once_with(90.0,60.0)
+                mocks['warn_if_audio_is_cut'].assert_called_once_with(90.0,60.0,str(audio))
                 wanted=60 if mode=='unlimited' else 30
                 self.assertTrue(spans)
                 self.assertTrue(all(duration==wanted for _name,duration,_hint in spans),spans)

@@ -529,8 +529,49 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     return get_decoded_audio_memmap(asr_path)
 
 
-def warn_if_audio_is_cut(expected_seconds, decoded_seconds):
-    """Say when ffmpeg read clearly less audio than the file header promises."""
+def _is_mp3_without_duration_header(path) -> bool:
+    """True for an MP3 that lacks Xing/Info/VBRI duration headers.
+
+    Without one of those tags, libsndfile and ffprobe guess duration from the
+    first frame's bitrate, which can overestimate a good VBR MP3 that starts
+    with silence.
+    """
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(10)
+            if len(head) < 4:
+                return False
+            if head[:4] in (b"RIFF", b"RF64", b"fLaC", b"OggS", b"FORM", b"riff"):
+                return False
+            if len(head) >= 8 and head[4:8] == b"ftyp":
+                return False
+            offset = 0
+            if len(head) == 10 and head[:3] == b"ID3":
+                size = (
+                    ((head[6] & 0x7F) << 21)
+                    | ((head[7] & 0x7F) << 14)
+                    | ((head[8] & 0x7F) << 7)
+                    | (head[9] & 0x7F)
+                )
+                footer = 10 if (head[5] & 0x10) else 0
+                offset = 10 + size + footer
+            handle.seek(offset)
+            chunk = handle.read(2048).lstrip(b"\x00")
+    except OSError:
+        return False
+    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0:
+        return False
+    if ((chunk[1] >> 1) & 0x03) == 0:
+        return False
+    return not any(marker in chunk[:1500] for marker in (b"Xing", b"Info", b"VBRI"))
+
+
+def warn_if_audio_is_cut(expected_seconds, decoded_seconds, src_path=None):
+    """Say when decoding read clearly less audio than the file header promises."""
+    if not expected_seconds or expected_seconds <= 0:
+        return
+    if src_path is not None and _is_mp3_without_duration_header(src_path):
+        return
     missing = expected_seconds - decoded_seconds
     if missing > max(2.0, expected_seconds * 0.01):
         logger.warning(
@@ -3719,7 +3760,7 @@ def main():
                 scratch_size_mb = os.path.getsize(audio_24k_scratch) / (1024 * 1024)
                 logger.info(f"  ├─ Scratch audio: {audio_24k_scratch} ({scratch_size_mb:.1f} MB, PCM_16) - freed from RAM")
 
-            warn_if_audio_is_cut(expected_duration, duration_secs)
+            warn_if_audio_is_cut(expected_duration, duration_secs, args.audio)
             mark_artifact_complete(temp_dir, run_identity, 'scratch', audio_24k_path)
             progress.complete()
 
