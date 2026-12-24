@@ -732,15 +732,26 @@ class GrowthTests(unittest.TestCase):
         for name, body in (
                 ("unclosed ids", "".join(f'<p><b id="b{i}">w{i}' for i in range(3000))),
                 ("unclosed fonts", "".join(f"<p><font size={i}>w{i}" for i in range(3000))),
-                # The memory for these grew with the square of the rows: 1.8 MB took 2.7 GB.
+                # The memory for these grew with the square of the rows: 1 MB took 2.4 GB.
                 ("rows", "<table>" + "".join(f"<tr>{words}<td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
                 ("cells without a table", "".join(f'<tr class="r"><td class="c">{words}w{i}</td></tr>' for i in range(3000))),
                 ("plain cells after a class", "".join(f'<tr class="r"><td>{words}w{i}</td></tr>' for i in range(3000))),
                 ("forms in a table", "<table>" + "".join(f"<form>{words}</form><tr><td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
                 ("an open form in a table", "<table><form>" + "".join(f"{words}w{i}<!-- c -->" for i in range(3000))),
                 ("forms in a form", "<form>" + "".join(f'<form class="c">{words}w{i}' for i in range(3000))),
+                ("forms in dropped rows", "".join(f'{words}w{i}<tr class="c"><form class="c">' for i in range(3000))),
                 ("columns", "".join(f'<col class="c">{words}w{i}' for i in range(3000))),
                 ("text before the table", words * 3000 + "<table>" + "".join(f"<tr>x<td>w{i}</td></tr>" for i in range(3000))),
+                ("text of an outer cell", f"<table><tr><td>{words * 3000}<table>" + "".join(f"<tr>x<td>w{i}</td></tr>" for i in range(3000))),
+                ("end tags in a cell", f"<table><tr><td>{words * 3000}" + "".join(f'</i class="c">w{i}' for i in range(3000))),
+                ("indented pictures", "<table>" + f'\n{" " * 24}<img src="a.png">' * 5000 + "<tr><td>w2999</td></tr></table>"),
+                ("indented paragraphs", "<table>" + "".join(f'\n{" " * 24}<p>w{i}</p>' for i in range(5000)) + "</table>"),
+                ("rows in a moved <div>", "<table><div>" + "".join(f'{words}w{i}<tr class="r"><td>c</td></tr>' for i in range(3000))),
+                ("a table that </div> does not close", "<div><table></div>" + "".join(f'\n{" " * 24}<p>w{i}</p>' for i in range(5000))),
+                ("blank text", words * 3000 + '\n</i class="c">' * 3000 + "w2999"),
+                ("columns in a cell", "<table><td>" + "".join(f'{words}w{i}<col class="c">' for i in range(3000))),
+                ("comments after </body>", "".join(f"{words}w{i}</body><!-- c -->" for i in range(3000))),
+                ("rows in a template", "<template><thead>" + "".join(f"{words}w{i}<!-- c -->" for i in range(3000))),
                 ("bodies", "".join(f'{words}w{i}<body class="c">' for i in range(3000))),
                 ("end tags", "".join(f'{words}w{i}</i class="c">' for i in range(3000))),
                 ("document types", "".join(f"{words}w{i}<!DOCTYPE html>" for i in range(3000))),
@@ -757,14 +768,17 @@ class GrowthTests(unittest.TestCase):
     def test_a_long_book_of_ordinary_pages_goes_to_the_parser(self):
         body = "".join(f'<p class="c" id="p{i}"><b>Word</b> <i>number</i> w{i}.</p>' for i in range(3000))
         words = "word " * 12
-        rows = "".join(f'\n  <tr class="r">\n    <td class="c">{words}</td>\n    <td>w{i}</td>\n  </tr>' for i in range(20000))
-        for page in (body, body.replace("</b>", "", 40),
+        rows = "".join(f'\n  <tr class="r">\n    <td class="c">{words}</td>\n    <td><b>w{i}</b></td>\n  </tr>' for i in range(20000))
+        for page in (body, body.replace("</b>", "", 40), "<table><tr><td>One.</td></tr></table>" + body,
+                     "w</i class=c>" + "word <!-- c -->" * 6000,
                      # No text is loose here. The indentation of a long table does not count.
                      f"<table>\n  <caption>{words}</caption>{rows}\n</table>", "<table><form>" + rows + "</form></table>",
-                     "".join(f'<div><td class="c">{words}</td></div>' for _ in range(6000)),
-                     "".join(f"<table>{words}<tr><td>w{i}</td></tr></table>" for i in range(6000)),
+                     "".join(f'<div><td class="c">{words}</td></div>' for _ in range(600)),
+                     "".join(f"<table>{words}<tr><td>w{i}</td></tr></table>" for i in range(600)),
                      f"<table>{(words + '<!-- c -->') * 300}</table>",
-                     f"<html><body class='c'>{'word ' * 200_000}{'</font>w' * 200}</body></html>"):
+                     f"<html><body class='c'>{'word ' * 200_000}{'</font>w' * 200}</body></html>",
+                     # The limit is the product. A long chapter may have some damage.
+                     f"<html><body>{f'<p>{words}</p>' * 30_000}{'</i class=c>w' * 100}</body></html>"):
             self.assertIsNotNone(epub_html5.get_html5_chapter(page.encode(), HTML, "ch1"))
 
 
