@@ -1206,7 +1206,7 @@ def _get_lost_names(cast, rows, text):
         is_hidden = bool(its) and all(len(known[get_speaker_identity_key(label)]) == 1 and not _is_full_name(label) for label in its)
         has_row = bool(its)
         names = [(key, alias, not number) for number, (key, alias) in enumerate(own.items())
-                 if key not in known and not (number and key in claimed and not (is_hidden and count[key] == 1)) and is_name(alias)]
+                 if key not in known and not (number and key in claimed and not is_hidden) and is_name(alias)]
         if len(names) > 1:      # MABEL before HART, if the cast has TOBY HART: HART says less about who this is (#3973).
             names.sort(key=lambda name: any(_is_part_of(name[1], label) for person in known.values() for label in person.values()))
         for key, alias, is_lead in names:
@@ -1226,12 +1226,16 @@ def get_cast_without_chance_joins(cast, dropped, replies, text):
     two people claim gets its own row. If the book doesn't show that a label is a description, the cast row stays.
     """
     labels, rows_with, claimants = {}, {}, {}
+    in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
     for row in (row for reply in replies for row in reply):
         keyed = {get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])}
+        # PORTER is nobody if the book has only "the porter". So PORTER [TOBY, TOBY HART] is no second owner of TOBY HART (#3974).
+        is_refused = next(iter(keyed)) not in in_cast and not get_cast_label_attestation(row["name"], text)
         for key, label in keyed.items():
             labels[key] = label
             rows_with.setdefault(key, set()).add(frozenset(keyed))
-            claimants.setdefault(key, set()).add(next(iter(keyed)))
+            is_no_claim = is_refused and any(_is_part_of(other, label) for other in keyed.values() if other != label)
+            claimants.setdefault(key, set()).update([] if is_no_claim else [next(iter(keyed))])
 
     def is_description(key):
         return _get_label_style(labels[key], text) == "words"
@@ -1376,7 +1380,7 @@ def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
         pair = {stays, moves}
         # COOK [TOBY, TOBY HART] says whose first name TOBY is. So a row for TOBY in another part is about TOBY HART.
         refused = (alias, name) if reason == _HELD_NAME_REASON else ()
-        is_own_first_name = refused and (_is_first_name_of(alias, name) or _is_first_name_of(name, alias))
+        is_own_first_name = refused and _is_first_name_of(alias, name)
         if (is_disputed or len(pair) == 1 or closed & pair or get_claimants(moves) - pair or is_ordinary_row(moves) and not is_own_first_name
                 or any(pair <= {owner_of.get(label, label) for label in names} for names in listed)):
             continue

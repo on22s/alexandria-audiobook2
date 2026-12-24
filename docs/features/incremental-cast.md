@@ -107,7 +107,7 @@ has stays with that row. A description in the row of a refused label, such as "t
 left out if the row also has a name. If another part has a row for "Clara", then "Porter
 [Clara, Clara Hart]" adds the full name to it. The full name gets its own row if another
 character claims one of the two, if an answer says that they are two people, or if the row for
-"Clara" has a different full name. If there are two names or more, the build adds them after the
+"Clara" has another name that doesn't fit. If there are two names or more, the build adds them after the
 last part. So they can't change who is who in the other parts.
 
 Progress appears in the existing Script task log, including window offsets,

@@ -167,6 +167,18 @@ PARTS = {
         write_text("박민수, 민수, 김민수, 노인", "그때 {} 말했다. "), [[("노인", ["민수", "박민수"])], [("무명", ["김민수", "노인", "민수"])]], [], ["노인|민수|박민수", "김민수"], 0),
     "#3974 two Hindi family names that end in the same letter": (
         write_text("राम वर्मा, राम शर्मा, राम", "तब {} बोला। "), [[("राम", ["वर्मा"])], [("अनाम", ["राम", "राम शर्मा"])]], [], ["राम|वर्मा", "राम शर्मा"], 0),
+    "#3974 a title with a full name, and then a refused label before both names": (
+        ENGLISH, [[("MR. HART", ["TOBY HART"])], [(COOK, ["TOBY", "TOBY HART"])]], [], ["MR. HART|TOBY HART|TOBY"], 0),
+    "#3974 the same with the refused label first and the family name": (
+        ENGLISH, [[(COOK, ["TOBY", "TOBY HART"])], [("HART", ["TOBY HART"])]], [], ["HART|TOBY HART|TOBY"], 0),
+    "#3974 an answer 'two people' about the other label of a row": (
+        ENGLISH, [[("TOBY", [GUARD])], [(COOK, ["TOBY HART", "TOBY"])], [("TOBY HART", ["TOBY"])]], ["TOBY|" + GUARD, "TOBY HART"], ["TOBY|" + GUARD, "TOBY HART"], 1),
+    "#3974 a short name behind a refused label that two people have": (
+        ENGLISH, [[(COOK, ["TOBY HART", "TOBY"])], [("HART", ["TOBY"])], [("MR. HART", ["TOBY"])]], [], ["HART", "MR. HART", "TOBY HART"], 0),
+    "#3974 a refused label before the full name of a family name with a first name": (
+        ENGLISH, [[("HART", ["TOBY"])], [(COOK, ["HART", "TOBY", "TOBY HART"])]], [], ["HART|TOBY|TOBY HART"], 0),
+    "#3974 a refused label before a short Chinese name that somebody else has": (
+        write_text("陈先生, 大海, 林大海", "{}说道。"), [[("陈先生", ["大海"])], [("姐妹", ["大海", "林大海"])]], [], ["陈先生", "大海", "林大海"], 0),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (
@@ -465,6 +477,16 @@ WHOLE = {
     "#3974 a refused label before only a description": (ENGLISH, [(COOK, [GUARD])], [GUARD], []),
     "#3974 a refused Russian label": (
         write_text("Клара Берг, Берг, капитан", "Вот {} вошла. "), [("КАПИТАН", ["БЕРГ", "КЛАРА БЕРГ"])], ["КЛАРА БЕРГ|БЕРГ"], []),
+    "#3974 two refused rows with one Korean description": (
+        write_text("이서준, 박서준, 주인", "그때 {} 말했다. "), [("무명", ["주인", "이서준"]), ("무명", ["주인", "박서준"])], ["이서준", "박서준"], []),
+    "#3974 a short name that a refused label and two others have": (
+        ENGLISH, [(GUARD, ["MILES", "TOBY"]), (COOK, ["TOBY"]), ("TOBY HART", ["TOBY"]), (GUARD, ["TOBY", "NED"])], [GUARD, "MILES", "NED", "TOBY HART"], []),
+    "#3974 a title that a refused label and somebody else have": (
+        ENGLISH, [(COOK, ["MR. HART", "NED"]), ("MILES", ["MR. HART"]), (GUARD, ["TOBY HART", "MR. HART"]), (GUARD, ["NED"])],
+        ["MILES", GUARD, "TOBY HART", "NED"], []),
+    "a full name that two others have": (
+        ENGLISH, [(GUARD, ["MILES", "TOBY HART"]), ("HART", ["TOBY HART"]), ("MR. HART", ["TOBY HART"]), (GUARD, ["TOBY HART", "NED"])],
+        [GUARD, "MILES", "NED", "HART", "MR. HART"], []),
     "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
     "two short names of one person": (ENGLISH, [("TOBY", ["TOBY HART"]), ("HART", ["TOBY HART"])], ["TOBY", "HART"], []),
@@ -490,7 +512,7 @@ class WholeBookTests(unittest.TestCase):
                 self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
                 self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
                 missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
-                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "СЁСТРЫ", "名無し"}, {alias for alias, _, _ in dropped})
+                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "СЁСТРЫ", "名無し", "무명"}, {alias for alias, _, _ in dropped})
 
 
 class RefusedNameTests(unittest.TestCase):
@@ -537,6 +559,11 @@ class PartsTests(unittest.TestCase):
         """TOBY HART behind COOK is a new alias of TOBY, whom another part has. The row stays the row of TOBY (#3974)."""
         for windows in ([[("TOBY", [])], [(COOK, ["TOBY HART", "TOBY"])]], [[(COOK, ["TOBY HART", "TOBY"])], [("TOBY", [])]]):
             self.assertEqual([{"name": "TOBY", "aliases": ["TOBY HART"]}], build_parts(windows, ENGLISH)[0])
+
+    def test_an_unclear_answer_does_not_split_a_person(self):
+        """Only the answer "two people" keeps the names behind COOK apart. A reply without an answer does not (#3974)."""
+        windows = [[(GUARD, [])], [("TOBY", [GUARD])], [("TOBY HART", [GUARD])], [(COOK, ["TOBY", "TOBY HART"])]]
+        self.assertIn(frozenset({"TOBY", "TOBY HART"}), get_groups(build_parts(windows, ENGLISH, clear=False)[0]))
 
     def test_a_refused_label_makes_no_later_reply_fail(self):
         """A failed reply loses the characters of its part. The names behind COOK must not cause that (#3974)."""
