@@ -293,6 +293,21 @@ class SwitchStaysTheSameTests(unittest.TestCase):
                     self.assertEqual(['u0', 'u2'], library.get_listed())
                     self.assertEqual([], library.get_pending())
 
+    def test_the_copy_stays_while_the_record_of_the_switch_is_there(self):
+        # chunks.json is still the old one, but nobody knows yet how the switch ends.
+        with self._library() as library:
+            rows = json.loads((library.root / 'chunks.json').read_text(encoding='utf-8'))
+            for unfinished in (True, False):
+                with self.assertRaises(OSError), \
+                        audio_take_history.preserve_retired_takes(library.root, rows, 'a' * 64):
+                    if unfinished:
+                        (library.root / books.JOURNAL).write_bytes(b'{')
+                    raise OSError(errno.EIO, 'Input/output error')
+                self.assertEqual(int(unfinished), len(library.get_pending()))
+                if unfinished:
+                    (library.root / books.JOURNAL).unlink()
+                    library.start_again()  # The old book is back, so its copy goes away.
+
     def test_a_refused_switch_leaves_no_copy_behind(self):
         def refuse():
             raise ValueError('changed')

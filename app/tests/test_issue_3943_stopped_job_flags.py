@@ -100,6 +100,19 @@ class EveryTaskTests(unittest.TestCase):
                     self.end(name, way)
                     self.assertEqual({}, self.jobs.get_wrong([name]))
 
+    def test_a_job_whose_worker_could_not_be_cleaned_up_has_no_flag_either(self):
+        for name in core.process_state:
+            with self.subTest(name):
+                claim = core.reserve_background_task(name, cpu_only=True)
+                set_flags(core.process_state[name])
+                core.process_state[name]["_windows_cleanup_failed"] = True
+                with patch.object(core, "_get_retained_windows_controls", return_value=[Mock()]), \
+                        patch.object(core, "_reap_gpu_leases"):
+                    self.assertFalse(core.release_gpu_task_claim(name, claim))
+                    self.assertEqual({}, self.jobs.get_wrong([name]))
+                    self.assertEqual("failed", core.process_state[name]["status"])
+                core.release_gpu_task_claim(name, claim)
+
     def test_a_cancelled_job_stays_cancelled_until_the_next_start(self):
         for name, state in core.process_state.items():
             if "cancel" not in state:

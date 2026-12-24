@@ -101,8 +101,17 @@ class SaveTests(unittest.TestCase):
             self.assertTrue(.4 < waited < 3, waited)
             with self.hold_admission(.7):
                 waited, error = self.reserve(1)
-        self.assertIsInstance(error, TaskResourceBusy)
-        self.assertTrue(.9 < waited < 1.6, f"the second wait started a new limit: {waited}")
+            self.assertIsInstance(error, TaskResourceBusy)
+            self.assertTrue(.9 < waited < 1.6, f"the second wait started a new limit: {waited}")
+            answers = []
+            saving = threading.Thread(target=lambda: answers.append(self.reserve(1.6)))
+            saving.start()
+            time.sleep(.8)
+            with self.hold_admission(10):  # The save meets this one when half of its limit is over.
+                saving.join()
+            waited, error = answers[0]
+        self.assertIsInstance(error, TaskAdmissionBusy)
+        self.assertTrue(1.5 < waited < 2.1, f"the second wait started a new limit: {waited}")
 
     def test_without_a_limit_a_step_still_refuses_at_once(self):
         # Task starts and Cancel take this path while they hold the GPU mutex.
@@ -159,8 +168,13 @@ class SaveTests(unittest.TestCase):
                 self.assertEqual(["error.book.save_running", "error.dataset.change_running"], [save(), change()])
 
     def test_two_owners_never_share_a_book(self):
-        inside, most, results, guard = Counter(), Counter(), Counter(), threading.Lock()
-        end = time.monotonic() + 4
+        inside, most, results = Counter(), Counter(), Counter()
+        guard = threading.Lock()
+        end = time.monotonic() + 40
+
+        def is_over():
+            # Long enough that both kinds of owner got in, however slow the computer is.
+            return time.monotonic() > end or (results["saved"] > 200 and results["reviewed"] > 10)
 
         def own(name):
             with guard:
@@ -171,7 +185,8 @@ class SaveTests(unittest.TestCase):
                 inside[name] -= 1
 
         def save(names):
-            while time.monotonic() < end:
+            while not is_over():
+                time.sleep(.004)
                 for name in names:
                     try:
                         with core.ensure_saved_book_destination_available(self.get_book(name)):
@@ -181,7 +196,7 @@ class SaveTests(unittest.TestCase):
                         results[error.message_key] += 1
 
         def review():
-            while time.monotonic() < end:
+            while not is_over():
                 try:
                     claim = core.reserve_background_task(
                         "batch_review", saved_destinations=[self.get_book("a")], cpu_only=True)
@@ -194,15 +209,15 @@ class SaveTests(unittest.TestCase):
                 core.release_gpu_task_claim("batch_review", claim)
                 time.sleep(.003)
 
-        threads = [threading.Thread(target=save, args=(names,)) for names in ("ab", "ba", "a", "cb")]
+        threads = [threading.Thread(target=save, args=(names,)) for names in ("ab", "ba", "cb")]
         threads.append(threading.Thread(target=review))
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
         self.assertEqual({"a": 1, "b": 1, "c": 1}, dict(most), results)
-        self.assertGreater(results["saved"], 40, results)
-        self.assertGreater(results["reviewed"], 0, results)
+        self.assertGreater(results["saved"], 200, results)
+        self.assertGreater(results["reviewed"], 10, results)
         self.assertLessEqual(set(results), {"saved", "reviewed", "review refused", "error.book.owned_by_batch_review"})
 
     def test_cancel_does_not_wait_behind_a_waiting_save(self):

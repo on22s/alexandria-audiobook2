@@ -28,7 +28,7 @@ import file_access
 import project_scope_exports as exports
 from tests import _damaged_journal_walk as walk
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
-from tests.test_book_workspace_js import BookWorkspaceJsTests as WorkspacePage
+from tests import test_book_workspace_js as workspace_page
 from tests.test_issue_3884_damaged_journal_startup import _run_startup
 
 APP = Path(__file__).resolve().parents[1]
@@ -140,6 +140,16 @@ class StartTests(unittest.TestCase):
                 self.assertIn(target.read_bytes(), (b"ID3 the older export", b"ID3 the newer export"))
                 self.assertFalse(exports.is_scope_export_historical(self.root, target))
 
+    def test_a_damaged_record_does_not_keep_the_other_one_from_being_finished(self):
+        settled = []
+        for damaged, other, name in (("recover_publication_journal", "recover_set_journal", SINGLE),
+                                     ("recover_set_journal", "recover_publication_journal", SET)):
+            with patch.object(exports, damaged, side_effect=ValueError("broken")), \
+                    patch.object(exports, other, side_effect=settled.append):
+                fault = exports.get_export_record_fault(self.root, recover=True)
+            self.assertEqual((name,), fault.files)
+        self.assertEqual([self.root, self.root], settled)
+
     def test_the_reason_tells_a_newer_version_and_an_unreadable_file_from_damage(self):
         for content, reason in ((b"{bad", "damaged"), (NEWER, "newer"), (b'{"version": true}', "damaged"),
                                 (b'{"version": "9"}', "damaged"), (b'{"version": 3}', "damaged")):
@@ -232,6 +242,11 @@ class RouteTests(unittest.TestCase):
                 with self.subTest(records=name, url=url):
                     self.assertEqual((healthy[url]["status"], []), (answer["status"], answer["changed"]), answer)
 
+    def test_workspace_says_which_record_is_damaged(self):
+        self.assertEqual([None, {"files": [SINGLE], "reason": "damaged"}, {"files": list(RECORDS), "reason": "damaged"}],
+                         [self.walked[name]["/api/workspace"]["export_record"]
+                          for name in ("healthy", "read, single", "read, both")])
+
     def test_no_way_in_changes_the_book_and_each_names_the_record(self):
         names = {row[0] for row in walk.get_writers("a" * 64, {"revision": "", "book_token": "a" * 64}, ["a", "b"])}
         for walked, record in (("write, single", SINGLE), ("write, set", SET)):
@@ -321,7 +336,7 @@ class AnswerTests(unittest.TestCase):
 
 class WorkspaceTests(unittest.TestCase):
     def test_the_page_names_the_record_and_the_next_step(self):
-        WorkspacePage.run_js(self, "const single=" + json.dumps(SINGLE) + ",both=" + json.dumps(RECORDS) + r''';
+        workspace_page.BookWorkspaceJsTests.run_js(self, "const single=" + json.dumps(SINGLE) + ",both=" + json.dumps(RECORDS) + r''';
 (async()=>{
  const feedback=()=>elements('workspace-feedback').textContent;
  for(const [reason,words] of [['damaged','copy the whole Alexandria folder'],[undefined,'copy the whole Alexandria folder'],

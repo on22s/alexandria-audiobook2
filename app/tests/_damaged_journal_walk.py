@@ -182,6 +182,7 @@ def main():
         after = get_files(root)
         print(json.dumps({"name": name, "status": answer.status_code,
                           "text": answer.text[:400] if answer.status_code != 200 or method != "GET" else "",
+                          "export_record": answer.json().get("export_record") if url == "/api/workspace" else None,
                           "expected": sorted(changes or ()),
                           "changed": sorted(path for path in {*before, *after}
                                             if before.get(path) != after.get(path))}), flush=True)
