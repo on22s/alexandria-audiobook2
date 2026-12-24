@@ -82,7 +82,7 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
                 book = root / 'scripts/book.json'
                 checkpoint = Path(_checkpoint_path(str(book)))
                 loaded = book.read_bytes()
-                def stream(*_args, **_kwargs):
+                def stream(*_args, release=release, **_kwargs):
                     self.assertEqual(loaded, book.read_bytes())
                     checkpoint.write_bytes(b'synthetic resumable review checkpoint')
                     entered.set()

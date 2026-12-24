@@ -69,7 +69,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                         arrived, release = threading.Event(), threading.Event()
                         original = getattr(owner, name)
                         worker_ids = []
-                        def paused(*args, **kwargs):
+                        def paused(*args, release=release, **kwargs):
                             matches = True
                             if name == 'open': matches = str(args[0]) == str(report)
                             if name == 'listdir': matches = str(args[0]) == str(reports)
@@ -78,7 +78,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                                 worker_ids.append(threading.get_ident()); arrived.set()
                                 if not release.wait(HANG_SECONDS): raise TimeoutError('fixture IO not released')
                             return original(*args, **kwargs)
-                        async def run():
+                        async def run(release=release):
                             loop_id = threading.get_ident()
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                                 params = None

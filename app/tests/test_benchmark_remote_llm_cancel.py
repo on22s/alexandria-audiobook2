@@ -53,7 +53,7 @@ def _run_persona_case(fixture,client,model,context):
                 payload={'llm_config':{'base_url':f'http://127.0.0.1:{server.server_port}/v1','api_key':'fixture'},
                          'model_name':'fixture','fixtures':[{'id':str(i)} for i in range(3)],'repetitions':2}
                 command[2]=shlex.join([sys.executable,str(app/'llm_benchmark_worker.py'),'--stage','persona_generation','--payload-stdin'])
-                def steer():
+                def steer(started=started):
                     if started.wait(HANG_SECONDS):
                         if action=='cancel':state['cancel']=True
                         else:os.kill(json.loads(pids.read_text())[1],signal.SIGKILL)
