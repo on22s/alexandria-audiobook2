@@ -644,11 +644,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw)):
                     self.assertIn('VIS', text)
                     self.assertNotIn('SEC', text)
-        # Under HTML5 (Firefox / Lexbor), fostered VIS sits inline between PRE
-        # and POST while the empty <table hidden=""> is hidden.
+        # The table that stays open still separates its text from the text around it.
         raw = make_epub('PRE<table hidden="">VIS</table>POST', media_type='text/html', toc_links=[])
-        self.assertEqual('PREVISPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
-        self.assertEqual('PREVISPOST', _normalised(_load_bytes(raw)))
+        self.assertEqual('PRE\n\nVIS\n\nPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        self.assertEqual('PRE VIS POST', _normalised(_load_bytes(raw)))
         # #3707: any heading end tag closes the open heading even when nothing is hidden.
         raw = make_epub('<h1>One</h2> two.<p>Three.</p>', media_type='text/html', toc_links=[])
         self.assertEqual('One\n\ntwo.\n\nThree.', extract_epub_text('synthetic.epub', archive_bytes=raw))

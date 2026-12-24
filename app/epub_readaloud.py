@@ -45,6 +45,7 @@ from html import unescape
 import io
 from itertools import pairwise, zip_longest
 import json
+import logging
 import posixpath
 import re
 import zipfile
@@ -4639,6 +4640,8 @@ def build_epub_readaloud(*, retained_epub_bytes, cancel_check=None, **options):
         raise
     except Exception as error:
         refusal = error
+        if not isinstance(error, ValueError):  # a fault of the app, and not a book that does not fit
+            logging.getLogger("AlexandriaUI").warning("The export reads the HTML chapters as they are.", exc_info=error)
     try:
         return build(retained_epub_bytes=retained_epub_bytes)
     except _ExportCancelledError:

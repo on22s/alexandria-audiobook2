@@ -4,9 +4,10 @@ Import, alignment and the read-along export call :func:`get_html5_chapter` for
 each chapter, and give the XHTML to the code that reads XHTML chapters. So one
 function decides which parser reads a chapter, and the readers agree on its words.
 
-No word may get lost on the way. If the library is missing or fails, or if its
-tree lacks a letter that the older HTML code reads, that code reads the chapter
-as before, and a warning says so.
+No word may get lost, joined to the next one, or moved on the way. If the library
+is missing or fails, or if its tree lacks a letter or a pause that the older
+HTML code reads, or has them in another order, that code reads the chapter as
+before, and a warning says so.
 """
 from __future__ import annotations
 
@@ -20,12 +21,15 @@ import xml.etree.ElementTree as ET
 
 import alexandria_alignment as al
 
+_LOAD_ERROR = "selectolax is not installed"
 try:
     from selectolax.lexbor import LexborHTMLParser
     SELECTOLAX_AVAILABLE = True
-except Exception:  # a broken binary raises more than ImportError
+except Exception as error:  # a broken binary raises more than ImportError
     LexborHTMLParser = None
     SELECTOLAX_AVAILABLE = False
+    if not isinstance(error, ModuleNotFoundError):
+        _LOAD_ERROR = f"selectolax does not load ({error})"
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -47,6 +51,9 @@ _XML_PREFIXES = ' xmlns:epub="http://www.idpf.org/2007/ops" xmlns:xlink="http://
 # XHTML readers would take the text in these for markup, or not show it.
 _TEXT_TAGS = {"xmp": "pre", "plaintext": "pre", "iframe": "span", "noembed": "span",
               "noframes": "span", "textarea": "span", "aa2-foreign": "span"}
+# The older code puts a pause around these. No chapter has a U+0000.
+_PAUSE_TAGS = al.HTML_BLOCKS | al.HTML_CONTAINERS | {"br", "hr", "option"}
+_PAUSE = "\0"
 _warned = set()
 
 
@@ -66,12 +73,23 @@ def _get_xml_text(text):
     return _INVALID_XML_RE.sub(lambda match: " " if match[0].isspace() else "", text)
 
 
+def _get_words(parts):
+    """Return the letters and digits, with only a space or a pause between two words."""
+    return re.sub(r"[\W_]+", lambda match: f" {_PAUSE} " if _PAUSE in match[0] else " ", "".join(parts)).strip(" \0")
+
+
+def _has_words_in_order(words, older):
+    """Say whether ``words`` has each letter, space and pause of the older reading, in its order."""
+    rest = iter(words)
+    return all(char in rest for char in older)
+
+
 class _OldReading(al.HtmlFlowParser):
     """What the older HTML code reads aloud, and what the new parser must know."""
 
     def __init__(self, **options):
         super().__init__(**options)
-        self.letters = Counter()
+        self.shown = []
         self.ids = Counter()
         self.xhtml = b""
         self._self_closed = []  # (end offset, tag)
@@ -98,10 +116,20 @@ class _OldReading(al.HtmlFlowParser):
             self._unclosed -= 1
         super().handle_endtag(tag)
 
+    def on_start(self, tag, attrs):
+        super().on_start(tag, attrs)
+        if tag in _PAUSE_TAGS:
+            self.shown.append(_PAUSE)
+
+    def on_end(self, tag):
+        super().on_end(tag)
+        if tag in _PAUSE_TAGS:
+            self.shown.append(_PAUSE)
+
     def on_text(self, data):
         super().on_text(data)
         if self.cdata_elem not in al.HTML_SKIPPED_TAGS:
-            self.letters.update(data)
+            self.shown.append(data)
 
     def close(self):
         # Python 3.10.11 reads a tag that the end of the file cuts as text.
@@ -134,21 +162,22 @@ def _get_children(node):
 
 
 def _get_xhtml(root, ids, get_stylesheet):
-    """Return the tree as XHTML, and a count of the characters that it shows."""
-    parts, letters, seen = [], Counter(), set()
-    # (node or end tag, namespace of the parent, namespace for its children, hidden)
+    """Return the tree as XHTML, and a list of the texts that it shows."""
+    parts, shown, seen = [], [], set()
+    # (node or end tag, namespace of the parent, namespace for its children or pause, hidden)
     todo = [(root, None, XHTML_NS, False)]
     while todo:
         node, scope, namespace, silent = todo.pop()
         if isinstance(node, str):
             parts.append(node)
+            shown.append(namespace)
             continue
         tag = node.tag or "-"
         if tag == "-text":
             text = _get_xml_text(node.text_content)
             parts.append(escape(text, quote=False))
             if not silent:
-                letters.update(text)
+                shown.append(text)
         if tag[0] == "-":
             continue
         if tag == "svg":
@@ -180,6 +209,8 @@ def _get_xhtml(root, ids, get_stylesheet):
         declared = f' xmlns="{namespace}"' if namespace != scope else ""
         if scope is None:
             declared += _XML_PREFIXES
+        pause = _PAUSE if foreign or tag in _PAUSE_TAGS else ""
+        shown.append(pause)
         parts.append(f"<{name}{declared}" + "".join(
             f' {key}="{escape(_get_xml_text(value))}"' for key, value in attributes.items()))
         if tag in al.HTML_VOID_TAGS and not foreign:
@@ -189,13 +220,13 @@ def _get_xhtml(root, ids, get_stylesheet):
         inner = XHTML_NS if (tag.lower() in al._HTML_INTEGRATION_POINTS and (
             tag != "annotation-xml" or attributes.get("encoding", "").lower()
             in ("text/html", "application/xhtml+xml"))) else namespace
-        todo.append((f"</{name}>", None, None, False))
+        todo.append((f"</{name}>", None, pause, False))
         if tag == "style":
             css = "".join(child.text_content or "" for child in children)
             parts.append(escape(get_xhtml_stylesheet(_get_xml_text(css)), quote=False))
         else:
             todo += [(child, namespace, inner, silent) for child in reversed(children)]
-    return "".join(parts), letters
+    return "".join(parts), shown
 
 
 def get_html5_chapter(data, media_type, resource, *, on_warning=None, get_stylesheet=None):
@@ -214,16 +245,17 @@ def get_html5_chapter(data, media_type, resource, *, on_warning=None, get_styles
         return None  # the older code refuses it and says why
     try:
         if not SELECTOLAX_AVAILABLE:
-            raise ImportError("selectolax is not installed")
+            raise ImportError(_LOAD_ERROR)
         old = _OldReading.read_chapter(markup, omit_hidden=True)
         for page in old.get_pages(markup):
-            xhtml, letters = _get_xhtml(LexborHTMLParser(page, scripting=False).root, old.ids, get_stylesheet)
+            xhtml, shown = _get_xhtml(LexborHTMLParser(page, scripting=False).root, old.ids, get_stylesheet)
             # U+FFFD marks a damaged byte. decode_epub_markup accepts it only
             # where the older code does not read it aloud.
-            if not any(map(str.isalnum, old.letters - letters)) and letters["\ufffd"] <= old.letters["\ufffd"]:
+            if (_has_words_in_order(_get_words(shown), _get_words(old.shown))
+                    and "".join(shown).count("\ufffd") <= "".join(old.shown).count("\ufffd")):
                 old.xhtml = xhtml.encode("utf-8")
                 return old
-        raise ValueError("the new one leaves out some of its words")
+        raise ValueError("the new one leaves out, joins or moves some of its words")
     except Exception as error:  # whatever happens, the older code reads the chapter
         message = _log_fallback(error, resource)
         if on_warning is not None:
@@ -234,7 +266,7 @@ def get_html5_chapter(data, media_type, resource, *, on_warning=None, get_styles
 def _log_fallback(error, resource):
     """Write the reason to the app's log and its diagnostics, and return it."""
     missing = isinstance(error, ImportError)
-    message = (f"selectolax is not installed; HTML chapters are read with the older HTML reader. {INSTALL_SELECTOLAX_HINT}"
+    message = (f"{error}; HTML chapters are read with the older HTML reader. {INSTALL_SELECTOLAX_HINT}"
                if missing else f"{resource} is read with the older HTML reader: {error}")
     # The missing package concerns every chapter. Once per run is enough.
     if message not in _warned:

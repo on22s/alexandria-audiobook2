@@ -117,7 +117,7 @@ app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close fail
 app/epub_readaloud.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871 884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719 4893c2885d8ffbe8	Retain the existing loop unpacking.
 app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	next_id uses counter and assigned only during synchronous sentence and fragment allocation for the current chapter.
 app/epub_readaloud.py	B905	e2a77637f409908e 823717b656b86007 4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
-app/epub_readaloud.py	BLE001	fd48ca4304905e22	build_epub_readaloud - Any failure on the converted book falls back to the original book. Cancel passes through.
+app/epub_readaloud.py	BLE001	c36b585d56a13400	build_epub_readaloud - Any failure on the converted book falls back to the original book. Cancel passes through.
 app/evaluation_reviews.py	B904	dea1ed892e1c8f48	Preserve exception chains and existing error reporting.
 app/experiments/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
 app/experiments/adapter_listening.py	B905	fd3bdc6ee3b2bf97	Preserve zip truncation until input lengths are checked.
@@ -1203,7 +1203,7 @@ app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - 
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.
 app/windows_subprocess_owner.py	B904	252ac8d79cdd7fb0	Preserve exception chains and existing error reporting.
 download_model.py	BLE001	65ad9f5229e37a3e	download_model - Boundary reports failure or records an unavailable result.
-epub_html5.py	BLE001	b2dda78c30e7f21c c190262b47f5cb7a	import and get_html5_chapter - Any failure falls back to the older HTML reader, with a message to the user.
+epub_html5.py	BLE001	d3b2e2d70fce3617 c190262b47f5cb7a	import and get_html5_chapter - Any failure falls back to the older HTML reader, with a message to the user.
 fork-adoption-evidence/1710/rocm-20261105/reduce-numeric.py	B905	c063d0db3d764b4a 6c7180546d24d1ad	Preserve zip truncation until input lengths are checked.
 gpu_stats.py	BLE001	83614f8f2289c092	nvidia_smi_utilization - Boundary reports failure or records an unavailable result.
 gpu_stats.py	BLE001	d8c541189ba2a4a7	run_rocm_smi_json - Boundary reports failure or records an unavailable result.

@@ -10,6 +10,8 @@ import io
 import logging
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -131,7 +133,8 @@ class OlderReaderTests(unittest.TestCase):
             self.assertEqual("Zq One. Two. Three.", _norm(result[0]))
             return result[1]
 
-        for options in ({"include_navigation_only": True}, {"include_navigation_only": True, "include_report": True}):
+        for options in ({"include_navigation_only": True}, {"include_report": True},
+                        {"include_navigation_only": True, "include_report": True}):
             with self.subTest(options=options):
                 self.assertNotIn("readaloud_warning", get_notice(**options) or {})
                 with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
@@ -153,6 +156,28 @@ class OlderReaderTests(unittest.TestCase):
             after = extract_epub_text("t.epub", **options)[1]
         self.assertEqual(f"{before['readaloud_warning']} {lines[0]}", after["readaloud_warning"])
         self.assertFalse({"readaloud_warning_key", "ambiguous_navigation_encoding"} & set(after))
+
+    def test_a_package_that_does_not_load_names_the_reason(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, "selectolax")
+            package.mkdir()
+            package.joinpath("__init__.py").touch()
+            package.joinpath("lexbor.py").write_text("raise OSError('DLL load failed')", encoding="utf-8")
+            code = ("import epub_html5 as e; e.get_html5_chapter(b'<p>One.</p>', 'text/html', 'ch1', on_warning=print)")
+            paths = os.pathsep.join([folder, str(Path(epub_html5.__file__).parent)])
+            result = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
+                                    capture_output=True, text=True, check=True, timeout=60)
+        self.assertIn("selectolax does not load (DLL load failed);", result.stdout)
+        self.assertIn(self.HINT, result.stdout)
+
+    def test_a_fault_in_the_first_build_is_logged_and_the_book_still_exports(self):
+        raw = make_epub("<p title='a\x01b'>One.</p>", media_type=HTML)
+        _build(raw, ["One."])  # XML forbids the character
+        raw, build = make_epub("<p>One.</p>", media_type=HTML), reader._build_epub_readaloud
+        with patch.object(reader, "_build_epub_readaloud") as tries, self.assertLogs("AlexandriaUI", "WARNING") as logs:
+            tries.side_effect = lambda **options: build(**options) if tries.call_count > 1 else {}["fault"]
+            _build(raw, ["One."])
+        self.assertIn("KeyError: 'fault'", logs.output[0])
 
     def test_a_refused_export_names_the_package(self):
         raw = make_epub("", raw_document="<html><body><p>One.<p>Two.", media_type=HTML)
@@ -181,14 +206,13 @@ class OlderReaderTests(unittest.TestCase):
         write = epub_html5._get_xhtml
 
         def lose_a_word(*args):
-            xhtml, letters = write(*args)
-            letters.subtract("world")
-            return xhtml.replace("world", ""), letters
+            xhtml, shown = write(*args)
+            return xhtml.replace("world", ""), [text.replace("world", "") for text in shown]
 
         with patch.object(epub_html5, "_get_xhtml", side_effect=lose_a_word), _fresh_warnings() as lines:
             self.assertEqual("Chapter One Hello world. Again.", _norm(_import(raw)))
             self.assertEqual("Hello world. Again.", _norm(_load_bytes(raw)))
-        self.assertIn("leaves out some of its words", lines[0])
+        self.assertIn("leaves out, joins or moves some of its words", lines[0])
 
     def test_only_html_chapters_go_to_the_parser(self):
         page = b"<html><body><p>One.<p>Two.</body></html>"
@@ -250,18 +274,34 @@ class OldScriptAndDamagedPageTests(unittest.TestCase):
                     self.assertEqual("One fine day. Two came home.", _norm(_read_along(raw)))
                     self._export(page, ["One fine day.", "Two came home."])
 
+    def test_words_that_html5_moves_or_joins_are_read_as_before(self):
+        # A browser shows the text of a table that lacks a tag before the table,
+        # and cells outside a table as one word. The book's own order is right.
+        for middle, words in (
+                ("<table><tr><td>Cell.</td></tr>Tail words.</table>", "Cell. Tail words."),
+                ("<table><tr><td>Tom:</td> Hello.</tr><tr><td>Ann:</td> Good day.</tr></table>", "Tom: Hello. Ann: Good day."),
+                ("<table><tr><td><h1>Part</h1></td></tr>", "Part"),
+                ("<table><tr><td>A</td></tr></table><tr><td>Name</td><td>Age</td></tr>", "A Name Age"),
+                ("<tr><td>One.</td><td>Two.</td></tr>", "One. Two."),
+                ("<td>Cell</td>Tail.", "Cell Tail.")):
+            with self.subTest(middle), _fresh_warnings() as lines:
+                page = self._page(middle=middle)
+                raw = make_epub("", raw_document=page, media_type=HTML)
+                self.assertEqual(f"Chapter One One fine day. {words} Two came home.", _norm(_import(raw)))
+                self.assertEqual(f"One fine day. {words} Two came home.", _norm(_load_bytes(raw)))
+                self.assertIn("leaves out, joins or moves some of its words", lines[0])
+
     def test_a_script_of_the_old_reading_order_still_exports(self):
         page = self._page(middle="<table><tr><td>Cell.</td></tr>Tail words.</table>")
-        self._export(page, ["One fine day.", "Tail words.", "Cell.", "Two came home."])  # a new script
-        self._export(page, ["One fine day.", "Cell.", "Tail words.", "Two came home."])  # a script made before
+        self._export(page, ["One fine day.", "Cell.", "Tail words.", "Two came home."])
         with self.assertRaises(ValueError):
             self._export(page, ["One fine day.", "Cell.", "Two came home."])
 
     def test_an_old_script_exports_if_it_stops_fitting_in_a_later_chapter(self):
-        moved = "<table><tr><td>Cell.</td></tr><p>Tail.</p></table>"
-        raw = _book(["<p>One.</p>", moved, "<p>Two.</p>"], HTML)
-        for chunks in (["One.", "Cell.", "Tail.", "Two."], ["One.", "Tail.", "Cell.", "Two."],
-                       ["One. Cell.", "Tail. Two."]):
+        # The older code hides the second word too.
+        nested = '<p>Cell.</p><p><a aria-hidden="true">No<a>Tail.</a></a></p>'
+        raw = _book(["<p>One.</p>", nested, "<p>Two.</p>"], HTML)
+        for chunks in (["One.", "Cell.", "Two."], ["One.", "Cell.", "Tail.", "Two."], ["One. Cell.", "Two."]):
             with self.subTest(chunks=chunks):
                 _build(raw, chunks, qwen=True)
 
@@ -526,6 +566,9 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
             self.assertEqual(["style_2.css", "https://example.org/OEBPS/style.css", "old.css"],
                              [link.get("href") for link in page.iter(f"{{{XHTML_NS}}}link")])
             self.assertIn('style.css', zf.read("OEBPS/ch2.xhtml").decode("utf-8"))
+            # A reading app may load only what the manifest names.
+            package = ET.fromstring(zf.read("OEBPS/content.opf"))
+            self.assertIn("style_2.css", [item.get("href") for item in package.iter("{http://www.idpf.org/2007/opf}item")])
 
 
 class UnclosedXmpTests(unittest.TestCase):
@@ -751,6 +794,8 @@ class Html5ThreeReaderPropertyTests(unittest.TestCase):
         self.assertEqual("Zq", title)
         spoken = reader.get_spoken_words(" ".join(chunks))
         self.assertEqual(spoken, reader.get_spoken_words(_load_bytes(raw)), doc)
+        if reader._get_xhtml_book(raw) is None:
+            return  # HTML5 moves or joins its words. The older code reads it, and can refuse the export.
         self.assertEqual(spoken, reader.get_spoken_words(_read_along(raw)), doc)
         _build(raw, chunks)
 
