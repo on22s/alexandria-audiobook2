@@ -1102,6 +1102,677 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             self.assertTrue(all(n == 1 for n in before_seen))
             self.assertEqual(1, len(AudioTakeHistory(root3).list_retired_bundles()))
 
+    def test_ensure_book_state_recovers_committed_and_aborted_pending_retired_bundles(self):
+        from book_state_transaction import apply_book_input_selection, ensure_book_state
+        # Case 1: commit fails after book switch -> next ensure_book_state commits pending bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav_bytes = _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'second.txt').write_text('Chapter 1.\nSecond story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            (root / 'chunks.json').write_text(json.dumps([{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]), encoding='utf-8')
+            with patch('audio_take_history._StagedRetiredBundle.commit', side_effect=OSError('simulated crash')):
+                apply_book_input_selection(str(root), str(root / 'second.txt'), 'second')
+            pending = list((root / RETIRED_HISTORY_DIR).glob('.pending-*'))
+            self.assertEqual(1, len(pending))
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            # recover=False must leave pending untouched.
+            with ensure_book_state(str(root), recover=False):
+                pass
+            self.assertEqual(1, len(list((root / RETIRED_HISTORY_DIR).glob('.pending-*'))))
+            # recover=True reconciles and lists the retired recording.
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            bundles = AudioTakeHistory(root).list_retired_bundles()
+            self.assertEqual(1, len(bundles))
+            rec = bundles[0]['records'][0]
+            self.assertEqual('u0', rec['uid'])
+            stream, _, _ = AudioTakeHistory(root).open(rec['version'], rec['sha256'], uid='u0')
+            with stream:
+                self.assertEqual(wav_bytes, stream.read())
+
+        # Case 2: crash before book save (old book still active with matching bytes) -> discard duplicate.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav_bytes = _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            rows = [{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]
+            (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+            token = get_book_operation_token(str(root))
+            staged = AudioTakeHistory(root).stage_retired_takes(rows, token, book_label='first', reason='source_change')
+            self.assertIsNotNone(staged)
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+            self.assertEqual(wav_bytes, (root / 'voicelines' / 'one.wav').read_bytes())
+
+        # Case 3: same-book script publication replaced chunks.json before commit -> keep retired bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'first.txt').write_text('Chapter 1.\nFirst story.', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({
+                'active_book_id': 'first', 'book_generation': 'g1',
+                'input_file_path': str(root / 'first.txt'),
+            }), encoding='utf-8')
+            rows = [{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/one.wav', 'audio_revision': 'r0',
+                'text': 'Line one.', 'speaker': 'NARRATOR',
+            }]
+            (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+            token = get_book_operation_token(str(root))
+            AudioTakeHistory(root).stage_retired_takes(rows, token, book_label='first', reason='script_publication')
+            (root / 'chunks.json').write_text(json.dumps([{
+                'id': 0, 'uid': 'u-new', 'status': 'pending', 'audio_path': None,
+                'text': 'New line.', 'speaker': 'NARRATOR',
+            }]), encoding='utf-8')
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+            bundles = AudioTakeHistory(root).list_retired_bundles()
+            self.assertEqual(['u0'], [r['uid'] for b in bundles for r in b['records']])
+
+        # Case 4: manifestless pending bundle is removed; corrupt-WAV bundle is committed (good takes preserved); outside symlink skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'project'
+            root.mkdir()
+            outside = Path(tmp) / 'outside_dir'
+            outside.mkdir()
+            sentinel = outside / 'keep.txt'
+            sentinel.write_text('keep', encoding='utf-8')
+            (root / 'state.json').write_text(json.dumps({'active_book_id': 'b1', 'book_generation': 'g1'}))
+            bad_pending = root / RETIRED_HISTORY_DIR / ('.pending-' + 'c' * 32)
+            bad_pending.mkdir(parents=True)
+            _write_wav(root / 'voicelines' / 'one.wav')
+            (root / 'chunks.json').write_text(json.dumps([{
+                'id': 0, 'uid': 'u0', 'status': 'done', 'audio_path': 'voicelines/one.wav'}]), encoding='utf-8')
+            (bad_pending / ('f' * 32 + '.wav')).write_bytes((root / 'voicelines' / 'one.wav').read_bytes()[:-9])
+            tampered_rows = [{
+                'id': 0, 'uid': 'u-bad', 'status': 'done', 'take': 1,
+                'audio_path': 'voicelines/bad.wav', 'text': 'Line.', 'speaker': 'NARRATOR',
+            }]
+            _write_wav(root / 'voicelines' / 'bad.wav')
+            staged_bad = AudioTakeHistory(root).stage_retired_takes(
+                tampered_rows, 'd' * 64, book_label='b', reason='book_load')
+            audio_files = [p for p in staged_bad.staging.iterdir() if p.suffix == '.wav']
+            audio_files[0].write_bytes(b'corrupted-bytes')
+            symlink_pending = root / RETIRED_HISTORY_DIR / ('.pending-' + 'e' * 32)
+            symlink_created = False
+            try:
+                os.symlink(outside, symlink_pending, target_is_directory=True)
+                symlink_created = True
+            except OSError:
+                pass
+            with ensure_book_state(str(root), recover=True):
+                pass
+            self.assertFalse(bad_pending.exists())
+            self.assertFalse(staged_bad.staging.exists())
+            self.assertEqual(1, len(AudioTakeHistory(root).list_retired_bundles()))
+            self.assertTrue(sentinel.exists())
+            if symlink_created:
+                self.assertTrue(os.path.lexists(symlink_pending))
+
+    def _write_pending_of_three(self, root, *, switch, book_token_override=None):
+        """Three finished takes; the copy is staged and the app dies. switch: the new book is saved."""
+        from book_state_transaction import apply_book_input_selection
+        for number in range(3):
+            _write_wav(root / 'voicelines' / f'{number}.wav')
+            path = root / 'voicelines' / f'{number}.wav'
+            path.write_bytes(path.read_bytes()[:-2] + bytes([number, 1]))
+        for name in ('first', 'second'):
+            (root / f'{name}.txt').write_text(f'Chapter 1.\nThe {name} story.', encoding='utf-8')
+        (root / 'state.json').write_text(json.dumps({
+            'active_book_id': 'first', 'book_generation': 'g1', 'input_file_path': str(root / 'first.txt'),
+        }), encoding='utf-8')
+        rows = [{'id': n, 'uid': f'u{n}', 'status': 'done', 'take': 1, 'audio_path': f'voicelines/{n}.wav',
+                 'audio_revision': f'r{n}', 'text': f'Line {n}.', 'speaker': 'NARRATOR'} for n in range(3)]
+        (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+        if switch:
+            with patch('audio_take_history._StagedRetiredBundle.commit', side_effect=OSError('simulated crash')):
+                apply_book_input_selection(str(root), str(root / 'second.txt'), 'second')
+        else:
+            token = book_token_override or get_book_operation_token(str(root))
+            AudioTakeHistory(root).stage_retired_takes(rows, token, reason='source_change')
+        return next((root / RETIRED_HISTORY_DIR).glob('.pending-*'))
+
+    def _get_playable_uids(self, root):
+        found = set()
+        for bundle in AudioTakeHistory(root).list_retired_bundles():
+            for row in bundle['records']:
+                try:
+                    AudioTakeHistory(root).open(row['version'], row['sha256'], uid=row['uid'])[0].close()
+                except (OSError, ValueError, FileNotFoundError):
+                    continue
+                found.add(row['uid'])
+        return found
+
+    def test_recovery_never_deletes_the_good_takes_of_a_disturbed_bundle(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        real, failed = audio_take_history._open_regular, []
+
+        def fail_once(path, *args, **kwargs):
+            if '.pending-' in str(path) and not failed:
+                failed.append(path)
+                raise PermissionError(13, 'in use by another program')
+            return real(path, *args, **kwargs)
+
+        def first(folder):
+            return sorted(folder.glob('*.wav'))[0]
+
+        cases = {
+            'one take is damaged': (lambda folder: first(folder).write_bytes(b'x'), 2),
+            'one take is missing': (lambda folder: first(folder).unlink(), 2),
+            'the file manager left a file': (lambda folder: (folder / 'desktop.ini').write_bytes(b'x'), 3),
+            'one read fails once': (None, 3),
+        }
+        for label, (disturb, playable) in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=True)
+                if disturb:
+                    disturb(folder)
+                    with ensure_book_state(str(root)):
+                        pass
+                else:
+                    with patch.object(audio_take_history, '_open_regular', fail_once), ensure_book_state(str(root)):
+                        pass
+                    self.assertEqual(1, len(failed))
+                with ensure_book_state(str(root)):
+                    pass
+                self.assertEqual(playable, len(self._get_playable_uids(root)))
+
+        # Unreadable/truncated manifest keeps the folder hidden on disk without deleting audio.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=True)
+            (folder / 'manifest.json').write_bytes(b'{cut')
+            with ensure_book_state(str(root)):
+                pass
+            self.assertTrue(folder.exists())
+            self.assertEqual(3, len(list(folder.glob('*.wav'))))
+
+    def test_a_duplicate_is_discarded_only_while_every_take_is_live_and_identical(self):
+        from book_state_transaction import ensure_book_state
+
+        def change_row(root, old, new):
+            path = root / 'chunks.json'
+            path.write_text(path.read_text(encoding='utf-8').replace(old, new, 1), encoding='utf-8')
+
+        def duplicate_uid_rows(root):
+            path = root / 'chunks.json'
+            rows = json.loads(path.read_text(encoding='utf-8'))
+            # Put a pending row with the same uid first, then the matching done row second.
+            rows.insert(0, {**rows[0], 'status': 'pending', 'audio_path': None})
+            path.write_text(json.dumps(rows), encoding='utf-8')
+
+        cases = {
+            'unchanged': (lambda root: None, None, 0),
+            'same size, other content': (lambda root: (root / 'voicelines/1.wav').write_bytes(
+                (root / 'voicelines/1.wav').read_bytes()[:-1] + b'\x07'), None, 3),
+            'live file is gone': (lambda root: (root / 'voicelines/1.wav').unlink(), None, 3),
+            'line is pending again': (lambda root: change_row(root, '"done"', '"pending"'), None, 3),
+            'line points to another take': (lambda root: change_row(root, 'voicelines/1.wav', 'voicelines/2.wav'), None, 3),
+            'chunks.json is damaged': (lambda root: (root / 'chunks.json').write_text('{', encoding='utf-8'), None, 3),
+            'different book token with identical live files': (lambda root: None, 'a' * 64, 3),
+            # Every byte is still live, so there is no old take to list.
+            'duplicate uid in chunks.json': (duplicate_uid_rows, None, 0),
+        }
+        for label, (change, token_override, playable) in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._write_pending_of_three(root, switch=False, book_token_override=token_override)
+                change(root)
+                with ensure_book_state(str(root)):
+                    pass
+                self.assertEqual([], list((root / RETIRED_HISTORY_DIR).glob('.pending-*')))
+                self.assertEqual(playable, len(self._get_playable_uids(root)))
+
+    def test_recovery_defends_against_read_errors_late_manifest_wav_race_target_collision_and_rename_lock(self):
+        import errno
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+
+        # 1. Reading directory/manifest fails with EACCES -> never mistaken for missing manifest.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=True)
+            real_lstat = os.lstat
+
+            def deny_manifest(path, *args, **kwargs):
+                if str(path).endswith('manifest.json'):
+                    raise PermissionError(errno.EACCES, 'denied')
+                return real_lstat(path, *args, **kwargs)
+
+            with patch.object(audio_take_history, '_open_regular', side_effect=PermissionError(errno.EACCES, 'denied')), \
+                 patch('os.lstat', deny_manifest):
+                self.assertFalse(audio_take_history.AudioTakeHistory._is_manifest_confirmed_missing(folder))
+                with ensure_book_state(str(root)):
+                    pass
+            self.assertEqual(3, len(list(folder.glob('*.wav'))))
+            with ensure_book_state(str(root)):
+                pass
+            self.assertEqual(3, len(self._get_playable_uids(root)))
+
+        # 2. Manifest appears after initial ENOENT, right before first unlink -> abort removal.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            saved_manifest = (folder / 'manifest.json').read_bytes()
+            (folder / 'manifest.json').unlink()
+            real_missing = audio_take_history.AudioTakeHistory._is_manifest_confirmed_missing
+
+            def appear_late(pending_dir):
+                missing = real_missing(pending_dir)
+                (pending_dir / 'manifest.json').write_bytes(saved_manifest)
+                return missing
+
+            with patch.object(audio_take_history.AudioTakeHistory, '_is_manifest_confirmed_missing', staticmethod(appear_late)):
+                with ensure_book_state(str(root)):
+                    pass
+            self.assertTrue((folder / 'manifest.json').exists())
+            self.assertEqual(3, len(list(folder.glob('*.wav'))))
+
+        # 3. Live WAV mutates between duplicate check and unlink -> abort removal, keep manifest and audio.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            real_sources = audio_take_history.AudioTakeHistory._get_live_sources
+
+            def mutate_before_unlink(children, base, rows):
+                proof = real_sources(children, base, rows)
+                live = root / 'voicelines/1.wav'
+                raw = live.read_bytes()
+                live.write_bytes(raw[:-1] + bytes([raw[-1] ^ 0xFF]))
+                return proof
+
+            with patch.object(audio_take_history.AudioTakeHistory, '_get_live_sources', staticmethod(mutate_before_unlink)):
+                with ensure_book_state(str(root)):
+                    pass
+            self.assertTrue(folder.exists() and (folder / 'manifest.json').exists())
+            with ensure_book_state(str(root)):
+                pass
+            self.assertIn('u1', self._get_playable_uids(root))
+
+        # 4. Existing target directory (even empty, which POSIX os.replace would overwrite) -> skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=True)
+            bundle_id = folder.name.removeprefix('.pending-')
+            existing_target = root / RETIRED_HISTORY_DIR / bundle_id
+            existing_target.mkdir()
+            with ensure_book_state(str(root)):
+                pass
+            self.assertEqual([], list(existing_target.iterdir()))
+            self.assertTrue(folder.exists())
+
+        # 5. Rename fails with Windows share lock -> tried once a minute, commits after that, syncs dir.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_pending_of_three(root, switch=True)
+            real_replace = os.replace
+            attempts = [0]
+
+            def locked_replace(src, dst, *args, **kwargs):
+                if '.pending-' in str(src):
+                    attempts[0] += 1
+                    raise PermissionError(13, 'in use')
+                return real_replace(src, dst, *args, **kwargs)
+
+            with patch('os.replace', locked_replace):
+                for _ in range(4):
+                    with ensure_book_state(str(root)):
+                        pass
+            self.assertEqual(1, attempts[0])
+            audio_take_history._DEFERRED_PENDING.clear()
+            with patch.object(audio_take_history, 'sync_adapter_directory', wraps=audio_take_history.sync_adapter_directory) as sync_spy:
+                with ensure_book_state(str(root)):
+                    pass
+                self.assertTrue(any(RETIRED_HISTORY_DIR in str(call.args[0]) for call in sync_spy.call_args_list))
+            self.assertEqual(3, len(self._get_playable_uids(root)))
+
+    def test_a_bundle_without_manifest_is_removed_only_while_live_takes_hold_its_audio(self):
+        """A backup or sync tool can put the recordings back before manifest.json."""
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+
+        def recover(root):
+            with ensure_book_state(str(root)):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=True)
+            manifest = (folder / 'manifest.json').read_bytes()
+            (folder / 'manifest.json').unlink()
+            for wav in (root / 'voicelines').glob('*.wav'):
+                wav.unlink()
+            recover(root)
+            self.assertEqual(3, len(list(folder.glob('*.wav'))))
+            (folder / 'manifest.json').write_bytes(manifest)
+            recover(root)
+            self.assertEqual(3, len(self._get_playable_uids(root)))
+
+        # The app stopped while copying: the last copy is cut short and the book still has every take.
+        for cut_files, removed in ((1, True), (2, False)):
+            with self.subTest(cut_files=cut_files), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                (folder / 'manifest.json').unlink()
+                for wav in sorted(folder.glob('*.wav'))[:cut_files]:
+                    wav.write_bytes(wav.read_bytes()[:-7])
+                recover(root)
+                self.assertEqual(not removed, folder.exists())
+                self.assertEqual(3, len(list((root / 'voicelines').glob('*.wav'))))
+
+        # One byte differs, a live take changed after the comparison, or no finished line has the audio: nothing is removed.
+        for case in ('copy differs', 'live changes', 'subfolder', 'line is pending again', 'the line plays the hidden file',
+                     'a second line plays the hidden file'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                (folder / 'manifest.json').unlink()
+                real = audio_take_history.AudioTakeHistory._get_live_sources
+
+                def change_after(children, base, rows, real=real, case=case):
+                    proof = real(children, base, rows)
+                    if case == 'live changes':
+                        for wav in (base / 'voicelines').glob('*.wav'):
+                            wav.write_bytes(b'other')
+                    return proof
+
+                if case == 'subfolder':
+                    (folder / 'zz').mkdir()
+                if case in ('line is pending again', 'the line plays the hidden file', 'a second line plays the hidden file'):
+                    rows = json.loads((root / 'chunks.json').read_text(encoding='utf-8'))
+                    if case == 'line is pending again':
+                        rows[0]['status'] = 'pending'
+                    else:
+                        live = root / rows[0]['audio_path']
+                        hidden = next(wav for wav in folder.glob('*.wav') if wav.read_bytes() == live.read_bytes())
+                        if case == 'a second line plays the hidden file':
+                            rows.append({**rows[0], 'uid': 'second'})
+                        else:
+                            live.unlink()
+                        rows[-1 if case.startswith('a second') else 0]['audio_path'] = str(hidden.relative_to(root))
+                    (root / 'chunks.json').write_text(json.dumps(rows), encoding='utf-8')
+                if case == 'copy differs':
+                    wav = sorted(folder.glob('*.wav'))[1]
+                    wav.write_bytes(wav.read_bytes()[:-1] + b'\x77')
+                with patch.object(audio_take_history.AudioTakeHistory, '_get_live_sources', staticmethod(change_after)):
+                    recover(root)
+                self.assertEqual(3, len(list(folder.glob('*.wav'))))
+
+    def test_a_duplicate_bundle_is_kept_when_a_copy_changes_or_a_foreign_file_is_inside(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        real = audio_take_history.AudioTakeHistory._get_live_sources
+        for case in ('copy changes', 'foreign file'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                if case == 'foreign file':
+                    (folder / 'notes.wav').write_bytes(b'mine')
+
+                def change_copies(children, base, rows, case=case):
+                    proof = real(children, base, rows)
+                    for wav in children if case == 'copy changes' else ():
+                        wav.write_bytes(b'edited')
+                    return proof
+
+                with patch.object(audio_take_history.AudioTakeHistory, '_get_live_sources', staticmethod(change_copies)):
+                    with ensure_book_state(str(root)):
+                        pass
+                kept = list((root / RETIRED_HISTORY_DIR).rglob('*.wav'))
+                self.assertEqual(3 if case == 'copy changes' else 4, len(kept))
+
+    def test_a_removal_that_stops_half_way_never_lists_takes_that_cannot_play(self):
+        from book_state_transaction import ensure_book_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            real_unlink, removed = Path.unlink, []
+
+            def held(path, *args, **kwargs):
+                if path.suffix == '.wav' and '.pending-' in str(path):
+                    if removed:
+                        raise PermissionError(13, 'in use')
+                    removed.append(path)
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(Path, 'unlink', held), ensure_book_state(str(root)):
+                pass
+            self.assertEqual(1, len(removed))
+            # The user makes a line again whose copy is still there (the names of the copies are random).
+            kept = next(folder.glob('*.wav')).read_bytes()
+            _write_wav(next(live for live in (root / 'voicelines').glob('*.wav') if live.read_bytes() == kept))
+            import audio_take_history
+            audio_take_history._DEFERRED_PENDING.clear()
+            with ensure_book_state(str(root)):
+                pass
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+
+    def test_a_live_take_that_cannot_be_read_does_not_stop_the_comparison(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            unreadable = root / 'voicelines/0.wav'
+            next(copy for copy in folder.glob('*.wav') if copy.read_bytes() == unreadable.read_bytes()).unlink()
+            real_open = audio_take_history._open_regular
+
+            def refuse(path, *args, **kwargs):
+                if Path(path).name == unreadable.name:
+                    raise PermissionError(13, 'in use')
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(audio_take_history, '_open_regular', refuse), ensure_book_state(str(root)):
+                pass
+            self.assertFalse(folder.exists())
+            self.assertEqual([], AudioTakeHistory(root).list_retired_bundles())
+
+    def test_a_take_that_changes_while_its_folder_is_removed_keeps_its_copy(self):
+        from book_state_transaction import ensure_book_state
+        real_unlink = Path.unlink
+        for has_manifest in (True, False):
+            with self.subTest(has_manifest=has_manifest), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                if not has_manifest:
+                    (folder / 'manifest.json').unlink()
+
+                def change_takes(path, *args, folder=folder, root=root, **kwargs):
+                    real_unlink(path, *args, **kwargs)
+                    if path.parent == folder and path.suffix == '.wav':
+                        for live in (root / 'voicelines').glob('*.wav'):
+                            live.write_bytes(live.read_bytes()[:-1] + b'\x55')
+
+                with patch.object(Path, 'unlink', change_takes), ensure_book_state(str(root)):
+                    pass
+                self.assertEqual(2, len(list(folder.glob('*.wav'))))
+
+    def test_a_leftover_that_stays_is_compared_once_and_each_live_take_is_read_once(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._write_pending_of_three(root, switch=False)
+            (folder / 'manifest.json').unlink()
+            last = sorted(folder.glob('*.wav'))[-1]
+            last.write_bytes(last.read_bytes()[:-1] + b'\x77')     # no live take has this one
+            now, opened = [1000.0], []
+            real_open = audio_take_history._open_regular
+            with patch.object(audio_take_history.time, 'monotonic', lambda: now[0]), \
+                 patch.object(audio_take_history, '_open_regular',
+                              lambda path, *a, **k: opened.append(Path(path).name) or real_open(path, *a, **k)):
+                for _ in range(4):
+                    with ensure_book_state(str(root)):
+                        pass
+                    now[0] += 61
+            self.assertEqual(3, len(list(folder.glob('*.wav'))))
+            self.assertEqual({'0.wav': 1, '1.wav': 1, '2.wav': 1},
+                             {name: opened.count(name) for name in ('0.wav', '1.wav', '2.wav')})
+
+    def test_a_folder_that_cannot_be_removed_waits_longer_when_the_comparison_is_slow(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        real_sources, real_unlink = AudioTakeHistory._get_live_sources, Path.unlink
+        # A manifest folder is tried twice at once, then waits. Comparing takes 0.1 s or 8 s here.
+        for has_manifest, seconds, wait in ((True, 0.1, 60), (True, 8, 800), (False, 0.1, 60), (False, 8, 800)):
+            with self.subTest(has_manifest=has_manifest, seconds=seconds), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=False)
+                if not has_manifest:
+                    (folder / 'manifest.json').unlink()
+                audio_take_history._DEFERRED_PENDING.clear()
+                now, compared = [1000.0], []
+
+                def compare(children, base, rows, now=now, compared=compared, seconds=seconds):
+                    now[0] += seconds
+                    compared.append(now[0])
+                    return real_sources(children, base, rows)
+
+                def held(path, *args, folder=folder, **kwargs):
+                    if path.parent == folder:
+                        raise PermissionError(13, 'in use')
+                    return real_unlink(path, *args, **kwargs)
+
+                with patch.object(audio_take_history.time, 'monotonic', lambda now=now: now[0]), \
+                     patch.object(AudioTakeHistory, '_get_live_sources', staticmethod(compare)):
+                    with patch.object(Path, 'unlink', held):
+                        for _ in range(3):
+                            with ensure_book_state(str(root)):
+                                pass
+                        tries = 2 if has_manifest else 1
+                        self.assertEqual(tries, len(compared))
+                        now[0] += wait - 1
+                        with ensure_book_state(str(root)):
+                            pass
+                        self.assertEqual(tries, len(compared))
+                    now[0] += 2
+                    with ensure_book_state(str(root)):
+                        pass
+                self.assertEqual(tries + 1, len(compared))
+                self.assertFalse(folder.exists())
+
+    def test_a_bundle_that_stays_is_looked_at_once_a_minute_and_never_stops_the_book(self):
+        import logging
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        for case, mutate in (
+            ('cut', lambda doc, raw: raw[:-5]),
+            ('suffix list', lambda doc, raw: json.dumps({**doc, 'records': [{**doc['records'][0], 'suffix': ['.wav']}]}).encode()),
+            ('suffix dict', lambda doc, raw: json.dumps({**doc, 'records': [{**doc['records'][0], 'suffix': {}}]}).encode()),
+            ('bool version', lambda doc, raw: json.dumps({**doc, 'version': True}).encode()),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self._write_pending_of_three(root, switch=True)
+                manifest = folder / 'manifest.json'
+                good = manifest.read_bytes()
+                manifest.write_bytes(mutate(json.loads(good), good))
+                now = [1000.0]
+                with patch.object(audio_take_history.time, 'monotonic', lambda now=now: now[0]), \
+                     patch.object(AudioTakeHistory, '_read_pending_retired_manifest', autospec=True,
+                                  side_effect=AudioTakeHistory._read_pending_retired_manifest) as reads:
+                    with self.assertLogs('audio_take_history', level=logging.WARNING) as logs:
+                        for _ in range(6):
+                            with ensure_book_state(str(root)):
+                                pass
+                        # First look only; ops 2..6 skip cleanly and write no extra log lines.
+                        self.assertEqual(1, reads.call_count)
+                        self.assertEqual(1, len(logs.output))
+                        # Even after 61s with nothing changed, still one warning line per start.
+                        now[0] += 61
+                        with ensure_book_state(str(root)):
+                            pass
+                        self.assertEqual(2, reads.call_count)
+                        self.assertEqual(1, len(logs.output))
+                    # Repairing the manifest on disk changes its stat signature -> commits immediately.
+                    manifest.write_bytes(good)
+                    with ensure_book_state(str(root)):
+                        pass
+                self.assertEqual(3, len(self._get_playable_uids(root)))
+
+    def test_deferred_pending_bundle_is_skipped_in_reconcile_loop_while_another_commits(self):
+        import audio_take_history
+        from book_state_transaction import ensure_book_state
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kept = self._write_pending_of_three(root, switch=True)
+            kept_id = kept.name.removeprefix('.pending-')
+            (kept / 'manifest.json').write_bytes(b'{cut')
+            now = [2000.0]
+            with patch.object(audio_take_history.time, 'monotonic', lambda now=now: now[0]):
+                with ensure_book_state(str(root)):
+                    pass
+                # Add a second, valid pending bundle beside the deferred one.
+                ready_id = 'b' * 32
+                ready = root / RETIRED_HISTORY_DIR / ('.pending-' + ready_id)
+                ready.mkdir(parents=True)
+                ver = 'a' * 32
+                _write_wav(ready / f'{ver}.wav')
+                wav_bytes = (ready / f'{ver}.wav').read_bytes()
+                (ready / 'manifest.json').write_text(json.dumps({
+                    'version': 1, 'bundle_id': ready_id, 'read_only': True,
+                    'created': 100.0, 'reason': 'source_change',
+                    'book_token': '1' * 64, 'book_label': 'Other',
+                    'records': [{
+                        'version': ver, 'bundle_id': ready_id, 'uid': 'u-ready',
+                        'book_token': '1' * 64, 'sha256': hashlib.sha256(wav_bytes).hexdigest(),
+                        'bytes': len(wav_bytes), 'suffix': '.wav', 'state': 'retired',
+                        'read_only': True, 'protected': True, 'created': 100.0,
+                        'captured': {'text': 'Hi.', 'speaker': 'NARRATOR'},
+                    }],
+                }), encoding='utf-8')
+                seen_ids = []
+                real_read = AudioTakeHistory._read_pending_retired_manifest
+
+                def spy_read(self_hist, pending_dir, bundle_id):
+                    seen_ids.append(bundle_id)
+                    return real_read(self_hist, pending_dir, bundle_id)
+
+                with patch.object(AudioTakeHistory, '_read_pending_retired_manifest', spy_read):
+                    with ensure_book_state(str(root)):
+                        pass
+                # Deferred kept bundle was skipped inside the loop; ready bundle was committed.
+                self.assertEqual([ready_id], seen_ids)
+                self.assertNotIn(kept_id, seen_ids)
+                self.assertEqual({'u-ready'}, self._get_playable_uids(root))
+
+    def test_pending_recovery_errors_log_warning_and_never_stop_book(self):
+        import logging
+        from book_state_transaction import ensure_book_state
+        for exc in (OSError('disk hiccup'), ValueError('corrupt index'), RecursionError('too deep')):
+            with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._write_pending_of_three(root, switch=True)
+                with patch.object(AudioTakeHistory, 'reconcile_pending_retired_bundles', side_effect=exc), \
+                     self.assertLogs('book_state_transaction', level=logging.WARNING) as logs:
+                    with ensure_book_state(str(root)) as opened:
+                        self.assertEqual(str(root.resolve()), str(opened))
+                self.assertTrue(any('Retired take history recovery' in line for line in logs.output))
+
 
 class ContentRepairDeadlineTests(unittest.TestCase):
     """#2752: content-repair lock deadline is 1.0 s, busy book still refuses."""

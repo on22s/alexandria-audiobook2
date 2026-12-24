@@ -584,9 +584,23 @@ class _HTMLTextExtractor(HtmlFlowParser):
     # one enormous paragraph.
     PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
 
-    def __init__(self, anchor_ids=None, *, html_rcdata=False):
+    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset()):
         super().__init__(html_rcdata=html_rcdata)
+        # Read-along names the tags whose words an older version joined (#3702),
+        # to read a chapter as that version did.
+        self._joined_tags = joined_tags
+        if joined_tags:
+            self.BLOCK_TAGS = self.BLOCK_TAGS - joined_tags
+            self.PARAGRAPH_TAGS = self.PARAGRAPH_TAGS - joined_tags
+            # That version did let these three end a paragraph, and closed
+            # hidden paragraphs at the other five HTML5 block tags.
+            self._P_END = self._P_END - (joined_tags - {'details', 'summary', 'form'})
+            self._ENDS_HIDDEN = {
+                **self._ENDS_HIDDEN,
+                **{tag: 'p' for tag in joined_tags & {'center', 'dir', 'listing', 'menu', 'search'}},
+            }
         self._pending_newline = 0
+        self._pending_option_space = False
         self._after_block = None
         self._after_option = False
         self._at_divider = False
@@ -630,6 +644,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_start(self, tag, attrs):
         tag = tag.lower()
+        if tag in self.SKIP_TAGS and not (tag == 'template' and self._may_lack_end(tag)):
+            self._skip_stack.append(tag)
+            return
+        if self._skip_stack:
+            return
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
         if self._ruby is not None:
@@ -653,9 +672,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
             # would also put silence between the text and its own notes.
             if self._pending_scene_break is not None and not self._scene_break_text_seen:
                 self._drop_pending_scene_break()
-        if tag in self.SKIP_TAGS:
-            self._skip_stack.append(tag)
-        elif tag in self.BLOCK_TAGS:
+        if tag in self.BLOCK_TAGS:
             self._after_block = None
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
@@ -664,9 +681,13 @@ class _HTMLTextExtractor(HtmlFlowParser):
             elif tag != 'br' and self._scene_break_text_seen:
                 # Soft line breaks keep the following paragraph open.
                 self._resolve_pending_scene_break()
-        elif tag == 'option' and self._after_option:
-            self._pending_newline = max(1, self._pending_newline)
-        if tag != 'optgroup':
+        elif tag == 'option':
+            if self._after_option:
+                self._pending_newline = max(1, self._pending_newline)
+            elif (tag not in self._joined_tags and not self._pending_newline and self._paragraph_tail
+                  and not self._paragraph_tail[-1].isspace()):
+                self._pending_option_space = True
+        if tag in self.BLOCK_TAGS or tag == 'option':
             self._after_option = False
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
@@ -678,6 +699,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
     def on_end(self, tag):
         tag = tag.lower()
+        if self._skip_stack:
+            if tag in self.SKIP_TAGS:
+                self._skip_stack.pop()
+            return
         # Malformed XHTML can close a marker's container before the marker.
         # A self-closing void tag has no corresponding entry to unwind.
         if tag not in HTML_VOID_TAGS:
@@ -688,8 +713,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._after_option = True
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
-        if tag in self.SKIP_TAGS and self._skip_stack:
-            self._skip_stack.pop()
         if tag in self.HEADING_TAGS and self._heading_depth:
             self._heading_depth -= 1
         if self._footnote_stack:
@@ -855,9 +878,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
 
         HTMLParser never synthesizes the closing tag at EOF, so a <ruby> left
         open dropped its base text even though a browser shows it (#2383).
+        Flush any trailing cut-entity text first so text held inside an open
+        ruby reaches the collector before it closes (#3759).
         This is deliberately not HTMLParser.close(): extraction keeps
         feed-only semantics for every other incomplete EOF element.
         """
+        self._finalize_pending_rcdata()
         self._flush_ruby()
 
     def on_text(self, data):
@@ -893,6 +919,15 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if self._pending_scene_break is not None:
                     self._scene_break_following_text = (
                         self._scene_break_following_text + newlines)[-400:]
+        if self._pending_option_space:
+            self._pending_option_space = False
+            if not self._pending_newline and data and not data[0].isspace():
+                self.parts.append(' ')
+        if (self._after_option and 'option' not in self._joined_tags
+                and not self._pending_newline and data and data[0].isalnum()):
+            last_text = next((part for part in reversed(self.parts) if isinstance(part, str)), '')
+            if last_text and not last_text[-1].isspace():
+                self.parts.append(' ')
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
@@ -914,20 +949,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if word_seen:
                     self._scene_break_word_seen = True
 
-    def _finalize_pending_rcdata(self):
-        # html.parser buffers RCDATA that is still open at EOF and its close()
-        # intentionally will not flush it while cdata_elem is set. Finalise
-        # ONLY that buffer, through handle_data so entities are decoded once
-        # and the same dispatch applies. Without this, a readable <textarea>
-        # left open at EOF silently loses its whole suffix. Unrelated
-        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
-        # elements (title/script/style) keep their feed-only contracts.
-        if self.cdata_elem != 'textarea':
-            return
+    def _consume_pending_rawdata(self):
         pending = self.rawdata
         self.rawdata = ''
         # Python 3.14 buffers short trailing feeds in _pending instead of rawdata.
-        # A chunked feed can leave the RCDATA suffix there, so include it too;
+        # A chunked feed can leave the trailing suffix there, so include it too;
         # on older versions there is no _pending and rawdata already has it all.
         buffered = getattr(self, '_pending', None)
         if buffered:
@@ -937,9 +963,35 @@ class _HTMLTextExtractor(HtmlFlowParser):
             # consistent if a caller feeds again after a text accessor.
             if hasattr(self, '_pending_len'):
                 self._pending_len = 0
-        if pending:
-            self.handle_data(pending)
-        self.cdata_elem = None
+        return pending
+
+    def _finalize_pending_rcdata(self):
+        # html.parser buffers RCDATA that is still open at EOF and its close()
+        # intentionally will not flush it while cdata_elem is set. Finalise
+        # ONLY that buffer, through handle_data so entities are decoded once
+        # and the same dispatch applies. Without this, a readable <textarea>
+        # left open at EOF silently loses its whole suffix. Unrelated
+        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
+        # elements (title/script/style) keep their feed-only contracts.
+        if self.cdata_elem == 'textarea':
+            pending = self._consume_pending_rawdata()
+            if pending:
+                self.handle_data(pending)
+            self.cdata_elem = None
+            return
+        # #3759: HTMLParser.goahead(0) holds plain text back at EOF when it
+        # ends in a cut entity reference (e.g. "tail &am" or "tail &"). Flush
+        # only pure text (no '<' markup opener), decoding references once just
+        # as HTMLParser.goahead(1) does.
+        if self.cdata_elem is None:
+            buffered = getattr(self, '_pending', None)
+            if self.rawdata or buffered:
+                peek = self.rawdata + (''.join(buffered) if buffered else '')
+                if '&' in peek and '<' not in peek:
+                    pending = self._consume_pending_rawdata()
+                    if self.convert_charrefs and getattr(self, '_escapable', True):
+                        pending = unescape(pending)
+                    self.handle_data(pending)
 
     def _ensure_skipped_elements_closed(self):
         # Balance is validated here, in the text accessors, rather than by
@@ -1068,7 +1120,11 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     failure.
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
-    if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
+    # A malformed chapter with only a template stays readable. The extractor
+    # skips the template itself (#3764).
+    skip_names = {name.lower() for name in HTML_SKIP_OPEN_RE.findall(html_content)}
+    has_skip = bool(skip_names - {'<template'}) or bool(skip_names) and is_well_formed_xml(html_content)
+    if (not has_skip and not has_hidden_attr
             and not omit_head and not (needs_xhtml_projection(html_content)
                                        and is_well_formed_xml(html_content))):
         return get_tolerant_xhtml_markup(html_content)
@@ -1268,14 +1324,15 @@ def _get_new_xml_stats():
             'head_body_start': None, 'head_text_line': None, 'head_body_only': False}
 
 
-def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids):
+def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
+                                        joined_tags=frozenset()):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
     # text; XHTML stays on the strict XML path with element semantics.
     def extract(content):
         extractor = _HTMLTextExtractor(
             anchor_ids,
-            html_rcdata=media_type != 'application/xhtml+xml')
+            html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags)
         extractor.feed(content)
         # The text accessor validates skipped-element balance.
         # close() is deliberately not called here: it would flush
@@ -3745,6 +3802,30 @@ def _get_discard_confirmation(captured, state):
     }
 
 
+def _validate_saved_script_prompts(config, *, step1_uses_model=None):
+    """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
+    from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
+    try:
+        validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
+    except PromptTemplateBraceError as error:
+        step, preset, allowed = error.step, error.preset, error.allowed
+        raise AppError(
+            400,
+            f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
+            f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
+            key="error.prompts.saved_unescaped_braces",
+            values={"step": step, "preset": preset, "allowed": allowed},
+        ) from error
+
+
+def _validate_saved_script_prompts_for_format_error(config, exc):
+    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
+    from experimental_prompts import is_active_step1_format_error
+    if is_active_step1_format_error(config, exc):
+        _validate_saved_script_prompts(config, step1_uses_model=True)
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3765,6 +3846,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if bracket_roles := get_book_bracket_roles(book_state):
                 options["bracket_roles"] = bracket_roles
             config = load_app_config(CONFIG_PATH)
+            _validate_saved_script_prompts(config)
             settings = get_script_sizing_settings(config)
             capacity = get_three_pass_admission_context(config, settings)
     except (OSError, ValueError) as exc:
@@ -3790,7 +3872,13 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except (OSError, ValueError) as exc:
+            except (KeyError, IndexError) as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
+                raise
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ValueError as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Size a resumed run only after obtaining its saved plan: Auto can
@@ -8248,6 +8336,7 @@ def get_prepared_batch_script_jobs(request):
         raise HTTPException(status_code=400, detail="No files provided.")
     try:
         config = load_app_config(CONFIG_PATH)
+        _validate_saved_script_prompts(config)
         jobs = get_batch_script_request_jobs(request, config)
         settings = get_script_sizing_settings(config)
         if getattr(request, "literal_source_preserving", False):
@@ -8281,7 +8370,13 @@ def get_prepared_batch_script_jobs(request):
             prepared.append({**job, "prepared_source": cached})
         refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
                                      config=config, settings=settings, admission=(context, None))
-    except (OSError, ValueError) as exc:
+    except (KeyError, IndexError) as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)
