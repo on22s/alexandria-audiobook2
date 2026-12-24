@@ -2767,7 +2767,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
 
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
                                       continued_starts, line_reopens, blank_line_paras=False,
-                                      spacing=spacing, blank_lines=blank_lines, opener=opener):
+                                      spacing=spacing, blank_lines=blank_lines, opener=opener,
+                                      unspaced=unspaced, keep_whole_lines=False):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2845,13 +2846,14 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
 
                 # A Chinese or Japanese line with an even count of marks holds whole
                 # speeches. A speech from the lines above that runs into it costs as
-                # much as a dropped mark. Otherwise one slip, or a page with many
-                # quoted terms, could swap the roles in all the lines below.
+                # much as a dropped mark. Otherwise one slip could swap the roles in
+                # all the lines below.
                 enters_whole_line = [False] * n
                 first = 0
-                for idx in range(1, n + 1) if unspaced else ():
+                for idx in range(1, n + 1) if keep_whole_lines else ():
                     if idx == n or crossed_nl[idx]:
-                        enters_whole_line[first] = (idx - first) % 2 == 0
+                        enters_whole_line[first] = (idx - first) % 2 == 0 and bool(
+                            _STRAIGHT_BESIDE_UNSPACED.search(text, seg[first], seg[idx - 1] + 2))
                         first = idx
 
                 # States:
@@ -3014,6 +3016,14 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             # `,"--narration` stays cheaper; cheaper than a lost opener.
                             relax(i + 1, 0, c_val + 3 * stride // 2, -1, i, state,
                                   (cur_open[state] + 1, p))
+
+                if unspaced and not keep_whole_lines and costs[n][0] >= stride:
+                    # Only a text with a slip needs that cost. Where every mark fits, a
+                    # speech may close and another one open in a line (`走。⏎好，"他說，"你⏎留下。"`).
+                    # There the cost would add up until it is cheaper to swap the whole page.
+                    return pair_segment_by_depth(
+                        seg, reopens, stops, paragraph_starts, line_starts, continued_starts,
+                        line_reopens, blank_line_paras, keep_whole_lines=True)
 
                 out = []
                 idx, st_now = n, 0

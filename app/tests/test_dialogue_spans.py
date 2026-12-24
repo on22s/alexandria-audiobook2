@@ -9763,6 +9763,26 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             '她笑了。"不，<他说。我在门口看见他了。>\n' + below,
         )
 
+    def test_lines_of_no_fixed_width_keep_the_roles_of_a_page(self):
+        """A speech may end in a line in which another one begins, over and over."""
+        for paragraphs in (
+            ('船长看着他说，<这条路我走了三十年。\n哪里有坑我都知道，>他停了一下，<你跟着我，\n不会摔着。>船长笑了。',
+             '<天快黑了，\n我们走吧，>孩子说，<家里还有人\n等我们回去。>没有人回答他。海风吹得窗子响个不停。'),
+            ('<潮は夜中に引く。\n先に船をつないで>と言い、<霧が晴れたら\n出よう>と笑った。船長は帽子をかけた。',
+             '花は聞いた。<誰が\n電報を打ったの>と言い、<私は\n知らない>と首を振った。窓がずっと鳴っていた。'),
+        ):
+            for count in (1, 2, 3, 20):
+                page = [paragraphs[index % 2] for index in range(count)]
+                self.assert_speeches("\n".join(page), "\n\n".join(page))
+        # A slip still stays in its own line.
+        below = "老人说，<好，>他点了头，<走吧。>她笑了。\n" * 4
+        self.assert_speeches('她笑了。"我在门口，他说。\n' + below, '她笑了。我在门口，"他说。\n' + below)
+
+    def test_a_chinese_word_does_not_change_the_english_lines_of_a_page(self):
+        english = 'She whispered, <My mother always said,\n"Come back at once," but I never\nlistened!>'
+        for word in ("家", "OK"):
+            self.assert_speeches(f"He wrote <{word}> on the wall.\n" + "\n".join([english] * 3))
+
     def test_a_speech_of_several_chinese_or_japanese_paragraphs_runs_on(self):
         self.assert_speeches(
             # Each paragraph opens with a mark of its own, behind an ideographic space.
