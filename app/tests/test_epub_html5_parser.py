@@ -333,5 +333,40 @@ class UnclosedXmpTests(unittest.TestCase):
                 self.assertEqual(expected, _norm(_load_bytes(raw)))
 
 
+class BlockSeparatorParityTests(unittest.TestCase):
+    """#3951: dialog, xmp, optgroup, and hr keep adjacent words separate in all readers."""
+
+    def test_issue_3951_dialog_xmp_optgroup_and_hr_keep_words_apart(self):
+        for media in (HTML, XHTML):
+            for tag in ("dialog", "xmp", "optgroup"):
+                body = f"<p>One<{tag}>two</{tag}>three</p>"
+                with self.subTest(media=media, tag=tag):
+                    raw = make_epub(body, media_type=media, toc_links=[("ch1.xhtml", "Ch1")])
+                    self.assertEqual(["one", "two", "three"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw).removeprefix("Ch1")))
+                    self.assertEqual(["one", "two", "three"], reader.get_spoken_words(_load_bytes(raw)))
+                    self.assertEqual(["one", "two", "three"], reader.get_spoken_words(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+                    # Both fresh scripts ("One two three") and older pre-#3951 scripts ("Onetwothree") export.
+                    out_new, _ = _build(raw, ["One", "two", "three"], qwen=False)
+                    reader.validate_epub_readaloud(out_new)
+                    out_old, _ = _build(raw, ["Onetwothree"], qwen=False)
+                    reader.validate_epub_readaloud(out_old)
+
+            with self.subTest(media=media, tag="hr"):
+                raw_hr = make_epub("<p>A<hr/>B</p>", media_type=media, toc_links=[("ch1.xhtml", "Ch1")])
+                self.assertEqual(["a", "b"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_hr).removeprefix("Ch1")))
+                self.assertEqual(["a", "b"], reader.get_spoken_words(_load_bytes(raw_hr)))
+                self.assertEqual(["a", "b"], reader.get_spoken_words(reader.get_xhtml_segments(raw_hr, "OEBPS/ch1.xhtml")[2]))
+                for qwen in (False, True):
+                    out_hr, _ = _build(raw_hr, ["A B"], qwen=qwen)
+                    reader.validate_epub_readaloud(out_hr)
+
+            # Inline controls: <label> and <object> stay inline as in browsers.
+            for inline_tag in ("label", "object"):
+                with self.subTest(media=media, inline_tag=inline_tag):
+                    raw_in = make_epub(f"<p>One<{inline_tag}>two</{inline_tag}>three</p>", media_type=media, toc_links=[])
+                    self.assertEqual(["onetwothree"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_in)))
+                    self.assertEqual(["onetwothree"], reader.get_spoken_words(_load_bytes(raw_in)))
+
+
 if __name__ == "__main__":
     unittest.main()

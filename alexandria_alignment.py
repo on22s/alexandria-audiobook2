@@ -1445,12 +1445,12 @@ class Html5CommentMixin:
 HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
 HTML_BLOCKS = HTML_HEADINGS | {
     'p', 'li', 'blockquote', 'dt', 'dd', 'figcaption', 'pre', 'td', 'th', 'address',
-    'summary', 'legend', 'listing',
+    'summary', 'legend', 'listing', 'xmp',
 }
 HTML_CONTAINERS = frozenset({
     'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'figure',
     'ul', 'ol', 'dl', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'fieldset', 'nav', 'hgroup',
-    'center', 'details', 'dir', 'form', 'menu', 'search',
+    'center', 'details', 'dir', 'form', 'menu', 'search', 'dialog', 'optgroup',
 })
 HTML_VOID_TAGS = frozenset({
     'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',

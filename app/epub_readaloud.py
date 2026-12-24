@@ -163,11 +163,11 @@ _HTML_FOREIGN_NAMES = {name.translate(_ASCII_LOWER): name for name in """
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
 _FLOW_BLOCKS = _BLOCK | _CONTAINER
-# Elements whose boundaries #3702 newly separates; kept only as a fallback
-# when exporting a script saved by an older version of the app.
-_LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing'})
-_LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search'})
-_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option'}
+# Elements whose boundaries #3702 and #3951 newly separate; kept only as a
+# fallback when exporting a script saved by an older version of the app.
+_LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing', 'xmp'})
+_LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search', 'dialog', 'optgroup'})
+_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option', 'hr'}
 _LEGACY_BLOCK = _BLOCK - _LEGACY_JOINED_BLOCKS
 _LEGACY_FLOW_BLOCKS = _FLOW_BLOCKS - (_LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS)
 _EXCLUDE = HTML_SKIPPED_TAGS - {"title"}
@@ -522,11 +522,13 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                  "source_version": major, "omitted_navigation": omitted_navigation})
 
 
-def _is_xhtml_break(tag, excluded_tags):
+def _is_xhtml_break(tag, excluded_tags, *, legacy_joined=False):
     if excluded_tags is _EXCLUDE_METADATA:
-        return _flow_name(tag, excluded_tags) == 'br'
+        name = _flow_name(tag, excluded_tags)
+        return name == 'br' or (not legacy_joined and name == 'hr')
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
-            and is_xhtml_break(_local(tag), _namespace(tag)))
+            and (is_xhtml_break(_local(tag), _namespace(tag))
+                 or (not legacy_joined and _namespace(tag) == XHTML_NS and _local(tag) == 'hr')))
 
 
 def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
@@ -554,7 +556,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                 tag = _flow_name(child.tag, excluded)
                 block = tag in flow_blocks
                 option_sep = not legacy_joined and tag == 'option'
-                if block or option_sep or _is_xhtml_break(child.tag, excluded):
+                if block or option_sep or _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined):
                     yield " "
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
@@ -2793,7 +2795,8 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
             elif _is_textless_element(child):
                 if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
                     mark_empty_boundaries(child, depth + 1)
-                kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
+                kind = ("break" if _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined)
+                        else "atom")
                 events.append((kind, child))
             else:
                 # Keep every source character for cloning, but let only
@@ -3005,13 +3008,13 @@ def _validated_aligned_row(aligned_rows, index):
 
 
 _SPAN_WRAP_REFUSED_TAGS = {'li', 'dt', 'dd', 'tr', 'td', 'th', 'caption', 'thead', 'tbody',
-                           'tfoot', 'figcaption', 'summary', 'legend', 'option'}
+                           'tfoot', 'figcaption', 'summary', 'legend', 'option', 'optgroup'}
 # Block containers that may be split in two around a chunk's blocks (#1844).
 _SPAN_SPLIT_TAGS = {'div', 'section', 'article', 'main', 'aside', 'blockquote'}
 # Containers whose content model accepts a <div> wrapper.
 _SPAN_WRAP_PARENT_TAGS = {'body', 'div', 'section', 'article', 'main', 'header', 'footer',
                           'aside', 'blockquote', 'figure', 'nav', 'fieldset',
-                          'center', 'details', 'form', 'search'}
+                          'center', 'details', 'form', 'search', 'dialog'}
 
 
 def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTML_EXCLUDE):
