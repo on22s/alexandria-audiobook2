@@ -16,7 +16,8 @@ What the user decided stays a decision. Then a name can get two voices, or none,
 * A saved link leads to a name without a card. It starts to speak when that name gets one.
 
 The renderer reads the near names ANN ABELL and ANNA BELL as one name if one of them has no card. So these three points
-hold for both of them together.
+hold for both of them together. If both have a card and their voices differ, it finds none for a third spelling such as
+Anna Bell. The test does not count what follows from that either.
 
 Three smaller things are not counted either: finished audio of the character whose voice, link, seed, style or draft the step
 edits, two voices after a cancelled run, and old audio after a run that says that it could not check the finished lines.
@@ -127,11 +128,16 @@ def get_reach(cards: dict, name: str) -> set[str]:
 
 
 def get_names_with_two_decisions(cards: dict, speakers: list[str]) -> set[str]:
-    """The names (`get_speaker_identity_key`) whose spellings the user linked to different people, or to a name without a card."""
+    """The names (`get_speaker_identity_key`) whose spellings the user linked to different people, or to a name without a card.
+
+    Also a spelling for which the renderer finds no card, because two near names have different voices.
+    """
     decided = {get_person_key(name) for name in cards
                if (link := tts.get_voice_alias(cards[name] if isinstance(cards[name], dict) else {}))
                and any(not isinstance(cards.get(end), dict) for end in get_reach(cards, link) if end not in ("NARRATOR", "Narrator") or end == link)}
     decided |= {get_person_key(name) for name in cards if get_linked(cards, name) and get_sound(cards, {"speaker": name, "text": "A line."}, 0) is None}
+    decided |= {get_person_key(name) for name in speakers if tts.get_voice_config_key(name, cards) not in cards
+                and len({get_person_key(card) for card in cards if get_speaker_identity_key(card) == get_speaker_identity_key(name)}) > 1}
     ends = collections.defaultdict(set)
     for name in speakers:
         try:
