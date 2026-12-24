@@ -5769,11 +5769,11 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
     if words == body and len(body.split()) == 1 and "-" not in body:
         return True
     has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
-    if has_comma or words != body:
-        # Only #2928 opens these. A speech verb anywhere in the sentence before the quote ("She told him, “…”",
+    if has_comma:
+        # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She told him, “…”",
         # "“…,” said Mr. Hale, “…”") still shows a speech.
         sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(before[-_AUTO_SENTENCE_REACH:]))[-1]
-        if _AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or has_comma and _AUTO_HINT_INTERRUPTED.search(sentence):
+        if _AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence):
             return False
     return (has_comma or lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")

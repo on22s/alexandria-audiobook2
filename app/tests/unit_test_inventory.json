@@ -11173,6 +11173,7 @@
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_model_decides_no_other_quote_of_such_a_chunk"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_the_quote_before_must_end_with_a_comma_to_bind_the_next_one"
     , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_when_a_request_fits"
+    , "tests.test_issue_2928_comma_quotes.CommaQuotesTests.test_without_a_comma_before_the_quote_a_verb_further_away_binds_nothing"
   ]
   , "test_issue_2984_nested_quote_pairing": [
     "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_damaged_low_quote_cannot_turn_its_words_into_a_label"

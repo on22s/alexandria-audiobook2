@@ -116,7 +116,7 @@ class CommaQuotesTests(unittest.TestCase):
     def test_a_speech_verb_in_the_sentence_before_the_quote_binds_it(self):
         speech = "“We must leave.” Then she sat."
         leads = [f"She {verb}, " for verb in ("screamed", "gasped", "sighed", "mumbled", "groaned", "uttered", "went", "went on")]
-        for paragraph in [lead + speech for lead in (*leads, "Saying, ", "She said to him in a low voice, ", "She said to him ")] + [
+        for paragraph in [lead + speech for lead in (*leads, "Saying, ", "She said to him in a low voice, ")] + [
                 "“You said,” he went on, “that we never close.”", "“You said,” said Mr. Hale, “that we never close.”",
                 "“Now!” cried Mrs. Hale, quickly, “we must leave.”", "*“We must leave.”* Then she sat."]:
             chunk = paragraph + "\n\n" + TAG
@@ -136,6 +136,14 @@ class CommaQuotesTests(unittest.TestCase):
             for role in ("NARRATOR", "SPOKEN"):
                 reply = split_rows(paragraph, role) + TAIL
                 with self.subTest(lead=lead, role=role):
+                    self.assertEqual((reply, ["clean"], 1), self.run_step1(paragraph + "\n\n" + TAG, reply))
+
+    def test_without_a_comma_before_the_quote_a_verb_further_away_binds_nothing(self):
+        # The owner's decision on #2928: a comma or a full stop inside the quote doesn't show a speech.
+        for paragraph in ("He called it “a long, slow winter” in the parish book.", "She said to him “We must leave.” Then she sat."):
+            for role in ("NARRATOR", "SPOKEN"):
+                reply = split_rows(paragraph, role) + TAIL
+                with self.subTest(paragraph=paragraph, role=role):
                     self.assertEqual((reply, ["clean"], 1), self.run_step1(paragraph + "\n\n" + TAG, reply))
 
     def test_the_quote_before_must_end_with_a_comma_to_bind_the_next_one(self):
