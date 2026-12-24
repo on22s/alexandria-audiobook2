@@ -262,6 +262,19 @@ class SilentMarksTests(Step1TestCase):
         for first in ("...and so he left,", ".303 it was,"):
             self.assert_book_text(f"The boys' aunt ('{first}' said Mara) sat.", ("-The boys' aunt (", "+" + first, "-said Mara) sat."))
 
+    def test_a_typed_speech_can_begin_with_dots(self):
+        """`'. . . and so he left,' said Mara.`: the first dot of `. . .` is no full stop, so the mark opens."""
+        for first in ("...and", "... and", ". . . and", ". . and", "… and", ".303 shells and"):
+            speech = f"{first} so he left, and the boys' lamp was out. I don't know who took it." + " Nobody had seen the smiths' cart that day." * 14
+            for lead in ("", "He waited. "):
+                with self.subTest(first=first, lead=lead):
+                    chunk = f"{lead}'{speech}' said Mara."
+                    narration = ("-He waited.",) if lead else ()
+                    self.assert_book_text(chunk, (*narration, "+" + speech, "-said Mara."))
+                    self.assert_refused(chunk, (*narration, "-" + speech, "-said Mara."))
+            short = f"Nobody spoke of the 'Tern' again. '{first} so he left,' said Mara."
+            self.assert_book_text(short, ("-Nobody spoke of the 'Tern' again.", f"+{first} so he left,", "-said Mara."))
+
 
 class LongRunTests(GrowthCase):
     def test_a_long_run_of_spaces_dots_or_dashes(self):

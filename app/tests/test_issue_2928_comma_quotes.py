@@ -101,6 +101,9 @@ class CommaQuotesTests(unittest.TestCase):
                 "Over the door ran the old motto— “We never close” in blue.",
                 "He copied the old motto “We never close!” in blue paint.",
                 "He copied the old motto “We never close…” in blue paint.",
+                "He copied the old motto “We never close...” in blue paint.",
+                "He copied the old motto “We never close . . .” in blue paint.",
+                "He copied the old motto “We never close . . . at all” in blue paint.",
                 "He copied the old motto “We never; close” in blue paint.",
                 # The invisible mark at the start of a file is no text before the quote.
                 "\ufeff“We never close.” Then he left.",
