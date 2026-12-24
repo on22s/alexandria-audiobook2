@@ -11707,6 +11707,14 @@
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_property_repeated_restarts_preserve_any_damaged_journal"
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_unreadable_permission_journal_allows_startup_and_refuses_mutations"
   ]
+  , "test_issue_3942_stuck_chunk_restore": [
+    "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_corrupt_voice_config_fails_closed_to_pending_without_crashing"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_crash_points_during_rerender_write_sequence"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_interrupted_rerender_with_proven_intact_audio_restores_done"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_property_mixed_chunk_states_across_restarts"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_unproven_or_damaged_or_mismatched_generating_chunks_stay_pending"
+    , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_valid_audio_must_still_pass_decoder_even_when_receipt_is_present"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

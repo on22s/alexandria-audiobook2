@@ -66,14 +66,55 @@ def reset_stuck_chunks():
     if not chunks:
         return 0
 
-    reset_count = 0
-    for chunk in chunks:
-        if chunk.get("status") == "generating":
-            chunk["status"] = "pending"
-            reset_count += 1
+    candidates = [
+        (index, chunk)
+        for index, chunk in enumerate(chunks)
+        if isinstance(chunk, dict) and chunk.get("status") == "generating"
+    ]
+    if not candidates:
+        return 0
+
+    resolved_voices = None
+    book_token = None
+    has_proof_candidate = any(
+        chunk.get("audio_path") and chunk.get("take_publication") is not None
+        for _, chunk in candidates
+    )
+    if has_proof_candidate:
+        from book_state_transaction import get_book_operation_token
+        from timeline_anchors import resolve_timeline_anchors
+        try:
+            book_token = get_book_operation_token(project_manager.root_dir)
+            resolved_voices = resolve_timeline_anchors(
+                project_manager.get_voice_config_for_update(), chunks
+            )
+        except (ValueError, OSError, TypeError):
+            book_token = ""
+            resolved_voices = None
+
+    from publication_chunks import get_interrupted_chunk_status
+    pending_count = 0
+    restored_count = 0
+    for index, chunk in candidates:
+        if has_proof_candidate and book_token:
+            target = get_interrupted_chunk_status(
+                project_manager, chunks, index,
+                voices=resolved_voices, book_token=book_token,
+            )
+        else:
+            target = "pending"
+        chunk["status"] = target
+        if target == "done":
+            restored_count += 1
+        else:
+            pending_count += 1
+    reset_count = pending_count + restored_count
     if reset_count:
         project_manager.save_chunks(chunks)
-        print(f"Startup: reset {reset_count} stuck 'generating' chunk(s) to 'pending'")
+        if pending_count:
+            print(f"Startup: reset {pending_count} stuck 'generating' chunk(s) to 'pending'")
+        if restored_count:
+            print(f"Startup: restored {restored_count} interrupted 'generating' chunk(s) to 'done'")
     return reset_count
 
 
