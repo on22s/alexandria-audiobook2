@@ -1601,11 +1601,13 @@ def is_opener_shaped(text, position):
 
 # A reply begins with a word. Marks may stand before it, but no stop or closing
 # bracket, except an ellipsis. A reply can also be an ellipsis alone.
-_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_)*(?:[^\W_]|(?<=[.…])[\"＂])")
+# The bound keeps a long run of marks linear: each mark looks 40 signs ahead.
+_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
 _UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،۔·")
+_FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
 _SHAPE_OPEN = 1
 _SHAPE_CLOSE = 2
 _SHAPE_NEUTRAL = 0
@@ -2598,20 +2600,22 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             or text[end + 1] in "—–*_[")
                 return left_ok and right_ok
 
-            def mark_shape(position, opener=opener):
+            def mark_shape(position, line_starts, opener=opener):
                 # Disjoint opener / closer / neutral shape for the depth solver.
                 if position > 0 and position + 1 < len(text):
                     before_ch, after_ch = text[position - 1], text[position + 1]
                     if _UNSPACED.match(after_ch):
-                        # Unspaced CJK has no word spaces around marks: only
-                        # sentence-end marks prove a closer (`？"劉`, `． "鳳`),
-                        # and only whitespace or introducer punctuation proves
-                        # an opener (`："那`, ` "再等`); `□"三` and `問"那` stay neutral.
-                        if before_ch in "。！？．.!?…" or (
-                                before_ch in HORIZONTAL_SPACE and position >= 2 and text[position - 2] == "．"):
+                        # Unspaced CJK has no word spaces around marks. A stop
+                        # or a comma proves nothing: `"好吧，"李雷說` closes and
+                        # `他走了。"你好` opens. Only whitespace, a colon or a
+                        # bracket proves an opener (`："那`, ` "再等`).
+                        if (before_ch in HORIZONTAL_SPACE and position >= 2 and text[position - 2] == "．"):
                             return _SHAPE_CLOSE
-                        if before_ch.isspace() or before_ch in ":([{：，、；：（［｛":
+                        if before_ch.isspace() or before_ch in ":([{：（［｛":
                             return _SHAPE_OPEN
+                        return _SHAPE_NEUTRAL
+                    if before_ch in "。！？" and after_ch in "—–―…":
+                        # `走吧！"——他笑了` closes, `他走了。"……好` opens.
                         return _SHAPE_NEUTRAL
                     if _UNSPACED.match(before_ch):
                         if not after_ch.isspace() and after_ch not in _CLOSING_STOPS:
@@ -2624,12 +2628,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                                 return _SHAPE_NEUTRAL
                 if position > 0 and position + 1 < len(text) and not text[position - 1].isspace():
                     before_ch, after_ch = text[position - 1], text[position + 1]
-                    # `"'All was "good."'`: only single quote(s) follow this closer.
+                    # `"'All was "good."'` and `"'All was "good."'"`: only
+                    # single quote(s) and outer marks follow this closer.
                     after = position + 1
                     while text.startswith(("'", "’"), after):
                         after += 1
                     if (after > position + 1
-                            and (after >= len(text) or text[after].isspace())):
+                            and (after >= len(text) or text[after].isspace() or text[after] == opener)):
                         return _SHAPE_CLOSE
                     # British-style period outside quote (`"folks". On`), not `...` or `".txt"`.
                     if (after_ch == "." and not text.startswith("..", position + 1)
@@ -2642,17 +2647,19 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         if (after_ell >= len(text) or text[after_ell].isspace()
                                 or text[after_ell] in _CLOSING_STOPS
                                 or text[after_ell] in "—–-"):
-                            return _SHAPE_CLOSE
+                            # `he stopped—"… But` can open as well.
+                            return _SHAPE_NEUTRAL if before_ch in "—–-:([{" else _SHAPE_CLOSE
                     # Closing stop or quote glued to a dash (`."—he`, `?"—"No"`, `""—`).
-                    if after_ch in "—–-" and (before_ch in ".,?!;)" or before_ch == opener):
-                        return _SHAPE_CLOSE
-                    # Footnote digits glued after a closing stop or quote (`."30`, `""112`).
-                    if after_ch.isdigit() and (before_ch in ".?!," or before_ch == opener):
-                        dig = position + 1
-                        while dig < len(text) and text[dig].isdigit():
-                            dig += 1
-                        if dig >= len(text) or text[dig].isspace() or text[dig] in _CLOSING_STOPS:
+                    if after_ch in "—–-":
+                        if before_ch in ".,?!;)…_*'’" or before_ch == opener:
                             return _SHAPE_CLOSE
+                        if before_ch in "—–-":
+                            # `"I was--"—he stopped—"—never"`: both look the same.
+                            return _SHAPE_NEUTRAL
+                    # A footnote mark glued after a closing stop or quote (`."30`, `."[4]`, `."*`).
+                    if ((before_ch in ".?!,—–-…" or before_ch == opener)
+                            and _FOOTNOTE_MARK.match(text, position + 1)):
+                        return _SHAPE_CLOSE
                 if (begins_speech(position) or _is_glued_opener_shaped(text, position)
                         or (position > 0 and position + 1 < len(text)
                             and not text[position - 1].isalnum()
@@ -2669,7 +2676,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             scan += 1
                         if scan < len(text) and text[scan] == opener:
                             return _SHAPE_OPEN
-                    if not text.startswith("...", nxt):
+                    if not text.startswith("...", nxt) and not (
+                            is_opener_shaped(text, position)
+                            and (position == 0 or line_starts.get(position))):
+                        # At the start of a line `".45` or `"?` opens a speech.
                         return _SHAPE_CLOSE
                 return _SHAPE_NEUTRAL
 
@@ -2739,7 +2749,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             out.append((a + 1, b))
                     return out
 
-                shapes = [mark_shape(p) for p in seg]
+                shapes = [mark_shape(p, line_starts) for p in seg]
                 if n >= 4 and 2 * shapes.count(_SHAPE_NEUTRAL) > n:
                     # Unspaced scripts where most straight marks have no reliable
                     # opener/closer whitespace shape keep positional pairing so one
@@ -2752,8 +2762,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         while j < n and (seg[j] in reopens or seg[j] - a <= 1):
                             j += 1
                         if j >= n:
-                            k += 1
-                            continue
+                            break  # Every later mark is a reopening one.
                         b = seg[j]
                         if not is_opener_shaped(text, a) and not _is_unbroken(stops, a, b):
                             k += 1
@@ -2807,8 +2816,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     p = seg[i]
                     shape = shapes[i]
                     is_reopen = p in reopens
-                    opener_ok = (is_opener_shaped(text, p)
-                                 or (shape == _SHAPE_OPEN and _is_glued_opener_shaped(text, p)))
+                    opener_ok = is_opener_shaped(text, p)
 
                     # Invalidate depth states that cannot cross the boundary before seg[i].
                     stop_cut = bool(i and crossed_stop[i])
@@ -2829,6 +2837,12 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         else:
                             dst = 1 if opener_ok else 2
                             relax(i + 1, dst, c0, p, i, 0, None)
+                            if shape == _SHAPE_OPEN and not opener_ok:
+                                # `he cried—"put it down.` may run on into the next
+                                # paragraph, but `"Go home,"he said.` only lost a
+                                # space. With this cost, a stray mark before it
+                                # is dearer than reading that mark as a closer.
+                                relax(i + 1, 1, c0 + 5 * stride // 4, p, i, 0, None)
                         # 2. Inner-spaced CJK or spaced-punctuation pair (i -> i + 2 at depth 0, cost 0).
                         if (i + 1 < n and seg[i + 1] - p > 1
                                 and (has_inner_spaces(p, seg[i + 1]) or is_spaced_punct_pair(p, seg[i + 1]))
@@ -2883,6 +2897,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             if nested_outer:
                                 if shape == _SHAPE_CLOSE or (shape == _SHAPE_NEUTRAL and is_padded_outer_close(p)):
                                     relax(i + 1, 0, c_val, -1, i, state, (op + 1, p))
+                                elif shape == _SHAPE_NEUTRAL and _UNSPACED.match(text, p + 1):
+                                    # `"他说："走吧。"我就走了。"她说`: only when the
+                                    # flat reading contradicts a mark's shape.
+                                    relax(i + 1, 0, c_val + stride, -1, i, state, (op + 1, p))
                             else:
                                 close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
                                 tie_pen = (1 if shape == _SHAPE_NEUTRAL else 0) + (2 if crossed_nl[i] else 0)
@@ -4731,7 +4749,7 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
             yield from range(located[first][2], located[stop - 1][2] + 1)
 
 
-def _other_speech_spans(text, convention, weak_dash=None):
+def _other_speech_spans(text, convention, weak_dash=None, *, by_shape=True):
     """Return other speech, empty openers and optional row-dependent candidates.
 
     `spans` is what get_other_speech_spans returns. `no_body_opener_spans` are
@@ -4742,8 +4760,9 @@ def _other_speech_spans(text, convention, weak_dash=None):
     """
     if convention is None:
         return [], [], []
-    pairs = sorted(_paired_spans(text) if convention == "paired_quotes"
-                   else _paired_spans(text, release_mixed=False))
+    raw = {} if by_shape else {"by_shape": False}
+    pairs = sorted(_paired_spans(text, **raw) if convention == "paired_quotes"
+                   else _paired_spans(text, release_mixed=False, **raw))
     merged = _merge_sorted_ranges(pairs)
     starts = [begin for begin, _stop in merged]
 
@@ -4798,15 +4817,17 @@ def _other_speech_spans(text, convention, weak_dash=None):
     return spans, no_body, candidates
 
 
-def get_other_speech_spans(text, convention):
+def get_other_speech_spans(text, convention, *, by_shape=True):
     """-> (start, end) offsets of speech marked other than by `convention`.
 
     Only used to stop calling such a line narration; it is never marked spoken
     from this, because which convention carries a book's dialogue is counted
     by detect_convention, not guessed here. Spans do not cross a blank line,
     and an unclosed opener with no paragraph body yields no span.
+    ``by_shape=False`` gives the raw bounds, as ``strip_edges=False`` does in
+    spoken_spans: the cuts of a saved book must stay reproducible.
     """
-    return _other_speech_spans(text, convention)[0]
+    return _other_speech_spans(text, convention, by_shape=by_shape)[0]
 
 
 def get_interior_dash_ambiguities(text, convention):

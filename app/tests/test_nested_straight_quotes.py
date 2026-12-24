@@ -53,6 +53,17 @@ class NestedStraightQuoteTests(unittest.TestCase):
         self.assertEqual(['He cried to me, "Come back!', "Did he?", "Yes."],
                          [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
+    def test_usual_chinese_and_japanese_dialogue_is_read_in_order(self):
+        # No space shows which mark opens, and no mark is missing.
+        for text, spoken in (
+                ('"好吧，"李雷笑着说："你上床去睡。"说着他就铺床。"天亮你就得走。"', ["好吧，", "你上床去睡。", "天亮你就得走。"]),
+                ('"我真傻，真的，"她抬起眼睛说。"我只知道下雪。"', ["我真傻，真的，", "我只知道下雪。"]),
+                ('他走了。"我知道，"她说。他又回来了。"坐吧。"', ["我知道，", "坐吧。"]),
+                ('"はい、"と彼は言った。"もう帰ります。"と彼女が答えた。', ["はい、", "もう帰ります。"]),
+                ('大混乱です。"負けるな！"――こういう声の中で、"弾け！"とわめいた。', ["負けるな！", "弾け！"])):
+            with self.subTest(text=text):
+                self.assertEqual(spoken, [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
     def test_a_colon_before_a_chinese_nested_quote_opens_it(self):
         text = '"他对我说："走吧。"我就走了。"她说。'
         self.assertEqual(['他对我说："走吧。"我就走了。'],
@@ -85,6 +96,78 @@ class NestedStraightQuoteTests(unittest.TestCase):
         first_hi = first_lo + len(f'"Well"—he turned to me—"{first}\n\n"{second}"')
         got = [text[a:b] for a, b in spoken_spans(text, "paired_quotes") if first_lo <= a < first_hi]
         self.assertEqual(got, ["Well", f'{first}\n\n"{second}'])
+
+    def test_a_lost_space_after_a_closing_mark_does_not_swap_speech_and_narration(self):
+        for words, tag in (("Go home,", "he said."), ("Go home.", "He left."), ("Really?", "she said."),
+                           ("I never—", "he said."), ("Oh, Will,", "murmured Ann, but she got in.")):
+            with self.subTest(words=words):
+                text = f'"{words}"{tag}\n\n"Why?" she asked. "I like it here."'
+                self.assertEqual([words, "Why?", "I like it here."],
+                                 [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_lost_space_before_a_tag_keeps_both_halves_of_the_speech(self):
+        self.assertEqual(["Go home,", "and rest."],
+                         [text[a:b] for text in ('"Go home,"he said, "and rest."',)
+                          for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_mark_between_two_dashes_can_open_or_close(self):
+        for first, last in (("It was nothing--", "— Come down."), ("I was there—", "… But we left."),
+                            ("I thought…", "no more.")):
+            with self.subTest(first=first):
+                text = PAD + f'"{first}"—he stopped—"{last}"\n\n' + PAD
+                got = [text[a:b] for a, b in spoken_spans(text, "paired_quotes")]
+                self.assertIn(first, got)
+                self.assertIn(last, got)
+
+    def test_three_marks_in_a_row_close_three_quotations(self):
+        speech = "'What is \"Salt\" but a word? All were \"good.\"'"
+        text = f'"{speech}"\n\n"Well, I laughed," said Ben.'
+        self.assertEqual([speech, "Well, I laughed,"],
+                         [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_dash_after_a_question_or_a_call_keeps_the_outer_speech(self):
+        for stop in "?!":
+            with self.subTest(stop=stop):
+                text = f'"When he cries, "Let us fly{stop}"—you know—they stop him." Ada sat down.'
+                self.assertEqual([f'When he cries, "Let us fly{stop}"—you know—they stop him.'],
+                                 [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_the_chunk_cutter_can_read_raw_bounds_in_damaged_text(self):
+        # A saved book is recognised by cutting its script again. A new reading
+        # of the straight marks must not move those cuts.
+        from dialogue_spans import get_other_speech_spans
+        for text, expected in (('Why" “\n" go\n"Why', []), ('" go\n"“ ",\n, go', [(7, 15)])):
+            self.assertEqual(expected, get_other_speech_spans(text, "paired_quotes", by_shape=False), text)
+
+    def test_a_note_in_brackets_after_a_closer_keeps_a_continued_speech(self):
+        for note in ("[4]", "[a]", "*", "12"):
+            with self.subTest(note=note):
+                text = (f'"We went to the house."{note} It was old.\n'
+                        '"I came to the river and I waited.\n"Nobody was there."')
+                self.assertEqual(["We went to the house.",
+                                  'I came to the river and I waited.\n"Nobody was there.'],
+                                 [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_note_after_two_closers_keeps_both_speeches(self):
+        text = '"I told him, "Go home!""[4]\n\n"And did he go?" said Ann.'
+        self.assertEqual(['I told him, "Go home!"', "And did he go?"],
+                         [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_a_long_run_of_marks_is_read_in_linear_time(self):
+        # Four times the text took sixteen times as long: about 3 s here.
+        import time
+        for unit in ('\u2014"', '"/', '"[', '\n\n"'):
+            with self.subTest(unit=unit):
+                text = (unit * 12000)[:12000]
+                began = time.process_time()
+                spoken_spans(text, "paired_quotes")
+                self.assertLess(time.process_time() - began, 1.0)
+
+    def test_a_paragraph_that_starts_on_a_stop_is_part_of_the_speech(self):
+        for start in (".45 men came", "?Quick as the squadrons fell"):
+            with self.subTest(start=start):
+                speech = f'{start}.\n\n"We ran.'
+                self.assertEqual(get_speeches(f'"{speech}"'), [speech])
 
     def test_wrapped_nested_quote_after_full_stop_keeps_outer_speech_in_blank_line_text(self):
         speech = (
