@@ -25,6 +25,7 @@ from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chu
 from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, get_resolved_speaker, get_voice_alias, is_narrator_name,
                  sanitize_filename, voice_is_set)
 from voice_candidates import (
+    SUGGESTION_NOTES,
     USED_BY_CATEGORY,
     describe_candidate_transition,
     get_entry_with_current_candidate,
@@ -289,8 +290,17 @@ def has_old_link_to_a_voice(speaker: str, voice_config: dict, speakers: set[str]
     return end in speakers or voice_is_set(speaking) or bool(speaking.get("voice"))
 
 
-# What the user can set on a card beside its voice.
-CARD_DETAILS = ("ready", "style_timeline", "version_timeline", "versions", "voice_presentation", "narrator_strategy", "delivery_lines")
+# The voice on a card, and the notes about it. A run writes these, and a link brings those of the other card.
+VOICE_FIELDS = {"type", *USED_BY_CATEGORY, *SUGGESTION_NOTES, "adapter_generation_sha256", "seed", "description", "character_style", "default_style",
+                "persona_status", "persona_ref", "persona_state", "age_group", "gender", "candidates", "active_candidate", "alias", "alias_of"}
+
+
+def has_user_settings(card: dict) -> bool:
+    """Whether a card has more than a voice. Every other field counts as the user's, so a new one is safe without a change here."""
+    saved = card.get("candidates")
+    if isinstance(saved, list) and len(saved) > voice_is_set(card):  # a saved voice beside the one on the card
+        return True
+    return any(value and field not in VOICE_FIELDS and (field != "voice_status" or value not in ("unassigned", "generated")) for field, value in card.items())
 
 
 def is_link_in_the_way(name: str, speaker: str, voice_config: dict, speakers: set[str], is_requested: bool, keeps_card: bool = False) -> bool:
@@ -2273,8 +2283,8 @@ def main():
     # A link switches a card off, with all that the user set on it. Only two kinds of cards can take one: a preset with nothing
     # set on it, and the card of a character that the user names, if it has no more than a voice or no voice.
     with_details = {name for name in selected_speakers if (name in own_voices or name not in (requested or ())) and get_speaking_name(name, voice_config) == name
-                    and any(voice_config[name].get(field) for field in CARD_DETAILS)}
-    keep_card = with_details | {name for name in own_voices if not is_requested or name in keep_voice}
+                    and has_user_settings(voice_config[name])}
+    keep_card = with_details if is_requested else with_details | own_voices
     outside = {speaker: exact_aliases[speaker] for speaker in selected_speakers if exact_aliases[speaker] not in designed_here}
     accepted = get_safe_persona_alias_proposals(
         {speaker: name for speaker, name in outside.items() if speaker not in keep_voice and not is_link_in_the_way(name, speaker, voice_config, samples.keys() - damaged, is_requested, speaker in keep_card)},
@@ -2288,8 +2298,8 @@ def main():
         voice_config, original_aliases, requested_speaker=args.speaker.strip(),
         recovered_speaker=args.recovered_speaker or (args.speaker.strip() if args.state_version or args.age_group.strip() else ""),
     )
-    # Two spellings that both keep their voice each get their own states.
-    batch_spelling_aliases = {name: other for name, other in batch_spelling_aliases.items() if not {name, other} <= keep_voice}
+    # A spelling that keeps its voice gets its own states, and never the voice of another one.
+    batch_spelling_aliases = {name: other for name, other in batch_spelling_aliases.items() if name not in keep_voice}
     skipped_protected_duplicates = {
         name for name in selected_speakers
         if (person := get_person_key(name)) in protected_reps and protected_reps[person] != name
@@ -2435,9 +2445,9 @@ def main():
                     and representative not in (shown, *failed_speakers)
                     and isinstance(voice_config.get(representative), dict)
                     and get_voice_source(voice_config[representative]) != get_voice_source(initial_voice_config.get(representative) or {})):
-                own, kept = {}, ("candidates", "active_candidate")
-                if speaker in voice_config:
-                    own, kept = get_entry_with_current_candidate(card), (*VERSION_OVERLAY_EXCLUDED, "voice_presentation", "ready", "delivery_lines")
+                own, kept = {}, {"candidates", "active_candidate"}
+                if speaker in voice_config:  # the card keeps all that the user set on it
+                    own, kept = get_entry_with_current_candidate(card), {*VERSION_OVERLAY_EXCLUDED, *(voice_config[representative].keys() - VOICE_FIELDS)}
                 voice_config[speaker] = get_entry_with_current_candidate({**own, **{
                     key: value for key, value in voice_config[representative].items()
                     if key not in (*kept, "narrator_strategy", "alias", "alias_of")}})

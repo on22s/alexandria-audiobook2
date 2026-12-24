@@ -29,6 +29,9 @@ TRAINED = {"type": "lora", "adapter_id": "oak", "adapter_path": "lora_models/oak
 OTHER = {"type": "lora", "adapter_id": "elm", "adapter_path": "lora_models/elm", "seed": 7}
 CLONE = {"type": "clone", "ref_audio": "base.wav", "ref_text": "base", "description": "Base voice."}
 PRESET = {"type": "custom", "voice": "Ryan", "seed": "-1", "character_style": "", "default_style": ""}
+SETTINGS = ({"ready": True}, {"style_timeline": [{"from_index": 1, "character_style": "Hushed"}]}, {"versions": {"old": CLONE}}, {"voice_presentation": "female"},
+            {"delivery_lines": [{"from_index": 1, "clip": "whisper"}]}, {"delivery_clips": {"whisper": {"ref_audio": "a.wav"}}}, {"voice_status": "approved"},
+            {"a_field_of_next_year": 1})  # what a user can set on a card. No link may switch it off
 VOICES = (TRAINED, TRAINED, CLONE, PRESET, {**PRESET, "voice": "Serena"}, {"type": "design", "description": "Warm.", "seed": 7},
           {**CLONE, "persona_status": "generated"})
 UNTYPED = ({"persona_ref": "persona_refs/x.json"}, {"gender": "male"}, {"ref_text": "A line."}, {"seed": 7}, {"voice": "Serena"},
@@ -370,7 +373,7 @@ def get_faults(result):
         for name in {row["speaker"] for row in result["rows"]} if "--alias-check" not in result["book"]["arguments"] else ():
             link = tts.get_voice_alias(saved.get(name))
             if link and get_speaking_name(name, user) == name and get_person_key(link) == get_person_key(name) \
-                    and any(user[name].get(field) for field in generate_personas.CARD_DETAILS):
+                    and generate_personas.has_user_settings(user[name]):
                 faults.add(("a link switches off what the user set on a card", name))  # its styles, timeline and Ready tick go with it
     for name in result["deleted"]:
         if isinstance(saved.get(name), dict) and "old" in (saved[name].get("versions") or {}):
@@ -505,8 +508,7 @@ class PersonaRunCaseTests(unittest.TestCase):
 
     def test_a_run_keeps_what_the_user_set_on_a_card_with_a_preset(self):
         """Two spellings have a card with a preset. The user ticked Ready, changed the style or made versions on one of them."""
-        for details in ({"ready": True}, {"style_timeline": [{"from_index": 1, "character_style": "Hushed"}]}, {"versions": {"old": CLONE}},
-                        {"voice_presentation": "female"}, {"delivery_lines": [{"from_index": 1, "clip": "whisper"}]}):
+        for details in SETTINGS:
             for name, other in (("PIP", "Pip"), ("Pip", "PIP"), ("JOSÉ", "Jose"), ("Jose", "JOSÉ")):
                 for arguments in ([], ["--new-only"], ["--advanced"], ["--speaker", other]):
                     with self.subTest(details=details, name=name, arguments=arguments):
@@ -523,10 +525,42 @@ class PersonaRunCaseTests(unittest.TestCase):
                 self.assertEqual(lines, {name: card["delivery_lines"] for name, card in saved.items() if "delivery_lines" in card})
                 self.assertEqual(saved["Pip"]["ref_audio"], saved["PIP"]["ref_audio"])
 
-    def test_a_named_card_with_delivery_lines_gets_a_voice_and_no_link(self):
-        saved = run_book(make_case({"Pip": CLONE, "PIP": {**CLONE, "delivery_lines": [{"from_index": 8, "clip": "shout"}]}}, ("Pip", "PIP"), ["--speaker", "PIP"]))["saved"]
-        self.assertEqual((CLONE, None), (saved["Pip"], saved["PIP"].get("alias_of")))
-        self.assertNotEqual(CLONE["ref_audio"], saved["PIP"]["ref_audio"])
+    def test_each_card_keeps_a_field_that_the_run_does_not_know(self):
+        """A copy of the new voice brings nothing else from the other card."""
+        for field, one, two in (("a_field_of_next_year", 1, 2), ("delivery_clips", {"whisper": {"ref_audio": "a.wav"}}, {"shout": {"ref_audio": "b.wav"}})):
+            for cards in ({"Pip": one, "PIP": two}, {"Pip": one}, {"PIP": two}):
+                with self.subTest(field=field, cards=cards):
+                    saved = run_book(make_case({name: {**CLONE, **({field: cards[name]} if name in cards else {})} for name in ("Pip", "PIP")}, ("Pip", "PIP")))["saved"]
+                    self.assertEqual(cards, {name: card[field] for name, card in saved.items() if field in card})
+                    self.assertEqual(saved["Pip"]["ref_audio"], saved["PIP"]["ref_audio"])
+
+    def test_a_named_card_with_settings_gets_a_voice_and_no_link(self):
+        for details in SETTINGS:
+            with self.subTest(details=details):
+                saved = run_book(make_case({"Pip": CLONE, "PIP": {**CLONE, **details}}, ("Pip", "PIP"), ["--speaker", "PIP"]))["saved"]
+                self.assertEqual((CLONE, None), (saved["Pip"], saved["PIP"].get("alias_of")))
+                self.assertNotEqual(CLONE["ref_audio"], saved["PIP"]["ref_audio"])
+
+    def test_a_link_never_hides_a_saved_voice_that_the_user_can_go_back_to(self):
+        mine, now = {**CLONE, "ref_audio": "mine.wav", "candidate_id": "mine"}, {**CLONE, "candidate_id": "now"}
+        for base, saved_voices in ((PRESET, [mine]), (CLONE, [mine, now])):
+            for name, other in (("PIP", "Pip"), ("Pip", "PIP"), ("JOSÉ", "Jose"), ("Jose", "JOSÉ")):
+                for arguments in ([], ["--advanced"], ["--speaker", other if base is PRESET else name]):
+                    with self.subTest(base=base["type"], name=name, arguments=arguments):
+                        card = run_book(make_case({name: {**base, "candidates": saved_voices}, other: base}, (name, other), arguments))["saved"][name]
+                        self.assertEqual((None, saved_voices), (card.get("alias_of"), card["candidates"][:len(saved_voices)]))
+        self.assertFalse(generate_personas.has_user_settings({**CLONE, "candidates": [now], "active_candidate": "now"}))  # only the voice on the card
+
+    def test_only_what_a_run_and_the_page_write_by_themselves_is_no_setting(self):
+        """If this fails, a run or the page writes a new field. Add it to VOICE_FIELDS only if the user can't set it."""
+        from routers.voices import VoiceConfigItem  # the page saves every field of it, with its default, for a name without a card
+        from core import get_trait_assignment_metadata
+        self.assertFalse(generate_personas.has_user_settings(VoiceConfigItem().model_dump()))
+        self.assertFalse(generate_personas.has_user_settings({**TRAINED, **get_trait_assignment_metadata({}), "persona_voice_audit": {"voice_adapter_id": "oak"}}))
+        for arguments in ([], ["--advanced"]):
+            for name, card in run_book(make_case({"Pip": PRESET}, ("Pip", "TOM"), arguments))["saved"].items():
+                self.assertFalse(generate_personas.has_user_settings(card), (arguments, name, card))
+        self.assertFalse(generate_personas.VOICE_FIELDS & {field for details in SETTINGS for field in details})
 
     def test_a_run_makes_the_states_of_a_name_whose_voice_is_on_the_card_of_another_spelling(self):
         for card, name in (("Pip", "PIP"), ("Jose", "JOSÉ")):
@@ -539,8 +573,7 @@ class PersonaRunCaseTests(unittest.TestCase):
 
     def test_new_states_are_no_reason_to_link_a_card_with_settings(self):
         """Two spellings have the same voice, and both speak at two ages. A third one can speak too."""
-        for details in ({"ready": True}, {"style_timeline": [{"from_index": 1, "character_style": "Hushed"}]}, {"versions": {"old": CLONE}},
-                        {"voice_presentation": "female"}, {"delivery_lines": [{"from_index": 1, "clip": "whisper"}]}):
+        for details in SETTINGS:
             for speakers in (("pip", "Pip"), ("PIP", "pip", "Pip"), ("JOSE", "JOS\u00c9", "Jos\u00e9")):
                 for arguments in (["--advanced"], ["--advanced", "--speaker", speakers[-2]]):
                     with self.subTest(details=details, speakers=speakers, arguments=arguments):
@@ -548,6 +581,17 @@ class PersonaRunCaseTests(unittest.TestCase):
                         card = run_book(make_case({name: {**CLONE, **details}, other: CLONE}, speakers, arguments, states=True))["saved"][name]
                         kept = {field: {"old": card[field].get("old")} if field == "versions" else card.get(field) for field in details}
                         self.assertEqual((details, None), (kept, card.get("alias_of")))
+
+    def test_new_states_never_replace_the_voice_that_the_user_chose(self):
+        """The user linked Jose to JOSE, which has no voice. JOS\u00c9 has one, and gets new states beside it."""
+        for cards in ({}, {"JOSE": {}}):
+            for speakers in (("Jose", "JOSE", "JOS\u00c9"), ("JOS\u00c9", "JOSE")):
+                for arguments in (["--advanced"], ["--advanced", "--new-only"]):
+                    with self.subTest(cards=cards, speakers=speakers, arguments=arguments):
+                        result = run_book(make_case({"Jose": {"alias_of": "JOSE"}, "JOS\u00c9": CLONE, **cards}, speakers, arguments, states=True))
+                        card = result["saved"]["JOS\u00c9"]
+                        self.assertEqual((CLONE["ref_audio"], None, 2), (card["ref_audio"], card.get("alias_of"), len(card.get("versions", {}))))
+                        self.assertFalse({row["speaker"] for index, row in enumerate(result["rows"]) if index in result["reset"]} & {"JOS\u00c9"})
 
     def test_a_named_card_keeps_each_thing_that_the_user_set_on_it(self):
         """PIP and Pip have one voice. The user names PIP. A link would switch off what is set on PIP."""
