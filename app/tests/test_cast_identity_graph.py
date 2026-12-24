@@ -239,10 +239,21 @@ PARTS = {
     "a guest who is not the colonel next to him": (
         ENGLISH, [[("THE COLONEL", [GUARD]), (GUARD, [])]], [], ["THE COLONEL", GUARD], 0),
     "a cook in the crowd": (ENGLISH, [[("THE COOK", [])], [("THE LANDLADY", [CROWD])]], [], ["THE COOK", f"THE LANDLADY|{CROWD}"], 0),
+    "an answer about two names of Toby never joins Clara, whose row HART leads": (
+        ENGLISH, [[("TOBY", ["MR. HART", "HART"]), ("HART", ["CLARA HART"])], [("TOBY HART", ["HART"])]], ["TOBY|MR. HART|TOBY HART", "CLARA HART"],
+        ["TOBY|MR. HART|TOBY HART", "HART|CLARA HART"], 1),
+    "an answer about two names of Toby never joins the landlady, whose row HART leads": (
+        ENGLISH, [[("HART", ["THE LANDLADY"]), ("TOBY", ["HART", "TOBY HART"])], [("MR. HART", ["HART"])]], ["TOBY|TOBY HART|MR. HART"],
+        ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 1),
+    "an answer about two names of Toby never gives him the name that the landlady has too": (
+        ENGLISH, [[("THE LANDLADY", ["HART"]), ("TOBY", ["HART", "TOBY HART"])], [("MR. HART", ["HART"]), ("HART", ["THE LANDLADY"])]],
+        ["TOBY|TOBY HART|MR. HART"], ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 1),
     "the shared name goes with the answer": (
         ENGLISH, [[(GUARD, ["TOBY HART"])], [("TOBY", ["TOBY HART"])]], [f"{GUARD}|TOBY"], [f"{GUARD}|TOBY|TOBY HART"], 1),
     "a nickname next to a known name": (
         ENGLISH, [[("TOBY", ["TOBY HART"])], [(TALL, ["TOBY", "NED"])]], ["TOBY|TOBY HART|NED"], [f"{TALL}|TOBY|TOBY HART|NED"], 1),
+    "a doctor who is the captain comes back as the doctor": (
+        ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"])], [("THE DOCTOR", [])]], [], ["THE DOCTOR|THE CAPTAIN"], 0),
     "all names behind a description go together": (
         ENGLISH, [[("HART", [GUARD])], [(GUARD, ["TOBY HART", "TOBY"])]], ["HART", "TOBY HART|TOBY"], ["HART", GUARD, "TOBY HART|TOBY"], 1),
     "a relative before the build knows a full name": (
@@ -465,7 +476,7 @@ windows_strategy = st.lists(st.sampled_from(NAMES + OTHERS), min_size=3, max_siz
 # (text, family name, people, labels that fit anybody). The first two people are relatives. A person whose first label is not a
 # name has no name at all. The last two are groups.
 BOOKS = {
-    "English": (ENGLISH, "HART", [["CLARA HART", "MABEL"], ["TOBY HART", "TOBY"], ["MILES VANE", "MILES"], ["THE COOK", "THE FAT MAN"], ["THE LANDLADY"],
+    "English": (ENGLISH, "HART", [["CLARA HART", "MABEL"], ["TOBY HART", "TOBY", "MR. HART"], ["MILES VANE", "MILES"], ["THE COOK", "THE FAT MAN"], ["THE LANDLADY"],
                                   ["THE COLONEL"], ["THE GUARDS"], ["THE SOLDIERS"]], [GUARD, TALL, "THE DOCTOR", "THE CAPTAIN", "PORTER"]),
     "Japanese": (write_text("田中花子, 花子, 田中太郎, 太郎, 田中, 白石しのぶ, しのぶ, 太った男, 傷のある男, 老婆, 社長, 衛兵たち, 庭の男, 先生, 少年, 門番, 群衆の男", UNCASED), "田中",
                  [["田中花子", "花子"], ["田中太郎", "太郎"], ["白石しのぶ", "しのぶ"], ["太った男", "傷のある男"], ["老婆"], ["社長"], ["衛兵たち"]],
@@ -581,19 +592,27 @@ class CastPropertyTests(unittest.TestCase):
             if one_row:
                 self.assertEqual(1, sum(not group.isdisjoint(person) for group in groups), (person, cast))
 
-    @given(windows=st.lists(st.tuples(st.sampled_from(["ANNE KELLER", "ANNE OF THE HILL"]), st.booleans()).map(
-        lambda row: [("ANNE", [row[0]]) if row[1] else (row[0], ["ANNE"])]), min_size=2, max_size=5), is_one=st.booleans())
+    @given(windows=st.lists(st.tuples(st.sampled_from([[], ["ANNE KELLER"], ["ANNE OF THE HILL"]]), st.sampled_from([[], ["ANNE HART"]]), st.booleans(), st.booleans()).map(
+        lambda reply: [("ANNE", [name]) if leads else (name, ["ANNE"]) for names, leads in zip(reply[:2], reply[2:], strict=True) for name in names]).filter(bool),
+        min_size=2, max_size=5), is_one=st.booleans())
     @example(windows=[[("ANNE", ["ANNE KELLER"])], [("ANNE", ["ANNE OF THE HILL"])]], is_one=True)
     @example(windows=[[("ANNE KELLER", ["ANNE"])], [("ANNE OF THE HILL", ["ANNE"])]], is_one=True)
     @example(windows=[[("ANNE KELLER", ["ANNE"])], [("ANNE", ["ANNE OF THE HILL"])]], is_one=False)
-    def test_the_answer_decides_if_two_full_names_are_one_person(self, windows, is_one):
-        """The replies look the same for one ANNE with two full names and for two relatives. One question tells them apart."""
+    def test_the_answers_decide_which_full_names_are_one_person(self, windows, is_one):
+        """The replies look the same for one ANNE with two full names and for two relatives. Questions tell them apart. ANNE HART is somebody else."""
         full = {label for rows in windows for name, aliases in rows for label in (name, *aliases)} - {"ANNE"}
-        cast, _, model, _ = build_parts(windows, write_text("Anne, Anne Keller, Anne of the Hill"), [["ANNE", *sorted(full)]] if is_one else [])
-        self.assertEqual(len(full) - 1, len(model.questions))
-        for group in get_groups(cast):
-            self.assertEqual(full if is_one else 1, full & group if is_one else max(1, len(full & group)), cast)
-        self.assertLessEqual(full, set().union(*get_groups(cast)))
+        one = full - {"ANNE HART"} if is_one else set()
+        people = {frozenset(one), *(frozenset({label}) for label in full - one)} - {frozenset()}
+        cast, _, model, report = build_parts(windows, write_text("Anne, Anne Keller, Anne of the Hill, Anne Hart"), [one])
+        found = {group & full for group in get_groups(cast)} - {frozenset()}
+        for names in found:
+            self.assertTrue(any(names <= person for person in people), cast)
+        if all(window["status"] == "completed" for window in report):       # A reply that calls two people ANNE can be refused.
+            self.assertEqual([], [person for person in people if person.isdisjoint(set().union(*found))])
+        self.assertLessEqual(len(model.questions), 3)
+        if "ANNE HART" not in full:
+            self.assertEqual(people, found)
+            self.assertEqual(len(full) - 1, len(model.questions))
 
     @given(windows=windows_strategy, seed=st.integers(0, 999))
     @example(windows=[[("TOBY", [TALL])], [("THE OLD MAN", [GUARD])], [(GUARD, [TALL])]], seed=1)

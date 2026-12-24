@@ -1389,11 +1389,6 @@ def _get_people(cast, rows, answers, labels, text):
             reply in led.get(other, ()) and any(named[row] <= {number} for row in its_rows)
             for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
-    def add_person(keys):
-        for key in keys:
-            owners[key].add(len(people))
-        people.append(keys)
-
     # 1. The rows with a named person. The person is known by the row's own name, or by the names that a description has.
     about, loose = [], []
     for number, (_, row) in enumerate(rows):
@@ -1419,7 +1414,9 @@ def _get_people(cast, rows, answers, labels, text):
               for number in loose for row in [rows[number][1]]}
     first, sets = len(people), {*titles.values()} - {frozenset()}
     for keys in sorted((keys for keys in sets if not any(keys < other for other in sets)), key=lambda keys: sorted(map(order.get, keys))):
-        add_person(keys)
+        for key in keys:
+            owners[key].add(len(people))
+        people.append(keys)
     for number in filter(titles.get, loose):
         near_by = [person for person in range(first, len(people)) if people[person] & titles[number]]
         about[number] = {person for person in near_by if people[person] >= titles[number]} or {*near_by}
@@ -2278,8 +2275,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     shared = get_speaker_identity_key(label)
                     keys = [*dict.fromkeys([*sorted([*sides[0], *sides[1]], key=lambda key: _get_label_kind(labels[key], text) != "name"), shared])]
                     rows.append((-len(rows), keys))
-                    is_theirs = shared in contested and all(row[0] in keys for _, row in rows if shared in row)     # Nobody else is ANNE.
-                    cast = _get_cast_with_joined_rows(cast, keys, [label] if is_theirs else [])
+                    # HART goes with TOBY and MR. HART only if no reply gives it to somebody else in the cast, such as CLARA HART.
+                    others = [own for item in people for own in [{*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}] if own.isdisjoint(keys[:-1])]
+                    is_theirs = not any((own - {shared}).intersection(row) for own in others for _, row in rows if shared in row)
+                    cast = _get_cast_with_joined_rows(cast, keys if is_theirs else keys[:-1], [label] if is_theirs and shared in contested else [])
                     replies.append([{"name": labels[keys[0]], "aliases": [labels[key] for key in keys[1:]]}])
             people, doubts, near_names = _get_people(cast, rows, answers, labels, text)
         usage = getattr(response, "usage", None)

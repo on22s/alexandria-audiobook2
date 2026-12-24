@@ -3383,7 +3383,7 @@
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_shared_label_without_an_answer_joins_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_whole_book_build_only_adds_lost_names"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_no_later_reply_undoes_the_answer_two_people"
-    , "tests.test_cast_identity_graph.CastPropertyTests.test_the_answer_decides_if_two_full_names_are_one_person"
+    , "tests.test_cast_identity_graph.CastPropertyTests.test_the_answers_decide_which_full_names_are_one_person"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_the_order_of_the_rows_changes_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_true_replies_never_join_two_people"
     , "tests.test_cast_identity_graph.LabelKindTests.test_a_man_in_the_crowd_is_never_a_name"
