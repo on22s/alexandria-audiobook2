@@ -613,11 +613,11 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         # It closes these at once, or drops the tag, so they never hold the rest of a chapter.
         rows += [body for tag in ('basefont', 'bgsound', 'frame', 'frameset', 'image', 'keygen') for body in (
             f'<p>PRE.<{tag} hidden="">VIS</p>', f'<p>PRE.</p><{tag} hidden=""><p>VIS</p>', f'<{tag} hidden="">VIS</{tag}>')]
-        # Any heading's end tag ends the innermost heading.
+        # Any heading's end tag ends the innermost heading (#3707).
         rows += ['<h1 hidden="">SEC</h2><p>VIS</p>', '<h1><span hidden="">SEC</h2></span><p>VIS</p>',
                  '<h1 hidden="">SEC<div><h2>SEC</h1>SEC</div></h1><p>VIS</p>',
                  '<div hidden=""><h1>SEC</h2>SEC</div><p>VIS</p>',
-                 '<div><h1 aria-hidden="true">SEC</h2>SEC</div><p>VIS</p>']
+                 '<div><h1 aria-hidden="true">SEC</h2>VIS</div><p>VIS</p>']
         # In their usual place they hide.
         rows += [f'<table><{tag} hidden="">SEC</{tag}></table><p>VIS</p>' for tag in cells]
         rows += [f'<table><{cell}><form hidden="">SEC</form></{cell}></table><p>VIS</p>' for cell in cells]
@@ -640,9 +640,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         raw = make_epub('PRE<table hidden="">VIS</table>POST', media_type='text/html', toc_links=[])
         self.assertEqual('PRE\n\nVIS\n\nPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
         self.assertEqual('PRE VIS POST', _normalised(_load_bytes(raw)))
-        # Where nothing is hidden, a mismatched end tag is read as before.
+        # #3707: any heading end tag closes the open heading even when nothing is hidden.
         raw = make_epub('<h1>One</h2> two.<p>Three.</p>', media_type='text/html', toc_links=[])
-        self.assertEqual('One two.\n\nThree.', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        self.assertEqual('One\n\ntwo.\n\nThree.', extract_epub_text('synthetic.epub', archive_bytes=raw))
 
     def test_html_hidden_element_without_its_end_tag_hides_nothing(self):
         # A browser hides everything up to the end of the parent, or of the
@@ -1235,12 +1235,19 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             _load_bytes(raw_hidden)
 
         # A DOCTYPE internal subset can never contain the document body.
+        # Because <body hidden=""> makes the DTD itself invalid XML, Expat
+        # rejects the prolog before EndDoctypeDeclHandler (#3036), so both
+        # extract_epub_text and load_epub (which keeps body.text for #3704)
+        # keep the visible text and agree on the trailing ']>' token.
         doctype_subset = (
             '<!DOCTYPE html [ <!ENTITY foo "bar"> <body hidden=""> ]>'
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Visible.</p>'
             '</body></html>')
         raw_subset = make_epub('', raw_document=doctype_subset, toc_links=[])
-        self.assertEqual('Visible.', _normalised(_load_bytes(raw_subset)))
+        expected_subset = _normalised(
+            extract_epub_text('synthetic.epub', archive_bytes=raw_subset))
+        self.assertEqual(']> Visible.', expected_subset)
+        self.assertEqual(expected_subset, _normalised(_load_bytes(raw_subset)))
 
     def test_hidden_body_is_a_subtree_and_keeps_visible_siblings(self):
         # Review 8 finding 1: a hidden <body> (or any hidden element) cuts
@@ -1867,9 +1874,8 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             with self.subTest(case=name):
                 raw = make_epub('', raw_document=declaration + body,
                                 toc_links=[])
-                # origin/main's literal load_epub output, pinned byte for byte.
-                self.assertEqual(
-                    '\n \n \n \n \n Hello world. \n \n \n', _load_bytes(raw))
+                # #3705 drops EbookLib's pretty_print=True newlines; words stay identical.
+                self.assertEqual('Hello world.', _normalised(_load_bytes(raw)))
                 self.assertEqual(
                     'Hello world.',
                     extract_epub_text('synthetic.epub', archive_bytes=raw))
@@ -2089,9 +2095,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         doc = (b'<?xml version="1.0" encoding="punycode"?>'
                b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
                b'</head><body><p>Caf\xc3\xa9.</p></body></html>')
+        # #3705 drops EbookLib's pretty_print=True newlines; words stay identical.
         self.assertEqual(
-            '\n \n \n \n \n Café. \n \n \n',
-            _load_bytes(make_epub('', raw_document=doc, toc_links=[])))
+            'Café.',
+            _normalised(_load_bytes(make_epub('', raw_document=doc, toc_links=[]))))
 
     def test_punycode_declaration_with_hidden_markup_preserves_the_cut(self):
         # #2514: an unusable declaration over valid UTF-8 is recovered as
@@ -2102,9 +2109,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
                b'</head><body><p>Caf\xc3\xa9.</p><p hidden="">SECRET</p>'
                b'<p>After.</p></body></html>')
+        # #3705 drops EbookLib's pretty_print=True newlines; words stay identical.
         self.assertEqual(
-            '\n \n \n \n \n Café. \n After. \n \n \n',
-            _load_bytes(make_epub('', raw_document=doc, toc_links=[])))
+            'Café. After.',
+            _normalised(_load_bytes(make_epub('', raw_document=doc, toc_links=[]))))
 
     def test_an_unusable_declaration_removes_hidden_markup_from_recovered_utf8_text(self):
         # #2514: extraction and load_epub must take the same hidden cut from
@@ -4209,15 +4217,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_each_mark_counts_in_the_malformed_page_scan(self):
         # #2707 review 5 N1: an unclosed <br> makes the page malformed, so the
         # HTML scan decides it. Four sequences in the <p> and four in the
-        # <template> are eight. Counting one per text node gave two, the page
-        # read as GB18030, and load_epub narrated the <p> as mojibake while
-        # the other readers refused the page as malformed.
+        # <div> are eight (replaced <template> after #3764 stopped narrating
+        # <template>). Counting one per text node gave two, the page read as
+        # GB18030, and load_epub narrated the <p> as mojibake while the other
+        # readers refused the page as malformed.
         text = '章开始他走进房间'
         text.encode('utf-8').decode('gb18030')  # the declared codec reads it
         doc = (f'<?xml version="1.0" encoding="GB18030"?>'
                f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
-               f'<body><p>{text[:4]}<br></p><template><p>{text[4:]}</p>'
-               '</template></body></html>').encode()
+               f'<body><p>{text[:4]}<br></p><div><p>{text[4:]}</p>'
+               '</div></body></html>').encode()
         self._assert_every_reader_refuses(doc, 'GB18030')
 
     def test_utf8_in_a_body_title_before_malformed_markup_is_refused(self):
@@ -4779,7 +4788,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'entity whose value references a damaged entity second': (
                 '<!DOCTYPE html [<!ENTITY ok "x"><!ENTITY e "表紙">'
                 '<!ENTITY f "&ok; &e;">]>' + self._narrated_doc(body='<p>&f;</p>')),
-            'template text': self._narrated_doc(body='<template>表紙</template>'),
         }
         for element in ('xmp', 'iframe', 'noembed', 'noframes'):
             rows[f'{element} holding a comment'] = self._narrated_doc(
@@ -5187,9 +5195,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction | load_epub),
             'a DOCTYPE extraction keeps opens a comment': (
                 '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless, set()),
+            # #3706: load_epub now omits XHTML <head> and falls back to the head
+            # body like extraction, so both narrate this twin.
             'a body inside the head, after a PI comment': (head_body.format(
                 x=xhtml, inner='<xmp><!-- 表紙 --></xmp>', after='').replace(
-                '<body>', '<?x a> <!-- ?><body>'), extraction),
+                '<body>', '<?x a> <!-- ?><body>'), extraction | load_epub),
+            # #3764: no reader narrates <template> text.
+            'template text': (self._narrated_doc(body='<template>表紙</template>'), set()),
             'xmp close in a hidden comment and in a PI': (self._narrated_doc(
                 body='<xmp><span hidden="hidden"><!-- </xmp> --></span>'
                      '<?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
