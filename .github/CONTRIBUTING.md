@@ -43,7 +43,7 @@ If there is no issue, write `No issue: ` and the reason. An example is `No issue
 
 Put logs, long tables, and repair history in a comment or a linked file.
 
-The `pr-text` check reads your description. It fails if one of the first three sections or the issue line is missing, or if a change written with AI has no review line. It only warns about a long description or a large change. Edit the description, and the check runs again. To run it before you open the pull request, save your description in a file and use this command:
+The `pr-text` check reads your description. It fails if one of the first three sections is missing or empty, if the issue line is missing, or if a change written with AI has no review line. It only warns about a long description or a large change. Edit the description, and a new check starts. "Re-run" on an old check reads the old description again. Until your first pull request is merged, a maintainer has to approve each run. To run the check before you open the pull request, save your description in a file and use this command:
 
 ```bash
 python tools/check_pr_text.py --body description.md

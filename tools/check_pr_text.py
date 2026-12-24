@@ -21,24 +21,36 @@ SECTIONS = ("What changes for the user", "Limits", "How I checked it")
 MAX_WORDS = 300
 MAX_APP_LINES = 400
 
-_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
+# Code can hold a "#" line or a "<!--" that is no heading and no comment.
+_CODE_OR_COMMENT = re.compile(
+    r"^ {0,3}(`{3,}|~{3,})(?![`~])[^`\n]*\n.*?(?:^ {0,3}\1|\Z)|`[^`\n]+`|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
+_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
-_ISSUE_LINE = re.compile(rf"{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE})|^No issue:[ \t]*\w", re.IGNORECASE | re.MULTILINE)
+_ISSUE_LINE = re.compile(rf"{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE})|^[^\w\n]*No issue[:\uff1a][ \t]*\w", re.IGNORECASE | re.MULTILINE)
 _NEGATED_CLOSE = re.compile(rf"(?:\bnot|n['’]t)[ \t]+{_CLOSES}", re.IGNORECASE)
-_AI = re.compile(r"^\W*This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
-_REVIEW = re.compile(r"^\W*Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
+_AI = re.compile(r"^[^\w\n]*This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
+_REVIEW = re.compile(r"^[^\w\n]*Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
+# These lines often follow the last section. They don't say how somebody checked the change.
+_SIGNATURE = re.compile(r"^[^\w\n]*(?:(?:Review|Fixer|Scorer|Co-Authored-By):|Generated with \[).*$", re.IGNORECASE | re.MULTILINE)
 # A list item that is only a label is what the template leaves behind. A line that only names issues tells nobody what changed.
 _LABEL = re.compile(r"^[ \t]*[-*][^:\n]*:[ \t]*$", re.MULTILINE)
 _ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to and".split())
+
+
+def get_plain_text(body):
+    """Return ``body`` without comments and bold marks, and with the word "code" in place of each block of code."""
+    body = (body or "").replace("\r\n", "\n")
+    return _CODE_OR_COMMENT.sub(
+        lambda match: "code" if match[1] else "" if match[0].startswith("<!--") else match[0], body).replace("**", "")
 
 
 def get_section_text(body, title):
     """Return the text below the heading ``title`` with its subsections, or None if there is no such heading."""
     headings = list(_HEADING.finditer(body))
     for at, heading in enumerate(headings):
-        if heading[2].casefold() == title.casefold():
+        # Only the words count, not an emoji, a number, or a colon beside them.
+        if " ".join(re.findall(r"[^\W\d_]+", heading[2])).casefold() == title.casefold():
             end = next((later.start() for later in headings[at + 1:] if len(later[1]) <= len(heading[1])), len(body))
             return body[heading.end():end]
     return None
@@ -51,10 +63,10 @@ def is_filled(text):
 
 def get_problems(body):
     """Return one sentence for each part that the description ``body`` is missing."""
-    body = _COMMENT.sub("", (body or "").replace("\r\n", "\n"))
+    body = get_plain_text(body)
     problems = []
     for title in SECTIONS:
-        text = get_section_text(body, title)
+        text = get_section_text(_SIGNATURE.sub("", body), title)
         if text is None:
             problems.append(f'Add the heading "## {title}" and write that section.')
         elif not is_filled(text):
@@ -70,7 +82,7 @@ def get_problems(body):
 
 def get_warnings(body, app_lines=0):
     """Return one sentence for each thing to look at again. None of them blocks a merge."""
-    body = _COMMENT.sub("", body or "")
+    body = get_plain_text(body)
     warnings = []
     if (words := len(body.split())) > MAX_WORDS:
         warnings.append(f"The description has {words} words. Aim for {MAX_WORDS} or fewer.")
@@ -82,9 +94,10 @@ def get_warnings(body, app_lines=0):
 
 
 def get_app_lines(base, head="HEAD"):
-    """Return how many lines of app code changed, without tests and JSON files."""
+    """Return how many lines of app code changed, without tests, libraries of others, and JSON files."""
     result = subprocess.run(
-        ["git", "diff", "--numstat", base, head, "--", ":(top)app", ":(top,exclude)app/tests", ":(top,exclude)*.json"],
+        ["git", "diff", "--numstat", base, head, "--", ":(top)app", ":(top,exclude)app/tests",
+         ":(top,exclude)app/static/vendor", ":(top,exclude)*.json"],
         capture_output=True, text=True, encoding="utf-8", check=True)
     return sum(int(count) for line in result.stdout.splitlines() for count in line.split("\t")[:2] if count != "-")
 
@@ -100,15 +113,20 @@ def main(argv=None):
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         body = event["pull_request"]["body"]
     else:
-        body = args.body.read_text(encoding="utf-8")
+        body = args.body.read_text(encoding="utf-8-sig")
     problems = get_problems(body)
-    warnings = get_warnings(body, get_app_lines(args.base) if args.base else 0)
+    app_lines = 0
+    try:
+        app_lines = get_app_lines(args.base) if args.base else 0
+    except (OSError, subprocess.CalledProcessError) as error:  # The count only warns, so it must not block.
+        print(f"Could not count the changed lines: {error}")
+    warnings = get_warnings(body, app_lines)
     in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
     for level, sentences in (("error", problems), ("warning", warnings)):
         for sentence in sentences:
             print(f"::{level}::{sentence}" if in_actions else f"{level}: {sentence}")
     if problems:
-        print("Edit the description of the pull request. The check then runs again by itself.")
+        print("Edit the description of the pull request. That starts a new check. \"Re-run\" would read the old description again.")
         print("The rules: https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md#pr-guidelines")
     else:
         print("The description has every part that it needs.")
