@@ -1293,22 +1293,22 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text):
     """
     near, claims = _get_row_links(rows)
     first_keys = {row[0] for _, row in rows}
+    kept = [(item, {*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}) for item in cast]
     for row in named:
         lead, *others = map(get_speaker_identity_key, (row["name"], *row["aliases"]))
-        for item in list(cast):
-            keys = {*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}
+        movable = ({*others} & near.keys()) - first_keys
+        for item, keys in [entry for entry in kept if entry[1] <= movable]:
             hosts = {host for key in keys for host in claims.get(key, ())} - {lead}
-            if (lead in keys or not keys <= ({*others} & near.keys()) - first_keys or not hosts <= near.get(lead, set())
-                    or any(_get_label_kind(labels[host], text) in ("name", "closed") for host in hosts)):
+            if lead in keys or not hosts <= near.get(lead, set()) or any(
+                    _get_label_kind(labels[host], text) in ("name", "closed") for host in hosts):
                 continue
-            ours = {lead, *(get_speaker_identity_key(label) for other in cast for label in (other["name"], *other["aliases"])
-                            if lead in map(get_speaker_identity_key, (other["name"], *other["aliases"])))}
+            ours = {lead}.union(*(other for _, other in kept if lead in other))
             listed = {reply for reply, other in rows if other[0] in ours} & {
                 reply for reply, other in rows if lead not in other and not keys.isdisjoint(other)}
             if not listed and not any(answer == "two people" and (one & ours and other & keys or one & keys and other & ours)
                                       for one, other, answer in answers):
-                cast = [other for other in cast if other is not item]
-    return cast
+                kept = [entry for entry in kept if entry[0] is not item]
+    return [item for item, _ in kept]
 
 
 def _get_people(cast, rows, answers, labels, text):
@@ -1362,11 +1362,17 @@ def _get_people(cast, rows, answers, labels, text):
         about.append(found if len(found) == 1 and any(key in home and is_proof(key, row) for key in row) else set())
         if not about[-1] and len(found) < 2:    # A row with two known people is about one of them, not about a third one.
             loose.append(number)
+    leads = {}      # HART [THE CAPTAIN] next to CLARA HART [HART] is another Hart, so that row is not about Clara.
+    for (reply, row), found in zip(rows, about, strict=True):
+        for person in found:
+            leads.setdefault((reply, person), set()).add(row[0])
+    about = [{person for person in found if len(leads[reply, person]) < 2 or row[0] == get_speaker_identity_key(cast[person]["name"])}
+             for (reply, row), found in zip(rows, about, strict=True)]
     named = list(about)
     others = {key: set() for key in owners}         # the people whom a row can be about too, if that is not clear
     for (_, row), found in zip(rows, about, strict=True):
         for key in owners.keys() & {*row}:
-            others[key] |= {home[other] for other in row if other in home} - found
+            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])} - found
             owners[key] |= {number for number in found if fits(key, number)}
     # 2. The rows without one. THE DOCTOR or a rare 庭野 can be anybody, so two of them are one person only if one row has both.
     titles = {number: frozenset(key for key in rows[number][1] if key in owners and kind[key] is None

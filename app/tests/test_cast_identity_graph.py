@@ -136,7 +136,7 @@ PARTS = {
         ["HARRIET BELL", "EDWARD BELL"], ["A WOMAN IN THE CROWD|HARRIET BELL", "EDWARD BELL|BELL"], 0),
     "one guard twice in one reply": (
         ENGLISH, [[(GUARD, ["TOBY"]), (GUARD, ["MILES", "TOBIAS"]), ("TOBY", ["TOBIAS"])], []],
-        ["TOBY|TOBIAS", "MILES"], [GUARD, "TOBY", "MILES"], 1),
+        ["TOBY|TOBIAS", "MILES"], [GUARD, "TOBY", "MILES"], 0),
     "a description with a known full name": (
         ENGLISH, [[("MILES VANE", ["MILES"])], [(TALL, ["MILES", "MILES VANE"])]], ["MILES VANE|MILES"], [f"MILES VANE|MILES|{TALL}"], 0),
     "a full name that only a title claims too": (
@@ -153,9 +153,12 @@ PARTS = {
     "a name of another person never moves": (
         ENGLISH, [[("BELL", ["HARRIET BELL"])], [("NED", ["EDWARD"])], [("NED", ["BELL"])], [("BELL", ["EDWARD"])]], [],
         ["BELL|HARRIET BELL", "NED"], 0),
-    "a full name next to a relative with a row of her own": (       # Clara is in the reply, so the Captain is another Hart.
-        ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["THE CAPTAIN"]), ("CLARA HART", [])], [("THE CAPTAIN", ["TOBY HART"]), ("CLARA HART", [])]],
-        [], ["CLARA HART", "HART|THE CAPTAIN|TOBY HART"], 0),
+    "a full name next to a relative with a row of her own": (       # Clara is in the reply, so TOBY HART is not her full name.
+        ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["THE CAPTAIN"]), ("CLARA HART", ["HART"])],
+                  [("THE CAPTAIN", ["TOBY HART"]), ("CLARA HART", ["HART"])]], [], ["CLARA HART|HART", "THE CAPTAIN", "TOBY HART"], 0),
+    "a title next to a relative with a row of her own": (       # The third part says that the Captain is not Clara.
+        ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["THE CAPTAIN"]), ("CLARA HART", ["HART"])], [("THE CAPTAIN", []), ("CLARA HART", [])],
+                  [("THE CAPTAIN", ["TOBY HART"])]], [], ["CLARA HART|HART", "THE CAPTAIN|TOBY HART"], 0),
     "a name that a later part takes away from a person": (
         ENGLISH, [[("TOBY", ["MABEL"])], [("TOBY", []), ("THE OLD WOMAN", ["MABEL"])]], [], ["TOBY", "THE OLD WOMAN", "MABEL"], 0),
     "a name that a later part takes away from a guard": (
