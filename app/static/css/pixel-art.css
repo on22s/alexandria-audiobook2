@@ -1,0 +1,101 @@
+/* Animated pixel art. Art: Pixel Grove by goemon-labs, CC0 1.0,
+   https://github.com/goemon-labs/pixel-grove
+   We made the sprite sheets from it with tools/pixel_art/make_sheets.py.
+
+   Decoration only. The page has one empty slot per place:
+       <span class="pixel-art" data-pixel-art="PLACE" aria-hidden="true"></span>
+   This file chooses the picture from what the page already shows (a visible Cancel button, an empty
+   list, an error message). There is no script and nothing to reset: a job that ends, fails, resumes
+   or was running before a reload changes the page, and the picture follows.
+
+   A sheet is a strip of 64 x 64 pixel frames, 12 per second. For each picture:
+     --sheet, --frames   the file and its number of frames
+     --loops             3 plays it three times and rests, infinite is for a running job, 0 is still
+     --zoom              whole numbers only, so that the pixels stay sharp
+   Selectors sit in :where(), so a later rule wins. A slot is off until a rule for its place turns it
+   on, so a browser without :has() or a missing sheet leaves the page as it was.
+   For a picture per theme, put html[data-theme="..."] before the selector of the place. */
+.pixel-art {
+    display: none;
+    flex: none;
+    width: calc(64px * var(--zoom, 1));
+    height: calc(64px * var(--zoom, 1));
+    background: var(--sheet) 0 0 / 100% auto no-repeat;
+    image-rendering: pixelated;
+    pointer-events: none;
+    user-select: none;
+    animation: var(--play, pixel-art) calc(var(--frames) * 1s / 12) steps(var(--frames), jump-none) var(--loops, 3);
+}
+@keyframes pixel-art { to { background-position: 0 100%; } }
+/* The same movement under a second name: a picture that follows a running one starts from its first frame. */
+@keyframes pixel-art-done { to { background-position: 0 100%; } }
+@media (prefers-reduced-motion: reduce) { .pixel-art { animation: none; } }
+@media print { .pixel-art { visibility: hidden; } }
+
+@supports selector(:has(*)) {
+/* Home: no book is chosen. */
+#workspace-empty:not([hidden]) { display: flow-root; }
+[data-pixel-art="home"] { display: block; float: left; margin-inline-end: 1rem; --zoom: 2; --sheet: url("/static/vendor/pixel-grove-0e55412/bookshelf.png"); --frames: 64; }
+:where(#home-tab:has(#workspace-feedback .ui-safety-primary)) [data-pixel-art="home"] { visibility: hidden; }
+
+/* Script: the book is chosen here. */
+[data-pixel-art="upload"] { display: block; float: right; margin-inline-start: 1rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/storybook.png"); --frames: 84; }
+:where(#script-tab:has(#existing-upload-select option[value=""]:checked)) [data-pixel-art="upload"] { --loops: 3; }
+:where(#script-tab:has(#upload-status .text-danger)) [data-pixel-art="upload"] { visibility: hidden; }
+
+/* Script: progress of the script, the review, the nicknames and the cast list. */
+#script-progress:not([hidden]) { display: flow-root; }
+[data-pixel-art="script"] { display: block; float: left; margin: 0 .5rem .25rem 0; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/typewriter.png"); --frames: 60; }
+:where(#script-tab:has(:is(#btn-cancel-review, #btn-cancel-batch-review):not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/deep_thinking.png"); --frames: 48; }
+:where(#script-tab:has(:is(#btn-cancel-nick, #btn-cancel-cast-list):not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/detective.png"); --frames: 56; }
+:where(#script-tab:has(:is(#btn-pause-script, #btn-pause-nick, #btn-pause-review, #btn-pause-batch-review).btn-outline-success:not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
+/* The run waits for a reply that the user pastes in. */
+:where(body:has(#manual-llm-panel:not([hidden]) #manual-llm-submit:enabled)) [data-pixel-art="script"] { --loops: 0; }
+
+/* Voices: one mask per character. */
+[data-pixel-art="voices"] { display: block; float: right; margin-inline-start: 1rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/masquerade.png"); --frames: 56; }
+:where(#voices-tab:has(#voices-list > .alert-info:only-child)) [data-pixel-art="voices"] { --loops: 3; }
+:where(#voices-tab:has(#btn-cancel-personas:not([style*="none"]))) [data-pixel-art="voices"] { --loops: infinite; }
+
+/* Designer: a voice is made from a description. */
+[data-pixel-art="designer"] { display: block; float: right; margin-inline-start: 1rem; --sheet: url("/static/vendor/pixel-grove-0e55412/synthesizer.png"); --frames: 36; }
+[data-pixel-art="designer"] ~ .row { clear: both; }
+:where(#designer-tab:has(#design-status .fa-spinner)) [data-pixel-art="designer"] { --loops: infinite; }
+:where(#designer-tab:has(#design-status .text-danger)) [data-pixel-art="designer"] { visibility: hidden; }
+
+/* Casting: the library has nothing to show. */
+:where(#casting-tab:has(#casting-load-status:empty):has(#casting-results > p:only-child)) [data-pixel-art="casting"] { display: block; margin: 0 auto .5rem; --zoom: 2; --sheet: url("/static/vendor/pixel-grove-0e55412/recordshelf.png"); --frames: 48; }
+
+/* Preparer. */
+[data-pixel-art="preparer"] { display: block; float: left; margin-inline-end: .75rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/cuttrack.png"); --frames: 66; }
+:where(#preparer-tab:has(#btn-prep-cancel:not([style*="none"]))) [data-pixel-art="preparer"] { --loops: infinite; }
+:where(#preparer-tab:has(#prep-status-msg .text-danger)) [data-pixel-art="preparer"] { visibility: hidden; }
+:where(#preparer-tab:has(#prep-status-msg .text-success)) [data-pixel-art="preparer"] { --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
+
+/* Voice Lab. */
+[data-pixel-art="voicelab"] { display: block; float: left; margin-inline-end: .75rem; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/gramophone.png"); --frames: 64; }
+:where(#voicelab-tab:has(#vl-health .fa-spinner ~ .badge.bg-warning)) [data-pixel-art="voicelab"] { --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
+
+/* Training. */
+[data-pixel-art="training"] { display: block; margin: 1rem auto 0; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/steamtrain.png"); --frames: 36; }
+:where(#training-tab:has(#btn-lora-cancel:not([style*="none"]))) [data-pixel-art="training"] { --loops: infinite; }
+:where(#training-tab:has(#lora-progress-bar .tp-fill.bg-danger)) [data-pixel-art="training"] { visibility: hidden; }
+:where(#training-tab:has(#lora-progress-bar .tp-fill.bg-success)) [data-pixel-art="training"] { --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
+@media (min-width: 768px) { [data-pixel-art="training"] { --zoom: 2; } }
+
+/* Dataset builder and Editor: audio is made line by line. */
+[data-pixel-art="dataset"], [data-pixel-art="editor"] { display: block; float: left; margin-inline-end: .75rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/microphone.png"); --frames: 36; }
+:where(#dataset-builder-tab:has(#dsb-btn-cancel:not([style*="none"]))) [data-pixel-art="dataset"],
+:where(body:has(:is(#btn-cancel-render, #btn-cancel-merge):not([style*="none"]))) [data-pixel-art="editor"] { --loops: infinite; }
+:where(#editor-tab:has(#chunk-load-status .alert)) [data-pixel-art="editor"] { visibility: hidden; }
+
+/* Result: no book yet, the finished book, an export, read-along text, the merge.
+   With a finished book on the page every picture uses the second name. So the trophy moves when the
+   first book is done, and rests after a merge or an export that failed next to an older book. */
+[data-pixel-art="result"] { display: block; margin: 0 auto .5rem; --zoom: 2; --sheet: url("/static/vendor/pixel-grove-0e55412/headphones.png"); --frames: 36; }
+:where(#audio-tab:has(#audio-player-container[style*="block"])) [data-pixel-art="result"] { --play: pixel-art-done; --sheet: url("/static/vendor/pixel-grove-0e55412/trophy.png"); --frames: 48; }
+:where(#audio-tab:has([id$="-status"] .text-danger, #audio-empty-state[data-i18n="audio.final.check-failed"])) [data-pixel-art="result"] { visibility: hidden; }
+:where(#audio-tab:has(:is(#m4b-cancel-btn, #chapter-cancel-btn, #abs-cancel-btn):not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/audiocassette.png"); --frames: 64; }
+:where(#audio-tab:has(:is(#readalong-cancel-btn, #readaloud-cancel-btn):not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/subtitles.png"); --frames: 72; }
+:where(#audio-tab:has(#btn-cancel-merge:not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/soundconsole.png"); --frames: 36; }
+}
