@@ -1,5 +1,6 @@
 """Native storage limits include simultaneous uploads and EPUB expansion."""
 import asyncio
+from contextlib import contextmanager
 import io
 from pathlib import Path
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from fastapi import FastAPI, HTTPException, UploadFile
 import httpx
 from routers import script
+from tests.test_support import HANG_SECONDS
 
 
 class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
@@ -171,10 +173,17 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
             lease = script.file_lock(str(uploads) + '.quota')
             lease.__enter__()
             task = None
-            with patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp):
+            waiting, native_lock = threading.Event(), script.file_lock
+            @contextmanager
+            def observed_lock(*args, **kwargs):
+                waiting.set()
+                with native_lock(*args, **kwargs):
+                    yield
+            with patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', tmp), \
+                    patch.object(script, 'file_lock', observed_lock):
                 try:
                     task = asyncio.create_task(script.upload_file(source))
-                    await asyncio.sleep(.03)
+                    self.assertTrue(await asyncio.to_thread(waiting.wait, HANG_SECONDS))
                     task.cancel()
                     await asyncio.sleep(.01)
                     task.cancel()
@@ -183,7 +192,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     lease.__exit__(None, None, None)
                 with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 2)
+                    await asyncio.wait_for(task, HANG_SECONDS)
                 with script.file_lock(str(uploads) + '.quota', timeout=.1):
                     pass
                 self.assertEqual([], list(uploads.iterdir()))
@@ -214,7 +223,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     release.set()
                 with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 2)
+                    await asyncio.wait_for(task, HANG_SECONDS)
                 self.assertEqual([], list(uploads.iterdir()))
                 self.assertFalse((Path(tmp) / 'state.json').exists())
                 with script.file_lock(str(uploads) + '.quota', timeout=.1):

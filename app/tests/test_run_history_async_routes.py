@@ -8,6 +8,7 @@ import httpx
 from fastapi import FastAPI
 from routers import system
 from run_history import get_run, list_runs, start_run
+from tests.test_support import HANG_SECONDS
 
 
 class RunHistoryAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
@@ -39,8 +40,7 @@ class RunHistoryAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://fixture') as client:
                                 request = asyncio.create_task(client.get(url))
                                 try:
-                                    await asyncio.sleep(.02)
-                                    self.assertTrue(entered.is_set())
+                                    self.assertTrue(await asyncio.to_thread(entered.wait, HANG_SECONDS))
                                     response = await asyncio.wait_for(client.get('/fixture-ping'), .3)
                                     self.assertEqual({'ready': True}, response.json())
                                     self.assertFalse(request.done(), 'history disk read blocked the event loop')

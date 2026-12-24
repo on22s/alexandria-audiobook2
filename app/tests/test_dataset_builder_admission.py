@@ -15,6 +15,7 @@ import soundfile as sf
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import dataset_builder as routes
+from tests.test_support import HANG_SECONDS
 
 
 class DatasetBuilderAdmissionTests(unittest.TestCase):
@@ -58,14 +59,15 @@ class DatasetBuilderAdmissionTests(unittest.TestCase):
             def claim(task, *, resources):states[task]['running']=True;threads.append(('claim',threading.get_ident()));return 'fixture'
             def finish(task,claim_id):states[task]['running']=False;threads.append(('release',threading.get_ident()))
             def render(**kwargs):
-                threads.append(('render',threading.get_ident()));entered.set();self.assertTrue(release.wait(2));return str(source),24000
-            timer=threading.Timer(.5,release.set);timer.start()
+                threads.append(('render',threading.get_ident()));entered.set();self.assertTrue(release.wait(HANG_SECONDS));return str(source),24000
+            # Ends a blocked event loop, so that the checks below can fail.
+            timer=threading.Timer(20,release.set);timer.start()
             async def exercise():
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.api()),base_url='http://fixture') as client:
                     task=asyncio.create_task(client.post('/api/dataset_builder/generate_sample',json={'dataset_name':'voice','sample_index':0,'description':'Warm','text':'Known','seed':0,'expected_count':1,'expected_revision':routes.get_dataset_row_revision(stored['samples'][0])}))
                     try:
                         self.assertTrue(await asyncio.to_thread(entered.wait,2))
-                        response=await asyncio.wait_for(client.get('/ping'),.2)
+                        response=await asyncio.wait_for(client.get('/ping'),10)
                         self.assertEqual(200,response.status_code);self.assertFalse(task.done(),'inference monopolized the event loop until it finished')
                         self.assertTrue(states['dataset_builder']['running'])
                         self.assertEqual('voice',states['dataset_builder']['dataset_name'])

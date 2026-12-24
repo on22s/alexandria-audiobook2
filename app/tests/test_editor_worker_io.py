@@ -15,7 +15,7 @@ import core
 from book_state_transaction import ensure_book_state
 from routers import editor
 from project import ProjectManager
-from tests.test_support import use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 
 
 class EditorWorkerIoTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                             if name == 'safe_load_json': matches = str(args[0]) == str(manifest)
                             if matches:
                                 worker_ids.append(threading.get_ident()); arrived.set()
-                                if not release.wait(3): raise TimeoutError('fixture IO not released')
+                                if not release.wait(HANG_SECONDS): raise TimeoutError('fixture IO not released')
                             return original(*args, **kwargs)
                         async def run():
                             loop_id = threading.get_ident()
@@ -86,7 +86,8 @@ class EditorWorkerIoTests(unittest.TestCase):
                                     params = {'expected_uid':pm.load_chunks()[0]['uid'],
                                               'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(str(root)))}
                                 pending = asyncio.create_task(client.request(method, url, json=data, params=params))
-                                watchdog = threading.Timer(0.5, release.set); watchdog.start()
+                                # Ends a blocked event loop, so that the checks below can fail.
+                                watchdog = threading.Timer(20, release.set); watchdog.start()
                                 try:
                                     self.assertTrue(await asyncio.to_thread(arrived.wait, 2))
                                     response = await client.get('/ping')
@@ -142,7 +143,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                     core._gpu_lock.release()
                     await asyncio.to_thread(assert_book_fenced)
                     with self.assertRaises(HTTPException) as refusal:
-                        await asyncio.wait_for(asyncio.to_thread(reserve_audio), timeout=2)
+                        await asyncio.wait_for(asyncio.to_thread(reserve_audio), timeout=HANG_SECONDS)
                     self.assertIn('Task admission or startup recovery is in progress',
                                   refusal.exception.detail)
                     self.assertNotIn('audio', core._task_claims)
