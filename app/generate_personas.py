@@ -22,7 +22,7 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
 
-from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, get_voice_alias,
+from tts import (TTSEngine, VERSION_OVERLAY_EXCLUDED, get_voice_alias, is_narrator_name,
                  sanitize_filename, voice_is_set)
 from voice_candidates import (
     USED_BY_CATEGORY,
@@ -220,7 +220,7 @@ def get_safe_persona_alias_proposals(
             isinstance(variant, str)
             and isinstance(canonical, str)
             and canonical in roster_set
-            and canonical not in proposals
+            and (canonical not in proposals or canonical in existing)
             and variant != canonical
             and (person := get_person_key(variant))
             and person == get_person_key(canonical)
@@ -230,24 +230,23 @@ def get_safe_persona_alias_proposals(
         else:
             other_proposals[variant] = canonical
     safe = get_safe_alias_proposals([other_proposals], roster, existing) if other_proposals else {}
-    existing_roots = set(existing.values())
+    for variant, canonical in other_proposals.items():
+        # The shared rule keeps one spelling per name. The other spellings of the person follow it.
+        twin = next((name for name in safe if proposals[name] == canonical and get_person_key(name) == get_person_key(variant)), None)
+        if twin and variant not in {*safe, *safe.values(), *existing} and is_speaker_merge_allowed(variant, canonical):
+            safe[variant] = safe[twin]
     for variant, canonical in same_person_proposals.items():
-        if variant in safe or variant in safe.values():
-            continue
         single = get_safe_alias_proposals([{variant: canonical}], [canonical], existing)
         if variant in single:
             target = single[variant]
-        elif (
-            canonical in existing_roots
-            and canonical not in existing
-            and variant not in existing
-            and variant not in existing_roots
-            and isinstance((voice_config or {}).get(canonical), dict)
-            and is_speaker_merge_allowed(variant, canonical)
-        ):
-            # Another spelling linking TO an already-configured human root follows that decision
-            # instead of getting a second voice and splitting the person with HTTP 409 (#3728).
+        elif (variant not in existing and is_speaker_merge_allowed(variant, canonical)
+              and (canonical in {*existing, *existing.values()} or variant not in existing.values())):
+            # A saved link of another spelling or of a near name is no reason for a second voice (#3728).
             target = canonical
+            for _ in existing:
+                target = existing.get(target, target)
+            if not is_speaker_merge_allowed(variant, target):
+                target = canonical  # the user linked the person to the narrator
         else:
             continue
         candidate_graph = {**existing, **safe, variant: target}
@@ -278,14 +277,17 @@ def get_safe_persona_alias_proposals(
 
 
 def has_old_link_to_a_voice(speaker: str, voice_config: dict) -> bool:
-    """Whether the card has only the `alias` field of older books, and it leads to someone's voice (#3841)."""
-    card = voice_config.get(speaker)
+    """Whether the card has only the `alias` field of older books, and it leads to someone's voice (#3841).
+
+    A run cannot link one narrator spelling to another, so one without a card goes on speaking through the link of the other.
+    """
+    card = get_voice_card_entry(voice_config, speaker)[1] if is_narrator_name(speaker) else voice_config.get(speaker)
     if not (isinstance(card, dict) and not card.get("alias_of") and get_voice_alias(card) is not None):
         return False
     if get_speaking_name(speaker, voice_config) in (None, speaker):
         return False
     speaking = get_speaking_card(speaker, voice_config)
-    return voice_is_set(speaking) or (speaking.get("type") in (None, "custom") and bool(speaking.get("voice")))
+    return not voice_is_set(card) or voice_is_set(speaking) or bool(speaking.get("voice"))
 
 
 def get_batch_spelling_groups(
@@ -318,7 +320,8 @@ def get_batch_spelling_groups(
             configured = [name for name in group if name in voice_config]
             with_voice = [name for name in configured if voice_is_set(voice_config.get(name))]
             with_speaking = [name for name in configured if get_speaking_name(name, voice_config)]
-            representative = (with_voice or with_speaking or configured or group[:1])[-1]
+            linked_to = [name for name in group if name in original_aliases.values()]  # the links of the user stay as they are
+            representative = (linked_to or with_voice or with_speaking or configured or group[:1])[-1]
         for other in group:
             if other == representative:
                 continue  # A card is no reason to design twice: the Voices tab saves a preset for every name.
@@ -340,9 +343,9 @@ def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
     already has is never claimed by a fold-only edge. The human-alias guard in
     `get_safe_alias_proposals` may drop a folded proposal for the same spelling;
     the speaker then reaches this filter and is designed, so no voice is lost.
-    An unconfigured speaker that is the terminal target of an alias source
-    (e.g. `JOSÉ -> José` with no saved card for `José`) is not itself an alias
-    and still needs its own voice (#3846).
+    A speaker without a voice that is the terminal target of an alias source
+    (e.g. `JOSÉ -> José`, and `José` has no card or only the preset of the
+    Voices tab) is not itself an alias and still needs its own voice (#3846).
     """
     known_names = list(voice_config) + list(selected_speakers)
     unique = []
@@ -353,7 +356,7 @@ def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
         if source is not None:
             if (
                 speaker not in original_aliases
-                and not voice_config.get(speaker)
+                and (not (card := voice_config.get(speaker)) or isinstance(card, dict) and not voice_is_set(card))
                 and _alias_target_reaches_or_fails(source, speaker, voice_config)
             ):
                 unique.append(speaker)
@@ -1684,16 +1687,10 @@ def get_selected_speakers(script, voice_config, options, state_targets):
     """
     selected = list(dict.fromkeys(filter(None, map(_entry_speaker, script))))
     if options.new_only:
-        def _new_only_card(name):
-            key, card = get_voice_card_entry(voice_config, name, same_person_only=True)
-            if key is not None and (key == name or (get_person_key(name) == get_person_key(key) and not is_speaker_merge_allowed(name, key))):
-                return card
-            return voice_config.get(name)
-
+        cards = {name: get_voice_card_entry(voice_config, name, same_person_only=True)[1] for name in selected}  # as on the Voices tab
         selected = [
             s for s in selected
-            if not voice_is_set(card := _new_only_card(s))
-            or get_pending_state_targets(script, s, card, True, state_targets=state_targets)
+            if not voice_is_set(cards[s]) or get_pending_state_targets(script, s, cards[s], True, state_targets=state_targets)
         ]
     requested = get_requested_speakers(options)
     if requested is not None:
@@ -2215,18 +2212,16 @@ def main():
     resolved_aliases = {}
     remaining_speakers = []
 
-    # The spellings of this run come first. Two of them can point at each other here, which would leave a
-    # third one alone with a voice of its own (#3728). Also include any spelling of a person that already has
-    # another spelling being designed here, so it links to the new voice instead of an unselected old card.
+    # The spellings that get a voice in this run come first. Two of them can point at each other here, which would
+    # leave a third one alone with a voice of its own (#3728). A name with a saved link gets no voice of its own.
+    unlinked = [speaker for speaker in selected_speakers if speaker not in original_aliases]
     exact_aliases = {speaker: get_exact_alias_proposal(speaker, voice_config) for speaker in selected_speakers}
-    designed_people = {
-        get_person_key(speaker) for speaker in selected_speakers
-        if exact_aliases[speaker] in (None, *selected_speakers)
-    }
+    outside = {speaker: exact_aliases[speaker] for speaker in unlinked if exact_aliases[speaker] not in (None, *unlinked)}
+    accepted = get_safe_persona_alias_proposals(outside, list(voice_config) + selected_speakers, original_aliases, voice_config=voice_config)
+    # One refused link means a new voice for the person, and then the other spellings link to that and not to an old card.
+    designed_people = {get_person_key(speaker) for speaker in unlinked if speaker not in accepted}
     batch_spelling_aliases, protected_reps = get_batch_spelling_groups(
-        [speaker for speaker in selected_speakers
-         if exact_aliases[speaker] in (None, *selected_speakers)
-         or get_person_key(speaker) in designed_people],
+        [speaker for speaker in unlinked if get_person_key(speaker) in designed_people],
         voice_config, original_aliases, recovered_speaker=args.recovered_speaker,
     )
     skipped_protected_duplicates = {
@@ -2236,7 +2231,7 @@ def main():
     grouped = {*batch_spelling_aliases, *batch_spelling_aliases.values(), *skipped_protected_duplicates}
 
     for speaker in selected_speakers:
-        heuristic_alias = None if speaker in grouped else exact_aliases[speaker]
+        heuristic_alias = None if speaker in grouped or speaker in outside.keys() - accepted.keys() else exact_aliases[speaker]
 
         if heuristic_alias:
             print(f"Exact-name alias detected: {speaker} -> {heuristic_alias}")
@@ -2325,6 +2320,14 @@ def main():
             selected_speakers, resolved_aliases, voice_config, original_aliases)
         if speaker not in skipped_protected_duplicates
     ]
+    if get_requested_speakers(args) is None:
+        # A spelling with a saved link keeps its voice here, and then the other spellings of the person keep theirs.
+        # New states go beside the voice that a name has, so they are still made.
+        others = {*map(_entry_speaker, script)} - {None, *unique_speakers, *resolved_aliases, *skipped_protected_duplicates}
+        kept_people = {get_person_key(name) for name in others if get_speaking_name(name, voice_config) not in (None, *unique_speakers)}
+        unique_speakers = [name for name in unique_speakers
+                           if get_person_key(name) not in kept_people or get_speaking_name(name, voice_config) is None
+                           or args.advanced and state_targets.get(name) and voice_is_set(get_speaking_card(name, voice_config))]
 
     def get_reported_failures():
         failed_speakers = {item.split("/", 1)[0] for item in failures}
@@ -2342,12 +2345,13 @@ def main():
         # A protected name takes no link, so its other spelling gets a copy of the new voice and keeps its own saved voices.
         for speaker in selected_speakers:
             representative = protected_reps.get(get_person_key(speaker))
-            if (isinstance(voice_config.get(speaker), dict)
-                    and representative not in (None, speaker, *failed_speakers)
+            shown, card = (speaker, voice_config[speaker]) if speaker in voice_config else get_voice_card_entry(initial_voice_config, speaker)
+            if (isinstance(card, dict)
+                    and representative not in (None, shown, *failed_speakers)
                     and not is_speaker_merge_allowed(speaker, representative)
                     and isinstance(voice_config.get(representative), dict)
                     and get_voice_source(voice_config[representative]) != get_voice_source(initial_voice_config.get(representative) or {})):
-                archived = get_entry_with_current_candidate(voice_config[speaker])
+                archived = get_entry_with_current_candidate(card) if shown == speaker else {}
                 voice_config[speaker] = get_entry_with_current_candidate({**archived, **{
                     key: value for key, value in voice_config[representative].items()
                     if key not in VERSION_OVERLAY_EXCLUDED and key not in ("narrator_strategy", "alias", "alias_of")}})

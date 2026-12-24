@@ -377,7 +377,8 @@ class PersonaScriptTests(unittest.TestCase):
         for label, voices, speakers, argv, designed, aliases in (
                 ("different last names", surnames, list(surnames), (), list(surnames), {}),
                 ("one voice", SAME, ["Jose", "JOSE"], (), ["JOSE"], {"Jose": "JOSE"}),
-                ("already merged", merged, ["Jose", "JOSE"], (), [], {"Jose": "JOSE"}),
+                ("already merged", merged, ["Jose", "JOSE"], (), ["JOSE"], {"Jose": "JOSE"}),  # JOSE has only a preset (#3846)
+                ("already merged, with a voice", {**merged, "JOSE": clone("b.wav")}, ["Jose", "JOSE"], (), [], {"Jose": "JOSE"}),
                 ("another speaker selected", untouched, list(untouched), ("--speaker", "ANNA"), ["ANNA"], {}),
                 ("the pair already has voices", {"Jose": clone("a.wav"), "JOSE": clone("b.wav")},
                  ["Jose", "JOSE", "ANNA"], ("--new-only",), ["ANNA"], {}),

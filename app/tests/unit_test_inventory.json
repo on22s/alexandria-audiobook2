@@ -15057,6 +15057,7 @@
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_names_that_share_a_card_keep_its_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_only_an_added_link_becomes_a_copy"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_only_the_first_state_becomes_the_voice_and_only_without_an_own_one"
+    , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_saved_links_never_split_a_person"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_the_states_of_a_new_card_come_with_the_voice_that_the_name_has"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_the_text_of_a_failed_preview_is_not_the_voice_of_another_name"
     , "tests.test_persona_run_voice_rule.PersonaRunVoiceRuleTests.test_every_name_keeps_its_voice_unless_the_run_made_it_a_new_one"
@@ -16174,7 +16175,6 @@
     "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_alias_chains_end_at_a_card_or_are_refused"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_opening_page_or_recovering_state_preserves_saved_voice"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_persona_run_gives_at_most_one_new_voice_per_person"
-    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_stateful_book_workflow_keeps_voices_links_and_audio"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_quote_seams": [

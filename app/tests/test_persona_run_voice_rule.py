@@ -22,6 +22,7 @@ from replaced_voice_lines import get_voices_with_kept_names
 from speaker_traits import PERSIST_LINES, get_persona_state_targets
 from tests.test_voice_design_text_range import FakeEngine, run_main
 import tts
+from voice_collisions import require_one_voice_per_person
 
 SPELLINGS = (("Pip", "PIP", "pip", "Pip."), ("Narrator", "NARRATOR", "narrator"), ("Jose", "JOSÉ", "José", "JOSE"))
 TRAINED = {"type": "lora", "adapter_id": "oak", "adapter_path": "lora_models/oak", "seed": 7}
@@ -274,15 +275,16 @@ def is_on_purpose(result, row, index, after):
     name, user, saved = row["speaker"], result["user"], result["saved"]
     makers = {speaker for speaker in result["made"].values() if gets_new_base(result, speaker)}
     chain = get_chain(user, name)
-    if any(map(tts.is_narrator_name, chain)) and (
-            has_narrator_rule(user) or any(map(tts.is_narrator_name, makers))):
+    arguments = result["book"]["arguments"]
+    asked = [value.split(",") for option, value in zip(arguments, arguments[1:]) if option in ("--speaker", "--speakers")]
+    if tts.is_narrator_name(name) and (not asked or name in asked[0]) and any(
+            path in sound for path, speaker in result["made"].items() if speaker in makers and tts.is_narrator_name(speaker) for sound in after):
+        return True  # a narrator spelling cannot take a link, so the run gives each spelling that it works on the one new voice
+    if any(map(tts.is_narrator_name, chain)) and has_narrator_rule(user):
         if waits_for_a_voice(user, row, index):
             return True
         if "NARRATOR" in makers and isinstance(user.get("Narrator"), dict) and user["Narrator"].get("narrator_strategy") not in (None, "global"):
             return True  # the app reads the strategy of one narrator card, and now that is the card with the new voice
-        if any(path in sound for path, speaker in result["made"].items()
-               if speaker in makers and tts.is_narrator_name(speaker) for sound in after):
-            return True  # a protected narrator spelling cannot take alias_of and gets a copy of its sibling's new voice
         chain = [link for spelling in ("NARRATOR", "Narrator") for link in get_chain(user, spelling)] + chain
         if any(isinstance(card, dict) and card.get("narrator_strategy") in ("gender", "age", "gender_age") for card in map(user.get, chain)) \
                 and any(path in sound for path, speaker in result["made"].items() if tts.is_narrator_name(speaker) for sound in after):
@@ -393,7 +395,7 @@ class PersonaRunCaseTests(unittest.TestCase):
                 ((), {"pip": TRAINED}, ("Pip", "PIP"), ["--advanced"], ["store"]),
                 ((), {"PIP": TRAINED, "GUARD": {"alias_of": "TOM"}}, three, ["--new-only"], ["model"]),
                 ((), narrators, ("Narrator", "narrator"), [], ["preview"]),
-                (("Narrator",), narrators, ("Narrator", "narrator"), [], ["works", "preview"]),
+                (("Narrator", "narrator"), narrators, ("Narrator", "narrator"), [], ["works", "preview"]),  # one person, one new voice
                 (("Narrator",), narrators, ("Narrator", "narrator"), ["--speaker", "Narrator"], ["works"]),
                 (("Narrator",), narrators, ("NARRATOR", "Narrator", "narrator"), ["--speaker", "Narrator"], ["works"]),
                 (("Narrator",), narrators, ("Narrator", "narrator"), ["--advanced", "--speaker", "Narrator"], ["works"]),
@@ -409,28 +411,61 @@ class PersonaRunCaseTests(unittest.TestCase):
             with self.subTest(cards=cards, speakers=speakers, arguments=arguments, outcomes=outcomes):
                 self.check(new, cards, speakers, arguments, outcomes)
 
+    def test_saved_links_never_split_a_person(self):
+        """What people already linked is no reason for a second voice. `made` has the names for which a run makes one."""
+        everyone, unset, advanced = [], ["--new-only"], ["--advanced"]
+        both, all_runs = (everyone, unset), (everyone, unset, advanced)
+        preset, decomposed = {"type": "custom", "voice": "Aiden", "seed": "-1"}, "Jose\u0301"
+        for label, cards, speakers, runs, made in (
+                ("somebody is linked to one spelling", {"GUARD": {"alias_of": "Pip"}}, ("PIP", "Pip", "pip"), all_runs, {"Pip"}),
+                ("somebody is linked to a spelling without lines", {"GUARD": {"alias_of": "Maria"}}, ("María", "MARIA"), all_runs, {"María"}),
+                ("somebody is linked to a near name", {"GUARD": {"alias_of": "ANN ABELL"}}, ("ANNA BELL", "Anna Bell"), all_runs, {"ANNA BELL"}),
+                ("two spellings are the end of a link", {"GUARD": {"alias_of": "José"}, "KID": {"alias_of": decomposed}}, ("Jose", "José", decomposed), all_runs, {decomposed}),
+                ("the card has another spelling", {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ("Pip", "pip"), (unset,), set()),
+                ("the card has another spelling, and everybody gets a new voice", {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}, ("Pip", "pip"), (everyone, advanced), {"Pip"}),
+                ("a third spelling joins a linked pair", {"Maria": TRAINED, "MARIA": {"alias_of": "Maria"}}, ("María", "Maria", "MARIA"), all_runs, set()),
+                ("a third spelling has the voice on a card of its own", {"Maria": TRAINED, "MARIA": {"alias_of": "Maria"}, "María": TRAINED}, ("María", "Maria", "MARIA"), all_runs, set()),
+                ("the same with an old link", {"Maria": TRAINED, "MARIA": {"alias": "Maria"}, "María": TRAINED}, ("María", "MARIA"), all_runs, set()),
+                ("a linked pair has only the preset of the page", {"Maria": preset, "MARIA": {"alias_of": "Maria"}}, ("Maria", "MARIA", "María"), both, {"Maria"}),
+                ("the person is the narrator", {"narrator": TRAINED, "María": {"alias_of": "narrator"}}, ("Maria", "MARIA", "María"), all_runs, set()),
+                ("two spellings beside the card of a near name", {"ANN ABELL": TRAINED}, ("ANNA BELL", "Anna Bell"), all_runs, set()),
+                ("a narrator without a card", {"Narrator": preset}, ("NARRATOR", "narrator"), both, {"NARRATOR"}),
+                ("an old link of a narrator", {"NARRATOR": {"alias": "TOM"}, "TOM": TRAINED}, ("Narrator", "narrator"), all_runs, set()),
+                ("an old link to a name with an approval and no voice", {"TOM": {"alias": "Ann"}, "Ann": {"voice_status": "approved"}}, ("Ann", "TOM"), both, {"Ann"})):
+            for arguments in runs:
+                with self.subTest(label, arguments=arguments):
+                    result = run_book(make_case(cards, speakers, arguments))
+                    self.assertEqual((made, ""), (set(result["made"].values()), result["error"]))
+                    require_one_voice_per_person(result["saved"], speakers, speakers)
+                    self.assertTrue(all(get_sound(result["saved"], row, index) for index, row in enumerate(result["rows"])), result["saved"])
+                    for name, card in cards.items():
+                        if tts.get_voice_alias(card):
+                            self.assertEqual(card, result["saved"][name])
+
     def test_a_link_leads_to_the_name_that_the_run_printed(self):
-        """The run makes a voice for PIP, and links Pip to Pip. The two targets are spellings of one name."""
-        for card, new, linked in (("Pip.", "PIP", "Pip"), ("Mr. Smith", "MR. SMITH", "Mr Smith")):
-            for arguments in ([], ["--new-only"], ["--advanced"]):
-                with self.subTest(card=card, arguments=arguments):
-                    saved = self.check((new,), {card: TRAINED}, [linked, new], arguments)
-                    self.assertEqual(card, saved[linked]["alias_of"])
+        """The run makes a voice for P.I.P, and links Pip to Pip. The two targets are near names."""
+        for arguments in ([], ["--new-only"], ["--advanced"]):
+            with self.subTest(arguments=arguments):
+                saved = self.check(("P.I.P",), {"Pip.": TRAINED}, ["Pip", "P.I.P"], arguments)
+                self.assertEqual("Pip.", saved["Pip"]["alias_of"] if arguments != ["--new-only"] else "Pip.")  # it shows that card, so it has a voice
+                saved = self.check((), {"Mr. Smith": TRAINED}, ["Mr Smith", "MR. SMITH"], arguments)  # MR. SMITH has the voice of Mr. Smith
+                self.assertEqual({"Mr. Smith"}, {card.get("alias_of", name) for name, card in saved.items()})
         # pip has a card of its own. Pip speaks with the one voice of both cards, and keeps it when its preview fails (#3698).
-        for outcome, new, field in (("works", ("Pip",), ("type", "clone")), ("preview", (), ("alias_of", "Pip."))):
-            with self.subTest(outcome=outcome):
-                saved = self.check(new, {"pip": TRAINED, "Pip.": TRAINED}, ("pip", "Pip"), outcomes=[outcome])
-                self.assertEqual(("Pip.", field[1]), (saved["pip"]["alias_of"], saved["Pip"][field[0]]))
+        cards = {"pip": TRAINED, "Pip.": TRAINED}
+        saved = self.check(("pip", "Pip"), cards, ("pip", "Pip"), outcomes=["works"])  # one person, one new voice
+        self.assertEqual(("clone", "pip"), (saved["pip"]["type"], saved["Pip"]["alias_of"]))
+        saved = self.check((), cards, ("pip", "Pip"), outcomes=["preview"])
+        self.assertEqual(TRAINED, saved["pip"])
         for target in ({}, "text"):  # the run links Mr Smith to a card without a voice, and makes one for MR. SMITH
             with self.subTest(target=target):
                 saved = self.check(("MR. SMITH",), {"Mr Smith": TRAINED, "Mr. Smith": target}, ("Mr Smith", "MR. SMITH"))
                 self.assertEqual(TRAINED, saved["Mr Smith"])
 
     def test_a_link_can_lead_to_a_name_that_is_a_link_itself(self):
-        """The run links Pip to Pip. and makes a voice for PIP. Pip keeps the voice that Pip. gets from its own link."""
+        """The run links Pip to Pip. and makes a voice for P.I.P. Pip keeps the voice that Pip. gets from its own link."""
         for arguments in ([], ["--new-only"], ["--advanced"]):  # `alias` is the link field of older books
             with self.subTest(arguments=arguments):
-                saved = self.check(("PIP",), {"Pip.": {"alias": "TOM"}, "TOM": TRAINED}, ("Pip", "PIP"), arguments)
+                saved = self.check(("P.I.P",), {"Pip.": {"alias": "TOM"}, "TOM": TRAINED}, ("Pip", "P.I.P"), arguments)
                 self.assertEqual("Pip.", saved["Pip"]["alias_of"])
         for speakers in (("Kid", "PIP"), ("PIP", "Kid")):  # the user linked TOM to Pip., and the model links Kid to TOM
             with self.subTest(speakers=speakers):
@@ -448,8 +483,8 @@ class PersonaRunCaseTests(unittest.TestCase):
         self.assertEqual((TRAINED, None), (saved["Pip"], saved.get("PIP")))  # Ann has no voice, so Pip keeps its own, and PIP shares it as before
 
     def test_a_link_to_a_card_that_the_user_deletes_during_the_run_leads_to_another_spelling(self):
-        result = run_book(make_case({"Pip.": TRAINED}, ("Pip", "PIP"), edits=[(1, "Pip.", None)]))
-        self.assertEqual((set(), "PIP", "clone"), (get_faults(result), result["saved"]["Pip"]["alias_of"], result["saved"]["PIP"]["type"]))
+        result = run_book(make_case({"Pip.": TRAINED}, ("Pip", "P.I.P"), edits=[(1, "Pip.", None)]))
+        self.assertEqual((set(), "P.I.P", "clone"), (get_faults(result), result["saved"]["Pip"]["alias_of"], result["saved"]["P.I.P"]["type"]))
 
     def test_a_link_that_the_user_adds_during_the_run_does_not_stop_the_save(self):
         """pip speaks with the new link of PIP. A link from pip to PIP would give one name two targets, and the save refuses that."""
@@ -639,8 +674,8 @@ class PersonaRunCaseTests(unittest.TestCase):
     def test_a_link_that_an_earlier_save_of_the_run_added_gives_way_to_the_states_of_the_name(self):
         for later in ("works", "preview", "cancel"):
             with self.subTest(later=later):
-                cards = {"PIP": TRAINED, "GUARD": {"alias_of": "Pip"}}
-                saved = self.check((), cards, ["Pip", "pip"], ["--advanced"], ["works", "works", later], states=True)["pip"]
+                cards = {"PIP": TRAINED, "GUARD": {"alias_of": "pip"}, "KID": {"alias_of": "P.I.P"}}
+                saved = self.check((), cards, ["P.I.P", "pip"], ["--advanced"], ["works", "works", later], states=True)["pip"]
                 self.assertEqual((TRAINED, 2) if later == "works" else ({"alias_of": "PIP", "seed": -1}, 0),
                                  ({field: value for field, value in saved.items() if field != "versions"}, len(saved.get("versions", {}))))
 
@@ -652,8 +687,8 @@ class PersonaRunCaseTests(unittest.TestCase):
                 for name in ("Pip", "pip", "PIP"):
                     made = {path for path, speaker in result["made"].items() if speaker == name}
                     self.assertEqual(made, set(re.findall(r"designed_voices/[^\"]+", get_text(result["saved"][name]))))
-        result = run_book(make_case({"GUARD": {"alias_of": "Pip"}}, ["PIP", "Pip"], ["--advanced"], ["works", "works", "preview"], states="PIP"))
-        self.assertEqual((set(), "design"), (get_faults(result), result["saved"].get("Pip", {}).get("type")))  # its text, and not the new voice of PIP
+        result = run_book(make_case({"GUARD": {"alias_of": "Pip."}}, ["PIP", "Pip."], ["--advanced"], ["works", "works", "preview"], states="PIP"))
+        self.assertEqual((set(), "design"), (get_faults(result), result["saved"].get("Pip.", {}).get("type")))  # its text, and not the new voice of PIP
 
     def test_only_the_first_state_becomes_the_voice_and_only_without_an_own_one(self):
         saved = run_book(make_case({}, ["Pip"], ["--advanced"], ["preview", "works"], states=True))["saved"]
