@@ -37,6 +37,7 @@ chunks may form one segment. In chunk mode, several segments can
 share one highlight only when a single target covers the group.
 """
 from bisect import bisect_right
+from contextvars import ContextVar
 import copy
 import datetime
 from functools import cache, partial
@@ -1272,6 +1273,10 @@ def _get_script_words(text, *, stream=False):
     return words
 
 
+# True while a book is matched that was cut before #3831 (see build_epub_readaloud).
+_is_former_book = ContextVar("is_former_book", default=False)
+
+
 def get_spoken_text(text):
     """The text as the TTS was asked to speak it.
 
@@ -1280,41 +1285,24 @@ def get_spoken_text(text):
     after the same preparation rather than raw. One function for both
     sides: the renderer and this mapper must never disagree about it.
     """
-    from speech_text import get_speech_preparation
+    from speech_policy import SIGNS_OF_3768, get_text_with_plain_hearts
+    from speech_text import get_speech_preparation, get_speech_normalization
+    if _is_former_book.get():
+        # Its takes can still hold "❤️", which says "heart" today.
+        return get_speech_normalization(get_text_with_plain_hearts(text or ""), SIGNS_OF_3768)["text"]
     return get_speech_preparation(text or "")["text"]
+
+
+def _is_former_heart(text):
+    """Whether a paragraph is only a "❤️" in a book from before #3831: a take says "heart" for it, or it has no take."""
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization
+    return _is_former_book.get() and not get_normalized_words(get_speech_normalization(text, SIGNS_OF_3768)["text"])
 
 
 def get_spoken_words(text):
     """Normalized words of :func:`get_spoken_text` (see get_normalized_words)."""
     return get_normalized_words(get_spoken_text(text))
-
-
-# Characters whose spoken output changed in #3831/#3877/#3878/#3881 so already-recorded
-# pre-change books can still synchronize read-along exports without re-recording.
-_LEGACY_SPOKEN_TRIGGER = frozenset("○❤♥★☆ﾞﾟ")
-_LEGACY_EMOJI_RUN = re.compile(r"(?:[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606]\s*){2,}")
-
-
-def _get_legacy_spoken_text(text):
-    """Reproduce the pre-#3877/#3881/#3831 spoken text for an old recorded book."""
-    from speech_policy import SPEECH_BREAKS, SCENE_BREAK_MARKER
-    value = str(text or "")
-    value = _LEGACY_EMOJI_RUN.sub(SCENE_BREAK_MARKER, value)
-    value = value.replace("❤", " ").replace("○", " ")
-    # Under the old rule, ornament lines and frames kept ★/☆/♥ spoken as star/heart.
-    sign_chars = SPEECH_BREAKS.replace("*", "").replace("_", "")
-    sign_re = re.compile(rf"(?:(?<!\s)\s+)?(?:[{re.escape(sign_chars)}]+|(?<![\w*_])[*_]+(?![\w*_]))\s*")
-    value = sign_re.sub(" " + SCENE_BREAK_MARKER + " ", value)
-    value = value.replace("★", " star ").replace("☆", " star ").replace("♥", " heart ")
-    return get_spoken_text(value)
-
-
-def _is_legacy_halfwidth_chunk(prepared_text, segment_text):
-    """Whether a wordless chunk came from old halfwidth kana ornament splitting (#3878)."""
-    if not any(ch in segment_text for ch in "ﾞﾟ"):
-        return False
-    core = prepared_text.strip(" \t\r\n.,;:!?")
-    return bool(core) and any(ch in core for ch in "ﾞﾟ") and set(core) <= set(segment_text)
 
 
 def _describe_first_difference(source_words, chunk_words):
@@ -1554,39 +1542,30 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
         saved_book, saved_spoken, saved_end, saved_checked = (
             len(book), len(spoken), end, checked)
         if not _try_words(words):
+            if spine_segments is None:
+                return None, cursor, False, (), {}
             del book[saved_book:]
             del spoken[saved_spoken:]
             end, checked = saved_end, saved_checked
-            matched_alt = False
-            if source_normalizations and spine_segments is not None:
-                mapped_text, used = map_recorded_source_normalizations(
-                    spine_segments[index]["text"], source_normalizations,
-                    consumed=trial_consumed)
-                if used:
-                    mapped_spoken = get_spoken_text(mapped_text)
-                    mapped_words = get_normalized_words(mapped_spoken)
-                    if not mapped_words:
-                        trial_consumed.update(used)
-                        continue
-                    if _try_words(mapped_words):
-                        trial_consumed.update(used)
-                        local_overrides[index] = mapped_spoken
-                        words = mapped_words
-                        matched_alt = True
-                    else:
-                        del book[saved_book:]
-                        del spoken[saved_spoken:]
-                        end, checked = saved_end, saved_checked
-            if not matched_alt and spine_segments is not None and any(
-                    ch in _LEGACY_SPOKEN_TRIGGER for ch in spine_segments[index]["text"]):
-                legacy_spoken = _get_legacy_spoken_text(spine_segments[index]["text"])
-                legacy_words = get_normalized_words(legacy_spoken)
-                if legacy_words and legacy_words != words and _try_words(legacy_words):
-                    local_overrides[index] = legacy_spoken
-                    words = legacy_words
-                    matched_alt = True
-            if not matched_alt:
+            if _is_former_heart(spine_segments[index]["text"]):
+                continue
+            if not source_normalizations:
                 return None, cursor, False, (), {}
+            mapped_text, used = map_recorded_source_normalizations(
+                spine_segments[index]["text"], source_normalizations,
+                consumed=trial_consumed)
+            if not used:
+                return None, cursor, False, (), {}
+            mapped_spoken = get_spoken_text(mapped_text)
+            mapped_words = get_normalized_words(mapped_spoken)
+            if not mapped_words:
+                trial_consumed.update(used)
+                continue
+            if not _try_words(mapped_words):
+                return None, cursor, False, (), {}
+            trial_consumed.update(used)
+            local_overrides[index] = mapped_spoken
+            words = mapped_words
         members.append((index, saved_book, saved_book + len(words)))
         if len(spoken) == len(book):
             # A lone segment exactly covered by whole chunks is the plain
@@ -1801,31 +1780,6 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                                 "start_frame": entry["start_frame"], "end_frame": entry["end_frame"],
                                 "wordless": True})
                 cursor += 1
-            elif (cursor < len(script_entries) and not script_words[cursor]
-                    and _is_legacy_halfwidth_chunk(script_entries[cursor]["prepared_text"], segment["text"])):
-                start_cursor = cursor
-                while (cursor < len(script_entries) and not script_words[cursor]
-                       and _is_legacy_halfwidth_chunk(script_entries[cursor]["prepared_text"], segment["text"])):
-                    cursor += 1
-                mapping.append({"fragment": segment["fragment"], "text": segment["text"],
-                                "segment_index": segment_index,
-                                "chunk_indexes": list(range(start_cursor, cursor)),
-                                "start_frame": script_entries[start_cursor]["start_frame"],
-                                "end_frame": script_entries[cursor - 1]["end_frame"],
-                                "wordless": True})
-            elif cursor < len(script_entries) and any(ch in _LEGACY_SPOKEN_TRIGGER for ch in segment["text"]):
-                legacy_spoken = _get_legacy_spoken_text(segment["text"])
-                legacy_words = get_normalized_words(legacy_spoken)
-                if legacy_words:
-                    legacy_end = _match_chunks(legacy_words)
-                    if legacy_end is not None:
-                        chunk_indexes = list(range(cursor, legacy_end))
-                        mapping.append({"fragment": segment["fragment"], "text": segment["text"],
-                                        "segment_index": segment_index, "chunk_indexes": chunk_indexes,
-                                        "start_frame": script_entries[cursor]["start_frame"],
-                                        "end_frame": script_entries[legacy_end - 1]["end_frame"],
-                                        "spoken_text": legacy_spoken})
-                        cursor = legacy_end
             continue
         if cursor >= len(script_entries):
             if source_normalizations:
@@ -1834,6 +1788,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if used and not get_spoken_words(mapped_text):
                     consumed.update(used)
                     continue
+            if _is_former_heart(segment["text"]):
+                continue
             raise ValueError(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(script exhausted)")
@@ -1852,14 +1808,6 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if end_candidate is not None:
                     consumed.update(used)
                     mapped_spoken = candidate_spoken
-        if end_candidate is None and any(ch in _LEGACY_SPOKEN_TRIGGER for ch in segment["text"]):
-            legacy_spoken = _get_legacy_spoken_text(segment["text"])
-            legacy_words = get_normalized_words(legacy_spoken)
-            if legacy_words and legacy_words != source_words:
-                legacy_end = _match_chunks(legacy_words)
-                if legacy_end is not None:
-                    end_candidate = legacy_end
-                    mapped_spoken = legacy_spoken
         if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
             title_words = get_spoken_words(title)
             labels = (optional_titles or {}).get(segment_index, ())
@@ -1931,6 +1879,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     del mapping[-1]["span_group"]
                 segment_index = members[-1][0]
                 cursor = group_end
+                continue
+            if _is_former_heart(segment["text"]):
                 continue
             element = segment.get("element")
             structure = _get_structure_hint(element.iter()) if element is not None else ""
@@ -2875,10 +2825,11 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
     # Ignore silent dividers, but a separately timed ornament must
     # keep its own highlight.
     segment_elements = (
-        {id(segment["element"]) for segment in segments if get_spoken_words(segment["text"])}
+        {id(segment["element"]) for segment in segments
+         if get_spoken_words(segment["text"]) and not _is_former_heart(segment["text"])}
         if any(row.get("span_group") is not None for row in mapping) else set())
     segment_elements.update(id(segments[row["segment_index"]]["element"])
-                            for row in mapping if row.get("wordless"))
+                            for row in mapping if row.get("wordless") or _is_former_heart(row["text"]))
     xml_id = "{http://www.w3.org/XML/1998/namespace}id"
 
     group_number = 0
@@ -4435,8 +4386,27 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
                     refuse(f"{path} references {resolved}")
 
 
-def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
-                         cancel_check=None, aligned_rows=None, source_normalizations=None):
+def build_epub_readaloud(**inputs):
+    """Build a source-preserving EPUB 3 read-aloud archive (see _build_epub_readaloud).
+
+    A book that was cut before #3831 has takes with other words, such as
+    "star" for "――☆――". If the EPUB does not fit today's words, it is read
+    the way that book was.
+    """
+    try:
+        return _build_epub_readaloud(**inputs)
+    except ValueError as refusal:
+        former = _is_former_book.set(True)
+        try:
+            return _build_epub_readaloud(**inputs)
+        except ValueError:
+            raise refusal from None
+        finally:
+            _is_former_book.reset(former)
+
+
+def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
+                          cancel_check=None, aligned_rows=None, source_normalizations=None):
     """Build a source-preserving EPUB 3 read-aloud archive.
 
     retained_epub_bytes: exact bytes from the upload retention.
