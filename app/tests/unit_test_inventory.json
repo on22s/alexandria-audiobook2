@@ -24883,6 +24883,7 @@
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_metrics_remain_available_on_compact_navigation"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_populated_collection_keeps_locale_overflow_inside_its_container"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_script_header_wraps_in_all_locales_at_phone_and_desktop_widths"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_slow_browser_startup_gets_its_own_budget_while_stalled_page_still_times_out"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_the_badge_for_an_old_python_fits_under_the_build_number"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_waveform_seek_decode_and_theme_states_at_desktop_width"
   ]
