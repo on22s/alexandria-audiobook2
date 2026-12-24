@@ -31,20 +31,33 @@ def _normalized_with_offsets(text):
             continue
         for piece in unicodedata.normalize('NFD', char):
             decomposed.append((piece, index, index + 1))
-    sequences, sequence, built = [], [], ''
+    sequences, sequence = [], []
+    last_ccc = 0
+    starter_built = ''
     for item in decomposed:
         char = item[0]
+        ccc = unicodedata.combining(char)
         if sequence:
-            candidate = unicodedata.normalize('NFC', built + char)
-            if (len(candidate) <= len(built) or unicodedata.combining(char)
-                    or unicodedata.combining(unicodedata.normalize('NFD', char)[0])):
+            if ccc:
+                # Nonstarters always stay attached to the current combining
+                # sequence without re-normalizing the growing prefix (#3926).
                 sequence.append(item)
-                built = candidate
+                last_ccc = ccc
                 continue
+            if last_ccc == 0:
+                # Per UAX #15 D115, a starter (ccc == 0) can canonically
+                # compose with an earlier starter only when no nonstarter sits
+                # between them (e.g. Hangul Jamo L+V+T).
+                candidate = unicodedata.normalize('NFC', starter_built + char)
+                if len(candidate) <= len(starter_built):
+                    sequence.append(item)
+                    starter_built = candidate
+                    continue
             sequences.append(sequence)
-            sequence, built = [], ''
+            sequence = []
         sequence = [item]
-        built = unicodedata.normalize('NFC', char)
+        last_ccc = ccc
+        starter_built = char
     if sequence:
         sequences.append(sequence)
     pieces = []
