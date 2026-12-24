@@ -134,6 +134,11 @@ class IsolatedAppSession:
         self._stack.callback(self._restore_runtime_state)
 
         core._task_claims.clear()
+        for handle in list(core._gpu_leases.values()):
+            try:
+                handle.close()
+            except OSError:
+                pass
         core._gpu_leases.clear()
         core._saved_book_publications.clear()
         for name, state in core.process_state.items():
@@ -200,6 +205,11 @@ class IsolatedAppSession:
                 except OSError:
                     pass
         core._task_claims.clear()
+        for handle in list(core._gpu_leases.values()):
+            try:
+                handle.close()
+            except OSError:
+                pass
         core._gpu_leases.clear()
         core._saved_book_publications.clear()
         for name, state in core.process_state.items():

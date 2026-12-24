@@ -16137,6 +16137,13 @@
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
   ]
+  , "test_property_rules_jobs_machine": [
+    "tests.test_property_rules_jobs_machine.JobsNewBugTests.test_jobs_new_bug_j1_restart_or_idle_cancel_keeps_existing_done_audio"
+    , "tests.test_property_rules_jobs_machine.JobsNewBugTests.test_jobs_new_bug_j2_paused_worker_death_clears_paused_flag"
+    , "tests.test_property_rules_jobs_machine.JobsNewBugTests.test_jobs_new_bug_j3_single_chunk_cancel_clears_cancel_flag_on_exit"
+    , "tests.test_property_rules_jobs_machine.JobsNewBugTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_property_rules_jobs_machine.TestJobsStateMachine.runTest"
+  ]
   , "test_property_rules_names_identity": [
     "tests.test_property_rules_names_identity.NamesAndIdentityRuleTests.test_n1_order_invariance_with_ambiguous_shared_label"
     , "tests.test_property_rules_names_identity.NamesAndIdentityRuleTests.test_n2_ambiguous_label_never_joins_two_people_or_picks_first"
