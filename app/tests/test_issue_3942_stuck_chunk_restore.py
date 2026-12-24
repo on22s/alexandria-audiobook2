@@ -1,13 +1,16 @@
 """#3942: Interrupted re-render restores proven intact audio to 'done', else 'pending'."""
 import copy
 import json
+import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
 import app as app_module
+import publication_chunks
 from publication_chunks import get_interrupted_chunk_status
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests import test_take_publication as publication_cases
@@ -15,20 +18,20 @@ from tests import test_take_publication as publication_cases
 _HELPER = publication_cases.TakePublicationTests()
 
 
-def _publish_proven_row(root, manager, index=0):
-    engine = _HELPER.engine("custom")
+def _publish_proven_row(root, manager, index=0, *, voice=None, category="custom", tts_settings=None):
+    engine = _HELPER.engine(category)
     Path(manager.config_path).write_text(
         json.dumps({"tts": {**engine.get_model_settings(),
-                            "synthesis_recovery": engine._synthesis_recovery}}),
+                            "synthesis_recovery": engine._synthesis_recovery, **(tts_settings or {})}}),
         encoding="utf-8",
     )
     manager.invalidate_config_cache()
-    voices = {"NARRATOR": {"type": "custom", "voice": "Ryan", "seed": 42}}
+    voices = {"NARRATOR": voice or {"type": "custom", "voice": "Ryan", "seed": 42}}
     Path(manager.voice_config_path).write_text(json.dumps(voices), encoding="utf-8")
     chunk = manager.load_chunks()[index]
     parent, admitted = _HELPER.admission(manager, engine, chunk, voices)
     pcm, _, synthesis, observed = _HELPER.render(
-        root, engine, parent, chunk, category="custom",
+        root, engine, parent, chunk, category=category,
     )
     manager._publish_generated_chunk_audio(
         {**chunk, "_synthesis_receipt": synthesis, "_speech_input": observed},
@@ -53,6 +56,7 @@ class InterruptedRerenderRestoreTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls._seed_stack.__exit__(None, None, None)
+
     def test_interrupted_rerender_with_proven_intact_audio_restores_done(self):
         with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
             published, _ = _publish_proven_row(root, manager)
@@ -138,6 +142,85 @@ class InterruptedRerenderRestoreTests(unittest.TestCase):
                 self.assertEqual(1, count)
                 self.assertEqual("pending", manager.load_chunks()[0]["status"])
 
+    def _get_status_after_restart(self, change, **published):
+        """-> the status of a line whose re-render was stopped, after `change` and a restart."""
+        with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+            row, _ = _publish_proven_row(root, manager, **published)
+            self.assertIsNotNone(row["take_publication"])
+            rows = manager.load_chunks()
+            rows[0]["status"] = "generating"
+            manager.save_chunks(rows)
+            before = (root / row["audio_path"]).read_bytes()
+            change(root, manager)
+            manager.invalidate_config_cache()
+            with patch.object(app_module, "project_manager", manager):
+                app_module.reset_stuck_chunks()
+            after = manager.load_chunks()[0]
+            # Whatever the status says, the recording stays and the line names it.
+            self.assertEqual(row["audio_path"], after["audio_path"])
+            self.assertEqual(before, (root / row["audio_path"]).read_bytes())
+            return after["status"]
+
+    def test_a_line_is_done_only_if_a_render_would_make_the_same_take_today(self):
+        def voice(**fields):
+            def change(root, manager):
+                path = Path(manager.voice_config_path)
+                voices = json.loads(path.read_text(encoding="utf-8"))
+                voices["NARRATOR"].update(fields)
+                path.write_text(json.dumps(voices), encoding="utf-8")
+            return change
+
+        def tts(**fields):
+            def change(root, manager):
+                path = Path(manager.config_path)
+                config = json.loads(path.read_text(encoding="utf-8"))
+                config["tts"].update(fields)
+                path.write_text(json.dumps(config), encoding="utf-8")
+            return change
+
+        for label, change, status in (
+                ("nothing changed", lambda root, manager: None, "done"),
+                ("the page saved the same seed as text", voice(seed="42"), "done"),
+                ("the batch seed is the same", tts(batch_seed=42), "done"),
+                ("the batch seed is empty", tts(batch_seed=""), "done"),
+                ("the batch seed is off", tts(batch_seed=-1), "done"),
+                ("another seed", voice(seed=7), "pending"),
+                ("another seed as text", voice(seed="7"), "pending"),
+                ("a random seed", voice(seed=-1), "pending"),
+                ("a random seed as text", voice(seed="-1"), "pending"),
+                ("another batch seed", tts(batch_seed=99), "pending"),
+                ("a seed of its own for each line", tts(reproducible_takes=True), "pending")):
+            with self.subTest(label):
+                self.assertEqual(status, self._get_status_after_restart(change))
+
+    def test_a_replaced_voice_file_with_the_same_name_is_never_done(self):
+        def replace(root, manager):
+            (root / "voice.wav").write_bytes(b"another clip")
+            (root / "adapter" / "adapter_model.safetensors").write_bytes(b"another adapter")
+
+        with tempfile.TemporaryDirectory() as folder:
+            files = Path(folder)
+            (files / "adapter").mkdir()
+            with wave.open(str(files / "voice.wav"), "wb") as clip:
+                clip.setparams((1, 2, 24000, 0, "NONE", None))
+                clip.writeframes(b"\x00\x10\x00\xf0" * 24000)
+            (files / "adapter" / "adapter_model.safetensors").write_bytes(b"adapter")
+            for category, voice in (
+                    ("clone", {"type": "clone", "ref_audio": str(files / "voice.wav"), "ref_text": "hello there",
+                               "seed": 42}),
+                    ("lora", {"type": "lora", "adapter_id": "x", "adapter_path": str(files / "adapter"), "seed": 42})):
+                for label, change in (("kept", lambda root, manager: None),
+                                      ("replaced", lambda root, manager: replace(files, manager))):
+                    with self.subTest(category=category, file=label):
+                        self.assertEqual("pending", self._get_status_after_restart(
+                            change, voice=voice, category=category))
+
+    def test_a_proof_without_a_seed_is_never_done(self):
+        manager = object()
+        for proof in ({"version": 1}, {"version": 2, "seed": None}):
+            self.assertFalse(publication_chunks._is_take_made_again_today(
+                manager, {"speaker": "A"}, 0, {}, {"kind": "native_custom_windows_v1", **proof}))
+
     def test_crash_points_during_rerender_write_sequence(self):
         """Stop at each write step of re-rendering a finished line."""
         with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
@@ -185,17 +268,45 @@ class InterruptedRerenderRestoreTests(unittest.TestCase):
                 self.assertEqual(1, app_module.reset_stuck_chunks())
             self.assertEqual("pending", manager.load_chunks()[0]["status"])
 
-    def test_corrupt_voice_config_fails_closed_to_pending_without_crashing(self):
+    def test_settings_of_any_shape_never_stop_the_start(self):
+        """The start read no voice settings before #3942, so none of them may stop it now."""
+        voices = ("{corrupt", "", "[]", "null", "7", '["NARRATOR"]', '{"NARRATOR": null}', '{"NARRATOR": "Ryan"}',
+                  '{"NARRATOR": []}', '{"NARRATOR": {"type": 7}}', '{"NARRATOR": {"type": "custom", "voice": []}}',
+                  '{"NARRATOR": {"type": "custom", "voice": "Ryan", "seed": {}}}',
+                  '{"NARRATOR": {"type": "custom", "voice": "Ryan", "seed": 1e400}}',
+                  '{"NARRATOR": {"alias": "NARRATOR"}}', "[" * 100_000)
+        config = ("{corrupt", "[]", '{"tts": []}', '{"tts": null}', '{"tts": {"batch_seed": "x"}}',
+                  '{"tts": {"batch_seed": []}}', '{"tts": {"batch_seed": 1e400}}')
         with _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
-            _publish_proven_row(root, manager)
-            rows = manager.load_chunks()
-            rows[0]["status"] = "generating"
-            manager.save_chunks(rows)
-            Path(manager.voice_config_path).write_text("{corrupt", encoding="utf-8")
-            with patch.object(app_module, "project_manager", manager):
-                count = app_module.reset_stuck_chunks()
-            self.assertEqual(1, count)
-            self.assertEqual("pending", manager.load_chunks()[0]["status"])
+            row, _ = _publish_proven_row(root, manager)
+            files = {name: Path(getattr(manager, name)) for name in ("voice_config_path", "config_path")}
+            good = {name: path.read_text(encoding="utf-8") for name, path in files.items()}
+            cases = [("voice_config_path", good["voice_config_path"], "done")]
+            cases += [("voice_config_path", text, "pending") for text in voices]
+            cases += [("config_path", text, "pending") for text in config]
+            for name, text, status in cases:
+                with self.subTest(file=name, text=text[:60]):
+                    for other, path in files.items():
+                        path.write_text(text if other == name else good[other], encoding="utf-8")
+                    manager.invalidate_config_cache()
+                    rows = manager.load_chunks()
+                    rows[0]["status"] = "generating"
+                    manager.save_chunks(rows)
+                    with patch.object(app_module, "project_manager", manager):
+                        self.assertEqual(1, app_module.reset_stuck_chunks())
+                    self.assertEqual(status, manager.load_chunks()[0]["status"])
+                    self.assertTrue((root / row["audio_path"]).is_file())
+
+    def test_one_line_that_breaks_the_check_leaves_every_line_pending(self):
+        rows = [{"uid": str(index), "status": status, "audio_path": "a.wav", "take_publication": {}}
+                for index, status in enumerate(("generating", "done", "generating"))]
+        with _HELPER.fixture(False) as (_, manager, _, _), \
+             patch.object(publication_chunks, "get_interrupted_chunk_status",
+                          side_effect=["done", AttributeError("x")]), \
+             self.assertLogs("publication_chunks", "WARNING") as logs:
+            self.assertEqual({0: "pending", 2: "pending"},
+                             publication_chunks.get_interrupted_chunk_statuses(manager, rows))
+        self.assertIn("AttributeError", logs.output[0])
 
     def test_valid_audio_must_still_pass_decoder_even_when_receipt_is_present(self):
         """validate_generated_audio runs even if proof checks passed."""
