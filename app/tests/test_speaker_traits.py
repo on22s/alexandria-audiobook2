@@ -167,6 +167,17 @@ class SummaryTest(unittest.TestCase):
                 self.assertEqual(20, states[1]["from_entry"])
         apart = ([_line("female", "child")] * 20 + [_line("male", "child")] * 10 + [_line("male", "adult")] * 20)
         self.assertEqual(3, len(st.get_state_timeline(apart)["X"]))
+        # Two short intermediate mixes in a row must keep the start index of the FIRST short mix.
+        two_short_mixes = (
+            [_line("female", "child")] * 20
+            + [_line("male", "child")] * 5
+            + [_line("male", "adult")] * 5
+            + [_line("female", "adult")] * 15
+        )
+        two_states = st.get_state_timeline(two_short_mixes)["X"]
+        self.assertEqual([("female", "child"), ("female", "adult")],
+                         [(row["gender"], row["age_group"]) for row in two_states])
+        self.assertEqual(20, two_states[1]["from_entry"])
         # Chained short intermediate states that collapse to the same gender and a 1-band age offset
         # (young_adult -> adult) must not emit a new voice state.
         one_band_collapse = (
