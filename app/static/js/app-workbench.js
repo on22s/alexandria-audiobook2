@@ -2149,7 +2149,44 @@
             const isBatch = document.getElementById('prep-batch-mode').checked;
             document.getElementById('prep-single-area').style.display = isBatch ? 'none' : 'block';
             document.getElementById('prep-batch-area').style.display  = isBatch ? 'block' : 'none';
+            document.querySelectorAll('.prep-single-only').forEach(el => { el.style.display = isBatch ? 'none' : ''; });
         };
+
+        // Every setting that does not belong to one book. A single start and a batch both send all of them (#3963).
+        function _getPreparerSettings() {
+            const diarizationMode = document.getElementById('prep-diarization-mode').value;
+            return {
+                lang:            document.getElementById('prep-lang').value,
+                min_confidence:  getNumFieldValue('prep-confidence', 0.85),
+                min_snr:         getNumFieldValue('prep-snr', 25, true),
+                model:           document.getElementById('prep-model').value || null,
+                fallback_model:  document.getElementById('prep-fallback-model').value || null,
+                chunk_size:      getNumFieldValue('prep-chunk-size', 10),
+                min_chunk_duration: getNumFieldValue('prep-min-chunk-duration', 2),
+                resume:          document.getElementById('prep-resume').checked,
+                force:           document.getElementById('prep-force').checked,
+                skip_annotation: false,
+                batch_size:      getNumFieldValue('prep-batch-size', 1, true),
+                enrich_with_llm: document.getElementById('prep-enrich-with-llm').checked,
+                allow_cpu_fallback: document.getElementById('prep-allow-cpu-fallback').checked,
+                llm_model_path:  document.getElementById('prep-llm-model-path').value || null,
+                enrich_speaker_attribution: document.getElementById('prep-enrich-speaker').checked,
+                enrich_narration_style:     document.getElementById('prep-enrich-narration').checked,
+                enrich_emotional_tone:      document.getElementById('prep-enrich-emotion').checked,
+                diarize:                    diarizationMode === 'full',
+                auto_detect_speakers:       diarizationMode === 'auto',
+                hf_token:                   document.getElementById('prep-hf-token').value || null,
+            };
+        }
+
+        // The server refuses too, but only after the browser has sent every audio file.
+        function _isPreparerModelMissing(settings) {
+            setFieldFeedback('prep-model');
+            if (settings.model?.trim()) { return false; }
+            setFieldFeedback('prep-model', createUiMessageNode('span', 'error.preparer.missing_model', 'Enter the path of the primary GGUF model under Advanced. The Preparer needs it for every book.'));
+            openConfigField(document.getElementById('prep-model'));
+            return true;
+        }
 
         window.onPrepBatchFilesChange = () => {
             if (prepSubmitting || prepActiveTask === 'batch_preparer') {
@@ -2249,38 +2286,20 @@
             const picker = window.preparerChannelPicker;
             const channelSelection = picker ? picker.getSelection() : {channel: 'mix', token: null};
             const sourceFile = document.getElementById('prep-source-file').files[0];
-            const diarizationMode = document.getElementById('prep-diarization-mode').value;
+            const settings = _getPreparerSettings();
+            if (_isPreparerModelMissing(settings)) { return; }
 
             const config = {
+                ...settings,
                 audio_filename: audioFile.name,
                 audio_channel: channelSelection.channel,
                 output_filename: document.getElementById('prep-output').value,
-                lang:            document.getElementById('prep-lang').value,
-                min_confidence:  getNumFieldValue('prep-confidence', 0.85),
-                min_snr:         getNumFieldValue('prep-snr', 25, true),
-                model:           document.getElementById('prep-model').value || null,
-                fallback_model:  document.getElementById('prep-fallback-model').value || null,
                 source_filename: sourceFile ? sourceFile.name : null,
                 source_threshold: getNumFieldValue('prep-source-threshold', 0.65),
                 keep_unaligned:  document.getElementById('prep-keep-unaligned').checked,
-                chunk_size:      getNumFieldValue('prep-chunk-size', 10),
-                min_chunk_duration: getNumFieldValue('prep-min-chunk-duration', 2),
-                resume:          document.getElementById('prep-resume').checked,
-                force:           document.getElementById('prep-force').checked,
-                skip_annotation: false,
                 source_start:    document.getElementById('prep-source-start').value ? getNumFieldValue('prep-source-start', 0, true) : null,
                 source_start_text: document.getElementById('prep-source-start-text').value || null,
                 no_auto_anchor:  document.getElementById('prep-no-auto-anchor').checked,
-                batch_size:      getNumFieldValue('prep-batch-size', 1, true),
-                enrich_with_llm: document.getElementById('prep-enrich-with-llm').checked,
-                allow_cpu_fallback: document.getElementById('prep-allow-cpu-fallback').checked,
-                llm_model_path:  document.getElementById('prep-llm-model-path').value || null,
-                enrich_speaker_attribution: document.getElementById('prep-enrich-speaker').checked,
-                enrich_narration_style:     document.getElementById('prep-enrich-narration').checked,
-                enrich_emotional_tone:      document.getElementById('prep-enrich-emotion').checked,
-                diarize:                    diarizationMode === 'full',
-                auto_detect_speakers:       diarizationMode === 'auto',
-                hf_token:                   document.getElementById('prep-hf-token').value || null,
             };
 
             return _submitPreparerAfterSelection('preparer', async () => {
@@ -2310,6 +2329,8 @@
 
             const files = prepBatchQueue.map(t => t.audio);
             const pickers = prepBatchQueue.map(t => t.picker);
+            const settings = _getPreparerSettings();
+            if (_isPreparerModelMissing(settings)) { return; }
             let selections;
             return _submitPreparerAfterSelection('batch_preparer', async () => {
                 selections = await Promise.all(pickers.map(async picker => {
@@ -2322,22 +2343,14 @@
                     audio_filename:  file.name,
                     output_filename: `voice_dataset_${file.name.replace(/\.[^.]+$/, '')}.zip`,
                 }));
-                const diarizationMode = document.getElementById('prep-diarization-mode').value;
-                const body = {
-                    tasks,
-                    lang:           document.getElementById('prep-lang').value,
-                    min_confidence: getNumFieldValue('prep-confidence', 0.85),
-                    min_snr:        getNumFieldValue('prep-snr', 25, true),
-                    diarize:        diarizationMode === 'full',
-                    auto_detect_speakers: diarizationMode === 'auto',
-                    hf_token:       document.getElementById('prep-hf-token').value || null,
-                };
-
                 const fd = new FormData();
-                fd.append('config_json', JSON.stringify(body));
+                fd.append('config_json', JSON.stringify({...settings, tasks}));
                 files.forEach((file, index) => { if (!selections[index].token) { fd.append('audio_files', file); } });
                 return fd;
-            }, () => pickers.forEach((picker, index) => picker.consumeStage?.(selections[index].token)));
+            }, () => {
+                pickers.forEach((picker, index) => picker.consumeStage?.(selections[index].token));
+                document.getElementById('prep-force').checked = false;  // For one start, as above.
+            });
         }
 
         function _pollPreparerLogs(taskName) {

@@ -144,15 +144,40 @@ lora_datasets/{name}/
 ### Metadata Format
 
 ```json
-{"audio_filepath": "sample_000.wav", "text": "I told you never to come back here!"}
-{"audio_filepath": "sample_001.wav", "text": "I just don't know what to do anymore."}
+{"audio_filepath": "sample_000.wav", "text": "I told you never to come back here!", "language": "english"}
+{"audio_filepath": "sample_001.wav", "text": "I just don't know what to do anymore.", "language": "english"}
 ```
+
+The `language` field is optional. The Preparer writes it. Alexandria reads the language of a dataset without this field from its transcripts.
 
 ## Multilingual
 
 LoRA adapters trained on single-language data carry that language's accent and pronunciation. An adapter trained on English samples will render German text with English pronunciation — the base model occasionally provides enough guidance for acceptable results, but it's inconsistent.
 
 **Train a separate LoRA per language for each speaker.** This produces clean pronunciation without fighting the adapter's learned phonology.
+
+### Choose the training language
+
+Alexandria trains, tests, and previews each voice in the language of its dataset. Voice Lab lists that language for every dataset under **Language of each dataset**. The Training tab shows it below the dataset list.
+
+Alexandria asks you to choose a language in these cases:
+
+- The transcripts are too short or fit more than one language.
+- The dataset names a language that Alexandria does not know.
+- More than 5% of the lines are recorded in another language.
+- The transcripts clearly do not match the recorded language.
+
+In Voice Lab, choose the language next to the dataset. That choice changes no other dataset. **Language for unrecognized datasets** applies only to datasets that would otherwise be asked about. If **Dedup** finds one narrator in datasets of different languages, Voice Lab names them and does not train that voice. Choose the same language for all of them. A voice that is already trained keeps its language. To train it in another language, delete the voice first.
+
+Qwen3-TTS has a language token for Chinese, English, French, German, Italian, Japanese, Korean, Portuguese, Russian, and Spanish. A dataset in any other language trains without a token (`auto`). Alexandria has no test sentences for such a language, so Voice Lab marks the voice as not tested.
+
+### Use a voice in a book
+
+A book uses **TTS Language** from **Setup** for every voice, whatever language the voice was trained in. Before you generate a book, set **TTS Language** to the language of the voice. For a language outside the ten, set it to **Auto (detect)**.
+
+### Compare evaluation scores
+
+Voice Lab tests each voice with two sentences in its own language. Compare scores only between voices in the same language. An English evaluation from an older version stays valid if **TTS Language** was **English** at that time and is not **Auto (detect)** now, or if it was **Auto (detect)** and still is. Otherwise the Training tab gives the reason. Run the evaluation again to get a current result.
 
 ### New Language vs. Voice Identity
 
