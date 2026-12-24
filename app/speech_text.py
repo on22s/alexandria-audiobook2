@@ -10,7 +10,7 @@ from speech_numbers import get_book_date_order, verbalize_numbers
 from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            SPOKEN_SYMBOLS, get_spoken_symbol, get_spoken_word_text,
                            get_spoken_text_spacing, get_scene_break_text, get_inline_sign_text,
-                           extract_delivery_cues, SCENE_BREAK_MARKER,
+                           extract_delivery_cues, has_word, SCENE_BREAK_MARKER, SIGNS_OF_3768,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
                            REPLACEMENT_CHARACTER, TWO_WAY_QUOTES, has_trailing_punctuation,
                            is_sentence_terminated)
@@ -29,10 +29,10 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
 _UNSPEAKABLE_CATEGORIES = UNSPEAKABLE_CATEGORIES
 
 _SPACE_RE = re.compile(r"[ \t]{2,}")
-# Emoji joiners (U+200D) link glyphs inside one emoji (e.g. 🧙‍♂️, 🏳️‍🌈) and
-# must not leak into TTS; non-emoji scripts keep U+200D intact (#3881).
-_EMOJI_GLYPH = r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF]"
-_EMOJI_ZWJ_RE = re.compile(rf"({_EMOJI_GLYPH}[\ufe0e\ufe0f]?)\u200d|\u200d(?={_EMOJI_GLYPH})")
+# The invisible parts of an emoji (#3881): the color selectors, the box of "1️⃣", and U+200D, which some scripts
+# need inside a word and so goes only beside an emoji.
+_EMOJI_JOINER_RE = re.compile("[\uFE0E\uFE0F\u20E3]|(?<=[\uFE0F\u2190-\u2BFF\U0001F000-\U0001FAFF])\u200D"
+                              "|\u200D(?=[\u2190-\u2BFF\U0001F000-\U0001FAFF])")
 # A dot with a space before it and a digit right after it is a decimal point, as in
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
@@ -73,7 +73,7 @@ def _has_compact_identifier(text):
     return False
 
 
-def get_speech_risks(text):
+def get_speech_risks(text, contextual_breaks=True):
     """Return evidence-backed categories that merit review, without mutation."""
     value = str(text or "")
     risks = []
@@ -83,7 +83,7 @@ def get_speech_risks(text):
             or _ISBN_RE.search(value)):
         risks.append("identifier")
     structural = re.sub(r"(?<!\w)(\*{1,3}|_{1,3})(?=\S)([^\n]*?\S)\1(?!\w)", r"\2", value)
-    structural = get_inline_sign_text(structural)  # a dash drawn as "─" makes no list
+    structural = get_inline_sign_text(structural, contextual_breaks)  # a dash drawn as "─" makes no list
     break_count = sum(structural.count(mark) for mark in SPEECH_BREAKS)
     if (break_count >= 2 or (value.count("|") >= 2 and "\n" in value)
             or (_CONTENTS_RE.search(value) and value.count(".") >= 3)):
@@ -142,12 +142,17 @@ def verbalize_symbols(text):
     return (text.translate(table) if table else text), transformations
 
 
-def get_prelexicon_speech_normalization(text):
-    """Return the exact prepared coordinate space before pronunciation substitution."""
+def get_prelexicon_speech_normalization(text, contextual_breaks=True):
+    """Return the exact prepared coordinate space before pronunciation substitution.
+
+    ``contextual_breaks`` is for a take that was made under the rules of #3768 (see get_inline_sign_text).
+    """
     if not text:
         return {"text": text, "changed": False, "transformations": [],
                 "risk_categories": get_speech_risks(text)}
     original = str(text)
+    if not has_word(original) and any(map(str.isalnum, original)):
+        contextual_breaks = SIGNS_OF_3768  # Only a book from before #3878 has a take of "･ﾟ". It stays as it was.
     normalized = remove_silent_word_characters(original)
     transformations = []
     removed = len(original) - len(normalized)
@@ -158,13 +163,13 @@ def get_prelexicon_speech_normalization(text):
                                if char in SILENT_WORD_CHARACTERS}),
             "count": removed,
         })
-    scene_text = get_scene_break_text(normalized)
-    if scene_text != normalized:
-        normalized = scene_text
-        transformations.append({"type": "structural_break"})
     normalized, hints = extract_delivery_cues(normalized)
     if hints:
         transformations.append({"type": "delivery_cues", "hints": hints})
+    scene_text = get_scene_break_text(normalized, contextual_breaks)
+    if scene_text != normalized:
+        normalized = scene_text
+        transformations.append({"type": "structural_break"})
     for symbol in SPEECH_WORDS:
         word = get_spoken_symbol(symbol)
         if symbol == "©":
@@ -184,8 +189,12 @@ def get_prelexicon_speech_normalization(text):
     # Money with cents, rising ranges and slash dates (#1546), before symbols.
     normalized, number_transformations = verbalize_numbers(normalized, get_book_date_order())
     transformations.extend(number_transformations)
-    if "\u200d" in normalized:
-        normalized = _EMOJI_ZWJ_RE.sub(r"\1", normalized)
+    if contextual_breaks is True:
+        joiners = _EMOJI_JOINER_RE.findall(normalized)
+        if joiners:
+            normalized = _EMOJI_JOINER_RE.sub("", normalized)
+            transformations.append({"type": "dropped_emoji_joiners", "symbols": sorted(set(joiners)),
+                                    "count": len(joiners)})
     normalized, symbol_transformations = verbalize_symbols(normalized)
     transformations.extend(symbol_transformations)
     normalized, count = _ORPHAN_PUNCT_RE.subn(". ", normalized)
@@ -201,12 +210,12 @@ def get_prelexicon_speech_normalization(text):
             transformations.append({"type": "normalized_punctuation_spacing", "count": count})
     return {"text": normalized, "changed": normalized != original,
             "transformations": transformations,
-            "risk_categories": get_speech_risks(original)}
+            "risk_categories": get_speech_risks(original, contextual_breaks)}
 
 
-def get_speech_normalization(text):
+def get_speech_normalization(text, contextual_breaks=True):
     """Return normalized text and every applied transformation as new data."""
-    prepared = get_prelexicon_speech_normalization(text)
+    prepared = get_prelexicon_speech_normalization(text, contextual_breaks)
     if not text:
         return prepared
     original = str(text)
@@ -244,7 +253,7 @@ def get_speech_normalization(text):
     normalized = bounded
     result = {"text": normalized, "changed": normalized != original,
               "transformations": transformations,
-              "risk_categories": get_speech_risks(original)}
+              "risk_categories": get_speech_risks(original, contextual_breaks)}
     if pronunciation_decisions:
         result["pronunciation_decisions"] = pronunciation_decisions
         result["pronunciation_prepared_sha256"] = get_pronunciation_text_digest(prepared["text"])

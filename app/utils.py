@@ -136,7 +136,7 @@ def get_unsafe_text_controls(text):
 
 def is_nonverbal_text(text):
     """Return whether text contains no speakable letter or number."""
-    return not any(char.isalnum() and char not in "ﾞﾟ" for char in str(text or ""))
+    return not any(char.isalnum() for char in str(text or ""))
 
 
 def get_unique_id(prefix: str) -> str:
