@@ -8697,7 +8697,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     elif (analysis.get("check_cut_word_roles") and analysis.get("regions")
                           and (_has_cut_single_turn(analysis) or not analysis.get("unverified_carried_ranges"))):
                         analysis = dict(analysis, checkpoint_regions=_get_cut_word_regions(chunk, analysis))
-                    elif expected is None and not pause_reading and auto_quote_roles in (False, True):
+                    # `expected` holds the decisions of the new reading, so the earlier one compares the roles here too.
+                    elif (expected is None or earlier_reading) and not pause_reading and auto_quote_roles in (False, True):
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
                             regions = split_outer_quote_regions(chunk)
