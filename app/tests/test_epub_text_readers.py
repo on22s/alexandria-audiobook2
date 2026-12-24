@@ -424,7 +424,7 @@ class TextReaderTests(unittest.TestCase):
                 self.assertEqual(['Zq', *' '.join(texts).split()], extract_epub_text('test.epub', archive_bytes=raw).split())
                 self.assertEqual(' '.join(texts), ' '.join(_load_bytes(raw).split()))
                 root, segments, _ = reader.get_xhtml_segments(get_export_book(raw), 'OEBPS/ch1.xhtml')
-                self.assertEqual([*zip(tags, texts)],
+                self.assertEqual([*zip(tags, texts, strict=True)],
                                  [(s['element'].tag.rpartition('}')[2], s['text']) for s in segments])
                 self.check_builds(raw, texts)
                 self.check_builds(raw, ['Two.'] if label in body else texts)  # a script of the older reader
