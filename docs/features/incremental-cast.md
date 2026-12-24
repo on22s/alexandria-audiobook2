@@ -74,7 +74,9 @@ continues. A description that fits two characters gets its own row.
 The builder does not ask about a description that never came first in a row of a reply. It
 also does not ask about a label for one person of many, such as "a man in the crowd". Such
 a label doesn't join two names, even if the two characters have the same family name. So
-"a woman in the crowd [Clara Hart, Hart]" and "Hart [Toby Hart]" stay two rows.
+"a woman in the crowd [Clara Hart, Hart]" and "Hart [Toby Hart]" stay two rows. But if the
+replies have no full name for either of them, such as "a woman in the crowd [Mabel, Hart]" and
+"Hart [Toby]", the builder can't see that Hart is a family name. Then the two share one row.
 
 One build asks at most 20 questions. After that, the rows stay separate, and the task
 log says that no questions are left. A question uses the same reply budget and the same
@@ -101,7 +103,8 @@ The other names in the row of a refused label stay in the cast. "Porter [Hart, C
 becomes "Clara Hart [Hart]". A name that another row has stays with that row. A description in
 the row of a refused label, such as "the guard", is left out if the row also has a name. If the
 refused label is for a group, each full name gets its own row. If an earlier part already has
-Clara Hart, "Hart" joins her row, and any other name gets a new row.
+Clara Hart, "Hart" joins her row, and any other name gets a new row. The same happens to Toby
+in "Porter [Hart, Toby]" if a later part shows that Hart is Clara Hart.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the
