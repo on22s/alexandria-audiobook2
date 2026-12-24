@@ -7,7 +7,7 @@ import unittest
 SOURCE = Path(os.environ.get('INSPECT_SOURCE', Path(__file__).resolve().parent.parent / 'static/js/app-voicelab.js'))
 SETUP = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');
-const fields={},requests=[];const el=id=>fields[id]||(fields[id]={value:'',innerHTML:''});
+const fields={},requests=[];const el=id=>fields[id]||(fields[id]={value:'',innerHTML:'',replaceChildren(){}});
 const ctx={window:null,t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),document:{getElementById:el},escapeHtml:text=>String(text).replaceAll('<','&lt;'),API:{get:url=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});requests.push({url,resolve,reject});return promise;}}};ctx.window=ctx;vm.createContext(ctx);{const guidanceCore=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-core.js'),'utf8');vm.runInContext(guidanceCore.slice(guidanceCore.indexOf('function showActionError('),guidanceCore.indexOf('function showConfirm(')),ctx);}
 ctx.document.querySelector=selector=>el(selector.slice(1));
 vm.runInContext(source.slice(source.indexOf('const voicelabFailureDetails ='),source.indexOf('async function loadVoicelabConfig()')),ctx);
@@ -24,9 +24,10 @@ class VoicelabInspectIdentityJsTests(unittest.TestCase):
 
     def test_old_success_or_error_cannot_overwrite_new_directory_or_same_directory_request(self):
         self.run_js(r'''
+const lists=[];ctx.renderVoicelabLanguages=info=>lists.push(info);
 for(const same of [false,true]){for(const failure of [false,true]){
- el('vl-zips_dir').value='A #?';const old=ctx.voicelabInspect();const a=requests.at(-1);el('vl-zips_dir').value=same?'A #?':'B 日本';const newer=ctx.voicelabInspect();const b=requests.at(-1);b.resolve(result(2));await newer;const expected=el('vl-inspect').innerHTML;assert.match(expected,/2 narrator folders/);
- if(failure){a.reject(Error('old failure'));}else{a.resolve(result(1));}await old;assert.strictEqual(el('vl-inspect').innerHTML,expected);assert.strictEqual(a.url,'/api/voicelab/inspect?zips_dir=A%20%23%3F');
+ lists.length=0;el('vl-zips_dir').value='A #?';const old=ctx.voicelabInspect();const a=requests.at(-1);el('vl-zips_dir').value=same?'A #?':'B 日本';const newer=ctx.voicelabInspect();const b=requests.at(-1);b.resolve({...result(2),languages:'new'});await newer;const expected=el('vl-inspect').innerHTML;assert.match(expected,/2 narrator folders/);
+ if(failure){a.reject(Error('old failure'));}else{a.resolve({...result(1),languages:'old'});}await old;assert.strictEqual(el('vl-inspect').innerHTML,expected);assert.deepStrictEqual(lists,['new']);assert.strictEqual(a.url,'/api/voicelab/inspect?zips_dir=A%20%23%3F');
 }}
 ''')
 

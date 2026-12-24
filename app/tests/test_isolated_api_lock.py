@@ -290,7 +290,7 @@ print('NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED')
                  patch.object(preparer, 'reserve_background_task', return_value='cpu-fixture'), \
                  patch.object(preparer, 'register_claimed_background_task', side_effect=register), \
                  patch.object(preparer, '_stream_subprocess_to_logs') as dispatch:
-                request = preparer.BatchPreparerRequest(tasks=[
+                request = preparer.BatchPreparerRequest(model='model.gguf', tasks=[
                     {'audio_filename': 'test.wav', 'output_filename': 'test.zip'}])
                 result = asyncio.run(preparer._start_preparer_batch(request, BackgroundTasks()))
                 self.assertEqual('started', result['status'])
