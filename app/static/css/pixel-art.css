@@ -17,31 +17,36 @@
    For a picture per theme, put html[data-theme="..."] before the selector of the place. */
 .pixel-art {
     display: none;
-    flex: none;
+    overflow: hidden;
     width: calc(64px * var(--zoom, 1));
     height: calc(64px * var(--zoom, 1));
-    background: var(--sheet) 0 0 / 100% auto no-repeat;
-    image-rendering: pixelated;
     pointer-events: none;
     user-select: none;
-    animation: var(--play, pixel-art) calc(var(--frames) * 1s / 12) steps(var(--frames), jump-none) var(--loops, 3);
 }
-@keyframes pixel-art { to { background-position: 0 100%; } }
+/* The strip itself. Moving it costs less than half the CPU time of moving a background. */
+.pixel-art::before {
+    content: "";
+    display: block;
+    height: calc(100% * var(--frames));
+    background: var(--sheet) 0 0 / 100% 100% no-repeat;
+    image-rendering: pixelated;
+    animation: var(--play, pixel-art) calc(var(--frames) * 1s / 12) steps(var(--frames)) var(--loops, 3);
+}
+@keyframes pixel-art { to { transform: translateY(-100%); } }
 /* The same movement under a second name: a picture that follows a running one starts from its first frame. */
-@keyframes pixel-art-done { to { background-position: 0 100%; } }
-@media (prefers-reduced-motion: reduce) { .pixel-art { animation: none; } }
+@keyframes pixel-art-done { to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) { .pixel-art::before { animation: none; } }
 @media print { .pixel-art { visibility: hidden; } }
 
 @supports selector(:has(*)) {
 /* Home: no book is chosen. */
 #workspace-empty:not([hidden]) { display: flow-root; }
-[data-pixel-art="home"] { display: block; float: left; margin-inline-end: 1rem; --zoom: 2; --sheet: url("/static/vendor/pixel-grove-0e55412/bookshelf.png"); --frames: 64; }
+[data-pixel-art="home"] { display: block; float: left; margin-inline-end: 1rem; --sheet: url("/static/vendor/pixel-grove-0e55412/bookshelf.png"); --frames: 64; }
 :where(#home-tab:has(#workspace-feedback .ui-safety-primary)) [data-pixel-art="home"] { visibility: hidden; }
 
 /* Script: the book is chosen here. */
-[data-pixel-art="upload"] { display: block; float: right; margin-inline-start: 1rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/storybook.png"); --frames: 84; }
-:where(#script-tab:has(#existing-upload-select option[value=""]:checked)) [data-pixel-art="upload"] { --loops: 3; }
-:where(#script-tab:has(#upload-status .text-danger)) [data-pixel-art="upload"] { visibility: hidden; }
+[data-pixel-art="upload"] { display: block; float: right; margin-inline-start: 1rem; --sheet: url("/static/vendor/pixel-grove-0e55412/storybook.png"); --frames: 84; }
+:where(#script-tab:has(#upload-status .text-danger, #script-progress:not([hidden]))) [data-pixel-art="upload"] { visibility: hidden; }
 
 /* Script: progress of the script, the review, the nicknames and the cast list. */
 #script-progress:not([hidden]) { display: flow-root; }
@@ -81,7 +86,8 @@
 :where(#training-tab:has(#btn-lora-cancel:not([style*="none"]))) [data-pixel-art="training"] { --loops: infinite; }
 :where(#training-tab:has(#lora-progress-bar .tp-fill.bg-danger)) [data-pixel-art="training"] { visibility: hidden; }
 :where(#training-tab:has(#lora-progress-bar .tp-fill.bg-success)) [data-pixel-art="training"] { --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
-@media (min-width: 768px) { [data-pixel-art="training"] { --zoom: 2; } }
+
+@media (min-width: 768px) { [data-pixel-art="home"], [data-pixel-art="training"] { --zoom: 2; } }
 
 /* Dataset builder and Editor: audio is made line by line. */
 [data-pixel-art="dataset"], [data-pixel-art="editor"] { display: block; float: left; margin-inline-end: .75rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/microphone.png"); --frames: 36; }
