@@ -563,6 +563,41 @@ class ReaderAgreementTests(unittest.TestCase):
         rows, _ = _clips(_build(raw, ['Go. Onetwo. Sixseven.'], qwen=True)[0])
         self.assertEqual(['Go.', 'One two.', 'Six seven.'], [row[1] for row in rows])
 
+    def test_saved_script_keeps_option_after_period_in_one_sentence(self):
+        raw = make_epub(
+            '<p>First.<select><option>Second.</option></select>'
+            ' Four<select><option>five.</option></select></p>',
+            media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        rows, _ = _clips(_build(raw, ['First.Second. Fourfive.'], qwen=True)[0])
+        self.assertEqual(['First. Second.', 'Four five.'], [row[1] for row in rows])
+
+    def test_saved_script_keeps_loose_html_text_glued_to_center(self):
+        doc = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml">'
+            '<head><title>T</title></head>'
+            'Lead<center>Mid</center><body><p>End.</p></body></html>'
+        )
+        raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[('ch1.xhtml', 'Zz')])
+        rows, _ = _clips(_build(raw, ['LeadMid', 'End.'], qwen=True)[0])
+        self.assertEqual(['Lead Mid', 'End.'], [row[1] for row in rows])
+
+    def test_chunk_spanning_fieldset_with_legend_exports_with_other_new_blocks(self):
+        raw = make_epub(
+            '<center>Alpha</center><center>Beta</center>'
+            '<fieldset><legend>One</legend><p>Two.</p></fieldset>',
+            media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        rows, _ = _clips(_build(raw, ['Alpha', 'Beta', 'One Two.'], qwen=False)[0])
+        self.assertEqual(['Alpha', 'Beta', 'One Two.'], [row[1] for row in rows])
+
+    def test_new_script_typo_at_legacy_tag_reports_separated_epub_words(self):
+        raw = make_epub('<center>Chapter One</center><center>Down</center><p>Hello.</p>',
+                        media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        with self.assertRaises(ValueError) as refusal:
+            _build(raw, ['Chapter Two', 'Down', 'Hello.'], qwen=False)
+        self.assertIn("EPUB 'one', spoken 'two'", str(refusal.exception))
+        self.assertNotIn('onedown', str(refusal.exception))
+
     def test_saved_script_keeps_the_old_segments_of_nested_blocks(self):
         # Shapes that fail when one part of the old reading uses the new tags.
         for body, texts, expected in (
