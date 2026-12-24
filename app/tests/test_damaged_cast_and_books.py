@@ -195,7 +195,9 @@ class DamagedMemberTests(LibraryCase):
 
 class DamagedBookTests(LibraryCase):
     SCRIPTS = {"cut": b'[{"speaker": "ANNA", "te', "empty": b"", "an object": b"{}", "null": b"null", "not UTF-8": b"\xff[]",
-               "too deep": b"[" * 1000000 + b"]" * 1000000}
+               "too deep": b"[" * 1000000 + b"]" * 1000000,
+               "lone surrogate": b'[{"speaker": "\\ud800", "text": "Hello."}]',
+               "embedded surrogate": b'[{"speaker": "Al\\udfffice", "text": "Hello."}]'}
 
     def setUp(self):
         super().setUp()
@@ -263,3 +265,12 @@ class DamagedBookTests(LibraryCase):
         answer = self.get_answer("GET", "/api/voice_library")
         self.assertEqual([], answer["current_characters"])
         self.assertEqual(1, len(answer["casts"]))
+
+    def test_valid_surrogate_pair_emoji_speaker_matches_in_bulk(self):
+        (self.books / "two.json").write_bytes(b'[{"speaker": "ANNA \\ud83d\\ude00", "text": "Hello."}]')
+        answer = self.match("one", "two")
+        self.assertEqual(200, answer.status_code, answer.text)
+        body = answer.json()
+        self.assertEqual(2, body["book_count"])
+        self.assertEqual([], body["warnings"])
+        self.assertIn("ANNA 😀", {row["character"] for row in body["proposals"]})

@@ -673,12 +673,19 @@ def _get_saved_script_counts(script_path):
         script = safe_load_json(script_path)
     except RecursionError:  # nested deeper than JSON can be read
         script = None
-    if not isinstance(script, list):
+    counts = get_script_line_counts(script) if isinstance(script, list) else None
+    if counts is not None:
+        try:
+            for speaker in counts:
+                speaker.encode("utf-8")
+        except UnicodeEncodeError:
+            counts = None
+    if counts is None:
         file = os.path.basename(script_path)
         raise AppError(409, f"The saved script {file} is damaged or cannot be read. "
                             "Restore it from a backup, then try again.",
                        key="error.voice.cast_script_damaged", values={"file": file})
-    return get_script_line_counts(script)
+    return counts
 
 
 def _apply_cast_to_saved_book(name, cast_name, mapping):
