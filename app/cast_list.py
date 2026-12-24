@@ -1243,8 +1243,13 @@ def _get_reply_rows(reply, cast, people, near_names, text):
     named, described, dropped = [], [], []
     names = {get_speaker_identity_key(item["name"]) for item in cast}
     known = {get_speaker_identity_key(label): item for item in people for label in (item["name"], *item["aliases"])}
-    leaders = [known.get(get_speaker_identity_key(row["name"])) for row in reply]
-    for row in reply:
+    row_keys = [[*map(get_speaker_identity_key, (row["name"], *row["aliases"]))] for row in reply]
+
+    def get_cast_name(person):
+        """The key of the person's name in ``cast``. The first label in ``people`` can be a description."""
+        return next((key for key in map(get_speaker_identity_key, (person["name"], *person["aliases"])) if key in names), None)
+
+    for row_number, row in enumerate(reply):
         own = {}
         for label in (row["name"], *row["aliases"]):
             own.setdefault(get_speaker_identity_key(label), label)
@@ -1263,12 +1268,15 @@ def _get_reply_rows(reply, cast, people, near_names, text):
             dropped.extend((label, row["name"], _SEPARATE_SPEAKER_REASON) for label in closed)
             continue
         near = near_names.get(first, set())
-        # A person with another row in this reply is not the guard. If this row has a name of theirs, the merge sees two claims.
-        apart = [item for item, other in zip(leaders, reply, strict=True) if item is not None and other is not row and (
-            get_speaker_identity_key(item["name"]) not in own or item["name"] == other["name"])]
-        # A name says more than the part that a family can share: LUCÍA ORTEGA, not ORTEGA.
-        name = min(leads, key=lambda key: (known.get(key) in apart, key not in near, key not in names, key not in known, any(
-            _is_part_of(own[key], own[other]) for other in leads if other != key)))
+        # A person with another row in this reply is not the guard. MABEL [], MABEL VANE [MABEL] and THE PORTER [MABEL] are such
+        # rows. If this row has a name of theirs too, the merge sees two claims.
+        others = row_keys[:row_number] + row_keys[row_number + 1:]
+        apart = [known[key] for keys in others for key in keys if key in known and (key == keys[0] or key in names)
+                 and (get_cast_name(known[key]) not in own or get_cast_name(known[key]) in keys)]
+        # A name says more than the part that a family can share: LUCÍA ORTEGA, not ORTEGA. The same for a name in two rows.
+        name = min(leads, key=lambda key: (known.get(key) in apart or any(key == keys[0] for keys in others), key not in near, key not in names,
+                                           key not in known, any(_is_part_of(own[key], own[other]) for other in leads if other != key),
+                                           any(key in keys for keys in others)))
         item = known.get(name) if known.get(name) not in apart else None
         if item is None:    # The guard can be TOBY. Then TOBY HART is his full name.
             forms = [other for other in people if other not in apart and any(
@@ -1277,11 +1285,13 @@ def _get_reply_rows(reply, cast, people, near_names, text):
             item = forms[0] if len(forms) == 1 else None
         # The row says that GRETA, whom the build knows, and FRAU KELLER are one landlady. That counts if an earlier part
         # had the landlady with GRETA, or if the new name is a form of each name of GRETA. Else the two stay apart.
+        # HART next to TOBY HART doesn't count. A relative can have that name too.
         its_names = [label for label in (item["name"], *item["aliases"]) if _get_label_kind(label, text) == "name"] if item else []
         its_keys = {*map(get_speaker_identity_key, its_names)}
-        strange = [key for key in leads if its_names and key not in known and near.isdisjoint(its_keys)
+        strange = [key for key in leads if its_names and key not in known and (near.isdisjoint(its_keys) or all(
+                       _is_part_of(label, own[key]) for label in its_names if get_speaker_identity_key(label) in leads))
                    and not all(_is_form_of(label, own[key]) for label in its_names)]
-        lead = next((label for label in its_names if get_speaker_identity_key(label) in names), own[name])
+        lead = next((label for label in its_names if get_speaker_identity_key(label) == get_cast_name(item)), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
         if strange:
             named.append({**row, "name": own[strange[0]], "aliases": [own[key] for key in strange[1:]]})
@@ -2284,6 +2294,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     if contested_out is not None:
         contested_out.update((get_speaker_identity_key(alias), alias) for alias, _, reason in reversed(dropped)
                              if reason == "more than one character claims it")
+    # Only a name joins A MAN IN THE CROWD and a person who has a name. The doctor in the crowd can be another doctor.
+    people_labels = [(item["name"], *item["aliases"]) for item in people]
+    with_name = {get_speaker_identity_key(label) for its_labels in people_labels
+                 if any(_get_label_kind(label, text) == "name" for label in its_labels) for label in its_labels}
+    dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and get_speaker_identity_key(alias) in with_name
+                and is_group_mention(name) and _get_label_kind(alias, text) != "name" else reason) for alias, name, reason in dropped]
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text)
     return cast, windows, dropped
 
