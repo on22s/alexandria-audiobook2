@@ -2,7 +2,7 @@
 
 import unittest
 
-from dialogue_spans import spoken_spans
+from dialogue_spans import apply_dialogue_map, spoken_spans
 
 PAD = '"Good day," he said.\n\n"And to you," she said.\n\n' * 4
 
@@ -47,6 +47,23 @@ class NestedStraightQuoteTests(unittest.TestCase):
             ["Good day,", "And to you,", speech, "Fine,"],
             [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
         )
+
+
+class ChineseWordsInsideASpeechTests(unittest.TestCase):
+    def test_a_line_that_looks_like_a_tag_does_not_end_a_speech(self):
+        long_a = "我们已经在这里等了整整三天，谁也没有来过，外面一直在下雨，路也断了。"
+        long_b = "村里的人都说桥已经不能走了，我不相信他们的话，所以一定要自己去看。"
+        for line in ("你不要急，慢慢说。", "老师在等，快点回答！", "外面太吵，出去说。"):
+            for opener, closer in ('""', "“”", "「」"):
+                with self.subTest(line=line, opener=opener):
+                    pairs = "".join(f"{opener}{word}{closer}李雷说。\n\n"
+                                    for word in ("早上好。", "你也早。") * 5)
+                    speech = ["你先坐下，听我把话讲完。", long_a, long_b + line, long_a,
+                              "天黑以前我们一定要走。"]
+                    text = pairs + opener + "\n\n".join(speech) + closer + "\n\n他站了起来。"
+                    rows = [dict(text=part, speaker="李雷", type="SPOKEN") for part in speech]
+                    mapped = apply_dialogue_map(rows, text)["entries"]
+                    self.assertEqual({row["speaker"] for row in mapped}, {"李雷"})
 
 
 if __name__ == "__main__":

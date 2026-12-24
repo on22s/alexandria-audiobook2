@@ -3490,11 +3490,14 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
 
 
-_ZH_THIRD_PERSON_SUBJECTS = frozenset(("他", "她", "他们", "她们", "他們", "她們"))
+_ZH_THIRD_PERSON_SUBJECTS = frozenset((
+    "他", "她", "他们", "她们", "他們", "她們",
+    "那人", "众人", "眾人",
+))
 _ZH_FORBIDDEN_SUBJECT_CHARS = frozenset("我你您咱它他她对對向给給")
 _ZH_FORBIDDEN_SUBJECT_WORDS = frozenset((
     "大家", "大伙", "大众", "有人", "无人", "無人", "没人", "沒人", "人人",
-    "别人", "別人", "人家", "各位", "诸位", "諸位", "众人", "眾人",
+    "别人", "別人", "人家", "各位", "诸位", "諸位",
     "明天", "今天", "昨天", "当时", "當時", "那时", "那時", "现在", "現在",
     "以后", "以後", "以前", "刚才", "剛才", "后来", "後來", "回头", "回頭",
     "最好", "可以", "应该", "應該", "必须", "必須", "需要", "能够", "能夠",
@@ -3509,25 +3512,34 @@ _ZH_FORBIDDEN_SUBJECT_WORDS = frozenset((
     "一边", "一面", "一时", "一会", "一再", "一共", "一切", "所有", "全部",
     "任何", "多少", "怎么", "怎麼", "什么", "什麼", "哪里", "哪儿", "这里",
     "这儿", "那里", "那儿", "这么", "那么", "这样", "那样", "彼此", "互相",
-    "自己", "亲自", "直接", "顺便", "随便", "故意", "特意", "特地", "专门",
+    "自己", "亲自", "直接", "顺便", "随便", "隨便", "故意", "特意", "特地", "专门",
     "只好", "只能", "只得", "不必", "不用", "不能", "不要", "不得", "不敢",
     "不肯", "不想", "不会", "不是", "没有", "沒有", "从未", "从来", "从不",
     "永远", "始终", "仍然", "依然", "依旧", "刚刚", "正好", "刚好", "恰好",
     "幸好", "还好", "几乎", "差点", "大概", "大约", "也许", "或许", "可能",
     "肯定", "必然", "必定", "居然", "竟然", "果然", "难道", "究竟", "到底",
-    "干脆", "索性", "简直", "根本", "完全", "绝对", "的确", "实话", "老实",
-    "坦白", "简单", "按理", "照理", "按说", "据说", "听说", "常言", "俗话",
+    "干脆", "索性", "简直", "根本", "完全", "绝对", "的确", "实话", "老实", "老實",
+    "坦白", "简单", "簡單", "按理", "照理", "按说", "据说", "听说", "常言", "俗话",
     "古人", "何况", "况且", "否则", "不然", "于是", "因此", "因而", "从而",
     "进而", "反而", "宁可", "与其", "不如", "就算", "哪怕", "即使", "纵然",
-    "尽管", "说话", "讲话", "废话", "实情", "真相", "道理", "原因", "事情",
+    "尽管", "儘管", "说话", "讲话", "废话", "实情", "真相", "道理", "原因", "事情",
     "问题", "声音", "的话", "接着", "继续", "大声", "小声", "轻声", "低声",
     "高声",
+    "曾经", "曾經", "比如", "慢慢", "好好", "详细", "詳細", "仔细", "仔細",
+    "认真", "認真", "立刻", "快点", "快點", "慢点", "慢點", "正确", "正確",
+    "标准", "標準", "重新", "照实", "照實", "严格", "嚴格", "具体", "具體",
+    "准确", "準確", "坦率", "平心", "明白", "进来", "進來", "出去", "路上",
+    "电话", "電話", "书上", "書上", "报纸", "報紙", "上级", "上級", "中文",
+    "英语", "英語", "一问", "一問", "提问", "提問", "传说", "傳說", "学问",
+    "學問", "顾问", "顧問", "报道", "報道", "人行", "下水", "武士", "空手",
+    "跆拳", "公路", "黄泉", "黃泉", "公道", "街道", "天下公", "黑龙江",
+    "黑龍江",
 ))
 _ZH_FORBIDDEN_LEAD_CHARS = frozenset(
     "不没沒别別莫勿非无無未可能应應必须須要会會得敢肯想愿願请請让讓"
     "被把给給向对對跟和与與为為以从從在到去来來再又也都就才还還只很"
     "太最更越怎谁誰何啥哪这這那每各全凡自己某有当當如若虽雖但而且或"
-    "既因所于於其此彼却卻竟总總已曾将將刚剛"
+    "既因所于於其此彼却卻竟总總已将將刚剛"
 )
 _ZH_FORBIDDEN_TAIL_CHARS = frozenset(
     "的地得着著了过過不也都就才还還只又再能会會要声聲话話"
@@ -3535,10 +3547,15 @@ _ZH_FORBIDDEN_TAIL_CHARS = frozenset(
 # Longest reporting verbs first so manner+verb phrases split cleanly from the subject.
 _ZH_REPORTING_TAG_RE = re.compile(
     r"^([\u4e00-\u9fffA-Za-z·]{1,5}?)"
+    r"(?:(?:[对對向](?:他们|她们|他們|她們|他|她))|又)?"
     r"(低声答道|低聲答道|轻声答道|輕聲答道|淡淡地说|淡淡地說|冷冷地说|冷冷地說"
+    r"|轻轻地说|輕輕地說|慢慢地说|慢慢地說|低声地说|低聲地說|轻声地说|輕聲地說"
+    r"|大声地说|大聲地說|小声地说|小聲地說|笑着答道|笑著答道"
     r"|低声说|低聲說|轻声说|輕聲說|小声说|小聲說|大声说|大聲說"
     r"|低声道|低聲道|轻声道|輕聲道|小声道|小聲道|低声问|低聲問|轻声问|輕聲問"
     r"|笑着说|笑著說|笑着问|笑著問|笑着答|笑著答"
+    r"|冷笑道|冷笑说|冷笑說|微笑道|苦笑道|大笑道|轻笑道|輕笑道"
+    r"|回答道|回答说|回答說"
     r"|说道|說道|问道|問道|答道|回答|回道|笑道|喊道|叫道|叹道|嘆道|歎道"
     r"|嚷道|怒道|喝道|骂道|罵道|劝道|勸道|催道|应道|應道|接道|补道"
     r"|说|說|问|問|答|道)$"
@@ -3584,7 +3601,11 @@ def _is_cjk_reporting_tag(clause):
         return False
     if verb == "道" and subject[-1] in "知之":
         return False
-    if verb in ("说", "說") and subject[-1] in "小下":
+    if verb == "道" and subject[-1] in "街隧频頻铁鐵报報":
+        return False
+    if verb in ("说", "說") and subject[-1] in "小下传傳":
+        return False
+    if verb in ("问", "問") and subject[-1] in "学學顾顧提":
         return False
     if (subject in _ZH_FORBIDDEN_SUBJECT_WORDS
             or subject[0] in _ZH_FORBIDDEN_LEAD_CHARS
@@ -3596,14 +3617,19 @@ def _is_cjk_reporting_tag(clause):
     return True
 
 
-def is_quote_reporting_tag(tail, *, allow_bare=False):
-    """Check a clause beside a quote with the dash reader's verb and subject rules."""
+def is_quote_reporting_tag(tail, *, allow_bare=False, inside_speech=False):
+    """Check a clause beside a quote with the dash reader's verb and subject rules.
+
+    Set `inside_speech` for a clause from the words of a speech. Chinese and
+    Japanese tags have no word spaces, so `慢慢说。` ("speak slowly") looks like
+    a name and a verb there. Only the place after a closing mark proves a tag.
+    """
     clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—、，；：")
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
         return True
-    if _is_cjk_reporting_tag(clause):
+    if not inside_speech and _is_cjk_reporting_tag(clause):
         return True
     return _dash_tag_evidence(clause, 0, len(clause), ",")
 
@@ -4426,7 +4452,7 @@ def _has_reporting_clause(text):
             titled = False
             start = end
             continue
-        if is_quote_reporting_tag(clause):
+        if is_quote_reporting_tag(clause, inside_speech=True):
             return True
         # For a prepositional complement, check the predicate on its own
         # too. The shared reader distinguishes "ha dicho con firmeza"

@@ -14085,7 +14085,8 @@
     , "tests.test_native_windows_sound_temp_root_runner.NativeSoundWorkerReceiptTests.test_unrelated_store_error_propagates_before_loading_the_suite"
   ]
   , "test_nested_straight_quotes": [
-    "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_hard_wrap_before_a_nested_quote_keeps_the_outer_speech"
+    "tests.test_nested_straight_quotes.ChineseWordsInsideASpeechTests.test_a_line_that_looks_like_a_tag_does_not_end_a_speech"
+    , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_hard_wrap_before_a_nested_quote_keeps_the_outer_speech"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_space_may_part_the_two_closers"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_narration_joined_to_a_closer_stays_narration"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_one_mark_closes_both_quotes_at_a_paragraph_end"
