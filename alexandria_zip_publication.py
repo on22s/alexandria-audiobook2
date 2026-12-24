@@ -141,8 +141,11 @@ def _get_snapshot(output, names):
 
 
 @contextmanager
-def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False):
-    """Hold native family admission through the caller's actual reads."""
+def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False, skip_missing=False):
+    """Hold native family admission through the caller's actual reads.
+
+    A recorded volume that is gone raises FileNotFoundError, or is listed as 'missing' with skip_missing.
+    """
     output = _get_output(output_path)
     journal = Path(str(output) + JOURNAL_SUFFIX)
     with _ensure_locks(output) as acquire:
@@ -160,7 +163,11 @@ def ensure_zip_family_readable(output_path, *, include_legacy_prefixes=False):
                 family = get_zip_archive_family(output.parent / name)
                 if os.path.lexists(Path(str(family) + JOURNAL_SUFFIX)):
                     raise ZipPublicationError(f'ZIP publication recovery required: {family.name}')
-        yield _get_snapshot(output, names)
+        if skip_missing:
+            missing = [name for name in names if not os.path.lexists(output.parent / name)]
+            yield {**_get_snapshot(output, [name for name in names if name not in missing]), 'missing': missing}
+        else:
+            yield _get_snapshot(output, names)
 
 
 @contextmanager

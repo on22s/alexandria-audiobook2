@@ -3635,6 +3635,31 @@
                             </div>
                         </div>
 
+                    </div>
+
+                    <!-- Batch Mode -->
+                    <div id="prep-batch-area" style="display:none;">
+                        <div class="alert alert-info py-2 small mb-3">
+                            <i class="fas fa-info-circle me-1"></i><strong data-i18n="preparer.batch.badge">Batch Mode:</strong>
+                            <span data-i18n="preparer.batch.intro">Select multiple audio files you have the rights to process. Each will be transcribed and packaged into a separate training dataset ZIP. The settings below apply to every book.</span>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="prep-batch-files" data-i18n="preparer.batch.audio.label">Select Audio Files (WAV/MP3)</label>
+                            <input type="file" class="form-control" id="prep-batch-files" accept=".wav,.mp3" multiple onchange="onPrepBatchFilesChange()">
+                        </div>
+                        <div id="prep-batch-queue-container" class="mb-4" style="display:none;">
+                            <h6 data-i18n="preparer.batch.queue.title">Processing Queue</h6>
+                            <div class="table-responsive border rounded bg-white">
+                                <table class="table table-sm table-hover mb-0" style="font-size:0.85rem;">
+                                    <thead class="table-light">
+                                        <tr><th data-i18n="preparer.batch.queue.audio">Audio File</th><th data-i18n="preparer.batch.queue.status">Status</th></tr>
+                                    </thead>
+                                    <tbody id="prep-batch-queue-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
                         <div class="accordion mb-3" id="prep-advanced-acc">
                             <div class="accordion-item">
                                 <h2 class="accordion-header">
@@ -3647,7 +3672,7 @@
                                     <div class="accordion-body">
                                         <div class="row g-3 mb-3">
                                             <div class="col-md-6">
-                                                <label class="form-label" for="prep-model" data-i18n="preparer.model.label">Primary GGUF Model (optional, default from Setup)</label>
+                                                <label class="form-label" for="prep-model" data-i18n="preparer.model.label">Primary GGUF Model (required)</label>
                                                 <input type="text" class="form-control" id="prep-model" data-i18n-attr="placeholder:preparer.model.placeholder" placeholder="Path to primary GGUF model for annotation">
                                             </div>
                                             <div class="col-md-6">
@@ -3655,7 +3680,7 @@
                                                 <input type="text" class="form-control" id="prep-fallback-model" data-i18n-attr="placeholder:preparer.fallback-model.placeholder" placeholder="Path to fallback GGUF model">
                                             </div>
                                         </div>
-                                        <div class="row g-3 mb-3">
+                                        <div class="row g-3 mb-3 prep-single-only">
                                             <div class="col-md-6">
                                                 <label class="form-label" for="prep-source-file" data-i18n="preparer.source.label">Source Text (EPUB/TXT, optional)</label>
                                                 <input type="file" class="form-control" id="prep-source-file" accept=".epub,.txt">
@@ -3673,7 +3698,7 @@
                                                 </div>
                                             </div>
                                         </div>
-                                        <div class="row g-3 mb-3">
+                                        <div class="row g-3 mb-3 prep-single-only">
                                             <div class="col-md-3">
                                                 <label class="form-label" for="prep-source-start" data-i18n="preparer.source-start.label">Source Start Word</label>
                                                 <input type="number" class="form-control" id="prep-source-start" min="0">
@@ -3751,34 +3776,10 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
-
-                    <!-- Batch Mode -->
-                    <div id="prep-batch-area" style="display:none;">
-                        <div class="alert alert-info py-2 small mb-3">
-                            <i class="fas fa-info-circle me-1"></i><strong data-i18n="preparer.batch.badge">Batch Mode:</strong>
-                            <span data-i18n="preparer.batch.intro">Select multiple audio files you have the rights to process. Each will be transcribed and packaged into a separate training dataset ZIP.</span>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label" for="prep-batch-files" data-i18n="preparer.batch.audio.label">Select Audio Files (WAV/MP3)</label>
-                            <input type="file" class="form-control" id="prep-batch-files" accept=".wav,.mp3" multiple onchange="onPrepBatchFilesChange()">
-                        </div>
-                        <div id="prep-batch-queue-container" class="mb-4" style="display:none;">
-                            <h6 data-i18n="preparer.batch.queue.title">Processing Queue</h6>
-                            <div class="table-responsive border rounded bg-white">
-                                <table class="table table-sm table-hover mb-0" style="font-size:0.85rem;">
-                                    <thead class="table-light">
-                                        <tr><th data-i18n="preparer.batch.queue.audio">Audio File</th><th data-i18n="preparer.batch.queue.status">Status</th></tr>
-                                    </thead>
-                                    <tbody id="prep-batch-queue-body"></tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
 
                     <h5 class="mb-3" data-i18n="preparer.config.title">Configuration</h5>
                     <div class="row g-3 mb-4">
-                        <div class="col-md-3">
+                        <div class="col-md-3 prep-single-only">
                             <label class="form-label" for="prep-output" data-i18n="preparer.output.label">Output Filename</label>
                             <input type="text" class="form-control" id="prep-output" value="my_dataset.zip">
                         </div>
