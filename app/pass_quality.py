@@ -4425,10 +4425,10 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
         if pair < len(quoted) and quoted[pair][0] < at:
             continue
         before = source[at - 1] if at else " "
+        is_open = bool(marks) and marks[-1][1] in ("open", "reopen", "edge")
         glued = (padded and char == closer and _GLUED_CLOSER.match(source, at) is not None
-                 and (char == "’" or source[at + 1].islower() and (
-                     before not in "—–" or marks and marks[-1][1] in ("open", "reopen", "edge")
-                     and _is_reporting_tag_after(source, at, len(source)))))
+                 and (char == "’" or (source[at + 1].islower() or is_open) and (
+                     before not in "—–" or is_open and _is_reporting_tag_after(source, at, len(source)))))
         # `‘Go.’‘Run!’` holds two speeches without a space between them.
         opens = (char == opener and not glued and not _LOCAL_ELISION.match(source, at)
                  and not (padded and (_GLUED_APOSTROPHE.match(source, at) or _TURNED_ELISION.match(source, at)))
@@ -5536,7 +5536,9 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
 
 
-_LONE_DASHES = re.compile(r"\s*[—–―‒-][\s—–―‒-]*")
+# Dashes and dots that begin what is told behind a quotation. A dash right before a number can be a minus.
+_SILENT_TAIL = re.compile(r"((?:(?<!\S)[.…⋯‥]+|(?<![—–―‒-])[—–―‒-]+)\s*)$")
+_SILENT_LEAD = re.compile(r"\s*(?=[—–―‒…⋯‥-]|\.\s?\.)(?![\s.…⋯‥—–―‒-]*\d)([\s.…⋯‥—–―‒-]+)")
 
 
 def _is_outer_system_quote(source, start, end, row_words, *, at_row_start, continuations=()):
@@ -5637,17 +5639,24 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         row = current[2] if current is not None else len(entries) - 1 if previous_row is None else previous_row
         return None, (row, offset)
 
-    def consume_narration(pos, stop):
-        # Nobody hears a dash of its own between two quotations or beside one (`‘I was not there.’—‘Then go.’`, #3784).
-        return (_LONE_DASHES.fullmatch(source, pos, stop) is not None and (
-            current is None or current[2] != previous_row and current[:2] != (source[pos:stop].strip()[:1], "NARRATOR"))
-                or consume(pos, stop, "NARRATOR"))
+    def is_left_out(at):
+        return current is None or current[2] != previous_row and (current[0] != source[at] or current[1] == "SPOKEN")
+
+    def consume_narration(pos, stop, is_before_quotation=False):
+        # Nobody hears a dash beside a quotation, or dots of their own there (`‘Go.’—‘No.’`, `‘Go!’ … said Mara`, #3784).
+        lead = _SILENT_LEAD.match(source, pos, stop) if pos > 0 else None
+        if lead and is_left_out(lead.start(1)):
+            pos = lead.end()
+        tail = _SILENT_TAIL.search(source, pos, stop) if is_before_quotation else None
+        if not consume(pos, tail.start(1) if tail else stop, "NARRATOR"):
+            return False
+        return tail is None or is_left_out(tail.start(1)) or consume(tail.start(1), stop, "NARRATOR")
 
     def consume_quotations(pos, stop, quotations):
         """Read the narration of `source[pos:stop]` and the quotations in it. -> where the walk stopped, or None."""
         open_end = None
         for start, end, role in quotations:
-            if not consume_narration(pos, start):
+            if not consume_narration(pos, start, True):
                 return stopped(failed_at)
             if isinstance(role, OpenSpeech):
                 failure = consume_open_speech(start, end + 1, role)
@@ -6006,10 +6015,13 @@ def get_book_spelled_rows(source, entries, analysis):
                           if said and fold(source[signs[at][0]:signs[at + len(said) - 1][1]]) == fold(text[said[0][0]:said[-1][1]])), None)
             if place is None:
                 return entries
+            # Its own marks stand right beside it, or it is another pause (`‘…’` for `‘…—’`).
             if said[0][0] > 0:
                 place = max((at for at in marks if at < place[0]), default=place[0]), place[1]
             if said[-1][1] < len(text):
                 place = place[0], min((at + 1 for at in marks if at >= place[1]), default=place[1])
+            if len(_get_spelling_pieces(source, *place)[1]) != len(said):
+                return entries
             cut = _split_spelling_gap(source, start, place[0], tail, "", silent, fold)
             if cut is None:
                 return entries

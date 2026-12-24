@@ -4,6 +4,9 @@ Each case is a text that the test builds together with its right rows.
 
 - The right rows pass, with the quote marks kept or left out, whatever stands in the paragraphs beside them.
 - They are saved with every letter and apostrophe.
+- The same rows in another spelling, which nobody hears, pass too: typed or curly apostrophes, `--` for `—`, `...` for `…`,
+  and the marks of a quotation inside a speech left out or typed another way. Where the marks alone do not settle the
+  chunk, the text of the book is saved.
 - Where the marks show the speech, rows with a moved border, a lost apostrophe or a swapped role are refused or repaired.
 
 Known limits, which the texts leave out: a speech whose last word ends in an apostrophe right before the closing mark
@@ -18,7 +21,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from hypothesis import assume, given, strategies as st
+from hypothesis import assume, example, given, strategies as st
 
 import pass_quality as pq
 import three_pass_generate as worker
@@ -65,9 +68,9 @@ mentions = st.sampled_from(("The ‘Swallow’ was an old boat.", "It was the �
     lambda text: (text, [("NARRATOR", text)]))
 
 
-def run_step1(cases, rows, spell=str):
+def run_step1(cases, rows, spell=str, spell_reply=None):
     """-> the saved [(role, text)], or None where Step 1 refuses the rows"""
-    chunk, rows = spell("\n\n".join(text for text, _ in cases)), spell_rows(rows, spell)
+    chunk, rows = spell("\n\n".join(text for text, _ in cases)), spell_rows(rows, spell_reply or spell)
     sent = {}
     with patch.object(worker, "call_llm_for_entries", side_effect=lambda *args, **kwargs: sent.update(kwargs)), \
             contextlib.redirect_stdout(io.StringIO()):
@@ -93,6 +96,22 @@ def spell_rows(rows, spell):
 spells = st.sampled_from((str, straighten, turn))
 
 
+# A mark inside a speech, as typed by a model. The marks at the start or the end of a row can look like the outer ones.
+INNER_MARKS = (lambda text: text, lambda text: re.sub("[“”]", "", text), lambda text: re.sub("[“”]", '"', text),
+               lambda text: re.sub(r"(?<=\w )[“”](?=\w)|(?<=[^\W_][.,!?])[“”](?= )", "'", text))
+APOSTROPHES = (lambda text: text, straighten, lambda text: re.sub("['‘]", "’", text))
+DASHES = ("—", "--", "–", " — ")
+DOTS = ("…", "...", ". . .")
+
+
+@st.composite
+def respellings(draw):
+    """-> a function that writes a row as a model may write it, where nobody hears a difference"""
+    inner, apostrophes = draw(st.sampled_from(INNER_MARKS)), draw(st.sampled_from(APOSTROPHES))
+    dash, dots = draw(st.sampled_from(DASHES)), draw(st.sampled_from(DOTS))
+    return lambda text: re.sub(r"\.\.\.|…", dots, re.sub(" ?(?:—|--) ?", dash, inner(apostrophes(text)))).strip()
+
+
 def get_rows(cases):
     return [row for _, rows in cases for row in rows]
 
@@ -102,6 +121,23 @@ class BritishReplyPropertyTests(unittest.TestCase):
     def test_right_rows_pass_and_are_saved_whole(self, cases, spell):
         rows = get_rows(cases)
         self.assertEqual(spell_rows(rows, spell), run_step1(cases, rows, spell))
+
+    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), continued_speeches(), narration), min_size=1, max_size=5),
+           spells, respellings())
+    @example([("‘I don’t know the boys’ names,’ said Mara.", [("SPOKEN", "I don’t know the boys’ names,"), ("NARRATOR", "said Mara.")])],
+             str, straighten)
+    @example([("‘He said “run” to me—’ said Mara.", [("SPOKEN", "He said “run” to me—"), ("NARRATOR", "said Mara.")])],
+             str, lambda text: re.sub("[“”]", "", text).replace("—", "--"))
+    @example([("‘Well… the boys’ boat is gone,’ said Mara.", [("SPOKEN", "Well… the boys’ boat is gone,"), ("NARRATOR", "said Mara.")])],
+             str, lambda text: text.replace("…", "..."))
+    def test_right_rows_in_another_spelling_save_the_text_of_the_book(self, cases, spell, respell):
+        rows = spell_rows(get_rows(cases), spell)
+        reply = spell_rows(rows, respell)
+        saved = run_step1(cases, reply, spell, str)
+        # Where the marks settle the whole chunk, the rows are saved as the model wrote them.
+        chunk = spell("\n\n".join(text for text, _ in cases))
+        analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))
+        self.assertIn(saved, [rows] if analysis.get("auto_quote_spans") else [rows, reply])
 
     @given(told_speeches(), spells)
     def test_kept_marks_are_taken_off_and_no_apostrophe_is(self, case, spell):

@@ -100,7 +100,7 @@ class SilentMarksTests(Step1TestCase):
     def test_a_quoted_pause_has_only_its_marks(self):
         chunk = "‘…—’\n\n‘I don’t know,’ said Mara."
         self.assert_book_text(chunk, ("+…—", "+I don’t know,", TAG), ("+…—", "+I don't know,", TAG))
-        self.assert_refused(chunk, ("+…", "+I don't know,", TAG), ("+...—", "+I don't know,", TAG), ("+—…", "+I don't know,", TAG),
+        self.assert_refused(chunk, ("+…", "+I don't know,", TAG), ("+‘…’", "+I don't know,", TAG), ("+'…'", "+I don’t know,", TAG), ("+...—", "+I don't know,", TAG), ("+—…", "+I don't know,", TAG),
                             ("-…—", "+I don't know,", TAG), ("+I don't know,", TAG))
 
     def test_a_pause_or_a_dash_in_a_row_of_its_own(self):
@@ -118,7 +118,37 @@ class SilentMarksTests(Step1TestCase):
                 self.assert_refused(chunk, ("+I was not there.", "-Then I will go,", TAG), ("+I was not there. Then I will go,", TAG),
                                     (right[0], "+" + dash.strip(), *right[1:]))
             self.assert_book_text(spell("—‘Go home.’—"), ("+Go home.",))
-            self.assert_refused(spell("‘Go home.’ … ‘I will,’ said Mara."), ("+Go home.", "+I will,", TAG))
+            for dots in ("…", "..."):
+                chunk = spell(f"‘Go home.’ {dots} ‘I will,’ said Mara.")
+                self.assert_book_text(chunk, ("+Go home.", "+I will,", TAG))
+                self.assert_book_text(chunk, ("+Go home.", "-" + dots, "+I will,", TAG))
+
+    def test_a_dash_beside_a_quotation_may_be_left_out(self):
+        for spell in (str, put_straight):
+            for text, right, *shorter in (
+                    ("‘I was goin’ home’—he sat down—‘and I slept.’", ("+I was goin’ home", "-—he sat down—", "+and I slept."),
+                     "-he sat down", "-he sat down—", "-—he sat down"),
+                    ("‘The boys’ boat!’ — asked Mara. — ‘Where?’", ("+The boys’ boat!", "-— asked Mara. —", "+Where?"), "-asked Mara.", "-— asked Mara."),
+                    ("‘The boys’ boat!’ … asked Mara. … ‘Where?’", ("+The boys’ boat!", "-… asked Mara. …", "+Where?"), "-asked Mara.", "-… asked Mara.")):
+                self.assert_book_text(spell(text), tuple(map(spell, right)))
+                for told in shorter:
+                    rows = tuple(map(spell, (right[0], told, right[2])))
+                    self.assert_book_text(spell(text), rows)
+                    self.assert_refused(spell(text), (rows[0], "+" + told[1:], rows[2]), (rows[0], told[:3], rows[2]), (rows[0], rows[2]))
+        # Dots right behind a word, and a dash that no quotation stands beside, are the narrator's own. So is a minus.
+        for text, *rows in (("‘The boys’ boat!’ She waited… ‘Where?’", "+The boys’ boat!", "-She waited", "+Where?"),
+                            ("‘The boys’ boat!’ She sat—", "+The boys’ boat!", "-She sat"),
+                            ("‘The boys’ boat!’ -5 it was. ‘Where?’", "+The boys’ boat!", "-5 it was.", "+Where?")):
+            self.assert_refused(text, rows)
+
+    def test_a_typed_closer_without_a_space_behind_it(self):
+        for text, *right in (("'I'll go!'He nodded. 'Now,' said Mara.", "+I'll go!", "-He nodded.", "+Now,", TAG),
+                             ("'Go home.'He nodded. 'Now,' said Mara.", "+Go home.", "-He nodded.", "+Now,", TAG),
+                             ("'I went,'Tom said, 'and slept.'", "+I went,", "-Tom said,", "+and slept.")):
+            self.assert_book_text(text, tuple(right))
+            self.assert_refused(text, (right[0], "+" + right[1][1:], *right[2:]), ("-" + right[0][1:], "+" + right[1][1:], *right[2:]))
+        # Without a speech that is open, the same mark opens one.
+        self.assert_book_text("Tom said,'Go home.' He nodded.", ("-Tom said,", "+Go home.", "-He nodded."))
 
 
 class LostCloserTests(Step1TestCase):
