@@ -25,13 +25,13 @@ class CutEntityAtEofTests(unittest.TestCase):
 
     def test_cut_entity_at_eof_preserves_trailing_words(self):
         cases = (
-            (b'<html><body><p>One.</p><p>tail &am', 'One.\n\ntail &am', True),
-            (b'<html><body><p>One.</p><p>tail &', 'One.\n\ntail &', True),
-            (b'<html><body><p>One.</p><p>A &amp; tail &am', 'One.\n\nA & tail &am', True),
-            (b'<html><body><p>One.</p><p>tail &amp', 'One.\n\ntail &', False),
-            (b'<html><body><p>One.</p><p>tail &#65', 'One.\n\ntail A', False),
+            (b'<html><body><p>One.</p><p>tail &am', 'One.\n\ntail &am'),
+            (b'<html><body><p>One.</p><p>tail &', 'One.\n\ntail &'),
+            (b'<html><body><p>One.</p><p>A &amp; tail &am', 'One.\n\nA & tail &am'),
+            (b'<html><body><p>One.</p><p>tail &amp', 'One.\n\ntail &'),
+            (b'<html><body><p>One.</p><p>tail &#65', 'One.\n\ntail A'),
         )
-        for doc, expected, check_load in cases:
+        for doc, expected in cases:
             with self.subTest(doc=doc):
                 raw = make_epub('', media_type=HTML, raw_document=doc, toc_links=[])
                 extracted = extract_epub_text('t.epub', archive_bytes=raw)
@@ -41,11 +41,10 @@ class CutEntityAtEofTests(unittest.TestCase):
                     _extract_bs4_visible_text(_parse_html_soup(''.join(flow.parts))).split()
                 )
                 self.assertEqual(' '.join(expected.split()), flow_text)
-                if check_load:
-                    self.assertEqual(
-                        ' '.join(expected.split()),
-                        ' '.join(_load_bytes(raw).split()),
-                    )
+                self.assertEqual(
+                    ' '.join(expected.split()),
+                    ' '.join(_load_bytes(raw).split()),
+                )
 
     def test_cut_entity_inside_hidden_element_stays_hidden(self):
         doc_hidden = b'<html><body><p>One.</p><p hidden="">secret &am'
@@ -481,6 +480,9 @@ class ReaderAgreementTests(unittest.TestCase):
         cases = (
             ('<center>Chapter One</center><center>Down</center><p>Alice.</p>',
              ['Chapter OneDown', 'Alice.']),
+            ('<center>One</center><center>Two. Three.</center>',
+             ['OneTwo. Three.']),
+            ('<center>Глава</center><center>Первая</center>', ['ГлаваПервая']),
             ('<details><summary>Head</summary>Body.</details>', ['HeadBody.']),
             ('<p><select><option>One</option></select><b>tail</b></p>', ['Onetail']),
             ('<fieldset><legend>One</legend> two <p>Three.</p></fieldset>', ['One two', 'Three.']),
@@ -561,6 +563,67 @@ class ScanEdgeTests(unittest.TestCase):
         changed = words[:400] + ['new'] * 9 + words[400:]
         self.assertEqual(difflib.SequenceMatcher(None, words, changed, autojunk=False).ratio(),
                          reader.get_word_alignment_score(words, changed))
+
+    def test_alignment_score_samples_multiple_windows_on_long_repetitive_text(self):
+        # M25: sampling four windows still finds agreement past a differing prefix.
+        source = ['alpha'] * 60 + ['same'] * 200
+        spoken = ['beta'] * 60 + ['same'] * 200
+        self.assertGreater(reader.get_word_alignment_score(source, spoken), 0.5)
+
+    def test_load_epub_keeps_body_tail_out_of_item_content(self):
+        # M08: _get_epub_item_content passes with_tail=False for EpubHtml,
+        # matching main's EpubHtml.get_content() contract for text after </body>.
+        x = reader.XHTML_NS
+        doc = f'<html xmlns="{x}"><body><p>One.</p></body>Trailing</html>'.encode()
+        raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[])
+        self.assertEqual('One.', ' '.join(_load_bytes(raw).split()))
+
+    def test_malformed_xhtml_with_valid_doctype_subset_drops_prolog_in_load_epub(self):
+        # M13: malformed XHTML with a complete DOCTYPE internal subset must not
+        # leak ']>\' into load_epub now that body.text is preserved (#3704).
+        x = reader.XHTML_NS
+        doc = (f'<!DOCTYPE html [<!ENTITY a "b">]><html xmlns="{x}">'
+               f'<body><p>One<br></p></body></html>').encode()
+        raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[])
+        self.assertEqual('One', ' '.join(_load_bytes(raw).split()))
+
+    def test_qwen_sentence_split_separates_text_before_option(self):
+        # M15: pre-<option> space in _inline_events keeps a preceding sentence
+        # boundary separate from the option text in Qwen sentence alignment.
+        for media in (HTML, XHTML):
+            with self.subTest(media=media):
+                raw = make_epub('<p>First.<select><option>Second.</option></select></p>',
+                                media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                rows, _ = _clips(_build(raw, ['First. Second.'], qwen=True)[0])
+                self.assertEqual(['First.', 'Second.'], [row[1] for row in rows])
+
+    def test_template_with_block_child_does_not_split_mixed_flow(self):
+        # M17: a skipped <template> holding a block does not mark an inline
+        # wrapper or itself as a block boundary in mixed flow.
+        for body in (
+                '<div><p>Lead</p>One <span><template><p>x</p></template></span> two</div>',
+                '<div><p>Lead</p>One <template><p>x</p></template> two</div>'):
+            for media in (HTML, XHTML):
+                with self.subTest(body=body, media=media):
+                    raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                    _, segs, _ = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)
+                    self.assertEqual(['Lead', 'One two'], [seg['text'] for seg in segs])
+
+    def test_malformed_xhtml_template_inner_tags_do_not_emit_breaks(self):
+        # M21: tags inside a skipped <template> in malformed XHTML must not
+        # trigger scene breaks or paragraph breaks via _HTMLTextExtractor.on_start.
+        x = reader.XHTML_NS
+        doc = (f'<html xmlns="{x}"><body>'
+               f'<p>One<br><template><hr/><p>x</p></template>two</p></body></html>').encode()
+        raw = make_epub('', media_type=XHTML, raw_document=doc, toc_links=[])
+        self.assertEqual('One\ntwo', extract_epub_text('t.epub', archive_bytes=raw))
+
+    def test_cut_entity_inside_unclosed_ruby_rt_stays_hidden(self):
+        # M24: flushing pending cut-entity text before closing an open <ruby>
+        # keeps a cut entity inside <rt> out of the narrated base text.
+        doc = b'<html><body><p><ruby>Base<rt>note &am'
+        raw = make_epub('', media_type=HTML, raw_document=doc, toc_links=[])
+        self.assertEqual('Base', extract_epub_text('t.epub', archive_bytes=raw))
 
 
 class EpubReadersPropertyTests(unittest.TestCase):

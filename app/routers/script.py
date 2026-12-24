@@ -661,7 +661,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 self._drop_pending_scene_break()
         if tag in self.BLOCK_TAGS:
             self._after_block = None
-            self._pending_option_space = False
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
             if tag == 'hr' and not (page or self._page_stack or self._at_divider):

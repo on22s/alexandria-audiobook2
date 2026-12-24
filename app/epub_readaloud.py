@@ -792,12 +792,12 @@ def _has_block_descendant(node, excluded=_XHTML_EXCLUDE, *, legacy_joined=False)
     # script/style (those subtrees are only skipped when narrating, not when
     # deciding whether a block is a segment root). Metadata, hidden, and
     # skipped <template> subtrees are outside the visible flow.
+    if _flow_name(node.tag, excluded) == 'template' and _is_excluded_tag(node.tag, excluded):
+        return False
     blocks = _LEGACY_BLOCK if legacy_joined else _BLOCK
     for child in node:
         tag = _flow_name(child.tag, excluded)
-        if (_is_head_element(child.tag, excluded)
-                or _is_hidden_element(child, excluded)
-                or (tag == 'template' and _is_excluded_tag(child.tag, excluded))):
+        if _is_head_element(child.tag, excluded) or _is_hidden_element(child, excluded):
             continue
         if tag in blocks or _has_block_descendant(child, excluded, legacy_joined=legacy_joined):
             return True
