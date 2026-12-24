@@ -820,7 +820,10 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
     def test_surviving_mutants_grouping_representative_and_alias_of_target(self):
         # Mutant 20: recovered speaker is preferred even when another spelling is configured after it.
         with tempfile.TemporaryDirectory() as td:
-            initial = {"Maria": {"description": "Warm soprano.", "ref_text": LINES[0]}, "MARIA": RYAN}
+            initial = {
+                "Maria": {**RYAN, "description": "Warm soprano.", "ref_text": LINES[0]},
+                "MARIA": {**RYAN, "description": "Old note."},
+            }
             saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Maria", "MARIA"], ["--recovered-speaker", "Maria"])
             self.assertEqual([], calls)
             self.assertEqual("Maria", tts.get_resolved_speaker("MARIA", saved))
@@ -836,7 +839,10 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
 
         # Mutant 24: recovered narrator spelling is preferred over another configured narrator spelling.
         with tempfile.TemporaryDirectory() as td:
-            initial = {"Narrator": {"description": "Calm narrator.", "ref_text": LINES[0]}, "NARRATOR": RYAN}
+            initial = {
+                "Narrator": {**RYAN, "description": "Calm narrator.", "ref_text": LINES[0]},
+                "NARRATOR": {**RYAN, "description": "Old note."},
+            }
             saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Narrator", "NARRATOR"], ["--recovered-speaker", "Narrator"])
             self.assertEqual([], calls)
             self.assertEqual(saved["Narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
