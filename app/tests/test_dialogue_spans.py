@@ -9734,13 +9734,64 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             '<不，>老王喊道。<我本来要>他说。<\n我看见12个人。>',
         )
 
+    def test_many_quoted_terms_do_not_swap_the_roles_of_a_page(self):
+        """What a term costs must not add up until swapping the whole page is cheaper."""
+        lines = (
+            '　　<先是"规矩"，后来又是"面子"，现在怎么办，>她说。他们沿着河走了很远。',
+            '　　她小声说：<你写的是"自由"，我写的是"面子"，谁对呢。>老人坐在火边。<不，>她说。',
+            '　　<先是"OK"，后来又是"老朋友"，现在怎么办。>',
+            '　　钟敲了九下。谁也没有动。',
+            '　　老人坐在火边。<你写的是"A计划"，我写的是"规矩"，谁对呢，>他问。',
+        )
+        for count in (5, 20, 60):
+            page = [lines[index % len(lines)] for index in range(count)]
+            self.assert_speeches("\n".join(page), "\n".join(line.strip("　") for line in page))
+        self.assert_speeches(
+            '<先是"新世界"，后来是"面子"，现在又是"OK"，我不懂！\n>\n<先是"面子"，后来是"规矩"，现在又是"A计划"，我不懂！\n>\n'
+            '谁也没有动。老人坐在火边。\n<先是"规矩"，后来是"新世界"，现在又是"OK"，我不懂！\n>',
+            # A term that ends its line does not end the speech.
+            '<先係"規矩"，後來係"OK"，而家又係"A餐"\n，我唔明>。',
+        )
+
+    def test_a_slip_stays_in_its_own_chinese_or_japanese_line(self):
+        below = ("老人坐在火边。<好。>他说。\n<天黑以前，我们得走。>她关上门。<好。>\n"
+                 "她把灯放在桌上。<你在这里等我。>老人说。<好。>")
+        self.assert_speeches(
+            '她笑了。<不，>他说。"我在门口看见他了。\n' + below,
+            '她笑了。<不，>他说。我在"门口看见他了。\n' + below,
+            # The first line can be read in two ways.
+            '她笑了。"不，<他说。我在门口看见他了。>\n' + below,
+        )
+
+    def test_a_speech_of_several_chinese_or_japanese_paragraphs_runs_on(self):
+        self.assert_speeches(
+            # Each paragraph opens with a mark of its own, behind an ideographic space.
+            '　　<好。你在这里等我。\n　　"不要开门。天黑了。\n　　"我马上回来。>\n　　老人坐在火边。<好，>他说。',
+            '　　<はい。戸を閉めなさい。\n　　"私はすぐ戻る。>\n　　老人は火のそばに座っていた。<はい。>',
+            # Marks stand only at both ends.
+            '<好。你在这里等我。\n不要开门。天黑了。\n我马上回来。>\n老人坐在火边。<好，>他说。',
+            '　　<はい。戸を閉めなさい。\n　　私はすぐ戻る。>\n　　老人は火のそばに座っていた。<はい。>',
+            # The closing mark has a line of its own.
+            '　　<你在这里等我，不要开门。信的事。\n　　"信的事。信的事。\n　　"走吧。\n>',
+        )
+        # In a language with word spaces a line with two marks says nothing.
+        self.assert_speeches('She whispered, <My mother always said,\n"Come back at once," but I never\nlistened!>')
+
+    def test_a_line_that_keeps_a_stop_off_a_line_start_has_the_fixed_width(self):
+        """Such a line runs up to two signs over, or up to two signs short."""
+        self.assert_speeches(
+            '　　<先是"规\n矩"，后来是"面\n子"，我不懂。>\n　　他们沿着河走了\n很远，天快黑了，街\n上没有人。',
+            '　　<先是"规矩"，后来是"面子\n"，我不懂。><先是"规矩"，后来是"面子"，我不懂。>\n　　<先是"规矩"，后来是"面\n子"，我不懂。>\n'
+            '　　<先是"规矩"，后来是"\n面子"，我不懂。>谁也没有动。\n　　她笑了。<不。>',
+        )
+
     def test_a_line_of_fixed_columns_breaks_anywhere(self):
         """A straight mark or a Latin letter fills one column, a Chinese sign two."""
         page = ("他们沿着河边走了很久，天快黑了，街上一个人也没有。老人关上门点了灯，坐在窗前等孩子们回来。"
                 "风起来了，河水慢慢地涨上来，把小船推到了石桥的另一边。那天晚上谁也没有睡着，大家都在听外面的雨声。\n"
                 "　　<好。><走吧！><OK！>Tom说。<好。><谁拿了我的外衣？>她关上门。<Tom！><好。>他说：<走吧。>\n"
                 "　　<好。><没有人受伤。><走吧。>老人低声说。<好。><走吧！><我们再也没有见过他，我们再也没有见过他。>")
-        for columns in range(26, 81):
+        for columns in range(19, 81):
             lines = []
             for line in page.split("\n"):
                 cut, used = "", 0

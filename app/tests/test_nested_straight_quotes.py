@@ -211,7 +211,7 @@ class NestedStraightQuoteTests(unittest.TestCase):
             f"slow pattern {worst_pat!r} took {large_worst:.3f}s at 4000 chars",
         )
         # Also verify linear growth on the all-reopen / mostly-neutral patterns at 2k vs 8k.
-        for unit in ('\n\n"', '\n"\n', '\u2014"', '"好\n', '好"好，'):
+        for unit in ('\n\n"', '\n"\n', '\u2014"', '"好\n', '好"好，', '"好。"\n\n好。\n\n'):
             for _ in range(3):
                 began = time.process_time()
                 spoken_spans((unit * (2000 // len(unit) + 1))[:2000], "paired_quotes")

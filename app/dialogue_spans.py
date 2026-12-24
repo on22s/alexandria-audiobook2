@@ -902,10 +902,10 @@ def _has_break_between(breaks, start, end):
     return index < len(breaks) and breaks[index] < end
 
 
-def _get_breaks_before(text, position):
+def _get_breaks_before(text, position, spaces=" \t\r\n"):
     """-> (offset where the whitespace before `position` starts, its line breaks)."""
     start = position
-    while start > 0 and text[start - 1] in " \t\r\n":
+    while start > 0 and text[start - 1] in spaces:
         start -= 1
     return start, _LINE_BREAK_RE.findall(text, start, position)
 
@@ -1607,6 +1607,7 @@ _UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
 # A full-width sign is as good as a letter: `"OK！"Tom说` has no word spaces either.
 _UNSPACED_BEFORE = re.compile(
     rf"(?:[\u3040-\u30ff\u3400-\u9fff]|[，。、；！？～）〉》」』】]|——|……)(?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
+_INDENT = re.compile(r"[^\S\r\n]*")
 _PARAGRAPH_BEGIN = re.compile(r"[\r\n]|\s\s")  # an empty or an indented line
 _STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
@@ -2482,11 +2483,12 @@ def _join_fixed_width_lines(text):
         widths = [at - start - half * ((narrow[at] - narrow[start]) // 2)
                   for (at, _after), start in zip(breaks, starts, strict=False)]
         inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
-                         if width >= 12 and _UNSPACED.match(text[at - 1]))
+                         if width >= 8 and _UNSPACED.match(text[at - 1]))
         full = max(inside, key=inside.get, default=0)
         found = sum(inside[full + step] for step in (-1, 0, 1))
         if found > count:
-            lines, count = [abs(width - full) <= 1 for width in widths], found
+            # To keep a stop or a mark off a line start, a line runs up to two signs over or short.
+            lines, count = [abs(width - full) <= 2 for width in widths], found
     kept, start = [], 0
     if count >= 2 and 4 * count > sum(lines):
         for (at, after), is_full in zip(breaks, lines, strict=True):
@@ -2588,6 +2590,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             runs = narration_breaks(opener)
 
             spacing = _get_quote_spacing(text, positions)
+            lines = [0, *(found.end() for found in _LINE_BREAK_RE.finditer(text))]
+            unspaced = _STRAIGHT_BESIDE_UNSPACED.search(text) is not None
 
             def can_be_stray(position, *, spacing=spacing, blank_lines=blank_lines, positions=positions):
                 # A mark with a reply right behind it opens. With a space inside
@@ -2779,7 +2783,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     # A stray mark (`起来" 她坐下。`) must not swallow the next line.
                     above = line_reopens.get(mark)
                     return above is not None and (speech_start in opening or not text[speech_start + 1].isspace()) and (
-                        above <= speech_start or text[_skip_spaces(text, above)] == opener)
+                        above <= speech_start or text[_INDENT.match(text, above).end()] == opener)
 
                 def opens_term(i):
                     # `他說的"自由"，你信嗎`: no space or colon shows where a term inside
@@ -2839,6 +2843,17 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if _LINE_BREAK_RE.search(text, prev_p + 1, cur_p):
                         crossed_nl[idx] = True
 
+                # A Chinese or Japanese line with an even count of marks holds whole
+                # speeches. A speech from the lines above that runs into it costs as
+                # much as a dropped mark. Otherwise one slip, or a page with many
+                # quoted terms, could swap the roles in all the lines below.
+                enters_whole_line = [False] * n
+                first = 0
+                for idx in range(1, n + 1) if unspaced else ():
+                    if idx == n or crossed_nl[idx]:
+                        enters_whole_line[first] = (idx - first) % 2 == 0
+                        first = idx
+
                 # States:
                 # 0=out
                 # 1=d1(opener-shaped, clean), 2=d1(plain, clean)
@@ -2846,7 +2861,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # 5=d1(opener-shaped, nested), 6=d1(plain, nested)
                 # 7=d1(opened by closer-shaped mark; cannot nest or cross stops)
                 inf = 1 << 60
-                stride = 4 * n + 4
+                # The small costs of all marks together stay below one stride.
+                stride = 8 * n + 8
                 costs = [[inf] * 8 for _ in range(n + 1)]
                 opens = [[-1] * 8 for _ in range(n + 1)]
                 back = [[None] * 8 for _ in range(n + 1)]
@@ -2870,13 +2886,14 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     stop_cut = bool(i and crossed_stop[i])
                     blank_cut = bool(i and crossed_blank[i])
                     c0 = cur[0]
-                    c1 = cur[1]
-                    c2 = inf if stop_cut else cur[2]
-                    c3 = inf if blank_cut else cur[3]
-                    c4 = cur[4]
-                    c5 = cur[5]
-                    c6 = inf if stop_cut else cur[6]
-                    c7 = inf if stop_cut else cur[7]
+                    enter_cost = _DEPTH_SKIP_COST * stride if enters_whole_line[i] else 0
+                    c1 = cur[1] + enter_cost
+                    c2 = inf if stop_cut else cur[2] + enter_cost
+                    c3 = inf if blank_cut else cur[3] + enter_cost
+                    c4 = cur[4] + enter_cost
+                    c5 = cur[5] + enter_cost
+                    c6 = inf if stop_cut else cur[6] + enter_cost
+                    c7 = inf if stop_cut else cur[7] + enter_cost
 
                     if c0 < inf:
                         # 1. Open outer speech (0 -> d1), tried before skip to break ties
@@ -2918,22 +2935,25 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # outer text before the break lets it run on, not a paragraph
                         # that ended on a closing quote (#3868). At a single line break
                         # a new speech is likelier, so there it costs half a skipped mark,
-                        # and a hard wrap is no paragraph at all.
+                        # and a hard wrap is no paragraph at all. A mark that reopens the
+                        # speech explains why it runs into a whole line.
                         if shape != _SHAPE_CLOSE and (is_reopen or p in line_reopens) and (
                                 not nested_outer or text[seg[i - 1] + 1:p].strip()):
                             if p in continued_starts or is_reopen and not nested_outer and op in opening:
-                                relax(i + 1, state, c_val, op, i, state, None)
+                                relax(i + 1, state, c_val - enter_cost, op, i, state, None)
                             elif (is_reopen or not soft_wrap) and continues_line_above(p, op):
                                 line_cost = 0 if is_reopen and op in opening else stride
-                                relax(i + 1, state, c_val + line_cost, op, i, state, None)
+                                relax(i + 1, state, c_val - enter_cost + line_cost, op, i, state, None)
                         # 2. Open nested quotation inside speech (d1 -> d2). A line-start
                         # opener can nest only when both its closer and the outer closer
                         # sit on the same line (not when a line break intervenes, which is
                         # a continuation or a new speaker turn, #3868).
                         if shape == _SHAPE_NEUTRAL and opens_term(i):
-                            # Dearer than a tie, cheaper than one mark read against its
-                            # shape: a speech may hold more than one such term.
-                            relax(i + 1, d2_state, c_val + stride // 2, op, i, state, None)
+                            # Only a tie-breaker, dearer than one more plain pair. A cost
+                            # in strides adds up over a page with many such terms, until
+                            # it is cheaper to swap speech and narration from the first
+                            # mark to the last one.
+                            relax(i + 1, d2_state, c_val + 8, op, i, state, None)
                         if shape == _SHAPE_OPEN and (not is_reopen or soft_wrap):
                             line_nest_ok = (
                                 not line_starts.get(p)
@@ -3096,7 +3116,9 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             claimed = {position for position in positions if curly and _is_claimed_by_curly(
                 text, position, get_marks(), curly, closes)}
 
-            line_starts = {at: _get_breaks_before(text, at)[1] for at in positions}
+            # Chinese and Japanese paragraphs begin with ideographic spaces.
+            indents = " \t\r\n\u3000" if by_shape else " \t\r\n"
+            line_starts = {at: _get_breaks_before(text, at, indents)[1] for at in positions}
 
             def count_failures(pairs, positions, unit, owned=claimed, line_starts=line_starts):
                 """-> {unit: its marks the pairs fail}.
@@ -3159,7 +3181,6 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             reopens = paragraph_starts.copy()
             # Each later mark at the start of a line -> where the line above starts.
             line_reopens = {}
-            lines = [0, *(found.end() for found in _LINE_BREAK_RE.finditer(text))]
             verse = []
             for index, at in enumerate(positions):
                 if line_starts[at] and at not in paragraph_starts:
@@ -3167,7 +3188,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if is_nested_line_term(index, crlf_wrap):
                         verse.clear()
                         continue
-                    line_reopens[at] = lines[bisect_right(lines, _get_breaks_before(text, at)[0]) - 1]
+                    line_reopens[at] = lines[bisect_right(lines, _get_breaks_before(text, at, indents)[0]) - 1]
                     if crlf_wrap:
                         reopens.add(at)
                     if is_opener_shaped(text, at):
