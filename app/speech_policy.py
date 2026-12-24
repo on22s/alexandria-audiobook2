@@ -221,7 +221,7 @@ def strip_emoji_dividers(text):
 
 # Marks that belong to the text before them (see get_marks_end).
 WIDE_STOP_MARKS = "。．，、；：！？"
-STOP_MARKS = ".,;:!?…" + WIDE_STOP_MARKS
+STOP_MARKS = ".,;:!?…⁉‼‥؟،।" + WIDE_STOP_MARKS
 CLOSING_MARKS = r"”’»)\]}）」』】》"
 # Right after the text, a stop or a closing mark. `"` and German `“` can open too, unless the word ends there.
 ATTACHED_MARKS_RE = re.compile(rf"""(?<=\S)(?:[{STOP_MARKS}{CLOSING_MARKS}]|["'“‘«](?!\S))+""")
@@ -229,7 +229,79 @@ ATTACHED_MARKS_RE = re.compile(rf"""(?<=\S)(?:[{STOP_MARKS}{CLOSING_MARKS}]|["'�
 SPACED_MARKS_RE = re.compile(rf"""(?:\s*[{STOP_MARKS}][{CLOSING_MARKS}"'“‘«]*)+(?:(?!\S)|(?<=\.\s\.\s\.))
                                  |(?:\s*[{WIDE_STOP_MARKS}][{CLOSING_MARKS}]*)+""", re.VERBOSE)
 ELLIPSIS_RE = re.compile(r"\s*(?:…+|\.\.+)")
-FINISHED_SENTENCE_RE = re.compile(rf"""[.!?…。！？][{CLOSING_MARKS}"'“‘«]*\s*$""")
+FINISHED_SENTENCE_RE = re.compile(rf"""[.!?…。！？⁉‼؟।][{CLOSING_MARKS}"'“‘«]*\s*$""")
+_SENTENCE_END_STOPS = frozenset(".!?…。！？⁉‼؟।")
+_SENTENCE_END_CLOSERS = frozenset("”’»)]}）」』】》\"'“‘«")
+_TITLE_ABBREVIATIONS = frozenset({
+    "Mr", "Mrs", "Ms", "Miss", "Dr", "Prof", "Rev", "Hon",
+    "Col", "Gen", "Capt", "Lt", "Sgt", "Maj", "Sr", "Jr", "St",
+    "M", "Mme", "Mlle", "MM",
+})
+_QUOTE_PAIRS = (("“", "”"), ("«", "»"), ("「", "」"), ("『", "』"), ("„", "“"))
+
+
+def _ends_with_title_abbreviation(text):
+    """Whether ``text`` ends with an honorific/title abbreviation such as 'Mr.' or 'M.' (#3833)."""
+    end = len(text)
+    while end and text[end - 1].isspace():
+        end -= 1
+    if not end or text[end - 1] != "." or (end >= 2 and text[end - 2] == "."):
+        return False
+    word_end = end - 1
+    word_start = word_end
+    while word_start and text[word_start - 1].isalpha():
+        word_start -= 1
+    if word_start == word_end:
+        return False
+    if word_start and (text[word_start - 1].isalnum() or text[word_start - 1] == "_"):
+        return False
+    return text[word_start:word_end] in _TITLE_ABBREVIATIONS
+
+
+def _ends_with_finished_sentence(text):
+    """Linear-time check for a sentence-ending stop, excluding title abbreviations (#3833)."""
+    end = len(text)
+    while end and text[end - 1].isspace():
+        end -= 1
+    while end and text[end - 1] in _SENTENCE_END_CLOSERS:
+        end -= 1
+    if not end or text[end - 1] not in _SENTENCE_END_STOPS:
+        return False
+    if text[end - 1] == "." and _ends_with_title_abbreviation(text[:end]):
+        return False
+    return True
+
+
+def _is_inside_open_quote(before, after):
+    """Whether a sign sits between an unclosed opening quote in ``before`` and its closer in ``after``."""
+    for open_q, close_q in _QUOTE_PAIRS:
+        open_pos = before.rfind(open_q)
+        if open_pos >= 0 and open_pos > before.rfind(close_q):
+            close_pos = after.find(close_q)
+            next_open = after.find(open_q)
+            if close_pos >= 0 and (next_open < 0 or close_pos < next_open):
+                return True
+    return before.count('"') % 2 == 1 and '"' in after
+
+
+def _has_unclosed_opener(line, marks, pos):
+    """Whether ``marks`` ('*', '**', '_', '__') has an odd number of matching runs before ``pos``."""
+    if not _has_opener(line, marks, pos):
+        return False
+    ch = marks[0]
+    target_len = len(marks)
+    runs = 0
+    index = 0
+    while index < pos:
+        if line[index] == ch:
+            run_start = index
+            while index < pos and line[index] == ch:
+                index += 1
+            if index - run_start == target_len:
+                runs += 1
+        else:
+            index += 1
+    return runs % 2 == 1
 
 
 def get_marks_end(text, cut):
@@ -239,7 +311,7 @@ def get_marks_end(text, cut):
         return attached.end()
     spaced = SPACED_MARKS_RE.match(text, cut)
     # "He left. … She stayed." An ellipsis after a finished sentence opens the next one.
-    if spaced and not (ELLIPSIS_RE.fullmatch(spaced[0]) and FINISHED_SENTENCE_RE.search(text[:cut])):
+    if spaced and not (ELLIPSIS_RE.fullmatch(spaced[0]) and _ends_with_finished_sentence(text[:cut])):
         return spaced.end()
     return cut
 
@@ -294,7 +366,7 @@ def _get_title_dashes(line):
     first, last = runs[0], runs[-1]
     around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
     if (any(char.isalnum() or char in _SPEECH_MARKS for char in around)
-            or FINISHED_SENTENCE_RE.search(title) and not _NUMBERED_TITLE_RE.fullmatch(title.strip())):
+            or _ends_with_finished_sentence(title) and not _NUMBERED_TITLE_RE.fullmatch(title.strip())):
         return ()
     is_set_off = all(space or len(run[2]) > 2 for run, space in ((first, first[3]), (last, last[1])))
     if (_DASH_RE.search(title) or not is_set_off and _COMMA_RE.search(title)) and not _NUMBER_RE.search(title):
@@ -353,10 +425,13 @@ def _get_sign_reading(line, run, title_signs):
         return None  # Without the sign, "★·★" is a row of emoji, and the voice loses both stars.
     is_free_before, is_free_after = bool(space or not before), bool(gap or not after)
     is_joined = get_marks_end(before + gap + after, len(before)) > len(before)
-    is_between = not before or not after or bool(FINISHED_SENTENCE_RE.search(before))
+    is_after_abbrev = _ends_with_title_abbreviation(before)
+    is_between = (not before or not after or _ends_with_finished_sentence(before)) and not is_after_abbrev
     is_row = len("".join(signs.split())) > 2
+    next_alnum = next(filter(str.isalnum, after), "")
     if is_dash:
-        is_divider = is_row and is_free_before and is_free_after and is_between and not is_joined
+        is_divider = (is_row and is_free_before and is_free_after and is_between and not is_joined
+                      and not _is_inside_open_quote(before, after))
     elif is_mark:
         # In "_No!_ * * * _Yes!_" the outer marks belong to the italics, and the row between them is free.
         parts = signs.split()
@@ -365,11 +440,17 @@ def _get_sign_reading(line, run, title_signs):
         # "He left.***" closes nothing. "_**" and "**He said *stop!***" close marks that opened at different places.
         is_closing = (not is_row or "*" in signs and "_" in signs
                       or _has_opener(line, signs, run.start(2)) or _has_opener(line, signs[0], run.start(2)))
-        is_divider = (is_free_after and not is_joined
-                      and (is_between or not next(filter(str.isalnum, after), "").islower())
+        is_math = signs == "*" and before.rstrip()[-1:].isdigit() and after.lstrip()[:1].isdigit()
+        is_note_in_sentence = signs == "*" and bool(before) and next_alnum.islower()
+        is_spaced_italic_closer = signs in ("*", "**", "_", "__") and _has_unclosed_opener(line, signs, run.start(2))
+        is_divider = (is_free_after and not is_joined and not is_after_abbrev
+                      and not is_math and not is_note_in_sentence and not is_spaced_italic_closer
+                      and (is_between or not next_alnum.islower())
                       and (is_free_before or is_between and not is_closing))
     else:
-        is_divider = (is_free_before or is_between) and not is_joined
+        is_redacted = set(signs) <= {"█", "○", "●"} and bool(before and after) and not is_between
+        is_middle_dot = signs == "·" and bool(before and after) and not is_between
+        is_divider = (is_free_before or is_between) and not is_joined and not is_after_abbrev and not is_redacted and not is_middle_dot
     if is_divider:
         return None
     if is_dash:

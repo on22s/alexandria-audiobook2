@@ -20877,6 +20877,7 @@
     , "tests.test_sign_context.SignContextTests.test_every_mark_that_sets_a_star_off_makes_a_frame"
     , "tests.test_sign_context.SignContextTests.test_every_sign_in_a_frame_is_left_out_of_the_title"
     , "tests.test_sign_context.SignContextTests.test_every_sign_on_a_line_without_words_divides"
+    , "tests.test_sign_context.SignContextTests.test_inline_signs_inside_sentences_make_no_scene_break"
     , "tests.test_sign_context.SignContextTests.test_nested_marks_leave_no_pause_in_any_order"
     , "tests.test_sign_context.SignContextTests.test_ornament_and_emoji_dividers_pause_without_speaking"
     , "tests.test_sign_context.SignContextTests.test_quotation_marks_and_brackets_between_stars_open_italics"

@@ -468,6 +468,43 @@ class SignContextTests(unittest.TestCase):
         self.assertEqual("He left. She stayed.", prep_wave["text"])
         self.assertIsNone(prep_wave["instruct"])
 
+    def test_inline_signs_inside_sentences_make_no_scene_break(self):
+        """Abbreviations, redacted names, middle dots, math, spaced italic closers, quotes and script stops (#3833)."""
+        for source, expected in (
+            ("Mr. *** was old.", "Mr. was old."),
+            ("Mr. *** Smith arrived.", "Mr. Smith arrived."),
+            ("M. *** était vieux.", "M. était vieux."),
+            ("Mr. ─── was old.", "Mr. — was old."),
+            ("Agent ███ was here.", "Agent was here."),
+            ("哈利 · 波特笑了。", "哈利 波特笑了。"),
+            ("5 * 3 = 15.", "5 3 = 15."),
+            ("He read _Emma! _ and left.", "He read _Emma! and left."),
+            ("He read _Audacity! _ Then he left.", "He read _Audacity! Then he left."),
+            ("“Wait! ─── No!” he said.", "“Wait! — No!” he said."),
+            ("「待って！ ─── だめだ！」と彼は言った。", "「待って！ — だめだ！」と彼は言った。"),
+            ("“How kind!” * he said.", "“How kind!” he said."),
+            ("He read □⁉ Then he left.", "He read⁉ Then he left."),
+            ("He read □‼ Then he left.", "He read‼ Then he left."),
+            ("He read □؟ Then he left.", "He read؟ Then he left."),
+            ("He read □। Then he left.", "He read। Then he left."),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([(expected, None)], get_takes(source))
+        # Guards: free signs between finished sentences, standalone bullets, and dashes outside quotes still divide.
+        for source, takes in (
+            ("He left. *** She stayed.", ["He left.", "She stayed."]),
+            ("He left. ─── She stayed.", ["He left.", "She stayed."]),
+            ("He left. █ She stayed.", ["He left.", "She stayed."]),
+            ("He left. · She stayed.", ["He left.", "She stayed."]),
+            ("“Go!” ────── She stayed.", ["“Go!”", "She stayed."]),
+            ("He left. * She stayed.", ["He left.", "She stayed."]),
+            ("* item one\n* item two", ["item one", "item two"]),
+        ):
+            with self.subTest(guard=source):
+                pauses = [EXPLICIT_SILENCE_MS] * (len(takes) - 1) + [None]
+                self.assertEqual(list(zip(takes, pauses, strict=True)), get_takes(source))
+
+
 
 
 
