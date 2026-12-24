@@ -25922,6 +25922,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_link_to_another_character_is_a_chosen_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_name_that_stays_keeps_its_card_and_its_links"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_state_of_alice_that_was_linked_to_al_speaks_with_his_voice"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_cannot_speak_does_not_replace_one_that_does"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_leads_back_to_alice_is_not_taken"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_damaged_cards_and_names_without_a_card_change_nothing_else"

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
+from core import get_script_line_counts
 import find_nicknames
 
 
@@ -181,7 +182,7 @@ class DamagedScriptEntryTests(unittest.TestCase):
         damaged_entries = [
             {"speaker": 123, "text": "Number speaker."},
             {"speaker": ["Al"], "text": "List speaker."},
-            {"speaker": 0, "type": "Alice", "text": "Zero speaker must not fall back to type."},
+            {"speaker": 0, "type": "Dora", "text": "An empty speaker of any kind uses the type, as the line counts do."},
             {"speaker": None, "type": 456, "text": "Number legacy type."},
             {"speaker": "Alice", "text": 789},
             {"speaker": "Alice", "text": ["List text."]},
@@ -192,9 +193,10 @@ class DamagedScriptEntryTests(unittest.TestCase):
             {"speaker": "NARRATOR", "text": "Alice and Bob walked down the road."},
         ]
         speakers, samples, cooccur = find_nicknames.collect_context(damaged_entries)
-        self.assertEqual(["Alice", "Bob", "NARRATOR"], speakers)
+        self.assertEqual(["Alice", "Bob", "Dora", "NARRATOR"], speakers)
         self.assertEqual({"Alice": ["Bob waited beside the gate."],
                           "Bob": ["Alice waved back to Bob."],
+                          "Dora": ["An empty speaker of any kind uses the type, as the line counts do."],
                           "NARRATOR": ["Alice and Bob walked down the road."]}, samples)
         self.assertEqual(["Alice waved back to Bob.", "Alice and Bob walked down the road."], cooccur)
 
@@ -207,6 +209,18 @@ class DamagedScriptEntryTests(unittest.TestCase):
         self.assertEqual("", find_nicknames._entry_speaker({"speaker": ["Al"]}))
         self.assertEqual("", find_nicknames._entry_text({"text": 5}))
         self.assertEqual("", find_nicknames._entry_text({"text": ["Hi"]}))
+
+    def test_the_scan_says_how_many_damaged_lines_it_leaves_out(self):
+        healthy = [{"speaker": 0, "type": "Dora", "text": "An empty speaker uses the type."}]
+        damaged = [{"speaker": ["Carol"], "text": "A character who speaks only here."},
+                   {"speaker": None, "type": 7, "text": "A number."}, {"speaker": "Dora", "text": ["List text."]}, "not a line"]
+        for entries, expected in (healthy, []), (healthy + damaged, [
+                "WARNING: 4 script line(s) have a damaged speaker name or text, so they were left out. "
+                "A character who speaks only there is not in the result."]):
+            with self.subTest(lines=len(entries)), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(({}, {}), find_nicknames.find_nicknames(None, "model", entries))
+                self.assertEqual(expected, out.getvalue().splitlines())
+                self.assertEqual({"Dora": 1}, get_script_line_counts(entries))  # these leave out the same lines
 
 
 if __name__ == "__main__":
