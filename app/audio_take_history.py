@@ -1,6 +1,7 @@
 """Bounded, explicit immutable snapshots; chunk metadata alone selects audio."""
 from contextlib import contextmanager, ExitStack
 import copy
+import errno
 import hashlib
 import json
 import logging
@@ -10,6 +11,7 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 import uuid
 
@@ -32,6 +34,10 @@ _VERSION = re.compile(r'[0-9a-f]{32}')
 _PENDING_BUNDLE = re.compile(r'^\.pending-([0-9a-f]{32})$')
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _SUFFIXES = {'.wav', '.mp3', '.flac', '.ogg'}
+# Pending bundles whose atomic rename failed once in this process are retried
+# on the next startup rather than paying recovery I/O on every book operation.
+_DEFERRED_PENDING_LOCK = threading.Lock()
+_DEFERRED_PENDING_RENAMES: set[tuple[str, str, int]] = set()
 
 
 class TakeAudioOutsideSnapshotBounds(ValueError):
@@ -674,60 +680,111 @@ class AudioTakeHistory:
         _ensure_plain_path(entry, root)
         return True
 
+    @staticmethod
+    def _is_plain_regular_child(child):
+        child_info = child.lstat()
+        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        if (stat.S_ISLNK(child_info.st_mode)
+                or (reparse and getattr(child_info, 'st_file_attributes', 0) & reparse)
+                or not stat.S_ISREG(child_info.st_mode)):
+            return None
+        return child_info
+
+    @staticmethod
+    def _is_manifest_confirmed_missing(pending_dir):
+        """True only when pending_dir is readable and manifest.json is proven absent (ENOENT)."""
+        manifest_path = pending_dir / 'manifest.json'
+        try:
+            os.lstat(manifest_path)
+            return False
+        except FileNotFoundError as exc:
+            if exc.errno != errno.ENOENT:
+                return False
+        except OSError:
+            return False
+        try:
+            names = {child.name for child in pending_dir.iterdir()}
+        except OSError:
+            return False
+        return 'manifest.json' not in names
+
     @classmethod
-    def _remove_plain_pending_dir(cls, entry, root):
+    def _remove_manifestless_pending_dir(cls, entry, root):
+        """Remove a .pending-<id> folder only while manifest.json is proven absent."""
         if not cls._is_plain_pending_dir(entry, root):
             raise ValueError('Pending retired bundle is not a plain directory.')
-        reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+        if not cls._is_manifest_confirmed_missing(entry):
+            raise ValueError('Pending retired bundle manifest is present or unreadable.')
         children = list(entry.iterdir())
         for child in children:
-            child_info = child.lstat()
-            if (stat.S_ISLNK(child_info.st_mode)
-                    or (reparse and getattr(child_info, 'st_file_attributes', 0) & reparse)
-                    or not stat.S_ISREG(child_info.st_mode)):
-                raise ValueError('Pending retired bundle contains an unexpected non-regular entry.')
+            if child.name == 'manifest.json' or cls._is_plain_regular_child(child) is None:
+                raise ValueError('Pending retired bundle contains manifest or non-regular entry.')
         for child in children:
+            if not cls._is_manifest_confirmed_missing(entry):
+                raise ValueError('Pending retired bundle manifest appeared before removal.')
+            if cls._is_plain_regular_child(child) is None:
+                raise ValueError('Pending retired bundle entry changed before removal.')
             child.unlink()
         entry.rmdir()
 
-    def has_pending_retired_bundles(self):
-        """Return True when retired_take_history contains any .pending-<id> entry."""
+    def _pending_defer_key(self, entry):
+        return (os.path.realpath(str(self.retired_directory)), entry.name, entry.lstat().st_ino)
+
+    def has_pending_retired_bundles(self, *, include_deferred: bool = False):
+        """Return True when retired_take_history contains any actionable .pending-<id> entry."""
         if not os.path.lexists(self.retired_directory):
             return False
         _ensure_plain_path(self.retired_directory, self.root)
         if not self.retired_directory.is_dir():
             return False
-        return any(_PENDING_BUNDLE.fullmatch(entry.name) for entry in self.retired_directory.iterdir())
+        try:
+            entries = list(self.retired_directory.iterdir())
+        except OSError:
+            return False
+        retired_real = os.path.realpath(str(self.retired_directory))
+        with _DEFERRED_PENDING_LOCK:
+            deferred = frozenset(_DEFERRED_PENDING_RENAMES)
+        for entry in entries:
+            if not _PENDING_BUNDLE.fullmatch(entry.name):
+                continue
+            if not include_deferred:
+                try:
+                    key = (retired_real, entry.name, entry.lstat().st_ino)
+                except OSError:
+                    return True
+                if key in deferred:
+                    continue
+            return True
+        return False
 
-    def _verify_pending_retired_bundle(self, pending_dir, bundle_id):
+    def _read_pending_retired_manifest(self, pending_dir, bundle_id):
         manifest_path = pending_dir / 'manifest.json'
         stream, info = _open_regular(manifest_path, self.root, MAX_MANIFEST_BYTES)
         with stream:
             data = stream.read(info.st_size + 1)
             if len(data) != info.st_size or _version(os.fstat(stream.fileno())) != _version(info):
                 raise ValueError('Pending retired bundle manifest changed while reading.')
-        document = self._validate_retired_manifest(json.loads(data), bundle_id)
-        if not document['records']:
-            raise ValueError('Pending retired bundle contains no records.')
-        expected_names = {'manifest.json'} | {
-            row['version'] + row['suffix'] for row in document['records']
-        }
-        actual_names = {child.name for child in pending_dir.iterdir()}
-        if actual_names != expected_names:
-            raise ValueError('Pending retired bundle files do not match its manifest.')
-        for row in document['records']:
-            audio_path = pending_dir / (row['version'] + row['suffix'])
-            audio_stream, _ = _open_regular(audio_path, self.root, MAX_AUDIO_BYTES)
-            with audio_stream:
-                if _hash(audio_stream, MAX_AUDIO_BYTES) != (row['sha256'], row['bytes']):
-                    raise ValueError('Pending retired bundle audio digest mismatch.')
-        return document
+        return self._validate_retired_manifest(json.loads(data), bundle_id)
 
-    def _is_bundle_still_active(self, document, active_book_token, active_rows):
-        """True only when every retired record is still live and byte-identical in the active book."""
+    def _verify_live_take_matches(self, live_path, expected_sha256, expected_bytes, expected_version=None):
+        """Open and hash a live WAV under self.root, returning its stat version when it matches."""
+        source_stream, info = _open_regular(live_path, self.root, MAX_AUDIO_BYTES)
+        with source_stream:
+            live_version = _version(os.fstat(source_stream.fileno()))
+            if expected_version is not None and live_version != expected_version:
+                return None
+            if _hash(source_stream, MAX_AUDIO_BYTES) != (expected_sha256, expected_bytes):
+                return None
+            if (_version(os.fstat(source_stream.fileno())) != live_version
+                    or _version(_ensure_plain_path(live_path, self.root).stat()) != live_version):
+                return None
+        return live_version
+
+    def _get_verified_live_duplicate_map(self, pending_dir, document, active_book_token, active_rows):
+        """Return per-file proof when every retired take is live with identical bytes, else None."""
         if (not active_book_token or document['book_token'] != active_book_token
-                or not isinstance(active_rows, list)):
-            return False
+                or not isinstance(active_rows, list) or not document['records']):
+            return None
         by_uid: dict[str, dict] = {}
         for row in active_rows:
             if not isinstance(row, dict):
@@ -736,30 +793,75 @@ class AudioTakeHistory:
             if type(uid) is not str or not uid:
                 continue
             if uid in by_uid:
-                return False
+                return None
             by_uid[uid] = row
+        expected_audio_names = {record['version'] + record['suffix'] for record in document['records']}
+        try:
+            children = list(pending_dir.iterdir())
+        except OSError:
+            return None
+        child_by_name: dict[str, Path] = {}
+        for child in children:
+            if child.name != 'manifest.json' and child.name not in expected_audio_names:
+                return None
+            if self._is_plain_regular_child(child) is None:
+                return None
+            child_by_name[child.name] = child
+        verified: dict[str, tuple[Path, tuple, str, int, tuple]] = {}
         for record in document['records']:
             active = by_uid.get(record['uid'])
             if (active is None or active.get('status') != 'done'
                     or type(active.get('audio_path')) is not str or not active['audio_path']):
-                return False
+                return None
+            live_path = self.root / active['audio_path']
             try:
-                source_stream, _ = _open_regular(
-                    self.root / active['audio_path'], self.root, MAX_AUDIO_BYTES)
-                with source_stream:
-                    if _hash(source_stream, MAX_AUDIO_BYTES) != (record['sha256'], record['bytes']):
-                        return False
+                live_version = self._verify_live_take_matches(
+                    live_path, record['sha256'], record['bytes'])
             except (OSError, ValueError):
-                return False
-        return True
+                return None
+            if live_version is None:
+                return None
+            audio_name = record['version'] + record['suffix']
+            pending_child = child_by_name.get(audio_name)
+            if pending_child is not None:
+                try:
+                    pending_version = self._verify_live_take_matches(
+                        pending_child, record['sha256'], record['bytes'])
+                except (OSError, ValueError):
+                    return None
+                if pending_version is None:
+                    return None
+                verified[audio_name] = (
+                    live_path, live_version, record['sha256'], record['bytes'], pending_version)
+        return verified
+
+    def _discard_verified_duplicate_pending_dir(self, entry, verified_map):
+        """Remove a duplicate pending bundle, re-proving each live WAV right before its unlink."""
+        if not self._is_plain_pending_dir(entry, self.root):
+            raise ValueError('Pending retired bundle is not a plain directory.')
+        for audio_name, (live_path, live_version, sha256, size, pending_version) in verified_map.items():
+            child = entry / audio_name
+            child_info = self._is_plain_regular_child(child)
+            if child_info is None or _version(child_info) != pending_version:
+                raise ValueError('Pending duplicate audio changed before removal.')
+            if self._verify_live_take_matches(live_path, sha256, size, expected_version=live_version) is None:
+                raise ValueError('Live audio changed before duplicate removal.')
+            child.unlink()
+        manifest_path = entry / 'manifest.json'
+        if self._is_plain_regular_child(manifest_path) is None:
+            raise ValueError('Pending duplicate manifest is not a plain regular file.')
+        manifest_path.unlink()
+        entry.rmdir()
 
     def reconcile_pending_retired_bundles(self, *, active_book_token=None, active_rows=None):
         """Commit or clean up crash-leftover .pending-<id> retired bundles (#3913).
 
         Caller holds the book-operation lock after book recovery finishes.
-        Complete verified bundles whose recordings are no longer live in the
-        active book are committed atomically; complete duplicates of still-live
-        takes (crash before book save) and incomplete leftovers are removed.
+        A bundle with a readable manifest is committed atomically, even if one
+        of its files is damaged or extra files exist (opening a take verifies
+        its digest). Only folders proven to have no manifest (crash during copy
+        before manifest write) and duplicates whose every take is live with
+        identical content verified right before unlink are removed.
         """
         result: dict[str, list[str]] = {'committed': [], 'discarded': [], 'removed_incomplete': []}
         if not self.has_pending_retired_bundles():
@@ -767,7 +869,13 @@ class AudioTakeHistory:
         log = logging.getLogger(__name__)
         changed = False
         with self._retired_lock():
-            entries = sorted(self.retired_directory.iterdir(), key=lambda item: item.name)
+            try:
+                entries = sorted(self.retired_directory.iterdir(), key=lambda item: item.name)
+            except OSError as error:
+                log.warning('Could not list retired take history for recovery: %s', error)
+                return result
+            with _DEFERRED_PENDING_LOCK:
+                deferred = frozenset(_DEFERRED_PENDING_RENAMES)
             for entry in entries:
                 match = _PENDING_BUNDLE.fullmatch(entry.name)
                 if not match:
@@ -777,35 +885,63 @@ class AudioTakeHistory:
                     if not self._is_plain_pending_dir(entry, self.root):
                         log.warning('Skipping non-directory pending retired bundle %s.', entry.name)
                         continue
+                    defer_key = self._pending_defer_key(entry)
                 except (OSError, ValueError):
                     log.warning('Skipping invalid pending retired bundle %s.', entry.name)
                     continue
+                if defer_key in deferred:
+                    continue
                 try:
-                    document = self._verify_pending_retired_bundle(entry, bundle_id)
-                except (OSError, ValueError, RecursionError):
+                    document = self._read_pending_retired_manifest(entry, bundle_id)
+                except (OSError, ValueError, RecursionError) as error:
+                    # The manifest is written last, before the book changes.
+                    # Delete only when manifest.json is proven absent (ENOENT)
+                    # on a readable directory; any other error keeps the folder.
+                    if not self._is_manifest_confirmed_missing(entry):
+                        log.warning('Keeping unreadable pending retired bundle %s: %s', entry.name, error)
+                        continue
                     try:
-                        self._remove_plain_pending_dir(entry, self.root)
+                        self._remove_manifestless_pending_dir(entry, self.root)
                         result['removed_incomplete'].append(bundle_id)
                         changed = True
-                    except (OSError, ValueError):
-                        log.warning('Could not remove incomplete pending retired bundle %s.', entry.name)
+                    except (OSError, ValueError) as rm_error:
+                        log.warning('Could not remove manifestless pending retired bundle %s: %s',
+                                    entry.name, rm_error)
                     continue
                 final_dir = self.retired_directory / bundle_id
-                if os.path.lexists(final_dir):
+                try:
+                    os.lstat(final_dir)
+                except FileNotFoundError as exc:
+                    if exc.errno != errno.ENOENT:
+                        log.warning('Keeping pending retired bundle %s: cannot inspect target (%s).',
+                                    entry.name, exc)
+                        continue
+                except OSError as exc:
+                    log.warning('Keeping pending retired bundle %s: cannot inspect target (%s).',
+                                entry.name, exc)
+                    continue
+                else:
                     log.warning('Skipping pending retired bundle %s because target already exists.', entry.name)
                     continue
-                if self._is_bundle_still_active(document, active_book_token, active_rows):
+                verified_duplicate = self._get_verified_live_duplicate_map(
+                    entry, document, active_book_token, active_rows)
+                if verified_duplicate is not None:
                     try:
-                        self._remove_plain_pending_dir(entry, self.root)
+                        self._discard_verified_duplicate_pending_dir(entry, verified_duplicate)
                         result['discarded'].append(bundle_id)
                         changed = True
-                    except (OSError, ValueError):
-                        log.warning('Could not discard duplicate pending retired bundle %s.', entry.name)
+                    except (OSError, ValueError) as rm_error:
+                        log.warning('Keeping pending retired bundle %s: duplicate verification failed (%s).',
+                                    entry.name, rm_error)
                     continue
                 try:
                     os.replace(entry, final_dir)
-                except OSError:
-                    log.warning('Could not commit pending retired bundle %s.', entry.name)
+                except OSError as error:
+                    log.warning('Could not commit pending retired bundle %s (will retry on next start): %s',
+                                entry.name, error)
+                    with _DEFERRED_PENDING_LOCK:
+                        if len(_DEFERRED_PENDING_RENAMES) < 1024:
+                            _DEFERRED_PENDING_RENAMES.add(defer_key)
                     continue
                 result['committed'].append(bundle_id)
                 changed = True

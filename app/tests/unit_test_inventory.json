@@ -15927,8 +15927,10 @@
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_all_four_languages_define_both_prompt_brace_error_keys"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_already_saved_bad_prompt_still_loads_and_fails_clearly_at_generation_start"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_canonical_step2_preset_with_json_braces_is_refused"
-    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_doubled_braces_and_builtin_passage_instructions_are_accepted"
-    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_prompt_config_and_save_endpoint"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_doubled_braces_format_specs_and_builtin_passage_instructions_are_accepted"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_save_endpoint_naming_step_and_preset"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_one_decision_function_drives_start_routes_and_modes"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_text_that_is_saved_already_never_blocks_a_save_or_delete"
   ]
   , "test_prompt_defaults_recovery_js": [
     "tests.test_prompt_defaults_recovery_js.PromptDefaultsRecoveryJsTests.test_failed_load_retry_and_edits_preserved"
@@ -16190,6 +16192,7 @@
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_ages_never_block_gender_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_noisy_genders_and_unknown_ages_never_block_age_settling"
     , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_property_tests_use_the_shared_profile"
+    , "tests.test_property_speaker_traits.SpeakerTraitsPropertyTests.test_settled_states_never_have_short_middle_or_one_band_age_jump"
   ]
   , "test_property_speech_punctuation": [
     "tests.test_property_speech_punctuation.ClosingMarkTests.test_quotes_never_decide_whether_a_full_stop_is_added"
@@ -21968,6 +21971,7 @@
     , "tests.test_speaker_traits.SummaryTest.test_a_time_skip_is_a_state_change"
     , "tests.test_speaker_traits.SummaryTest.test_ageless_is_a_flag_beside_the_age"
     , "tests.test_speaker_traits.SummaryTest.test_children_get_no_age_anchor_adults_and_teens_do"
+    , "tests.test_speaker_traits.SummaryTest.test_conflicting_candidate_values_reset_and_winner_is_modal"
     , "tests.test_speaker_traits.SummaryTest.test_early_time_skip_inside_first_persist_window_settles_at_change_start"
     , "tests.test_speaker_traits.SummaryTest.test_established_traits_are_the_settled_current_state"
     , "tests.test_speaker_traits.SummaryTest.test_no_per_line_data_means_no_summary"
@@ -21975,6 +21979,7 @@
     , "tests.test_speaker_traits.SummaryTest.test_persistent_known_traits_fill_initial_unknowns_without_accepting_short_noise"
     , "tests.test_speaker_traits.SummaryTest.test_possible_gender_reveal_flags_unknown_age_but_not_large_age_jump"
     , "tests.test_speaker_traits.SummaryTest.test_stray_labels_never_become_a_state"
+    , "tests.test_speaker_traits.SummaryTest.test_traits_that_change_a_few_lines_apart_make_one_new_state_and_never_one_band_age_change"
     , "tests.test_speaker_traits.SummaryTest.test_unknowns_do_not_break_or_start_states"
     , "tests.test_speaker_traits.ValuesTest.test_age_is_the_voice_age_and_ageless_covers_appearance"
     , "tests.test_speaker_traits.ValuesTest.test_childhood_stages_follow_the_table"
@@ -23238,6 +23243,7 @@
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_removes_stale_report_and_carries_corrupt_report"
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_512_old_bundles_do_not_hide_newest_bundle"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_a_duplicate_is_discarded_only_while_every_take_is_live_and_identical"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_ensure_book_state_recovers_committed_and_aborted_pending_retired_bundles"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_hf_survivor_boundaries_and_rollback_invariants"
@@ -23246,6 +23252,8 @@
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_manifest_fsync_failure_does_not_double_close_fd"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_multiple_changes_create_one_bundle_per_change_and_keep_mutable_history_intact"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_oversized_or_unserializable_row_does_not_abort_valid_takes"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_recovery_defends_against_read_errors_late_manifest_wav_race_target_collision_and_rename_lock"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_recovery_never_deletes_the_good_takes_of_a_disturbed_bundle"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_bundle_ignores_pending_crash_leftovers_and_blocks_traversal"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_lock_symlink_outside_root_is_refused_without_creating_target"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_publication_rows_excludes_kept_takes_and_failed_publish_creates_no_bundle"
