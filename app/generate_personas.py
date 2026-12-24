@@ -203,6 +203,7 @@ def get_safe_persona_alias_proposals(
     conflict, and cycle rule stays single-sourced, while allowing 2+ spellings of
     one person (`get_person_key`) to link to the same exact roster target even when
     the canonical spelling sorts after a variant or 3+ spellings share one person.
+    An accepted link to a near name holds for the other spellings of the person too.
     Also refuses any proposed link that closes a loop with a legacy `alias` (#3846).
     """
     existing = {} if existing_aliases is None else existing_aliases
@@ -2325,9 +2326,12 @@ def main():
         # New states go beside the voice that a name has, so they are still made.
         others = {*map(_entry_speaker, script)} - {None, *unique_speakers, *resolved_aliases, *skipped_protected_duplicates}
         kept_people = {get_person_key(name) for name in others if get_speaking_name(name, voice_config) not in (None, *unique_speakers)}
-        unique_speakers = [name for name in unique_speakers
-                           if get_person_key(name) not in kept_people or get_speaking_name(name, voice_config) is None
-                           or args.advanced and state_targets.get(name) and voice_is_set(get_speaking_card(name, voice_config))]
+        kept = [name for name in unique_speakers
+                if get_person_key(name) in kept_people and get_speaking_name(name, voice_config) is not None
+                and not (args.advanced and state_targets.get(name) and voice_is_set(get_speaking_card(name, voice_config)))]
+        for name in kept:
+            print(f"[skip] {name} keeps its voice, because another spelling of the name keeps its voice through a saved link")
+        unique_speakers = [name for name in unique_speakers if name not in kept]
 
     def get_reported_failures():
         failed_speakers = {item.split("/", 1)[0] for item in failures}

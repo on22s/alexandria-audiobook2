@@ -437,6 +437,8 @@ class PersonaRunCaseTests(unittest.TestCase):
                     result = run_book(make_case(cards, speakers, arguments))
                     self.assertEqual((made, ""), (set(result["made"].values()), result["error"]))
                     require_one_voice_per_person(result["saved"], speakers, speakers)
+                    if "a card of its own" in label and arguments != unset:
+                        self.assertIn("[skip] María keeps its voice", result["printed"])
                     self.assertTrue(all(get_sound(result["saved"], row, index) for index, row in enumerate(result["rows"])), result["saved"])
                     for name, card in cards.items():
                         if tts.get_voice_alias(card):
