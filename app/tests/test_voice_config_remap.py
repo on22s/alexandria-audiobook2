@@ -233,9 +233,15 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertEqual(self.SERENA["voice"], self.join(cards, {"SYSTEM": "NARRATOR"})["NARRATOR"]["voice"])
 
     def test_the_marks_and_the_saved_takes_of_a_voice_go_with_it(self):
-        al = {**self.UNSET, "ready": True, "voice_status": "approved", "candidates": [{"candidate_id": "c1"}], "active_candidate": "c1"}
-        alice = self.join({"Alice": {**self.UNSET, "candidates": [{"candidate_id": "c2"}]}, "Al": al})["Alice"]
-        self.assertEqual(al, alice)
+        al = {**self.UNSET, "ready": True, "voice_status": "approved", "candidates": [{"candidate_id": "c1", "seed": 1}], "active_candidate": "c1"}
+        hers = [{"candidate_id": "c1", "seed": 2}, {"candidate_id": "c2"}]
+        alice = self.join({"Alice": {**self.UNSET, "candidates": hers}, "Al": al})["Alice"]
+        self.assertEqual({**al, "candidates": [*al["candidates"], hers[1]]}, alice)  # both can still be chosen
+        alice = self.join({"Alice": {**self.CLONE, "candidates": hers, "active_candidate": "c2"}, "Al": al})["Alice"]
+        self.assertEqual((hers, "c2", "clone"), (alice["candidates"], alice["active_candidate"], alice["type"]))
+        for damaged, expected in (5, 5), ([5, {"candidate_id": ["c"]}], [*al["candidates"], 5, {"candidate_id": ["c"]}]):
+            with self.subTest(damaged):
+                self.assertEqual(expected, self.join({"Alice": {**self.CLONE, "candidates": damaged}, "Al": al})["Alice"]["candidates"])
         self.assertEqual({**self.CLONE, "candidates": al["candidates"]}, self.join({"Alice": dict(self.CLONE), "Al": {
             key: value for key, value in al.items() if key != "persona_status"}})["Alice"])  # her voice is not marked for his
 

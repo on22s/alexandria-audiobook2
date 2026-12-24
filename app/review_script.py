@@ -1886,8 +1886,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
     2. Alice herself, if somebody chose a voice for her;
     3. the first joined card with a chosen voice;
     4. nobody was chosen: Alice's card, filled up from the joined cards.
-    That voice is taken whole. Notes that only a joined card has are added, and so are the lines that
-    use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
+    That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
+    were saved to choose from and the lines that use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
     leads to no voice stays as it is, so generation still refuses the line and says why.
 
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
@@ -1947,7 +1947,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
             result = dict(own)
         else:
             result = {key: value for key, value in (own or {}).items() if key not in _CARD_VOICE_FIELDS}
-            result.update((key, value) for key, value in voice.items() if key in _CARD_VOICE_FIELDS or key == "candidates")
+            result.update((key, value) for key, value in voice.items() if key in _CARD_VOICE_FIELDS)
             if own is not None and linked is None:  # states that were set before a voice was
                 result.update((key, own[key]) for key in _CARD_STATES if own.get(key) and not result.get(key))
         for card in cards:
@@ -1958,13 +1958,16 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
         if voice_category(result) != "design" and not result.get("description"):  # then nothing speaks from it: a note
             result.update([("description", card["description"]) for card in (own, *cards)
                            if card is not None and card.get("description")][:1])
-        # The speaking card comes last, so its recording and its choice for a line win.
+        # The speaking card comes last, so its recording, its choice for a line and its saved voice win.
         sources = [*{id(card): card for card in (voice, own, *cards) if card is not None}.values()][::-1]
-        clips, lines = ([card[key] for card in sources if key in card] for key in ("delivery_clips", "delivery_lines"))
+        clips, lines, saved = ([card[key] for card in sources if key in card] for key in ("delivery_clips", "delivery_lines", "candidates"))
         if len(clips) > 1 and all(isinstance(part, dict) for part in clips):
             result["delivery_clips"] = {name: clip for part in clips for name, clip in part.items()}
         if len(lines) > 1 and all(isinstance(part, list) for part in lines):
             result["delivery_lines"] = [line for part in lines for line in part]
+        if len(saved) > 1 and all(isinstance(part, list) for part in saved):
+            result["candidates"] = list({repr(item.get("candidate_id") if isinstance(item, dict) else item): item
+                                         for part in saved for item in part}.values())
         return result
 
     def get_renamed_card(card, owner):
