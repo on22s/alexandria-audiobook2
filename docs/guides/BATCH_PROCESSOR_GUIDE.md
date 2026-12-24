@@ -148,7 +148,7 @@ Quote the folder path if it contains spaces.
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
-- `--lang CODE` - Language code for transcription (default: en)
+- `--lang CODE`: the language of the recordings (default: `en`). All files of one run get the same language, so run each language separately. Voice Lab and the Training tab train the voice in it.
 - `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip), and delete the unfinished work of these files
 - `--skip-disk-check`: bypass batch disk-space admission checks without verifying capacity.
 
@@ -481,11 +481,13 @@ Error: No space left on device
 ### Datasets look complete but cover only a tiny fraction of each audiobook
 If your `.wav` files are larger than ~4 GiB each and you see preparer
 summaries like "Total audio in dataset: 1.5 min" on what should be a
-multi-hour book, you've hit the >4 GiB WAV header-wrap bug — the WAV
+multi-hour book, you've hit the >4 GiB WAV header-wrap bug. The WAV
 data-chunk-size field is 32-bit and silently truncates everything past
 the wrap. The preparer detects this automatically now and routes the
 load through ffmpeg, but you should re-run any datasets that were built
-with the old loader. See PREPARER_GUIDE.md → "Oversized WAV" for details.
+with the old loader. Datasets from recordings over 24 hours 51 minutes
+also need a new run, because older versions lost the end of the recording.
+See "Oversized WAV" in PREPARER_GUIDE.md for details.
 
 ## Advanced Usage
 

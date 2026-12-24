@@ -217,7 +217,7 @@ class TrainingTests(TextFolderCase):
 
         async def request():
             await lora.lora_start_training(
-                lora.LoraTrainingRequest(name='Voice', dataset_id='book'), tasks)
+                lora.LoraTrainingRequest(name='Voice', dataset_id='book', language='english'), tasks)
             await tasks()
         asyncio.run(request())
         return state['lora_training']

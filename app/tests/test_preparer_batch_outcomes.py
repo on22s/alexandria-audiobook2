@@ -13,7 +13,7 @@ preparer = support.preparer
 
 
 class PreparerBatchOutcomeTests(unittest.TestCase):
-    def run_annotation(self, failed_chunk=None, valid_batch=False, rewritten_chunk=None, batch_size=2):
+    def run_annotation(self, failed_chunk=None, valid_batch=False, rewritten_chunk=None, batch_size=2, language=None):
         words = [{'word': text, 'start': i * 1.2, 'end': (i + 1) * 1.2,
                   'confidence': 1, 'speaker': 'ONLY'}
                  for i, text in enumerate(('First.', 'Second.', 'Third.'))]
@@ -38,10 +38,11 @@ class PreparerBatchOutcomeTests(unittest.TestCase):
             try:
                 with patch.object(preparer, 'ensure_run_manifest'), patch.object(preparer, '_load_llm', return_value=llm), patch.object(preparer, 'log_gpu_stats'), patch.object(preparer, '_calculate_chunk_snr', return_value=80), self.assertLogs('alexandria', 'DEBUG') as logs:
                     rows = preparer.annotate_chunks(words, 'mock.gguf', 1, samples,
-                        min_chunk_duration=1, batch_size=batch_size, run_identity={'test': 'fixture'})
+                        min_chunk_duration=1, batch_size=batch_size, run_identity={'test': 'fixture'}, language=language)
                 persisted = [json.loads(line) for line in Path('dataset_temp/metadata.jsonl').read_text().splitlines()]
                 self.assertEqual(['First.', 'Second.', 'Third.'], [row['text'] for row in persisted])
                 self.assertEqual(3, len(rows))
+                self.languages = [row.get('language') for row in persisted]
                 for row in persisted:
                     audio, rate = sf.read(Path('dataset_temp', row['audio_filepath']))
                     self.assertEqual(24000, rate)
@@ -49,6 +50,13 @@ class PreparerBatchOutcomeTests(unittest.TestCase):
                 return '\n'.join(logs.output), calls
             finally:
                 os.chdir(old)
+
+    def test_each_clip_carries_the_language_of_the_recording(self):
+        for language, recorded in (('ja', 'japanese'), ('de-DE', 'german'), ('pl', 'pl'), (None, None), ('??', None)):
+            for batch_size in (1, 2):
+                with self.subTest(language=language, batch_size=batch_size):
+                    self.run_annotation(valid_batch=True, batch_size=batch_size, language=language)
+                    self.assertEqual([recorded] * 3, self.languages)
 
     def test_recovered_batch_has_zero_failed_chunks(self):
         text, calls = self.run_annotation()

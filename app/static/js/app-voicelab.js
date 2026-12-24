@@ -117,6 +117,106 @@
         };
 
         let _voicelabInspectRequest = 0;
+
+        // What the last inspection said about each dataset, and the languages chosen since for single
+        // datasets. Both belong to one input folder: another folder can hold a ZIP with the same name.
+        let voicelabLanguages = {dir: null, folder: null, datasets: []};
+        const voicelabLanguageChoices = new Map();
+
+        function voicelabNameWithDetail(name, detail) {
+            return t('voicelab.language.with-detail', '{label} ({count})', {label: name, count: detail});
+        }
+
+        function voicelabLanguageQuestion(items) {
+            const datasets = items.slice(0, 3).map(item => voicelabNameWithDetail(item.dataset, getDatasetLanguageProblem(item.source, item.candidates))).join('; ');
+            return items.length > 3
+                ? t('voicelab.language.choose-more', 'Choose a language for {datasets} and {count} more.', {datasets, count: items.length - 3})
+                : t('voicelab.language.choose', 'Choose a language for {datasets}.', {datasets});
+        }
+
+        function voicelabLanguageCounts(summary) {
+            return Object.entries(summary || {})
+                .map(([language, count]) => voicelabNameWithDetail(trainingLanguageLabel(language), count))
+                .sort((left, right) => left.localeCompare(right)).join(', ');
+        }
+
+        function renderVoicelabLanguageHint() {
+            const hint = document.getElementById('vl-language-hint');
+            if (!hint) { return; }
+            const fallback = document.getElementById('vl-language').value;
+            const open = voicelabLanguages.datasets.filter(item => !item.training_language && !voicelabLanguageChoices.has(item.dataset));
+            const summary = {};
+            voicelabLanguages.datasets.forEach(item => {
+                const chosen = voicelabLanguageChoices.get(item.dataset);
+                const language = (chosen === 'auto' ? item.dataset_language : chosen) || chosen || item.dataset_language || item.training_language || fallback;
+                if (language) { summary[language] = (summary[language] || 0) + 1; }
+            });
+            hint.className = open.length && !fallback ? 'form-text small text-warning' : 'form-text small text-muted';
+            if (open.length && !fallback) {
+                hint.textContent = voicelabLanguageQuestion(open);
+            } else if (open.length) {
+                const names = open.slice(0, 3).map(item => item.dataset).join(', ') + (open.length > 3 ? ' +' + (open.length - 3) : '');
+                hint.textContent = t('voicelab.language.fallback-used', '{language} is used for {datasets}. Every other dataset keeps its own language.', {
+                    language: trainingLanguageLabel(fallback), datasets: names});
+            } else {
+                hint.textContent = voicelabLanguages.datasets.length
+                    ? t('voicelab.language.detected', 'Dataset languages: {summary}', {summary: voicelabLanguageCounts(summary)}) : '';
+            }
+        }
+
+        function buildVoicelabLanguageRow(item) {
+            const add = (parent, tag, className, label) => {
+                const element = document.createElement(tag);
+                element.className = className;
+                element.textContent = label;
+                return parent.appendChild(element);
+            };
+            const row = document.createElement('li');
+            row.className = 'mb-1';
+            add(row, 'span', '', item.dataset);
+            const own = trainingLanguageLabel(item.dataset_language || item.training_language);
+            if (item.source === 'trained') {
+                add(row, 'div', 'small', t('voicelab.language.trained', 'Voice already trained: {language}. Delete the voice to train it again.', {language: own}));
+                return row;
+            }
+            const select = add(row, 'select', 'form-select form-select-sm', '');
+            select.setAttribute('aria-label', t('voicelab.language.for-dataset', 'Language for {dataset}', {dataset: item.dataset}));
+            const first = item.training_language
+                ? t('voicelab.language.own', 'From the dataset: {language}', {language: own})
+                : t('voicelab.language.open', 'Choose: {problem}', {problem: getDatasetLanguageProblem(item.source, item.candidates)});
+            ['', ...TRAINING_LANGUAGES].forEach(language => {
+                add(select, 'option', '', language ? trainingLanguageLabel(language) : first).value = language;
+            });
+            select.value = voicelabLanguageChoices.get(item.dataset) || '';
+            select.onchange = () => onVoicelabDatasetLanguage(item.dataset, select.value);
+            return row;
+        }
+
+        function renderVoicelabLanguages(info, dir, folder) {
+            const datasets = Array.isArray(info?.datasets) ? info.datasets : [];
+            if (voicelabLanguages.folder !== folder) { voicelabLanguageChoices.clear(); }
+            // A choice was made for a dataset that said this about itself. A replaced ZIP is another dataset.
+            const describe = items => new Map(items.filter(item => item.source !== 'trained').map(item => [item.dataset, JSON.stringify([item.source, item.dataset_language])]));
+            const before = describe(voicelabLanguages.datasets), now = describe(datasets);
+            voicelabLanguages = {dir, folder, datasets};
+            [...voicelabLanguageChoices.keys()].filter(name => !now.has(name) || now.get(name) !== before.get(name)).forEach(name => voicelabLanguageChoices.delete(name));
+            const list = document.getElementById('vl-language-list');
+            const details = document.getElementById('vl-language-datasets');
+            if (list && details) {
+                list.replaceChildren(...datasets.map(buildVoicelabLanguageRow));
+                details.hidden = !datasets.length;
+                if (datasets.some(item => !item.training_language)) { details.open = true; }
+            }
+            renderVoicelabLanguageHint();
+        }
+
+        window.onVoicelabDatasetLanguage = (dataset, language) => {
+            if (language) { voicelabLanguageChoices.set(dataset, language); } else { voicelabLanguageChoices.delete(dataset); }
+            renderVoicelabLanguageHint();
+        };
+
+        window.onVoicelabLanguage = () => renderVoicelabLanguageHint();
+
         window.voicelabInspect = async (runDir = null) => {
             const request = ++_voicelabInspectRequest;
             const el = document.getElementById('vl-inspect');
@@ -126,10 +226,14 @@
             el.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i>${escapeHtml(t('voicelab.inspect.loading', 'Inspecting…'))}`;
             renderVoicelabFailureDetails('inspect', '');
             try {
-                const r = await API.get('/api/voicelab/inspect' + (dir ? `?zips_dir=${encodeURIComponent(dir)}` : ''));
+                // With the dedup stage the source ZIPs are trained, without it the deduplicated ones.
+                const query = [dir ? `zips_dir=${encodeURIComponent(dir)}` : '', document.getElementById('vl-stage-dedup')?.checked ? 'dedup=true' : '']
+                    .filter(Boolean).join('&');
+                const r = await API.get('/api/voicelab/inspect' + (query ? `?${query}` : ''));
                 if (!isCurrent()) { return; }
                 const m = r.manifest || {};
                 const q = r.quality || {};
+                renderVoicelabLanguages(r.languages, dir, r.zips_dir);
                 el.innerHTML =
                     `<span class="badge bg-secondary me-1">${escapeHtml(r.narrator_count === 1 ? t('voicelab.inspect.narrators.one', '{count} narrator folder', {count: r.narrator_count}) : t('voicelab.inspect.narrators.many', '{count} narrator folders', {count: r.narrator_count}))}</span>`
                     + (r.deduped_exists
@@ -167,10 +271,14 @@
 
         function getVoicelabRequest() {
             const stages = Array.from(document.querySelectorAll('.vl-stage:checked')).map(c => c.value);
+            const dir = document.getElementById('vl-zips_dir').value.trim();
             return {
-                zips_dir: document.getElementById('vl-zips_dir').value.trim() || undefined,
+                zips_dir: dir || undefined,
                 stages,
                 device: document.getElementById('vl-device').value || undefined,
+                language: document.getElementById('vl-language')?.value || undefined,
+                dataset_languages: voicelabLanguages.dir === dir && voicelabLanguageChoices.size
+                    ? Object.fromEntries(voicelabLanguageChoices) : undefined,
                 target_loss: getVoicelabNumber('vl-target-loss', t('voicelab.target-loss.label', 'Target loss')),
                 max_epochs: getVoicelabNumber('vl-max-epochs', t('voicelab.max-epochs.label', 'Max epochs'), true),
                 lora_r: getVoicelabNumber('vl-lora-r', t('voicelab.lora-rank.label', 'LoRA rank'), true),
@@ -199,12 +307,14 @@
             const warnings = report.warnings || [];
             const runtime = report.runtime || {};
             const dataset = report.dataset || {};
+            const langSummary = voicelabLanguageCounts(report.languages?.summary);
             el.className = `alert ${blockers.length ? 'alert-danger' : warnings.length ? 'alert-warning' : 'alert-success'} small mb-2`;
             el.style.display = 'block';
             const findings = [...blockers, ...warnings]
-                .map(item => `<li>${escapeHtml(item.message)}</li>`).join('');
+                .map(item => `<li>${escapeHtml(item.code === 'language_uncertain' ? voicelabLanguageQuestion(report.languages.uncertain) : item.message)}</li>`).join('');
             el.innerHTML = `<strong>${escapeHtml(blockers.length ? t('voicelab.preflight.blocked', 'Preflight: blocked') : t('voicelab.preflight.ready', 'Preflight: ready'))}</strong>`
-                + `<div>${escapeHtml((report.stages || []).map(voicelabStageLabel).join(' → '))}</div>`
+                + [(report.stages || []).map(voicelabStageLabel).join(' → '), langSummary && t('voicelab.language.detected', 'Dataset languages: {summary}', {summary: langSummary})]
+                    .filter(Boolean).map(line => `<div>${escapeHtml(line)}</div>`).join('')
                 + `<div>${escapeHtml(t('voicelab.preflight.dataset', '{narrators} narrators · {sources} source ZIPs · {deduped} deduped ZIPs', {narrators: dataset.narrator_count || 0, sources: dataset.zip_count || 0, deduped: dataset.deduped_count || 0}))}</div>`
                 + `<div>${escapeHtml(t('voicelab.preflight.runtime', '{device} · {vram} GB VRAM free · {disk} GB disk free', {device: runtime.gpu || runtime.device || t('voicelab.preflight.device-unavailable', 'device unavailable'), vram: runtime.free_vram_gb ?? t('voicelab.preflight.unknown', 'unknown'), disk: runtime.free_disk_gb ?? t('voicelab.preflight.unknown', 'unknown')}))}</div>`
                 + (findings ? `<ul class="mb-0 mt-1">${findings}</ul>` : '');
@@ -232,6 +342,9 @@
             try {
                 const preflight = await API.post('/api/voicelab/preflight', body);
                 renderVoicelabPreflight(preflight);
+                if (voicelabLanguages.dir !== (body.zips_dir || '') || (preflight.blockers || []).some(item => String(item.code).startsWith('language_'))) {
+                    voicelabInspect(); // the list below the language must be the one for this folder
+                }
                 if (!preflight.ready) { document.getElementById('voicelab-status').textContent = t('voicelab.start.blocked', 'Preflight blocked the run. Review the checks below and try again.'); return; }
                 const warningText = (preflight.warnings || []).map(item => item.message).join('\n');
                 const prompt = warningText

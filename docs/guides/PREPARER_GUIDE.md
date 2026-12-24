@@ -264,8 +264,7 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ### Optional
 - `--fallback-model PATH` — Backup GGUF model used if `--model` fails to load
 - `--chunk-size SECONDS` — Target duration per chunk in seconds (default: `10.0`)
-- `--lang CODE` — Language code for transcription (default: `en`)
-  - For another language, first do the steps in [Other languages](#other-languages).
+- `--lang CODE`: the language of the recording (default: `en`). Set it for every recording that is not in English. The preparer writes this language on each row of `metadata.jsonl`, and Voice Lab and the Training tab train the voice in it. Before the first run in another language, do the steps in [Other languages](#other-languages).
 - `--output PATH` — Output ZIP path (default: `alexandria_dataset.zip`)
 - `--resume`: go on with this book's unfinished work, and stop if there is none. Without `--resume`, the run goes on with unfinished work that it finds, or starts from scratch
 - `--force`: delete this book's unfinished work and start from scratch
@@ -712,6 +711,11 @@ disagree, and routes the load through ffmpeg (`-ignore_length 1`). The
 24 kHz scratch is streamed straight to disk and the 16 kHz ASR buffer
 is piped into a float32 numpy array. No native-rate intermediate is
 materialised, so peak RAM stays bounded regardless of the audio length.
+
+The 24 kHz scratch file of a recording over 24 hours 51 minutes is itself
+larger than 4 GiB. The preparer writes that file as RF64, so the end of the
+recording stays in the dataset. If an older version already cut the scratch
+file of an unfinished run, `--resume` decodes the recording again.
 
 What you should do: nothing, normally. The fix is automatic when the
 preparer detects the wrap. If you'd rather re-encode the WAV once to

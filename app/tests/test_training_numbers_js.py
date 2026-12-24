@@ -49,6 +49,7 @@ const posts=[],toasts=[],polls=[];
 const context={window:{},t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),escapeHtml:value=>String(value),document:{getElementById(id){return elements[id]||(elements[id]={style:{},innerHTML:'',disabled:false});}},
  API:{post:async(path,data)=>{posts.push({path,data:JSON.parse(JSON.stringify(data))});return{};}},
  showToast(message,kind){toasts.push({message,kind});},pollLoraTraining(value){polls.push(value);}};
+context.getTrainingLanguageQuestion=()=>'';
 vm.runInNewContext(handler,context);
 context.window.startLoraTraining().then(()=>{console.log(JSON.stringify({posts,toasts,polls}));}).catch(error=>{console.error(error);process.exitCode=1;});
 """

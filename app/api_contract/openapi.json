@@ -4135,9 +4135,15 @@
             "type": "integer"
           },
           "language": {
-            "default": "english",
-            "title": "Language",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           },
           "lora_alpha": {
             "default": 128,
@@ -7345,6 +7351,13 @@
             "title": "Candidate Checkpoints",
             "type": "integer"
           },
+          "dataset_languages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Dataset Languages",
+            "type": "object"
+          },
           "device": {
             "anyOf": [
               {
@@ -7363,6 +7376,17 @@
               }
             ],
             "title": "Device"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           },
           "lora_r": {
             "default": 64,
@@ -18954,7 +18978,7 @@
     },
     "/api/voicelab/inspect": {
       "get": {
-        "description": "Preview what a dedup input folder contains so the UI can show readiness.",
+        "description": "Preview what a dedup input folder contains so the UI can show readiness.\n\n``dedup`` says that the run will deduplicate first: the datasets are then the source ZIPs.",
         "operationId": "voicelab_inspect_api_voicelab_inspect_get",
         "parameters": [
           {
@@ -18971,6 +18995,16 @@
                 }
               ],
               "title": "Zips Dir"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dedup",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dedup",
+              "type": "boolean"
             }
           }
         ],

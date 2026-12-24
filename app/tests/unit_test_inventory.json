@@ -15340,6 +15340,7 @@
   ]
   , "test_preparer_batch_outcomes": [
     "tests.test_preparer_batch_outcomes.PreparerBatchOutcomeTests.test_discarded_partial_batch_does_not_count_success_before_fallback"
+    , "tests.test_preparer_batch_outcomes.PreparerBatchOutcomeTests.test_each_clip_carries_the_language_of_the_recording"
     , "tests.test_preparer_batch_outcomes.PreparerBatchOutcomeTests.test_recovered_batch_has_zero_failed_chunks"
     , "tests.test_preparer_batch_outcomes.PreparerBatchOutcomeTests.test_successful_batch_has_only_chunk_outcomes"
     , "tests.test_preparer_batch_outcomes.PreparerBatchOutcomeTests.test_unrecovered_chunk_is_still_counted_and_keeps_raw_text"
@@ -15555,6 +15556,16 @@
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_forged_or_stale_inherited_claim_and_missing_wrapper_fail_before_child"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_ignored_hup_stops_direct_entry_while_queued"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_nested_owner_preserves_retry_resume_and_exit_classification"
+  ]
+  , "test_preparer_rf64_scratch": [
+    "tests.test_preparer_rf64_scratch.LongBookPhaseTests.test_a_run_from_before_the_update_decodes_its_cut_scratch_file_again"
+    , "tests.test_preparer_rf64_scratch.LongBookPhaseTests.test_both_phases_keep_the_end_of_a_long_book_and_pass_its_language_on"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_a_decoder_that_wrapped_the_size_is_repaired_right_away"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_every_reader_reads_full_rf64_scratch_including_tail"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_only_a_header_that_hides_audio_is_repaired"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_property_write_scratch_wav_chooses_rf64_iff_over_threshold"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_threshold_decision_and_byte_identity_under_limit"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_wrong_size_riff_wav_upgrades_to_rf64_and_recovers_full_tail"
   ]
   , "test_preparer_run_manifest": [
     "tests.test_preparer_run_manifest.PreparerRunManifestTests.test_content_and_effective_options_identify_one_run"
@@ -26862,6 +26873,73 @@
   , "test_voicelab_inspect_identity_js": [
     "tests.test_voicelab_inspect_identity_js.VoicelabInspectIdentityJsTests.test_edit_without_new_request_suppresses_stale_result_and_explicit_run_root_is_retained"
     , "tests.test_voicelab_inspect_identity_js.VoicelabInspectIdentityJsTests.test_old_success_or_error_cannot_overwrite_new_directory_or_same_directory_request"
+  ]
+  , "test_voicelab_language": [
+    "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_mixed_language_folder_trains_each_narrator_in_its_own_language"
+    , "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_uncertain_legacy_zip_refuses_silent_english_fallback_unless_overridden"
+    , "tests.test_voicelab_language.EvaluateLoraLanguageTests.test_multilingual_and_not_tested_evaluation_and_english_parity"
+    , "tests.test_voicelab_language.PreparerAndDedupLanguageTests.test_preparer_records_language_in_zip_and_dedup_preserves_it"
+    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_training_tab_routes_expose_dataset_language_and_validate_training_language"
+    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_voicelab_inspect_preflight_and_commands_enforce_language"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_normalization_and_training_language_mapping"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_probes_exist_and_are_distinct_for_all_ten_qwen_languages"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_a_recorded_language_is_trained_tested_and_previewed"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_recorded_language_conflict_is_refused"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_transcript_detection_identifies_all_ten_languages_and_refuses_ambiguous"
+  ]
+  , "test_voicelab_language_page": [
+    "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_menus_start_without_a_language"
+    , "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_page_shows_and_sends_the_language_of_each_dataset"
+  ]
+  , "test_voicelab_language_rules": [
+    "tests.test_voicelab_language_rules.ChoiceTests.test_a_dataset_that_changed_after_the_check_is_checked_again"
+    , "tests.test_voicelab_language_rules.ChoiceTests.test_command_line_choices_are_checked_before_anything_is_trained"
+    , "tests.test_voicelab_language_rules.ChoiceTests.test_the_nearest_choice_wins_and_a_fallback_never_changes_a_known_language"
+    , "tests.test_voicelab_language_rules.ChoiceTests.test_the_page_cannot_send_a_choice_that_would_do_nothing"
+    , "tests.test_voicelab_language_rules.ChoiceTests.test_the_run_history_keeps_counts_and_no_dataset_names"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_a_better_checkpoint_is_tested_in_the_voices_language_and_can_be_promoted"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_a_not_tested_voice_is_looked_at_again_after_new_training"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_each_language_loads_the_model_once"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_earlier_english_results_stay_and_other_changes_are_explained"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_the_old_model_is_gone_before_the_next_language_loads"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_the_reason_for_an_old_result_names_the_setting_that_changed_it"
+    , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_a_finished_voice_keeps_the_language_it_was_trained_in"
+    , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_a_voice_that_is_not_registered_yet_counts_as_trained"
+    , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_an_engine_in_another_language_shares_the_loaded_model"
+    , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_an_interrupted_training_follows_the_choice_of_the_new_run"
+    , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_previews_and_tests_leave_the_loaded_engine_alone"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_choice_for_a_volume_counts_and_never_changes_the_others"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_choice_for_the_merged_file_itself_beats_its_volumes"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_short_volume_follows_the_others"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_volume_too_small_to_change_the_voice_is_named"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_volumes_from_windows_have_the_name_the_page_shows"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_dataset_in_one_wrapping_folder_is_read_like_the_trainer_reads_it"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_label_the_text_clearly_contradicts_is_asked"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_small_share_of_other_lines_is_normal_in_a_book"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_word_nobody_knows_is_asked_and_never_becomes_auto"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_an_archive_nobody_can_read_does_not_break_the_page"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_auto_in_the_dataset_means_that_nobody_knew"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_detection_reads_the_whole_dataset_and_wants_real_evidence"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_names_people_write_are_known"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_neighbours_the_detector_mistakes_for_each_other_are_never_guessed"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_weak_evidence_never_contradicts_a_label"
+    , "tests.test_voicelab_language_rules.TrainerTests.test_the_trainer_started_by_hand_reads_the_dataset_or_stops"
+    , "tests.test_voicelab_language_rules.TrainerTests.test_the_training_tab_registers_a_voice_with_its_language"
+    , "tests.test_voicelab_language_rules.TrainerTests.test_unreadable_metadata_needs_a_choice_and_keeps_it"
+  ]
+  , "test_voicelab_language_table": [
+    "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_a_language_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_a_language_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_auto_for_every_dataset"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_one_language_for_every_dataset"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_without_a_choice"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_with_a_language_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_with_auto_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_without_a_choice_asks_and_trains_nothing"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_training_tab_and_api"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_with_a_language_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_with_auto_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_without_a_choice_asks_and_trains_nothing"
   ]
   , "test_voicelab_log_render_js": [
     "tests.test_voicelab_log_render_js.VoicelabLogRenderJsTests.test_correction_truncation_new_run_and_reattachment_replace_old_text"
