@@ -300,6 +300,9 @@ class PreparerM4aInputTests(unittest.TestCase):
             )
             self.assertTrue(preparer._is_mp3_without_duration_header(str(vbr_noxing)))
             self.assertFalse(preparer._is_mp3_without_duration_header(str(ogg)))
+            # libsndfile stops at its guess of the length, so ffmpeg must read this file.
+            for path, expected in ((vbr_noxing, True), (ogg, False), (ref, False)):
+                self.assertEqual(expected, preparer.needs_ffmpeg_loader(str(path), False, 10.0, "mix"))
             self.assertFalse(preparer._is_mp3_without_duration_header(str(m4a_elst)))
 
             # Even when libsndfile overestimates the Xing-less VBR MP3, warn_if_audio_is_cut stays silent.
@@ -323,6 +326,10 @@ class PreparerM4aInputTests(unittest.TestCase):
             with patch.object(preparer.logger, "warning") as warning:
                 preparer.warn_if_audio_is_cut(10.0, 5.0, str(cut_mp3))
                 warning.assert_called_once()
+                preparer.warn_if_audio_is_cut(1000.0, 991.0, str(cut_mp3))
+                warning.assert_called_once()
+                preparer.warn_if_audio_is_cut(1000.0, 989.0, str(cut_mp3))
+                self.assertEqual(2, warning.call_count)
 
     def test_cut_m4a_warning_reaches_preparer_tab_log(self):
         import core

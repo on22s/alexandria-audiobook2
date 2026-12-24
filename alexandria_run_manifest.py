@@ -279,7 +279,7 @@ def get_run_changes(saved, current):
     """Name the inputs and options that differ. Saved work goes on only if there are none.
 
     The contents of a file count, not its name, so a renamed or moved book keeps its work.
-    The name of the finished ZIP has no effect on the work.
+    The report and the packing of the finished ZIP have no effect on the work.
     """
     if saved == current:
         return []
@@ -293,7 +293,8 @@ def get_run_changes(saved, current):
                 parts[name] = parts[name].get('sha256')
         options = identity.get('options')
         parts.update(options if isinstance(options, dict) else {'options': options})
-        parts.pop('output', None)
+        for name in ('output', 'summary_output', 'val_split', 'zip_max_files'):
+            parts.pop(name, None)
         return parts
 
     before, now, missing = get_parts(saved), get_parts(current), object()
@@ -387,20 +388,44 @@ def _remove_empty_folder(directory):
             directory.rmdir()
 
 
+def _delete_stale_folders(directory):
+    """Delete the decoded audio of a killed run, about 2 GB for a book of 10 hours. The caller holds the run lock."""
+    if directory.is_dir() and not is_link_or_junction(directory):
+        for child in list(directory.iterdir()):
+            if child.name.startswith(STALE_FOLDER_PREFIXES) and not is_link_or_junction(child):
+                shutil.rmtree(child, ignore_errors=True)
+
+
 def _clear_run_folder(directory):
     """Delete what this tool wrote, and the folder too if nothing else is in it. A junction stays."""
     _delete_generated_files(directory)
-    for child in list(directory.iterdir()):
-        if child.name == 'rejected_chunks.jsonl':
-            child.unlink()
-        elif child.name.startswith(STALE_FOLDER_PREFIXES) and not is_link_or_junction(child):
-            shutil.rmtree(child)
+    (directory / 'rejected_chunks.jsonl').unlink(missing_ok=True)
+    _delete_stale_folders(directory)
     _remove_empty_folder(directory)
 
 
-def _move_run_folder(source, target):
+def _copy_run_folder(source, target):
+    """Bring work from another drive. A stop leaves the source complete, and an unfinished copy that is not used."""
+    partial = target.with_name(f'.{target.name}_alexandria_copying')  # Not a name that a user gives to a backup.
     try:
-        os.rename(source, target)
+        shutil.rmtree(partial, ignore_errors=True)
+        shutil.copytree(source, partial, ignore=shutil.ignore_patterns('audio_24k_scratch.wav'))
+        os.rename(partial, target)
+    except OSError:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    with suppress(RunStateError, OSError):
+        _clear_run_folder(source)
+
+
+def _move_run_folder(source, target, *, copy=False):
+    try:
+        try:
+            os.rename(source, target)
+        except OSError as error:
+            if not copy or error.errno != errno.EXDEV:
+                raise
+            _copy_run_folder(source, target)
     except OSError as error:
         raise RunStateError(f'Cannot move the unfinished work in {source} to {target} ({error}). Close the programs '
                             'that use this folder, or move its files to another folder, then start again.') from error
@@ -420,17 +445,19 @@ def _move_work_aside(directory, work):
     return SavedWork(kept, work.identity if work else None, work.clips if work else 0)
 
 
-def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
+def ensure_own_work(temp_dir, identity, *, resume=False, force=False, again=False):
     """Bring this run's unfinished work into temp_dir and move all other work out of the way.
 
     Return whether there is work to go on with, and what to tell the user. The caller holds the
     run lock. Nothing is deleted without force, and force deletes only the work of this audio.
+    With again, the user repeats a finished phase: the old work waits, so that it cannot mix with the new.
     Each move is one rename: after a stop at any point, the next start finds the work of every book.
     """
     directory = Path(temp_dir).absolute()
     if os.path.islink(directory):
         raise RunStateError(f'Work directory must not be a symlink: {directory}')
     messages, locks = [], []
+    _delete_stale_folders(directory)
     try:
         waiting = list_kept_work(directory)
         for start in START_FOLDERS:
@@ -451,11 +478,14 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
             unwanted = [work for work in (here, *waiting) if work is not None and work.is_from(identity)]
             here = None if here in unwanted else here
             waiting = [work for work in waiting if work not in unwanted]
+        elif again:
+            pass
         elif here is not None and here.is_same_run(identity):
             found = here
         else:
             own = [work for work in waiting if work.is_same_run(identity)]
-            found = max(own, key=lambda work: work.clips, default=None)
+            # A stopped --force can leave a record without files. It must not win over a finished transcription.
+            found = max(own, key=lambda work: (work.clips, (work.path / 'asr_segments.json').is_file()), default=None)
         if resume and found is None:
             return False, messages  # ensure_run_manifest() says what is missing. Nothing has moved.
         if found is not here and is_link_or_junction(directory):
@@ -480,7 +510,7 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
                     _clear_run_folder(directory)
                 if directory.exists():
                     _move_work_aside(directory, None)  # Files that this tool did not write.
-                _move_run_folder(found.path, directory)
+                _move_run_folder(found.path, directory, copy=True)
                 waiting.remove(found)
             messages.append(f'Found unfinished work of this book in {found.path} and going on with it. To start over '
                             f'instead, stop, then use --force or delete {directory}.')

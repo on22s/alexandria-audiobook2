@@ -176,6 +176,7 @@ class PreparerConfig(PreparerQualityConfig):
     chunk_size: float = 10.0
     lang: str = "en"
     resume: bool = False
+    force: bool = False
     skip_annotation: bool = False
     source_start: Optional[int] = None
     source_start_text: Optional[str] = None
@@ -415,6 +416,8 @@ async def preparer_start(
             cmd.extend(["--audio-channel", config.audio_channel])
         if config.resume:
             cmd.append("--resume")
+        if config.force:
+            cmd.append("--force")
         if config.model:
             cmd.extend(["--model", config.model])
         if config.fallback_model:

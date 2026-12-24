@@ -571,6 +571,15 @@ def _is_mp3_without_duration_header(path) -> bool:
     return not any(marker in chunk[:1500] for marker in (b"Xing", b"Info", b"VBRI"))
 
 
+def needs_ffmpeg_loader(path, is_oversized, duration, channel) -> bool:
+    """True when libsndfile cannot load this audio completely, or not in memory.
+
+    Without a length header, libsndfile stops at its guess of an MP3's length and drops the rest.
+    """
+    return (is_oversized or duration > 600 or duration <= 0 or channel != "mix"
+            or _is_mp3_without_duration_header(path))
+
+
 # A stream written through a pipe, or joined Ogg files, has no length in its
 # header. libsndfile then reports 2^63-1 frames. No recording lasts a year.
 UNKNOWN_LENGTH_SECONDS = 365 * 24 * 3600
@@ -3654,7 +3663,8 @@ def main():
             needs_work = args.resume or args.phase in ('enrich', 'annotate')
             if args.force and needs_work:
                 parser.error('--force starts from scratch; do not use it with --resume, --phase enrich or --phase annotate')
-            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force)
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
+                                                   again=args.phase == 'asr' and not args.resume)
             for message in messages:
                 logger.warning(f"⚠ {message}")
             args.resume = args.resume or found_work
@@ -3769,7 +3779,7 @@ def main():
             load_t0 = time.monotonic()
             is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
 
-            if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+            if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
                 logger.info("  Using file-backed ffmpeg loader for audio")
                 decode_temp_dir = tempfile.TemporaryDirectory(
                     prefix="alexandria_asr_", dir=temp_dir)
@@ -4040,7 +4050,7 @@ def main():
             if not os.path.exists(audio_24k_path):
                 logger.info(f"▶ Scratch audio not found at {audio_24k_path}, recreating from source...")
                 is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
-                if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+                if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
                     logger.info("  Using file-backed ffmpeg loader for audio")
                     _ffmpeg_decode_to_wav(args.audio, audio_24k_path, 24000, mono=True,
                                           **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))

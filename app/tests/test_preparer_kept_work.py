@@ -22,8 +22,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from hypothesis import example, given, strategies as st
+
 import alexandria_batch_processor as batch
 import alexandria_run_manifest as run_manifest
+from tests import hypothesis_profile  # noqa: F401
 from tests.batch_mock_support import adapt_owner_fixture
 from tests.test_preparer_run_state import preparer
 
@@ -302,6 +305,35 @@ class KeptWorkTests(KeptWorkCase):
             self.assertEqual(expected, run_manifest.get_run_changes(changed, identity()))
             self.assertEqual(expected, run_manifest.get_run_changes(identity(), changed))
 
+    OPTIONS = ("lang", "model", "fallback_model", "min_snr", "chunk_size", "audio_channel", "asr_model_revision", "limit",
+               "diarize", "book_title", "output", "summary_output", "val_split", "zip_max_files")
+
+    @given(before=st.dictionaries(st.sampled_from(OPTIONS), st.integers(0, 2)), after=st.dictionaries(st.sampled_from(OPTIONS), st.integers(0, 2)))
+    @example(before={"lang": 1}, after={"lang": 2})
+    @example(before={"summary_output": 1}, after={"summary_output": 2})
+    def test_every_setting_counts_except_the_report_and_the_packing(self, before, after):
+        saved, current = ({"audio": {"path": path, "sha256": "a"}, "source": None, "options": options}
+                          for path, options in (("/x", before), ("/y", after)))
+        expected = {name for name in before.keys() | after.keys() if before.get(name, -1) != after.get(name, -1)}
+        self.assertEqual(sorted(expected - {"output", "summary_output", "val_split", "zip_max_files"}),
+                         run_manifest.get_run_changes(saved, current))
+
+    def test_a_new_report_path_or_zip_option_still_finds_the_work(self):
+        # corpus_run_report.py gives every run a --summary-output of its own.
+        self.stop_book(self.one, "clip of one", "--summary-output", str(self.root / "run 1.json"))
+        self.assertEqual(0, self.run_alone(self.one, "--summary-output", str(self.root / "run 2.json"),
+                                           "--zip-max-files", "50", "--val-split", "0.2"))
+        self.assertEqual([("annotate", True)], self.phases)
+        self.assertEqual([], list(self.folder.glob("dataset_temp*")))
+
+    def test_a_second_transcription_alone_does_not_mix_with_the_old_clips(self):
+        self.stop_book(self.one, "clip of one")
+        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+            self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr"))
+        self.assertFalse((self.folder / "dataset_temp/sample_0000.wav").exists())
+        self.assertEqual(b"clip of one", (self.get_kept(self.one) / "sample_0000.wav").read_bytes())
+        self.assertIn("also holds unfinished work of this book (clips: 1)", self.log)
+
     def test_several_folders_of_one_book_get_their_own_names_and_the_right_one_goes_on(self):
         for snr in ("1", "2", "3"):
             self.stop_book(self.one, f"snr {snr}", "--min-snr", snr)
@@ -373,6 +405,54 @@ class KeptWorkTests(KeptWorkCase):
                     for audio in (self.two, self.one):
                         self.assertEqual(0, self.run_alone(audio))
                         self.assertEqual([("annotate", True)], self.phases)
+
+    def test_work_on_another_drive_is_copied_and_a_stop_loses_nothing(self):
+        page, real_rename, real_copy = self.project / "app", os.rename, shutil.copytree
+
+        def rename(source, target):
+            if Path(source).parent != Path(target).parent:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real_rename(source, target)
+
+        def stop(*args, **kwargs):
+            real_copy(*args, **kwargs)
+            raise SystemExit("power cut")
+
+        def fill(*args, **kwargs):
+            real_copy(*args, **kwargs)
+            raise shutil.Error("No space left on device")
+
+        self.stop_book(self.one, "clip of one", folder=page)
+        (self.folder / "dataset_temp_copy").mkdir()  # A user's own backup.
+        (self.folder / "dataset_temp_copy/clip.txt").write_text("mine")
+        with patch.object(os, "rename", rename):
+            for copytree, expected in ((stop, "power cut"), (fill, 2)):
+                with patch.object(shutil, "copytree", copytree):
+                    self.assertEqual(expected, self.run_alone(self.one))
+                self.assertEqual({"clip of one"}, self.get_clips(page))
+            self.assertIn("No space left on device", self.log)
+            self.assertEqual(1, self.run_alone(self.one, outcome=LATE))
+            self.assertEqual([("annotate", True)], self.phases)
+            self.assertEqual(({"clip of one"}, set()), (self.get_clips(), self.get_clips(page)))
+            self.assertEqual([], list(self.folder.glob(".dataset_temp*copying")))
+            self.assertEqual("mine", (self.folder / "dataset_temp_copy/clip.txt").read_text())
+
+    def test_an_emptied_record_does_not_win_over_a_finished_transcription(self):
+        self.stop_book(self.one, "clip of one")
+        for name in ("dataset_temp_kept_a", "dataset_temp_kept_b"):
+            shutil.copytree(self.folder / "dataset_temp", self.folder / name)
+            (self.folder / name / "sample_0000.wav").unlink()
+        (self.folder / "dataset_temp_kept_a/asr_segments.json").unlink()
+        shutil.rmtree(self.folder / "dataset_temp")
+        self.assertEqual(0, self.run_alone(self.one))
+        self.assertEqual([("annotate", True)], self.phases)
+
+    def test_the_decoded_audio_of_a_killed_run_is_deleted_at_the_next_start(self):
+        stale = self.folder / "dataset_temp/alexandria_asr_x1"
+        stale.mkdir(parents=True)
+        (stale / "audio_16k.f32").write_bytes(b"decoded")
+        self.assertEqual(1, self.run_alone(self.two, outcome=EARLY))
+        self.assertFalse(stale.exists())
 
     def test_a_folder_that_cannot_move_stops_the_run_and_stays(self):
         for error in (PermissionError(errno.EACCES, "open in another program"), OSError(errno.EXDEV, "another drive")):
@@ -463,10 +543,12 @@ class KeptWorkTests(KeptWorkCase):
             (work / name / "audio.f32").write_bytes(b"decoded")
         (work / "rejected_chunks.jsonl").write_text("{}\n")
         (work / "my notes.txt").write_text("mine")
+        (work / "my folder").mkdir()
+        (work / "my folder/page.txt").write_text("mine")
         self.assertEqual(0, self.run_alone(self.one))
         self.assertEqual([("annotate", True)], self.phases)
         left = [path.relative_to(self.folder).as_posix() for path in self.folder.glob("dataset_temp*/**/*") if path.is_file()]
-        self.assertEqual(["dataset_temp_kept_unknown/my notes.txt"], left)
+        self.assertEqual(["dataset_temp_kept_unknown/my folder/page.txt", "dataset_temp_kept_unknown/my notes.txt"], sorted(left))
 
     def test_a_pre_scan_leaves_no_kept_folders(self):
         identity = {"audio": {"path": "a", "sha256": "abc"}, "source": None, "options": {"alignment_report": "r.json"}}
