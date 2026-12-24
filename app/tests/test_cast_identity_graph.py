@@ -229,6 +229,10 @@ PARTS = {
         ["TOBY|TOBIAS|MILES|MILEY"], [f"{GUARD}|TOBY|TOBIAS|MILES|MILEY"], 1),
     "a relative whose family name leads the row": (
         ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["TOBY HART"])]], [], ["CLARA HART", "TOBY HART"], 0),
+    "a relative before the build knows a full name": (
+        ENGLISH, [[("TOBY", ["HART"])], [("HART", ["CLARA HART"])]], [], ["TOBY", "CLARA HART"], 0),
+    "a family name and then the full name of the same person": (
+        ENGLISH, [[("TOBY", ["HART"])], [("HART", ["TOBY HART"])]], [], ["TOBY|HART|TOBY HART"], 0),
     "a new relative behind a title": (
         ENGLISH, [[("THE DOCTOR", ["MABEL", "MR. HART"]), ("TOBY", ["TOBY HART", "HART"])], [("THE DOCTOR", ["HART", "CLARA HART", "MR. HART"])]],
         [], ["THE DOCTOR", "MABEL|MR. HART", "TOBY|TOBY HART", "CLARA HART"], 1),
@@ -288,8 +292,8 @@ WHOLE = {
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
     "two groups with one name": (ENGLISH, [("THE GUARDS", ["MABEL"]), ("THE SOLDIERS", ["MABEL"])], ["THE GUARDS", "THE SOLDIERS"], ["MABEL"]),
     "a group of two people who have no other row": (ENGLISH, [("THE GUARDS", ["TOBY", "MILES"])], ["THE GUARDS"], ["TOBY", "MILES"]),
-    "a group and a person who has another name": (     # LOUIS is Edward's, so only MILES needs a row.
-        ENGLISH, [("THE GUARDS", ["LOUIS", "MILES"]), ("EDWARD BELL", ["LOUIS"])], ["THE GUARDS", "EDWARD BELL"], ["MILES"]),
+    "a group and a person who has another name": (     # LOUIS is Edward's, so only the other two need a row.
+        ENGLISH, [("THE GUARDS", ["LOUIS", "MILES", "LIONEL"]), ("EDWARD BELL", ["LOUIS"])], ["THE GUARDS", "EDWARD BELL"], ["MILES", "LIONEL"]),
     "a short name of a person with a row": (ENGLISH, [("EDWARD BELL", ["NED"]), (GUARD, ["NED"])], ["EDWARD BELL", GUARD], []),
     "a family name of a person with a row": (ENGLISH, [("THE OLD MAN", ["HART"]), (GUARD, ["HART"]), ("TOBY", ["HART"])], ["THE OLD MAN", GUARD, "TOBY"], []),
     "a pronoun": (write_text("我, 老板, 老太太", "{}说道。"), [("老板", ["我"]), ("老太太", ["我"])], ["老板", "老太太"], []),
