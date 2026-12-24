@@ -1094,11 +1094,13 @@ class IsolatedAppSessionTests(unittest.TestCase):
         module.__file__ = str(app_dir / "rules_later_module.py")
         module.LEDGER = real
         module.PROGRAM_FILE = str(app_dir / "static" / "index.html")
+        module.NEIGHBOUR = neighbour = os.path.join(core.DATA_DIR + "-old", "ledger.json")
         with patch.dict(sys.modules, {module.__name__: module}):
             session = IsolatedAppSession()
             try:
                 self.assertEqual(str(session.data_dir / "ab_test_runtime" / "ledger.json"), module.LEDGER)
                 self.assertEqual(str(app_dir / "static" / "index.html"), module.PROGRAM_FILE)
+                self.assertEqual(neighbour, module.NEIGHBOUR)
             finally:
                 session.close()
         self.assertEqual(real, module.LEDGER)
@@ -1141,6 +1143,7 @@ class IsolatedAppSessionTests(unittest.TestCase):
                 (lambda: subprocess.run([sys.executable, "-c", f"open({str(book)!r}, 'w').write('x')"], check=True), False),
                 (book.read_bytes, False),
                 (lambda: os.makedirs(book.parent, exist_ok=True), False),
+                (Path(folder, "__pycache__").mkdir, False),
                 (lambda: (book.parent / "gone.json").unlink(missing_ok=True), False),
                 (lambda: book.write_text("y", encoding="utf-8"), True),
                 (lambda: os.replace(book, book.with_suffix(".bak")), True),
@@ -1154,6 +1157,33 @@ class IsolatedAppSessionTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "wrote outside its temp folder"):
                         session.close()
                 else:
+                    session.close()
+
+    def test_a_temporary_folder_inside_the_data_folder_is_not_real_data(self):
+        """If this breaks, a run with TMPDIR in the checkout is red: Hypothesis writes its cache there."""
+        import core
+        with tempfile.TemporaryDirectory() as folder, patch.object(core, "DATA_DIR", folder):
+            real = os.path.join(folder, "book.json")
+
+            def get_book(path=real):
+                return path
+
+            modules = {}
+            for name in ("rules_first_module", "rules_second_module"):  # both see the same function
+                modules[name] = types.ModuleType(name)
+                modules[name].__file__ = os.path.join(os.path.dirname(os.path.abspath(core.__file__)), name + ".py")
+                modules[name].get_book = get_book
+            temp_dir = os.path.join(folder, "tmp")
+            os.mkdir(temp_dir)
+            with patch.object(tempfile, "tempdir", temp_dir), patch.dict(sys.modules, modules):
+                session = IsolatedAppSession()
+                moved = get_book()
+                Path(temp_dir, "cache").write_text("x", encoding="utf-8")
+                session.close()
+                self.assertEqual(str(session.data_dir / "book.json"), moved)
+                session = IsolatedAppSession()
+                Path(folder, "chunks.json").write_text("[]", encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "wrote outside its temp folder"):
                     session.close()
 
     def test_a_failed_setup_gives_the_real_paths_back(self):

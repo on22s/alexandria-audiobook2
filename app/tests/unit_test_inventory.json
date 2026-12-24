@@ -16323,6 +16323,7 @@
     , "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_uses_shared_hypothesis_profile"
     , "tests.test_property_rules_state_machines.IsolatedAppSessionTests.test_a_failed_setup_gives_the_real_paths_back"
     , "tests.test_property_rules_state_machines.IsolatedAppSessionTests.test_a_later_module_with_its_own_data_path_is_isolated_and_restored"
+    , "tests.test_property_rules_state_machines.IsolatedAppSessionTests.test_a_temporary_folder_inside_the_data_folder_is_not_real_data"
     , "tests.test_property_rules_state_machines.IsolatedAppSessionTests.test_only_a_write_of_this_process_to_a_real_path_is_reported"
     , "tests.test_property_rules_state_machines.IsolatedAppSessionTests.test_settings_and_uploads_beside_the_program_are_isolated"
     , "tests.test_property_rules_state_machines.SavedBooksMachineWalkTests.test_save_load_stale_token_and_delete_loaded_book_refusals"

@@ -209,8 +209,12 @@ class IsolatedAppSession:
             seed_fn(self.data_dir)
 
         app_dir = os.path.dirname(os.path.abspath(core.__file__))
+        # A temporary folder inside the data folder holds no real data (this session's folder, Hypothesis's cache): it stays.
+        temp_dir, real_data_dir = (os.path.normcase(os.path.abspath(path)) for path in (tempfile.gettempdir(), core.DATA_DIR))
+        own_dir = tempfile.gettempdir() if temp_dir != real_data_dir and _is_in(temp_dir, real_data_dir) else self.data_dir
         # If the data folder is the checkout, as in CI, the settings and the uploads are in app/, beside the program.
         places = [(os.path.normcase(os.path.abspath(real)), private) for real, private in (
+            (own_dir, own_dir),
             (core.CONFIG_PATH, self.data_dir / "config.json"),
             (core.UPLOADS_DIR, self.data_dir / "uploads"),
             (core.DATA_DIR, self.data_dir),
@@ -334,7 +338,7 @@ class IsolatedAppSession:
         logging.disable(self._saved_log_disable)
 
     def record_write(self, path: str) -> None:
-        if self._move(path) != path and not _is_in(path, str(self.data_dir)) and "__pycache__" not in path:
+        if os.path.normcase(self._move(path)) != path and "__pycache__" not in path:
             self._real_writes.append(path)
 
     def close(self) -> None:
