@@ -1895,11 +1895,9 @@ class RouteRedactionTests(unittest.TestCase):
             }
             base_out = preparer.secure_filename('Zq7 Out/dataset.zip')
             stem, ext = os.path.splitext(base_out)
-            existing = [SimpleNamespace(name=base_out, is_file=lambda: True)] + [
-                SimpleNamespace(name=f'{stem}_{n}{ext}', is_file=lambda: True) for n in range(1, 1002)
-            ]
-            with patch.object(preparer.os, 'scandir', return_value=existing):
-                response = client.post('/api/preparer/batch/start', json=payload)
+            for name in [base_out, *(f'{stem}_{n}{ext}' for n in range(1, 1002))]:
+                (outputs / name).touch()
+            response = client.post('/api/preparer/batch/start', json=payload)
 
             self.assertEqual(200, response.status_code, response.text)
             logs = '\n'.join(state['batch_preparer']['logs'])
