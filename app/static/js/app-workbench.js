@@ -2404,6 +2404,27 @@
         }
 
         // List/download the dataset ZIPs produced by completed preparer runs.
+        // The browser can restore an old choice that this computer cannot run.
+        async function loadPreparerSpeakerPackages() {
+            let missing = [];
+            try {
+                missing = (await API.get('/api/preparer/speaker_packages')).missing || [];
+            } catch (e) {
+                console.warn('The packages of the Preparer are unknown', e);
+            }
+            const select = document.getElementById('prep-diarization-mode');
+            for (const option of select.options) {
+                option.disabled = missing.length > 0 && option.value !== 'off';
+            }
+            if (missing.length) {
+                select.value = 'off';
+                select.setAttribute('aria-describedby', 'prep-diarization-missing');
+            } else {
+                select.removeAttribute('aria-describedby');
+            }
+            document.getElementById('prep-diarization-missing').hidden = !missing.length;
+        }
+
         async function loadPreparerOutputs() {
             const el = document.getElementById('preparer-outputs');
             if (!el) { return; }

@@ -1,4 +1,5 @@
 """The Preparer says what is missing for a language or for speaker detection before any long step (#3859, #3829)."""
+import asyncio
 from contextlib import ExitStack
 import json
 import os
@@ -17,6 +18,8 @@ import numpy as np
 import alexandria_preparer_rocm_compatible as preparer
 import preparer_speaker_packages
 import whisper_cpp_runtime
+from routers import preparer as routes
+from tests.test_preparer_batch_settings import RouteCase
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGLISH, MULTILINGUAL, LARGE_V3 = 51864, 51865, 51866  # Read from the real model files.
@@ -180,7 +183,7 @@ class MissingModelMessageTests(SpeechCase):
         self.assertNotIn("Pinokio", "\n".join(logs.output))
 
 
-class EarlyStopTests(SpeechCase):
+class MainCase(SpeechCase):
     """The real main(). Only the phases that it would start are stand-ins."""
 
     def setUp(self):
@@ -208,13 +211,15 @@ class EarlyStopTests(SpeechCase):
             preparer.main()
         for lock in locks:
             os.close(lock)
-        code = stopped.exception.code
-        printed = "".join(str(call.args[0]) for call in stderr.write.call_args_list)
-        return code, phases, printed if code == 2 else "\n".join(logs.output)
+        # argparse writes to stderr only.
+        self.assertEqual([], stderr.write.call_args_list)
+        return stopped.exception.code, phases, "\n".join(logs.output)
 
+
+class EarlyStopTests(MainCase):
     def test_a_language_without_a_model_stops_before_the_first_phase(self):
         code, phases, text = self.run_main("--lang", "ja")
-        self.assertEqual((1, []), (code, phases))
+        self.assertEqual((2, []), (code, phases))
         self.assertIn("cannot transcribe Japanese (ja)", text)
         write_model(self.models / "ggml-small.bin", MULTILINGUAL)
         self.assertEqual((9, ["asr"]), self.run_main("--lang", "ja")[:2])
@@ -225,7 +230,7 @@ class EarlyStopTests(SpeechCase):
             for token in ("token", ""):
                 with self.subTest(option=option, token=token):
                     code, phases, text = self.run_main(option, token=token)
-                    self.assertEqual((2 if not token else 1, []), (code, phases))
+                    self.assertEqual((2, []), (code, phases))
                     self.assertEqual(1, text.count("Speaker detection needs pyannote.audio."))
                     self.assertIn("click Update in Pinokio", text)
                     self.assertNotIn("skipped", text)
@@ -241,7 +246,7 @@ class EarlyStopTests(SpeechCase):
         self.missing = ["pyannote.audio"]
         for options in (["--lang", "ja"], ["--diarize"], ["--phase", "asr", "--lang", "ja"]):
             with self.subTest(options=options):
-                self.assertEqual((1, []), self.run_main("--force", *options)[:2])
+                self.assertEqual((2, []), self.run_main("--force", *options)[:2])
                 self.assertEqual("{}", transcript.read_text())
         self.assertEqual((9, ["asr"]), self.run_main("--force")[:2])
         self.assertFalse(transcript.exists())
@@ -283,6 +288,93 @@ class SpeakerPackageTests(unittest.TestCase):
         with patch.dict(sys.modules, {"pyannote": None, "pyannote.audio": None}), \
                 self.assertRaisesRegex(RuntimeError, "pyannote.audio does not load: .+"):
             preparer.diarize_audio("book.wav", "token")
+
+
+class SpeakerPackagesPageTests(RouteCase):
+    """The page and both start routes ask the Python that will run the Preparer."""
+
+    def ask(self, interpreter):
+        with patch.object(routes, "BASE_DIR", str(ROOT / "app")), \
+                patch.object(routes, "_resolve_preparer_interpreter", return_value=interpreter):
+            answer = self.client.get("/api/preparer/speaker_packages")
+        self.assertEqual(200, answer.status_code, answer.text)
+        return answer.json()
+
+    def test_the_route_answers_for_the_python_of_the_preparer(self):
+        self.assertEqual({"missing": preparer_speaker_packages.get_missing_speaker_packages()}, self.ask(sys.executable))
+        with self.assertLogs(routes.logger, "WARNING"):
+            self.assertEqual({"missing": None}, self.ask(str(self.root / "no-python")))
+        for printed in ("", "{}", "no json"):
+            with self.subTest(printed=printed), patch.object(
+                    routes.subprocess, "run", return_value=SimpleNamespace(stdout=printed)):
+                self.assertEqual({"missing": None}, self.ask("python"))
+
+    def test_a_start_that_must_fail_is_refused_before_an_upload_is_kept(self):
+        for missing, allowed in ((["pyannote.audio"], False), (["intervaltree"], False), ([], True), (None, True)):
+            for choice in ("diarize", "auto_detect_speakers", None):
+                settings = {"model": "model.gguf", "hf_token": "token", **({choice: True} if choice else {})}
+                for post in (lambda: self.post_single("one.wav", settings), lambda: self.post_batch(["one.wav"], settings)):
+                    with self.subTest(missing=missing, choice=choice), \
+                            patch.object(routes, "get_missing_preparer_packages", return_value=missing) as probe:
+                        self.runs.clear()
+                        answer = post()
+                        self.assertEqual(1 if choice else 0, probe.call_count)
+                        if allowed or choice is None:
+                            self.assertEqual((200, 1), (answer.status_code, len(self.runs)), answer.text)
+                            for upload in Path(self.uploads).iterdir():
+                                upload.unlink()
+                        else:
+                            self.assertEqual(503, answer.status_code)
+                            self.assertIn("Speaker detection is not available", answer.json()["detail"])
+                            self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
+
+    def test_the_page_turns_the_choices_off_and_says_why(self):
+        static = ROOT / "app/static"
+        source = (static / "js/app-workbench.js").read_text(encoding="utf-8")
+        start = source.index("async function loadPreparerSpeakerPackages(")
+        function = source[start:source.index("async function loadPreparerOutputs(")]
+        result = subprocess.run(["node", "-e", """
+const run = async (answer, chosen) => {
+  const select = {value: chosen, options: ['off', 'auto', 'full'].map(value => ({value, disabled: false})), attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }};
+  const note = {hidden: true}, console = {warn() {}};
+  const document = {getElementById: id => ({'prep-diarization-mode': select, 'prep-diarization-missing': note})[id]};
+  const API = {get: async url => { if (url !== '/api/preparer/speaker_packages' || !answer) { throw Error('no answer'); } return answer; }};
+  FUNCTION
+  await loadPreparerSpeakerPackages();
+  const first = [select.value, select.options.map(option => option.disabled), note.hidden, {...select.attributes}];
+  answer = {missing: []};
+  await loadPreparerSpeakerPackages();
+  return [first, [select.options.some(option => option.disabled), note.hidden, {...select.attributes}]];
+};
+(async () => console.log(JSON.stringify([
+  await run({missing: ['pyannote.audio']}, 'auto'), await run({missing: []}, 'full'), await run({missing: null}, 'auto'),
+  await run(null, 'full')])))();
+""".replace("FUNCTION", function)], capture_output=True, text=True, timeout=30)
+        self.assertEqual("", result.stderr)
+        ready = [False, True, {}]
+        self.assertEqual([
+            [["off", [False, True, True], False, {"aria-describedby": "prep-diarization-missing"}], ready],
+            [["full", [False, False, False], True, {}], ready],
+            [["auto", [False, False, False], True, {}], ready],
+            [["full", [False, False, False], True, {}], ready]], json.loads(result.stdout))
+        core = (static / "js/app-core.js").read_text(encoding="utf-8")
+        opened = core.split("selectedLink.dataset.tab === 'preparer'")[1].split("} else if")[0]
+        self.assertIn("loadPreparerSpeakerPackages();", opened)
+
+    def test_the_page_and_the_server_say_the_same_in_every_language(self):
+        with self.assertRaises(routes.AppError) as refused, \
+                patch.object(routes, "get_missing_preparer_packages", return_value=["pyannote.audio"]):
+            asyncio.run(routes.ensure_preparer_speaker_packages(routes.PreparerSettings(diarize=True), "python"))
+        page = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+        note = page.split('id="prep-diarization-missing" ')[1].split("</div>")[0]
+        self.assertEqual(f'hidden data-i18n="{refused.exception.message_key}">{refused.exception.detail}', note)
+        texts = {json.loads((ROOT / f"app/static/i18n/ui.{language}.json").read_text(encoding="utf-8"))[
+            refused.exception.message_key] for language in ("en", "zh-CN", "ja", "es-419")}
+        self.assertEqual(4, len(texts))
+        for text in texts:
+            for word in ("pyannote.audio", "intervaltree", "Linux", "AMD", "Update", "Pinokio"):
+                self.assertIn(word, text)
 
 
 if __name__ == "__main__":

@@ -3144,12 +3144,21 @@
     "methods": [
       "GET"
     ],
+    "name": "preparer_speaker_packages",
+    "path": "/api/preparer/speaker_packages",
+    "type": "APIRoute"
+  },
+  {
+    "index": 351,
+    "methods": [
+      "GET"
+    ],
     "name": "preparer_list_outputs",
     "path": "/api/preparer/list",
     "type": "APIRoute"
   },
   {
-    "index": 351,
+    "index": 352,
     "methods": [
       "GET"
     ],
@@ -3158,7 +3167,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 352,
+    "index": 353,
     "methods": [
       "POST"
     ],
@@ -3167,7 +3176,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 353,
+    "index": 354,
     "methods": [
       "POST"
     ],
@@ -3176,7 +3185,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 354,
+    "index": 355,
     "methods": [
       "POST"
     ],
@@ -3185,7 +3194,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 355,
+    "index": 356,
     "methods": [
       "GET"
     ],
@@ -3194,7 +3203,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 356,
+    "index": 357,
     "methods": [
       "GET"
     ],
@@ -3203,7 +3212,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 357,
+    "index": 358,
     "methods": [
       "POST"
     ],
@@ -3212,7 +3221,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 358,
+    "index": 359,
     "methods": [
       "GET"
     ],
@@ -3221,7 +3230,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 359,
+    "index": 360,
     "methods": [
       "POST"
     ],
@@ -3230,7 +3239,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 360,
+    "index": 361,
     "methods": [
       "GET"
     ],
@@ -3239,7 +3248,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 361,
+    "index": 362,
     "methods": [
       "POST"
     ],
@@ -3248,7 +3257,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 362,
+    "index": 363,
     "methods": [
       "POST"
     ],
@@ -3257,7 +3266,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 363,
+    "index": 364,
     "methods": [
       "POST"
     ],
@@ -3266,7 +3275,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 364,
+    "index": 365,
     "methods": [
       "POST"
     ],
@@ -3275,7 +3284,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 365,
+    "index": 366,
     "methods": [
       "POST"
     ],
@@ -3284,7 +3293,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 366,
+    "index": 367,
     "methods": [
       "POST"
     ],
@@ -3293,7 +3302,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 367,
+    "index": 368,
     "methods": [
       "POST"
     ],
@@ -3302,7 +3311,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 368,
+    "index": 369,
     "methods": [
       "GET"
     ],
@@ -3311,7 +3320,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 369,
+    "index": 370,
     "methods": [
       "GET"
     ],
@@ -3320,7 +3329,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 370,
+    "index": 371,
     "methods": [
       "POST"
     ],
@@ -3329,7 +3338,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 371,
+    "index": 372,
     "methods": [
       "GET"
     ],
@@ -3338,7 +3347,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 372,
+    "index": 373,
     "methods": [
       "GET"
     ],
@@ -3347,7 +3356,7 @@
     "type": "APIRoute"
   },
   {
-    "index": 373,
+    "index": 374,
     "methods": [
       "POST"
     ],

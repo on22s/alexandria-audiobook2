@@ -3812,6 +3812,7 @@
                                 <option value="auto" data-i18n="preparer.diarization.auto">Auto-detect multiple speakers</option>
                                 <option value="full" data-i18n="preparer.diarization.full">Always diarize</option>
                             </select>
+                            <div class="form-text" id="prep-diarization-missing" hidden data-i18n="error.preparer.missing_speaker_packages">Speaker detection is not available: the Preparer does not have all the packages for it (pyannote.audio and intervaltree). On Linux with an AMD card, click Update in Pinokio to add them. On other computers, the installer cannot add them yet. Leave Speaker Diarization off.</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" for="prep-hf-token" data-i18n="preparer.hf.label">Hugging Face Token</label>

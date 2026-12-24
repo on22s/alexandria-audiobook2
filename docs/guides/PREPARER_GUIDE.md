@@ -668,6 +668,18 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - Informational warning from PyTorch — AMD ROCm doesn't support that memory optimization. PyTorch falls back to standard allocation. No action needed.
 
+### `The installed speech models know only English`
+- Do the steps in [Other languages](#other-languages).
+
+### `Speaker detection needs pyannote.audio`
+- On Linux with an AMD card, click **Update** in Pinokio. In a terminal, start the Preparer with `preparer_env/bin/python`.
+- On other computers, start again without speaker detection.
+
+### `Invalid ZIP publication journal` or `Invalid ZIP volume manifest`
+An earlier run stopped, for example because of a power cut, and the record of its ZIP files is empty or damaged. The Preparer finds this before it starts to work, and it changes no file.
+- Move the files that the message names to another folder, and start again. The folder `.<name>.zip.volumes-stage-...` can hold ZIP files of the earlier dataset, so do not delete it.
+- In a batch, only this book stops. The other books go on.
+
 ### The run starts over, or goes on with old work
 - If a run starts over, the log names the folder with the old work and what changed, for example `(min_snr)`. To go on with the old work, use the old settings.
 - To start from scratch, pass `--force`.

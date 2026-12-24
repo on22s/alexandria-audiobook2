@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import signal
+import subprocess
 import uuid
 from typing import List, Optional, Literal
 from urllib.parse import unquote
@@ -299,6 +300,32 @@ def ensure_preparer_settings(config: PreparerSettings) -> None:
         )
 
 
+def get_missing_preparer_packages(interpreter: str) -> Optional[List[str]]:
+    """Ask the Python that will run the Preparer (#3829). None means no answer, and that stops nothing."""
+    try:
+        result = subprocess.run([interpreter, os.path.join(BASE_DIR, "preparer_speaker_packages.py")],
+                                capture_output=True, text=True, timeout=20, check=True,
+                                env=get_preparer_subprocess_env(None))
+        missing = json.loads(result.stdout)
+        return missing if isinstance(missing, list) else None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        logger.warning("The packages of the Preparer's Python are unknown: %s", error)
+        return None
+
+
+async def ensure_preparer_speaker_packages(config: PreparerSettings, interpreter: str) -> None:
+    """Refuse speaker detection that must fail. The page can be older than the environment."""
+    if ((config.diarize or config.auto_detect_speakers)
+            and await asyncio.to_thread(get_missing_preparer_packages, interpreter)):
+        raise AppError(
+            503,
+            "Speaker detection is not available: the Preparer does not have all the packages for it (pyannote.audio "
+            "and intervaltree). On Linux with an AMD card, click Update in Pinokio to add them. On other computers, "
+            "the installer cannot add them yet. Leave Speaker Diarization off.",
+            key="error.preparer.missing_speaker_packages",
+        )
+
+
 def _get_preparer_path_error(interpreter: str, config: PreparerSettings) -> Optional[HTTPException]:
     return _revalidate_voicelab_paths(
         (interpreter, "preparer_python"),
@@ -412,6 +439,7 @@ async def preparer_start(
     ensure_preparer_settings(config)
 
     interpreter = _resolve_preparer_interpreter()
+    await ensure_preparer_speaker_packages(config, interpreter)
     check_global_gpu_lock("preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 2.0)
@@ -557,6 +585,12 @@ async def preparer_cancel():
     return _apply_preparer_cancel("preparer", "No preparer is currently running.")
 
 
+@router.get("/api/preparer/speaker_packages")
+def preparer_speaker_packages():
+    """Say which packages for speaker detection the Preparer lacks. null means that this is unknown."""
+    return {"missing": get_missing_preparer_packages(_resolve_preparer_interpreter())}
+
+
 @router.get("/api/preparer/list")
 async def preparer_list_outputs():
     """List completed dataset ZIP files available for download."""
@@ -650,6 +684,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
         _reject_nul_filename(task.audio_filename, "Invalid audio filename")
         _reject_nul_filename(task.output_filename, "Invalid output filename")
     interpreter = _resolve_preparer_interpreter()
+    await ensure_preparer_speaker_packages(request, interpreter)
     check_global_gpu_lock("batch_preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 5.0)

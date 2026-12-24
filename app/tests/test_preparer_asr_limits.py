@@ -87,6 +87,7 @@ class PreparerAsrLimitTests(unittest.TestCase):
                          patch.object(preparer,'diarize_audio',side_effect=diarize), \
                          patch.object(preparer,'TRANSFORMERS_WHISPER_AVAILABLE',True), \
                          patch.object(preparer,'WHISPER_CPP_AVAILABLE',True), \
+                         patch.object(preparer,'get_missing_speaker_packages',return_value=[]), \
                          patch.object(preparer,'transcribe_with_wav2vec2',side_effect=primary), \
                          patch.object(preparer,'transcribe_with_whisper_cpp',side_effect=fallback), \
                          contextlib.redirect_stdout(io.StringIO()):

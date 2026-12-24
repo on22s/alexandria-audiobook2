@@ -128,7 +128,7 @@ sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
 from preparer_speaker_packages import get_missing_speaker_packages
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
-from alexandria_zip_publication import apply_zip_volume_set
+from alexandria_zip_publication import apply_zip_volume_set, ensure_zip_output_ready
 from alexandria_run_manifest import (
     LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
@@ -3730,19 +3730,25 @@ def main():
         parser.error("--skip-annotation is not implemented; omit it and provide --model")
     if args.alignment_report and (args.phase != 'asr' or not args.source):
         parser.error('--alignment-report requires --phase asr and --source')
-    detect_speakers = args.auto_detect_speakers or args.diarize
-    if detect_speakers and not args.hf_token:
-        parser.error(get_missing_speaker_packages_message()
-                     or "Speaker diarization requires --hf-token or the HF_TOKEN environment variable")
+    def refuse(message):
+        """Stop like parser.error(), but without its long list of options, and also write the log file."""
+        for line in message.splitlines():
+            logger.critical(line)
+        sys.exit(2)
 
     def ensure_transcription_can_run():
         """Stop before the first long step if this installation cannot finish the transcription."""
         problem = (get_missing_speech_model_message(args.lang)
                    or (get_missing_speaker_packages_message() if detect_speakers else None))
         if problem:
-            for line in problem.splitlines():
-                logger.critical(line)
-            sys.exit(1)
+            refuse(problem)
+
+    detect_speakers = args.auto_detect_speakers or args.diarize
+    if detect_speakers and not args.hf_token:
+        missing = get_missing_speaker_packages_message()
+        if missing:
+            refuse(missing)  # A token would not help.
+        parser.error("Speaker diarization requires --hf-token or the HF_TOKEN environment variable")
 
     needs_annotation_model = args.phase != "asr"
     if needs_annotation_model and not args.model:
@@ -3771,6 +3777,11 @@ def main():
                     f"(was: {args.output})")
         args.output = derived_output
 
+    if args.phase in (None, 'annotate'):
+        try:
+            ensure_zip_output_ready(args.output)
+        except (RunStateError, OSError) as error:
+            refuse(str(error))
     # --force deletes the old work, so this check comes first. Without it, the work can hold a finished
     # transcription, which needs neither a speech model nor pyannote.
     if args.phase == 'asr' or (args.phase is None and args.force):

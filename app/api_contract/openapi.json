@@ -14329,6 +14329,23 @@
         "summary": "Preparer List Outputs"
       }
     },
+    "/api/preparer/speaker_packages": {
+      "get": {
+        "description": "Say which packages for speaker detection the Preparer lacks. null means that this is unknown.",
+        "operationId": "preparer_speaker_packages_api_preparer_speaker_packages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Preparer Speaker Packages"
+      }
+    },
     "/api/preparer/start": {
       "post": {
         "description": "Upload audio (and optionally a source EPUB/TXT) and run the preparer\nto generate a voice training dataset.",

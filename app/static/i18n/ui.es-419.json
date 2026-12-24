@@ -1430,6 +1430,7 @@
   "error.preparer.missing_runtime": "El preparador necesita un intérprete con torch y llama-cpp; vuelve a ejecutar Install para crear preparer_env.",
   "error.preparer.missing_model": "Escribe la ruta del modelo GGUF principal en Avanzado. El preparador lo necesita para cada libro.",
   "error.preparer.missing_script": "El preparador no está instalado; vuelve a ejecutar Install.",
+  "error.preparer.missing_speaker_packages": "La separación de hablantes no está disponible: el preparador no tiene todos los paquetes que necesita para ella (pyannote.audio e intervaltree). En Linux con una tarjeta AMD, haz clic en Update en Pinokio para agregarlos. En otras computadoras, el instalador todavía no puede agregarlos. Deja Diarización de hablantes en Desactivado.",
   "error.preparer.zip_unavailable": "No se pudo publicar el ZIP del conjunto de datos de forma segura; revisa el registro del servidor e inténtalo de nuevo.",
   "error.prompts.saved_unescaped_braces": "El preajuste de prompt guardado \"{preset}\" ({step}) tiene llaves simples ({ y }) que no son un marcador admitido ({allowed}). Abre Configuración, duplica las llaves de cualquier ejemplo de JSON como {{ y }} (o vuelve a Predeterminado), guarda la configuración e inténtalo de nuevo.",
   "error.prompts.step.single_pass": "una sola pasada",

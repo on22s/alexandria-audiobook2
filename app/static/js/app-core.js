@@ -1053,6 +1053,7 @@
                 dsbLoadProjects(dsbCurrentProject);
             } else if (selectedLink.dataset.tab === 'preparer') {
                 loadPreparerOutputs();
+                loadPreparerSpeakerPackages();
             } else if (selectedLink.dataset.tab === 'voicelab') {
                 loadVoicelabConfig();
                 voicelabInspect();
