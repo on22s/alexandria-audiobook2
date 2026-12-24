@@ -50,8 +50,8 @@ def continued(text):
     return pq._paired_quote_intervals(text, 0, len(text), marks), marks
 
 
-def get_main_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
-    """The Auto reading of every build before #2735: strict pairing, else no spans."""
+def get_main_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None, **_later_options):
+    """The Auto reading of every build before #2735: strict pairing, else no spans, and none of the later options."""
     paired = pq._paired_quote_intervals(text, 0, len(text))
     spans = None if paired is None else pq._get_auto_quote_spans(
         text, paired, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink)
