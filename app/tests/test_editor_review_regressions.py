@@ -46,6 +46,46 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual('words 1', rows[1]['text'])
                     self.assertIsNone(pm.restore_chunk(1, rows[1]))
 
+    async def test_undo_restores_deleted_failed_line_with_path_in_error(self):
+        cases = (
+            ("posix", "NARRATOR", "Reference clip /srv/made-up/voice.wav is gone.",
+             "Reference clip voice.wav is gone."),
+            ("windows", "NARRATOR", r"Reference clip C:\Users\alice\voices\clip.wav is gone.",
+             "Reference clip clip.wav is gone."),
+            ("slash_speaker", "Guard/Soldier", "Guard/Soldier clip /srv/made-up/voice.wav is gone.",
+             "Guard/Soldier clip voice.wav is gone."),
+        )
+        for label, speaker, raw_error, expected_browser_error in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                pm = ProjectManager(folder)
+                pm.save_chunks([
+                    {'id': 0, 'uid': 'u0', 'speaker': speaker, 'text': 'The lamp went out.',
+                     'instruct': '', 'status': 'error', 'audio_path': None, 'error': raw_error},
+                    {'id': 1, 'uid': 'u1', 'speaker': 'NARRATOR', 'text': 'The rain began.',
+                     'instruct': '', 'status': 'pending', 'audio_path': None},
+                ])
+                (root / 'state.json').write_text(json.dumps({'active_book_id': 'book-a', 'book_generation': 'gen-a'}))
+                app = FastAPI()
+                app.include_router(editor.router)
+                with patch.object(editor, 'project_manager', pm), \
+                     patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                     patch.object(editor, 'check_global_gpu_lock'), \
+                     patch.object(editor, '_deleted_chunk_receipts', {}):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+                        deleted = (await client.delete('/api/chunks/0')).json()
+                        self.assertEqual(expected_browser_error, deleted['deleted']['error'])
+                        tampered = {'chunk': {**deleted['deleted'], 'error': 'Altered error.'},
+                                    'at_index': 0, 'undo_token': deleted['undo_token']}
+                        self.assertEqual(409, (await client.post('/api/chunks/restore', json=tampered)).status_code)
+                        request = {'chunk': deleted['deleted'], 'at_index': 0, 'undo_token': deleted['undo_token']}
+                        restored = await client.post('/api/chunks/restore', json=request)
+                        self.assertEqual(200, restored.status_code, restored.text)
+                        rows = pm.load_chunks()
+                        self.assertEqual(2, len(rows))
+                        self.assertEqual(raw_error, rows[0]['error'])
+                        self.assertEqual('u0', rows[0]['uid'])
+
     async def test_batch_staging_and_failed_preflight_do_not_select_an_active_book(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
