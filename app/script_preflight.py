@@ -766,16 +766,72 @@ def source_occurrences_for_text(source_normalized, text_normalized,
     tokens = text_normalized.split()
     if not tokens or not source_normalized:
         return 0
-    if len(tokens) < minimum_tokens:
-        return count_phrase(" ".join(tokens))
-    for size in range(len(tokens), minimum_tokens - 1, -1):
-        best = 0
-        for start in range(0, len(tokens) - size + 1):
-            window = " ".join(tokens[start:start + size])
-            best = max(best, count_phrase(window))
-        if best:
-            return best
-    return 0
+    joined = " ".join(tokens)
+    if len(tokens) <= minimum_tokens:
+        return count_phrase(joined)
+    whole = count_phrase(joined)
+    if whole:
+        return whole
+    starts = []
+    ends = []
+    offset = 0
+    for token in tokens:
+        starts.append(offset)
+        offset += len(token)
+        ends.append(offset)
+        offset += 1
+    cache = {}
+
+    def count_window(start, size):
+        window = joined[starts[start]:ends[start + size - 1]]
+        count = cache.get(window)
+        if count is None:
+            count = count_phrase(window)
+            cache[window] = count
+        return count
+
+    # Monotonicity (#3926): any matching window of length L > minimum_tokens
+    # contains a matching prefix of every shorter length. Sweep one start
+    # cursor and extend ``size`` only on matches (exponential + binary search)
+    # so unmatched lines scan in O(len(tokens)) instead of O(len(tokens)^3).
+    best_size = 0
+    best_count = 0
+    size = minimum_tokens
+    n_tokens = len(tokens)
+    max_size = n_tokens - 1
+    for start in range(n_tokens - minimum_tokens + 1):
+        if start + size > n_tokens:
+            break
+        count = count_window(start, size)
+        if not count:
+            continue
+        if size > best_size:
+            best_size = size
+            best_count = count
+        elif count > best_count:
+            best_count = count
+        limit = min(max_size, n_tokens - start)
+        if size < limit and count_window(start, size + 1):
+            lo = size + 1
+            step = 1
+            hi = min(limit, lo + step)
+            while hi < limit and count_window(start, hi):
+                lo = hi
+                step *= 2
+                hi = min(limit, lo + step)
+            if hi > lo and count_window(start, hi):
+                lo = hi
+            else:
+                while lo + 1 < hi:
+                    mid = (lo + hi) // 2
+                    if count_window(start, mid):
+                        lo = mid
+                    else:
+                        hi = mid
+            size = lo
+            best_size = size
+            best_count = count_window(start, size)
+    return best_count
 
 
 def get_source_block_occurrences(source_normalized, block, *, count_phrase=None):
