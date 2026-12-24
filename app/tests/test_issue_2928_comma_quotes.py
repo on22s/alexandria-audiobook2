@@ -56,6 +56,7 @@ class CommaQuotesTests(unittest.TestCase):
                 "He copied the old motto “We never close.” in blue paint.",
                 "The sign read, in blue, “Closed for the winter, by order.”",
                 "He copied the old price “1,200 marks” in blue paint.",
+                "He copied the old price “1.200 marks” in blue paint.",
                 "They all knew the shop of “Mrs. Rose Hale” by the pier.",
                 'Over the door ran the old motto, "We never close" in blue.',
                 "Over the door ran the old motto, «We never close» in blue.",

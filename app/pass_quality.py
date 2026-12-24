@@ -4474,8 +4474,8 @@ _FOOTNOTE_LEAD = _SENTENCE_END | {","}
 # A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
 _PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
 _TAG_LEAD_PUNCTUATION = re.compile(r"[,.!?…](?=\s)")
-# No dot of `...` or `. . .` is a full stop, nor is the point of `.5`.
-_FULL_STOP = r"(?<!\.)(?<!\.\s)\.(?!\s?[.…]|\d)"
+# The first dot of `...` or `. . .` is no full stop, nor is the point of `.5`.
+_FULL_STOP = r"\.(?!\s?[.…]|\d)"
 # These signs show that the mark before them closes (`'He said "run"', said Mara.`). Dots can begin a speech.
 _NOT_BEHIND_OPENER = re.compile(rf"[,;:!?)\]]|{_FULL_STOP}")
 # A mark that no opener of its kind asks for can still be the closer of a speech (`‘We left.' He nodded.`).
@@ -5861,7 +5861,7 @@ _PAUSE_BODY = re.compile(
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # #2928: a comma right before the quote, and a comma or a full stop in it, leave a guess to the model.
 _AUTO_HINT_LEAD_COMMAS = ",，"
-_AUTO_HINT_SOFT_MARKS = re.compile(r"[,，、。]|(?<!\.)(?<!\.\s)\.(?!\s?\.)")
+_AUTO_HINT_SOFT_MARKS = re.compile(rf"[,，、。]|{_FULL_STOP}|\.(?=\d)")
 # The marks that close a quote in one language or another.
 _AUTO_HINT_CLOSERS = "”\"’'»」』“‘«›‹"
 # `“You said,” he went on, “that …”`: the comma beside the mark before shows that this quote goes on with its sentence.
