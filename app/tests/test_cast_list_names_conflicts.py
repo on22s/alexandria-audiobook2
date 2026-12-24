@@ -160,9 +160,12 @@ class CastAttestationTests(unittest.TestCase):
             {"name": "BRADDOCKS", "aliases": ["HENRY"]},
         ]
         kept, dropped, refused = cast_list.get_cast_attested_in_source(reply, source_text)
-        self.assertEqual([{"name": "ELIZABETH", "aliases": []}, {"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
+        self.assertEqual([{"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
+        self.assertCountEqual([["BRADDOCKS", "HENRY"], ["ELIZABETH"]],
+                              [[row["name"], *row["aliases"]] for row in cast_list._finalize_whole_book_cast(reply, source_text)[0]])
         self.assertEqual([("MRS. BRADDLOCKS", "not attested in source text")], refused)
-        self.assertEqual([("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested")], dropped)
+        self.assertEqual([("ELIZABETH", "ELIZABETH", "the reply had it next to a refused name"),
+                          ("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested")], dropped)
         # Also refuses promotion when the attested alias belongs to an earlier window (prior_keys).
         kept_inc, dropped_inc, refused_inc = cast_list.get_cast_attested_in_source(
             [{"name": "MRS. BRADDLOCKS", "aliases": ["BRADDOCKS"]}],

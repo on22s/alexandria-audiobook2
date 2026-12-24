@@ -139,19 +139,19 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
              [("BRADDOCKS", ("HENRY",))]),
             ("twins_group_two_members",
              [{"name": "THE TWINS", "aliases": ["FRED", "GEORGE"]}],
-             [("FRED", ()), ("GEORGE", ())]),       # A group is several people: one row each, never one row for both.
+             [], ["FRED", "GEORGE"]),      # A group is several people: one row each, never one row for both.
             ("category_unattested_key",
              [{"name": "SPEAKERS", "aliases": ["ALICE", "BOB"]}, {"name": "OTHERS", "aliases": ["CAROL"]}],
-             [("ALICE", ()), ("BOB", ()), ("CAROL", ())]),
+             [("CAROL", ())], ["ALICE", "BOB", "CAROL"]),
             ("women_men",
              [{"name": "WOMEN", "aliases": ["ALICE", "CAROL"]}, {"name": "MEN", "aliases": ["BOB", "HENRY"]}],
-             [("ALICE", ()), ("BOB", ()), ("CAROL", ()), ("HENRY", ())]),
+             [], ["ALICE", "BOB", "CAROL", "HENRY"]),
             ("two_names_of_one_person",
              [{"name": "PORTER", "aliases": ["BRADDOCKS", "MRS. BRADDOCKS"]}],
-             [("MRS. BRADDOCKS", ())]),      # The end of the build adds BRADDOCKS, if nobody else claims it.
+             [], ["MRS. BRADDOCKS=BRADDOCKS"]),
             ("two_names_and_one_belongs_to_another_row",
              [{"name": "PORTER", "aliases": ["ALICE", "HENRY"]}, {"name": "BOB", "aliases": ["HENRY"]}],
-             [("ALICE", ()), ("BOB", ("HENRY",))]),
+             [("BOB", ("HENRY",))], ["ALICE", "BOB=HENRY"]),
             ("single_alias_misspelt_name",
              [{"name": "MRS. BRADDLOCKS", "aliases": ["MRS. BRADDOCKS"]}],
              [("MRS. BRADDOCKS", ())]),
@@ -174,10 +174,13 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
              [{"name": "ALICE", "aliases": []}, {"name": "HENRY", "aliases": ["MRS. BRADDOCKS"]}],
              [("ALICE", ()), ("HENRY", ("MRS. BRADDOCKS",))]),
         ]
-        for tag, cast, want in cases:
+        for tag, cast, want, *finished in cases:       # Two names or more behind a refused label wait for the end of the build (#3974).
             with self.subTest(tag=tag):
                 kept, _, _ = cast_list.get_cast_attested_in_source(cast, SYNTHETIC_TEXT)
                 self.assertEqual(sorted(want), _rows_summary(kept))
+                rows = cast_list._finalize_whole_book_cast(cast, SYNTHETIC_TEXT)[0]
+                self.assertEqual(*(finished or [["=".join((name, *aliases)) for name, aliases in sorted(want)]]),
+                                 sorted("=".join((row["name"], *row["aliases"])) for row in rows))
 
     def test_refused_row_aliases_are_recorded_as_dropped(self):
         # Kills B5: dropped aliases of a refused row are recorded.
@@ -2989,26 +2992,26 @@ class CastWindowContractTests(unittest.TestCase):
     def test_refused_identity_promotion_aggregates_aliases_across_rows(self):
         from three_pass_generate import load_cast
         text = "Then Clara, Cl\u00e1ra, and Nadia told the guards to wait."
-        kept_cases = (      # Two rows for one refused label are two people, but not if one has all labels of the other (#3974).
-            ("multi_and_single", [{"clara", "nadia"}], [
+        kept_cases = (      # Nothing says that CLARA and NADIA behind a refused label are one person (#3974).
+            ("multi_and_single", [
                 {"name": "UNSEEN", "aliases": ["CLARA", "NADIA"]},
                 {"name": "UNSEEN", "aliases": ["CLARA"]},
             ]),
-            ("accent_multi_and_single", [{"clara", "nadia"}], [
+            ("accent_multi_and_single", [
                 {"name": "UNS\u00c9EN", "aliases": ["CLARA", "NADIA"]},
                 {"name": "UNSEEN", "aliases": ["CLARA"]},
             ]),
-            ("split_two_aliases", [{"clara"}, {"nadia"}], [
+            ("split_two_aliases", [
                 {"name": "UNSEEN", "aliases": ["CLARA"]},
                 {"name": "UNSEEN", "aliases": ["NADIA"]},
             ]),
         )
-        for tag, people, pair in kept_cases:
+        for tag, pair in kept_cases:
             for order in (pair, pair[::-1]):
                 kept, dropped, refused = cast_list.get_cast_attested_in_source(order, text)
-                self.assertCountEqual(people, [{K(row["name"]), *(K(alias) for alias, name, _ in dropped if name == row["name"])} for row in kept], tag)
+                self.assertEqual([], kept, tag)
                 self.assertEqual(2, len(refused), tag)
-                self.assertEqual({"the reply had it next to a refused name"} if len(people) == 1 else set(), {reason for _, _, reason in dropped}, tag)
+                self.assertCountEqual([("clara", "clara"), ("nadia", "nadia")], [(K(alias), K(name)) for alias, name, _ in dropped], tag)
                 for mode in ("--no-incremental", "--incremental"):
                     with self.subTest(tag=tag, order=order, mode=mode), tempfile.TemporaryDirectory() as directory:
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
@@ -3019,7 +3022,7 @@ class CastWindowContractTests(unittest.TestCase):
                             code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, mode)
                         self.assertEqual((0, True), (code, out.exists()))
                         saved = json.loads(out.read_bytes())["cast"]
-                        self.assertCountEqual(people, [{K(label) for label in (row["name"], *row["aliases"])} for row in saved], tag)
+                        self.assertCountEqual([["clara"], ["nadia"]], [[K(label) for label in (row["name"], *row["aliases"])] for row in saved], tag)
 
         promoted_cases = (
             ("exact_dup", [{"name": "UNSEEN", "aliases": ["CLARA"]}, {"name": "UNSEEN", "aliases": ["CLARA"]}]),
@@ -3055,14 +3058,15 @@ class CastWindowContractTests(unittest.TestCase):
                         self.assertEqual([], saved[0]["aliases"])
                         self.assertEqual({}, load_cast(out)["alias_to_name"])
 
-        # ALICE has a row from an earlier window. A refused label doesn't prove that CLARA is ALICE, so CLARA gets a row (#3974).
+        # ALICE has a row from an earlier window. A refused label doesn't prove that CLARA is ALICE, so CLARA waits for a row (#3974).
         for rows in (
             [{"name": "UNSEEN", "aliases": ["ALICE", "CLARA"]}],
             [{"name": "UNSEEN", "aliases": ["ALICE"]}, {"name": "UNSEEN", "aliases": ["CLARA"]}],
             [{"name": "UNSEEN", "aliases": ["CLARA"]}, {"name": "UNSEEN", "aliases": ["ALICE"]}],
         ):
-            kept, _, _ = cast_list.get_cast_attested_in_source(rows, "Then Clara spoke.", prior_keys={"alice"})
-            self.assertEqual([{"name": "CLARA", "aliases": []}], kept, rows)
+            kept, dropped, _ = cast_list.get_cast_attested_in_source(rows, "Then Clara spoke.", prior_keys={"alice"})
+            self.assertEqual([], kept, rows)
+            self.assertIn(("CLARA", "CLARA", "the reply had it next to a refused name"), dropped, rows)
 
     def test_discarded_unrelated_group_refusal_does_not_carry_tentative_split_into_retry(self):
         from three_pass_generate import load_cast

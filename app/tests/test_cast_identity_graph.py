@@ -116,10 +116,10 @@ PARTS = {
                   [(CROWD, ["CLARA HART", "MABEL", "HART"])]], [], ["CLARA HART", f"TOBY HART|{GUARD}|{CROWD}", "MILES"], 0),
     "#3974 a refused label before two names": (ENGLISH, [[(COOK, ["HART", "CLARA HART"])], []], [], ["CLARA HART|HART"], 0),
     "#3974 a refused label before a known name": (
-        ENGLISH, [[("CLARA HART", [])], [(COOK, ["HART", "CLARA HART", "MABEL"])]], [], ["CLARA HART|HART|MABEL"], 0),
-    "#3974 a refused label before a known short name": (ENGLISH, [[("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["TOBY|HART"], 0),
+        ENGLISH, [[("CLARA HART", [])], [(COOK, ["HART", "CLARA HART", "MABEL"])]], [], ["CLARA HART|HART", "MABEL"], 0),
+    "#3974 a refused label before a known short name": (ENGLISH, [[("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["TOBY", "HART"], 0),
     "#3974 a refused label before a name that somebody else has too": (
-        ENGLISH, [[("ONE OF THE CROWD", ["MABEL", "HART"]), ("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["ONE OF THE CROWD", "MABEL", "TOBY"], 0),
+        ENGLISH, [[("ONE OF THE CROWD", ["MABEL", "HART"]), ("TOBY", [])], [(COOK, ["HART", "TOBY"])]], [], ["ONE OF THE CROWD", "MABEL", "TOBY", "HART"], 0),
     "#3974 a refused group with a known name": (
         ENGLISH, [[("CLARA HART", [])], [("THE HARTS", ["CLARA HART", "HART", "TOBY"])]], [], ["CLARA HART", "TOBY"], 0),
     "#3974 a refused label before a known relative": (
@@ -129,13 +129,22 @@ PARTS = {
     "#3974 a refused label before a name of two people": (
         ENGLISH, [[(COOK, ["HART", "TOBY"])], [("HART", ["MABEL"])]], [], ["HART|MABEL", "TOBY"], 0),
     "#3974 a refused label before a short name, and then the full name": (
-        ENGLISH, [[(COOK, ["TOBY", "MR. HART"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBY HART|MR. HART"], 0),
+        ENGLISH, [[(COOK, ["TOBY", "MR. HART"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBY HART", "MR. HART"], 0),
     "#3973 a family name first and then a relative": (
         ENGLISH, [[(CROWD, ["TOBY HART"])], [(CROWD, ["HART", "MABEL"])]], [], [f"{CROWD}|TOBY HART", "MABEL"], 0),
     "#3974 a refused group with only the family name of somebody": (
         ENGLISH, [[("ONE OF THE CROWD", ["MR. HART", "HART"])], [("THE HARTS", ["MABEL", "HART"])]], [], ["ONE OF THE CROWD", "MR. HART", "MABEL", "HART"], 0),
     "#3974 two refused rows with one short name in two parts": (
-        ENGLISH, [[(COOK, ["TOBY HART", "TOBY"])], [(COOK, ["MR. HART", "TOBY"])]], [], ["TOBY HART", "MR. HART"], 0),
+        ENGLISH, [[(COOK, ["TOBY HART", "TOBY"])], [(COOK, ["MR. HART", "TOBY"])]], [], ["TOBY HART|TOBY", "MR. HART"], 0),
+    "#3974 a refused label before two people, and one is known": (ENGLISH, [[("CLARA HART", [])], [(COOK, ["CLARA HART", "MILES VANE"])]], [], ["CLARA HART", "MILES VANE"], 0),
+    "#3974 a refused label before two forms of a name, and then the short one": (
+        ENGLISH, [[(COOK, ["TOBY", "TOBY HART"])], [("TOBY", [])]], [], ["TOBY|TOBY HART"], 0),
+    "#3974 a refused label before two names, and then a row that joins them": (
+        ENGLISH, [[(COOK, ["MABEL", "NED"])], [("NED", ["MABEL"])]], [], ["NED|MABEL"], 0),
+    "#3974 a family name, and then a refused label before a full name": (ENGLISH, [[("HART", [])], [(COOK, ["HART", "CLARA HART"])]], [], ["HART", "CLARA HART"], 0),
+    "#3974 the short name first": (ENGLISH, [[("TOBY", ["MR. HART"])], [(COOK, ["TOBY", "TOBY HART"])]], [], ["TOBY|MR. HART|TOBY HART"], 0),
+    "#3974 one of the crowd and a stranger with her family name": (
+        ENGLISH, [[("ONE OF THE CROWD", ["MABEL", "HART"])], [(COOK, ["HART", "TOBY"])]], [], ["ONE OF THE CROWD", "MABEL", "HART", "TOBY"], 0),
     "#3973 a family name and then a full name behind a description": (
         ENGLISH, [[("MABEL", [])], [("HART", ["TOBY", "TOBY HART"]), (GUARD, ["HART", "MABEL", "CLARA HART"])]], [], ["MABEL", "CLARA HART", GUARD, "HART|TOBY|TOBY HART"], 1),
     "#3973 a short name and then a family name behind a description": (
@@ -421,7 +430,11 @@ WHOLE = {
         ENGLISH, [(COOK, ["HART", "CLARA HART"]), ("CLARA HART", [])], ["CLARA HART"], []),
     "#3974 two refused rows with a relative each": (
         ENGLISH, [(COOK, ["HART", "CLARA HART"]), (COOK, ["TOBY HART", "HART"])], ["CLARA HART", "TOBY HART"], []),
-    "#3974 two refused rows for one person": (ENGLISH, [(COOK, ["MABEL"]), (COOK, ["CLARA HART", "MABEL"])], ["MABEL|CLARA HART"], []),
+    "#3974 two refused rows for one person": (ENGLISH, [(COOK, ["MABEL"]), (COOK, ["CLARA HART", "MABEL"])], ["CLARA HART", "MABEL"], []),
+    "#3974 a refused label before two full names": (ENGLISH, [(COOK, ["CLARA HART", "MILES VANE"])], ["CLARA HART", "MILES VANE"], []),
+    "#3974 a refused label before two relatives": (ENGLISH, [(COOK, ["CLARA HART", "TOBY HART", "HART"])], ["CLARA HART", "TOBY HART"], []),
+    "#3974 Russian sisters": (
+        write_text("Ольга, Маша, Ирина, сёстры", "Вот {} вошла. "), [("СЁСТРЫ", ["ОЛЬГА", "МАША", "ИРИНА"])], ["ОЛЬГА", "ИРИНА", "МАША"], []),
     "#3974 two refused rows with one full name": (
         ENGLISH, [(COOK, ["TOBY HART", "HART"]), (COOK, ["TOBY HART", "TOBY"])], ["TOBY HART|HART|TOBY"], []),
     "#3974 two refused rows with one short name": (ENGLISH, [(COOK, ["TOBY", "HART"]), (COOK, ["MABEL", "HART"])], ["TOBY", "MABEL"], []),
@@ -429,7 +442,7 @@ WHOLE = {
     "#3974 two refused rows with one Japanese full name": (
         write_text("田中花子, 花子, 田中, 庭の男", UNCASED), [("名無し", ["田中花子", "花子"]), ("名無し", ["田中", "田中花子"])], ["田中花子|花子|田中"], []),
     "#3974 a refused group": (ENGLISH, [("THE HARTS", ["HART", "CLARA HART", "TOBY HART"])], ["CLARA HART", "TOBY HART"], []),
-    "#3974 a refused label before a group": (ENGLISH, [(COOK, ["THE GUARDS", "MABEL", "NED"])], ["MABEL|NED"], []),
+    "#3974 a refused label before a group": (ENGLISH, [(COOK, ["THE GUARDS", "MABEL", "NED"])], ["MABEL", "NED"], []),
     "#3974 a refused label before a description": (ENGLISH, [(COOK, [GUARD, "MABEL"])], ["MABEL"], []),
     "#3974 a refused label before only a description": (ENGLISH, [(COOK, [GUARD])], [GUARD], []),
     "#3974 a refused Russian label": (
@@ -459,7 +472,7 @@ class WholeBookTests(unittest.TestCase):
                 self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
                 self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
                 missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
-                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "名無し"}, {alias for alias, _, _ in dropped})
+                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "СЁСТРЫ", "名無し"}, {alias for alias, _, _ in dropped})
 
 
 class RefusedNameTests(unittest.TestCase):
@@ -481,6 +494,11 @@ class RefusedNameTests(unittest.TestCase):
             self.assertIn(end, line)
         line, = cast_list.get_refused_name_lines(self.get_reasons("DORA\n" + 100 * "X"))
         self.assertEqual("Left out DORA " + 55 * "X" + "...: the text that the model read does not have this name.", line)
+
+    def test_only_printable_characters_and_one_reason_for_a_name(self):
+        self.assertEqual(["Left out COOK: the text that the model read has this word with a small letter, not as a name.",
+                          "Left out [31MDORA B: the text that the model read does not have this name."],
+                         cast_list.get_refused_name_lines([("COOK", cast_list._ABSENT_NAME_REASON), ("\x1b[31MDORA\x00\u202eB", cast_list._ABSENT_NAME_REASON), ("COOK", cast_list._SMALL_LETTER_NAME_REASON)]))
 
 
 class PartsTests(unittest.TestCase):
@@ -765,6 +783,25 @@ class CastPropertyTests(unittest.TestCase):
             self.assertLessEqual(own - labels, {alias for alias, _, _ in dropped})
             if all(family not in group or any(not group.isdisjoint(other) for other in people) for group in groups):    # Else HART can be this person.
                 self.assertFalse(own and own.isdisjoint(labels), (person, cast))
+
+    @given(replies=st.lists(st.lists(st.tuples(st.sampled_from([COOK, "PORTER QUILL"]), st.lists(st.sampled_from(
+        ["CLARA HART", "CLARA", "TOBY HART", "TOBY", "MILES VANE", "MILES", "MABEL", "HART"]), min_size=1, max_size=4, unique=True)), max_size=2), min_size=1, max_size=3))
+    @example(replies=[[(COOK, ["CLARA HART", "MILES VANE"])]])
+    @example(replies=[[(COOK, ["CLARA HART"])], [(COOK, ["CLARA HART", "MILES VANE"])]])
+    @example(replies=[[(COOK, ["TOBY", "MABEL", "MILES"])]])
+    def test_a_refused_label_never_joins_two_people(self, replies):
+        """The model can put any names behind a label that the book doesn't have, such as OTHER or SISTERS (#3974)."""
+        people = [{"CLARA HART", "CLARA"}, {"TOBY HART", "TOBY"}, {"MILES VANE", "MILES"}, {"MABEL"}]
+        text = ENGLISH + write_text("Clara")
+        for cast in (build_whole([row for reply in replies for row in reply], text)[0], build_parts(replies, text)[0]):
+            for group in get_groups(cast):
+                self.assertLessEqual(sum(not group.isdisjoint(person) for person in people), 1, cast)
+            leads = {}      # Two refused labels with one name are a doubt of their own.
+            for name, labels in (row for reply in replies for row in reply):
+                for label in labels:
+                    leads.setdefault(label, set()).add(name)
+            self.assertLessEqual({label for label, names in leads.items() if len(names) == 1 and label not in ("HART", "CLARA", "TOBY", "MILES")},
+                                 set().union(*get_groups(cast), set()))
 
     @given(windows=st.lists(st.tuples(st.sampled_from([[], ["ANNE KELLER"], ["ANNE OF THE HILL"]]), st.sampled_from([[], ["ANNE HART"]]), st.booleans(), st.booleans()).map(
         lambda reply: [("ANNE", [name]) if leads else (name, ["ANNE"]) for names, leads in zip(reply[:2], reply[2:], strict=True) for name in names]).filter(bool),

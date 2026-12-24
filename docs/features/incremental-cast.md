@@ -99,12 +99,15 @@ character with the name "Porter". The label "the porter" is accepted. At the end
 log names the characters that were left out and gives the reason. It shows 20 names for each
 reason and counts the others.
 
-The other names in the row of a refused label stay in the cast. "Porter [Hart, Clara Hart]"
-becomes "Clara Hart [Hart]". A name that another row has stays with that row. A description in
-the row of a refused label, such as "the guard", is left out if the row also has a name. If the
-refused label is for a group, each full name gets its own row. If an earlier part already has
-one of the names, the other names join that row, unless another character claims them. But in
-"Porter [Hart, Toby]", Toby gets his own row if another part shows that Hart is Clara Hart.
+The other names in the row of a refused label stay in the cast. A short name stays with the
+fuller name that has it: "Porter [Hart, Clara Hart]" becomes "Clara Hart [Hart]". Other names
+get a row each, because a refused label does not prove that they are one person. So
+"Sisters [Masha, Olga]" becomes two rows, and "Porter [Hart, Toby]" too. A name that another row
+has stays with that row. A description in the row of a refused label, such as "the guard", is
+left out if the row also has a name. If another part has a row for "Clara", then "Porter
+[Clara, Clara Hart]" adds the full name to it, unless another character claims one of the two.
+If there are two names or more, the build adds them after the last part. So they can't change
+who is who in the other parts.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the

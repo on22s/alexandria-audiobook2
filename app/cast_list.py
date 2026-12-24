@@ -677,9 +677,12 @@ def _get_refusal_reason(label, source_text):
 
 def get_refused_name_lines(refused_names):
     """One line for the task log for each reason, with the characters that the cast doesn't have (#3974). A long list is cut."""
-    lines = []
+    lines, told = [], set()
     for reason, words in _REFUSED_NAME_WORDS.items():
-        names = [*dict.fromkeys(" ".join(name.split()) for name, its_reason in refused_names if its_reason == reason)]
+        # A model can write any character. Users read this log in a terminal and post it, so only printable ones go in.
+        names = [" ".join("".join(char if char.isprintable() else " " for char in name).split()) for name, its_reason in refused_names if its_reason == reason]
+        names = [name for name in dict.fromkeys(names) if name not in told]     # Two parts can refuse one name for two reasons.
+        told.update(names)
         shown = [name if len(name) <= MAX_LOGGED_NAME_CHARS else name[:MAX_LOGGED_NAME_CHARS] + "..." for name in names[:MAX_LOGGED_NAMES]]
         more = f" and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
         if names:
@@ -823,12 +826,13 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
     return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes)
 
 
-def _get_names_behind(refused, rows, is_free, prior_set, text):
+def _get_names_behind(refused, rows, is_free, text):
     """Lists of names, one for each person behind the label ``refused``: CLARA HART, HART for PORTER [HART, CLARA HART] (#3974).
 
     ``rows`` has {key: attested label} for each of its reply rows. ``is_free(key)`` is False if another row, part or contest
-    claims a label. The names of a row stay together: first a full name, or else a name of an earlier part. HART is left out
-    if CLARA HART in its row belongs to another row. A group is several people, so each of its names is a person.
+    claims a label. A name stays with the fuller name of its row that has it. Other names get a row each: the label is no
+    proof that they are one person. HART is left out if CLARA HART in its row belongs to another row. A group is several people,
+    so each of its names is a person.
     THE GUARD counts only if his row has nothing else. Two rows with CLARA HART are one person, but HART can be two people.
     """
     def is_part_of_another(label, labels):
@@ -850,8 +854,18 @@ def _get_names_behind(refused, rows, is_free, prior_set, text):
         mine = {key: label for key, label in person.items() if is_free(key) and count[key] == 1}
         taken = [label for key, label in person.items() if key not in mine]
         labels = [label for label in mine.values() if not is_part_of_another(label, person.values() if is_group else taken)]
-        labels = sorted(labels, key=lambda label: (is_part_of_another(label, mine.values()), get_speaker_identity_key(label) not in prior_set))
-        result += [[label] for label in labels] if is_group else [labels] if labels else []
+        if is_group:
+            result += [[label] for label in labels]
+            continue
+        # Nothing says that MASHA and OLGA behind SISTERS are one person. HART goes with CLARA HART, but with nobody if TOBY HART is there too.
+        found = []
+        for label in sorted(labels, key=lambda label: (-len(_get_words(label)), -len(label))):
+            hosts = [names for names in found if _is_part_of(label, names[0])]
+            if not hosts:
+                found.append([label])
+            elif len(hosts) == 1:
+                hosts[0].append(label)
+        result += found
     return result
 
 
@@ -861,9 +875,10 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     Labels whose folded identity key is already in ``prior_keys`` (established
     in an earlier incremental window) are kept without re-requiring their
     occurrence in the current window. Unattested names are refused and
-    recorded. The attested aliases of a refused row stay in the cast, see
-    ``_get_names_behind``, unless another identity, earlier window or
-    contest claims them, or they are a pronoun or a protected/group label.
+    recorded. If a refused row has one attested alias, it gets the row. Two or
+    more wait for ``_get_cast_with_waiting_names``. An alias stays out if another
+    identity, earlier window or contest claims it, or if it is a pronoun or a
+    protected/group label.
     Group-label filtering delegates to ``_is_build_alias_allowed``, so a plural
     noun without a group word (for example ``THE GUARDS``) may still get a row.
     """
@@ -911,13 +926,13 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
         if not name_ok:
             refused_names.append((name, _get_refusal_reason(name, source_text)))
             if claimant not in behind_refused:
+                rows_behind = [get_good_labels(its) for _, _, other, its in normalized_rows if other == claimant]
                 people = _get_names_behind(
-                    name, [get_good_labels(its) for _, _, other, its in normalized_rows if other == claimant],
-                    lambda key, own=frozenset({claimant}): claims[key] == own and key not in contested_set, prior_set, source_text)
-                kept_cast += [{**item, "name": lead, "aliases": []} for lead, *_ in people if get_speaker_identity_key(lead) not in prior_set]
-                # One more alias can make a reply fail. So the others wait for get_cast_with_held_aliases.
-                dropped_aliases += [(other, lead, _HELD_NAME_REASON) for lead, *others in people for other in others
-                                    if get_speaker_identity_key(other) not in prior_set]
+                    name, rows_behind, lambda key, own=frozenset({claimant}): claims[key] == own and key not in contested_set, source_text)
+                if len({key for good in rows_behind for key in good}) == 1:
+                    kept_cast += [{**item, "name": lead, "aliases": []} for lead, in people if get_speaker_identity_key(lead) not in prior_set]
+                else:       # Two names or more wait for the end of the build. A row now could join or split people of other parts.
+                    dropped_aliases += [(label, person[0], _HELD_NAME_REASON) for person in people for label in person]
                 behind_refused[claimant] = {get_speaker_identity_key(label) for person in people for label in person} - prior_set
             dropped_aliases += [(alias, name, "its character's name is not attested")
                                 for alias, key in aliases if key not in behind_refused[claimant]]
@@ -1349,7 +1364,10 @@ def _join_held_aliases(cast, dropped, replies, text, apart):
         if is_ordinary_row(moves):
             stays, moves = moves, stays
         pair = {stays, moves}
-        if (is_disputed or len(pair) == 1 or closed & pair or get_claimants(moves) - pair or is_ordinary_row(moves)
+        # COOK [TOBY, TOBY HART] says whose first name TOBY is. So a row for TOBY in another part is about TOBY HART.
+        is_own_first_name = (reason == _HELD_NAME_REASON and len(pair) == 2 and (_is_first_name_of(alias, name) or _is_first_name_of(name, alias))
+                             and is_one_row_about((rows[stays], rows.get(moves, [alias])), False, True))
+        if (is_disputed or len(pair) == 1 or closed & pair or get_claimants(moves) - pair or is_ordinary_row(moves) and not is_own_first_name
                 or any(pair <= {owner_of.get(label, label) for label in names} for names in listed)):
             continue
         labels = rows.get(moves, [alias])
@@ -1368,8 +1386,30 @@ def _join_held_aliases(cast, dropped, replies, text, apart):
             [(alias, name, reason) for alias, name, reason in dropped if not is_joined(alias, name)], guests)
 
 
+def _get_cast_with_waiting_names(cast, dropped):
+    """(cast, dropped) with a row for each person behind a refused label whom the finished cast doesn't have (#3974).
+
+    ``dropped`` has (label, first label of the person, _HELD_NAME_REASON) for them. TOBY HART goes with the row of TOBY, if
+    [TOBY, TOBY HART] stood behind the label. get_cast_with_held_aliases joins the other labels to the row, or says no.
+    """
+    known = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+    people, new, waiting = {}, [], []
+    for label, lead, reason in dropped:
+        if reason == _HELD_NAME_REASON:
+            people.setdefault(lead, []).append(label)
+    for lead, labels in people.items():
+        others = [label for label in dict.fromkeys(labels) if label != lead]
+        if get_speaker_identity_key(lead) not in known:
+            first = [label for label in others if get_speaker_identity_key(label) in known and _is_first_name_of(label, lead)]
+            waiting += [(lead, label, _HELD_NAME_REASON) for label in first[:1]]
+            new += [] if first else [{"name": lead, "aliases": []}]
+        waiting += [(label, lead, _HELD_NAME_REASON) for label in others]
+    return [*cast, *new], [drop for drop in dropped if drop[2] != _HELD_NAME_REASON] + waiting
+
+
 def _get_finished_cast(cast, dropped, replies, rows, text):
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
+    cast, dropped = _get_cast_with_waiting_names(cast, dropped)
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text)
     cast, dropped = get_cast_without_chance_joins(cast, dropped, replies, text)
     groups = {get_speaker_identity_key(label) for reply in replies for row in reply for label in (row["name"], *row["aliases"])

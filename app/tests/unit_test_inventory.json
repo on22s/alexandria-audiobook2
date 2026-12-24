@@ -3381,6 +3381,7 @@
   ]
   , "test_cast_identity_graph": [
     "tests.test_cast_identity_graph.CastPropertyTests.test_a_build_in_parts_joins_nobody_and_loses_nobody"
+    , "tests.test_cast_identity_graph.CastPropertyTests.test_a_refused_label_never_joins_two_people"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_shared_label_without_an_answer_joins_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_whole_book_build_only_adds_lost_names"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_no_later_reply_undoes_the_answer_two_people"
@@ -3401,6 +3402,7 @@
     , "tests.test_cast_identity_graph.PartsTests.test_two_people_stay_two_people"
     , "tests.test_cast_identity_graph.RefusedNameTests.test_a_line_for_each_reason"
     , "tests.test_cast_identity_graph.RefusedNameTests.test_a_long_list_is_cut_with_a_count"
+    , "tests.test_cast_identity_graph.RefusedNameTests.test_only_printable_characters_and_one_reason_for_a_name"
     , "tests.test_cast_identity_graph.WholeBookTests.test_only_a_lost_name_changes_the_cast"
   ]
   , "test_cast_label_warnings": [
