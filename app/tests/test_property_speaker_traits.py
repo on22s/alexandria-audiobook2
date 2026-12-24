@@ -186,7 +186,7 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
             _, start = states[number]
             _, following = states[number + 1]
             self.assertGreaterEqual(pos[following] - pos[start], traits.PERSIST_LINES)
-        for (g1, a1), (g2, a2) in zip((s for s, _ in states), (s for s, _ in states[1:])):
+        for ((g1, a1), _), ((g2, a2), _) in zip(states[:-1], states[1:], strict=True):
             if g1 == g2 and a1 in KNOWN_AGES and a2 in KNOWN_AGES:
                 self.assertGreaterEqual(traits.get_age_distance(a1, a2), traits.STATE_CHANGE_BANDS)
 
