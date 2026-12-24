@@ -198,6 +198,8 @@ PARTS = {
         ["THE DOCTOR|MABEL", "THE OLD MAN|TOBY"], 0),
     "a doctor in the crowd is not always the same doctor": (
         ENGLISH, [[("THE DOCTOR", ["MABEL"])], [(CROWD, ["NED", "THE DOCTOR"])]], [], ["THE DOCTOR|MABEL", CROWD + "|NED"], 0),
+    "a guard who has the full name of another row": (       # So HART can be the guard's name or Toby's.
+        ENGLISH, [[(GUARD, ["HART", "TOBY HART"]), ("TOBY HART", [])], []], [], [GUARD, "TOBY HART", "HART"], 0),
     "a guard who has the name of another row": (
         ENGLISH, [[(GUARD, ["HART", "TOBY"]), ("HART", ["CLARA HART"])], []], [], [GUARD, "TOBY", "HART|CLARA HART"], 0),
     "a name that a later part takes away from a person": (
