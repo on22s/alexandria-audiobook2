@@ -2479,6 +2479,9 @@ def _get_marks_split(chunk, analysis, params):
     """-> the rows that the quote marks give a chunk without the model, or [] when they can't stand."""
     if params.segmentation == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis)
+    elif analysis.get("auto_quote_marks_agree"):
+        # The marks settled this chunk before #2928. The reply check would ask for the marks inside a speech, which this split drops.
+        analysis = get_earlier_quote_analysis(chunk, analysis)
     regions = analysis.get("regions") or []
     if (regions and not is_marks_split_unvouched(analysis)
             and params.quoted_must_be_spoken and params.unquoted_must_be_narrator

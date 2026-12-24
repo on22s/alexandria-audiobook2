@@ -210,6 +210,9 @@ class CommaQuotesTests(unittest.TestCase):
         self.assertEqual(split_rows(paragraph, "SPOKEN")[1], rows[1])
         self.assertEqual(1, self.run_step1(chunk, split_rows(paragraph, "NARRATOR")
                                            + [{"type": "NARRATOR", "text": (FILLER * 80).strip()}] + TAIL)[2])
+        # Also when the model fails and a speech holds marks of its own, which this split drops.
+        rows, labels, _ = self.run_step1(f"{paragraph}\n\n「彼は『走れ』と言った」", "no answer")
+        self.assertEqual((["quote_continuation_fallback"], ["彼は走れと言った"]), (labels, [row["text"] for row in rows[-1:]]))
         # A chunk that can be split is split first, and the model decides.
         fillers = [f"Day {day}. " + (FILLER * 4).strip() for day in range(60)]
         chunk = "\n\n".join([paragraph, *fillers, TAG])

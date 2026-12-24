@@ -63,6 +63,21 @@ class SilentMarksTests(Step1TestCase):
                     ("그는 ‘고향’이라는 책을 읽었다.", "-그는 ‘고향’이라는 책을 읽었다.")):
                 self.assert_book_text(spell(chunk), tuple(map(spell, right)))
 
+    def test_a_wrapped_line_can_start_with_a_closer(self):
+        self.assert_book_text("他说：‘我们回家吧。\n’她点点头。", ("-他说：", "+我们回家吧。", "-她点点头。"))
+
+    def test_a_line_break_can_follow_a_chinese_or_japanese_closer(self):
+        for chunk, later, *right in (
+                ("船夫喊道：‘\n橋修好了，快過來。’\n又對女兒說：‘你留在船上，看好行李，", "別走開。’",
+                 "-船夫喊道：", "+橋修好了，快過來。", "-又對女兒說：", "+你留在船上，看好行李，"),
+                ("少年は‘青い舟’\nの前で足を止めた。‘橋はこの先――いや、\n左の道かな？", "地図を貸して’",
+                 "-少年は", "+青い舟", "-の前で足を止めた。", "+橋はこの先――いや、\n左の道かな？")):
+            self.assert_book_text(chunk, right, later=(later,))
+
+    def test_a_chinese_word_changes_nothing_in_an_english_chunk(self):
+        self.assert_book_text("He read ‘道’ aloud. ‘The boys’ hats,’ said Mara.", ("-He read ‘道’ aloud.", "+The boys’ hats,", TAG))
+        self.assert_book_text("‘The boys’ hats,’ said Mara. The sign says ‘李’李.", ("+The boys’ hats,", "-said Mara. The sign says ‘李’李."))
+
     def test_a_closer_of_the_wrong_kind_can_end_the_chunk(self):
         for said in ("We left.", "I don't know.", "We left…"):
             self.assert_book_text(f"‘{said}'", ("+" + said,))

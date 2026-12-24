@@ -2468,7 +2468,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     half = len(_get_pause_across_cut(text, next_head)[0]) if allow_open_end and not _all_single_spans else 0
     if (auto_quote_roles is True and not initial_depth and not earlier_reading
             and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))
-            and not _CLOSER_BEFORE_CJK.search(text)  # The search would take such a closer for an apostrophe.
+            and not _has_unspaced_closer(text)  # The search would take such a closer for an apostrophe.
             and not (half and [start for start, _ in _failed_single_ranges] == [len(text) - half])):
         found = {span[0]: span[3] for span in _all_single_spans}
         closed, single_speeches, open_ranges = _get_single_speeches(
@@ -4489,11 +4489,22 @@ _WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 _TURNED_ELISION = re.compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
 # A closer can lack the space behind it (`‘Hi,’she said`). An apostrophe can stand there too (`‘Well,’ow is he?’`).
 _GLUED_CLOSER = re.compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
+# German closes with the sign that opens an English speech (`‚Komm!‘, sagte er.`).
+_GERMAN_CLOSER = re.compile(r"(?<=[.!?…])‘(?=[,;:.!?)])")
+_CJK_LETTER = re.compile(r"[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 # No word holds an apostrophe there, and no space has to follow a closer (`‘我们走吧。’她说`, `‘가자’고 말했다`).
-_CLOSER_BEFORE_CJK = re.compile(r"(?<=\S)['’](?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3])")
+_CLOSER_BEFORE_CJK = re.compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
+# Such a closer can also stand before a line break or a comma (`‘走吧’，她说`).
+_CLOSER_BEHIND_CJK = re.compile(r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’]")
 # A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
 # name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`).
 _GLUED_APOSTROPHE = re.compile(r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])")
+
+
+def _has_unspaced_closer(text):
+    """True when a single quotation mark closes beside a Chinese, Japanese or Korean letter, as such a text prints it."""
+    return _CLOSER_BEFORE_CJK.search(text) is not None or (
+        _CLOSER_BEHIND_CJK.search(text) is not None and 2 * len(_CJK_LETTER.findall(text)) > sum(map(str.isalnum, text)))
 
 
 def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
@@ -4522,7 +4533,8 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
                      before not in "—–" or is_open and _is_reporting_tag_after(source, at, len(source)))))
         # `‘Go.’‘Run!’` holds two speeches without a space between them.
         opens = (char == opener and not glued and not _LOCAL_ELISION.match(source, at)
-                 and not (padded and (_GLUED_APOSTROPHE.match(source, at) or _TURNED_ELISION.match(source, at)))
+                 and not (padded and (_GLUED_APOSTROPHE.match(source, at) or _TURNED_ELISION.match(source, at)
+                                  or _GERMAN_CLOSER.match(source, at)))
                  and (_is_single_quote_opener(source, at)
                       or char == "‘" and before == "’" and not source[at + 1:at + 2].isspace()
                       or padded and _PADDED_SINGLE_OPENER.match(source, at)))
@@ -5307,8 +5319,11 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         known = {at for start, _, reopened in speeches for at in (start, *reopened)} | {start for start, *_ in open_ranges}
         single_spans = [*(span for span in single_spans if span[0] not in known),
                         *((start, start + 1, end, end) for start, end, _ in speeches)]
+        # Behind narration, the only quotation, cut by the chunk edge, can be a passage that the narrator quotes, as a closed one can.
+        cut = {start for start, end, reopened in speeches if len(single_spans) == 1 and end >= len(text) and not reopened
+               and not _is_paragraph_continuation_opener(text, start)}
         single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges, single_spans, after),
-                              spoken_openers=known.union(_get_settled_nested_openers(text, adopted)))
+                              spoken_openers=known.difference(cut).union(_get_settled_nested_openers(text, adopted)))
     reopened_marks = [at for *_, reopened in speeches for at in reopened]
     strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
     continuations = []

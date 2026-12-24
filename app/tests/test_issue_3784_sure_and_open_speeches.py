@@ -6,7 +6,7 @@ import time
 import unittest
 
 import pass_quality as pq
-from tests.test_issue_3784_long_single_quotes import WALK, Step1TestCase, put_straight, read_rows
+from tests.test_issue_3784_long_single_quotes import TAG, TAG_ROWS, WALK, Step1TestCase, put_straight, read_rows
 
 LONG = (WALK * 7).strip()
 GO = ("+Go,", "-said Mara.")
@@ -191,6 +191,28 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         # The scan must not read `'s watched … and 'pumped` as the start of a quotation.
         self.assert_read("The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.", ("-The Q.C.'s watched and 'pumped into' them.", *GO),
                          ("-The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.",), spells=(str,))
+
+    def test_a_german_closer_opens_no_speech(self):
+        # `‚Komm!‘` ends with the sign that opens an English speech.
+        for chunk, *right in (("‚Komm!‘, sagte er.", "+Komm!", "-, sagte er."),
+                              ("Er rief: ‚Nein!‘, und ging hinaus.", "-Er rief:", "+Nein!", "-, und ging hinaus."),
+                              ("‚Wo bist du?‘, fragte Anna. ‚Hier!‘, rief Karl.", "+Wo bist du?", "-, fragte Anna.", "+Hier!", "-, rief Karl."),
+                              ("Warum denn nicht?‘, dachte Karl.", "+Warum denn nicht?", "-, dachte Karl.")):
+            self.assert_replies(chunk, right)
+        # In English this sign still opens before a pause, and also where the space before it is lost.
+        self.assert_replies("‘...and the boys’ boat is gone.\n\n‘The boys’ hats too,’ said Mara.",
+                            ("+...and the boys’ boat is gone.", "+The boys’ hats too,", "-said Mara."))
+        self.assert_replies("‘Go.’ He sat down.‘We saw the boys’ boat, and it was gone,’ said Idris. ‘No.’",
+                            ("+Go.", "-He sat down.", "+We saw the boys’ boat, and it was gone,", "-said Idris.", "+No."))
+
+    def test_the_narrator_may_quote_a_passage_that_the_chunk_edge_cuts(self):
+        lead, passage = "The march went past the banners of the little King’s.", "‘In every street the boats lay under flags; and the best"
+        later = (" of them lay by the bridge. The boys’ faces shone.’\n\nMara sat down.",)
+        self.assert_replies(f"{lead} {passage}", (f"-{lead} {passage}",), later=later)
+        self.assert_replies(f"{lead} {passage}", ("-" + lead, "+" + passage[1:]), later=later)
+        # Beside another speech it is speech.
+        self.assert_replies(f"{TAG}{passage}", (*TAG_ROWS, "+" + passage[1:]), (*TAG_ROWS, "-" + passage), later=later)
+        self.assert_replies(f"‘Go,’ said Mara. {passage}", (*GO, "+" + passage[1:]), ("+Go,", f"-said Mara. {passage}"), later=later)
 
     def test_a_turned_apostrophe_opens_no_speech_at_the_end_of_a_chunk(self):
         # Automatic quotes turn the apostrophe of `'em` and `'89` into an opening mark. The paragraph can go on in the next chunk.
