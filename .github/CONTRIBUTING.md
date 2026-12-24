@@ -38,7 +38,7 @@ Use the headings of the [template](pull_request_template.md), in the same order.
 4. **How it works.** This section is optional. Tell a reviewer in two or three sentences where to start reading.
 5. **Checklist.** Tick each box that is true, and suggest labels below it.
 
-Write `Closes #<number>` for each issue that the change fully fixes, and `Related: #<number>` for the others. GitHub closes an issue even if you write "does not close" in front of its number.
+Write `Closes #<number>` for each issue that the change fully fixes, and `Related: #<number>` for the others. If there are several, make a list with one issue and its title on each line: `- Closes #<number>: <title>`. GitHub closes an issue even if you write "does not close" in front of its number.
 
 Put logs, long tables, and repair history in a comment or a linked file.
 
