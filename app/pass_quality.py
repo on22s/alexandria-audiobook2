@@ -1537,7 +1537,7 @@ def _is_reopen_after_attribution(text, index, *, nested=False, at_boundary=False
         if tail.lstrip().startswith(("’", "'")) or any(char in _QUOTE_CHARS for char in tail):
             return False
         return (_is_mixed_sibling_reporting_tag(tail, before)
-                or _is_quote_reporting_tag(tail, allow_bare=True))
+                or _is_quote_reporting_tag(tail, allow_bare=True, inside_speech=True))
 
     # A continued quote may have lost both the comma and the closer
     # before a short tag ("Go home he said."). Check only the final words.

@@ -14108,6 +14108,7 @@
   ]
   , "test_nested_straight_quotes": [
     "tests.test_nested_straight_quotes.ChineseWordsInsideASpeechTests.test_a_line_that_looks_like_a_tag_does_not_end_a_speech"
+    , "tests.test_nested_straight_quotes.ChineseWordsInsideASpeechTests.test_step_1_keeps_a_speech_whose_paragraph_ends_on_such_words"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_colon_before_a_chinese_nested_quote_opens_it"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_continued_speech_can_end_a_paragraph_on_a_quoted_sentence"
     , "tests.test_nested_straight_quotes.NestedStraightQuoteTests.test_a_dash_after_a_question_or_a_call_keeps_the_outer_speech"

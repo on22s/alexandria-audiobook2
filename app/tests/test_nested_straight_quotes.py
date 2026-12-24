@@ -3,6 +3,7 @@
 import unittest
 
 from dialogue_spans import apply_dialogue_map, spoken_spans
+from pass_quality import iter_chunk_quote_analyses, validate_segment_quality
 
 PAD = '"Good day," he said.\n\n"And to you," she said.\n\n' * 4
 
@@ -382,6 +383,21 @@ class ChineseWordsInsideASpeechTests(unittest.TestCase):
                     rows = [dict(text=part, speaker="李雷", type="SPOKEN") for part in speech]
                     mapped = apply_dialogue_map(rows, text)["entries"]
                     self.assertEqual({row["speaker"] for row in mapped}, {"李雷"})
+
+    def test_step_1_keeps_a_speech_whose_paragraph_ends_on_such_words(self):
+        for line in ("晚上说。", "爸爸说。", "頭頭是道。", "趕快回答。"):
+            for opener, closer in ('""', "“”", "「」"):
+                with self.subTest(line=line, opener=opener):
+                    first, last = f"你先坐下，别急……{line}", "天黑以前我们一定要走。"
+                    text = (f"{opener}早上好。{closer}李雷说。\n\n{opener}{first}\n\n"
+                            f"{opener}{last}{closer}他站了起来。")
+                    analysis = next(iter(iter_chunk_quote_analyses([text])))
+                    self.assertFalse(analysis.get("auto_quote_unverified"))
+                    self.assertFalse(analysis.get("unverified_quote_split"))
+                    rows = [dict(type=kind, text=words) for kind, words in (
+                        ("SPOKEN", "早上好。"), ("NARRATOR", "李雷说。"), ("NARRATOR", first),
+                        ("SPOKEN", last), ("NARRATOR", "他站了起来。"))]
+                    self.assertFalse(validate_segment_quality(text, rows, quote_analysis=analysis)["passed"])
 
 
 if __name__ == "__main__":
