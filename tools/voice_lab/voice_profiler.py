@@ -95,7 +95,7 @@ def run_preflight(manifest_path: str, model_path: str,
         from llama_cpp import Llama
         if Llama is None:
             errors.append("llama_cpp.Llama is unavailable")
-    except (ImportError, OSError) as e:
+    except (ImportError, OSError, RuntimeError, AttributeError) as e:
         errors.append(f"llama_cpp unavailable: {type(e).__name__}")
     try:
         get_voice_manifest(manifest_path)
