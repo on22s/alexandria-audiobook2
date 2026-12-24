@@ -4112,6 +4112,7 @@
     "tests.test_check_pr_text.PullRequestTextTests.test_a_finished_description_passes"
     , "tests.test_check_pr_text.PullRequestTextTests.test_a_message_never_repeats_the_description"
     , "tests.test_check_pr_text.PullRequestTextTests.test_a_missing_or_empty_section_is_named"
+    , "tests.test_check_pr_text.PullRequestTextTests.test_a_sentence_that_starts_like_a_signature_counts"
     , "tests.test_check_pr_text.PullRequestTextTests.test_a_strange_description_is_read_quickly"
     , "tests.test_check_pr_text.PullRequestTextTests.test_an_issue_or_a_reason_for_none"
     , "tests.test_check_pr_text.PullRequestTextTests.test_code_is_neither_a_heading_nor_a_comment"

@@ -86,9 +86,23 @@ class PullRequestTextTests(unittest.TestCase):
     def test_marks_around_the_right_words_do_no_harm(self):
         for old, new in (("## Limits", "## **Limits**"), ("## Limits", "## \u26a0\ufe0f Limits"), ("## Limits", "## 2. Limits:"),
                          ("Closes #12", "**Closes** #12"), ("Closes #12", "**No issue:** a typo"), ("Closes #12", "- No issue: a typo"),
-                         ("Closes #12", "No issue\uff1a\u9519\u5b57"), ("Review:", "**Review**:"), ("9/10)", "`9/10`)")):
+                         ("Closes #12", "No issue\uff1a\u9519\u5b57"), ("Review:", "**Review**:"), ("9/10)", "`9/10`)"),
+                         ("Closes #12", "No issue: `main` was red"), ("Closes #12", 'No issue: "Setup" was spelled wrong'), ("Closes #12", "_No issue: a typo_"),
+                         ("Closes #12", "__No issue:__ a typo"), ("Review:", "_Review:_"), ("Review:", "__Review:__")):
             with self.subTest(new=new):
                 self.assertEqual([], check.get_problems(GOOD.replace(old, new)))
+
+    def test_a_sentence_that_starts_like_a_signature_counts(self):
+        person = re.sub(r"Review: .*\n", "", GOOD).split("\n", 2)[2]
+        for old, new in (("- New test that fails without this change: test_dash\n- Not tested: Windows", "Review: I read every line."),
+                         ("A long book no longer stops at a dash.", "Review: a stopped run starts where it stopped."),
+                         ("None known.", "Generated with [another tool](https://example.invalid) it still fails.")):
+            with self.subTest(new=new):
+                self.assertEqual([], check.get_problems(person.replace(old, new)))
+        checked = GOOD.replace("- New test that fails without this change: test_dash\n- Not tested: Windows\n", "")
+        for line in ("", "Fixer: Example 1.\n", "Co-Authored-By: Example 1\n", "Generated with [Claude Code](https://claude.com/claude-code)\n"):
+            with self.subTest(line=line):
+                self.assert_one_problem(checked + line, '"How I checked it" is empty')
 
     def test_a_strange_description_is_read_quickly(self):
         for text in ("# x" + " " * 65_000 + "x", "\n" * 65_000, "-\n" * 32_000, "`" * 65_000, "`a" * 32_000, "```\n" * 16_000, "<!--" * 16_000):
@@ -101,7 +115,8 @@ class PullRequestTextTests(unittest.TestCase):
         for line in ("Fixes #3", "closes: #3", "Related: #3", "Resolves someone/project#3", "No issue: a typo",
                      "Closes https://github.com/someone/project/issues/3"):
             self.assertEqual([], check.get_problems(GOOD.replace("Closes #12", line)), line)
-        for line in ("", "Closes #", "See #12", "No issue:", "<!-- Closes #12 -->", "`encloses` #12"):
+        for line in ("", "Closes #", "See #12", "No issue:", "<!-- Closes #12 -->", "`encloses` #12", "No issue: <the reason>", "No issue: -", "__No issue:__",
+                     "I found no issue: it works."):
             with self.subTest(line=line):
                 self.assert_one_problem(GOOD.replace("Closes #12", line), "Name the issue")
 
@@ -109,6 +124,11 @@ class PullRequestTextTests(unittest.TestCase):
         review = re.search(r"Review: .*\n", GOOD)[0]
         for changed in ("", "Review: later.\n", "Reviewed by Example 2.\n"):
             self.assert_one_problem(GOOD.replace(review, changed), "AI model")
+        self.assert_one_problem(GOOD.replace(review, "Preview: 9/10 pages.\n"), "AI model")
+        first = GOOD.split("\n")[0]
+        for changed in (first.replace("pull request", "PR"), f"*{first}*", f"_{first}_", f"> {first}"):
+            with self.subTest(first=changed):
+                self.assert_one_problem(GOOD.replace(review, "").replace(first, changed), "AI model")
         person = GOOD.replace(review, "").split("\n", 2)[2]
         self.assertEqual([], check.get_problems(person + "\nThe app asks an AI model who speaks.\n"))
         self.assert_one_problem(person + "\nGenerated with [Claude Code](https://claude.com/claude-code)\n", "AI model")
@@ -117,8 +137,9 @@ class PullRequestTextTests(unittest.TestCase):
         long = GOOD.replace("None known.", "word " * check.MAX_WORDS)
         self.assertEqual([], check.get_problems(long))
         self.assertRegex(check.get_warnings(long)[0], r"has \d+ words")
-        issues = "".join(f"- Closes #{number}: a title of several words\n" for number in range(99))
-        self.assertEqual([], check.get_warnings(GOOD.replace("Closes #12", issues)))
+        for line in ("- Closes #{}: a title of several words\n", "- Related: #{}: a title of several words\n"):
+            self.assertEqual([], check.get_warnings(GOOD.replace("Closes #12", "".join(map(line.format, range(99))))))
+        self.assertIn("words", check.get_warnings(GOOD.replace("Closes #12", "- one two three four\n" * 99))[0])
         self.assertIn("401 lines", check.get_warnings(GOOD, 401)[0])
         self.assertIn("closes an issue even if", check.get_warnings(GOOD + "This doesn't fix #13.")[0])
 
@@ -189,8 +210,13 @@ class PullRequestTextTests(unittest.TestCase):
         types = re.search(r"(?m)^  pull_request:\n    types: \[(.*)\]\n(?!    )", text)
         self.assertEqual({"opened", "reopened", "edited", "synchronize"}, set(types[1].split(", ")))
         for part in ("\npermissions:\n  contents: read\n\n", "\n    name: pr-text\n", " fetch-depth: 2\n",
+                     "\n  group: pr-text-${{ github.event.number || github.run_id }}\n",
                      " run: python tools/check_pr_text.py --event --base HEAD^1\n"):
             self.assertIn(part, text)
+        # A skipped job, or one that may fail, looks green to GitHub.
+        self.assertEqual(["if: github.event_name == 'pull_request'"], re.findall(r"\bif: .*", text))
+        self.assertNotIn("continue-on-error", text)
+        self.assertEqual(1, text.count("permissions:"))
 
 
 if __name__ == "__main__":

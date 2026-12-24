@@ -26,14 +26,17 @@ _CODE_OR_COMMENT = re.compile(
     r"^ {0,3}(`{3,}|~{3,})(?![`~])[^`\n]*\n.*?(?:^ {0,3}\1|\Z)|`[^`\n]+`|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
+_START = r"^(?:[^\w\n]|_)*"  # The marks in front of the first word of a line, for example of a list or of italic text.
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
-_ISSUE_LINE = re.compile(rf"{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE})|^[^\w\n]*No issue[:\uff1a][ \t]*\w", re.IGNORECASE | re.MULTILINE)
-_ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_CLOSES}.*$", re.IGNORECASE | re.MULTILINE)
+_NAMES_ISSUE = rf"(?:{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE}))"
+# The reason can start with a quote or with code. "<the reason>" is what the template says.
+_ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|{_START}No issue[:\uff1a](?![ \t]*<)[^\n]*?[^\W_]", re.IGNORECASE | re.MULTILINE)
+_ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_NAMES_ISSUE}.*$", re.IGNORECASE | re.MULTILINE)
 _NEGATED_CLOSE = re.compile(rf"(?:\bnot|n['’]t)[ \t]+{_CLOSES}", re.IGNORECASE)
-_AI = re.compile(r"^[^\w\n]*This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
-_REVIEW = re.compile(r"^[^\w\n]*Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
-# These lines often follow the last section. They don't say how somebody checked the change.
-_SIGNATURE = re.compile(r"^[^\w\n]*(?:(?:Review|Fixer|Scorer|Co-Authored-By):|Generated with \[).*$", re.IGNORECASE | re.MULTILINE)
+_AI = re.compile(rf"{_START}This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
+_REVIEW = re.compile(rf"{_START}Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
+# These lines often follow the last section. They don't say how somebody checked the change. "Review: I read every line" does.
+_SIGNATURE = re.compile(rf"{_START}(?:Review:.*/10\b|(?:Fixer|Scorer|Co-Authored-By):|Generated with \[Claude Code\]).*$", re.IGNORECASE | re.MULTILINE)
 # A list item that is only a label is what the template leaves behind. A line that only names issues tells nobody what changed.
 _LABEL = re.compile(r"^[ \t]*[-*][^:\n]*:[ \t]*$", re.MULTILINE)
 _ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to and".split())
@@ -71,7 +74,8 @@ def get_problems(body):
         if text is None:
             problems.append(f'Add the heading "## {title}" and write that section.')
         elif not is_filled(text):
-            problems.append(f'The section "{title}" is empty. Write at least one sentence.')
+            problems.append(f'The section "{title}" is empty. Write at least one sentence. '
+                            'Text between "<!--" and "-->" is hidden and does not count.')
     if not _ISSUE_LINE.search(body):
         problems.append('Name the issue: "Closes #123" if this fixes all of it, or "Related: #123". '
                         'If there is none, write "No issue: " and the reason.')
