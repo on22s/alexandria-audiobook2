@@ -1050,22 +1050,22 @@ def _get_lost_names(cast, rows, text):
 
     Two descriptions can claim one name: THE GUARD [TOBY] and THE TALL MAN [TOBY]. The merge drops it from both, and
     nothing in the book tells if they are one person. So the name gets a row, and the descriptions stay apart. A name
-    that only people with another name claim gets no row: MISS HART in MABEL [MISS HART] and CLARA [MISS HART].
+    that only people with another name claim gets no row: MISS HART in MABEL [MISS HART] and CLARA [MISS HART]. But a
+    name that led a row of a reply always gets one (#3828).
     """
     from pass_quality import _has_cased_letter
 
     def is_name(label):     # Here a wrong guess costs one row more, so a rare 白石 counts as a name.
         return _get_label_kind(label, text) == "name" or not (
-            _has_cased_letter(label) or _is_closed_cast_label(label) or _UNCASED_DESCRIPTION_RE.search(label))
+            _has_cased_letter(label) or _UNCASED_DESCRIPTION_RE.search(label))
 
     known = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
     lost = {}
     for row in rows:
         own = {get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])}
-        for alias in row["aliases"]:
-            key = get_speaker_identity_key(alias)
-            if key not in known and is_name(alias) and not any(other != key and (
-                    _get_label_kind(label, text) == "name" or _is_part_of(alias, label)) for other, label in own.items()):
+        for key, alias in own.items():
+            if key not in known and is_name(alias) and (alias == row["name"] or not any(other != key and (
+                    _get_label_kind(label, text) == "name" or _is_part_of(alias, label)) for other, label in own.items())):
                 lost.setdefault(key, alias)
     return list(lost.values())
 
@@ -1211,7 +1211,10 @@ def _get_finished_cast(cast, dropped, replies, rows, text):
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies)
     cast, dropped = get_cast_without_chance_joins(cast, dropped, replies, text)
-    return cast + [{"name": name, "aliases": []} for name in _get_lost_names(cast, rows, text)], dropped
+    groups = {get_speaker_identity_key(label) for reply in replies for row in reply for label in (row["name"], *row["aliases"])
+              if _is_closed_cast_label(label)}      # A reply can write THE CROWD as THECROWD too. That is still nobody.
+    return cast + [{"name": name, "aliases": []} for name in _get_lost_names(cast, rows, text)
+                   if get_speaker_identity_key(name) not in groups], dropped
 
 
 def _get_claims(rows):
@@ -2139,12 +2142,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                             "request_sha256": None, "finish_reason": None,
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0}})
             continue
-        # If the prompt shows a wrong join, the model can repeat it. A later reply must not become proof of it.
-        roster, _ = get_cast_without_chance_joins(people, [], replies, text)
-        prompt = build_incremental_prompt(part, roster, instruction=instruction)
+        prompt = build_incremental_prompt(part, people, instruction=instruction)
         messages = [{"role": "user", "content": prompt}]
         report(f"Cast window {len(windows) + 1}/{count}: source {start}:{end}; "
-               f"{len(roster)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
+               f"{len(people)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
                f"{max_tokens} output tokens requested")
         discarded = []
         index = len(windows) + 1
