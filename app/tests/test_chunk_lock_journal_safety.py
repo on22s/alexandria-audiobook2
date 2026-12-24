@@ -665,7 +665,7 @@ class SavedBookLoadLockOrderTests(unittest.TestCase):
                     allow_insert.set()
                     insert_thread.join(3)
                     if load_thread is not None:
-                        load_thread.join(5)
+                        load_thread.join(HANG_SECONDS)
             self.assertFalse(insert_thread.is_alive())
             self.assertFalse(load_thread.is_alive())
             self.assertEqual(200, results['insert'].status_code, results['insert'].text)

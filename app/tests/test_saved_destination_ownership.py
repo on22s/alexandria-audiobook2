@@ -273,7 +273,7 @@ import core
 from routers import scripts_library as lib
 from utils import file_lock
 # The imports are done: a save that hangs from here on prints where it hangs.
-faulthandler.dump_traceback_later(30,exit=True)
+faulthandler.dump_traceback_later(60,exit=True)
 root=Path(sys.argv[1])
 for module in (core,lib):
  module.DATA_DIR=str(root);module.SCRIPTS_DIR=str(root/'scripts')

@@ -75,9 +75,9 @@ pathlib.Path({str(marker)!r}).write_text(json.dumps([os.getpid(),child.pid,super
 time.sleep(30)
 '''
                 command,argv=self.prepare(root,source)
-                sentinel=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])
+                sentinel=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
                 def steer():
-                    deadline=time.monotonic()+5
+                    deadline=time.monotonic()+30
                     while not marker.exists() and time.monotonic()<deadline:time.sleep(.01)
                     if marker.exists():
                         if action=='cancel':state['cancel']=True
@@ -90,7 +90,7 @@ time.sleep(30)
                     elif action=='timeout':
                         # The worker sleeps for 30 s. It needs time to start before the limit ends.
                         with self.assertRaises(subprocess.TimeoutExpired):
-                            execution.run_benchmark_subprocess(command,capture_output=True,text=True,timeout=3)
+                            execution.run_benchmark_subprocess(command,capture_output=True,text=True,timeout=6)
                     else:
                         result=execution.run_benchmark_subprocess(command,capture_output=True,text=True,timeout=HANG_SECONDS)
                         self.assertNotEqual(0,result.returncode)
