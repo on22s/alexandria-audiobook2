@@ -331,8 +331,8 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
         for index, old_row in enumerate(book.rows):
             expected = "Alice" if old_row["speaker"] == "Al" else old_row["speaker"]
             self.assert_kept(book, rows[index], old_row, expected)
-        # Renamed row dropped speaker-bound speech_verification so a second review keeps audio too.
-        self.assertNotIn("speech_verification", rows[-1])
+        # The check of the renamed line now carries its new name, so a second review keeps audio too.
+        self.assertEqual(get_speech_verification_chunk_digest(rows[-1]), rows[-1]["speech_verification"]["input_digest"])
         rows_again = self.publish_review(book, after)
         for index, kept_row in enumerate(rows):
             self.assert_kept(book, rows_again[index], kept_row, kept_row["speaker"])
@@ -459,7 +459,7 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
                 voices = json.loads(book.voices_path.read_text(encoding="utf-8"))
                 self.assertEqual(alice_card, voices["Alice"])
 
-    def test_duplicate_text_across_merged_speakers_resets_both_even_when_one_deleted(self):
+    def test_two_lines_with_the_same_words_never_swap_their_audio(self):
         before = [
             {"speaker": "Alice", "text": "Hello."},
             {"speaker": "Bob", "text": "Break."},
@@ -476,7 +476,7 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         self.assert_kept(book1, rows1[1], book1.rows[1], "Bob")
         self.assert_reset(rows1[2], book1.rows)
 
-        # One deleted in after: still ambiguous because preimage count in before is 2!
+        # One deleted in after: Alice's own line is still there, with her voice and her words. It is not lost.
         book2 = self.seed_book(before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)})
         rows2 = self.publish_review(
             book2,
@@ -484,7 +484,15 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
             {"Al": "Alice"},
         )
         self.assert_kept(book2, rows2[0], book2.rows[1], "Bob")
-        self.assert_reset(rows2[1], book2.rows)
+        self.assert_kept(book2, rows2[1], book2.rows[0], "Alice")
+
+        # Two joined names said it, and one line is left: nobody can tell whose recording belongs to it.
+        both = [{"speaker": "Al", "text": "Hello."}, {"speaker": "Bob", "text": "Break."}, {"speaker": "Allie", "text": "Hello."}]
+        book3 = self.seed_book(both, {name: dict(PRESET) for name in ("Alice", "Al", "Allie", "Bob")})
+        rows3 = self.publish_review(
+            book3, [{"speaker": "Alice", "text": "Hello."}, both[1]], {"Al": "Alice", "Allie": "Alice"})
+        self.assert_reset(rows3[0], book3.rows)
+        self.assert_kept(book3, rows3[1], book3.rows[1], "Bob")
 
     def test_text_change_split_swap_and_coalesced_chunks_never_keep_audio(self):
         # Text changed in the same review
@@ -508,18 +516,15 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         self.assert_reset(rows3[0], book3.rows)
         self.assert_reset(rows3[1], book3.rows)
 
-        # Names swapped with cyclic map: refused in _remapped_voice_config, and dropped in get_publication_plan
-        with self.assertRaisesRegex(ValueError, "cycle"):
-            self.publish_review(book3, swap_after, {"Alice": "Bob", "Bob": "Alice"})
-        planned, _ = publication_chunks.get_publication_plan(
-            book3.manager, book3.rows, swap_before, swap_after, book3.token, None,
-            speaker_mapping={"Alice": "Bob", "Bob": "Alice"},
-        )
-        self.assertIsNone(planned)
-        # A lasso leading into a cycle (X -> Alice -> Bob -> Alice) is also dropped completely.
-        self.assertEqual({}, publication_chunks._resolve_speaker_mapping(
-            {"X": "Alice", "Alice": "Bob", "Bob": "Alice"},
-        ))
+        # Names swapped with a cyclic map, or a name that leads into one: nothing is changed.
+        for mapping in ({"Alice": "Bob", "Bob": "Alice"}, {"X": "Alice", "Alice": "Bob", "Bob": "Alice"}):
+            saved = {path.name: path.read_bytes() for path in book3.root.glob("*.json")}
+            with self.assertRaisesRegex(ValueError, "cycle"):
+                self.publish_review(book3, swap_after, mapping)
+            self.assertEqual(saved, {path.name: path.read_bytes() for path in book3.root.glob("*.json")})
+            with self.assertRaisesRegex(ValueError, "cycle"):
+                publication_chunks.get_publication_plan(
+                    book3.manager, book3.rows, swap_before, swap_after, book3.token, None, speaker_mapping=mapping)
         # A stub canonical card without a voice must never gain a self-alias cycle from a variant.
         stub_remapped, _ = review_script._remapped_voice_config(
             {"Alice": {"speed": 1.2}, "Al": {"alias_of": "Alice", "seed": -1}},
@@ -618,7 +623,7 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         for row in rows_n:
             self.assert_reset(row, book_n.rows)
 
-    def test_damaged_cards_and_speaker_scoped_pronunciation_rules_reset(self):
+    def test_damaged_cards_and_speaker_scoped_pronunciation_rules(self):
         damaged_configs = {
             "int card": {"Alice": 5, "Bob": dict(SERENA)},
             "list card": {"Alice": ["bad"], "Bob": dict(SERENA)},
@@ -636,9 +641,15 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
             with self.subTest(label):
                 book = self.seed_book(self.before, voices)
                 rows = self.publish_review(book, self.after, {"Al": "Alice"})
-                self.assert_reset(rows[0], book.rows)
+                if label in ("int card", "list card", "alias cycle"):
+                    self.assert_reset(rows[0], book.rows)
+                else:  # the review changed neither the line nor its card, so the damage is no reason to lose the audio
+                    self.assert_kept(book, rows[0], book.rows[0], "Alice")
                 self.assert_kept(book, rows[1], book.rows[1], "Bob")
-                self.assert_reset(rows[2], book.rows)
+                if label in ("versions int", "style_timeline str", "voice int"):
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")  # the renderer reads both cards alike
+                else:  # neither card speaks, so nothing shows that the line would sound the same
+                    self.assert_reset(rows[2], book.rows)
 
         # Speaker-scoped occurrence pronunciation rule on Al stops matching under Alice -> must reset!
         def add_scoped_rule(_root, rows, _token):
@@ -685,6 +696,113 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
         rows = self.publish_review(book, self.after, {"Al": "Alice"})
         for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
             self.assert_kept(book, rows[index], book.rows[index], expected)
+
+
+class LinkedVoiceTests(ReviewKeepsAudioCase):
+    """A card that is linked to the joined name, or a line that speaks through it."""
+
+    # What the Voices tab saves for a character that is linked to Al and never had a voice of its own.
+    LINKED = {"type": "custom", "voice": "Ryan", "seed": "-1", "alias_of": "Al", "voice_status": "unassigned"}
+    BEFORE = [
+        {"speaker": "Alice", "text": "Morning at the station."},
+        {"speaker": "Bob", "text": "A brief pause."},
+        {"speaker": "Al", "text": "The train arrived on time."},
+        {"speaker": "Carol", "text": "The train left again."},
+    ]
+    AFTER = [{**entry, "speaker": {"Al": "Alice"}.get(entry["speaker"], entry["speaker"])} for entry in BEFORE]
+
+    def review(self, voices, **seed):
+        book = self.seed_book(self.BEFORE, {"Bob": dict(SERENA), "Carol": dict(SERENA), **voices}, **seed)
+        rows = self.publish_review(book, self.AFTER, {"Al": "Alice"})
+        return book, rows, json.loads(book.voices_path.read_text(encoding="utf-8"))
+
+    def assert_all_kept(self, book, rows):
+        for row, old, entry in zip(rows, book.rows, self.AFTER, strict=True):
+            self.assert_kept(book, row, old, entry["speaker"])
+
+    def test_a_card_linked_to_the_joined_name_takes_its_voice(self):
+        cases = {"as the page saves it": {"Alice": self.LINKED},
+                 "with an old voice under the link": {"Alice": {**SERENA, "alias_of": "Al"}},
+                 "with a style": {"Alice": {**self.LINKED, "character_style": "stern"}},
+                 "through a third card": {"Alice": {**self.LINKED, "alias_of": "Carol"}, "Carol": self.LINKED},
+                 "with the older link name": {"Alice": {"alias": "Al"}}}
+        for label, voices in cases.items():
+            with self.subTest(label):
+                book, rows, saved = self.review({"Al": dict(CLONE), **voices})
+                self.assert_all_kept(book, rows)
+                self.assertEqual(CLONE, {key: saved["Alice"].get(key) for key in CLONE})
+                self.assertFalse({"alias", "alias_of", "character_style"} & set(saved["Alice"]))
+
+    def test_the_older_link_name_follows_a_join(self):
+        for label, voices, expected in (
+                ("Carol speaks as Al", {"Alice": dict(CLONE), "Al": dict(CLONE), "Carol": {"alias": "Al"}}, {"alias_of": "Alice"}),
+                ("Al speaks as Alice", {"Alice": dict(CLONE), "Al": {"alias": "Alice"}}, SERENA),
+                ("members by name", {"Alice": dict(CLONE), "Al": dict(CLONE), "Carol": {"type": "ensemble", "members": {"Al": 1, "Bob": 1}}},
+                 {"type": "ensemble", "members": ["Alice", "Bob"]})):
+            with self.subTest(label):
+                book, rows, saved = self.review(voices)
+                self.assert_all_kept(book, rows)
+                self.assertEqual((CLONE, expected), (saved["Alice"], saved["Carol"]))
+        saved = self.review({"Alice": dict(CLONE), "Al": {"alias": "Bob"}})[2]
+        self.assertEqual(CLONE, saved["Alice"])  # Alice keeps her own voice and does not speak as Bob
+
+    def test_the_whisper_recording_of_the_joined_name_is_not_lost(self):
+        clips = {"whisper": {"ref_audio": "designed_voices/w.wav", "ref_text": "Whispered.", "sha256": "0" * 64}}
+        self.assertEqual(clips, self.review({"Alice": dict(CLONE), "Al": {**CLONE, "delivery_clips": clips}})[2]["Alice"]["delivery_clips"])
+
+    def test_a_rule_for_one_voice_that_stops_applying_resets_the_line(self):
+        from lora_evidence import get_tts_model_settings
+        from tts import get_pronunciation_render_context
+        for label, carol in {"a link": {"alias_of": "Al", "seed": -1},
+                             "a group": {"type": "ensemble", "members": ["Al", "Bob"], "seed": 7}}.items():
+            def add_rule(root, rows, token, carol=carol):
+                manager = ProjectManager(str(root))
+                voices = {"Alice": PRESET, "Al": PRESET, "Bob": SERENA, "Carol": carol}
+                context = get_pronunciation_render_context(voices, rows[3], 3, get_tts_model_settings(manager._read_config()))
+                text = rows[3]["text"]
+                rule = {key: value for key, value in get_occurrence_pronunciation_candidates(
+                    text, rows[3]["uid"], text, "train")["candidates"][0].items() if key not in ("before", "after")}
+                rows[3]["pronunciation_rules"] = [{**rule, "id": "r1", "state": "approved", "replacement": "trayn",
+                                                   "restrictions": {"voice_sha256": context["voice_sha256"]}}]
+            with self.subTest(label), contextlib.redirect_stdout(io.StringIO()):
+                book, rows, _ = self.review({"Alice": dict(PRESET), "Al": dict(PRESET), "Carol": carol}, modify_rows=add_rule)
+                self.assert_reset(rows[3], book.rows)  # the voice names Alice now, so "train" would be spoken
+                self.assert_kept(book, rows[2], book.rows[2], "Alice")
+
+    def test_an_external_server_is_sent_the_name_of_a_cloned_voice(self):
+        for mode, voice, kept in ("external", CLONE, False), ("external", PRESET, True), ("local", CLONE, True):
+            with self.subTest(mode, voice=voice["type"]):
+                book, rows, _ = self.review({"Alice": dict(voice), "Al": dict(voice)}, config_override={"tts": {"mode": mode}})
+                self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                if kept:
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")
+                else:  # such a server can choose a voice by the name
+                    self.assert_reset(rows[2], book.rows)
+
+    def test_an_odd_card_of_a_line_that_the_review_did_not_touch_keeps_its_audio(self):
+        for label, carol in {"a member is gone": {"type": "ensemble", "members": ["Bob", "Nobody"]}, "an unused text is a number": {**SERENA, "ref_text": 5},
+                             "an empty timeline of another kind": {**SERENA, "style_timeline": {}}, "no card": None}.items():
+            with self.subTest(label):
+                book, rows, saved = self.review({"Alice": dict(CLONE), "Al": dict(CLONE), "Carol": carol})
+                self.assert_all_kept(book, rows)
+                self.assertEqual(carol, saved["Carol"])
+
+    def test_a_found_fault_stays_on_the_renamed_line(self):
+        from editor_review_facts import get_editor_review_facts
+        from speech_verification_receipt import get_audio_file_version, get_speech_verification_receipt
+        from tests.test_speech_verification_receipt import get_report
+
+        def add_fault(root, rows, token):
+            path, row = root / rows[2]["audio_path"], rows[2]
+            audio = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "size": path.stat().st_size}
+            receipt = get_speech_verification_receipt(
+                get_report(path, row["text"], "The train arrived.", "corroborated_content_difference"), row, token, row["audio_revision"],
+                {"version": 1, "text": row["text"], "language": "English", "provenance": "known_leaf", "audio": audio})
+            row["speech_verification"] = {**receipt, "audio_file_version": get_audio_file_version(path)}
+        book, rows, _ = self.review({"Alice": dict(CLONE), "Al": dict(CLONE)}, modify_rows=add_fault)
+        self.assert_all_kept(book, rows)
+        facts = get_editor_review_facts(rows, lambda value: str(book.root / value), book.token)
+        self.assertEqual(["corroborated_content_difference"], [fact["speech"] for fact in facts if fact["speech"] != "not_checked"])
 
 
 class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):

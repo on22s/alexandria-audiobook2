@@ -2,7 +2,6 @@
 from collections import Counter
 from dataclasses import asdict
 import logging
-import math
 from pathlib import Path
 
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
@@ -13,6 +12,7 @@ from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_gener
                      log_review_characters)
 from pronunciation import validate_occurrence_pronunciation_rules
 from replaced_voice_lines import get_chunk_voice_sound
+from speaker_identity import get_joined_names
 from speech_text import get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
@@ -21,31 +21,10 @@ from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get
                               validate_published_take_audio)
 from take_retention import get_retained_book_bytes
 from timeline_anchors import resolve_timeline_anchors
-from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice_config_key,
-                 resolve_flat_ensemble_members, voice_category)
+from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice_config_key, get_voice_render_identity,
+                 is_voice_config_present, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
 
-_TEXT_VOICE_FIELDS = (
-    'type', 'voice', 'ref_audio', 'ref_text', 'description',
-    'adapter_id', 'adapter_path', 'adapter_generation_sha256',
-    'character_style', 'default_style', 'alias_of',
-)
-_SPEECH_VERIFICATION_KEYS = (
-    'speech_verification', 'speech_verification_failure', 'speech_verification_recheck',
-)
-
-
-def _matches_publication_speech(manager, row, index, voices, proof, category):
-    settings = get_tts_model_settings(manager._read_config())
-    deps = proof['dependencies']
-    if get_recovery_digest(settings) != deps['model_sha256']:
-        return False
-    preparation = get_occurrence_speech_projection(row, index, voices, settings)
-    preparation.pop('context')
-    policy = settings.get('synthesis_windows')
-    plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
-    return (plan is not None and plan.text_sha256 == proof['speech_sha256']
-            and get_recovery_digest(preparation) == deps['pronunciation_sha256']
-            and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256'])
+_SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
 
 
 def _matches_publication(manager, row, index, voices, proof):
@@ -57,6 +36,9 @@ def _matches_publication(manager, row, index, voices, proof):
             or synthesis.get('audio_revision') != proof['audio_revision']
             or get_recovery_digest(synthesis) != proof['synthesis_sha256']
             or synthesis['recovery']['serving_sha256'] != deps['serving_sha256']):
+        return False
+    settings = get_tts_model_settings(manager._read_config())
+    if get_recovery_digest(settings) != deps['model_sha256']:
         return False
     category = NATIVE_TAKE_KINDS[proof['kind']]
     version, seed = proof['version'], proof.get('seed')
@@ -75,17 +57,22 @@ def _matches_publication(manager, row, index, voices, proof):
             break
     else:
         return False
-    return _matches_publication_speech(manager, row, index, voices, proof, category)
+    preparation = get_occurrence_speech_projection(row, index, voices, settings)
+    preparation.pop('context')
+    policy = settings.get('synthesis_windows')
+    plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
+    return (plan is not None and plan.text_sha256 == proof['speech_sha256']
+            and get_recovery_digest(preparation) == deps['pronunciation_sha256']
+            and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256'])
 
 
-def _can_keep_row(manager, row, token, *, saved_row=None):
-    digest_row = row if saved_row is None else saved_row
-    for key in ('_retained_take', 'take_publication', *_SPEECH_VERIFICATION_KEYS):
+def _can_keep_row(manager, row, token):
+    for key in ('_retained_take', 'take_publication', *_SPEECH_CHECKS):
         receipt = row.get(key)
         if isinstance(receipt, dict):
             if receipt.get('book_token', token) != token or receipt.get('uid', row['uid']) != row['uid']:
                 return False
-            if 'input_digest' in receipt and receipt['input_digest'] != get_speech_verification_chunk_digest(digest_row):
+            if 'input_digest' in receipt and receipt['input_digest'] != get_speech_verification_chunk_digest(row):
                 return False
     if row.get('pronunciation_rules') is not None:
         prepared = get_prelexicon_speech_normalization(row['text'])['text']
@@ -101,64 +88,29 @@ def _can_keep_row(manager, row, token, *, saved_row=None):
     return True
 
 
-def _resolve_speaker_mapping(speaker_mapping):
-    """Flatten chains (A->B, B->C) to their final root and drop cyclic entries."""
-    if not isinstance(speaker_mapping, dict):
-        return {}
-    clean = {
-        variant: target for variant, target in speaker_mapping.items()
-        if isinstance(variant, str) and isinstance(target, str) and variant != target
-    }
-    resolved = {}
-    for variant in clean:
-        current = variant
-        seen = set()
-        while current in clean:
-            if current in seen:
-                current = None
-                break
-            seen.add(current)
-            current = clean[current]
-        if current is not None and current != variant:
-            resolved[variant] = current
-    return resolved
+def _reads_card_of(names, row, index, voices):
+    """Whether the way from this line to its voice passes the card of one of `names`."""
+    speaker = get_voice_config_key(row.get('speaker'), voices)
+    return any(name in names for name, _ in iter_dispatch_voice_names(voices, speaker, index))
 
 
-def _require_valid_voice_card(card):
-    if not isinstance(card, dict):
-        raise ValueError('Damaged voice card')
-    for field, expected in (('versions', dict), ('style_timeline', list), ('version_timeline', list)):
-        value = card.get(field)
-        if value is not None and not isinstance(value, expected):
-            raise ValueError(f'Damaged {field} on voice card')
-    for field in _TEXT_VOICE_FIELDS:
-        value = card.get(field)
-        if value is not None and not isinstance(value, str):
-            raise ValueError(f'Damaged {field} on voice card')
-    seed = card.get('seed')
-    if seed is not None and (
-            isinstance(seed, bool)
-            or not isinstance(seed, (int, float, str))
-            or (isinstance(seed, float) and not math.isfinite(seed))):
-        raise ValueError('Damaged seed on voice card')
-
-
-def _require_valid_line_voice(voices, speaker, row, index):
-    if not isinstance(voices, dict):
-        raise ValueError('Damaged voice configuration')
-    raw_key = get_voice_config_key(speaker, voices)
-    if raw_key in voices:
-        _require_valid_voice_card(voices[raw_key])
-    resolved_speaker, effective, _ = get_chunk_render_voice_selection(voices, speaker, row, index)
-    if resolved_speaker in voices:
-        _require_valid_voice_card(voices[resolved_speaker])
-    card = effective.get(resolved_speaker)
-    if card is not None:
-        _require_valid_voice_card(card)
-        if voice_category(card) == 'ensemble':
-            for member in resolve_flat_ensemble_members(effective, card):
-                member_card = effective.get(member)
-                _require_valid_voice_card(member_card)
+def _get_engine_request(manager, row, index, voices, adapters, busy_folders):
+    """What the voice engine is asked for: the words, and every voice as often as it speaks them."""
+    speaker, effective, _ = get_chunk_render_voice_selection(voices, row.get('speaker'), row, index)
+    settings, words = get_tts_model_settings(manager._read_config()), row.get('text')
+    if row.get('pronunciation_rules'):  # a rule can be limited to a speaker or a voice
+        words = get_occurrence_speech_projection(row, index, voices, settings)['text']
+    if not is_voice_config_present(speaker, effective):
+        return words, None, None
+    card = effective[speaker]
+    names = [speaker]
+    if voice_category(card) == 'ensemble':
+        names += resolve_flat_ensemble_members(effective, card)
+    # Only an external server can be sent a character's name, with a cloned voice (#3029).
+    named = [name for name in names if settings['mode'] == 'external' and voice_category(effective[name]) == 'clone']
+    return words, named, get_chunk_voice_sound(
+        dict(enumerate(get_voice_render_identity(effective[name]) for name in names)),
+        adapters=adapters, busy_folders=busy_folders)
 
 
 def _key(row):
@@ -193,59 +145,51 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     The caller has verified the prior script's binding to this token and source.
     Count occurrences independently in all three inputs. A missing or edited
     Editor row must never make a duplicate in the script look unique.
-    When `speaker_mapping` is provided by a review merge, a renamed line may
-    match its unique pre-merge speaker through that map if and only if its
-    text, settings, and rendered voice sound are unchanged.
+    `speaker_mapping` holds the names that a review joined, Al -> Alice. A line
+    that a join reaches is Al's own line, or its way to a voice passes the card
+    of Al or Alice. It keeps its audio only if the engine would be asked for the
+    same as before. Every other line must have the voice inputs that it had.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
     """
     layout, previous = _get_saved_layout(before, rows)
     review = []
     groups = group_into_chunks(after, include_source_indices=True, review_sink=review, **layout)
-    prev_counts, row_counts, group_counts = (Counter(map(_key, items)) for items in (previous, rows, groups))
-    originals = {_key(group): group for group in previous}
-    saved = {_key(row): (index, row) for index, row in enumerate(rows)}
-    resolved_map = _resolve_speaker_mapping(speaker_mapping)
-    sources_by_target = {}
-    for variant, target in resolved_map.items():
-        sources_by_target.setdefault(target, set()).add(variant)
+    joined = get_joined_names(speaker_mapping or {})
 
+    def get_joined_key(row):
+        speaker, text = _key(row)
+        return joined.get(speaker, speaker), text
+
+    # First every line as it is, then the lines that a join gave another name.
+    matches = [([Counter(map(get_key, items)) for items in (previous, rows, groups)],
+                {get_key(group): group for group in previous},
+                {get_key(row): (index, row) for index, row in enumerate(rows)})
+               for get_key in (_key, get_joined_key)]
     result, retained = [], {}
     matched = set()
     for index, group in enumerate(groups):
         fresh = {**group, 'id': index, 'uid': _new_chunk_uid(), 'status': 'pending', 'audio_path': None}
         fresh.pop('source_entry_indices')
         result.append(fresh)
-        g_speaker, g_text = _key(group)
-        if group_counts[(g_speaker, g_text)] != 1:
+        key = _key(group)
+        match = next((match for match in matches if all(count[key] == 1 for count in match[0])), None)
+        if match is None:
             continue
-        source_speakers = (g_speaker, *sources_by_target.get(g_speaker, ()))
-        prev_matches = [sp for sp in source_speakers if prev_counts[(sp, g_text)]]
-        row_matches = [sp for sp in source_speakers if row_counts[(sp, g_text)]]
-        if (len(prev_matches) != 1 or len(row_matches) != 1
-                or prev_matches[0] != row_matches[0]):
+        _, originals, saved = match
+        old = originals[key]
+        old_index, row = saved[key]
+        if _key(old) != _key(row):
             continue
-        old_speaker = prev_matches[0]
-        old_key = (old_speaker, g_text)
-        if prev_counts[old_key] != 1 or row_counts[old_key] != 1:
-            continue
-        target_speakers = {old_speaker, resolved_map[old_speaker]} if old_speaker in resolved_map else {old_speaker}
-        if sum(group_counts[(sp, g_text)] for sp in target_speakers) != 1:
-            continue
-        old = originals[old_key]
-        old_index, row = saved[old_key]
         matched.add(old_index)
-        renamed = old_speaker != g_speaker
-        old_inputs = _get_script_inputs(old)
-        if renamed:
-            old_inputs = {**old_inputs, 'speaker': g_speaker}
-        if (get_recovery_digest(old_inputs) != get_recovery_digest(_get_script_inputs(group))
+        if (get_recovery_digest({**_get_script_inputs(old), 'speaker': group['speaker']})
+                != get_recovery_digest(_get_script_inputs(group))
                 or any(row.get(field) != old.get(field)
                        for field in ('instruct', 'spoken', *NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY))
                 or row.get('chapter_origin', old['chapter_origin']) != old['chapter_origin']
                 or row.get('source_entry_indices', old['source_entry_indices']) != old['source_entry_indices']):
             continue
-        candidate = {**row, 'id': index, 'speaker': g_speaker}
+        candidate = {**row, 'id': index, 'speaker': group['speaker']}
         if 'source_entry_indices' in candidate:
             candidate['source_entry_indices'] = group['source_entry_indices']
         if old.get('pause_after') != group.get('pause_after'):
@@ -255,72 +199,56 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             if 'pause_after' in group:
                 candidate['pause_after'] = group['pause_after']
         try:
-            if not _can_keep_row(manager, candidate, token, saved_row=row if renamed else None):
+            # The receipts of the line name the speaker that it had.
+            if not _can_keep_row(manager, {**candidate, 'speaker': old['speaker']}, token):
                 continue
         except (OSError, ValueError, TypeError, KeyError):
             continue
-        retained[index] = old_index, fresh, renamed
+        retained[index] = old_index, fresh
         result[index] = candidate
 
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
+    joined_cards, reached = {*joined, *joined.values()}, set()
     adapters, busy_folders = {}, set()
+
+    def can_keep_audio(row, index, voices, old_row, old_index):
+        proof = row.get('take_publication')
+        renamed = row['speaker'] != old_row['speaker']
+        if not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
+                            == manager.get_chunk_voice_inputs(voices, row, index)):
+            return not proof or _matches_publication(manager, row, index, voices, proof)
+        if not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)
+                or _reads_card_of(joined_cards, row, index, voices)):
+            return False
+        reached.add(index)
+        return ((not proof or _matches_publication(manager, old_row, old_index, old_voices, proof))
+                and _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)
+                == _get_engine_request(manager, row, index, voices, adapters, busy_folders))
+
     # Losing a UID can move a timeline point to its fallback index. Resolve
     # again after each round of removals until the actual output is stable.
     while retained:
         proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
         rejected = []
-        model_settings = None
-        for index, (old_index, _, renamed) in retained.items():
-            row = result[index]
-            old_row = rows[old_index]
+        for index, (old_index, _) in retained.items():
             try:
-                _require_valid_line_voice(old_voices, old_row.get('speaker'), old_row, old_index)
-                _require_valid_line_voice(proposed, row.get('speaker'), row, index)
-                old_sound = get_chunk_voice_sound(
-                    manager.get_chunk_voice_inputs(old_voices, old_row, old_index),
-                    adapters=adapters, busy_folders=busy_folders)
-                new_sound = get_chunk_voice_sound(
-                    manager.get_chunk_voice_inputs(proposed, row, index),
-                    adapters=adapters, busy_folders=busy_folders)
-                if old_sound != new_sound:
+                if not can_keep_audio(result[index], index, proposed, rows[old_index], old_index):
                     rejected.append(index)
-                    continue
-                proof = row.get('take_publication')
-                if not renamed:
-                    if proof and not _matches_publication(manager, row, index, proposed, proof):
-                        rejected.append(index)
-                else:
-                    if proof:
-                        category = NATIVE_TAKE_KINDS[proof['kind']]
-                        if (not _matches_publication(manager, old_row, old_index, old_voices, proof)
-                                or not _matches_publication_speech(manager, row, index, proposed, proof, category)):
-                            rejected.append(index)
-                    elif row.get('pronunciation_rules'):
-                        if model_settings is None:
-                            model_settings = get_tts_model_settings(manager._read_config())
-                        old_prep = get_occurrence_speech_projection(old_row, old_index, old_voices, model_settings)
-                        new_prep = get_occurrence_speech_projection(row, index, proposed, model_settings)
-                        old_prep.pop('context')
-                        new_prep.pop('context')
-                        if old_prep != new_prep:
-                            rejected.append(index)
-            except (ValueError, TypeError, KeyError):
+            except (AttributeError, ValueError, TypeError, KeyError):
                 rejected.append(index)
         if not rejected:
             break
         for index in rejected:
-            _, result[index], _ = retained.pop(index)
-
-    for index, (_, _, renamed) in retained.items():
-        if renamed:
-            row = result[index]
-            row.pop('take_publication', None)
-            for key in _SPEECH_VERIFICATION_KEYS:
-                receipt = row.get(key)
-                if isinstance(receipt, dict) and 'input_digest' in receipt:
-                    row.pop(key, None)
-
+            _, result[index] = retained.pop(index)
+    for index in reached.intersection(retained):
+        row = result[index]
+        # The receipts name the speaker and the voice card. What a speech check heard is still true.
+        for key in _SPEECH_CHECKS:
+            if isinstance(row.get(key), dict) and 'input_digest' in row[key]:
+                row[key] = {**row[key], 'input_digest': get_speech_verification_chunk_digest(row)}
+        if row.get('take_publication') and not _matches_publication(manager, row, index, proposed, row['take_publication']):
+            del row['take_publication']
     kept = {row['uid'] for row in result}
     losses = [
         {'line': i + 1, 'uid': row['uid'],
