@@ -302,6 +302,12 @@ class LostCloserTests(Step1TestCase):
         story = "I saw the boys’ boat, said Tom, and ‘Go home,’ said Anne, and I went,"
         self.assert_replies(f"‘{story}’ {TAG[1:]}", ("+" + story, TAG),
                             ("+I saw the boys’ boat,", "-said Tom, and", "+Go home,", "-said Anne, and I went,’ said Mara."))
+        # The mark of `girls’;` closes the term, the clause does not go on behind it.
+        for spell in (str, put_straight):
+            story = spell("He is kind, sister. And, sister, he said, ‘we all love the girls’; and I said, “I will.”")
+            for end in ("’", " ’"):
+                self.assert_replies(spell(f"‘{story}{end}"), ("+" + story,), ("-" + story,),
+                                    ("+He is kind, sister. And, sister,", "-he said,", *(("+" + story.partition("he said, ")[2]),)))
         analysis = next(pq.iter_chunk_quote_analyses(["‘I went, and says I, ‘Go,’ and he went,’ said Mara."]))
         self.assertFalse(any(isinstance(role, pq.OpenSpeech) for *_, role in analysis["auto_quote_spans"]))
 

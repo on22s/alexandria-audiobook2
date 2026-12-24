@@ -1263,7 +1263,7 @@ def _find_tag_behind_lost_closer(text, marks, start, end):
     `end` has its closer (`'Thank you, sir, said Mara. 'I am well.'` has lost one)."""
     inside = marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (end,))]
     openers = [at for at, kind in inside if kind == "open"]
-    if len(openers) <= sum(kind == "close" or kind == "letter" and not is_apostrophe_shaped(text, at) for at, kind in inside):
+    if len(openers) <= sum(kind == "close" or kind == "letter" and not _is_apostrophe_before_word(text, at, end) for at, kind in inside):
         return None
     tags = (_find_unquoted_tag(text, before, at) for before, at in itertools.pairwise((start, *openers)))
     return next((tag for tag in tags if tag is not None), None)
