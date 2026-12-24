@@ -209,7 +209,7 @@ Rough rule of thumb on an AMD Radeon RX 9070 XT:
 
 **Key Features:**
 - **Wav2Vec2 ASR (primary)** with true CTC-aligned word timestamps
-- whisper.cpp Small.en / WhisperX-CPU fallbacks
+- whisper.cpp / WhisperX-CPU fallbacks
 - **LLM Pre-Processing (Enrichment)** — optional phase that adds speaker attribution, narration style, and emotional tone metadata to transcript chunks using a local GGUF LLM (e.g. Gemma-4-E2B)
 - Gemma 4 / Qwen LLM annotations on GPU
 - **Source-guided chunking** (`--source`): align ASR against an EPUB/TXT, use source spelling for chunk text, drop audio-only material
@@ -264,7 +264,7 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ### Optional
 - `--fallback-model PATH` — Backup GGUF model used if `--model` fails to load
 - `--chunk-size SECONDS` — Target duration per chunk in seconds (default: `10.0`)
-- `--lang CODE` — Language code for transcription (default: `en`)
+- `--lang CODE` — Language code for transcription (default: `en`). For another language, first do the steps in [Other languages](#other-languages)
 - `--output PATH` — Output ZIP path (default: `alexandria_dataset.zip`)
 - `--resume`: go on with this book's unfinished work, and stop if there is none. Without `--resume`, the run goes on with unfinished work that it finds, or starts from scratch
 - `--force`: delete this book's unfinished work and start from scratch
@@ -278,12 +278,42 @@ Add metadata to transcript chunks before annotation using a local GGUF LLM.
 - `--enrich-narration-style` — Instruct LLM to extract narration style (e.g. "calm", "energetic", "sad", "questioning")
 - `--enrich-emotional-tone` — Instruct LLM to extract emotional tone (e.g. "happy", "anxious", "neutral", "excited")
 
+### Other languages
+The installed speech models know only English. If you choose another language, the Preparer stops before it reads the audio and tells you what is missing. Add a speech model for about 100 languages once:
+
+1. Download [ggml-small.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin) (488 MB).
+2. Put the file into the folder `models/whisper.cpp` of your Alexandria installation.
+3. Start the Preparer with your language: **Language** on the page, or `--lang ja` in a terminal.
+
+This command does steps 1 and 2. Run it in the Alexandria folder. On Windows, write `curl.exe` instead of `curl`:
+
+```bash
+curl -fL --create-dirs -o models/whisper.cpp/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin
+```
+
+- The Preparer finds every `ggml-*.bin` model for many languages in `models/whisper.cpp`, and after that in `whisper.cpp/models`. If a folder has more than one, it uses the largest file.
+- To use a model in another place, set the environment variable `ALEXANDRIA_WHISPER_CPP_MODEL` to its path. Then the Preparer uses only this model, also for English.
+- In Japanese and Chinese, which have no spaces between words, one time entry covers a whole phrase.
+
+**Without Pinokio**, the program whisper.cpp can be missing too. You need Git and a C++ compiler (on Windows, the Visual Studio Build Tools). Run these commands in the Alexandria folder with the Python of the app. On Windows, that is `app\env\Scripts\python`, and `curl` is `curl.exe`:
+
+```bash
+app/env/bin/python tools/verify_whisper_assets.py --prepare
+curl -fL --create-dirs -o models/whisper.cpp/ggml-small.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en.bin
+app/env/bin/python -m pip install cmake==3.31.10
+app/env/bin/python tools/build_whisper.py cpu
+```
+
+For a graphics card, write `cuda` (NVIDIA), `hip` (AMD on Linux) or `metal` (Mac) instead of `cpu`.
+
 ### Speaker diarization (optional)
 Attribute transcribed words to diarized speakers via pyannote.audio. Requires
 the isolated AMD Linux/ROCm `preparer_env` created by Install (including
 `requirements-diarization.txt`) and a Hugging Face token that has accepted
 the terms for
-`pyannote/speaker-diarization-community-1`.
+`pyannote/speaker-diarization-community-1`. On other computers the installer
+does not add pyannote.audio yet. If it is missing, the page switches the two
+choices off and says why, and a command with one of these options stops at once.
 - `--diarize` — Always run full speaker diarization over the whole audio
 - `--auto-detect-speakers` — First run a cheap sampled pre-check (three 120 s
   windows, ~2-3 min) and only run the full, expensive diarization pass when a
@@ -361,6 +391,7 @@ The preparer will:
 4. Continue with new segments from that point
 
 ### Different language
+See [Other languages](#other-languages) for the speech model that this needs.
 ```bash
 python alexandria_preparer_rocm_compatible.py \
   --audio spanish_book.wav \
@@ -489,7 +520,7 @@ resulting WAVs are usable for TTS training with minimal hand-editing.
 1. **Validate inputs** — Check audio file and model exist
 2. **Load audio** — Single read at native sample rate, resample to 16 kHz (for ASR) and 24 kHz (for output)
 3. **Spill 24 kHz to disk:** write `dataset_temp/audio_24k_scratch.wav` and free RAM.
-4. **Transcribe audio** (Wav2Vec2 → IFW → WhisperX-CPU):
+4. **Transcribe audio** (Wav2Vec2 → whisper.cpp → WhisperX-CPU):
    - Wav2Vec2 processes audio in 30 s chunks with 3 s overlap
    - Each chunk decoded with `output_word_offsets=True` for true CTC-frame alignment
    - Overlap region words deduplicated by word-center ownership
@@ -602,10 +633,12 @@ tail -f logs/alexandria_preparer_*.log
 | # | Method | Device | Context | Word Timestamps |
 |---|---|---|---|---|
 | 1 | **Wav2Vec2** (primary) | GPU | 30 s chunks + 3 s overlap | True (CTC frame alignment) |
-| 2 | whisper.cpp Small.en | Native GPU/CPU | Continuous | Native, with zero-duration words conservatively coalesced |
+| 2 | whisper.cpp | Native GPU/CPU | Continuous | Native, with zero-duration words conservatively coalesced |
 | 3 | WhisperX-CPU | CPU | n/a | Aligned via forced alignment |
 
-Wav2Vec2 is selected first because of its overlapping-chunk context preservation and CTC-aligned per-word timestamps. If it is unavailable or its output fails timestamp validation, the preparer uses the pinned whisper.cpp Small.en installation produced by `install.js`; WhisperX remains the final CPU fallback. Small.en is intentionally English-only, so non-English requests skip it rather than silently using the wrong model.
+Wav2Vec2 is selected first because of its overlapping-chunk context preservation and CTC-aligned per-word timestamps. If it is unavailable or its output fails timestamp validation, the preparer uses the pinned whisper.cpp installation produced by `install.js`; WhisperX remains the final CPU fallback. Wav2Vec2 and the installed whisper.cpp model Small.en know only English, so another language needs a model that you add: see [Other languages](#other-languages).
+
+If a recording or `--limit` stops in the middle of the last word, that word ends with the audio, and the log has one warning. If less than 0.1 s of the word is left, the Preparer leaves it out.
 
 ## Performance Tips
 

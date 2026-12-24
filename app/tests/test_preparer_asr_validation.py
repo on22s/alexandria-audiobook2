@@ -1,5 +1,6 @@
 import math
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -249,6 +250,7 @@ class WhisperCppTests(unittest.TestCase):
 
     def test_english_only_model_rejects_other_languages(self):
         with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
+                patch.dict(os.environ, ALEXANDRIA_WHISPER_CPP_MODEL="/models/small"), \
                 self.assertRaisesRegex(ValueError, "only supports English"):
             preparer.transcribe_with_whisper_cpp(
                 np.zeros(16000, dtype=np.float32), "fr")
