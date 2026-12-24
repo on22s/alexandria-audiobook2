@@ -22,6 +22,45 @@ from voice_manifest import get_resolved_adapter_path
 UNREADABLE_LINES = (AttributeError, FileNotFoundError, PermissionError, TypeError, ValueError)
 
 
+def _get_adapter(path, adapters, busy_folders):
+    """The folder that the renderer loads. A renamed adapter keeps its old name in saved voices."""
+    if path not in adapters:
+        folder = os.path.dirname(path)
+        adapters[path] = path
+        if folder not in busy_folders:
+            try:
+                adapters[path] = get_resolved_adapter_path(
+                    path if os.path.isabs(path) else _resolve_asset_path(path))
+            except TimeoutError:  # one wait for the folder, not one for each of its adapters
+                busy_folders.add(folder)
+            except (OSError, ValueError):  # a rename was interrupted: compare the names as they are
+                pass
+    return adapters[path]
+
+
+def _get_voice_sound(voice, adapters, busy_folders):
+    kind = voice_category(voice)
+    used = {field: value for field, value in voice.items()
+            if value is not None and USED_BY_CATEGORY.get(field, kind) == kind}
+    if used.get("adapter_path"):
+        used["adapter_path"] = _get_adapter(used["adapter_path"], adapters, busy_folders)
+        used.pop("adapter_id", None)  # a label; the renderer loads the path
+    return get_voice_identity({"voice": "Ryan", **used, "type": kind})  # Ryan speaks for a preset without a name
+
+
+def get_chunk_voice_sound(voice_inputs, *, adapters=None, busy_folders=None):
+    """-> the sound of the voice that speaks the line, then the sounds of an ensemble's members.
+
+    `voice_inputs` is the mapping returned by `ProjectManager.get_chunk_voice_inputs`.
+    A program or review can move a line to another card, or store a card in another form,
+    with no change to what the listener hears (Rule 15)."""
+    resolved_adapters = {} if adapters is None else adapters
+    resolved_busy = set() if busy_folders is None else busy_folders
+    root, *members = [_get_voice_sound(voice, resolved_adapters, resolved_busy) for voice in voice_inputs.values()]
+    root.pop("members", None)  # their names; what they sound like follows
+    return [root, *sorted(members, key=lambda sound: repr(sorted(sound.items())))]
+
+
 class _BookLines(ProjectManager):
     """The lines of one book, for a caller that holds them. It compares what a line sounds like."""
     def __init__(self, root):
@@ -50,32 +89,11 @@ class _BookLines(ProjectManager):
 
         The fields come from the renderer's own reader. A program can move a line to another card,
         or store a card in another form, with no change to what the listener hears."""
-        root, *members = [self._get_sound(voice) for voice in super().get_chunk_voice_inputs(voices, chunk, index).values()]
-        root.pop("members", None)  # their names; what they sound like follows
-        return [root, *sorted(members, key=lambda sound: repr(sorted(sound.items())))]
-
-    def _get_sound(self, voice):
-        kind = voice_category(voice)
-        used = {field: value for field, value in voice.items()
-                if value is not None and USED_BY_CATEGORY.get(field, kind) == kind}
-        if used.get("adapter_path"):
-            used["adapter_path"] = self._get_adapter(used["adapter_path"])
-            used.pop("adapter_id", None)  # a label; the renderer loads the path
-        return get_voice_identity({"voice": "Ryan", **used, "type": kind})  # Ryan speaks for a preset without a name
-
-    def _get_adapter(self, path):
-        """The folder that the renderer loads. A renamed adapter keeps its old name in saved voices."""
-        if path not in self._adapters:
-            folder = os.path.dirname(path)
-            self._adapters[path] = path
-            if folder not in self._busy_folders:
-                try:
-                    self._adapters[path] = get_resolved_adapter_path(path if os.path.isabs(path) else _resolve_asset_path(path))
-                except TimeoutError:  # one wait for the folder, not one for each of its adapters
-                    self._busy_folders.add(folder)
-                except (OSError, ValueError):  # a rename was interrupted: compare the names as they are
-                    pass
-        return self._adapters[path]
+        return get_chunk_voice_sound(
+            super().get_chunk_voice_inputs(voices, chunk, index),
+            adapters=self._adapters,
+            busy_folders=self._busy_folders,
+        )
 
 
 def get_person_words(name: str) -> tuple[str, ...]:

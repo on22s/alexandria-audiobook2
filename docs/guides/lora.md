@@ -18,9 +18,9 @@ LoRA (Low-Rank Adaptation) is a way to **teach the TTS model a new voice** witho
 
 ### How Does This Relate to the Rest of Alexandria?
 
-1. **Dataset Builder tab** — Where you create the training dataset (audio clips + text)
-2. **Training tab** — Where you run the LoRA training
-3. **Voices tab** — Where you use the trained LoRA adapter by selecting "LoRA Voice" and pointing to the adapter file
+1. **Dataset** (under **Advanced**): creates synthetic VoiceDesign training samples (audio clips and text) and saves them as a training dataset.
+2. **Training** (under **Advanced**): uploads recorded training ZIP archives and runs LoRA training.
+3. **Voices**: assigns the trained adapter by selecting **LoRA voice** and choosing the adapter from the dropdown.
 
 ### Quick Start: Train Your First Voice
 
@@ -31,33 +31,30 @@ You need **30-120 short audio clips** (2-10 seconds each) of the voice you want 
 - Each clip should be a single spoken sentence or phrase
 - Save them as WAV files (16-bit, 24 kHz preferred)
 
-#### Step 2: Create a Dataset
+#### Step 2: Create a dataset
 
-In Alexandria's web UI:
-1. Go to the **Dataset** tab
-2. Upload your audio clips one by one
-3. For each clip, type the text that was spoken
-4. Click **Save Dataset** when done
+- **From your own recorded clips:** package your WAV clips, `ref.wav`, and `metadata.jsonl` into a `.zip` file. Open **Advanced**, go to **Training**, and click **Upload ZIP** to upload the archive.
+- **From synthetic VoiceDesign samples:** open **Advanced**, go to **Dataset**, add or import sample rows (`.json`), generate the audio, and click **Save as Training Dataset**.
 
-#### Step 3: Train the LoRA Adapter
+#### Step 3: Train the LoRA adapter
 
-1. Go to the **Training** tab
-2. Select your dataset
-3. Use these settings for your first training:
-   - **Epochs:** 9-10 (for ~60 samples)
-   - **Learning Rate:** 1e-6 (the app's default)
+1. Open **Advanced** and go to **Training**.
+2. Under **Training Configuration**, enter an **Adapter Name** and select your dataset.
+3. The UI defaults are **Epochs** 5, **Learning Rate** `1e-6`, **Batch Size** 1, **LoRA Rank** 32, **LoRA Alpha** 128, and **Grad Accum Steps** 8. Open **Training tuning** to adjust **Learning Rate**, **Batch Size**, **LoRA Rank**, **LoRA Alpha**, and **Grad Accum Steps**. For a first training run with about 60 samples, try:
+   - **Epochs:** 9 to 10
+   - **Learning Rate:** `1e-6` (the app's default)
    - **LoRA Rank:** 64
    - **LoRA Alpha:** 128
-   - **Gradient Accumulation:** 4
-4. Click **Start Training**
-5. Watch the **Loss** number — stop training when it reaches **4.1-4.2**
+   - **Grad Accum Steps:** 4
+4. Click **Start Training**.
+5. Watch the **Loss** number, and stop training when it reaches 4.1 to 4.2.
 
-#### Step 4: Use Your New Voice
+#### Step 4: Use your new voice
 
-1. Go to the **Voices** tab
-2. Select **LoRA Voice** as the voice type
-3. Point to your trained adapter file
-4. Your new voice is ready to use!
+1. Go to the **3. Voices** tab.
+2. Select **LoRA voice** as the voice type.
+3. Choose your trained adapter from the dropdown.
+4. Preview and use your new voice.
 
 ### Understanding the Loss Number
 
@@ -147,15 +144,40 @@ lora_datasets/{name}/
 ### Metadata Format
 
 ```json
-{"audio_filepath": "sample_000.wav", "text": "I told you never to come back here!"}
-{"audio_filepath": "sample_001.wav", "text": "I just don't know what to do anymore."}
+{"audio_filepath": "sample_000.wav", "text": "I told you never to come back here!", "language": "english"}
+{"audio_filepath": "sample_001.wav", "text": "I just don't know what to do anymore.", "language": "english"}
 ```
+
+The `language` field is optional. The Preparer writes it. Alexandria reads the language of a dataset without this field from its transcripts.
 
 ## Multilingual
 
 LoRA adapters trained on single-language data carry that language's accent and pronunciation. An adapter trained on English samples will render German text with English pronunciation — the base model occasionally provides enough guidance for acceptable results, but it's inconsistent.
 
 **Train a separate LoRA per language for each speaker.** This produces clean pronunciation without fighting the adapter's learned phonology.
+
+### Choose the training language
+
+Alexandria trains, tests, and previews each voice in the language of its dataset. Voice Lab lists that language for every dataset under **Language of each dataset**. The Training tab shows it below the dataset list.
+
+Alexandria asks you to choose a language in these cases:
+
+- The transcripts are too short or fit more than one language.
+- The dataset names a language that Alexandria does not know.
+- More than 5% of the lines are recorded in another language.
+- The transcripts clearly do not match the recorded language.
+
+In Voice Lab, choose the language next to the dataset. That choice changes no other dataset. **Language for unrecognized datasets** applies only to datasets that would otherwise be asked about. If **Dedup** finds one narrator in datasets of different languages, Voice Lab names them and does not train that voice. Choose the same language for all of them. A voice that is already trained keeps its language. To train it in another language, delete the voice first.
+
+Qwen3-TTS has a language token for Chinese, English, French, German, Italian, Japanese, Korean, Portuguese, Russian, and Spanish. A dataset in any other language trains without a token (`auto`). Alexandria has no test sentences for such a language, so Voice Lab marks the voice as not tested.
+
+### Use a voice in a book
+
+A book uses **TTS Language** from **Setup** for every voice, whatever language the voice was trained in. Before you generate a book, set **TTS Language** to the language of the voice. For a language outside the ten, set it to **Auto (detect)**.
+
+### Compare evaluation scores
+
+Voice Lab tests each voice with two sentences in its own language. Compare scores only between voices in the same language. An English evaluation from an older version stays valid if **TTS Language** was **English** at that time and is not **Auto (detect)** now, or if it was **Auto (detect)** and still is. Otherwise the Training tab gives the reason. Run the evaluation again to get a current result.
 
 ### New Language vs. Voice Identity
 

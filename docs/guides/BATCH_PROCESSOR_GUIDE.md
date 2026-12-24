@@ -29,7 +29,7 @@ The Batch Processor is just a wrapper around the Preparer. It:
 
 Put all the audiobook WAV files you want to process into one folder. For example:
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -46,7 +46,7 @@ Put all the audiobook WAV files you want to process into one folder. For example
 Copy and paste this command (replace the folder path with your actual path):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -54,11 +54,11 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 ### Step 4: Wait
 
-Each file takes about 1 hour per 5 hours of audio. If you have 3 audiobooks that are each 5 hours long, expect about 3 hours total.
+Plan about 1 hour of work for each hour of audio. If you have 3 audiobooks that are each 5 hours long, expect about 15 hours in total. See [Time Estimates](#time-estimates).
 
 ### Step 5: Check the Results
 
-When finished, each audiobook will have its own output folder with a `.zip` dataset file.
+When the batch finishes, the folder where you ran the command contains one `.zip` dataset file for each audiobook.
 
 ---
 
@@ -140,16 +140,17 @@ Quote the folder path if it contains spaces.
 
 ## Command Line Options
 
-### Positional Arguments
-- `audio_files` - One or more audio files to process (required, space-separated)
+### Positional arguments
+- `audio_files`: one or more audio files to process (space-separated; optional if `--folder` is given).
 
 ### Optional Arguments
-- `--folder DIR` - Scan a folder for all supported audio files (`.wav .flac .ogg`), sorted alphabetically; can be combined with individually listed files
+- `--folder DIR`: scan a folder for audio files, sorted alphabetically; can be combined with individually listed files. See [Unsupported Format](#unsupported-format) for the file types
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
-- `--lang CODE` - Language code for transcription (default: en)
-- `--force` - Reprocess files even if `alexandria_dataset_<name>.zip` already exists (default: skip)
+- `--lang CODE`: the language of the recordings (default: `en`). All files of one run get the same language, so run each language separately. Voice Lab and the Training tab train the voice in it.
+- `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip), and delete the unfinished work of these files
+- `--skip-disk-check`: bypass batch disk-space admission checks without verifying capacity.
 
 ### Source-Guided Mode (Optional)
 
@@ -159,19 +160,18 @@ does in detail; the batch-level summary is: characters' names come out
 correctly spelt (from the EPUB), and audio-only passages (credits,
 chapter intros) get dropped automatically.
 
-- `--source-folder DIR` - Folder of source `.epub` or `.txt` files. Each
+- `--source-folder DIR`: folder of source `.epub` or `.txt` files. Each
   audio file is matched to a source by basename: `audio/Book1.wav` looks
   for `<source-folder>/Book1.epub` (preferred) or `<source-folder>/Book1.txt`.
-  Audio files with no matching source run in legacy ASR-only mode with a
-  warning. Mutually exclusive with `--source`.
-- `--source PATH` - A single source file applied to **every** audio file
-  in the batch. Useful when you're processing multiple recordings of
-  the same book (e.g., different narrators). Mutually exclusive with
+  Audio files with no matching source require `--allow-no-source` or interactive confirmation before running in ASR-only mode. Mutually exclusive with `--source`.
+- `--source PATH`: a single source file applied to every audio file
+  in the batch. Use this when processing multiple recordings of
+  the same book (for example, different narrators). Mutually exclusive with
   `--source-folder`.
-- `--source-threshold N` - Minimum alignment ratio to keep a chunk
+- `--source-threshold N`: minimum alignment ratio to keep a chunk
   (default: 0.65). Forwarded to the preparer's `--source-threshold`.
-- `--keep-unaligned` - Don't drop low-confidence chunks; use the ASR
-  text instead. Forwarded to the preparer's `--keep-unaligned`.
+- `--keep-unaligned`: keep low-confidence chunks using ASR text instead of dropping them. Forwarded to the preparer's `--keep-unaligned`.
+- `--allow-no-source`: allow unmatched `--source-folder` files to run in ASR-only mode without an interactive prompt.
 
 At the start of the batch the processor prints which files matched and
 how many didn't, so you can spot rename issues before the run grinds
@@ -204,11 +204,13 @@ The batch processor will:
 
 The batch processor supports **two layers of resume**:
 
-**1. File-level skip** — Files whose output zip (`alexandria_dataset_<name>.zip`) already exists are skipped on subsequent runs.
+**1. File-level skip.** Files whose output zip (`alexandria_dataset_<name>_<id>.zip`) already exists are skipped on subsequent runs.
 
-**2. Mid-file resume** — If a file was interrupted mid-annotation (by Ctrl+C or a crash), the batch processor passes `--resume` to the preparer automatically. The preparer reads its checkpoint and continues from the last completed segment.
+**2. Mid-file resume.** If a file was interrupted mid-annotation (by Ctrl+C or a crash), rerun the same command. The preparer finds its checkpoint and continues from the last completed segment.
 
-The preparer's `.source` marker in `dataset_temp/` ensures we never accidentally resume into a different file's partial work — if the marker doesn't match the current audio file, `dataset_temp/` is wiped and processing starts fresh.
+If a different audio file runs next, the preparer moves the unfinished work to `dataset_temp_kept_...` beside `dataset_temp/`, and the batch goes on. The work continues when the first file runs again with the same settings.
+
+A kept folder uses disk space until its file runs again with the same settings, or until you delete the folder. The batch summary lists each folder with its size. You can delete the folders that you don't need. Only `--force` deletes unfinished work, and only the work of the files in that batch. See [Preparer guide](PREPARER_GUIDE.md#unfinished-work-of-this-book-and-of-other-books).
 
 ```bash
 # First run - processes all 3 files
@@ -263,15 +265,13 @@ python alexandria_batch_processor.py \
 
 ### Source-guided: batch with one EPUB per audiobook
 
-Each audio file is matched to a sibling source by basename. So
-`audio/MyHappyMarriage.wav` pairs with `books/MyHappyMarriage.epub`,
-etc. Audio files that don't have a matching source still get processed —
-just in legacy ASR-only mode (with a startup warning).
+Each audio file is matched to a sibling source by basename. For example,
+`audio/Book1.wav` pairs with `books/Book1.epub`. Audio files without a matching source require `--allow-no-source` or interactive confirmation to run in ASR-only mode.
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -284,7 +284,7 @@ same source file is applied to all of them:
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -310,16 +310,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## Output Files
 
 For each input file, the batch processor creates:
-- `alexandria_dataset_<filename>.zip` - Annotated dataset
-- Automatically renamed from `alexandria_dataset.zip` to avoid conflicts
+- `alexandria_dataset_<name>_<id>.zip` is the annotated dataset
+- The name changes automatically from `alexandria_dataset.zip` to avoid conflicts. `<id>` is 12 characters computed from the full path of the audio file. If you move or rename the audio file, the batch processor treats it as a new file.
 
 Example:
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## Logging
@@ -348,7 +348,7 @@ Example:
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -452,8 +452,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Supported formats: `.wav`, `.flac`, `.ogg` (natively via soundfile/libsndfile)
-- `.mp3` and `.m4a` are not reliably supported — convert to `.wav` first: `ffmpeg -i input.mp3 output.wav`
+- Use `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac`, or `.ogg`.
+- Convert any other file to `.wav` first: `ffmpeg -i input.aac output.wav`
 
 ### Model Not Found
 ```
@@ -481,11 +481,13 @@ Error: No space left on device
 ### Datasets look complete but cover only a tiny fraction of each audiobook
 If your `.wav` files are larger than ~4 GiB each and you see preparer
 summaries like "Total audio in dataset: 1.5 min" on what should be a
-multi-hour book, you've hit the >4 GiB WAV header-wrap bug — the WAV
+multi-hour book, you've hit the >4 GiB WAV header-wrap bug. The WAV
 data-chunk-size field is 32-bit and silently truncates everything past
 the wrap. The preparer detects this automatically now and routes the
 load through ffmpeg, but you should re-run any datasets that were built
-with the old loader. See PREPARER_GUIDE.md → "Oversized WAV" for details.
+with the old loader. Datasets from recordings over 24 hours 51 minutes
+also need a new run, because older versions lost the end of the recording.
+See "Oversized WAV" in PREPARER_GUIDE.md for details.
 
 ## Advanced Usage
 
@@ -496,7 +498,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Files are picked up alphabetically. Supported formats: `.wav .flac .ogg` — these are natively supported by soundfile/libsndfile. Convert `.mp3` or `.m4a` files to `.wav` first (e.g., `ffmpeg -i input.mp3 output.wav`).
+Files are picked up alphabetically. The scan picks up `.wav .mp3 .m4a .m4b .flac .ogg` files.
 
 You can also mix a folder with individually listed files:
 ```bash

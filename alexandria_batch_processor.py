@@ -21,8 +21,9 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import sync_run_directory
-from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_archive_readable, ZipPublicationError
+from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
+from alexandria_zip_publication import (ensure_recovered_zip_family, ensure_zip_family_readable, ensure_zip_archive_readable,
+                                        ZipPublicationError)
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
@@ -321,8 +322,27 @@ def _get_output_volumes_locked(output, snapshot):
     return sorted(str(output.parent / name) for name in snapshot['files'])
 
 
+def get_deleted_volumes_message(output_name, force=False):
+    """Say what happens to a finished dataset whose ZIP volumes were deleted, or return None if they are all there.
+
+    If only some are gone, raise without force: the user may want the file back, and not hours of new work (#3964).
+    The records stay. The Preparer replaces them and the old volumes together with the new set (#1205).
+    """
+    with ensure_zip_family_readable(output_name, skip_missing=True) as snapshot:
+        missing, present = ', '.join(snapshot['missing']), ', '.join(snapshot['files'])
+    if not missing:
+        return None
+    if not present:
+        return f"The finished ZIP is gone, so the dataset is made again: {missing}"
+    if force:
+        return f"--force: the dataset is made again and replaces what is left of the old one. Missing: {missing}"
+    raise ZipPublicationError(
+        f"This dataset is incomplete. Missing: {missing}. Still there: {present}. To keep the dataset, put the missing "
+        "file back. To make it again, use --force, or delete the files that are still there.")
+
+
 def get_volume_state(output_name):
-    with ensure_zip_family_readable(output_name, include_legacy_prefixes=True) as snapshot:
+    with ensure_zip_family_readable(output_name, include_legacy_prefixes=True, skip_missing=True) as snapshot:
         return _get_volume_state_locked(output_name, snapshot)
 
 
@@ -392,7 +412,7 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
         return []
 
 class BatchProcessor:
-    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.flac', '.ogg'}
+    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.m4b', '.flac', '.ogg'}
 
     def __init__(self, model_path, chunk_size=10.0, language="en", force=False,
                  fallback_model=None, source_folder=None, source_path=None,
@@ -425,6 +445,7 @@ class BatchProcessor:
         self.audio_durations = {}
         self.output_bytes_per_second = 0
         self.disk_refused = False
+        self.deleted_volumes = {}
 
     def validate_files(self, audio_files):
         """Validate all audio files and skip already-processed ones."""
@@ -471,6 +492,7 @@ class BatchProcessor:
 
                 # Check if output already exists (resume capability)
                 expected_output = get_output_name(audio_file)
+                ensure_recovered_zip_family(expected_output)  # A stop can interrupt the exchange of the ZIP files.
                 completed_volumes = get_completed_volumes(
                     audio_file, expected_output, self.get_matched_source(audio_file)) if not self.force else []
                 if completed_volumes:
@@ -484,14 +506,15 @@ class BatchProcessor:
                         "reason": "Already processed (use --force to reprocess)"
                     })
                     continue
-                if (os.path.exists(expected_output + ".complete.json") or
+                if not self.report_deleted_volumes(audio_file, expected_output) and (
+                        os.path.exists(expected_output + ".complete.json") or
                         get_output_volumes(expected_output)) and not self.force:
                     logger.warning(f"  ⚠ Dataset completion record missing or invalid, reprocessing: {expected_output}")
 
                 file_size_mb = audio_path.stat().st_size / (1024 * 1024)
                 logger.info(f"  ✓ {audio_path.name} ({file_size_mb:.1f} MB)")
                 valid_files.append(audio_file)
-            except OSError as error:
+            except (OSError, ZipPublicationError) as error:
                 # One unreadable file must not abort the whole batch.
                 self._record_file_error(audio_file, error)
 
@@ -559,6 +582,8 @@ class BatchProcessor:
                 return True
         except OSError as error:
             logger.error("Cannot probe scratch/output filesystem: %s", error)
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
         self.disk_refused = True
         self.results["failed"].append({
             "file": audio_file, "reason": f"Disk space admission refused at {directory}"})
@@ -593,6 +618,14 @@ class BatchProcessor:
             if missing and not self.allow_no_source:
                 raise ValueError("No source match: " + ', '.join(missing) + "; explicitly use --allow-no-source for ASR-only")
         self.source_matches.update({audio: report['source'] for audio, report in reports.items()})
+
+    def report_deleted_volumes(self, audio_file, output_name):
+        """Tell the user once per book. Hours can pass between the check of the list and the start of a book."""
+        message = get_deleted_volumes_message(output_name, self.force)
+        if message and message != self.deleted_volumes.get(audio_file):
+            self.deleted_volumes[audio_file] = message
+            logger.warning(f"  ⚠ {Path(audio_file).name}: {message}")
+        return message is not None
 
     def _record_file_error(self, audio_file, error):
         """Fail only this file; the rest of the batch keeps running."""
@@ -634,9 +667,10 @@ class BatchProcessor:
 
         try:
             output_name = get_output_name(audio_file)
+            self.report_deleted_volumes(audio_file, output_name)
             previous_volumes = get_volume_state(output_name)
             source_identity = get_source_identity(audio_file)
-        except OSError as error:
+        except (OSError, ZipPublicationError) as error:
             self._record_file_error(audio_file, error)
             return
 
@@ -652,10 +686,9 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
-        # Pass --resume unless --force was set; the preparer's source-marker check
-        # ensures we won't accidentally resume into a different file's partial work.
-        if not self.force:
-            cmd.append("--resume")
+        # The Preparer goes on with this book's unfinished work, and moves other work aside (#3901).
+        if self.force:
+            cmd.append("--force")
 
         # ── Source-guided mode: per-file source lookup ────────────────────────
         # `--source` takes precedence (single source applied to every file).
@@ -774,9 +807,16 @@ class BatchProcessor:
             if returncode == 0:
                 logger.info(f"✓ SUCCESS: {Path(audio_file).name} processed ({time_str})")
 
-                new_volumes = ensure_completed_volume_receipt(
-                    audio_file, output_name, previous_volumes, source_identity,
-                    text_source_identity, matched_source)
+                try:
+                    new_volumes = ensure_completed_volume_receipt(
+                        audio_file, output_name, previous_volumes, source_identity,
+                        text_source_identity, matched_source)
+                except FileNotFoundError as error:
+                    if not str(error.filename).endswith(".zip"):
+                        raise
+                    raise ZipPublicationError(
+                        f"The dataset is finished, but {error.filename} was moved or deleted before the batch could "
+                        "check it. If you have the file, you don't need to run this book again.") from error
                 if new_volumes:
                     output_bytes = sum(os.path.getsize(path) for path in new_volumes)
                     duration = self.audio_durations.get(audio_file)
@@ -985,6 +1025,9 @@ class BatchProcessor:
                 logger.info(f"  │  └─ Reason: {item['reason']}")
             logger.info("")
 
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
+
         # Save results to JSON
         results_file = f"batch_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         save_batch_receipt(results_file, {
@@ -1010,7 +1053,7 @@ def main():
     parser.add_argument(
         "--folder",
         metavar="DIR",
-        help="Folder to scan for audio files (.wav .mp3 .m4a .flac .ogg); "
+        help="Folder to scan for audio files (.wav .mp3 .m4a .m4b .flac .ogg); "
              "combined with any individually listed files"
     )
     parser.add_argument(

@@ -537,6 +537,11 @@
       },
       "BatchPreparerRequest": {
         "properties": {
+          "allow_cpu_fallback": {
+            "default": false,
+            "title": "Allow Cpu Fallback",
+            "type": "boolean"
+          },
           "audio_channel": {
             "default": "mix",
             "enum": [
@@ -552,9 +557,55 @@
             "title": "Auto Detect Speakers",
             "type": "boolean"
           },
+          "batch_size": {
+            "default": 1,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "chunk_size": {
+            "default": 10.0,
+            "title": "Chunk Size",
+            "type": "number"
+          },
           "diarize": {
             "default": false,
             "title": "Diarize",
+            "type": "boolean"
+          },
+          "enrich_emotional_tone": {
+            "default": false,
+            "title": "Enrich Emotional Tone",
+            "type": "boolean"
+          },
+          "enrich_narration_style": {
+            "default": false,
+            "title": "Enrich Narration Style",
+            "type": "boolean"
+          },
+          "enrich_speaker_attribution": {
+            "default": false,
+            "title": "Enrich Speaker Attribution",
+            "type": "boolean"
+          },
+          "enrich_with_llm": {
+            "default": false,
+            "title": "Enrich With Llm",
+            "type": "boolean"
+          },
+          "fallback_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Model"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
             "type": "boolean"
           },
           "hf_token": {
@@ -575,6 +626,22 @@
             "title": "Lang",
             "type": "string"
           },
+          "llm_model_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Model Path"
+          },
+          "min_chunk_duration": {
+            "default": 2.0,
+            "title": "Min Chunk Duration",
+            "type": "number"
+          },
           "min_confidence": {
             "default": 0.85,
             "title": "Min Confidence",
@@ -584,6 +651,27 @@
             "default": 25,
             "title": "Min Snr",
             "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "resume": {
+            "default": false,
+            "title": "Resume",
+            "type": "boolean"
+          },
+          "skip_annotation": {
+            "default": false,
+            "title": "Skip Annotation",
+            "type": "boolean"
           },
           "tasks": {
             "items": {
@@ -960,6 +1048,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -1006,6 +1095,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1020,6 +1110,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1037,6 +1128,7 @@
               {
                 "items": {
                   "contentMediaType": "application/octet-stream",
+                  "format": "binary",
                   "type": "string"
                 },
                 "type": "array"
@@ -1064,6 +1156,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -1085,6 +1178,7 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
+                "format": "binary",
                 "type": "string"
               },
               {
@@ -1104,6 +1198,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -1123,6 +1218,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1137,6 +1233,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -4038,9 +4135,15 @@
             "type": "integer"
           },
           "language": {
-            "default": "english",
-            "title": "Language",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           },
           "lora_alpha": {
             "default": 128,
@@ -7248,6 +7351,13 @@
             "title": "Candidate Checkpoints",
             "type": "integer"
           },
+          "dataset_languages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Dataset Languages",
+            "type": "object"
+          },
           "device": {
             "anyOf": [
               {
@@ -7266,6 +7376,17 @@
               }
             ],
             "title": "Device"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           },
           "lora_r": {
             "default": 64,
@@ -18840,7 +18961,7 @@
     },
     "/api/voicelab/inspect": {
       "get": {
-        "description": "Preview what a dedup input folder contains so the UI can show readiness.",
+        "description": "Preview what a dedup input folder contains so the UI can show readiness.\n\n``dedup`` says that the run will deduplicate first: the datasets are then the source ZIPs.",
         "operationId": "voicelab_inspect_api_voicelab_inspect_get",
         "parameters": [
           {
@@ -18857,6 +18978,16 @@
                 }
               ],
               "title": "Zips Dir"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dedup",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dedup",
+              "type": "boolean"
             }
           }
         ],

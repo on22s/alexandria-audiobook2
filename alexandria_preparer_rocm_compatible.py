@@ -43,30 +43,60 @@ def resolve_cuda_device(torch_module):
             )
     return "cpu"
 
+_GPU_BACKEND_LIBS = (
+    "libggml-hip.so", "ggml-hip.dll",
+    "libggml-cuda.so", "ggml-cuda.dll",
+    "libggml-metal.dylib",
+    "libggml-vulkan.so", "ggml-vulkan.dll",
+)
+
+
+def _llama_supports_gpu_offload(llama_cpp_mod) -> bool:
+    """True when the installed llama_cpp build can offload layers to a GPU.
+
+    Look at the library files first. The call starts the HIP or CUDA runtime,
+    also in the ASR process, where only PyTorch must use the card. It also says
+    False for a GPU build that cannot see the card right now.
+    """
+    mod_file = getattr(llama_cpp_mod, "__file__", None)
+    if mod_file:
+        lib_dir = os.path.join(os.path.dirname(mod_file), "lib")
+        if any(os.path.exists(os.path.join(lib_dir, name)) for name in _GPU_BACKEND_LIBS):
+            return True
+    checker = getattr(llama_cpp_mod, "llama_supports_gpu_offload", None)
+    return bool(checker()) if callable(checker) else False
+
+
 # Force llama_cpp to load first to ensure system ROCm libs are prioritized over torch's bundled ones.
 # Do NOT defer this import — llama_cpp's ggml_cuda_init() must bind to the system HIP libs before
 # torch's bundled copies get loaded, otherwise ROCm detection fails at runtime.
 Llama = None
+_LLAMA_CPP_LOAD_ERROR: str | None = None
 try:
     import llama_cpp as _llama_cpp_mod
-    _llama_lib_dir = os.path.join(os.path.dirname(_llama_cpp_mod.__file__), "lib")
-    _hip_so = os.path.join(_llama_lib_dir, "libggml-hip.so")
-    if not os.path.exists(_hip_so) and system_has_gpu()[0]:
-        # Only warn when there's actually a GPU to offload to - this used to
-        # fire unconditionally, which would also warn on a genuinely
-        # GPU-less dev/test machine where a CPU-only build is correct, not
-        # a problem.
-        import warnings
-        warnings.warn(
-            "\n\n*** llama-cpp-python is a CPU-only build — GPU acceleration disabled! ***\n"
-            "Rebuild llama-cpp-python with ROCm support in this environment.\n"
-            "Annotation will run ~9x slower than expected.\n",
-            RuntimeWarning, stacklevel=2
-        )
+    if not _llama_supports_gpu_offload(_llama_cpp_mod):
+        _has_gpu, _gpu_vendor = system_has_gpu()
+        if _has_gpu:
+            # Only warn when there's actually a GPU to offload to - this used to
+            # fire unconditionally, which would also warn on a genuinely
+            # GPU-less dev/test machine where a CPU-only build is correct, not
+            # a problem.
+            import warnings
+            _gpu_label = _gpu_vendor or "this GPU"
+            warnings.warn(
+                "\n\n*** llama-cpp-python is a CPU-only build — GPU acceleration disabled! ***\n"
+                f"Rebuild llama-cpp-python with GPU support ({_gpu_label}) in this environment.\n"
+                "Annotation will run ~9x slower than expected.\n",
+                RuntimeWarning, stacklevel=2
+            )
     from llama_cpp import Llama
     LLAMA_CPP_AVAILABLE = True
-except ImportError:
+except (ImportError, OSError, RuntimeError, AttributeError) as _llama_err:
+    # ctypes raises AttributeError when a library lacks a function of this version.
+    Llama = None
     LLAMA_CPP_AVAILABLE = False
+    if not (isinstance(_llama_err, ModuleNotFoundError) and _llama_err.name == "llama_cpp"):
+        _LLAMA_CPP_LOAD_ERROR = f"{type(_llama_err).__name__}: {_llama_err}"
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -96,16 +126,18 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
+from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
 from alexandria_zip_publication import apply_zip_volume_set
 from alexandria_run_manifest import (
-    LOCK_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts, ensure_run_manifest,
-    run_phase_with_lock, sync_run_directory,
+    LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
+    ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
     get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
 )
 import zipfile
 import shutil
+import struct
 import soundfile as sf
 import numpy as np
 import traceback
@@ -248,6 +280,11 @@ except ImportError as e:
 
 if LLAMA_CPP_AVAILABLE:
     logger.info("✓ llama-cpp-python available")
+elif _LLAMA_CPP_LOAD_ERROR:
+    logger.warning(
+        f"llama-cpp-python failed to load ({_LLAMA_CPP_LOAD_ERROR}); "
+        "ASR phase remains available"
+    )
 else:
     logger.info("llama-cpp-python unavailable; ASR phase remains available")
 
@@ -376,23 +413,181 @@ def _wav_overflow_info(path):
     return is_oversized, true_dur if is_oversized else header_dur, header_dur
 
 
-def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel="mix"):
+def _is_riff_wav(path) -> bool:
+    """True when the file begins with a RIFF/WAVE header where -ignore_length applies."""
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(12)
+        return len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
+    except OSError:
+        return False
+
+
+def _ffmpeg_input_args(src_path) -> list[str]:
+    """Build ffmpeg input flags, passing WAV-only -ignore_length only for RIFF WAVs."""
+    if _is_riff_wav(src_path):
+        return ["-ignore_length", "1", "-i", src_path]
+    return ["-i", src_path]
+
+
+def _probe_audio_with_ffprobe(path) -> tuple[int, float, int]:
+    """Probe containers soundfile cannot read (such as M4A/M4B) via ffprobe."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=sample_rate,channels,duration:format=duration",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True,
+    )
+    data = json.loads(result.stdout)
+    streams = data.get("streams") if isinstance(data, dict) else None
+    if not streams or not isinstance(streams[0], dict):
+        raise ValueError("No audio stream found")
+    stream = streams[0]
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    sample_rate = int(stream["sample_rate"])
+    channels = int(stream["channels"])
+    if sample_rate <= 0 or not 1 <= channels <= 65535:
+        raise ValueError("Invalid audio stream sample rate or channel count")
+    duration = None
+    for candidate in (stream.get("duration"), fmt.get("duration")):
+        if candidate is None:
+            continue
+        try:
+            parsed = float(candidate)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(parsed) and parsed > 0:
+            duration = parsed
+            break
+    if duration is None:
+        raise ValueError("Invalid audio duration")
+    return sample_rate, duration, channels
+
+
+# 32-bit RIFF WAV chunk-size fields overflow at 2**32 bytes (~24h 51m 18s at
+# 24 kHz mono PCM_16). Reserve 1 MiB of header headroom so files safely under
+# 4 GiB stay byte-for-byte plain RIFF WAV and old runs keep their resume hashes.
+_WAV_RIFF_MAX_BYTES = 2**32 - 1024 * 1024
+
+
+def _scratch_wav_needs_rf64(
+    duration_secs: Optional[float] = None,
+    *,
+    num_samples: Optional[int] = None,
+    sample_rate: int = 24000,
+    channels: int = 1,
+    bytes_per_sample: int = 2,
+    max_bytes: int = _WAV_RIFF_MAX_BYTES,
+) -> bool:
+    """True when a PCM WAV would exceed the 32-bit RIFF size limit."""
+    if num_samples is not None:
+        return num_samples * channels * bytes_per_sample > max_bytes
+    if duration_secs is None or not math.isfinite(duration_secs) or duration_secs <= 0:
+        return False
+    return duration_secs * sample_rate * channels * bytes_per_sample > max_bytes
+
+
+def _get_riff_declared_end(path) -> Optional[int]:
+    """Return 8 + RIFF chunk size for a RIFF/WAVE file, or None for other formats."""
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(12)
+        if len(header) != 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            return None
+        return 8 + struct.unpack("<I", header[4:8])[0]
+    except OSError:
+        return None
+
+
+def is_scratch_wav_cut(wav_path) -> bool:
+    """True when a RIFF header describes less audio than the file holds."""
+    declared_end = _get_riff_declared_end(wav_path)
+    return declared_end is not None and os.path.getsize(wav_path) > declared_end + 1
+
+
+def ensure_readable_scratch_wav(wav_path, *, max_bytes: int = _WAV_RIFF_MAX_BYTES) -> bool:
+    """Upgrade a wrapped or oversized RIFF scratch WAV to RF64 atomically.
+
+    Files under ``max_bytes`` with a consistent RIFF header are untouched
+    byte-for-byte so existing runs keep their resume SHA-256 hashes.
+    """
+    declared_end = _get_riff_declared_end(wav_path)
+    if declared_end is None:
+        return False
+    try:
+        file_size = os.path.getsize(wav_path)
+    except OSError:
+        return False
+    if file_size <= max_bytes and file_size <= declared_end + 1:
+        return False
+    logger.warning(
+        f"⚠ 24 kHz scratch WAV exceeds 32-bit RIFF limit ({file_size} bytes, "
+        f"header end {declared_end}); rewriting header as RF64 so the tail is readable."
+    )
+    parent = os.path.dirname(os.path.abspath(wav_path)) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".rf64_", suffix=".wav", dir=parent)
+    os.close(fd)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ignore_length", "1", "-i", str(wav_path),
+                "-map", "0:a:0", "-c:a", "copy", "-rf64", "always", tmp_path,
+            ],
+            check=True,
+        )
+        os.replace(tmp_path, wav_path)
+        return True
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def _write_scratch_wav(path, audio, sample_rate: int = 24000, *, max_bytes: int = _WAV_RIFF_MAX_BYTES) -> None:
+    """Write a 24 kHz PCM_16 scratch WAV, switching to RF64 only over the 32-bit limit."""
+    if _scratch_wav_needs_rf64(num_samples=len(audio), sample_rate=sample_rate, max_bytes=max_bytes):
+        sf.write(path, audio, sample_rate, format="RF64", subtype="PCM_16")
+    else:
+        sf.write(path, audio, sample_rate, subtype="PCM_16")
+
+
+def _get_audio_duration_hint(src_path, fallback_duration: Optional[float] = None) -> float:
+    """Best-effort source duration in seconds for deciding RF64 before decoding."""
+    if fallback_duration is not None and math.isfinite(fallback_duration) and fallback_duration > 0:
+        return float(fallback_duration)
+    _oversized, true_dur, _header_dur = _wav_overflow_info(src_path)
+    if math.isfinite(true_dur) and true_dur > 0:
+        return float(true_dur)
+    try:
+        _sr, probed_dur, _ch = _probe_audio_with_ffprobe(src_path)
+        return float(probed_dur)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return 0.0
+
+
+def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel="mix",
+                          *, use_rf64: bool = False, max_riff_bytes: int = _WAV_RIFF_MAX_BYTES):
     """Decode an audio file to a 16-bit PCM WAV via ffmpeg, ignoring any
     bogus WAV chunk-size header. Returns the resulting file's on-disk size.
     Raises subprocess.CalledProcessError on ffmpeg failure.
     """
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1",
-        "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
         "-c:a", "pcm_s16le",
+        *(["-rf64", "always"] if use_rf64 else []),
         dst_wav_path,
     ]
     logger.debug(f"  ffmpeg decode → {dst_wav_path} ({target_sr}Hz, {'mono' if mono else 'stereo'})")
     subprocess.run(cmd, check=True)
+    if not use_rf64:
+        ensure_readable_scratch_wav(dst_wav_path, max_bytes=max_riff_bytes)
     return os.path.getsize(dst_wav_path)
 
 
@@ -400,8 +595,8 @@ def decode_audio_to_memmap(src_path, target_sr, output_path, mono=True, channel=
     """Decode to a file-backed float32 array without capturing the full PCM."""
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1",
-        "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
@@ -422,21 +617,134 @@ def get_decoded_audio_memmap(output_path):
     return np.memmap(output_path, dtype=np.float32, mode="r")
 
 
-def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix"):
+def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix",
+                                *, use_rf64: bool = False, max_riff_bytes: int = _WAV_RIFF_MAX_BYTES):
     """Decode once into independently resampled scratch and ASR streams."""
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-ignore_length", "1", "-i", src_path,
+        *_ffmpeg_input_args(src_path),
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "24000",
-        "-c:a", "pcm_s16le", scratch_path,
+        "-c:a", "pcm_s16le",
+        *(["-rf64", "always"] if use_rf64 else []),
+        scratch_path,
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "16000",
         "-f", "f32le", "-acodec", "pcm_f32le", asr_path,
     ]
     logger.debug(f"  ffmpeg decode → {scratch_path} (24kHz) and {asr_path} (16kHz)")
     subprocess.run(cmd, check=True)
+    if not use_rf64:
+        ensure_readable_scratch_wav(scratch_path, max_bytes=max_riff_bytes)
     return get_decoded_audio_memmap(asr_path)
+
+
+def _is_mpeg_audio(path) -> bool:
+    try:
+        return sf.info(str(path)).subtype.startswith("MPEG_LAYER")
+    except (sf.LibsndfileError, OSError, RuntimeError, ValueError):
+        return False
+
+
+def _is_mp3_without_duration_header(path) -> bool:
+    """True for an MP3 that lacks Xing/Info/VBRI duration headers.
+
+    Without one of those tags, libsndfile and ffprobe guess duration from the
+    first frame's bitrate, which can overestimate a good VBR MP3 that starts
+    with silence.
+    """
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(10)
+            if len(head) < 4:
+                return False
+            if head[:4] in (b"RIFF", b"RF64", b"fLaC", b"OggS", b"FORM", b"riff"):
+                return False
+            if len(head) >= 8 and head[4:8] == b"ftyp":
+                return False
+            offset = 0
+            # Some taggers put a second ID3v2 tag in front of the first one.
+            for _ in range(16):
+                if len(head) != 10 or head[:3] != b"ID3":
+                    break
+                size = (
+                    ((head[6] & 0x7F) << 21)
+                    | ((head[7] & 0x7F) << 14)
+                    | ((head[8] & 0x7F) << 7)
+                    | (head[9] & 0x7F)
+                )
+                footer = 10 if (head[5] & 0x10) else 0
+                offset += 10 + size + footer
+                handle.seek(offset)
+                head = handle.read(10)
+            handle.seek(offset)
+            chunk = handle.read(2048).lstrip(b"\x00")
+    except OSError:
+        return False
+    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0 or ((chunk[1] >> 1) & 0x03) == 0:
+        return _is_mpeg_audio(path)  # A recorded stream can start inside a frame.
+    if b"VBRI" in chunk[:1500]:
+        return False
+    at = max(chunk.find(marker, 0, 1500) for marker in (b"Xing", b"Info"))
+    if at < 0:
+        return True
+    has_frame_count = int.from_bytes(chunk[at + 4:at + 8], "big") & 1 and any(chunk[at + 8:at + 12])
+    return not has_frame_count
+
+
+def needs_ffmpeg_loader(path, is_oversized, duration, channel) -> bool:
+    """True when libsndfile cannot load this audio completely, or not in memory.
+
+    libsndfile stops an MP3 at the length in its header, or at a guess if it finds none. Both can be too short.
+    It still reads a short MP3 with a header on a computer without ffmpeg.
+    """
+    return (is_oversized or duration > 600 or duration <= 0 or channel != "mix"
+            or _is_mp3_without_duration_header(path) or (_is_mpeg_audio(path) and shutil.which("ffmpeg") is not None))
+
+
+# A stream written through a pipe, or joined Ogg files, has no length in its
+# header. libsndfile then reports 2^63-1 frames. No recording lasts a year.
+UNKNOWN_LENGTH_SECONDS = 365 * 24 * 3600
+
+
+def get_declared_wav_duration(path, info) -> float:
+    """Return the seconds that a RIFF WAV's data chunk declares, or 0 when it declares nothing usable.
+
+    libsndfile shortens info.duration to the bytes on disk, which hides a cut file.
+    """
+    bytes_per_sample = {'PCM_U8': 1, 'PCM_16': 2, 'PCM_24': 3, 'PCM_32': 4, 'FLOAT': 4, 'DOUBLE': 8}.get(info.subtype)
+    if (info.format not in ('WAV', 'WAVEX') or not bytes_per_sample
+            or info.samplerate <= 0 or info.channels <= 0 or not _is_riff_wav(path)):
+        return 0.0
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(12)
+            while len(header := stream.read(8)) == 8:
+                size = int.from_bytes(header[4:], "little")
+                if header[:4] == b"data":
+                    # Writers to a pipe put a 2 GiB (0x7FFFF000..0x7FFFFFFF) or 4 GiB (>=0xFFFFFF00) placeholder here.
+                    if 0x7FFFF000 <= size <= 0x7FFFFFFF or size >= 0xFFFFFF00:
+                        return 0.0
+                    return size / (info.samplerate * info.channels * bytes_per_sample)
+                stream.seek(size + size % 2, 1)
+    except OSError:
+        pass
+    return 0.0
+
+
+def warn_if_audio_is_cut(expected_seconds, decoded_seconds, src_path=None):
+    """Say when decoding read clearly less audio than the file header promises."""
+    if not expected_seconds or not 0 < expected_seconds < UNKNOWN_LENGTH_SECONDS:
+        return
+    if src_path is not None and _is_mp3_without_duration_header(src_path):
+        return
+    missing = expected_seconds - decoded_seconds
+    if missing > max(2.0, expected_seconds * 0.01):
+        logger.warning(
+            f"⚠ Only {decoded_seconds:.1f}s of {expected_seconds:.1f}s could be read. The audio file is "
+            "damaged or incomplete, so the dataset will miss that part.")
 
 
 def validate_inputs(args):
@@ -504,12 +812,24 @@ def validate_inputs(args):
                 f"(header reported {header_dur:.2f}s — wrapped), {info.channels}ch"
             )
             return true_dur
+        if not 0 <= info.duration < UNKNOWN_LENGTH_SECONDS:
+            logger.info(f"Audio file: {info.samplerate}Hz, unknown duration, {info.channels}ch")
+            return 0.0
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
-        return info.duration
-    except Exception as e:
-        logger.error(f"Invalid audio file: {e}")
-        logger.debug(traceback.format_exc())
-        sys.exit(1)
+        return max(info.duration, get_declared_wav_duration(args.audio, info))
+    except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
+        try:
+            samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
+        except FileNotFoundError:
+            logger.error(f"Cannot read this audio file without ffmpeg: {sf_err}. "
+                         "Install ffmpeg and ffprobe, or convert the file to WAV.")
+            sys.exit(1)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as probe_err:
+            logger.error(f"Invalid audio file: {sf_err} (ffprobe: {probe_err})")
+            logger.debug(traceback.format_exc())
+            sys.exit(1)
+        logger.info(f"Audio file: {samplerate}Hz, {duration:.2f}s, {channels}ch (via ffmpeg)")
+        return duration
 
 def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") -> tuple:
     """Transcribe using WhisperX on CPU (stable, no GPU conflicts)."""
@@ -1521,7 +1841,7 @@ def get_resumed_source_cursor(entries, source_state, source_identity, keep_unali
             raise RunStateError(
                 'Legacy source checkpoint has no unique exact source position; '
                 'preserve dataset_temp and recover its source cursor explicitly '
-                'before resuming, or run without --resume to restart annotation')
+                'before resuming, or use --force to start over')
         cursor = matches[0]
         logger.warning('Recovered legacy source cursor from a unique exact saved source span')
     return cursor
@@ -1694,8 +2014,7 @@ def _load_llm(model_path):
         )
     logger.info(f"✓ LLM loaded: {os.path.basename(model_path)}")
     if hasattr(llm, 'n_gpu_layers'):
-        logger.info(f"  ├─ Requested GPU layers: {llm.n_gpu_layers}")
-    logger.info(f"  └─ Reported model device: {llm.metadata.get('device', 'unknown')}")
+        logger.info(f"  └─ Requested GPU layers: {llm.n_gpu_layers}")
 
     # Verify model responsiveness; completion alone does not prove GPU offload.
     logger.debug("Verifying model responsiveness with test prompt...")
@@ -1862,7 +2181,8 @@ def _annotate_batch(llm, batch_data, alignment, batch_size, timing, stats):
 
 
 def _save_chunk_metadata(item, annotated, character, narrator_style, book_title,
-                         metadata, checkpoint_file, stats, timing, segment_idx, temp_dir):
+                         metadata, checkpoint_file, stats, timing, segment_idx, temp_dir,
+                         language=None):
     """Save audio WAV and write metadata for a single chunk.
     
     Used by both per-chunk and batch annotation modes.
@@ -1925,6 +2245,9 @@ def _save_chunk_metadata(item, annotated, character, narrator_style, book_title,
             entry["narrator_style"] = enriched_style
         if book_title:
             entry["book_title"] = book_title
+        recorded_lang = normalize_language_code(language) if language else None
+        if recorded_lang:
+            entry["language"] = recorded_lang
         metadata.append(entry)
 
         checkpoint_file.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -2044,7 +2367,8 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     source_state=None, source_threshold=0.65, keep_unaligned=False,
                     min_chunk_duration=2.0, min_confidence=0.85, min_snr=15,
                     book_title=None, character=None, narrator_style=None,
-                    batch_size=1, run_identity=None, summary_output=None):
+                    batch_size=1, run_identity=None, summary_output=None,
+                    language=None):
     """Create and annotate chunks with periodic checkpointing and resume support.
 
     audio_24k_source: either a numpy array (in-memory) or a path to a 24kHz WAV file.
@@ -2237,6 +2561,7 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
             _save_chunk_metadata(
                 item, annotated, character, narrator_style, book_title,
                 metadata, checkpoint_file, stats, timing, idx, temp_dir,
+                language=language,
             )
             context.append(item["text"])
         batch_buffer.clear()
@@ -2687,6 +3012,7 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                         annotated, character, narrator_style, book_title,
                         metadata, checkpoint_file, stats, timing,
                         segment_idx, temp_dir,
+                        language=language,
                     )
 
                     chunk_times.append(time.monotonic() - chunk_t0)
@@ -3152,7 +3478,7 @@ def get_training_eligible_chunks(metadata):
     return eligible, mixed, unverifiable
 
 
-def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float = 0.10, zip_max_files: int = 200, unique_speakers: set = None):
+def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float = 0.10, zip_max_files: int = 200, unique_speakers: set = None, language: Optional[str] = None):
     """Bundle annotated chunks and metadata into segmented ZIP files (volumes),
     grouped by speaker, character, and narrator style."""
     temp_dir = "dataset_temp"
@@ -3219,6 +3545,7 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     total_val = 0
     total_vols = 0
 
+    recorded_lang = normalize_language_code(language) if language else None
     new_names = [os.path.basename(path) for _, _, path in planned]
     staged_bytes = 0
     with apply_zip_volume_set(output_path, new_names) as stage:
@@ -3251,6 +3578,8 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
 
                         zip_entry = entry.copy()
                         zip_entry["audio_filepath"] = zip_wav_path
+                        if recorded_lang and not zip_entry.get("language"):
+                            zip_entry["language"] = recorded_lang
 
                         if is_val:
                             val_meta.append(zip_entry)
@@ -3296,7 +3625,8 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     logger.info(f"✓ ALL VOLUMES COMPLETED.")
 
 
-def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None) -> List[str]:
+def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None,
+                        resume: bool = False) -> List[str]:
     """Forward user arguments while replacing only the internal phase option."""
     forwarded = []
     index = 0
@@ -3310,6 +3640,8 @@ def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = 
             continue
         forwarded.append(arg)
         index += 1
+    if resume and '--resume' not in forwarded:
+        forwarded.append('--resume')
     if output is not None:
         forwarded.extend(['--output', output])
     return [sys.executable, __file__, '--phase', phase, *forwarded]
@@ -3345,14 +3677,17 @@ def main():
     parser.add_argument("--asr-output", help="Path to save/load ASR word segments (default: dataset_temp/asr_segments.json)")
     parser.add_argument("--alignment-report", help="Sampled source-alignment JSON report; requires --phase asr and --source")
     parser.add_argument("--summary-output", help="Structured annotation-attempt summary JSON destination")
-    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k.wav)")
+    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k_scratch.wav)")
     parser.add_argument("--output", default="alexandria_dataset.zip",
                         help="Output ZIP path. If left at the default — or set to "
                              "'dataset.zip' / 'output.zip' — a name is auto-derived "
                              "from --source (ePub title+author, or filename stem). "
                              "Any other value is used verbatim.")
     parser.add_argument("--resume", action="store_true",
-                        help="Resume from existing dataset_temp/ instead of starting over")
+                        help="Go on with this book's unfinished work, and stop if there is none. Without this "
+                             "option, the run goes on with unfinished work that it finds, or starts from scratch")
+    parser.add_argument("--force", action="store_true",
+                        help="Delete this book's unfinished work and start from scratch")
     parser.add_argument("--val-split", type=float, default=0.10,
                         help="Ratio of segments to carve out for validation (default: 0.10)")
     parser.add_argument("--zip-max-files", type=int, default=200,
@@ -3457,6 +3792,21 @@ def main():
     try:
         run_lock_fd = acquire_run_lock('dataset_temp')
         run_identity = get_run_identity(args)
+        # Only the first process looks for work. The phases that it starts inherit its lock.
+        if not (os.environ.get(LOCK_ENV) or os.environ.get(LOCK_HANDLE_ENV)):
+            needs_work = args.resume or args.phase in ('enrich', 'annotate')
+            if args.force and needs_work:
+                parser.error('--force starts from scratch; do not use it with --resume, --phase enrich or --phase annotate')
+            again = args.phase == 'asr'
+            if again:
+                # This phase always transcribes everything, so --resume has nothing to go on with. With it,
+                # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
+                needs_work = args.resume = False
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
+                                                   again=again)
+            for message in messages:
+                logger.warning(f"⚠ {message}")
+            args.resume = args.resume or found_work
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
     except (RunStateError, OSError) as error:
@@ -3482,7 +3832,7 @@ def main():
             should_run_asr = False
 
         if should_run_asr:
-            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output)
+            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
             res = run_phase(asr_cmd)
@@ -3504,7 +3854,7 @@ def main():
                 sys.exit(1)
 
             # Run enrichment as a subprocess to reuse the same chunking logic
-            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output)
+            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching LLM Enrichment Phase...")
             res = run_phase(enrich_cmd)
@@ -3513,7 +3863,7 @@ def main():
                 sys.exit(res.returncode)
 
         # 3. Run Annotation Phase
-        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output)
+        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output, resume=args.resume)
 
         logger.info("▶ Launching Annotation Phase...")
         res = run_phase(ann_cmd)
@@ -3559,7 +3909,7 @@ def main():
             log_torch_info()
 
             progress.start("Validate inputs")
-            validate_inputs(args)
+            expected_duration = validate_inputs(args)
             progress.complete()
 
             progress.start("Load audio")
@@ -3567,15 +3917,20 @@ def main():
             logger.debug(f"Loading audio from {args.audio} (single read)...")
             load_t0 = time.monotonic()
             is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
+            scratch_use_rf64 = _scratch_wav_needs_rf64(
+                duration_secs=_get_audio_duration_hint(args.audio, expected_duration)
+            )
 
-            if is_oversized or input_duration > 600 or args.audio_channel != "mix":
-                logger.info("  Using file-backed ffmpeg loader for long audio")
+            if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
+                logger.info("  Using file-backed ffmpeg loader for audio")
                 decode_temp_dir = tempfile.TemporaryDirectory(
                     prefix="alexandria_asr_", dir=temp_dir)
                 audio_16k = decode_audio_to_asr_streams(
                     args.audio, audio_24k_path,
                     os.path.join(decode_temp_dir.name, "audio_16k.f32"),
-                    **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))
+                    **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}),
+                    **({"use_rf64": True} if scratch_use_rf64 else {}),
+                )
                 decoded_audio_mapping = audio_16k
                 sf_info_24k = sf.info(audio_24k_path)
                 duration_secs = sf_info_24k.duration
@@ -3605,13 +3960,14 @@ def main():
                 logger.info(f"  Audio: {duration_secs:.1f}s @ {len(audio_24k)} samples (loaded in {time.monotonic()-load_t0:.1f}s)")
 
                 logger.debug(f"  Spilling 24kHz audio to scratch file: {audio_24k_scratch}")
-                sf.write(audio_24k_scratch, audio_24k, 24000, subtype="PCM_16")
+                _write_scratch_wav(audio_24k_scratch, audio_24k, 24000)
                 del audio_24k
                 gc.collect()
 
                 scratch_size_mb = os.path.getsize(audio_24k_scratch) / (1024 * 1024)
                 logger.info(f"  ├─ Scratch audio: {audio_24k_scratch} ({scratch_size_mb:.1f} MB, PCM_16) - freed from RAM")
 
+            warn_if_audio_is_cut(expected_duration, duration_secs, args.audio)
             mark_artifact_complete(temp_dir, run_identity, 'scratch', audio_24k_path)
             progress.complete()
 
@@ -3686,7 +4042,8 @@ def main():
             write_json_atomic({
                 "detected_lang": detected_lang,
                 "word_segments": word_segments,
-                "audio_duration": duration_secs
+                "audio_duration": duration_secs,
+                "expected_duration": expected_duration
             }, asr_output_path)
             mark_artifact_complete(temp_dir, run_identity, 'asr', asr_output_path)
 
@@ -3834,13 +4191,22 @@ def main():
 
             # Reuse only scratch owned by this exact run; recreate if absent.
             validate_scratch_path(temp_dir, run_identity, audio_24k_path)
+            if os.path.exists(audio_24k_path) and is_scratch_wav_cut(audio_24k_path):
+                logger.warning("⚠ Scratch audio from before the update loses its end; decoding it again.")
+                os.remove(audio_24k_path)
             if not os.path.exists(audio_24k_path):
                 logger.info(f"▶ Scratch audio not found at {audio_24k_path}, recreating from source...")
                 is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
-                if is_oversized or input_duration > 600 or args.audio_channel != "mix":
-                    logger.info("  Using file-backed ffmpeg loader for long audio")
-                    _ffmpeg_decode_to_wav(args.audio, audio_24k_path, 24000, mono=True,
-                                          **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))
+                scratch_use_rf64 = _scratch_wav_needs_rf64(
+                    duration_secs=_get_audio_duration_hint(args.audio, input_duration)
+                )
+                if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
+                    logger.info("  Using file-backed ffmpeg loader for audio")
+                    _ffmpeg_decode_to_wav(
+                        args.audio, audio_24k_path, 24000, mono=True,
+                        **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}),
+                        **({"use_rf64": True} if scratch_use_rf64 else {}),
+                    )
                 else:
                     l = _lazy_import_librosa()
                     audio_native, native_sr = l.load(args.audio, sr=None, mono=True)
@@ -3849,7 +4215,7 @@ def main():
                     else:
                         logger.debug(f"  Resampling to 24kHz (in memory)...")
                         audio_24k = l.resample(audio_native, orig_sr=native_sr, target_sr=24000)
-                    sf.write(audio_24k_path, audio_24k, 24000, subtype="PCM_16")
+                    _write_scratch_wav(audio_24k_path, audio_24k, 24000)
                     del audio_native, audio_24k
                 logger.info(f"  Scratch audio recreated: {audio_24k_path}")
                 mark_artifact_complete(temp_dir, run_identity, 'scratch', audio_24k_path)
@@ -3943,13 +4309,22 @@ def main():
                 batch_size=args.batch_size,
                 run_identity=run_identity,
                 summary_output=args.summary_output,
+                language=detected_lang,
             )
             logger.info(f"  Chunks annotated: {len(metadata)}")
             progress.complete()
 
             progress.start("Create output dataset")
-            _create_zip_dataset(metadata, args.output, val_split=args.val_split, zip_max_files=args.zip_max_files, unique_speakers=unique_speakers)
+            _create_zip_dataset(
+                metadata, args.output, val_split=args.val_split,
+                zip_max_files=args.zip_max_files, unique_speakers=unique_speakers,
+                language=detected_lang,
+            )
             progress.complete()
+            # The first warning is hours up in the log, or in the log of an earlier run.
+            with open(asr_output_path, "r", encoding="utf-8") as f:
+                asr_data = json.load(f)
+            warn_if_audio_is_cut(asr_data.get("expected_duration"), asr_data.get("audio_duration"), args.audio)
 
             logger.info("✓ Annotation Phase completed successfully.")
             return 0

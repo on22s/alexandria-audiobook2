@@ -192,3 +192,31 @@ class M4bCoverAdmissionTests(unittest.TestCase):
                 gc.disable()
             with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
+
+    def test_damaged_png_avif_and_eps_uploads_return_400_and_preserve_prior_cover(self):
+        import shutil
+        from tests.test_m4b_cover_bytes import DAMAGED_AVIF, DAMAGED_EPS, DAMAGED_PNG_CRC
+        expected = 'Cover must contain a complete, decodable image'
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root); cover = root / 'm4b_cover.jpg'
+            original = image_bytes('JPEG'); cover.write_bytes(original)
+            app = FastAPI(); app.include_router(editor.router)
+            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app, raise_server_exceptions=False) as client:
+                cases = [('png_bad_crc', 'cover.png', DAMAGED_PNG_CRC, 'image/png', None)]
+                if DAMAGED_AVIF:
+                    cases.append(('avif_real', 'cover.avif', DAMAGED_AVIF, 'image/avif', None))
+                cases.append(('avif_runtime', 'cover.png', image_bytes('PNG'), 'image/png',
+                              RuntimeError('Failed to decode image: Missing or empty image item')))
+                if shutil.which('gs'):
+                    cases.append(('eps_real', 'cover.eps', DAMAGED_EPS, 'image/x-eps', None))
+                cases.append(('eps_called_process', 'cover.png', image_bytes('PNG'), 'image/png',
+                              subprocess.CalledProcessError(1, ['gs'])))
+                for label, fname, payload, ctype, exc in cases:
+                    with self.subTest(case=label):
+                        ctx = patch.object(Image.Image, 'load', side_effect=exc) if exc is not None else patch.object(Image, 'MAX_IMAGE_PIXELS', Image.MAX_IMAGE_PIXELS)
+                        with ctx:
+                            response = client.post('/api/m4b_cover', files={'file': (fname, payload, ctype)})
+                        self.assertEqual(400, response.status_code, response.text)
+                        self.assertEqual(expected, response.json()['detail'])
+                        self.assertEqual(original, cover.read_bytes())
+                        self.assertFalse(list(root.glob('m4b_cover.jpg.upload.*')))

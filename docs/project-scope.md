@@ -40,7 +40,7 @@ scope edit can retain a later suffix; source offsets continue to refer to the
 original prepared source.
 
 Older exports remain on disk. Known unchanged pre-scope MP3, M4B, Audacity and
-chapter files cannot be downloaded until rebuilt. Home labels those files as
+chapter files cannot be downloaded until rebuilt. **Workspace** labels those files as
 older scope outputs. A changed file is not thereby certified: normal export
 checks and content review still apply. Undo also refuses if an export was
 rebuilt or created after scope apply.

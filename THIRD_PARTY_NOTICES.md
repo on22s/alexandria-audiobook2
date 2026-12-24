@@ -706,7 +706,7 @@ The page loads these files from `app/static/vendor/`. `app/static/vendor/provena
 | [Bootstrap](https://github.com/twbs/bootstrap) | 5.3.0 | MIT | `app/static/vendor/bootstrap-5.3.0/LICENSE` |
 | [DOMPurify](https://github.com/cure53/DOMPurify) | 3.5.2 | Apache-2.0 or MPL-2.0, used under Apache-2.0 | `app/static/vendor/dompurify-3.5.2/LICENSE` |
 | [Font Awesome Free](https://github.com/FortAwesome/Font-Awesome) | 6.0.0 | CC BY 4.0 for the icons, SIL OFL 1.1 for the fonts, MIT for the code | `app/static/vendor/font-awesome-6.0.0/LICENSE.txt` |
-| [marked](https://github.com/markedjs/marked) | 12.0.2 | MIT | `app/static/vendor/marked-12.0.2/LICENSE.md` |
+| [marked](https://github.com/markedjs/marked) | 18.4.4 | MIT | `app/static/vendor/marked-18.4.4/LICENSE` |
 
 ---
 

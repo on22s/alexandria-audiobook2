@@ -58,6 +58,10 @@ KEEP_ENGLISH = frozenset({
     'button, summary, a, audio, [role="slider"]',
     'script.ingest.unknown', 'not_built',  # DOM key and backend state vocabulary.
     'manual_resolution',  # Book recovery API status.
+    # #3857 the language lists of the Training and Voice Lab tabs: element ids, server states and CSS classes.
+    'lora-language', 'lora-language-hint', 'vl-language', 'vl-language-hint', 'vl-language-list',
+    'vl-language-datasets', 'vl-stage-dedup', 'dedup=true', 'unknown_name', 'not_tested',
+    'form-select form-select-sm', 'form-text small text-warning', 'form-text small text-muted',
     # Shared prompt editor DOM ids and config/default-response key fragments (#1937).
     # Visible labels, validation messages and help remain keyed; numeric limits unchanged.
     '${pass}-system-prompt', '${pass}-user-prompt', '${pass}_preset',
@@ -233,16 +237,16 @@ JS_BASELINE = {
     'app-phone-layout.js': 0,
     'app-ui-followups.js': 0,
     'app-audio-channels.js': 14, 'app-audiobookshelf.js': 34, 'app-calibre.js': 86,
-    'app-casting-research.js': 217, 'app-casting.js': 142, 'app-character-roster.js': 30,
-    'app-core.js': 1793, 'app-editor-repair.js': 16, 'app-editor-review.js': 98,
+    'app-casting-research.js': 217, 'app-casting.js': 142, 'app-character-roster.js': 29,
+    'app-core.js': 1792, 'app-editor-repair.js': 16, 'app-editor-review.js': 98,
     'app-export-quality.js': 12, 'app-guides.js': 48, 'app-help.js': 75,
     'app-i18n.js': 25, 'app-mastering.js': 11, 'app-narration-markup.js': 14,
-    'app-project-scope.js': 7, 'app-pronunciation.js': 74,
+    'app-project-scope.js': 7, 'app-pronunciation.js': 73,
     'app-publication-validation.js': 2, 'app-publication.js': 17, 'app-readalong.js': 25,
     'app-reports.js': 55, 'app-script-recovery.js': 0, 'app-scripts.js': 215, 'app-settings.js': 51,
     'app-single-voice.js': 18, 'app-sound-assets.js': 18, 'app-sound-cues.js': 23,
-    'app-sound-mix-cover.js': 4, 'app-sound-mixes.js': 34, 'app-sound-renditions.js': 50,
-    'app-speaker-review.js': 37, 'app-speech-verification.js': 12,
+    'app-sound-mix-cover.js': 3, 'app-sound-mixes.js': 34, 'app-sound-renditions.js': 50,
+    'app-speaker-review.js': 36, 'app-speech-verification.js': 12,
     'app-synthesis-windows.js': 28, 'app-take-history.js': 28, 'app-training.js': 217,
     'app-translated-edition.js': 9, 'app-tts-capabilities.js': 28,
     'app-tts-diagnostics.js': 11, 'app-voicelab.js': 115, 'app-word-timing.js': 23,

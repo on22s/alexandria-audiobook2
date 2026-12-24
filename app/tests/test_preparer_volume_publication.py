@@ -65,6 +65,26 @@ class VolumePublicationTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob('*' + publication.JOURNAL_SUFFIX)))
         self.assertFalse(list(self.root.glob('.*.volumes-stage-*')))
 
+    def test_a_dataset_whose_name_starts_with_this_name_does_not_stop_the_publication(self):
+        """story_2_vol01.zip is on the list of story_2.zip, so it is no left-over volume of story.zip."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+
+            def publish(name, volumes):
+                with publication.apply_zip_volume_set(root / name, volumes) as stage:
+                    for volume in volumes:
+                        (stage / volume).write_bytes(volume.encode())
+
+            publish("story_2.zip", ["story_2_vol01.zip", "story_2_vol02.zip"])
+            publish("story_vol07.zip", ["story_vol07.zip"])
+            publish("story.zip", ["story_vol01.zip", "story_vol02.zip"])
+            for name in ("story_2_vol01.zip", "story_2_vol02.zip", "story_vol07.zip", "story_vol01.zip"):
+                self.assertEqual(name.encode(), (root / name).read_bytes())
+            (root / "tale_vol01.zip").write_bytes(b"no list")
+            with self.assertRaisesRegex(publication.ZipPublicationError, "Unmanaged old ZIP volume"):
+                publish("tale.zip", ["tale.zip"])
+            self.assertEqual(b"no list", (root / "tale_vol01.zip").read_bytes())
+
     def test_staged_fsync_requires_write_access_without_truncation_and_keeps_faults_visible(self):
         # Model FlushFileBuffers' writable-handle requirement with actual opened
         # descriptors; this is an access-contract control, not native Windows.
@@ -393,7 +413,10 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
                         chunks.append(message.get('body', b''))
                         reached.set()
                         await release.wait()
-                pending = asyncio.create_task(response({'type': 'http', 'method': 'GET', 'headers': []}, None, send))
+                async def receive():
+                    # A connected client sends nothing. Starlette 1.11 listens for it to leave.
+                    await asyncio.Event().wait()
+                pending = asyncio.create_task(response({'type': 'http', 'method': 'GET', 'headers': []}, receive, send))
                 await asyncio.wait_for(reached.wait(), 3)
                 try:
                     with self.assertRaisesRegex(publication.ZipPublicationError, 'busy'):

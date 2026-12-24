@@ -4,5 +4,7 @@
   "model_repo": "ggerganov/whisper.cpp",
   "model_revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
   "model_filename": "ggml-small.en.bin",
-  "model_sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"
+  "model_sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+  "model_size": 487614201,
+  "model_header": "6c6d676798ca0000dc050000000300000c0000000c000000c0010000000300000c0000000c0000005000000001000000"
 }

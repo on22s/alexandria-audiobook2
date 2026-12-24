@@ -2,9 +2,11 @@ import json
 import asyncio
 import logging
 import os
+import re
 import signal
 import uuid
 from typing import List, Optional, Literal
+from urllib.parse import unquote
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -37,7 +39,8 @@ from review_startup import get_safe_file_name
 from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
-from alexandria_zip_publication import (ensure_zip_archive_readable, ensure_zip_family_readable,
+from alexandria_run_manifest import get_file_identity, list_unfinished_work
+from alexandria_zip_publication import (ensure_recovered_zip_folder, ensure_zip_archive_readable, ensure_zip_family_readable,
                                        get_zip_archive_family, ZipPublicationError)
 
 
@@ -164,21 +167,15 @@ class PreparerQualityConfig(BaseModel):
         return self
 
 
-class PreparerConfig(PreparerQualityConfig):
-    audio_filename: str
-    source_filename: Optional[str] = None
-    output_filename: str = "alexandria_dataset.zip"
+class PreparerSettings(PreparerQualityConfig):
+    """Every setting that does not belong to one book. A new one here holds for a single start and for a batch (#3963)."""
     model: Optional[str] = None
     fallback_model: Optional[str] = None
-    source_threshold: float = 0.65
-    keep_unaligned: bool = False
     chunk_size: float = 10.0
     lang: str = "en"
     resume: bool = False
+    force: bool = False
     skip_annotation: bool = False
-    source_start: Optional[int] = None
-    source_start_text: Optional[str] = None
-    no_auto_anchor: bool = False
     # Optimization: LLM annotation batch size (3 = ~25% faster)
     batch_size: int = 1
     # LLM enrichment
@@ -194,18 +191,26 @@ class PreparerConfig(PreparerQualityConfig):
     # Quality filtering
     min_chunk_duration: float = 2.0
 
+
+class PreparerConfig(PreparerSettings):
+    audio_filename: str
+    source_filename: Optional[str] = None
+    output_filename: str = "alexandria_dataset.zip"
+    source_threshold: float = 0.65
+    keep_unaligned: bool = False
+    source_start: Optional[int] = None
+    source_start_text: Optional[str] = None
+    no_auto_anchor: bool = False
+
+
 class BatchPreparerTask(BaseModel):
     audio_channel: Optional[Literal["mix", "left", "right"]] = None
     preview_token: str = ""
     audio_filename: str
     output_filename: str
 
-class BatchPreparerRequest(PreparerQualityConfig):
+class BatchPreparerRequest(PreparerSettings):
     tasks: List[BatchPreparerTask] = Field(min_length=1)
-    lang: str = "en"
-    diarize: bool = False
-    auto_detect_speakers: bool = False
-    hf_token: Optional[SecretStr] = None
 
 
 # ── Preparer ─────────────────────────────────────────────────────────────────
@@ -273,6 +278,114 @@ def ensure_preparer_diarization_token(diarize: bool,
         )
 
 
+def ensure_preparer_settings(config: PreparerSettings) -> None:
+    """Refuse settings that no book can run with, before any upload is kept or any process starts."""
+    if config.skip_annotation:
+        raise HTTPException(status_code=400, detail="Skip annotation is not implemented.")
+    if config.enrich_with_llm:
+        if not config.llm_model_path:
+            raise HTTPException(status_code=400, detail="LLM model path is required for enrichment.")
+        try:
+            validate_preparer_enrichment_settings(config.model_dump())
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+    ensure_preparer_diarization_token(
+        config.diarize, config.auto_detect_speakers, config.hf_token)
+    if not (config.model or "").strip():
+        raise AppError(
+            400,
+            "Enter the path of the primary GGUF model under Advanced. The Preparer needs it for every book.",
+            key="error.preparer.missing_model",
+        )
+
+
+def _get_preparer_path_error(interpreter: str, config: PreparerSettings) -> Optional[HTTPException]:
+    return _revalidate_voicelab_paths(
+        (interpreter, "preparer_python"),
+        (config.model, "model"),
+        (config.fallback_model, "fallback_model"),
+        (config.llm_model_path, "llm_model_path"),
+    )
+
+
+def get_preparer_command(interpreter: str, config: PreparerSettings, audio_path: str, output_path: str,
+                         *, audio_channel: str, resume: bool) -> List[str]:
+    """Build the command for one book, for a single start and for each book of a batch (Rule 15)."""
+    cmd = [interpreter, "-u", PREPARER_SCRIPT_PATH,
+           "--audio", audio_path,
+           "--output", output_path,
+           "--lang", config.lang,
+           "--min-confidence", str(config.min_confidence),
+           "--min-snr", str(config.min_snr),
+           "--chunk-size", str(config.chunk_size),
+           "--min-chunk-duration", str(config.min_chunk_duration),
+           "--batch-size", str(config.batch_size)]
+    if audio_channel != "mix":
+        cmd.extend(["--audio-channel", audio_channel])
+    if resume:
+        cmd.append("--resume")
+    if config.force:
+        cmd.append("--force")
+    if config.model:
+        cmd.extend(["--model", config.model])
+    if config.fallback_model:
+        cmd.extend(["--fallback-model", config.fallback_model])
+    if config.enrich_with_llm:
+        cmd.append("--enrich-with-llm")
+        if config.allow_cpu_fallback:
+            cmd.append("--allow-cpu-fallback")
+        if config.llm_model_path:
+            cmd.extend(["--llm-model-path", config.llm_model_path])
+        if config.enrich_speaker_attribution:
+            cmd.append("--enrich-speaker-attribution")
+        if config.enrich_narration_style:
+            cmd.append("--enrich-narration-style")
+        if config.enrich_emotional_tone:
+            cmd.append("--enrich-emotional-tone")
+    cmd.extend(get_preparer_diarization_args(
+        config.diarize, config.auto_detect_speakers))
+    return cmd
+
+
+def _list_unfinished_work() -> list:
+    # The page runs the Preparer in app/, the commands in the guides run it in the project folder.
+    return [work for folder in (BASE_DIR, ROOT_DIR)
+            for work in list_unfinished_work(os.path.join(folder, "dataset_temp"))]
+
+
+def _has_unfinished_work(audio_path: str) -> bool:
+    works = _list_unfinished_work()
+    if not works:
+        return False
+    identity = {"audio": get_file_identity(audio_path)}
+    return any(work.is_from(identity) for work in works)
+
+
+def _is_output_name_used(name: str, files: set) -> bool:
+    """Say whether a new dataset must not take this name. files has the comparison key of every name in the folder.
+
+    A dataset of several volumes has no file with its own name, only "book_vol01.zip" and so on. The Preparer would
+    replace them, or refuse the name at the end of its work (see apply_zip_volume_set). A ZIP with a list of its own
+    is another dataset. One without a list can be an old volume, for example "book_SPEAKER_00.zip".
+    """
+    key = _get_preparer_name_key(name)
+    base, suffix = os.path.splitext(key)
+    listed = key + ".volumes.json" in files
+    return key in files or any(
+        other.startswith(base + "_") and other.endswith(suffix) and not other.endswith(".json")
+        and (listed or other + ".volumes.json" not in files or re.search(r"_vol\d+$", os.path.splitext(other)[0]))
+        for other in files)
+
+
+def _get_unfinished_work_hint() -> str:
+    """Tell a user without disk space how much of it unfinished work uses. Full paths stay out of the reply."""
+    size_mb = sum(work.get_size_mb() for work in _list_unfinished_work())
+    if not size_mb:
+        return ""
+    return (f" Unfinished Preparer work uses {size_mb:,} MB in the folders named dataset_temp*, in app/ and in the "
+            "project folder. You can delete the folders of books that you don't need.")
+
+
 @router.post("/api/preparer/start")
 async def preparer_start(
     background_tasks: BackgroundTasks,
@@ -296,24 +409,15 @@ async def preparer_start(
             key="error.preparer.invalid_config",
             values={"detail": detail},
         ) from e
-    if config.skip_annotation:
-        raise HTTPException(status_code=400, detail="Skip annotation is not implemented.")
-    if config.enrich_with_llm:
-        if not config.llm_model_path:
-            raise HTTPException(status_code=400, detail="LLM model path is required for enrichment.")
-        try:
-            validate_preparer_enrichment_settings(config.model_dump())
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
-    ensure_preparer_diarization_token(
-        config.diarize, config.auto_detect_speakers, config.hf_token)
+    ensure_preparer_settings(config)
 
     interpreter = _resolve_preparer_interpreter()
     check_global_gpu_lock("preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 2.0)
     if not has_space:
-        raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 2 GB required).")
+        raise HTTPException(status_code=400, detail=(
+            f"Insufficient disk space ({free_gb} GB free, 2 GB required).{_get_unfinished_work_hint()}"))
 
     audio_filename = secure_filename(_reject_nul_filename(config.audio_filename, "Invalid audio filename"))
     if not audio_filename:
@@ -377,35 +481,16 @@ async def preparer_start(
         # model/fallback_model/llm_model_path pointed inside an
         # upload/generated-content directory) could be repointed before the
         # subprocess below actually starts.
-        e = _revalidate_voicelab_paths(
-            (interpreter, "preparer_python"),
-            (config.model, "model"),
-            (config.fallback_model, "fallback_model"),
-            (config.llm_model_path, "llm_model_path"),
-        )
+        e = _get_preparer_path_error(interpreter, config)
         if e:
             state["status"] = "failed"
             state["running"] = False
             state["logs"].append(f"Aborted: {e.detail}")
             return
 
-        cmd = [interpreter, "-u", PREPARER_SCRIPT_PATH,
-               "--audio", audio_path,
-               "--output", os.path.join(PREPARER_OUTPUT_DIR, output_filename),
-               "--lang", config.lang,
-               "--min-confidence", str(config.min_confidence),
-               "--min-snr", str(config.min_snr),
-               "--chunk-size", str(config.chunk_size),
-               "--min-chunk-duration", str(config.min_chunk_duration),
-               "--batch-size", str(config.batch_size)]
-        if config.audio_channel != "mix":
-            cmd.extend(["--audio-channel", config.audio_channel])
-        if config.resume:
-            cmd.append("--resume")
-        if config.model:
-            cmd.extend(["--model", config.model])
-        if config.fallback_model:
-            cmd.extend(["--fallback-model", config.fallback_model])
+        cmd = get_preparer_command(
+            interpreter, config, audio_path, os.path.join(PREPARER_OUTPUT_DIR, output_filename),
+            audio_channel=config.audio_channel, resume=config.resume)
         # Source-alignment options only make sense with a source file.
         if source_path:
             cmd.extend(["--source", source_path,
@@ -418,20 +503,6 @@ async def preparer_start(
                 cmd.extend(["--source-start-text", config.source_start_text])
             if config.no_auto_anchor:
                 cmd.append("--no-auto-anchor")
-        if config.enrich_with_llm:
-            cmd.append("--enrich-with-llm")
-            if config.allow_cpu_fallback:
-                cmd.append("--allow-cpu-fallback")
-            if config.llm_model_path:
-                cmd.extend(["--llm-model-path", config.llm_model_path])
-            if config.enrich_speaker_attribution:
-                cmd.append("--enrich-speaker-attribution")
-            if config.enrich_narration_style:
-                cmd.append("--enrich-narration-style")
-            if config.enrich_emotional_tone:
-                cmd.append("--enrich-emotional-tone")
-        cmd.extend(get_preparer_diarization_args(
-            config.diarize, config.auto_detect_speakers))
 
         rc, _ = _stream_subprocess_to_logs(
             cmd, BASE_DIR, state,
@@ -574,8 +645,7 @@ async def preparer_batch_upload_start(
 
 async def _start_preparer_batch(request, background_tasks, audio_files=None):
     """Use one admission, upload-publication and dispatch path for both clients."""
-    ensure_preparer_diarization_token(
-        request.diarize, request.auto_detect_speakers, request.hf_token)
+    ensure_preparer_settings(request)
     for task in request.tasks:
         _reject_nul_filename(task.audio_filename, "Invalid audio filename")
         _reject_nul_filename(task.output_filename, "Invalid output filename")
@@ -584,7 +654,8 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 5.0)
     if not has_space:
-        raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 5 GB recommended).")
+        raise HTTPException(status_code=400, detail=(
+            f"Insufficient disk space ({free_gb} GB free, 5 GB recommended).{_get_unfinished_work_hint()}"))
 
     staged = {}
     stage_sources = audio_files is not None or any(task.preview_token for task in request.tasks)
@@ -606,7 +677,8 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             else:
                 upload_name = next(uploads).filename
             filename = secure_filename(task.audio_filename)
-            if not filename or filename != secure_filename(upload_name):
+            # A browser sends a double quote in a file name as %22.
+            if not filename or filename not in (secure_filename(upload_name), secure_filename(unquote(upload_name or ""))):
                 raise HTTPException(status_code=400, detail="Batch task and audio upload filenames must match.")
             key = _get_preparer_name_key(filename)
             if key in names:
@@ -644,12 +716,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
         state["tasks"] = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]
         state["current_task_idx"] = -1
 
-        existing_outputs = set()
-        if os.path.exists(PREPARER_OUTPUT_DIR):
-            existing_outputs = {
-                _get_preparer_name_key(e.name)
-                for e in os.scandir(PREPARER_OUTPUT_DIR) if e.is_file()
-            }
+        chosen_outputs = set()
 
         for i, task in enumerate(request.tasks):
             if state["cancel"]:
@@ -658,13 +725,13 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
 
             # Re-validate before EVERY subprocess launch, not just once before
             # the loop - this batch makes many sequential launches all reusing
-            # the same captured `interpreter`, and background_tasks.add_task's
+            # the same captured `interpreter` and models, and background_tasks.add_task's
             # deferral means even an up-front check only proves the path was
             # valid when the request was *received*, not at each later launch.
             # A single pre-loop check (the original version of this fix) left
             # tasks 2..N unprotected against a config change made after task 1
             # had already started - exactly the race this exists to close.
-            e = _revalidate_voicelab_paths((interpreter, "preparer_python"))
+            e = _get_preparer_path_error(interpreter, request)
             if e:
                 state["logs"].append(f"Aborted: {e.detail}")
                 state["tasks"][i]["status"] = "failed"
@@ -695,11 +762,19 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 state["tasks"][i]["status"] = "failed"
                 continue
 
+            # A stop can interrupt the exchange of the ZIP files. Until that is settled, no name beside them can be used.
+            for error in ensure_recovered_zip_folder(PREPARER_OUTPUT_DIR):
+                logger.error("Preparer ZIP recovery failed: %s", error)
+
             # Ensure unique filename across directory and current batch
+            existing_outputs = set(chosen_outputs)
+            if os.path.exists(PREPARER_OUTPUT_DIR):
+                existing_outputs.update(
+                    _get_preparer_name_key(e.name) for e in os.scandir(PREPARER_OUTPUT_DIR) if e.is_file())
             base, ext = os.path.splitext(safe_output)
             candidate = safe_output
             counter = 1
-            while _get_preparer_name_key(candidate) in existing_outputs:
+            while _is_output_name_used(candidate, existing_outputs):
                 if counter > 1000:
                     state["logs"].append(
                         f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
@@ -710,22 +785,24 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 counter += 1
             if candidate is None:
                 continue
-            existing_outputs.add(_get_preparer_name_key(candidate))
+            chosen_outputs.add(_get_preparer_name_key(candidate))
             # Keep the original spelling for the actual output path; only the
             # uniqueness bookkeeping is case-folded.
             safe_output = candidate
 
-            cmd = [interpreter, "-u", PREPARER_SCRIPT_PATH,
-                   "--audio", audio_path,
-                   "--output", os.path.join(PREPARER_OUTPUT_DIR, safe_output),
-                   "--lang", request.lang,
-                   "--min-confidence", str(request.min_confidence),
-                   "--min-snr", str(request.min_snr)]
-            channel = task.audio_channel if task.audio_channel is not None else request.audio_channel
-            if channel != "mix":
-                cmd.extend(["--audio-channel", channel])
-            cmd.extend(get_preparer_diarization_args(
-                request.diarize, request.auto_detect_speakers))
+            # --resume stops a book that has nothing to go on with, and a batch also has new books.
+            try:
+                resume = request.resume and _has_unfinished_work(audio_path)
+            except OSError as error:
+                logger.error("Preparer batch audio cannot be read: %s", error)
+                state["logs"].append(f"[{i+1}] Failed (the audio file cannot be read): {safe_audio_label}")
+                state["tasks"][i]["status"] = "failed"
+                continue
+            if request.resume and not resume:
+                state["logs"].append(f"[{i+1}] No unfinished work for this book. It starts from the beginning.")
+            cmd = get_preparer_command(
+                interpreter, request, audio_path, os.path.join(PREPARER_OUTPUT_DIR, safe_output),
+                audio_channel=task.audio_channel or request.audio_channel, resume=resume)
 
             rc, _ = _stream_subprocess_to_logs(
                 cmd, BASE_DIR, state, log_prefix=f"[{i+1}] ",
