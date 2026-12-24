@@ -8,13 +8,16 @@ The steps go through the real routes, the real save of the Voices tab and the re
 * An edit of a detail (Ready, presentation, approval, a recovered draft) changes no voice, also not that of its character.
 * A line loses its finished audio only if it sounds different, and it always does then.
 * The start of the audio finds one voice for each person, and a run makes at most one voice for a person.
+* After a run, each character that it covers has a voice, and a preset is not one. A run for one character makes a new voice,
+  unless another spelling of the name has lines too and speaks with the same card.
 * A run comes to its end, unless a person already has two voices or the links of the user contradict each other.
 
 What the user decided stays a decision. Then a name can get two voices, or none, and the test does not count that:
 
 * The step gives one spelling, or a name that it is linked to, another voice or link.
-* The saved links of two spellings lead to different people.
+* The saved links of two spellings lead to different people, or in a circle.
 * A saved link leads to a name without a card. It starts to speak when that name gets one, and then its lines are new.
+* A saved link leads to a card that has no voice, and its name has no lines. No run can make a voice for that card.
 
 The renderer reads the near names ANN ABELL and ANNA BELL as one name if one of them has no card. So these three points
 hold for both of them together. If both have a card and their voices differ, it finds none for a third spelling such as
@@ -47,7 +50,7 @@ import core
 from core import AppError, handle_app_error
 import generate_personas as gp
 from project import ProjectManager
-from replaced_voice_lines import get_speaking_name
+from replaced_voice_lines import get_speaking_card, get_speaking_name
 from routers import voice_library as vl, voices as rv
 from speaker_identity import get_main_speaker_identity_key, get_speaker_identity_key
 from speaker_traits import get_persona_state_targets
@@ -140,12 +143,21 @@ def get_names_with_two_decisions(cards: dict, speakers: list[str]) -> set[str]:
     decided |= {get_person_key(name) for name in speakers if not isinstance(cards.get(tts.get_voice_config_key(name, cards)), dict)
                 and any(isinstance(card, dict) and get_speaker_identity_key(other) == get_speaker_identity_key(name) for other, card in cards.items())}
     ends = collections.defaultdict(set)
-    for name in speakers:
+    shared = {get_main_speaker_identity_key(name) for name in speakers if name not in cards}  # the renderer asks all cards with this key
+    for name in {*speakers, *(name for name in cards if get_main_speaker_identity_key(name) in shared)}:
         try:
             ends[get_person_key(name)].add(get_person_key(get_speaking_name(name, cards) or tts.get_resolved_speaker(name, cards)))
         except ValueError:  # the links form a circle
             decided.add(get_person_key(name))
     return {get_speaker_identity_key("".join(person)) for person in decided | {person for person, found in ends.items() if len(found) > 1}}
+
+
+def get_names_with_a_dead_end(cards: dict, speakers: list[str]) -> set[str]:
+    """The names (`get_speaker_identity_key`) with a spelling that the user linked to a card without a voice and without lines."""
+    shared = {get_main_speaker_identity_key(name) for name in speakers if name not in cards}
+    names = {*speakers, *(name for name in cards if get_main_speaker_identity_key(name) in shared)}
+    return {get_speaker_identity_key(name) for name in names if get_linked({name: cards.get(tts.get_voice_config_key(name, cards))}, name)
+            and get_speaking_name(name, cards) not in speakers and not tts.voice_is_set(get_speaking_card(name, cards))}
 
 
 def may_links_stop_a_run(cards: dict) -> bool:
@@ -154,18 +166,19 @@ def may_links_stop_a_run(cards: dict) -> bool:
     Looked up by hand, so that a wrong refusal can't prove itself. Two spellings that differ only by case and lead to each
     other give this person no voice, but they must not take the run from everybody else.
     """
-    for get_key in (get_main_speaker_identity_key, get_speaker_identity_key):  # the first one keeps accents apart
+    links = [(name, card["alias_of"]) for name, card in cards.items() if isinstance(card, dict) and card.get("alias_of")]
+    for get_key, is_own_name_an_end in ((get_main_speaker_identity_key, True), (get_speaker_identity_key, False)):  # the first keeps accents apart
         ends = collections.defaultdict(set)
-        for name, card in cards.items():
-            if isinstance(card, dict) and (link := card.get("alias_of")) and get_key(link) != get_key(name):
+        for name, link in links:
+            if is_own_name_an_end or get_key(link) != get_key(name):
                 ends[get_key(name)].add(get_key(link))
-        for key in list(ends):
-            seen = set()
-            while key in ends and key not in seen:
-                if len(ends[key]) > 1:
-                    return True
+        if any(len(found) > 1 for found in ends.values()):
+            return True
+        for start in ends if is_own_name_an_end else ():
+            key, seen = start, set()
+            while key in ends and key not in seen and ends[key] != {key}:
                 seen.add(key)
-                key = min(ends[key])
+                [key] = ends[key]
             if key in seen:
                 return True
     return False
@@ -242,7 +255,7 @@ class Book:
             return make_preview(description, sample_text)
 
         def reply(_client, _model, _system, build_prompt, evidence, _params, label, **_options):
-            designed.append(label.split(" ", 1)[1].split("/")[0].split(" (")[0])  # PERSONA TOM or COMPILE TOM
+            designed.append(label.removeprefix("PERSONA ").removeprefix("COMPILE ").split("/")[0].split(" (")[0])
             offered = re.search(r'"reference_sample": ("(?:[^"\\]|\\.)*")', build_prompt(evidence))
             return {"description": "Bright clear voice.", "ref_text": json.loads(offered[1]) if offered else "This is teen line number 1 here."}
 
@@ -305,8 +318,9 @@ def take_step(book: Book, page: dict, before: dict, step: str, name: str, rng: r
             arguments = list(RUNS.get(step) or (rng.choice(([], ["--new-only"], ["--advanced"])) if step.endswith(" run") else []))
             designed, end = book.run_personas(arguments + [name] * (step == "one"), cancel=rng.randint(1, 2) * (step == "cancelled run"),
                                               fail=rng.randint(1, 2) * (step == "failed run"))
-            if step == "one":
-                return {name}, designed, end
+            if step == "one":  # one person: the other spellings without a voice get the new one too
+                same_person = {found for found in book.speakers if get_person_key(found) == get_person_key(name)}
+                return {name, *(found for found in same_person if not tts.voice_is_set(get_speaking_card(found, before)) and not tts.get_voice_alias(before.get(found) or {}))}, designed, end
             if "--new-only" not in arguments:
                 return {found for found in book.speakers if not tts.get_voice_alias(before.get(found) or {})}, designed, end
             named = {found for found, row in page["rows"].items() if row["persona_pending"]}
@@ -379,12 +393,36 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
     if end and (step in RUNS or "alias registry" in end) and not was_split:
         if not may_links_stop_a_run(before):
             faults.append(("the run stopped", end))
+    others = [get_speaking_card(found, before) for found in book.speakers if found != name and get_person_key(found) == get_person_key(name)]
+    if step == "one" and not any(tts.voice_is_set(card) or card.get("version_timeline") for card in others):
+        edited = set()  # the run had to give the whole person one voice
     chosen = decided | edited | get_names_with_two_decisions(before, [*book.speakers, *before])  # the start also asks about cards without lines
     chosen |= {get_speaker_identity_key(found) for found in book.speakers if edited and name in get_reach(before, found)}
+    chosen |= get_names_with_a_dead_end(before, book.speakers) if is_run else set()
+    # The start also counts a card without lines if a spelling has no card. Nothing sounds wrong if one card speaks for all of them.
+    chosen |= {get_speaker_identity_key("".join(person)) for person in get_split(after) if is_run and len(
+        {get_speaking_name(found, after) or found for found in book.speakers if get_person_key(found) == person}) == 1}
     faults += [("two voices for one person", person) for person in get_split(after) - was_split
                if step != "cancelled run" and get_speaker_identity_key("".join(person)) not in chosen]
     if is_run:
         faults += [("the run closed a circle of links", found) for found in book.speakers if is_in_circle(after, found) and not is_in_circle(before, found)]
+        if may_links_stop_a_run(after) and not may_links_stop_a_run(before):
+            faults.append(("the run saved links that stop the next run",))
+    if step in RUNS and not end:  # a preset is not a voice yet
+        dead_ends = get_names_with_a_dead_end(before, book.speakers)
+        for found in [name] if step == "one" else book.speakers:
+            person = get_speaker_identity_key(found)
+            if person in dead_ends or step != "one" and tts.voice_is_set(before.get(found) or {}) and all(old == new for speaker, old, new in sounds if speaker == found):
+                continue  # an own voice may stay
+            is_alone = not any(other != found and get_speaker_identity_key(other) == person for other in book.speakers)
+            if found in designed or person in decided or get_linked({found: before.get(tts.get_voice_config_key(found, before))}, found):
+                continue
+            line = {"speaker": found, "text": "A line."}
+            if step != "one" and any(tts.voice_is_set(get_speaking_card(other, after)) and get_sound(after, line, 0) == get_sound(after, {**line, "speaker": other}, 0)
+                                     for other in book.speakers if get_person_key(other) == get_person_key(found)):
+                continue  # the person has one voice, and one of the cards says so
+            if step == "one" and is_alone or not tts.voice_is_set(get_speaking_card(found, after)):
+                faults.append(("the run made no voice", found))
     if is_run and not end:
         counts = collections.Counter(get_person_key(found) for found in set(designed))
         faults += [("one person designed twice", person) for person, count in counts.items() if count > 1 and person not in was_split and get_speaker_identity_key("".join(person)) not in decided]
@@ -425,6 +463,33 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
         for label, step, speakers, cards in (
                 ("two spellings lead to each other, and somebody else needs a voice", "all", ["TOM", "Jose", "JOSE"],
                  {"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}),
+                *((f"nobody can give the card of an older spelling a voice: {step}", step, ["María"], {"Maria": card})
+                  for card in (PRESET, {"voice_status": "approved"}, "text", None) for step in ("unset", "all", "one", "advanced")),
+                ("the user names a character that has the voice of an older spelling", "one", ["María", "TOM"], {"Maria": TENOR}),
+                *((f"the user names one of two spellings with a preset: {step}", step, [first, second, "TOM"], {first: PRESET, second: PRESET})
+                  for step in ("one", "all", "unset", "advanced") for first, second in (("Pip", "PIP"), ("JOS\u00c9", "Jose"), ("NARRATOR", "Narrator"))),
+                *((f"the user names the spelling without a card: {step}", step, ["PIP", "Pip"], {"Pip": card})
+                  for card in (PRESET, {"voice_status": "approved"}) for step in ("one", "all", "unset", "advanced")),
+                ("the user names a narrator, and none with lines has a card", "one", ["NARRATOR", "narrator", "TOM"], {"Narrator": PRESET, "TOM": {"alias_of": "Narrator"}}),
+                ("the user names a spelling, and none with lines has a card", "one", ["Jose", "JOSE"], {"JOS\u00c9": PRESET, "Jos\u00e9": PRESET}),
+                ("an old link of another spelling does not hold back the named one", "one", ["Pip", "TOM"], {"PIP": {"alias": "TOM"}, "Pip": CLONE, "TOM": TENOR}),
+                ("the user names a spelling with an old link to the other one", "one", ["Pip", "PIP"], {"Pip": {"alias": "PIP"}, "PIP": PRESET}),
+                ("somebody is linked to the other spelling of the name", "one", ["PIP", "Pip", "GUARD"], {"Pip": PRESET, "GUARD": {"alias_of": "Pip"}}),
+                *((f"an old link to {end} does not speak for a name with its own preset: {step}", step, ["Maria", "Mar\u00eda", end],
+                   {"MARIA": {"alias_of": end}, "Maria": PRESET, "Mar\u00eda": PRESET, end: TENOR})
+                  for end in ("TOM", "NARRATOR") for step in ("one", "all", "unset", "advanced")),
+                ("the user chose a stock voice with a style, and an older spelling has it without the style", "all", ["PIP"],
+                 {"Pip": {**PRESET, "voice": "Serena"}, "PIP": {**CLONE, "type": "custom", "voice": "Serena", "character_style": "Hushed"}}),
+                ("an old link of another spelling leads to a card that nobody can give a voice", "all", ["Pip", "Maria"],
+                 {"MARIA": PRESET, "Pip": PRESET, "PIP": {"alias_of": "MARIA"}}),
+                ("a near name gets voices for its states, and somebody without a card has an old link", "advanced_unset", ["ANN ABELL", "ANNA BELL", "TOM"],
+                 {"ANN ABELL": PRESET, "Anna Bell": {"alias": "PIP"}, "PIP": PRESET}),
+                *((f"two spellings have a preset, and the third has an old link: {step}", step, ["MARIA", "Maria", "Mar\u00eda"],
+                   {"MARIA": PRESET, "Maria": {"alias": "MARIA"}, "Mar\u00eda": PRESET}) for step in ("all", "unset", "advanced")),
+                *((f"two narrators have a preset, and the third has an old link: {step}", step, ["NARRATOR", "narrator", "Narrator"],
+                   {"NARRATOR": PRESET, "narrator": PRESET, "Narrator": {"alias": "NARRATOR"}}) for step in ("all", "unset", "advanced")),
+                *((f"two narrators have a preset, and the third is linked to one of them: {step}", step, ["narrator", "NARRATOR", "Narrator"],
+                   {"NARRATOR": PRESET, "narrator": {"alias_of": "Narrator"}, "Narrator": PRESET}) for step in ("all", "unset", "advanced")),
                 ("a link leads over a second one", "all", ["MARIA", "Pip", "María", "Maria"],
                  {"Pip": TENOR, "MARIA": {"alias_of": "Anna Bell"}, "Anna Bell": {"alias_of": "Pip"}}),
                 ("the link of another Unicode form", "all", ["JOSÉ", "Jose\u0301", "BOB"],

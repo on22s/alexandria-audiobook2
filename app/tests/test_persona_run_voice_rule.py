@@ -276,7 +276,7 @@ def is_on_purpose(result, row, index, after):
     makers = {speaker for speaker in result["made"].values() if gets_new_base(result, speaker)}
     chain = get_chain(user, name)
     arguments = result["book"]["arguments"]
-    asked = [value.split(",") for option, value in zip(arguments, arguments[1:]) if option in ("--speaker", "--speakers")]
+    asked = [value.split(",") for option, value in zip(arguments, arguments[1:], strict=False) if option in ("--speaker", "--speakers")]
     if tts.is_narrator_name(name) and (not asked or name in asked[0]) and any(
             path in sound for path, speaker in result["made"].items() if speaker in makers and tts.is_narrator_name(speaker) for sound in after):
         return True  # a narrator spelling cannot take a link, so the run gives each spelling that it works on the one new voice

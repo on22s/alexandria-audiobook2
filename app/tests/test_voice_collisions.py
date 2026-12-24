@@ -38,6 +38,7 @@ from tests.test_support import apply_test_module_providers
 from timeline_anchors import resolve_timeline_anchors
 import tts
 from utils import atomic_json_write
+from voice_collisions import require_one_voice_per_person
 
 
 def custom(voice, **extra):
@@ -322,12 +323,18 @@ class PersonaScriptTests(unittest.TestCase):
                             people='"NARRATOR", "Narrator"; "Jose", "JOSÉ", "JOSE"; "Ana", "ANA"')
 
     def test_a_third_spelling_takes_the_one_voice_the_person_has(self):
-        for argv in ((), ("--new-only",), ("--alias-check",), ("--speaker", "JOSÉ")):
-            with self.subTest(argv=argv):
-                result = self.run_script(SAME, ["JOSÉ"], *argv)
-                self.assertEqual((0, []), (result["exit"], result["designed"]))
-                self.assertEqual("JOSE", tts.get_resolved_speaker("JOSÉ", result["voices"]))
-                self.assertEqual(SAME, {name: result["voices"][name] for name in SAME})
+        """A preset is not a voice yet, and the user who names JOSÉ wants a new one. The two cards have no lines."""
+        with_voice = {"Jose": clone("a.wav"), "JOSE": clone("a.wav")}
+        for voices, argv, designed in (
+                *((with_voice, argv, []) for argv in ((), ("--new-only",), ("--alias-check",))),
+                (with_voice, ("--speaker", "JOSÉ"), ["JOSÉ"]),
+                *((SAME, argv, ["JOSÉ"]) for argv in ((), ("--new-only",), ("--alias-check",), ("--speaker", "JOSÉ")))):
+            with self.subTest(voices=voices, argv=argv):
+                result = self.run_script(voices, ["JOSÉ"], *argv)
+                self.assertEqual((0, designed), (result["exit"], result["designed"]))
+                self.assertEqual("JOSÉ" if designed else "JOSE", tts.get_resolved_speaker("JOSÉ", result["voices"]))
+                self.assertEqual(voices, {name: result["voices"][name] for name in voices})
+                require_one_voice_per_person(result["voices"], ["JOSÉ"], ["JOSÉ"])
 
     def test_a_spelling_the_script_no_longer_uses_neither_blocks_nor_lends_its_voice(self):
         for argv, llm_aliases in (((), None), (("--alias-check",), {"Jose": "JOSE"})):
@@ -383,7 +390,8 @@ class PersonaScriptTests(unittest.TestCase):
                 ("the pair already has voices", {"Jose": clone("a.wav"), "JOSE": clone("b.wav")},
                  ["Jose", "JOSE", "ANNA"], ("--new-only",), ["ANNA"], {}),
                 ("nothing saved", {}, ["MARIA", "Maria"], (), ["MARIA"], {"Maria": "MARIA"}),
-                ("one saved spelling", {"JOSÉ": ERIC}, ["JOSE"], (), [], {"JOSE": "JOSÉ"}),
+                ("one saved spelling", {"JOSÉ": clone("a.wav")}, ["JOSE"], (), [], {"JOSE": "JOSÉ"}),
+                ("one saved spelling with a preset", {"JOSÉ": ERIC}, ["JOSE"], (), ["JOSE"], {}),
                 ("one fold, two people", {"ANNA BELL": RYAN, "ANN ABELL": ERIC}, ["ÁNNA BELL"], (), ["ÁNNA BELL"], {}),
                 ("one fold, two people, one voice", {"ANNA BELL": RYAN, "ANN ABELL": RYAN}, ["ÁNNA BELL"], (),
                  ["ÁNNA BELL"], {}),
