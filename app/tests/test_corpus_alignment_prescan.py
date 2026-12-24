@@ -160,6 +160,7 @@ class CorpusAlignmentPrescanTests(unittest.TestCase):
                 stack.enter_context(patch.object(preparer, 'resolve_cuda_device', return_value='cpu'))
                 stack.enter_context(patch.object(preparer, 'log_torch_info'))
                 stack.enter_context(patch.object(preparer, '_lazy_import_librosa', return_value=SimpleNamespace(load=load, resample=resample)))
+                stack.enter_context(patch.object(preparer, 'get_missing_speech_model_message', return_value=None))
                 stack.enter_context(patch.object(preparer, 'choose_and_transcribe', return_value=(self.words, 'en')))
                 stack.enter_context(patch.object(preparer, 'clear_vram'))
                 annotate = stack.enter_context(patch.object(preparer, 'annotate_chunks'))
