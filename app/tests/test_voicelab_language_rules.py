@@ -7,6 +7,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import weakref
 
 from hypothesis import example, given, strategies as st
 
@@ -122,6 +123,35 @@ class RecordedLanguageTests(unittest.TestCase):
             (train.parent / "metadata.jsonl").write_text(json.dumps({"text": ENGLISH, "language": "en"}))
             (train / "metadata.jsonl").write_text(json.dumps({"text": GERMAN, "language": "de"}))
             self.assertEqual("german", vl.resolve_dataset_language(train.parent).training_language)
+
+
+    def test_neighbours_the_detector_mistakes_for_each_other_are_never_guessed(self):
+        catalan = "Tots els homes del poble treballaven a les mines des que eren molt joves."
+        self.assertEqual("uncertain", resolve(*[(catalan, None)] * 4).source)
+        french_looking = "Les dones que vivien a les cases del port cantaven les cançons que havien après de les àvies."
+        self.assertEqual("french", vl._detect_language("\n".join([french_looking] * 4))[0])
+        for text in (catalan, french_looking):
+            answer = resolve(*[(text, "ca")] * 4)
+            self.assertEqual(("recorded", "ca", "auto"),
+                             (answer.source, answer.dataset_language, answer.training_language), "a right label")
+        cantonese = "佢哋話這個地方冇人嚟，我哋唔知點解。"
+        self.assertEqual("uncertain", resolve((cantonese, None)).source)
+
+    def test_an_archive_nobody_can_read_does_not_break_the_page(self):
+        lab = LanguageLab(self)
+        write_dataset_zip(lab.zips / "good" / "book.zip", get_rows((GERMAN, "de")))
+        path = write_dataset_zip(lab.zips / "locked" / "book.zip", get_rows((GERMAN, "de")))
+        data = bytearray(path.read_bytes())
+        for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):  # the flag of an encrypted member
+            start = data.find(signature)
+            while start != -1:
+                data[start + offset] |= 1
+                start = data.find(signature, start + 4)
+        path.write_bytes(data)
+        with self.assertRaises(ValueError):
+            vl.resolve_dataset_language(path)
+        self.assertEqual(["good/book.zip"], [row["dataset"] for row in lab.inspect(dedup=True)["datasets"]])
+        self.assertEqual({"german": 1}, lab.get_preflight(stages=["dedup", "train"])["languages"]["summary"])
 
 
 class ChoiceTests(unittest.TestCase):
@@ -246,6 +276,9 @@ class MergedVoiceTests(unittest.TestCase):
         self.assertEqual("conflict", self.get_pair(merged, choices={"reader/vol2.zip": "english"}))
         reason = vl.resolve_dataset_language(merged, choices={"reader/vol2.zip": "english"}).reason
         self.assertIn("reader/vol1.zip (german), reader/vol2.zip (english)", reason)
+        both = {"reader/vol1.zip": "auto", "reader/vol2.zip": "auto"}
+        self.assertEqual((None, "auto"), self.get_pair(merged, choices=both), "no token for either is an answer")
+        self.assertEqual((None, "auto"), self.get_pair(merged, override="auto"))
         self.assertEqual(1, lab.run_batch("--language_for=reader/vol2.zip=english"))
         self.assertIn("reader/vol1.zip (german)", lab.output)
         self.assertEqual({}, lab.get_voices())
@@ -255,6 +288,14 @@ class MergedVoiceTests(unittest.TestCase):
         self.assertEqual({"reader/vol1.zip": ("trained", "german"), "reader/vol2.zip": ("trained", "german")},
                          {row["dataset"]: (row["source"], row["training_language"])
                           for row in lab.inspect(dedup=True)["datasets"]})
+
+    def test_a_volume_too_small_to_change_the_voice_is_named(self):
+        lab, merged = self.merge([(GERMAN, "de")] * 40, [(UNCLEAR, None)])
+        answer = vl.resolve_dataset_language(merged, choices={"reader/vol2.zip": "french"})
+        self.assertEqual(("german", "german"), (answer.dataset_language, answer.training_language))
+        self.assertIn("reader/vol2.zip (french)", answer.reason)
+        self.assertEqual(0, lab.run_batch("--language_for=reader/vol2.zip=french"))
+        self.assertIn("reader/vol2.zip (french) is too small", lab.output)
 
     def test_a_choice_for_the_merged_file_itself_beats_its_volumes(self):
         _lab, merged = self.merge([(GERMAN, "de")], [(ENGLISH, "en")])
@@ -371,6 +412,23 @@ class EvaluationTests(unittest.TestCase):
         order = [row["id"] for row in json.loads(lab.manifest.read_text(encoding="utf-8"))]
         self.assertEqual(sorted(order), order, "the list of voices keeps its order")
 
+    def test_the_old_model_is_gone_before_the_next_language_loads(self):
+        lab = LanguageLab(self)
+        for language in ("english", "german", "japanese"):
+            lab.add_finished_voice(f"{language}/book.zip", language=language)
+        built, still_loaded, build = [], [], lab._build_engine
+
+        def build_with_a_cycle(config=None):
+            still_loaded.append(sum(engine() is not None for engine in built))
+            engine = build(config)
+            engine.itself = engine  # real models hold such cycles, so losing the last name is not enough
+            built.append(weakref.ref(engine))
+            return engine
+
+        with patch.object(lab, "_build_engine", build_with_a_cycle):
+            lab.evaluate()
+        self.assertEqual([0, 0, 0], still_loaded)
+
     def test_a_better_checkpoint_is_tested_in_the_voices_language_and_can_be_promoted(self):
         for language, setup in (("japanese", "English"), ("japanese", "Auto"), ("english", "Japanese")):
             with self.subTest(language=language, setup=setup):
@@ -417,6 +475,14 @@ class EvaluationTests(unittest.TestCase):
                 text = str(summarize(setup)["evidence_reason"])
                 self.assertEqual(reason is not None, "now tested in" in text, text)
                 self.assertIn(reason or "", text)
+
+    def test_the_reason_for_an_old_result_names_the_setting_that_changed_it(self):
+        lab = LanguageLab(self, setup_language="Auto")
+        earlier = {"synthesis_settings": {"language": "English"}}
+        settings = lora_evidence.get_tts_model_settings(json.loads(lab.config.read_text(encoding="utf-8")))
+        reason = vl.get_changed_language_reason(earlier, settings)
+        self.assertIn("now tested with TTS Language Auto.", reason)
+        self.assertNotIn("trained in", reason, "the voice was trained in English, not in Auto")
 
     def test_a_not_tested_voice_is_looked_at_again_after_new_training(self):
         lab = LanguageLab(self)

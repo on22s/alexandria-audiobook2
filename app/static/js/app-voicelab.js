@@ -195,9 +195,11 @@
         function renderVoicelabLanguages(info, dir, folder) {
             const datasets = Array.isArray(info?.datasets) ? info.datasets : [];
             if (voicelabLanguages.folder !== folder) { voicelabLanguageChoices.clear(); }
+            // A choice was made for a dataset that said this about itself. A replaced ZIP is another dataset.
+            const describe = items => new Map(items.filter(item => item.source !== 'trained').map(item => [item.dataset, `${item.source} ${item.dataset_language}`]));
+            const before = describe(voicelabLanguages.datasets), now = describe(datasets);
             voicelabLanguages = {dir, folder, datasets};
-            const choosable = new Set(datasets.filter(item => item.source !== 'trained').map(item => item.dataset));
-            [...voicelabLanguageChoices.keys()].filter(name => !choosable.has(name)).forEach(name => voicelabLanguageChoices.delete(name));
+            [...voicelabLanguageChoices.keys()].filter(name => !now.has(name) || now.get(name) !== before.get(name)).forEach(name => voicelabLanguageChoices.delete(name));
             const list = document.getElementById('vl-language-list');
             const details = document.getElementById('vl-language-datasets');
             if (list && details) {

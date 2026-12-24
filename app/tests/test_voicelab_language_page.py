@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 
+from voicelab_language import PROBES_BY_LANGUAGE
 from tests.test_ui_help_js import DOM_FIXTURE
 from tests.voicelab_language_support import (ENGLISH, GERMAN, JAPANESE, POLISH, UNCLEAR, LanguageLab, get_rows,
                                              write_dataset_zip)
@@ -134,6 +136,15 @@ const plain = value => JSON.parse(JSON.stringify(value ?? null));
     assert.strictEqual(context.getVoicelabRequest().dataset_languages, undefined);
     dedup.checked = true;
 
+    // A replaced ZIP is another dataset: the choice for the old one is gone.
+    await context.voicelabInspect();
+    choose('unsure', 'japanese');
+    const sources = input.sources;
+    input.sources = {...sources, datasets: sources.datasets.map(row => row.dataset === 'unsure/book.zip' ? {...row, source: 'recorded', dataset_language: 'german', training_language: 'german'} : row)};
+    await context.voicelabInspect();
+    assert.strictEqual(context.getVoicelabRequest().dataset_languages, undefined);
+    input.sources = sources;
+
     // A choice belongs to its folder, even when another folder has a ZIP of the same name.
     await context.voicelabInspect();
     choose('unsure', 'japanese');
@@ -163,6 +174,11 @@ const plain = value => JSON.parse(JSON.stringify(value ?? null));
     assert.strictEqual(language.value, '', 'a choice is not carried to another dataset');
     language.value = 'japanese'; language.onchange();
     assert.ok(trainHint.textContent.includes(label('german')) && trainHint.textContent.includes(label('japanese')));
+    const everyDataset = input.training;
+    input.training = everyDataset.filter(row => row.dataset_id !== 'german'); dataset.value = '';
+    await context.loadLoraDatasets();
+    assert.deepStrictEqual([language.value, trainHint.textContent], ['', ''], 'the choice goes away with its dataset');
+    input.training = everyDataset; await context.loadLoraDatasets(); pick('german');
     language.value = ''; language.onchange();
     await context.startLoraTraining();
     assert.strictEqual(posts.at(-1)[1].language, '', 'the server reads the dataset');
@@ -183,6 +199,14 @@ const plain = value => JSON.parse(JSON.stringify(value ?? null));
 
 
 class VoiceLabLanguagePageTests(unittest.TestCase):
+    def test_the_menus_start_without_a_language(self):
+        html = (Path(__file__).parent.parent / "static/index.html").read_text(encoding="utf-8")
+        for menu in ("lora-language", "vl-language"):
+            with self.subTest(menu=menu):
+                options = html.split(f'id="{menu}"', 1)[1].split("</select>", 1)[0]
+                self.assertEqual([""], re.findall(r'<option value="([^"]*)" selected', options))
+                self.assertEqual({"", "auto", *PROBES_BY_LANGUAGE}, set(re.findall(r'<option value="([^"]*)"', options)))
+
     def test_the_page_shows_and_sends_the_language_of_each_dataset(self):
         lab = LanguageLab(self)
         rows = {"english": get_rows((ENGLISH, "en")), "german": get_rows((GERMAN, "de")),

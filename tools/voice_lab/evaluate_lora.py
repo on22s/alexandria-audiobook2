@@ -582,6 +582,7 @@ def main() -> int:
             atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
             manifest_needs_save = False
             continue
+        active_engine = None  # the last reference: the old model has to go before the next one loads
         active_engine = _ensure_engine_for_language(synthesis_settings["language"])
         print(f"EVALUATE {adapter_id} ({adapter_language})", flush=True)
         probe_attempts = []

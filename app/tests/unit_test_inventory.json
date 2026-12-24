@@ -26667,7 +26667,8 @@
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_transcript_detection_identifies_all_ten_languages_and_refuses_ambiguous"
   ]
   , "test_voicelab_language_page": [
-    "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_page_shows_and_sends_the_language_of_each_dataset"
+    "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_menus_start_without_a_language"
+    , "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_page_shows_and_sends_the_language_of_each_dataset"
   ]
   , "test_voicelab_language_rules": [
     "tests.test_voicelab_language_rules.ChoiceTests.test_a_dataset_that_changed_after_the_check_is_checked_again"
@@ -26679,6 +26680,8 @@
     , "tests.test_voicelab_language_rules.EvaluationTests.test_a_not_tested_voice_is_looked_at_again_after_new_training"
     , "tests.test_voicelab_language_rules.EvaluationTests.test_each_language_loads_the_model_once"
     , "tests.test_voicelab_language_rules.EvaluationTests.test_earlier_english_results_stay_and_other_changes_are_explained"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_the_old_model_is_gone_before_the_next_language_loads"
+    , "tests.test_voicelab_language_rules.EvaluationTests.test_the_reason_for_an_old_result_names_the_setting_that_changed_it"
     , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_a_finished_voice_keeps_the_language_it_was_trained_in"
     , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_a_voice_that_is_not_registered_yet_counts_as_trained"
     , "tests.test_voicelab_language_rules.FinishedVoiceTests.test_an_engine_in_another_language_shares_the_loaded_model"
@@ -26687,14 +26690,17 @@
     , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_choice_for_a_volume_counts_and_never_changes_the_others"
     , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_choice_for_the_merged_file_itself_beats_its_volumes"
     , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_short_volume_follows_the_others"
+    , "tests.test_voicelab_language_rules.MergedVoiceTests.test_a_volume_too_small_to_change_the_voice_is_named"
     , "tests.test_voicelab_language_rules.MergedVoiceTests.test_volumes_from_windows_have_the_name_the_page_shows"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_dataset_in_one_wrapping_folder_is_read_like_the_trainer_reads_it"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_label_the_text_clearly_contradicts_is_asked"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_small_share_of_other_lines_is_normal_in_a_book"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_a_word_nobody_knows_is_asked_and_never_becomes_auto"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_an_archive_nobody_can_read_does_not_break_the_page"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_auto_in_the_dataset_means_that_nobody_knew"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_detection_reads_the_whole_dataset_and_wants_real_evidence"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_names_people_write_are_known"
+    , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_neighbours_the_detector_mistakes_for_each_other_are_never_guessed"
     , "tests.test_voicelab_language_rules.RecordedLanguageTests.test_weak_evidence_never_contradicts_a_label"
     , "tests.test_voicelab_language_rules.TrainerTests.test_the_trainer_started_by_hand_reads_the_dataset_or_stops"
     , "tests.test_voicelab_language_rules.TrainerTests.test_the_training_tab_registers_a_voice_with_its_language"

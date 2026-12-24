@@ -167,7 +167,7 @@ Alexandria asks you to choose a language in these cases:
 - More than 5% of the lines are recorded in another language.
 - The transcripts clearly do not match the recorded language.
 
-In Voice Lab, choose the language next to the dataset. That choice changes no other dataset. **Language for unrecognized datasets** applies only to datasets that would otherwise be asked about. A voice that is already trained keeps its language. To train it in another language, delete the voice first.
+In Voice Lab, choose the language next to the dataset. That choice changes no other dataset. **Language for unrecognized datasets** applies only to datasets that would otherwise be asked about. If **Dedup** finds one narrator in datasets of different languages, Voice Lab names them and does not train that voice. Choose the same language for all of them. A voice that is already trained keeps its language. To train it in another language, delete the voice first.
 
 Qwen3-TTS has a language token for Chinese, English, French, German, Italian, Japanese, Korean, Portuguese, Russian, and Spanish. A dataset in any other language trains without a token (`auto`). Alexandria has no test sentences for such a language, so Voice Lab marks the voice as not tested.
 
@@ -177,7 +177,7 @@ A book uses **TTS Language** from **Setup** for every voice, whatever language t
 
 ### Compare evaluation scores
 
-Voice Lab tests each voice with two sentences in its own language. Compare scores only between voices in the same language. An English evaluation from an older version stays valid if **TTS Language** was **English** at that time, or if it was **Auto (detect)** and still is. Otherwise the Training tab gives the reason. Run the evaluation again to get a current result.
+Voice Lab tests each voice with two sentences in its own language. Compare scores only between voices in the same language. An English evaluation from an older version stays valid if **TTS Language** was **English** at that time and is not **Auto (detect)** now, or if it was **Auto (detect)** and still is. Otherwise the Training tab gives the reason. Run the evaluation again to get a current result.
 
 ### New Language vs. Voice Identity
 

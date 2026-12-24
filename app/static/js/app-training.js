@@ -107,7 +107,7 @@
                     datasets.map(d => `<option value="${escapeHtml(d.dataset_id)}">${escapeHtml(d.dataset_id)} (${escapeHtml(trainingSamplesText(d.sample_count))})</option>`).join('');
                 if (currentVal) { selectEl.value = currentVal; }
                 selectEl.onchange = () => { applyTrainingDatasetLanguage(selectEl.value); };
-                if (selectEl.value) { applyTrainingDatasetLanguage(selectEl.value); }
+                applyTrainingDatasetLanguage(selectEl.value); // also when the selected dataset is gone
 
                 // Update list
                 if (!datasets.length) {

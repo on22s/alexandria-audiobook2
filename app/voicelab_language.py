@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import unicodedata
 import zipfile
+import zlib
 
 from voicelab_settings import get_deduped_zip_name
 
@@ -257,8 +258,8 @@ _LATIN_STOPWORDS: dict[str, frozenset[str]] = {
         "estavam", "pode", "podem", "podemos", "agora", "antes", "depois",
         "enquanto", "sem", "seus", "suas", "não", "são", "era", "foram", "será",
     }),
-    # Non-Qwen Latin guard languages so Dutch/Polish/Swedish/Turkish/Czech are
-    # never misclassified as English or German.
+    # Non-Qwen Latin guard languages so Dutch/Polish/Swedish/Turkish/Czech/Catalan are
+    # never misclassified as English, German or French.
     "_dutch": frozenset({
         "het", "een", "van", "zijn", "niet", "met", "voor", "ook", "maar",
         "naar", "hij", "zij", "wij", "jullie", "hun", "deze", "dat", "dit",
@@ -290,6 +291,11 @@ _LATIN_STOPWORDS: dict[str, frozenset[str]] = {
         "není", "jsou", "byl", "byla", "bylo", "byli", "jeho", "její", "jejich",
         "který", "která", "které", "pouze", "velmi", "přes", "před", "nyní",
         "ještě", "tady", "kde", "kdy", "protože", "všechno", "může", "bude",
+    }),
+    "_catalan": frozenset({
+        "amb", "els", "és", "més", "aquest", "aquesta", "aquell", "aquella", "aquells", "aquelles",
+        "dels", "seva", "seves", "seu", "molt", "quan", "què", "perquè", "tots", "totes", "sense",
+        "fins", "doncs", "això", "també", "hi", "vaig", "vam", "ningú", "encara", "després", "ens",
     }),
 }
 
@@ -584,7 +590,7 @@ def _get_contradiction(language: str, texts: Iterable[str]) -> DatasetLanguageRe
         meant = _GUARD_LANGUAGES.get(found, {found})
         known_to_detector = language in _LATIN_STOPWORDS or language in ("japanese", "chinese", "korean", "russian")
         is_guarded = any(language in group for group in _GUARD_LANGUAGES.values())
-        # A language the detector has no words for (Catalan, Luxembourgish) reads as its neighbour;
+        # A language the detector does not know well (Occitan, Luxembourgish) can read as its neighbour;
         # only English is never such a neighbour.
         wrong = language not in meant and (known_to_detector or is_guarded or found == "english")
     else:
@@ -615,7 +621,17 @@ def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
 
 
 def _read_dataset(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
-    """Return the metadata rows training will use and the merge manifest of one ZIP or folder."""
+    """Return the metadata rows training will use and the merge manifest of one ZIP or folder.
+
+    Raises OSError, BadZipFile or ValueError for a dataset nobody can read.
+    """
+    try:
+        return _read_dataset_files(source)
+    except (RuntimeError, EOFError, zlib.error) as error:  # encrypted, damaged or compressed in another way
+        raise ValueError(f"The dataset cannot be read: {error}") from error
+
+
+def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
     path = Path(source)
     if path.is_dir():
         names = {name for name in ("metadata.jsonl", "train/metadata.jsonl", "merge_manifest.json")
@@ -749,9 +765,19 @@ def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mappin
                      for label in labels if not answers[label].is_resolved)
         if silent:
             return known[0]
+    if {(answer.source, answer.training_language) for answer in answers.values()} in (
+            {("choice", "auto")}, {("override", "auto")}):
+        # Somebody asked for no language token in every part, so the parts may differ in language.
+        return DatasetLanguageResolution(None, "auto", known[0].source)
     pair, count = shares.most_common(1)[0]
     if pair[1] is not None and count >= (1 - _OTHER_LANGUAGE_SHARE) * len(rows):
-        return next(answer for answer in known if (answer.dataset_language, answer.training_language) == pair)
+        answer = next(answer for answer in known if (answer.dataset_language, answer.training_language) == pair)
+        others = [f"{label or 'other clips'} ({answers[label].dataset_language or answers[label].training_language})"
+                  for label in labels if answers[label].is_resolved
+                  and (answers[label].dataset_language, answers[label].training_language) != pair]
+        if others:
+            return replace(answer, reason=f"{', '.join(others)} is too small a part of this voice to change its language.")
+        return answer
     unsure = next((label for label in labels if not answers[label].is_resolved), None)
     if unsure is not None:
         question = answers[unsure]
@@ -841,8 +867,10 @@ def get_changed_language_reason(evaluation: Mapping[str, object], settings: Mapp
     earlier = earlier.get("language") if isinstance(earlier, Mapping) else None
     if not isinstance(earlier, str) or earlier == settings.get("language"):
         return None
-    return (f"This voice was evaluated with TTS Language {earlier}. It is now tested in {settings.get('language')}, "
-            "the language it was trained in. Run Evaluate again to get a current result.")
+    language = settings.get("language")
+    now = "with TTS Language Auto" if language == "Auto" else f"in {language}, the language it was trained in"
+    return (f"This voice was evaluated with TTS Language {earlier}. It is now tested {now}. "
+            "Run Evaluate again to get a current result.")
 
 
 def get_score_comparability(dataset_language: str | None, *, tested: bool) -> dict[str, object]:
