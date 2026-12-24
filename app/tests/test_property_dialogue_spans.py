@@ -382,6 +382,91 @@ class InvariantTests(unittest.TestCase):
         )
 
     @given(
+        paragraphs=st.lists(
+            st.tuples(
+                st.sampled_from(("mid_nested", "end_nested", "continued_end_nested", "tagged_pair", "narration")),
+                st.sampled_from(("He said to me,", "She whispered to him:", "Clara told us,", "He cried out to me,")),
+                st.sampled_from(("You must go.", "Come back!", "Wait right here.", "Hold the lamp.")),
+                st.sampled_from(("So I left the house.", "Then we walked on.", "Nobody answered him.")),
+                st.sampled_from(("he said.", "she replied.", "Ben muttered.")),
+                st.booleans(),  # wrap before nested quote
+                st.booleans(),  # wrap inside trailing outer speech
+            ),
+            min_size=1,
+            max_size=3,
+        ),
+    )
+    @example(paragraphs=[("mid_nested", "He said to me,", "You must go.", "So I left the house.", "he said.", True, True)])
+    @example(paragraphs=[("continued_end_nested", "He cried out to me,", "Come back!", "So I left the house.", "he said.", False, False)])
+    def test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags(
+        self, paragraphs
+    ):
+        pad = "“Good day,” he said.\n\n“And to you,” she said.\n\n" * 4
+        parts = []
+        rows = []
+        for kind, intro, nested, tail, tag, wrap_nested, wrap_tail in paragraphs:
+            sep_nested = "\n" if wrap_nested else " "
+            tail_words = tail.split(" ", 2)
+            wrapped_tail = (
+                f"{tail_words[0]} {tail_words[1]}\n{tail_words[2]}"
+                if wrap_tail and len(tail_words) == 3 else tail
+            )
+            if kind == "mid_nested":
+                body = f"{intro}{sep_nested}‘{nested}’ {wrapped_tail}"
+                parts.append(f"“{body}” {tag}")
+                rows.append((body, "ADA"))
+                rows.append((tag, "NARRATOR"))
+            elif kind == "end_nested":
+                body = f"{intro}{sep_nested}‘{nested}’"
+                parts.append(f"“{body}”")
+                rows.append((body, "ADA"))
+            elif kind == "continued_end_nested":
+                p1 = f"{intro}{sep_nested}‘{nested}’"
+                parts.append(f"“{p1}\n\n“{wrapped_tail}”")
+                rows.append((p1, "ADA"))
+                rows.append((wrapped_tail, "ADA"))
+            elif kind == "tagged_pair":
+                parts.append(f"“{nested}” {tag} “{wrapped_tail}”")
+                rows.append((nested, "ADA"))
+                rows.append((tag, "NARRATOR"))
+                rows.append((wrapped_tail, "ADA"))
+            else:
+                parts.append(f"{wrapped_tail} {tag}")
+                rows.append((f"{wrapped_tail} {tag}", "NARRATOR"))
+
+        curly = pad + "\n\n".join(parts) + "\n\n" + pad
+        straight = curly.translate(str.maketrans("“”‘’", '""""'))
+
+        def letter_flags(source):
+            flags = bytearray(len(source))
+            for a, b in spoken_spans(source, "paired_quotes"):
+                flags[a:b] = b"\1" * (b - a)
+            return [flags[i] for i, ch in enumerate(source) if ch.isalnum()]
+
+        self.assertEqual(letter_flags(curly), letter_flags(straight))
+
+        # Also compare who speaks each letter through apply_dialogue_map.
+        pad_rows = [("Good day,", "ADA"), ("he said.", "NARRATOR"),
+                    ("And to you,", "BEN"), ("she said.", "NARRATOR")] * 4
+        all_rows = pad_rows + rows + pad_rows
+
+        def make_entries(source):
+            entries = [
+                dict(text=txt.translate(str.maketrans("“”‘’", '""""')) if source is straight else txt,
+                     type="NARRATOR" if spk == "NARRATOR" else "SPOKEN",
+                     speaker=spk)
+                for txt, spk in all_rows
+            ]
+            mapped = apply_dialogue_map(entries, source)["entries"]
+            return [
+                (ch, row["speaker"])
+                for row in mapped
+                for ch in row["text"] if ch.isalnum()
+            ]
+
+        self.assertEqual(make_entries(curly), make_entries(straight))
+
+    @given(
         subject=st.sampled_from(("他", "她", "罗莎", "妈妈", "马威", "老张")),
         verb=st.sampled_from(("说", "说道", "问", "问道", "答道", "笑道", "低声说", "輕聲說")),
         end=st.sampled_from(("。", "！", "")),
@@ -422,6 +507,7 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_stray_breadcrumb_guillemet_does_not_flip_ellipsis_or_punct_reply",
             "InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration",
             "InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech",
+            "InvariantTests.test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags",
             "InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not",
             "InvariantTests.test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",

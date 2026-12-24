@@ -16125,6 +16125,7 @@
     "tests.test_property_dialogue_spans.InvariantTests.test_analyzer_regions_and_repairs_stay_inside_the_source"
     , "tests.test_property_dialogue_spans.InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not"
     , "tests.test_property_dialogue_spans.InvariantTests.test_corroborated_multiword_and_numbered_printed_labels_are_recognized"
+    , "tests.test_property_dialogue_spans.InvariantTests.test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags"
     , "tests.test_property_dialogue_spans.InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration"
     , "tests.test_property_dialogue_spans.InvariantTests.test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person"
     , "tests.test_property_dialogue_spans.InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech"
