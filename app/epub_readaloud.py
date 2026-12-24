@@ -1292,27 +1292,22 @@ def get_spoken_text(text):
     return get_speech_preparation(text or "")["text"]
 
 
-def get_take_texts(text, instruct=None):
-    """The words of a take for ``script_entries``, with ``former_text`` if they were others before #3831."""
-    from speech_policy import SIGNS_OF_3768
-    from speech_text import get_speech_normalization, get_speech_preparation
-    texts = {"prepared_text": get_speech_preparation(text, instruct)["text"]}
-    former = get_speech_normalization(text, SIGNS_OF_3768)["text"]
-    return texts if former == texts["prepared_text"] else {**texts, "former_text": former}
-
-
 def get_former_entries(script_entries):
-    """Return the takes with the words that they had before #3831."""
-    return [{**entry, "prepared_text": entry.get("former_text", entry["prepared_text"])} for entry in script_entries]
+    """Return the takes with the words that their texts gave before #3831."""
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization
+    return [{**entry, "prepared_text": get_speech_normalization(entry["text"], SIGNS_OF_3768)["text"]}
+            if "text" in entry else entry for entry in script_entries]
 
 
 def get_entries_to_align(*, script_entries, **inputs):
     """Return the takes with the words that match the EPUB, because an aligner needs them before the build."""
-    if any("former_text" in entry for entry in script_entries):
+    former = get_former_entries(script_entries)
+    if former != script_entries:
         try:
             _build_epub_readaloud(script_entries=script_entries, **inputs)
         except (ValueError, ET.ParseError):
-            return get_former_entries(script_entries)
+            return former
     return script_entries
 
 

@@ -1993,11 +1993,11 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
             timeline = data["timeline"]
             bounds = data["bounds"]
             layout = data["layout"]
-            from epub_readaloud import build_epub_readaloud, get_entries_to_align, get_take_texts
+            from epub_readaloud import build_epub_readaloud, get_entries_to_align
             script_entries = []
             for position, ((chunk, _seg, _start), (start_frame, end_frame)) in enumerate(zip(timeline, bounds)):
-                texts = get_take_texts(chunk.get("text", ""), chunk.get("instruct"))
-                script_entries.append({"index": position, **texts,
+                prepared = get_speech_preparation(chunk.get("text", ""), chunk.get("instruct"))["text"]
+                script_entries.append({"index": position, "text": chunk.get("text", ""), "prepared_text": prepared,
                                        "start_frame": start_frame, "end_frame": end_frame,
                                        "sample_rate": int(layout[1])})
             fresh_bytes = Path(fresh["path"]).read_bytes()

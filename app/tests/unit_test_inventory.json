@@ -19807,7 +19807,7 @@
   ]
   , "test_saved_sign_layouts": [
     "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_a_heart_that_ends_a_saved_book_needs_no_audio"
-    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_a_saved_book_exports_with_word_timing"
+    , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_books_with_a_heart_in_a_take_export_with_word_timing"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_every_saved_book_still_exports"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_saved_books_export_through_the_real_route"
     , "tests.test_saved_sign_layouts.SavedSignLayoutTests.test_the_other_readings_are_tried_only_for_a_script_that_needs_them"

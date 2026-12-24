@@ -20,6 +20,7 @@ import qwen_runtime
 from readalong_export import build_epub_export
 from speaker_traits import get_persona_state_chunk_indices
 from speech_policy import SIGNS_OF_3768, is_read_as_in_3768
+from speech_text import get_speech_preparation
 from stored_company_grouping import find_stored_chunk_grouping
 from tests import test_qwen_scenarios, test_readalong_r4
 from tests.test_readaloud_source_normalization import _make_epub
@@ -140,13 +141,13 @@ class SavedSignLayoutTests(unittest.TestCase):
             for cut in ("saved", "today"):
                 texts = [text for text, _ in saved] if cut == "saved" else [
                     row["text"] for row in group_into_chunks(get_script(kind, paragraphs))]
-                entries = [{"index": i, **epub_readaloud.get_take_texts(text), "sample_rate": 24000,
-                            "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
+                entries = [{"index": i, "text": text, "prepared_text": get_speech_preparation(text)["text"],
+                            "sample_rate": 24000, "start_frame": i * 24000, "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
                 with self.subTest(paragraphs=paragraphs, cut=cut):
                     build = {"retained_epub_bytes": get_epub([paragraphs]), "script_entries": entries, **audio}
                     epub_readaloud.build_epub_readaloud(**build)
                     self.assertFalse(epub_readaloud._is_former_book.get())
-                    entries[-1]["prepared_text"] += " Another word."
+                    entries[-1].update(text="I am very old.", prepared_text="I am very old.")
                     with self.assertRaises(ValueError) as refusal:
                         epub_readaloud._build_epub_readaloud(**build)
                     with self.assertRaisesRegex(ValueError, f"^{re.escape(str(refusal.exception))}$"):
@@ -173,21 +174,23 @@ class SavedSignLayoutTests(unittest.TestCase):
             ok, message = build_epub_export(ProjectManager(tmp), lambda: False)
             self.assertTrue(ok, message)
 
-    def test_a_saved_book_exports_with_word_timing(self):
-        """The aligner gets the words that match the EPUB. The take holds "❤️", which says "heart" today."""
+    def test_books_with_a_heart_in_a_take_export_with_word_timing(self):
+        """The aligner gets the words that match the EPUB: a saved take of "❤️" is silent, a new one says "heart"."""
         _, paragraphs, saved = SAVED[-1]
+        new_book = ["He left.", "――☆――", "I ❤️ you!"], ["He left.", "I ❤️ you!", LAST["text"]]
         worker = Path(__file__).parent / "fixtures" / "qwen_fake_worker.py"
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub([paragraphs])):
-                test_readalong_r4._setup_epub_book(tmp, [text for text, _ in saved])
-            ready = test_qwen_scenarios.StaleDownloadTests()._capability_for(tmp)
-            timing = {**ready, "timing_mode": "qwen", "device": "cpu", "language": "English", "dtype": "float32",
-                      "capability": ready}
-            with patch.object(qwen_runtime, "get_qwen_worker_command", lambda _: [sys.executable, str(worker)]), \
-                    patch.object(qwen_runtime, "get_qwen_capability", lambda _: ready), \
-                    patch.dict(os.environ, {"ALEXANDRIA_QWEN_MODEL": ready["model_dir"]}):
-                ok, message = build_epub_export(ProjectManager(tmp), lambda: False, timing=timing)
-            self.assertTrue(ok, message)
+        for paragraphs, texts in ((paragraphs, [text for text, _ in saved]), new_book):
+            with self.subTest(texts=texts), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(test_readalong_r4, "_make_source_epub_nested", return_value=get_epub([paragraphs])):
+                    test_readalong_r4._setup_epub_book(tmp, texts)
+                ready = test_qwen_scenarios.StaleDownloadTests()._capability_for(tmp)
+                timing = {**ready, "timing_mode": "qwen", "device": "cpu", "language": "English", "dtype": "float32",
+                          "capability": ready}
+                with patch.object(qwen_runtime, "get_qwen_worker_command", lambda _: [sys.executable, str(worker)]), \
+                        patch.object(qwen_runtime, "get_qwen_capability", lambda _: ready), \
+                        patch.dict(os.environ, {"ALEXANDRIA_QWEN_MODEL": ready["model_dir"]}):
+                    ok, message = build_epub_export(ProjectManager(tmp), lambda: False, timing=timing)
+                self.assertTrue(ok, message)
 
 
 if __name__ == "__main__":
