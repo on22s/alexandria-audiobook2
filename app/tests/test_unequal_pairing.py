@@ -4,6 +4,8 @@ Another function promises the equal lengths at each of these places. The app
 keeps that promise today. These tests break it on purpose: a plain `zip()` then
 dropped the last row, the last line of text or the last file check in silence.
 """
+import contextlib
+import io
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -15,6 +17,8 @@ import compact_pass1
 import project_scope_exports as exports
 import readalong_export
 import review_script
+import three_pass_generate as three_pass
+from generate_script import LLMGenParams
 from routers import script as script_module
 from tests.test_readalong_r2 import _FixtureMixin
 from tests import test_script_recovery as recovery_cases
@@ -41,6 +45,78 @@ class TextRowTests(unittest.TestCase):
         self.assertEqual(2, len(review_script.get_review_labelled_entries(self.ROWS, labels)[0]))
         with self.assertRaisesRegex(ValueError, UNEQUAL):
             review_script.get_review_labelled_entries(self.ROWS, labels[:1])
+
+
+class GeneratedScriptTests(unittest.TestCase):
+    """A step that answers for too few lines stops the run. The windows before it stay saved."""
+    ROWS = [{'type': 'NARRATOR', 'text': 'A quiet morning.'},
+            {'type': 'SPOKEN', 'text': 'Then a voice spoke.'},
+            {'type': 'SPOKEN', 'text': 'Nobody moved.'}]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = str(Path(folder.name) / 'book.json')
+        self.asked = {'speakers': [], 'delivery': []}
+
+    def _run(self, *, lose_speaker=None, lose_delivery=None):
+        def answer(step, batch, field, value, lost):
+            self.asked[step] += [row['text'] for row in batch]
+            rows = [{**{k: v for k, v in row.items() if k != 'type'}, field: value(row)} for row in batch]
+            return rows[:-1] if lost in [row['text'] for row in batch] else rows
+
+        def speakers(_client, _model, batch, _params, *_args, **_kwargs):
+            rows = answer('speakers', batch, 'speaker',
+                          lambda row: 'NARRATOR' if row['type'] == 'NARRATOR' else 'ALICE', lose_speaker)
+            return rows, [1.0] * len(rows)
+
+        def delivery(_client, _model, batch, _params, **_kwargs):
+            return answer('delivery', batch, 'instruct', lambda _row: 'Calm.', lose_delivery)
+
+        source = ' '.join(row['text'] for row in self.ROWS)
+        params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off')
+        with patch.object(three_pass, 'segment_chunk_adaptively', return_value=self.ROWS), \
+             patch.object(three_pass, 'attribute_batch_voted', side_effect=speakers), \
+             patch.object(three_pass, 'instruct_batch', side_effect=delivery), \
+             patch.object(three_pass, 'BATCH_SIZE', 1), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return three_pass.run_three_pass(None, 'fixture', source, params, 6000,
+                                             output_path=self.output, attribute_batch_size=1)
+
+    def test_a_lost_speaker_stops_the_run_and_the_next_run_continues(self):
+        with self.assertRaisesRegex(RuntimeError, 'speaker step returned 0 answers for 1 lines.*is saved.*run again'):
+            self._run(lose_speaker='Nobody moved.')
+        self.assertEqual(['Then a voice spoke.', 'Nobody moved.'], self.asked['speakers'])
+        self.asked['speakers'].clear()
+        result = self._run()
+        self.assertEqual(['Nobody moved.'], self.asked['speakers'])
+        self.assertEqual([row['text'] for row in self.ROWS], [row['text'] for row in result])
+
+    def test_a_lost_delivery_note_stops_the_run_and_the_next_run_continues(self):
+        with self.assertRaisesRegex(RuntimeError, 'delivery step returned .* answers for .*is saved.*run again'):
+            self._run(lose_delivery='Nobody moved.')
+        self.asked['speakers'].clear()
+        result = self._run()
+        self.assertEqual([], self.asked['speakers'])
+        self.assertEqual([row['text'] for row in self.ROWS], [row['text'] for row in result])
+        self.assertEqual(['Calm.'] * 3, [row['instruct'] for row in result])
+
+    def test_every_line_of_a_speaker_batch_needs_an_answer(self):
+        answers = [{'speaker': 'NARRATOR'}, {'speaker': 'ALICE'}, {'speaker': 'NARRATOR'}]
+        named = three_pass.get_named_from_answer(self.ROWS, answers)
+        self.assertEqual(['NARRATOR', 'ALICE', 'NARRATOR'], [row['speaker'] for row in named])
+        for wrong in (answers[:2], answers + answers[:1]):
+            with self.assertRaisesRegex(RuntimeError, f'returned {len(wrong)} answers for 3 lines'):
+                three_pass.get_named_from_answer(self.ROWS, wrong)
+
+    def test_a_delivery_retry_with_too_few_notes_changes_nothing(self):
+        rows = [{'speaker': 'NARRATOR', 'text': row['text'], 'instruct': 'Plain.', 'instruct_unchecked': True}
+                for row in self.ROWS]
+        params = LLMGenParams(max_tokens=500, structured_output='off')
+        with patch.object(three_pass, 'instruct_batch', side_effect=lambda _c, _m, batch, *_a, **_k: batch[:-1]), \
+             self.assertRaisesRegex(RuntimeError, 'returned 2 answers for 3 lines. The script was not changed'):
+            three_pass.retry_delivery_instructions(None, 'fixture', rows, params)
+        self.assertEqual([True] * 3, [row['instruct_unchecked'] for row in rows])
 
 
 class PastedSpeakerTests(unittest.TestCase):
