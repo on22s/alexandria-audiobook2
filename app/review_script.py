@@ -1853,157 +1853,151 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
     return DedupeResult(clean_map, renamed, changes, alias_identity, alias_bytes, alias_expected)
 
 
+# What makes a card's voice. A join takes all of it from one card: a mixture would be a voice that nobody chose.
+_CARD_STATES = ("character_style", "default_style", "style_timeline", "versions", "narrator_strategy")
+_CARD_VOICE_FIELDS = frozenset((
+    "type", "voice", "seed", "ref_audio", "ref_text", "description", "adapter_id", "adapter_path",
+    "adapter_generation_sha256", "members", "version_timeline", "active_version", "active_candidate",
+    "alias_of", "alias", "ready", "voice_status", *_CARD_STATES))
+
+
+def _has_own_voice(card):
+    """Whether somebody chose the voice on this card, or linked it to another one.
+
+    The Voices page saves Ryan with seed -1 for every character that it shows, and a card can hold only
+    a note or a state. The renderer speaks both as stock Ryan, but nobody chose that voice."""
+    from tts import get_voice_alias, voice_category
+    if not isinstance(card, dict):
+        return False
+    if get_voice_alias(card) or voice_category(card) != "custom" or card.get("version_timeline"):
+        return True
+    if "voice" not in card:
+        return False
+    return (card["voice"] not in (None, "", "Ryan") or card.get("seed") not in (None, "", -1, "-1")
+            or any(card.get(field) for field in _CARD_STATES)
+            or bool(card.get("ready")) or card.get("voice_status") in ("assigned", "reviewed", "approved"))
+
+
 def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
     """Return (remapped_config, moved) without touching `cfg`.
 
-    Chained maps (A->B, B->C) are resolved to their final root before any key
-    is touched, so the result does not depend on the insertion order of
-    `mapping`. A cycle fails loud instead of looping or picking a root.
+    Joining Al into Alice leaves one card, Alice. Who speaks with it:
+    1. the joined card that Alice was linked to;
+    2. Alice herself, if somebody chose a voice for her;
+    3. the first joined card with a chosen voice;
+    4. nobody was chosen: Alice's card, filled up from the joined cards.
+    That voice is taken whole. Notes that only a joined card has are added, and so are the lines that
+    use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
+    leads to no voice stays as it is, so generation still refuses the line and says why.
 
-    When `root` already defines a voice, merging a variant into it preserves
-    `root`'s own voice settings and never copies sound-affecting fields,
-    category-unused fields, blank boxes, or a self-alias cycle from `variant`.
-    Surviving cards that referenced a removed variant through `alias_of` or
-    ensemble `members` are updated to the variant's canonical root.
-
-    Rule 17: the caller owns `cfg`. The working copy is deep so merging one
-    variant into an existing root cannot mutate a nested dict the caller still
-    holds. The caller publishes the returned config; this function never
-    writes back into the argument.
+    A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
-    from tts import VOICE_RENDER_IDENTITY_FIELDS, voice_category
-    from voice_candidates import BLANK_WHEN_ABSENT, USED_BY_CATEGORY
+    from speaker_identity import get_joined_names
+    from tts import VERSION_OVERLAY_EXCLUDED, get_ensemble_member_names, get_voice_alias, voice_category
 
-    sound_fields = frozenset((
-        *VOICE_RENDER_IDENTITY_FIELDS,
-        "alias_of", "style_timeline", "version_timeline", "versions",
-        "delivery_clips", "delivery_clip", "narrator_strategy",
-    ))
-    voice_defining_fields = frozenset((
-        "type", "voice", "ref_audio", "ref_text", "description",
-        "adapter_id", "adapter_path", "adapter_generation_sha256",
-        "members", "alias_of", "versions",
-    ))
+    joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
+    gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
 
-    def has_voice_definition(card):
-        return isinstance(card, dict) and any(
-            key in card and card[key] is not None
-            and (key not in BLANK_WHEN_ABSENT or card[key] != "")
-            for key in voice_defining_fields
-        )
+    def get_linked_card(card, root):
+        """The last card on the link path of `card` that is joined into `root`. None: no such card, or a loop."""
+        found, seen = None, set()
+        while (name := get_voice_alias(card)) is not None:
+            if name in seen:
+                return None
+            seen.add(name)
+            card = cfg.get(name)
+            if gone.get(name) == root:
+                found = card
+        return found if isinstance(found, dict) and found else None
 
-    def resolve_root(variant):
-        path = []
-        seen = {}
-        current = variant
-        while mapping.get(current) not in (None, current):
-            if current in seen:
-                cycle = path[seen[current]:] + [current]
-                raise ValueError("Voice-config alias cycle: " + " -> ".join(cycle))
-            seen[current] = len(path)
-            path.append(current)
-            current = mapping[current]
-        return current
+    def speaks_through(card, root):
+        """Whether the voice of `card` leads back to the characters that are joined into `root`."""
+        names, seen, cards = set(), set(), [card]
+        while cards:
+            card = cards.pop()
+            alias = get_voice_alias(card)
+            names.update([alias] if alias else get_ensemble_member_names(card) if voice_category(card) == "ensemble" else [])
+            cards.extend(cfg.get(name) for name in names - seen)
+            seen |= names
+        return any(joined.get(name, name) == root for name in names)
 
-    def rewrite_card_refs(card, card_name, removed):
-        updated = False
-        alias = card.get("alias_of")
-        if isinstance(alias, str) and alias in removed:
-            target = removed[alias]
-            if target == card_name:
-                card.pop("alias_of", None)
-            else:
-                card["alias_of"] = target
-            updated = True
-        members = card.get("members")
-        if isinstance(members, list) and any(isinstance(m, str) and m in removed for m in members):
-            new_members = []
-            seen_strings = set()
-            for member in members:
-                if isinstance(member, str):
-                    mapped = removed.get(member, member)
-                    if mapped not in seen_strings:
-                        seen_strings.add(mapped)
-                        new_members.append(mapped)
-                else:
-                    new_members.append(member)
-            if new_members != members:
-                card["members"] = new_members
-                updated = True
-        versions = card.get("versions")
-        if isinstance(versions, dict):
-            for version_card in versions.values():
-                if isinstance(version_card, dict) and rewrite_card_refs(version_card, card_name, removed):
-                    updated = True
-        return updated
-
-    # Resolve every variant first so no rename can observe a half-applied map.
-    resolved_roots = {variant: resolve_root(variant) for variant in mapping}
-    preserved = set(keep_sources or ())
-    removed_map = {
-        variant: root for variant, root in resolved_roots.items()
-        if variant in cfg and variant != root and variant not in preserved
-    }
-
-    result = copy.deepcopy(cfg)
-    moved = 0
-    for variant, root in resolved_roots.items():
-        if variant not in cfg or variant == root:
-            continue
-        changed = False
-        variant_cfg = copy.deepcopy(result[variant]) if variant in preserved else result[variant]
-        if root not in result:
-            if isinstance(variant_cfg, dict):
-                alias = variant_cfg.get("alias_of")
-                if alias == root or (isinstance(alias, str) and removed_map.get(alias) == root):
-                    variant_cfg.pop("alias_of", None)
-            result[root] = variant_cfg
-            changed = True
+    def get_joined_card(root):
+        own, names = cfg.get(root), [name for name in joined if joined[name] == root]
+        cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
+        if not isinstance(own, dict) or not own:
+            own = None
+        voice = linked = get_linked_card(own, root)
+        chosen = linked is not None or _has_own_voice(own)
+        if not chosen:
+            # A name that stays in the script is still a character of its own. It only fills an empty place.
+            others = (get_linked_card(cfg[name], root) or cfg[name] for name in names if name in gone or own is None)
+            voice = next((card for card in others if _has_own_voice(card) and not speaks_through(card, root)), None)
+        if voice is None and own is None:
+            if not cards:
+                return cfg[root] if root in cfg else cfg[names[0]]
+            own = cards[0]
+        if voice is None:
+            result = dict(own)
         else:
-            existing = result[root]
-            if isinstance(existing, dict) and isinstance(variant_cfg, dict):
-                existing_alias = existing.get("alias_of")
-                if (isinstance(existing_alias, str)
-                        and removed_map.get(existing_alias) == root):
-                    existing.pop("alias_of", None)
-                    # An alias stub carries placeholder seed -1; drop it so the merged card's voice applies.
-                    if existing.get("seed") == -1 and "seed" in variant_cfg:
-                        existing.pop("seed", None)
-                    changed = True
-                root_has_voice = has_voice_definition(existing)
-                target_kind = voice_category(existing if root_has_voice else variant_cfg)
-                for key, value in variant_cfg.items():
-                    if key in existing:
-                        continue
-                    if key == "alias_of":
-                        if root_has_voice or value == root or (
-                                isinstance(value, str) and removed_map.get(value) == root):
-                            continue
-                    elif root_has_voice and key in sound_fields:
-                        continue
-                    elif not root_has_voice:
-                        if USED_BY_CATEGORY.get(key, target_kind) != target_kind:
-                            continue
-                        if key in BLANK_WHEN_ABSENT and value in (None, ""):
-                            continue
-                    existing[key] = value
-                    changed = True
-            elif isinstance(variant_cfg, dict):
-                alias = variant_cfg.get("alias_of")
-                if alias == root or (isinstance(alias, str) and removed_map.get(alias) == root):
-                    variant_cfg.pop("alias_of", None)
-                result[root] = variant_cfg
-                changed = True
-        if variant not in preserved:
-            result.pop(variant, None)
-            changed = True
-        if changed:
-            moved += 1
-    if removed_map:
-        for card_name, card in result.items():
-            if isinstance(card, dict) and rewrite_card_refs(card, card_name, removed_map):
-                moved += 1
-    return result, moved
+            result = {key: value for key, value in (own or {}).items() if key not in _CARD_VOICE_FIELDS}
+            result.update((key, value) for key, value in voice.items() if key in _CARD_VOICE_FIELDS or key == "candidates")
+            if own is not None and linked is None:  # states that were set before a voice was
+                result.update((key, own[key]) for key in _CARD_STATES if own.get(key) and not result.get(key))
+        for card in cards:
+            only_notes = chosen or voice is not None or _has_own_voice(card)
+            for key, value in card.items():
+                if not (only_notes and key in _CARD_VOICE_FIELDS):
+                    result.setdefault(key, value)
+        if voice_category(result) != "design" and not result.get("description"):  # then nothing speaks from it: a note
+            result.update([("description", card["description"]) for card in (own, *cards)
+                           if card is not None and card.get("description")][:1])
+        # The speaking card comes last, so its recording and its choice for a line win.
+        sources = [*{id(card): card for card in (voice, own, *cards) if card is not None}.values()][::-1]
+        clips, lines = ([card[key] for card in sources if key in card] for key in ("delivery_clips", "delivery_lines"))
+        if len(clips) > 1 and all(isinstance(part, dict) for part in clips):
+            result["delivery_clips"] = {name: clip for part in clips for name, clip in part.items()}
+        if len(lines) > 1 and all(isinstance(part, list) for part in lines):
+            result["delivery_lines"] = [line for part in lines for line in part]
+        return result
+
+    def get_renamed_card(card, owner):
+        """The card with the new names in its link and its group. Alice speaks once in a group that had her and Al."""
+        renamed, new_names = dict(card), {name: root for name, root in gone.items() if root != owner}
+        alias, members = get_voice_alias(card), get_ensemble_member_names(card)
+        if alias in new_names:
+            renamed.pop("alias", None)
+            renamed["alias_of"] = new_names[alias]
+        if not new_names.keys().isdisjoint(members):
+            renamed["members"] = []
+            for name in members:
+                if name not in new_names:
+                    renamed["members"].append(name)
+                elif new_names[name] not in [*members, *renamed["members"]]:
+                    renamed["members"].append(new_names[name])
+        return renamed
+
+    def get_renamed_state(state, owner):
+        linked = get_linked_card(state, owner)
+        if linked is not None:  # the state spoke as a joined name, and that voice has no card of its own now
+            state = {**{key: value for key, value in state.items() if key not in _CARD_VOICE_FIELDS},
+                     "type": "custom", "voice": "Ryan", "seed": -1, "character_style": "", "default_style": "",
+                     "adapter_generation_sha256": None,  # nothing of the voice under the state may stay
+                     **{key: value for key, value in linked.items()
+                        if key in _CARD_VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED}}
+        return get_renamed_card(state, owner)
+
+    result = {name: card for name, card in cfg.items() if name not in gone}
+    for root in dict.fromkeys(joined.values()):
+        result[root] = get_joined_card(root)
+    for name, card in result.items() if gone else ():
+        if isinstance(card, dict):
+            result[name] = card = get_renamed_card(card, name)
+            if isinstance(card.get("versions"), dict):
+                card["versions"] = {version: get_renamed_state(state, name) if isinstance(state, dict) else state
+                                    for version, state in card["versions"].items()}
+    moved = len(gone) + sum(root not in cfg or result[root] != cfg[root]
+                            for name, root in joined.items() if name not in gone)
+    return copy.deepcopy(result), moved
 
 
 def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, strict=False,
