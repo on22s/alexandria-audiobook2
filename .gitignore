@@ -28,6 +28,7 @@ mlx_env/
 *.lock
 state.json
 voice_config.json
+voice_config.json.bak-*
 voice_library.json
 character_aliases.json
 character_aliases.reasons.json
@@ -122,6 +123,7 @@ batch_results_*.json
 
 # Preparer scratch directory
 dataset_temp/
+dataset_temp_kept_*/
 
 # Compare-script output artifacts (user-content; live next to the source audio)
 metadata_corrected.jsonl

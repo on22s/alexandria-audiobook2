@@ -130,8 +130,8 @@ from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
 from alexandria_zip_publication import apply_zip_volume_set
 from alexandria_run_manifest import (
-    LOCK_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts, ensure_run_manifest,
-    run_phase_with_lock, sync_run_directory,
+    LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
+    ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
     get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
 )
@@ -635,6 +635,13 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix",
     return get_decoded_audio_memmap(asr_path)
 
 
+def _is_mpeg_audio(path) -> bool:
+    try:
+        return sf.info(str(path)).subtype.startswith("MPEG_LAYER")
+    except (sf.LibsndfileError, OSError, RuntimeError, ValueError):
+        return False
+
+
 def _is_mp3_without_duration_header(path) -> bool:
     """True for an MP3 that lacks Xing/Info/VBRI duration headers.
 
@@ -652,7 +659,10 @@ def _is_mp3_without_duration_header(path) -> bool:
             if len(head) >= 8 and head[4:8] == b"ftyp":
                 return False
             offset = 0
-            if len(head) == 10 and head[:3] == b"ID3":
+            # Some taggers put a second ID3v2 tag in front of the first one.
+            for _ in range(16):
+                if len(head) != 10 or head[:3] != b"ID3":
+                    break
                 size = (
                     ((head[6] & 0x7F) << 21)
                     | ((head[7] & 0x7F) << 14)
@@ -660,21 +670,67 @@ def _is_mp3_without_duration_header(path) -> bool:
                     | (head[9] & 0x7F)
                 )
                 footer = 10 if (head[5] & 0x10) else 0
-                offset = 10 + size + footer
+                offset += 10 + size + footer
+                handle.seek(offset)
+                head = handle.read(10)
             handle.seek(offset)
             chunk = handle.read(2048).lstrip(b"\x00")
     except OSError:
         return False
-    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0:
+    if len(chunk) < 4 or chunk[0] != 0xFF or (chunk[1] & 0xE0) != 0xE0 or ((chunk[1] >> 1) & 0x03) == 0:
+        return _is_mpeg_audio(path)  # A recorded stream can start inside a frame.
+    if b"VBRI" in chunk[:1500]:
         return False
-    if ((chunk[1] >> 1) & 0x03) == 0:
-        return False
-    return not any(marker in chunk[:1500] for marker in (b"Xing", b"Info", b"VBRI"))
+    at = max(chunk.find(marker, 0, 1500) for marker in (b"Xing", b"Info"))
+    if at < 0:
+        return True
+    has_frame_count = int.from_bytes(chunk[at + 4:at + 8], "big") & 1 and any(chunk[at + 8:at + 12])
+    return not has_frame_count
+
+
+def needs_ffmpeg_loader(path, is_oversized, duration, channel) -> bool:
+    """True when libsndfile cannot load this audio completely, or not in memory.
+
+    libsndfile stops an MP3 at the length in its header, or at a guess if it finds none. Both can be too short.
+    It still reads a short MP3 with a header on a computer without ffmpeg.
+    """
+    return (is_oversized or duration > 600 or duration <= 0 or channel != "mix"
+            or _is_mp3_without_duration_header(path) or (_is_mpeg_audio(path) and shutil.which("ffmpeg") is not None))
+
+
+# A stream written through a pipe, or joined Ogg files, has no length in its
+# header. libsndfile then reports 2^63-1 frames. No recording lasts a year.
+UNKNOWN_LENGTH_SECONDS = 365 * 24 * 3600
+
+
+def get_declared_wav_duration(path, info) -> float:
+    """Return the seconds that a RIFF WAV's data chunk declares, or 0 when it declares nothing usable.
+
+    libsndfile shortens info.duration to the bytes on disk, which hides a cut file.
+    """
+    bytes_per_sample = {'PCM_U8': 1, 'PCM_16': 2, 'PCM_24': 3, 'PCM_32': 4, 'FLOAT': 4, 'DOUBLE': 8}.get(info.subtype)
+    if (info.format not in ('WAV', 'WAVEX') or not bytes_per_sample
+            or info.samplerate <= 0 or info.channels <= 0 or not _is_riff_wav(path)):
+        return 0.0
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(12)
+            while len(header := stream.read(8)) == 8:
+                size = int.from_bytes(header[4:], "little")
+                if header[:4] == b"data":
+                    # Writers to a pipe put a 2 GiB (0x7FFFF000..0x7FFFFFFF) or 4 GiB (>=0xFFFFFF00) placeholder here.
+                    if 0x7FFFF000 <= size <= 0x7FFFFFFF or size >= 0xFFFFFF00:
+                        return 0.0
+                    return size / (info.samplerate * info.channels * bytes_per_sample)
+                stream.seek(size + size % 2, 1)
+    except OSError:
+        pass
+    return 0.0
 
 
 def warn_if_audio_is_cut(expected_seconds, decoded_seconds, src_path=None):
     """Say when decoding read clearly less audio than the file header promises."""
-    if not expected_seconds or expected_seconds <= 0:
+    if not expected_seconds or not 0 < expected_seconds < UNKNOWN_LENGTH_SECONDS:
         return
     if src_path is not None and _is_mp3_without_duration_header(src_path):
         return
@@ -750,8 +806,11 @@ def validate_inputs(args):
                 f"(header reported {header_dur:.2f}s — wrapped), {info.channels}ch"
             )
             return true_dur
+        if not 0 <= info.duration < UNKNOWN_LENGTH_SECONDS:
+            logger.info(f"Audio file: {info.samplerate}Hz, unknown duration, {info.channels}ch")
+            return 0.0
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
-        return info.duration
+        return max(info.duration, get_declared_wav_duration(args.audio, info))
     except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
         try:
             samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
@@ -1776,7 +1835,7 @@ def get_resumed_source_cursor(entries, source_state, source_identity, keep_unali
             raise RunStateError(
                 'Legacy source checkpoint has no unique exact source position; '
                 'preserve dataset_temp and recover its source cursor explicitly '
-                'before resuming, or run without --resume to restart annotation')
+                'before resuming, or use --force to start over')
         cursor = matches[0]
         logger.warning('Recovered legacy source cursor from a unique exact saved source span')
     return cursor
@@ -3560,7 +3619,8 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     logger.info(f"✓ ALL VOLUMES COMPLETED.")
 
 
-def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None) -> List[str]:
+def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = None,
+                        resume: bool = False) -> List[str]:
     """Forward user arguments while replacing only the internal phase option."""
     forwarded = []
     index = 0
@@ -3574,6 +3634,8 @@ def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = 
             continue
         forwarded.append(arg)
         index += 1
+    if resume and '--resume' not in forwarded:
+        forwarded.append('--resume')
     if output is not None:
         forwarded.extend(['--output', output])
     return [sys.executable, __file__, '--phase', phase, *forwarded]
@@ -3609,14 +3671,17 @@ def main():
     parser.add_argument("--asr-output", help="Path to save/load ASR word segments (default: dataset_temp/asr_segments.json)")
     parser.add_argument("--alignment-report", help="Sampled source-alignment JSON report; requires --phase asr and --source")
     parser.add_argument("--summary-output", help="Structured annotation-attempt summary JSON destination")
-    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k.wav)")
+    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k_scratch.wav)")
     parser.add_argument("--output", default="alexandria_dataset.zip",
                         help="Output ZIP path. If left at the default — or set to "
                              "'dataset.zip' / 'output.zip' — a name is auto-derived "
                              "from --source (ePub title+author, or filename stem). "
                              "Any other value is used verbatim.")
     parser.add_argument("--resume", action="store_true",
-                        help="Resume from existing dataset_temp/ instead of starting over")
+                        help="Go on with this book's unfinished work, and stop if there is none. Without this "
+                             "option, the run goes on with unfinished work that it finds, or starts from scratch")
+    parser.add_argument("--force", action="store_true",
+                        help="Delete this book's unfinished work and start from scratch")
     parser.add_argument("--val-split", type=float, default=0.10,
                         help="Ratio of segments to carve out for validation (default: 0.10)")
     parser.add_argument("--zip-max-files", type=int, default=200,
@@ -3721,6 +3786,21 @@ def main():
     try:
         run_lock_fd = acquire_run_lock('dataset_temp')
         run_identity = get_run_identity(args)
+        # Only the first process looks for work. The phases that it starts inherit its lock.
+        if not (os.environ.get(LOCK_ENV) or os.environ.get(LOCK_HANDLE_ENV)):
+            needs_work = args.resume or args.phase in ('enrich', 'annotate')
+            if args.force and needs_work:
+                parser.error('--force starts from scratch; do not use it with --resume, --phase enrich or --phase annotate')
+            again = args.phase == 'asr'
+            if again:
+                # This phase always transcribes everything, so --resume has nothing to go on with. With it,
+                # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
+                needs_work = args.resume = False
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
+                                                   again=again)
+            for message in messages:
+                logger.warning(f"⚠ {message}")
+            args.resume = args.resume or found_work
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
     except (RunStateError, OSError) as error:
@@ -3746,7 +3826,7 @@ def main():
             should_run_asr = False
 
         if should_run_asr:
-            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output)
+            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
             res = run_phase(asr_cmd)
@@ -3768,7 +3848,7 @@ def main():
                 sys.exit(1)
 
             # Run enrichment as a subprocess to reuse the same chunking logic
-            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output)
+            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching LLM Enrichment Phase...")
             res = run_phase(enrich_cmd)
@@ -3777,7 +3857,7 @@ def main():
                 sys.exit(res.returncode)
 
         # 3. Run Annotation Phase
-        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output)
+        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output, resume=args.resume)
 
         logger.info("▶ Launching Annotation Phase...")
         res = run_phase(ann_cmd)
@@ -3835,7 +3915,7 @@ def main():
                 duration_secs=_get_audio_duration_hint(args.audio, expected_duration)
             )
 
-            if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+            if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
                 logger.info("  Using file-backed ffmpeg loader for audio")
                 decode_temp_dir = tempfile.TemporaryDirectory(
                     prefix="alexandria_asr_", dir=temp_dir)
@@ -3956,7 +4036,8 @@ def main():
             write_json_atomic({
                 "detected_lang": detected_lang,
                 "word_segments": word_segments,
-                "audio_duration": duration_secs
+                "audio_duration": duration_secs,
+                "expected_duration": expected_duration
             }, asr_output_path)
             mark_artifact_complete(temp_dir, run_identity, 'asr', asr_output_path)
 
@@ -4110,7 +4191,7 @@ def main():
                 scratch_use_rf64 = _scratch_wav_needs_rf64(
                     duration_secs=_get_audio_duration_hint(args.audio, input_duration)
                 )
-                if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
+                if needs_ffmpeg_loader(args.audio, is_oversized, input_duration, args.audio_channel):
                     logger.info("  Using file-backed ffmpeg loader for audio")
                     _ffmpeg_decode_to_wav(
                         args.audio, audio_24k_path, 24000, mono=True,
@@ -4231,6 +4312,10 @@ def main():
                 language=detected_lang,
             )
             progress.complete()
+            # The first warning is hours up in the log, or in the log of an earlier run.
+            with open(asr_output_path, "r", encoding="utf-8") as f:
+                asr_data = json.load(f)
+            warn_if_audio_is_cut(asr_data.get("expected_duration"), asr_data.get("audio_duration"), args.audio)
 
             logger.info("✓ Annotation Phase completed successfully.")
             return 0

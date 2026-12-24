@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import MANIFEST_NAME, SAMPLE_NAME, sync_run_directory
+from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
 from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_archive_readable, ZipPublicationError
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -391,57 +391,6 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
             return volumes
         return []
 
-_UNFINISHED_WORK_FILES = frozenset({
-    "metadata.jsonl",
-    "asr_segments.json",
-    "enriched_segments.json",
-})
-
-
-def _has_work_files(directory: Path) -> bool:
-    """True when dataset_temp holds clips, metadata, or a finished transcript."""
-    if not os.path.lexists(directory):
-        return False
-    try:
-        with os.scandir(directory) as entries:
-            return any(
-                entry.name in _UNFINISHED_WORK_FILES
-                or SAMPLE_NAME.fullmatch(entry.name) is not None
-                for entry in entries
-            )
-    except OSError:
-        return True
-
-
-def get_unfinished_work(temp_dir) -> tuple[bool, str | None]:
-    """Return (has_work, recorded_audio_path) for a run directory.
-
-    Only a finished transcription, labeled clips, or metadata are work that a
-    fresh start would lose. A run that stopped before that, for example on an
-    unreadable audio file or an odd manifest with no saved work, must not block
-    the next book.
-    """
-    directory = Path(temp_dir)
-    has_files = _has_work_files(directory)
-    manifest_path = directory / MANIFEST_NAME
-    if not os.path.lexists(manifest_path):
-        return has_files, None
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return has_files, None
-    if not isinstance(data, dict):
-        return has_files, None
-    identity = data.get("identity")
-    audio = identity.get("audio") if isinstance(identity, dict) else None
-    audio_path = audio.get("path") if isinstance(audio, dict) else None
-    artifacts = data.get("artifacts")
-    if not isinstance(audio_path, str) or not audio_path or not isinstance(artifacts, dict):
-        return has_files, None
-    has_work = has_files or "asr" in artifacts or "enriched" in artifacts
-    return has_work, audio_path
-
-
 class BatchProcessor:
     SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.m4b', '.flac', '.ogg'}
 
@@ -610,6 +559,8 @@ class BatchProcessor:
                 return True
         except OSError as error:
             logger.error("Cannot probe scratch/output filesystem: %s", error)
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
         self.disk_refused = True
         self.results["failed"].append({
             "file": audio_file, "reason": f"Disk space admission refused at {directory}"})
@@ -703,21 +654,9 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
-        # Pass --resume only when dataset_temp holds work (#3901). Never start
-        # over another book's work without --force: the preparer would delete it.
-        work_temp_dir = os.path.join(os.getcwd(), "dataset_temp")
-        has_work, work_audio = get_unfinished_work(work_temp_dir)
-        work_label = os.path.basename(work_audio) if work_audio else "an earlier run"
+        # The Preparer goes on with this book's unfinished work, and moves other work aside (#3901).
         if self.force:
-            if has_work:
-                logger.warning(f"  ⚠ --force deletes the unfinished work of {work_label} in {work_temp_dir}")
-        elif has_work and work_audio != str(Path(audio_file).resolve()):
-            self._record_file_error(audio_file, (
-                f"{work_temp_dir} holds the unfinished work of {work_label}. Finish that book first, "
-                "or move the folder away, or use --force to delete that work"))
-            return
-        elif has_work:
-            cmd.append("--resume")
+            cmd.append("--force")
 
         # ── Source-guided mode: per-file source lookup ────────────────────────
         # `--source` takes precedence (single source applied to every file).
@@ -1046,6 +985,9 @@ class BatchProcessor:
                 logger.info(f"  ├─ {Path(item['file']).name}")
                 logger.info(f"  │  └─ Reason: {item['reason']}")
             logger.info("")
+
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
 
         # Save results to JSON
         results_file = f"batch_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"

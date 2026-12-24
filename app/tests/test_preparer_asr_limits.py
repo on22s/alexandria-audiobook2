@@ -99,6 +99,8 @@ class PreparerAsrLimitTests(unittest.TestCase):
                             preparer.logger.removeHandler(handler)
                             handler.close()
                 mocks['warn_if_audio_is_cut'].assert_called_once_with(90.0,60.0,str(audio))
+                # The annotation phase repeats the warning from this record.
+                self.assertEqual(90.0,json.loads((root/'dataset_temp/asr_segments.json').read_text())['expected_duration'])
                 wanted=60 if mode=='unlimited' else 30
                 self.assertTrue(spans)
                 self.assertTrue(all(duration==wanted for _name,duration,_hint in spans),spans)

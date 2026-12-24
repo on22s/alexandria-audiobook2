@@ -604,14 +604,9 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
         self.assertFalse((self.root / 'models').exists())
 
     def test_staged_progress_rechecks_full_scratch_and_stops_actual_child_before_publication(self):
-        import shutil
         from subprocess_ownership import start_owned_subprocess
         from tests.batch_mock_support import adapt_owner_fixture
         adapt_owner_fixture(self)
-        # setUp left unmanifested sample_*.wav clips in dataset_temp to build
-        # self.output; BatchProcessor refuses to overwrite unmanifested clips
-        # without --force (#3901), so clear the unused fixture folder first.
-        shutil.rmtree(self.work)
         audio = self.root / 'book.wav'
         audio.write_bytes(b'bounded synthetic source')
         processor = batch.BatchProcessor('fixture.gguf')

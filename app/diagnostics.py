@@ -36,7 +36,13 @@ _SENSITIVE_KEY_TOKENS = (
 )
 
 # scheme://userinfo@host  ->  scheme://[REDACTED]@host
-_URL_CREDENTIALS = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@?#]+@")
+_URL_SCHEME_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"
+)
+_URL_SCHEME_LEAD = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+_URL_USERINFO = re.compile(r"[^/\s@?#]+@")
 # key=secret / key: secret in free text (e.g. inside a log line)
 _QUOTED_CREDENTIAL_VALUE = (
     r"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$)"
@@ -82,9 +88,41 @@ def _key_is_sensitive(key):
     return any(token in lowered for token in _SENSITIVE_KEY_TOKENS)
 
 
+def _redact_url_credentials(value):
+    """Scrub ``scheme://userinfo@`` in linear time without scheme backtracking (#3926)."""
+    if "://" not in value or "@" not in value:
+        return value
+    parts = []
+    cursor = 0
+    search_from = 0
+    while True:
+        sep = value.find("://", search_from)
+        if sep < 0:
+            break
+        start = sep
+        while start > cursor and value[start - 1] in _URL_SCHEME_CHARS:
+            start -= 1
+        while start < sep and value[start] not in _URL_SCHEME_LEAD:
+            start += 1
+        if start < sep:
+            match = _URL_USERINFO.match(value, sep + 3)
+            if match is not None:
+                parts.append(value[cursor:sep + 3])
+                parts.append(REDACTED)
+                parts.append("@")
+                cursor = match.end()
+                search_from = cursor
+                continue
+        search_from = sep + 3
+    if not parts:
+        return value
+    parts.append(value[cursor:])
+    return "".join(parts)
+
+
 def get_redacted_credentials(value):
     """Return credential-scrubbed text without path rewriting or truncation."""
-    result = _URL_CREDENTIALS.sub(r"\1" + REDACTED + "@", value)
+    result = _redact_url_credentials(value)
     result = _BEARER_TOKEN.sub("Bearer " + REDACTED, result)
     result = _SECRET_TOKENS.sub(REDACTED, result)
     def replace_credential(match):
