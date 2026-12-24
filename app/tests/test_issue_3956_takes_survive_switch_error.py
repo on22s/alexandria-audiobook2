@@ -393,6 +393,30 @@ class SwitchStaysTheSameTests(unittest.TestCase):
                     (library.root / books.JOURNAL).unlink()
                     library.start_again()  # The old book is back, so its copy goes away.
 
+    def test_the_copy_stays_when_nobody_can_tell_if_the_old_book_is_back(self):
+        from chunk_status_journal import get_chunk_status_journal_path
+        journal = lambda library: Path(get_chunk_status_journal_path(library.root / 'chunks.json'))
+        unsure = {
+            'the check itself fails': lambda library: patch.object(
+                books, 'has_book_transaction', side_effect=OSError(errno.EIO, 'Input/output error')),
+            'the line list was never readable': lambda library: patch.object(
+                audio_take_history, '_get_live_takes_proof', return_value=None),
+            'only the newest line states differ': lambda library: contextlib.nullcontext(
+                journal(library).write_bytes(b'{"changed": true}')),
+        }
+        for name, make in unsure.items():
+            before = name == 'the line list was never readable'
+            with self.subTest(name), self._library() as library, contextlib.ExitStack() as doubt:
+                rows = json.loads((library.root / 'chunks.json').read_text(encoding='utf-8'))
+                if before:
+                    doubt.enter_context(make(library))
+                with self.assertRaises(OSError), \
+                        audio_take_history.preserve_retired_takes(library.root, rows, 'a' * 64):
+                    if not before:
+                        doubt.enter_context(make(library))
+                    raise OSError(errno.EIO, 'Input/output error')
+                self.assertEqual(1, len(library.get_pending()))
+
     def test_a_refused_switch_leaves_no_copy_behind(self):
         def refuse():
             raise ValueError('changed')

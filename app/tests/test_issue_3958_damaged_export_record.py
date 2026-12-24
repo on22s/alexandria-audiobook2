@@ -61,6 +61,18 @@ with ensure_book_state(root):
 os._exit(3)
 """
 
+# Leaves the older version of an export in the working folder and ends like a crash.
+STOPPED_STAGING = """
+import os, sys
+from book_state_transaction import ensure_book_state
+from export_staging import create_export_staging
+with ensure_book_state(sys.argv[1]):
+    staging = create_export_staging(sys.argv[1], 'sidecar')
+    (staging.path / 'old.mp3').write_bytes(b'ID3 the older export')
+    print(staging.path / 'old.mp3', flush=True)
+    os._exit(9)
+"""
+
 
 def get_files(root):
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*"))
@@ -323,6 +335,87 @@ class AnswerTests(unittest.TestCase):
                 self.assertEqual((books.EXPORT_RECORD_KEY, {"files": SINGLE}),
                                  (refused.exception.message_key, refused.exception.message_values))
                 self.assertFalse(core.is_task_running(task))
+
+    def write_chapters(self, *names):
+        folder = self.root / "chapter_exports"
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_bytes(b"ID3 " + name.encode())
+        (folder / "manifest.json").write_text(json.dumps({"chapters": [{"index": i, "file": name} for i, name in enumerate(names)]}))
+        for path in folder.iterdir():
+            exports.record_export_publication(self.root, path)
+        return folder
+
+    def test_a_download_of_all_chapters_never_leaves_one_out_beside_a_damaged_record(self):
+        folder = self.write_chapters("1.mp3", "2.mp3", "3.mp3")
+        client = TestClient(app_module.app, raise_server_exceptions=False)
+        patcher = patch("routers.editor.DATA_DIR", str(self.root))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.root / SET).write_bytes(b"{bad")
+        self.assertEqual(200, client.get("/api/chapter_exports/zip").status_code)  # All three are finished.
+        (folder / "1.mp3").rename(folder / "1.aside")  # The export was stopped between two moves.
+        answer = client.get("/api/chapter_exports/zip")
+        self.assertEqual((500, "error.book.export_record"), (answer.status_code, answer.json()["message_key"]))
+        (folder / "2.mp3").write_bytes(b"ID3 from the stopped export")
+        for url in ("/api/chapter_exports/zip", "/api/chapter_exports/file/2.mp3"):
+            with self.subTest(url):
+                self.assertIn(SET, client.get(url).json()["detail"])  # Not "belongs to a previous book".
+
+    def test_a_reader_never_removes_the_older_version_of_the_stopped_export(self):
+        stopped = subprocess.run([sys.executable, "-c", STOPPED_STAGING, str(self.root)], cwd=APP,
+                                 env={**os.environ, "PYTHONPATH": str(APP)}, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=120)
+        self.assertEqual(9, stopped.returncode, stopped.stderr[-2000:])
+        older = Path(stopped.stdout.strip())
+        (self.root / SET).write_bytes(b"{bad")
+        before = get_files(self.root)
+        with books.allow_damaged_export_records(), books.ensure_book_state(self.root):
+            pass
+        self.assertEqual(before, get_files(self.root))
+        (self.root / SET).unlink()
+        with books.ensure_book_state(self.root):
+            pass
+        self.assertFalse(older.exists())  # So the check above had something to keep.
+
+    def test_a_set_whose_files_someone_changed_is_called_damaged(self):
+        """No new try settles it, so "try again" would keep the user in this book for good."""
+        from export_quality import get_export_file_identity
+        from export_staging import create_export_staging
+        target = self.root / "cloned_audiobook.mp3"
+        target.write_bytes(b"ID3 the older export")
+        exports.record_export_publication(self.root, target)
+        with books.ensure_book_state(self.root):
+            staging = create_export_staging(self.root, "sidecar")
+            self.addCleanup(staging.finish, remove=False)
+            source, backup = staging.path / "new.mp3", staging.path / "old" / target.name
+            source.write_bytes(b"ID3 the newer export")
+            backup.parent.mkdir()
+            report = get_export_file_identity(source)
+            exports.write_set_journal(self.root, [target], [backup], staged=[report], sources=[source])
+            member, = exports.read_set_journal(self.root)["members"]
+            exports.publish_export_set_member(self.root, member, report)
+        target.write_bytes(b"ID3 retagged by a music player")
+        (self.root / "other.txt").write_text("Chapter 1. Another story.", encoding="utf-8")
+
+        def switch():
+            return books.apply_book_input_selection(str(self.root), str(self.root / "other.txt"), "other")
+        with self.assertRaises(books.ExportTransactionError) as refused:
+            switch()
+        self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
+        with patch("routers.scripts_library.DATA_DIR", str(self.root)):
+            page = TestClient(app_module.app).get("/api/workspace").json()
+        self.assertEqual({"files": [SET], "reason": "damaged"}, page.get("export_record"))
+        with books.ensure_book_state(self.root):  # A line can still be changed.
+            books.apply_book_state_locked(self.root, {"voice_config.json": b"{}"}, [])
+        self.assertEqual(b"ID3 retagged by a music player", target.read_bytes())
+        with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
+                patch.object(exports, "_get_set_rollback_plan", side_effect=OSError(errno.EIO, "Input/output error")), \
+                self.assertRaises(books.ExportUnsettledError):
+            switch()  # A file error can pass, so here "try again" is right.
+        (self.root / SET).rename(self.root / "moved away")
+        switch()  # The advice of Workspace works.
+        self.assertEqual("other", json.loads((self.root / "state.json").read_bytes())["active_book_id"])
 
     def ask(self, method):
         probe = FastAPI()

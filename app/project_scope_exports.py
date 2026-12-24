@@ -1026,6 +1026,43 @@ def _apply_guarded_set_rollback(root, member, plan):
     return proof
 
 
+def _get_set_rollback_plan(root, member):
+    """What undoes this member of a set. Raises ValueError if its files are no longer those of the record."""
+    guarded = 'source' in member
+    if guarded:
+        _require_set_parents(root, member)
+    before = member['before']
+    return _get_export_rollback_plan(
+        root, member['target'], member['backup'], before, member['new'],
+        _get_version_after_rename(before) if before is not None else None,
+        allow_foreign=guarded,
+        allow_hardlinks=guarded and _allows_linked_predecessor(member['target']))
+
+
+def get_stuck_export_set_fault(root):
+    """-> the error for a readable set record that no new try can settle, or None. Changes nothing (#3958).
+
+    Someone deleted, renamed or changed a file of a stopped set, or copied the
+    folder. recover_set_journal() keeps such a record and only returns False,
+    as it does after a file error that a new try can get past."""
+    from book_state_transaction import ExportTransactionError
+    record = read_valid_set_journal(root)
+    if record is None or record['version'] != 3 or record['phase'] == 'settled':
+        return None
+    try:
+        if record['phase'] == 'committed':
+            _check_export_set_commit(root, record)
+        else:
+            for member in record['members']:
+                if 'before' in member:
+                    _get_set_rollback_plan(root, member)
+    except ValueError as error:
+        return ExportTransactionError(f'{PUBLICATION_SET_JOURNAL}: {error}', [PUBLICATION_SET_JOURNAL], 'damaged')
+    except OSError:
+        return None
+    return None
+
+
 def _recover_owned_set(root, record, *, cleanup_stage):
     _get_owned_ledger(root, record['ledger'])
     members = record['members']
@@ -1033,19 +1070,11 @@ def _recover_owned_set(root, record, *, cleanup_stage):
     blocked = set()
     for member in members:
         if 'before' in member:
-            before = member['before']
             target = member['target']
             try:
-                guarded = 'source' in member
-                if guarded:
-                    _require_set_parents(root, member)
-                plans[target] = _get_export_rollback_plan(
-                    root, target, member['backup'], before, member['new'],
-                    _get_version_after_rename(before) if before is not None else None,
-                    allow_foreign=guarded,
-                    allow_hardlinks=guarded and _allows_linked_predecessor(target))
+                plans[target] = _get_set_rollback_plan(root, member)
             except ValueError:
-                if not guarded:
+                if 'source' not in member:
                     raise
                 # Roll back proven members without touching the conflicting
                 # name or releasing the set-wide recovery fence.
@@ -1786,6 +1815,15 @@ def open_current_export_reader(root, path, *, expected=None):
     return stream
 
 
+def raise_damaged_export_record(root):
+    """Beside a damaged record nobody knows which export files are finished, so say that (#3958)."""
+    from book_state_transaction import has_export_record
+    fault = get_export_record_fault(root, recover=False) if has_export_record(root) else None
+    if fault is not None:
+        from voice_storage import raise_book_record_fault
+        raise_book_record_fault(fault)
+
+
 def require_scope_export_current(root, path, *, expected_sha256=None, expected_version=None,
                                  force_stale=False):
     try:
@@ -1796,6 +1834,7 @@ def require_scope_export_current(root, path, *, expected_sha256=None, expected_v
         _raise_export_book_state_error(error)
     if reason is not None:
         from core import AppError
+        raise_damaged_export_record(root)
         if reason == 'book':
             raise AppError(409, 'This export belongs to a previous book; rebuild it before downloading.',
                            key='safety.export.previous_book')

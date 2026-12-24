@@ -2593,8 +2593,8 @@ async def download_chapters_zip(names: Optional[str] = None):
 
 def _build_chapter_zip_response(names: Optional[str] = None, expected=None):
     """All exported chapters, or the comma-separated `names`, in one zip."""
-    from project_scope_exports import (export_reader_admission, is_export_set_pending, read_prior_export_set_member,
-                                       read_valid_set_journal)
+    from project_scope_exports import (export_reader_admission, is_export_set_pending, raise_damaged_export_record,
+                                       read_prior_export_set_member, read_valid_set_journal)
     with export_reader_admission(DATA_DIR):
         directory = _chapter_export_dir()
         manifest_path = os.path.join(directory, "manifest.json")
@@ -2637,11 +2637,15 @@ def _build_chapter_zip_response(names: Optional[str] = None, expected=None):
             try:
                 members.append(_exported_chapter_path(name))
             except HTTPException as error:
-                if error.status_code == 409 or (error.status_code == 404
+                if error.status_code == 404:
+                    raise_damaged_export_record(DATA_DIR)
+                if error.status_code in (409, 500) or (error.status_code == 404
                         and wanted is not None):
                     raise
                 continue
         if not members:
+            if os.path.isdir(directory) and any(name.endswith((".mp3", ".wav")) for name in os.listdir(directory)):
+                raise_damaged_export_record(DATA_DIR)
             raise HTTPException(status_code=404, detail="No exported chapters found. Export first.")
         return build_zip_download(
             members,
