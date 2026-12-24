@@ -16,6 +16,7 @@ import unittest
 import zipfile
 import xml.etree.ElementTree as ET
 
+import epub_readaloud
 from epub_readaloud import (
     SMIL_NS,
     build_epub_readaloud,
@@ -86,6 +87,11 @@ def _aligned_rows(texts):
                          'end_time': (index + 1) * 0.25}
                         for index, word in enumerate(re.findall(r"[\w']+", text))]}
             for text in texts]
+
+
+def get_export_book(book):
+    """Return the book that the export maps. Its text/html chapters are XHTML."""
+    return epub_readaloud._get_xhtml_book(book) or book
 
 
 def _build(raw, texts, *, qwen=False):

@@ -3963,6 +3963,8 @@
   "script.translated-edition.refresh": "Actualizar los pares instalados",
   "script.translated-edition.title": "Previsualizar una edición traducida (solo propuesta)",
   "script.upload.ambiguous-navigation": "La tabla de contenido del EPUB se puede leer con dos codificaciones. Revisa los títulos de los capítulos antes de grabar.",
+  "script.upload.html-older-reader": "La aplicación lee algunos capítulos HTML con su lector anterior, porque el nuevo no puede leerlos correctamente. El registro indica el motivo de cada capítulo. Capítulos: {count}. Primero: {resource}",
+  "script.upload.html-package-missing": "El paquete selectolax falta o no se carga, por lo que la aplicación lee los capítulos HTML con su lector anterior. El registro indica el motivo. Con Pinokio, detén la aplicación y haz clic en Update. Con tu propio entorno de Python, ejecuta este comando en él y reinicia la aplicación: {command}",
   "script.upload.label": "Seleccionar libro o novela (texto, Markdown, EPUB o DOCX)",
   "setup.audio.batch-group-by-type.help": "Agrupa por tipo de voz para mejorar la eficiencia de la GPU (desactiva el orden secuencial)",
   "setup.audio.batch-group-by-type.label": "Optimizar el orden de los lotes",

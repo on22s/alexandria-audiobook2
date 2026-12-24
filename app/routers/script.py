@@ -155,6 +155,7 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
+from epub_html5 import Html5Reader
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -973,7 +974,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         # left open at EOF silently loses its whole suffix. Unrelated
         # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
         # elements (title/script/style) keep their feed-only contracts.
-        if self.cdata_elem == 'textarea':
+        if self.cdata_elem in ('textarea', 'xmp') and not self._xhtml:
             pending = self._consume_pending_rawdata()
             if pending:
                 self.handle_data(pending)
@@ -1439,7 +1440,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     else:
         validate_epub_archive(epub_path, archive_bytes=archive_bytes)
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
-    with zipfile.ZipFile(source, 'r') as zf:
+    with zipfile.ZipFile(source, 'r') as zf, Html5Reader() as html5_reader:
         # Share the package parser with bounded publication metadata review.
         if report is not None:
             opf_path, opf, package_details = get_epub_package(
@@ -1582,6 +1583,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
+        reader_warnings = {}  # by chapter
         processed_paths = set()
         skipped_paths = {}
         # Text documents declared in the spine, and how many of those are
@@ -1711,9 +1713,12 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
+            html5 = html5_reader.get_chapter(
+                html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
             try:
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
-                    html_bytes, href, media_type, anchor_ids)
+                    *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
+                    anchor_ids)
             except ValueError as error:
                 # Report and ordinary extraction share this path, so a
                 # malformed resource is an actionable error in both. The
@@ -1731,8 +1736,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     # (review 4 N5).
                     message += f' (resource {href!r})'
                 raise ValueError(message) from error
-            hidden_count = xml_stats['hidden_elements']
-            first_hidden_location = xml_stats['first_hidden_location']
+            # The report names a line of the page in the book, not of the XHTML.
+            hidden = vars(html5) if html5 else xml_stats
+            hidden_count = hidden['hidden_elements']
+            first_hidden_location = hidden['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
             if report is not None:
                 recovered_page = get_epub_utf8_recovery(html_bytes)
@@ -1853,6 +1860,17 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 extracted.update(readaloud_warning=warning,
                                  readaloud_warning_key='script.upload.ambiguous-navigation',
                                  readaloud_warning_values={})
+    if reader_warnings and (include_navigation_only or include_report):
+        resource, warning = next(iter(reader_warnings.items()))
+        if len(reader_warnings) > 1:
+            warning += f' ({len(reader_warnings)} chapters)'
+        if extracted is None:
+            extracted = {}
+        extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
+        # The page writes this sentence in its own language, after any other.
+        extracted['html_reader_warning'] = {
+            'count': len(reader_warnings), 'resource': resource[:480],
+            'command': html5_reader.install_command}
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:
@@ -2980,7 +2998,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "publication_warnings": publication['warnings'] if publication is not None else [],
                 **{key: extraction_report[key] for key in (
                     'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
-                    'ambiguous_navigation_encoding')
+                    'ambiguous_navigation_encoding', 'html_reader_warning')
                     if extraction_report and key in extraction_report},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:

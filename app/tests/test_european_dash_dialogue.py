@@ -191,8 +191,9 @@ class EuropeanDialogueTests(unittest.TestCase):
         self.assertEqual(("»", "«"), ds.get_guillemet_direction("Menü « Kapitel\n»…Ja«, sagte er."))
 
     def test_guillemet_votes_distinguish_padding_and_punctuation(self):
-        for mark in ("…", ","):
-            self.assertEqual(0, ds._count_guillemet_shapes(f"Voir « {mark} » ici.", "«", "»"))
+        # A lone comma is not speech, while a lone ellipsis reply is speech (#3908).
+        self.assertEqual(0, ds._count_guillemet_shapes("Voir « , » ici.", "«", "»"))
+        self.assertEqual(1, ds._count_guillemet_shapes("Voir « … » ici.", "«", "»"))
         self.assertEqual(1, ds._count_guillemet_shapes("\xa0« Bonjour", "«", "»"))
         self.assertEqual(1, ds._count_guillemet_shapes("Fin », dit-il.", "«", "»"))
 
