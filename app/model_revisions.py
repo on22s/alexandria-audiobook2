@@ -1,6 +1,8 @@
 """Single source of pinned Hugging Face model revisions for the app."""
+from contextlib import suppress
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import re
 
@@ -45,10 +47,15 @@ def download_model_snapshot(repo_id, **options):
     snapshots = Path(folder).parent
     main = snapshots.parent / "refs" / "main"
     if revision and snapshots.name == "snapshots" and not main.exists():
+        part = main.with_name(f"main.{os.getpid()}.tmp")
         try:
             main.parent.mkdir(exist_ok=True)
-            main.write_text(revision, encoding="utf-8")
+            # A full disk must not leave an empty name: mlx-audio takes it for a model.
+            part.write_text(revision, encoding="utf-8")
+            part.replace(main)
         except OSError as error:
+            with suppress(OSError):
+                part.unlink()
             print(f"  Could not name the downloaded model revision: {type(error).__name__}")
     return folder
 

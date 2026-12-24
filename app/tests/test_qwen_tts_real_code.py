@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,27 @@ class RealQwenTtsCodeTests(unittest.TestCase):
                     self.load(self.folder)
             finally:
                 path.write_bytes(original)
+
+    def test_every_file_of_a_model_in_several_files_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "voice"
+            shutil.copytree(self.folder, folder)
+            weights = load_file(folder / "model.safetensors")
+            (folder / "model.safetensors").unlink()
+            names = sorted(weights)
+            for unknown in ("", "renamed."):
+                weights = {unknown + name if name == names[-1] else name: weights[name] for name in names}
+                files = {name: f"model-0000{1 + (index >= len(names) // 2)}-of-00002.safetensors"
+                         for index, name in enumerate(weights)}
+                for file in set(files.values()):
+                    save_file({name: weights[name] for name in weights if files[name] == file}, folder / file,
+                              metadata={"format": "pt"})
+                (folder / "model.safetensors.index.json").write_text(
+                    json.dumps({"metadata": {}, "weight_map": files}), encoding="utf-8")
+                with self.subTest(unknown=unknown), (
+                        self.assertRaisesRegex(RuntimeError, "2 voice model weights")
+                        if unknown and qwen_tts_compat.is_transformers_v5() else nullcontext()):
+                    self.load(folder)
 
     def test_another_file_beside_the_weights_does_not_stop_the_load(self):
         extra = self.folder / "adapter_model.safetensors"

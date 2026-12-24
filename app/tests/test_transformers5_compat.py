@@ -124,10 +124,13 @@ class ModelRevisionsTests(unittest.TestCase):
     def test_a_failed_training_download_keeps_its_own_error(self):
         from huggingface_hub.errors import LocalEntryNotFoundError
 
-        with (patch("huggingface_hub.snapshot_download",
-                    side_effect=[OSError("no space left on device"), LocalEntryNotFoundError("not in the cache")]),
-              self.assertRaisesRegex(OSError, "no space left on device")):
-            train_lora.resolve_training_base("Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        stopped = f"/cache/snapshots/{model_revisions.get_model_revision(repo_id)}"
+        for cached in (LocalEntryNotFoundError("not in the cache"), stopped):
+            with (self.subTest(cached=cached),
+                  patch("huggingface_hub.snapshot_download", side_effect=[OSError("no space left on device"), cached]),
+                  self.assertRaisesRegex(OSError, "no space left on device")):
+                train_lora.resolve_training_base(repo_id)
 
     def test_a_download_is_also_found_as_main(self):
         """An app version without fixed revisions, and mlx-audio, look for `main` when offline."""
@@ -146,6 +149,43 @@ class ModelRevisionsTests(unittest.TestCase):
                 (repo / "refs" / "main").write_text("0" * 40, encoding="utf-8")
                 model_revisions.download_model_snapshot(repo_id)
             self.assertEqual("0" * 40, (repo / "refs" / "main").read_text(encoding="utf-8"))
+
+    def test_every_download_of_a_voice_model_is_also_found_as_main(self):
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        revision = model_revisions.get_model_revision(repo_id)
+
+        def load(folder, **_options):
+            if folder == "/damaged":
+                raise OSError("a file is missing")
+            return folder
+
+        def load_voice(cached):
+            with patch.object(tts.TTSEngine, "_resolve_local_model_path", return_value=cached):
+                return tts.TTSEngine._load_model(SimpleNamespace(from_pretrained=load), repo_id, {})
+
+        for name, download in {"first voice": lambda: load_voice(None), "repair": lambda: load_voice("/damaged"),
+                               "training": lambda: train_lora.resolve_training_base(repo_id)}.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "repo" / "snapshots" / revision
+                folder.mkdir(parents=True)
+                with patch("huggingface_hub.snapshot_download", return_value=str(folder)):
+                    self.assertEqual(str(folder), str(download()))
+                self.assertEqual(revision, (Path(tmp) / "repo" / "refs" / "main").read_text(encoding="utf-8"))
+
+    def test_a_name_that_cannot_be_written_does_not_stop_the_download(self):
+        repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+
+        def write_half(path, text, **_options):
+            path.touch()
+            raise OSError("no space left on device")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "snapshots" / model_revisions.get_model_revision(repo_id)
+            folder.mkdir(parents=True)
+            with (patch("huggingface_hub.snapshot_download", return_value=str(folder)),
+                  patch.object(Path, "write_text", write_half)):
+                self.assertEqual(str(folder), model_revisions.download_model_snapshot(repo_id))
+            self.assertEqual([], list((Path(tmp) / "refs").iterdir()))
 
     def test_speaker_models_load_a_fixed_revision(self):
         found = 0

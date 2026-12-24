@@ -234,7 +234,7 @@ module.exports = {
     params: { path: "mlx_env" }
   }, {
     // Optional Apple MLX TTS (#1442): its own env, because mlx-audio needs
-    // transformers 5.x (Python >= 3.11) and app/env pins 4.x. The models are
+    // its own transformers version (5.21, Python >= 3.11). The models are
     // AA2's own Qwen repos, shared with local mode, fetched here so the first
     // render does not stall on a large download.
     when: "{{platform === 'darwin' && arch === 'arm64'}}",

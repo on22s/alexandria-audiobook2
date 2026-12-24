@@ -148,13 +148,16 @@ def resolve_training_base(model_name):
         try:
             folder = Path(download_model_snapshot(model_name, allow_patterns=patterns))
         except Exception as error:
-            if not get_model_revision(model_name):
+            revision = get_model_revision(model_name)
+            if not revision:
                 raise
             try:
                 # Offline with a download from before the revision was fixed: same weights.
                 folder = Path(snapshot_download(  # nosec B615
                     repo_id=model_name, allow_patterns=patterns, local_files_only=True))
             except LocalEntryNotFoundError:
+                folder = None
+            if folder is None or folder.name == revision:  # Nothing, or the download that just stopped.
                 # Such as a full disk: it says more than "not found in the cache".
                 raise error from None
     return folder
