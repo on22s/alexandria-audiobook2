@@ -312,6 +312,17 @@ class KeptWorkTests(KeptWorkCase):
         self.assertIn("with other settings (min_snr)", self.log)
         self.assertEqual({"snr 1", "snr 2", "snr 3"}, self.get_clips())
 
+    def test_of_two_copies_the_one_with_more_clips_goes_on(self):
+        self.stop_book(self.one, "copy")
+        for clips, name in ((2, self.get_kept(self.one)), (1, self.folder / "dataset_temp_kept_z")):
+            shutil.copytree(self.folder / "dataset_temp", name)
+            for number in range(1, clips):
+                (name / f"sample_{number:04}.wav").write_bytes(b"copy")
+        self.run_alone(self.two, outcome=EARLY)
+        self.assertEqual(1, self.run_alone(self.one, outcome=LATE))
+        self.assertTrue((self.folder / "dataset_temp/sample_0001.wav").is_file())
+        self.assertEqual(2, self.log.count("also holds unfinished work of this book (clips: 1)"))
+
     def test_page_and_command_line_find_each_others_work(self):
         page = self.project / "app"
         for start, other in ((self.project, page), (page, self.project)):
@@ -332,7 +343,10 @@ class KeptWorkTests(KeptWorkCase):
                     os.close(lock)
                 self.assertEqual("asr", self.phases[0][0])
                 self.assertEqual({"clip of two"}, self.get_clips(start))
-                self.run_alone(self.two, "--force", folder=other)
+                self.stop_book(self.two, "second clip of two", "--min-snr", "3", folder=other)
+                self.run_alone(self.one, outcome=EARLY, folder=other)
+                self.assertEqual({"second clip of two"}, self.get_clips(other))
+                self.assertEqual(0, self.run_alone(self.two, "--force", folder=other), self.log)
                 self.assertEqual(set(), self.get_clips(start) | self.get_clips(other))
 
     def test_a_stop_between_two_moves_loses_nothing(self):

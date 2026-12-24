@@ -15292,6 +15292,7 @@
     , "tests.test_preparer_kept_work.KeptWorkTests.test_force_needs_a_start_from_scratch"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_git_and_docker_ignore_kept_folders"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_leftovers_that_are_no_work_do_not_stop_a_kept_book"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_of_two_copies_the_one_with_more_clips_goes_on"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_page_and_command_line_find_each_others_work"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_page_says_how_much_space_unfinished_work_uses"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_resume_without_own_work_moves_nothing"

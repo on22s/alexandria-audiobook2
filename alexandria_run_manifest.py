@@ -486,7 +486,7 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False):
                             f'instead, stop, then use --force or delete {directory}.')
         for work in waiting:
             if work.is_same_run(identity):
-                messages.append(f'Not used: {work.path} also holds unfinished work of this book ({work.clips} clips).')
+                messages.append(f'Not used: {work.path} also holds unfinished work of this book (clips: {work.clips}).')
             elif work.is_from(identity):
                 messages.append(f'Not used: {work.path} holds unfinished work of this book with other settings '
                                 f'({", ".join(get_run_changes(work.identity, identity))}). '
