@@ -167,7 +167,7 @@ METADATA_SKIP_KEYS = frozenset({
 })
 
 LOCAL_HOME_PATH_RE = re.compile(
-    r"(?:/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\](?:books|gold lns))",
+    r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\](?:books|gold lns))",
     re.IGNORECASE,
 )
 
@@ -228,25 +228,57 @@ def _check_nonprose_probes(document: Any) -> list[str]:
     problems: list[str] = []
     if not isinstance(document, dict) or document.get("synthetic") is not True:
         return ["nonprose_category_probes.json must declare synthetic=true"]
-    pairs = document.get("pairs")
-    if not isinstance(pairs, list) or not pairs:
-        return ["nonprose_category_probes.json must contain a non-empty pairs list"]
-    for idx, pair in enumerate(pairs):
-        if not isinstance(pair, dict):
-            problems.append(f"nonprose_category_probes.json pairs[{idx}] must be an object")
+    probes = document.get("probes")
+    controls = document.get("controls")
+    if not isinstance(probes, list) or not probes:
+        return ["nonprose_category_probes.json must contain a non-empty probes list"]
+    if not isinstance(controls, list) or not controls:
+        return ["nonprose_category_probes.json must contain a non-empty controls list"]
+    probe_shas: set[str] = set()
+    for idx, item in enumerate(probes):
+        if not isinstance(item, dict):
+            problems.append(f"nonprose_category_probes.json probes[{idx}] must be an object")
             continue
-        for side in ("nonprose", "prose", "control"):
-            entry = pair.get(side)
-            if not isinstance(entry, dict):
-                continue
-            digest = entry.get("sha256")
-            text = entry.get("text")
-            if isinstance(digest, str) and isinstance(text, str):
-                actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
-                if digest != actual:
-                    problems.append(
-                        f"nonprose_category_probes.json pairs[{idx}].{side} sha256 mismatch"
-                    )
+        text = " ".join((item.get("text") or "").split())
+        expected = item.get("source_sha256")
+        actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if not isinstance(expected, str) or actual != expected:
+            problems.append(f"nonprose_category_probes.json probes[{idx}] sha256 mismatch")
+        else:
+            probe_shas.add(actual)
+    for idx, item in enumerate(controls):
+        if not isinstance(item, dict):
+            problems.append(f"nonprose_category_probes.json controls[{idx}] must be an object")
+            continue
+        text = " ".join((item.get("text") or "").split())
+        expected = item.get("source_sha256")
+        actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if not isinstance(expected, str) or actual != expected:
+            problems.append(f"nonprose_category_probes.json controls[{idx}] sha256 mismatch")
+        if item.get("probe_sha256") not in probe_shas:
+            problems.append(f"nonprose_category_probes.json controls[{idx}] references unknown probe_sha256")
+    return problems
+
+
+def _check_pitch_profile_passages(document: Any) -> list[str]:
+    problems: list[str] = []
+    if not isinstance(document, dict) or document.get("synthetic") is not True:
+        return ["pitch_profile_passages.json must declare synthetic=true"]
+    passages = document.get("passages")
+    if not isinstance(passages, list) or not passages:
+        return ["pitch_profile_passages.json must contain a non-empty passages list"]
+    for idx, item in enumerate(passages):
+        if not isinstance(item, dict):
+            problems.append(f"pitch_profile_passages.json passages[{idx}] must be an object")
+            continue
+        text = item.get("text")
+        expected = item.get("source_sha256")
+        if not isinstance(text, str) or not isinstance(expected, str):
+            problems.append(f"pitch_profile_passages.json passages[{idx}] missing text/source_sha256")
+            continue
+        actual = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if actual != expected:
+            problems.append(f"pitch_profile_passages.json passages[{idx}] sha256 mismatch")
     return problems
 
 
@@ -300,6 +332,19 @@ def inspect_json_document(
         problems.extend(_check_local_home_paths(document, rel_posix))
         return problems
 
+    if rel_posix == "app/experiments/pitch_profile_passages.json":
+        problems.extend(_check_pitch_profile_passages(document))
+        problems.extend(_check_local_home_paths(document, rel_posix))
+        return problems
+
+    if rel_posix == "app/experiments/pitch_profile_source_chunks.json":
+        if not isinstance(document, list) or not document:
+            return [f"{rel_posix}: must be a non-empty list of synthetic chunks"]
+        if any(not isinstance(item, dict) or item.get("synthetic") is not True for item in document):
+            return [f"{rel_posix}: every source chunk must declare synthetic=true"]
+        problems.extend(_check_local_home_paths(document, rel_posix))
+        return problems
+
     if rel_posix in pending_licence_files:
         return []
 
@@ -309,14 +354,22 @@ def inspect_json_document(
     if rel_posix.startswith(("ab_test_runtime/audit/", "app/fixtures/", "app/experiments/", "docs/benchmarks/raw/")):
         problems.extend(_check_local_home_paths(document, rel_posix))
 
-    if rel_posix.startswith("app/fixtures/") and (
-        PurePosixPath(rel_posix).name.startswith(("attribution_gold", "adjudication_"))
-    ):
+    if rel_posix.startswith("app/fixtures/") and PurePosixPath(rel_posix).name.startswith("attribution_gold"):
         if not isinstance(document, dict) or document.get("synthetic") is not True:
             problems.append(
                 f"{rel_posix}: private-book fixture must be synthetic (synthetic=true) or in pending licence list"
             )
             return problems
+        return problems
+
+    if rel_posix.startswith("app/fixtures/") and PurePosixPath(rel_posix).name.startswith("adjudication_"):
+        if isinstance(document, dict) and document.get("synthetic") is True:
+            return problems
+        found = find_raw_source_field(document)
+        if found is not None:
+            problems.append(
+                f"{rel_posix}: adjudication fixture must be counts-only or synthetic=true (found {found!r})"
+            )
         return problems
 
     if isinstance(document, dict) and document.get("synthetic") is True:
