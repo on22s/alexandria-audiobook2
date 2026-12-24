@@ -28,7 +28,7 @@ _AUDIO_AND_WORDS = st.tuples(
     st.integers(0, 8),
     st.lists(st.integers(0, 45), min_size=2, max_size=12, unique=True).map(sorted),
 ).map(lambda drawn: (max(1, drawn[1][-1] - drawn[0]), [
-    ("w", *pair) for pair in zip(drawn[1][-2::-2], drawn[1][::-2])][::-1]))
+    ("w", *pair) for pair in zip(drawn[1][-2::-2], drawn[1][::-2], strict=False)][::-1]))
 
 
 class WordSegmentValidationTests(unittest.TestCase):
@@ -150,7 +150,7 @@ class WordSegmentValidationTests(unittest.TestCase):
         starts = [row["start"] for row in expected]
         ends = [row["end"] for row in expected]
         accepted = starts == sorted(starts) and ends == sorted(ends) and all(
-            0 <= start < end <= audio for start, end in zip(starts, ends))
+            0 <= start < end <= audio for start, end in zip(starts, ends, strict=True))
         if accepted and cut and audio - starts[-1] < 0.1:
             expected.pop()
         self.assertEqual(expected if accepted and expected else None, validated)

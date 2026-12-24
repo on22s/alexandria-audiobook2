@@ -264,7 +264,8 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ### Optional
 - `--fallback-model PATH` — Backup GGUF model used if `--model` fails to load
 - `--chunk-size SECONDS` — Target duration per chunk in seconds (default: `10.0`)
-- `--lang CODE` — Language code for transcription (default: `en`). For another language, first do the steps in [Other languages](#other-languages)
+- `--lang CODE` — Language code for transcription (default: `en`)
+  - For another language, first do the steps in [Other languages](#other-languages).
 - `--output PATH` — Output ZIP path (default: `alexandria_dataset.zip`)
 - `--resume`: go on with this book's unfinished work, and stop if there is none. Without `--resume`, the run goes on with unfinished work that it finds, or starts from scratch
 - `--force`: delete this book's unfinished work and start from scratch
@@ -520,7 +521,7 @@ resulting WAVs are usable for TTS training with minimal hand-editing.
 1. **Validate inputs** — Check audio file and model exist
 2. **Load audio** — Single read at native sample rate, resample to 16 kHz (for ASR) and 24 kHz (for output)
 3. **Spill 24 kHz to disk:** write `dataset_temp/audio_24k_scratch.wav` and free RAM.
-4. **Transcribe audio** (Wav2Vec2 → whisper.cpp → WhisperX-CPU):
+4. **Transcribe audio** (Wav2Vec2, then whisper.cpp, then WhisperX-CPU):
    - Wav2Vec2 processes audio in 30 s chunks with 3 s overlap
    - Each chunk decoded with `output_word_offsets=True` for true CTC-frame alignment
    - Overlap region words deduplicated by word-center ownership

@@ -161,7 +161,7 @@ class BatchCommandTests(unittest.TestCase):
             for name in ("model.gguf", *names):
                 Path(name).write_bytes(b"x")
             damaged = [(suffix, content) for suffix in (JOURNAL, LIST) for content in DAMAGED.values()]
-            for name, (suffix, content) in zip(names, damaged):
+            for name, (suffix, content) in zip(names, damaged, strict=False):
                 Path(batch.get_output_name(name) + suffix).write_text(content.replace("x_", Path(
                     batch.get_output_name(name)).stem + "_"))
             processor = batch.BatchProcessor("model.gguf")

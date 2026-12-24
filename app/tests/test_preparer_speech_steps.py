@@ -313,7 +313,8 @@ class SpeakerPackagesPageTests(RouteCase):
         for missing, allowed in ((["pyannote.audio"], False), (["intervaltree"], False), ([], True), (None, True)):
             for choice in ("diarize", "auto_detect_speakers", None):
                 settings = {"model": "model.gguf", "hf_token": "token", **({choice: True} if choice else {})}
-                for post in (lambda: self.post_single("one.wav", settings), lambda: self.post_batch(["one.wav"], settings)):
+                for post in (lambda chosen=settings: self.post_single("one.wav", chosen),
+                             lambda chosen=settings: self.post_batch(["one.wav"], chosen)):
                     with self.subTest(missing=missing, choice=choice), \
                             patch.object(routes, "get_missing_preparer_packages", return_value=missing) as probe:
                         self.runs.clear()

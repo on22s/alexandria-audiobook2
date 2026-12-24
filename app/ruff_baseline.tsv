@@ -33,7 +33,7 @@ alexandria_preparer_rocm_compatible.py	BLE001	a6eba8e5e47691af	_wav_overflow_inf
 alexandria_preparer_rocm_compatible.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
 alexandria_preparer_rocm_compatible.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
-alexandria_preparer_rocm_compatible.py	BLE001	a0027c4c160d75f9 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
+alexandria_preparer_rocm_compatible.py	BLE001	42c41c0a0f92fc29 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
@@ -809,7 +809,6 @@ app/tests/test_issue_2794_noun_modifier.py	B023	e8f23f91ea68eeef	Keep loop closu
 app/tests/test_issue_2852_inverted_paste_gate.py	B023	fb907296d0b2b38d 44cb6a0e1d548d77 49a60223de4b9695	Keep loop closure binding pending a lifetime review.
 app/tests/test_issue_2984_nested_quote_pairing.py	B023	e599479f028e0af5	Keep loop closure binding pending a lifetime review.
 app/tests/test_journal_identity_readers.py	B023	b405d564efb45db0 fa8af134e13ec26b 13bfcb6a31b2c583 e7fe32d3279279e2 8cda8f536f8dc56c d05057c2f877e0c9 f282c3b0e03cf936 2904d2e75e54488f 6224403e02f5a846	Keep loop closure binding pending a lifetime review.
-app/tests/test_language_resume_guards.py	B023	088b27fae1fafdb2	Keep loop closure binding pending a lifetime review.
 app/tests/test_launcher_supervisor.py	B023	9510fbb2db6bf3d3 8cbbbd8fe86ddcd0	Keep loop closure binding pending a lifetime review.
 app/tests/test_legacy_batch_cleanup.py	B023	950ed8bf5adfec74 de9dd8e50360ae58 dc3d83825fae7414 76bc23d530b467e9 e72fb05380d35bd1 2d9ee7d12da2b31d ace18ad0a2a5ab8e 4d3f909dec33a5f2 3952656ac64c543c de9dd8e50360ae58 2d9ee7d12da2b31d 3952656ac64c543c	Keep loop closure binding pending a lifetime review.
 app/tests/test_literal_pipeline_policy.py	B023	c5e5e028b0d0b66a 8b7217c1411b55cc 5b13ab2c0226b331	Keep loop closure binding pending a lifetime review.
