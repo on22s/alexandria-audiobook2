@@ -4697,7 +4697,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                                  if meta["toc"] else None),
             get_hidden_note=get_hidden_note)
         if not ch_mapping:
-            return None
+            return ch_mapping, ch_cursor, start_carry, ch_consumed, set()
         ch_carry = get_open_group_carry(ch_mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
             raise ValueError(
@@ -4902,9 +4902,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     raise legacy_error from None
                 raise primary_error from None
             root, segments = legacy_root, legacy_segments
-        if synced is None:
-            continue
         mapping, cursor, carry, consumed_normalizations, existing_ids = synced
+        if not mapping:
+            continue
         del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
