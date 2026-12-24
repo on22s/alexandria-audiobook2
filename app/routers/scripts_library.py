@@ -234,6 +234,21 @@ async def list_saved_scripts():
     """List saved scripts without blocking the FastAPI event loop on disk I/O."""
     return await asyncio.to_thread(_list_saved_scripts_sync)
 
+def _get_export_record_notice(*, recover):
+    """-> files and reason of a stopped export whose record is still there after a try to settle it, or None (#3958).
+
+    The caller holds the book. This reads only the records, so Workspace can
+    name one even if it can't read the book itself."""
+    fault = get_export_record_fault(DATA_DIR, recover=recover)
+    if isinstance(fault, ExportTransactionError):
+        return {"files": list(fault.files), "reason": fault.reason}
+    waiting = get_waiting_export_fault(DATA_DIR)
+    if waiting is None:
+        return None
+    # Any other fault: the system refused the record itself, for example because another program holds it open.
+    return {"files": list(waiting.files), "reason": waiting.reason if fault is None else "folder"}
+
+
 def _get_book_workspace_sync():
     from book_workspace import get_book_workspace
     from routers.voices import get_voice_rows
@@ -242,12 +257,12 @@ def _get_book_workspace_sync():
     try:
         with ensure_book_state(DATA_DIR, recover=False):
             # A stopped export: finish it now, or say why the book can't be changed (#3958).
-            fault = get_export_record_fault(DATA_DIR, recover=True) or get_waiting_export_fault(DATA_DIR)
+            export_record = _get_export_record_notice(recover=True)
             workspace = get_book_workspace(DATA_DIR, {"MP3": AUDIOBOOK_PATH, "M4B": M4B_PATH},
                                           get_voice_rows, project_manager.get_chunk_audio_path, export_states=process_state)
             workspace["collection_overview_limit"] = MAX_OVERVIEW_BOOKS
-            if isinstance(fault, ExportTransactionError):
-                workspace["export_record"] = {"files": list(fault.files), "reason": fault.reason}
+            if export_record is not None:
+                workspace["export_record"] = export_record
             return workspace
     except (OSError, ValueError, TypeError, RecursionError, AttributeError, KeyError) as error:
         logger.warning("Book workspace inputs could not be read: %s: %s", type(error).__name__, str(error)[:240])
@@ -266,12 +281,19 @@ async def get_book_workspace_status():
 def _get_book_recovery_sync():
     from book_state_recovery import get_book_recovery_summary
     try:
-        return get_book_recovery_summary(DATA_DIR)
+        summary = get_book_recovery_summary(DATA_DIR)
     except (OSError, ValueError) as error:
         logger.warning("Book recovery state could not be read: %s: %s", type(error).__name__, str(error)[:240])
         raise HTTPException(status_code=409, detail=(
             "Book recovery state could not be read. Run python app/book_state_recovery.py inspect "
             "to see why. Nothing was changed.")) from error
+    try:
+        # Workspace asks here after it could not read the book, so this must not need the book (#3958).
+        with ensure_book_state(DATA_DIR, timeout=1, recover=False):
+            summary["export_record"] = _get_export_record_notice(recover=False)
+    except (OSError, ValueError):  # A stopped change of the book is named first, and a busy book is no fault.
+        summary["export_record"] = None
+    return summary
 
 
 @router.get("/api/book/recovery")

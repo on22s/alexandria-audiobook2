@@ -536,6 +536,38 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual((b"ID3 the newer export", False), (target.read_bytes(), (self.root / SET).exists()))
         self.assertIsNone(self.get_named_record())
 
+    def test_a_book_that_cannot_be_read_does_not_hide_the_record(self):
+        """The Workspace page answers 409 then, but another book opens, so the record is all that keeps the user in."""
+        def stick():
+            self.stop_set_export().write_bytes(b"ID3 retagged by a music player")
+        for record, reason, leave in ((SET, "waiting", stick), (SINGLE, "damaged", lambda: (self.root / SINGLE).write_bytes(b"{bad"))):
+            for name, content in (("annotated_script.json", b'[{"speaker"'), ("voice_config.json", bytes(64))):
+                with self.subTest(record=record, unreadable=name):
+                    self.setUp()
+                    leave()
+                    (self.root / "other.txt").write_text("Chapter 1. Another story.", encoding="utf-8")
+                    (self.root / name).write_bytes(content)
+                    with patch("routers.scripts_library.DATA_DIR", str(self.root)):
+                        client = TestClient(app_module.app)
+                        self.assertEqual(409, client.get("/api/workspace").status_code)
+                        with self.assertRaises(books.ExportTransactionError):
+                            self.open_other_book()
+                        summary = client.get("/api/book/recovery").json()
+                        self.assertEqual(("clean", {"files": [record], "reason": reason}),
+                                         (summary["status"], summary["export_record"]))
+                        (self.root / record).rename(self.root / "moved away")
+                        self.assertIsNone(client.get("/api/book/recovery").json()["export_record"])
+                    self.open_other_book()
+
+    def test_a_record_that_the_system_refuses_to_open_is_named_too(self):
+        """Another program holds it open, for example. The refusal has a text of its own, and Workspace must not be silent."""
+        self.stop_set_export()
+        held = PermissionError(errno.EACCES, "The process cannot access the file", str(self.root / SET))
+        with patch.object(file_access, "get_file_refusal", return_value=True), \
+                patch.object(exports, "recover_set_journal", side_effect=held):
+            self.assertEqual({"files": [SET], "reason": "folder"}, self.get_named_record())
+        self.assertIsNone(self.get_named_record())  # The next look settles it, and the message goes away.
+
     def test_a_file_error_that_passes_needs_no_step_of_the_guide(self):
         self.stop_set_export()
         with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
@@ -612,6 +644,12 @@ class WorkspaceTests(unittest.TestCase):
   responses['/api/workspace']={...snapshot(),export_record:record};await context.refreshBookWorkspace();
   assert(feedback().startsWith('Book status updated'),JSON.stringify(record)+feedback());
  }
+ responses['/api/workspace']=new Error('409');
+ responses['/api/book/recovery']={status:'clean',commands:[],export_record:{files:both,reason:'waiting'}};
+ assert.equal(await context.refreshBookWorkspace(),null);
+ assert(feedback().startsWith("Alexandria can't read the open book.")&&both.every(name=>feedback().includes(name)),feedback());
+ responses['/api/book/recovery']={status:'clean',commands:[],export_record:null};await context.refreshBookWorkspace();
+ assert(feedback().includes('earlier reading'),feedback());
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
 
@@ -621,7 +659,7 @@ class WorkspaceTests(unittest.TestCase):
             with self.subTest(language):
                 texts = json.loads((project / f"app/static/i18n/ui.{language}.json").read_text(encoding="utf-8"))
                 guide = f"docs/guides/BOOK_SWITCH_RECOVERY{suffix}.md"
-                for reason in ("damaged", "folder", "newer", "waiting"):
+                for reason in ("book_unreadable", "damaged", "folder", "newer", "waiting"):
                     text = texts[f"safety.home.export_record.{reason}"]
                     self.assertIn(guide, text)
                     self.assertIn("{files}", text)

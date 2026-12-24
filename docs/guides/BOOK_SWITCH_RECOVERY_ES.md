@@ -73,8 +73,9 @@ archivo, o `.export_set_publication.json` para varios archivos que van juntos.
 Tras un fallo, la app usa ese registro para terminar o deshacer la exportación
 sola. Si el registro está vacío, cortado o no coincide con los archivos, la app
 no puede hacerlo, y no adivina. Todavía puedes abrir el libro, leer y escuchar.
-Hasta que el registro ya no esté, la app rechaza cualquier cambio del libro, de
-sus voces y de sus exportaciones. No se eliminó nada. Para estos pasos no
+Hasta que el registro ya no esté, la app no crea ninguna exportación nueva, y es
+posible que no abra otro libro. Si no puede leer el registro, rechaza también
+cualquier otro cambio del libro y de sus voces. No se eliminó nada. Para estos pasos no
 necesitas una terminal:
 
 1. Detén Alexandria.

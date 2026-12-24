@@ -12237,7 +12237,8 @@
     , "tests.test_issue_3956_takes_survive_switch_error.SwitchStaysTheSameTests.test_the_copy_stays_while_the_record_of_the_switch_is_there"
   ]
   , "test_issue_3958_damaged_export_record": [
-    "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_chapter_that_was_asked_for_by_name_is_never_left_out_beside_a_damaged_record"
+    "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_book_that_cannot_be_read_does_not_hide_the_record"
+    , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_chapter_that_was_asked_for_by_name_is_never_left_out_beside_a_damaged_record"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_download_of_all_chapters_never_leaves_one_out_beside_a_damaged_record"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_file_error_that_passes_needs_no_step_of_the_guide"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_finished_set_is_settled_by_the_switch"
@@ -12246,6 +12247,7 @@
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_reader_never_removes_the_older_version_of_the_stopped_export"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_record_that_another_program_holds_open_is_no_damage_on_windows"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_record_that_only_waits_for_the_work_folder_does_not_keep_the_user_in_the_book"
+    , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_record_that_the_system_refuses_to_open_is_named_too"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_record_that_waits_for_a_refused_work_folder_is_named"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_set_is_named_whatever_keeps_it_from_being_settled"
     , "tests.test_issue_3958_damaged_export_record.AnswerTests.test_a_single_record_beside_a_settled_set_still_waits"

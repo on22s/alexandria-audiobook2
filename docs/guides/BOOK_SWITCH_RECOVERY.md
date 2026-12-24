@@ -73,8 +73,9 @@ data folder: `.export_publication.json` for one file, or
 crash, the app uses that record to finish or undo the export by itself. If the
 record is empty, cut off, or does not match the files, the app can't do that,
 and it does not guess. You can still open the book, read and listen. Until the
-record is gone, the app refuses every change of the book, its voices and its
-exports. Nothing was deleted. You need no terminal for these steps:
+record is gone, the app makes no new export, and it may refuse to open another
+book. If it can't read the record, it also refuses every other change of the
+book and its voices. Nothing was deleted. You need no terminal for these steps:
 
 1. Stop Alexandria.
 2. Open its folder. In Pinokio, open Alexandria's page, click **Files**, then

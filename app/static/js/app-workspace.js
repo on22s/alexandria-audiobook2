@@ -392,12 +392,17 @@ async function refreshBookWorkspace() {
     return data;
 }
 
+function getExportRecordFiles(record) {
+    return record && Array.isArray(record.files) && record.files.length
+        && record.files.every(name => typeof name === 'string') ? record.files.join(', ') : null;
+}
+
 // The book opens, but its last export was stopped and the app can't settle the
 // record of it (#3958). Say which file it is and what to do. -> whether it was shown.
 function renderExportRecordHint(target, record) {
-    if (!record || !Array.isArray(record.files) || !record.files.length
-        || !record.files.every(name => typeof name === 'string')) { return false; }
-    const values = {files: record.files.join(', ')};
+    const files = getExportRecordFiles(record);
+    if (!files) { return false; }
+    const values = {files};
     if (record.reason === 'newer') {
         renderUiSafety(target, 'safety.home.export_record.newer', 'You can read and listen, but the book and its exports can\'t be changed yet. A newer version of Alexandria was stopped while it made an export, and this version can\'t read its record of that export ({files}). Nothing was deleted. Click Update in Pinokio (or run git pull in the Alexandria folder), then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.', values);
     } else if (record.reason === 'folder') {
@@ -427,8 +432,14 @@ async function showBookRecoveryHint(request) {
     try { summary = await API.get('/api/book/recovery'); } catch (error) { return; }
     if (request !== workspaceBookRequest) { return; }
     const recovery = getBookRecoveryText(summary);
-    if (!recovery) { return; }
     const target = document.getElementById('workspace-feedback');
+    if (!recovery) {
+        const files = getExportRecordFiles(summary && summary.export_record);
+        if (files) {
+            renderUiSafety(target, 'safety.home.export_record.book_unreadable', 'Alexandria can\'t read the open book. It was also stopped while it made an export, and it can\'t finish or undo that export yet ({files}). Until then, it may refuse to open another book. Nothing was deleted. Close other programs that use the Alexandria folder, such as a backup, sync or antivirus program, then start Alexandria again. If this message is still here then, follow the steps in docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder. Then try to open another book.', {files});
+        }
+        return;
+    }
     if (recovery.status === 'manual_resolution' && recovery.steps) {
         renderUiSafety(target, 'safety.home.recovery.manual.steps', 'The Start Over journal could not be verified. Keep the journal and backups for manual recovery. In a terminal in the Alexandria folder — {steps}', {steps: recovery.steps});
     } else if (recovery.status === 'manual_resolution') {
