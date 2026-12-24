@@ -329,18 +329,16 @@ def html_hidden_handling_applies(media_type, *, xml_well_formed: bool) -> bool:
 
     True only for an ``application/xhtml+xml`` resource that is well-formed
     XML, where the browser itself parses the document as XML and XML
-    containment *is* the rendering. Delegates to
-    :func:`epub_html5.select_epub_chapter_parser` so all four readers share
-    one parser decision. Malformed XHTML gets no hidden handling: hidden
-    content is narrated exactly as ``origin/main`` narrated it (a documented
-    leak, never a visible drop). Every other HTML media type follows HTML5
-    hiding via ``epub_html5`` (or :class:`HtmlFlowParser` on fallback).
+    containment *is* the rendering. Malformed XHTML gets no hidden handling:
+    hidden content is narrated exactly as ``origin/main`` narrated it (a
+    documented leak, never a visible drop). Every other HTML media type
+    follows :func:`is_html_hidden` instead, through :class:`HtmlFlowParser`.
+    :func:`extract_epub_text` and :func:`load_epub` both call this.
     Extraction also omits the XHTML ``head`` exactly when this holds (#2561):
     the same XML rendering never shows it, so read-aloud never maps it.
     """
-    from epub_html5 import select_epub_chapter_parser
     return (_normalized_media_type(media_type) == _XHTML_MEDIA_TYPE
-            and select_epub_chapter_parser(media_type, xml_well_formed=bool(xml_well_formed)) == 'xml')
+            and bool(xml_well_formed))
 
 
 # Python codecs that transform text or bytes instead of naming a character set.
@@ -1260,7 +1258,6 @@ def _get_ruby_collector():
 
 
 _SVG_NS = 'http://www.w3.org/2000/svg'
-_MATH_NS = 'http://www.w3.org/1998/Math/MathML'
 
 
 def get_foreign_tag_name(name, *, html):
@@ -1288,11 +1285,7 @@ class ForeignLabelSpacing:
         name = get_foreign_tag_name(name, html=self._html)
         if self._html:
             # HTML enters SVG at the element even without an xmlns attribute.
-            # When namespaces are already resolved (HTML5), keep MathML
-            # elements like <math><svg> out of SVG so they match Lexbor.
-            if namespace == _MATH_NS:
-                namespace = ''
-            elif name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
+            if name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
                 namespace = _SVG_NS
             else:
                 namespace = ''
@@ -2001,10 +1994,6 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         scan.feed(marked)
         scan.close()
         if scan.narrated >= at_least:
-            return True
-    from epub_html5 import SELECTOLAX_AVAILABLE, extract_html5_alignment_text
-    if SELECTOLAX_AVAILABLE and _DECODE_DAMAGE_MARK in marked:
-        if _count_decode_marks(extract_html5_alignment_text(marked)[0]) >= at_least:
             return True
     try:
         encoded = marked.encode('utf-8')
@@ -4956,6 +4945,7 @@ def load_epub(path: str | BinaryIO) -> str:
             "or:\n"
             "  pip install ebooklib beautifulsoup4"
         )
+    from epub_html5 import get_html5_chapter  # it imports this module
     validate_epub_archive(path)
     _validate_epub_package_manifest_ids(path)
     book = _read_epub_book(path, options=None, recover_manifest_properties=True,
@@ -4978,6 +4968,9 @@ def load_epub(path: str | BinaryIO) -> str:
             continue
         media_type = getattr(item, 'media_type', '')
         content = getattr(item, 'content', None) or b''
+        chapter = get_html5_chapter(content, media_type, item.get_name())
+        if chapter is not None:
+            content, media_type = chapter.xhtml, _XHTML_MEDIA_TYPE
         # ``ebooklib``/lxml decodes a BOM-less UTF-16 chapter as UTF-8, which
         # loses its text (``origin/main`` narrated whitespace here). The
         # shared decode reads that shape as UTF-16 and reports it on the one
@@ -5007,34 +5000,15 @@ def load_epub(path: str | BinaryIO) -> str:
             # too. A malformed fallback still returns no cut and keeps the
             # documented malformed-XHTML behavior.
             hidden_scan = strip_hidden_xml(decoded_text)
-        from epub_html5 import (
-            extract_html5_alignment_text,
-            select_epub_chapter_parser,
-            warn_html5_fallback,
-        )
-        parser_kind = select_epub_chapter_parser(
-            media_type, xml_well_formed=hidden_scan is not None)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
         item_hidden = False
         hidden_text_removed = False
         visible_text_remains = False
-        html5_text = None
-        if parser_kind == 'html5':
-            try:
-                (html5_text, item_hidden, hidden_text_removed,
-                 visible_text_remains) = extract_html5_alignment_text(decoded_text)
-            except (ImportError, RuntimeError, ValueError, TypeError) as err:
-                warn_html5_fallback('parse_error', resource=item.get_name(), error=err)
-                parser_kind = 'legacy_html'
-        if html5_text is not None:
-            text = html5_text
-        elif not hidden_applies:
-            # Fallback for text/html when selectolax is missing/failed (Rule C),
-            # or malformed XHTML (which keeps its own CDATA and hidden rules).
+        if not hidden_applies:
+            # Give the HTML tokenizer's reading of a text/html chapter to
+            # EbookLib. Malformed XHTML keeps its own CDATA and hidden rules.
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
-            if html:
-                warn_html5_fallback('missing_selectolax', resource=item.get_name())
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
@@ -5053,71 +5027,67 @@ def load_epub(path: str | BinaryIO) -> str:
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
             if not html and '<!DOCTYPE' in decoded_text:
                 decoded_text = get_tolerant_xhtml_markup(decoded_text)
-            item.content = _utf8_markup(decoded_text)
+        item.content = _utf8_markup(decoded_text)
+        if hidden_applies and hidden_scan.omitted:
+            item_hidden = hidden_scan.saw_hidden
+            hidden_text_removed = hidden_scan.hidden_text_removed
+            visible_text_remains = hidden_scan.visible_text_remains
+            # A hidden body (or any hidden element) is just a subtree: the
+            # walk already cut it, so parse the substituted document and keep
+            # whatever visible text remains. A browser renders those visible
+            # siblings, and origin/main narrated them.
+            if hidden_scan.saw_visible_element:
+                visible_xml = hidden_scan.visible
+                if (item_hidden and declared_usable and '\ufffd' in decoded_text
+                        and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
+                    # The ASCII decode preserves markup syntax. Retry the
+                    # hidden cut for visible UTF-8 text, and keep the checked
+                    # cut if the literal document is invalid XML (#2409). An
+                    # unusable declaration already decoded as strict UTF-8, so
+                    # it needs no retry (#2514). A replacement in narrated text
+                    # is refused above (#2449); one in text no reader
+                    # narrates still reaches this retry.
+                    try:
+                        literal_text = content.decode('utf-8-sig')
+                    except UnicodeDecodeError:
+                        pass
+                    else:
+                        literal_scan = strip_hidden_xml(literal_text)
+                        if literal_scan is not None and literal_scan.saw_hidden:
+                            visible_xml = literal_scan.visible
+                            # The accepted literal cut sees the text narration
+                            # keeps, so its answers decide whether any visible
+                            # text remains. The checked ASCII cut saw U+FFFD
+                            # for every non-ASCII byte; a literal NBSP is
+                            # non-whitespace there but whitespace here, and a
+                            # UTF-8-declared chapter with the same text
+                            # refuses (#2520). Invalid literal XML keeps the
+                            # checked cut and its answers (#2409).
+                            hidden_text_removed = (
+                                literal_scan.hidden_text_removed)
+                            visible_text_remains = (
+                                literal_scan.visible_text_remains)
+                # Feed ebooklib's own pipeline the hidden-free document so it
+                # sees exactly what a browser's XML tree shows. The
+                # declaration is normalized to UTF-8 because the substituted
+                # value is a decoded string re-encoded as UTF-8.
+                original_content = item.content
+                try:
+                    item.content = _utf8_markup(visible_xml)
+                    text = _get_epub_item_text(item)
+                finally:
+                    item.content = original_content
+            else:
+                # The walker found no start tag outside the hidden subtrees (a
+                # hidden root, or a document that was empty apart from them).
+                # Its own answer, not a text search of the substituted string
+                # (a prolog comment or PI can contain markup-like text), says
+                # there is nothing left; parsing the empty remainder would only
+                # make lxml log a decode warning.
+                text = ''
+        else:
             text = _get_epub_item_text(item)
             visible_text_remains = bool(text.strip())
-        else:
-            item.content = _utf8_markup(decoded_text)
-            if hidden_scan.omitted:
-                item_hidden = hidden_scan.saw_hidden
-                hidden_text_removed = hidden_scan.hidden_text_removed
-                visible_text_remains = hidden_scan.visible_text_remains
-                # A hidden body (or any hidden element) is just a subtree: the
-                # walk already cut it, so parse the substituted document and keep
-                # whatever visible text remains. A browser renders those visible
-                # siblings, and origin/main narrated them.
-                if hidden_scan.saw_visible_element:
-                    visible_xml = hidden_scan.visible
-                    if (item_hidden and declared_usable and '\ufffd' in decoded_text
-                            and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
-                        # The ASCII decode preserves markup syntax. Retry the
-                        # hidden cut for visible UTF-8 text, and keep the checked
-                        # cut if the literal document is invalid XML (#2409). An
-                        # unusable declaration already decoded as strict UTF-8, so
-                        # it needs no retry (#2514). A replacement in narrated text
-                        # is refused above (#2449); one in text no reader
-                        # narrates still reaches this retry.
-                        try:
-                            literal_text = content.decode('utf-8-sig')
-                        except UnicodeDecodeError:
-                            pass
-                        else:
-                            literal_scan = strip_hidden_xml(literal_text)
-                            if literal_scan is not None and literal_scan.saw_hidden:
-                                visible_xml = literal_scan.visible
-                                # The accepted literal cut sees the text narration
-                                # keeps, so its answers decide whether any visible
-                                # text remains. The checked ASCII cut saw U+FFFD
-                                # for every non-ASCII byte; a literal NBSP is
-                                # non-whitespace there but whitespace here, and a
-                                # UTF-8-declared chapter with the same text
-                                # refuses (#2520). Invalid literal XML keeps the
-                                # checked cut and its answers (#2409).
-                                hidden_text_removed = (
-                                    literal_scan.hidden_text_removed)
-                                visible_text_remains = (
-                                    literal_scan.visible_text_remains)
-                    # Feed ebooklib's own pipeline the hidden-free document so it
-                    # sees exactly what a browser's XML tree shows. The
-                    # declaration is normalized to UTF-8 because the substituted
-                    # value is a decoded string re-encoded as UTF-8.
-                    original_content = item.content
-                    try:
-                        item.content = _utf8_markup(visible_xml)
-                        text = _get_epub_item_text(item)
-                    finally:
-                        item.content = original_content
-                else:
-                    # The walker found no start tag outside the hidden subtrees (a
-                    # hidden root, or a document that was empty apart from them).
-                    # Its own answer, not a text search of the substituted string
-                    # (a prolog comment or PI can contain markup-like text), says
-                    # there is nothing left; parsing the empty remainder would only
-                    # make lxml log a decode warning.
-                    text = ''
-            else:
-                text = _get_epub_item_text(item)
-                visible_text_remains = bool(text.strip())
         if not (item_hidden and hidden_text_removed
                 and not visible_text_remains):
             # A document is entirely hidden only when hidden omission actually

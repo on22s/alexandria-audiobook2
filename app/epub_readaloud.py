@@ -64,10 +64,8 @@ from alexandria_alignment import (
     HTML_PROJECTION_RE, HTML_SKIPPED_TAGS, HTML_BLOCKS, HTML_CONTAINERS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
-    get_epub_utf8_recovery,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
-    is_epub_declaration_usable,
     is_toc_navigation,
     is_safe_epub_member_name,
     html_hidden_handling_applies,
@@ -79,15 +77,7 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
-from epub_html5 import (
-    INSTALL_SELECTOLAX_HINT,
-    SELECTOLAX_AVAILABLE,
-    SVG_NS,
-    html5_to_xhtml_element,
-    rewrite_html_css_type_selectors,
-    select_epub_chapter_parser,
-    warn_html5_fallback,
-)
+from epub_html5 import get_html5_chapter, get_xhtml_stylesheet
 from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
                           UnsafeEpubMember, EpubNavigationEvidence,
                           get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
@@ -215,15 +205,6 @@ def _is_title_element(tag, excluded):
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
 
 
-_SVG_INTEGRATION_LOCAL = frozenset({'foreignObject', 'desc', 'title'})
-
-
-def _child_in_svg(element, in_svg, excluded):
-    if _namespace(element.tag) == SVG_NS and _local(element.tag) in _SVG_INTEGRATION_LOCAL:
-        return False
-    return in_svg or _flow_name(element.tag, excluded) == 'svg'
-
-
 def _is_skipped_title(tag, excluded, *, skip_titles, in_svg):
     """text/html shows a title only as the label of a graphic outside the head."""
     return (_is_title_element(tag, excluded)
@@ -236,10 +217,7 @@ def _is_excluded_tag(tag, excluded_tags):
     if excluded_tags is _XHTML_EXCLUDE or excluded_tags is _XHTML_BODY_EXCLUDE:
         return is_xhtml_skipped_tag(
             _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE)
-    name = _flow_name(tag, excluded_tags)
-    if name == 'template' and _namespace(tag) != XHTML_NS:
-        return False
-    return tag in excluded_tags or name in excluded_tags
+    return tag in excluded_tags or _flow_name(tag, excluded_tags) in excluded_tags
 
 
 # --- URI <-> archive-path boundary -------------------------------------
@@ -524,14 +502,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
 
 
 def _is_xhtml_break(tag, excluded_tags, *, legacy_joined=False):
+    if not legacy_joined and _namespace(tag) == XHTML_NS and _flow_name(tag, excluded_tags) == 'hr':
+        return True
     if excluded_tags is _EXCLUDE_METADATA:
-        if _namespace(tag) != XHTML_NS:
-            return False
-        name = _flow_name(tag, excluded_tags)
-        return name == 'br' or (not legacy_joined and name == 'hr')
+        return _flow_name(tag, excluded_tags) == 'br'
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
-            and (is_xhtml_break(_local(tag), _namespace(tag))
-                 or (not legacy_joined and _namespace(tag) == XHTML_NS and _local(tag) == 'hr')))
+            and is_xhtml_break(_local(tag), _namespace(tag)))
 
 
 def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
@@ -550,16 +526,15 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
         excluded = _get_flow_exclusions(element, excluded)
         if excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA:
             labels.start_element(depth, _namespace(element.tag), _local(element.tag))
-        in_svg = _child_in_svg(element, in_svg, excluded)
+        in_svg = in_svg or _flow_name(element.tag, excluded) == 'svg'
         yield from pieces(element.text)
         for child in element:
             if not (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                     or _is_excluded_tag(child.tag, excluded)
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
-                is_xhtml_el = _namespace(child.tag) == XHTML_NS
-                block = is_xhtml_el and tag in flow_blocks
-                option_sep = not legacy_joined and is_xhtml_el and tag == 'option'
+                block = tag in flow_blocks
+                option_sep = not legacy_joined and tag == 'option'
                 if block or option_sep or _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined):
                     yield " "
                 if tag == RUBY_TAG:
@@ -709,7 +684,7 @@ def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=Fals
                 or _is_excluded_tag(node.tag, excluded_tags)
                 or _is_hidden_element(node, excluded_tags)):
             return
-        in_svg = _child_in_svg(node, in_svg, excluded_tags)
+        in_svg = in_svg or tag == 'svg'
         if node is not ruby:
             collector.start_tag(tag)
         if node.text:
@@ -788,7 +763,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
     tag = _flow_name(node.tag, excluded_tags)
     if not is_root and tag in flow_blocks:
         return ""
-    in_svg = _child_in_svg(node, in_svg, excluded_tags)
+    in_svg = in_svg or tag == 'svg'
     out = []
     if node.text:
         out.append(node.text)
@@ -957,7 +932,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         if (_is_excluded_tag(el.tag, policy)
                 or _is_skipped_title(el.tag, policy, skip_titles=el_skip_titles, in_svg=in_svg)):
             return
-        in_svg = _child_in_svg(el, in_svg, policy)
+        in_svg = in_svg or tag == 'svg'
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
@@ -1169,106 +1144,70 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         if resolved_path is None or resolved_path not in member_index:
             raise ValueError(f"Spine document is missing: {path}")
         raw = _read_archive_member_bounded(archive, resolved_path, max_xml_bytes, member_index=member_index)
-    parser_kind = select_epub_chapter_parser(
-        media_type, legacy_fallback=bool(legacy_joined))
-    parsed_by_html5 = False
-    if parser_kind == 'html5':
-        try:
-            recovered = get_epub_utf8_recovery(raw)
-            raw_for_decode = recovered if recovered is not None else raw
-            refusal = get_epub_markup_refusal(raw_for_decode, path)
-            if refusal is not None:
-                raise refusal
-            decl_refusal = get_epub_declaration_refusal(raw_for_decode)
-            if decl_refusal is not None:
-                raise ValueError(f"Spine document is malformed: {path}") from decl_refusal
-            if not is_epub_declaration_usable(raw_for_decode):
-                raise ValueError(f"Spine document is malformed: {path}")
-            markup = decode_epub_markup(raw_for_decode, resource=path)
-            root = html5_to_xhtml_element(markup)
-            parsed_by_html5 = True
-        except RecursionError as error:
-            raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
-        except (EpubMarkupRefusal, ValueError):
-            raise
-        except (ImportError, RuntimeError, TypeError) as err:
-            warn_html5_fallback('parse_error', resource=path, error=err)
-            parser_kind = 'legacy_html'
-
-    if not parsed_by_html5:
-        if (parser_kind == 'legacy_html' and not legacy_joined
-                and get_normalized_media_type(media_type) != XHTML_MEDIA_TYPE):
-            warn_html5_fallback('missing_selectolax', resource=path)
-        try:
-            # size-bounded archive member. UTF-32 is refused by name before Expat
-            # sees the bytes, so it keeps the shared refusal instead of becoming
-            # "Spine document is malformed" (#2448). A valid chapter whose declared
-            # codec Expat cannot stream is decoded with the same rule extraction
-            # uses, then parsed as UTF-8 (#2450); every other declaration keeps
-            # parse_epub_xml's behavior.
-            # The XML parser would expand an entity that XHTML extraction keeps
-            # literal. It would keep a CDATA section that text/html reads as a
-            # comment, and give a meaning to h:title, which has none there.
-            construct, rules = (
-                (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
-                else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
-            if b'\0' in raw or construct.search(raw.decode('latin-1')):
-                markup = decode_epub_markup(raw, resource=path)
-                if construct.search(markup):
-                    refusal = get_epub_declaration_refusal(raw)
-                    if refusal is not None:
-                        raise refusal
-                    raw = encode_epub_markup_as_utf8(
-                        _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
-            root = parse_epub_xhtml_chapter(raw, path)
-        except (ET.ParseError, EpubXmlEncodingError) as error:
-            # An unprocessable encoding declaration is malformed input here, not
-            # an unhandled ValueError (#2370).
-            suffix = (
-                f" ({INSTALL_SELECTOLAX_HINT})"
-                if parser_kind == 'legacy_html' and not legacy_joined and not SELECTOLAX_AVAILABLE
-                else ""
-            )
-            raise ValueError(f"Spine document is malformed: {path}{suffix}") from error
+    try:
+        # size-bounded archive member. UTF-32 is refused by name before Expat
+        # sees the bytes, so it keeps the shared refusal instead of becoming
+        # "Spine document is malformed" (#2448). A valid chapter whose declared
+        # codec Expat cannot stream is decoded with the same rule extraction
+        # uses, then parsed as UTF-8 (#2450); every other declaration keeps
+        # parse_epub_xml's behavior.
+        # The XML parser would expand an entity that XHTML extraction keeps
+        # literal. It would keep a CDATA section that text/html reads as a
+        # comment, and give a meaning to h:title, which has none there.
+        construct, rules = (
+            (_ENTITY_DECLARATION_RE, {'literal_entities': True}) if apply_hidden
+            else (HTML_PROJECTION_RE, {'empty_cdata': True, 'plain_prefixes': True}))
+        if b'\0' in raw or construct.search(raw.decode('latin-1')):
+            markup = decode_epub_markup(raw, resource=path)
+            if construct.search(markup):
+                refusal = get_epub_declaration_refusal(raw)
+                if refusal is not None:
+                    raise refusal
+                raw = encode_epub_markup_as_utf8(
+                    _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+        root = parse_epub_xhtml_chapter(raw, path)
+    except (ET.ParseError, EpubXmlEncodingError) as error:
+        # An unprocessable encoding declaration is malformed input here, not
+        # an unhandled ValueError (#2370).
+        raise ValueError(f"Spine document is malformed: {path}") from error
     if _namespace(root.tag) != XHTML_NS:
         raise ValueError(f"Spine document is not in the XHTML namespace: {path}")
     # The exporter publishes this same tree as case-sensitive XHTML. Normalize
     # HTML once, before checking IDs or selecting any segment or SMIL target.
-    html = (not parsed_by_html5) and get_normalized_media_type(media_type) == 'text/html'
+    html = get_normalized_media_type(media_type) == 'text/html'
     foreign = set()
     seen_ids = set()
     for element in root.iter():
-        if not parsed_by_html5:
-            is_foreign = element in foreign
-            if not apply_hidden:
-                name = _local(element.tag).lower()
-                foreign.update(child for child in element if is_html_foreign_element(
-                    _local(child.tag).lower(), name, parent_is_foreign=is_foreign))
-            if html and _namespace(element.tag) == XHTML_NS:
-                tag = f'{{{XHTML_NS}}}{_get_html_name(_local(element.tag), is_foreign)}'
-                if tag != element.tag:
-                    element.tag = tag
-                names = {key: key if key.startswith('{') else _get_html_name(key, is_foreign)
-                         for key in element.attrib}
-                if any(key != name for key, name in names.items()):
-                    # HTML keeps the first attribute. Extraction uses the last
-                    # id for TOC anchors and honors any true aria-hidden value.
-                    attrs = {}
-                    for key, value in element.items():
-                        folded = names[key]
-                        if folded == 'aria-hidden' and is_aria_hidden(attrs):
-                            continue
-                        if folded not in attrs or folded in ('id', 'aria-hidden'):
-                            attrs[folded] = value
-                    element.attrib = attrs
-            if not apply_hidden:
-                # The published XHTML must hide what no reader narrates, and show
-                # the graphic whose hidden attribute text/html ignores.
-                for key in [key for key in element.attrib if key.lower() == 'hidden']:
-                    if is_foreign:
-                        del element.attrib[key]
-                    elif key != 'hidden':
-                        element.set('hidden', element.attrib.pop(key))
+        is_foreign = element in foreign
+        if not apply_hidden:
+            name = _local(element.tag).lower()
+            foreign.update(child for child in element if is_html_foreign_element(
+                _local(child.tag).lower(), name, parent_is_foreign=is_foreign))
+        if html and _namespace(element.tag) == XHTML_NS:
+            tag = f'{{{XHTML_NS}}}{_get_html_name(_local(element.tag), is_foreign)}'
+            if tag != element.tag:
+                element.tag = tag
+            names = {key: key if key.startswith('{') else _get_html_name(key, is_foreign)
+                     for key in element.attrib}
+            if any(key != name for key, name in names.items()):
+                # HTML keeps the first attribute. Extraction uses the last
+                # id for TOC anchors and honors any true aria-hidden value.
+                attrs = {}
+                for key, value in element.items():
+                    folded = names[key]
+                    if folded == 'aria-hidden' and is_aria_hidden(attrs):
+                        continue
+                    if folded not in attrs or folded in ('id', 'aria-hidden'):
+                        attrs[folded] = value
+                element.attrib = attrs
+        if not apply_hidden:
+            # The published XHTML must hide what no reader narrates, and show
+            # the graphic whose hidden attribute text/html ignores.
+            for key in [key for key in element.attrib if key.lower() == 'hidden']:
+                if is_foreign:
+                    del element.attrib[key]
+                elif key != 'hidden':
+                    element.set('hidden', element.attrib.pop(key))
         element_ids = {element.get('id'),
                        element.get('{http://www.w3.org/XML/1998/namespace}id')}
         for element_id in element_ids - {None, ""}:
@@ -1304,7 +1243,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 continue
             in_head = in_head or is_head
             el_tag = _flow_name(el.tag, policy)
-            in_svg = _child_in_svg(el, in_svg, policy)
+            in_svg = in_svg or el_tag == 'svg'
             skip_titles = skip_titles or (
                 policy is _EXCLUDE_METADATA
                 and in_head
@@ -2775,7 +2714,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
         labels.end_element(depth)
 
     def walk(node, depth, in_ruby=False, in_svg=False):
-        in_svg = _child_in_svg(node, in_svg, excluded)
+        in_svg = in_svg or _flow_name(node.tag, excluded) == 'svg'
         if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
             labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:
@@ -3917,35 +3856,6 @@ def _ensure_html5_doctype(data):
     return b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + data
 
 
-def _collect_stylesheet_links(root, chapter_path):
-    """Return ``(link_element, archive_path)`` pairs for local CSS ``<link>`` tags."""
-    links = []
-    chapter_dir = posixpath.dirname(chapter_path)
-    for el in root.iter():
-        if _namespace(el.tag) != XHTML_NS or _local(el.tag) != 'link':
-            continue
-        rel_tokens = {tok.lower() for tok in (el.get('rel') or '').split()}
-        if 'stylesheet' not in rel_tokens:
-            continue
-        href = (el.get('href') or '').strip()
-        if not href:
-            continue
-        parsed = split_epub_href(href)
-        if parsed is None or parsed.scheme or parsed.netloc or not parsed.path:
-            continue
-        try:
-            target = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
-        except ValueError:
-            continue
-        links.append((el, target))
-    return links
-
-
-def _serialize_chapter_xhtml(root):
-    xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
-    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
-
-
 def _opf_dir(opf_path):
     parent = str(PurePosixPath(opf_path).parent)
     return '' if parent == '.' else parent
@@ -4641,11 +4551,110 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
                     refuse(f"{path} references {resolved}")
 
 
-def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
-                         cancel_check=None, aligned_rows=None, source_normalizations=None):
+def _get_clearer_refusal(refusal, older):
+    """Return the refusal of the new or of the older reading that helps the user more."""
+    # Where only the old word breaks stop the new reading, the old
+    # reading goes on to the place that really differs.
+    # Only the old reading can match hidden words that are glued too.
+    if (_JOINED_WORDS_NOTE in str(refusal)
+            or _HIDDEN_WORDS_NOTE in str(older) and _HIDDEN_WORDS_NOTE not in str(refusal)):
+        return older
+    return refusal
+
+
+def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
+    """Return the book with its HTML chapters as XHTML, or None if it has none."""
+    opf_path, package, namespace, manifest, spine, _meta = get_spine_documents(archive_bytes)
+    items = {item.get('id'): item for item in package.iter(namespace + 'item')}
+    buffer = io.BytesIO(archive_bytes)
+    written, stylesheets = {}, {}
+    with zipfile.ZipFile(buffer, 'a') as archive:
+        member_index = _get_archive_member_index(archive.infolist())
+        read = partial(_read_archive_member_bounded, archive, member_index=member_index)
+
+        def get_stylesheet(chapter_dir, href):
+            # A name in capitals selects nothing in XHTML. Other chapters may
+            # use the stylesheet as it is, so link to a copy (#3651).
+            try:
+                parsed = split_epub_href(href.strip())
+                if parsed is None or parsed.scheme or parsed.netloc or not parsed.path:
+                    return href
+                path = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
+                if path not in stylesheets:
+                    css = read(path, _get_retained_xml_limit()).decode('utf-8-sig')
+                    copy = get_xhtml_stylesheet(css)
+                    stylesheets[path] = path
+                    if copy != css:
+                        stylesheets[path] = _stepped_path(path, {*member_index, *written})
+                        written[stylesheets[path]] = copy.encode('utf-8')
+                        item_id = _fresh_id(items, 'aa2-css')
+                        items[item_id] = ET.SubElement(package.find(namespace + 'manifest'), namespace + 'item', {
+                            'id': item_id, 'media-type': 'text/css',
+                            'href': _relative_to_opf(stylesheets[path], _opf_dir(opf_path))})
+            except (KeyError, ValueError):
+                return href
+            return href if stylesheets[path] == path else _encode_uri_path(
+                posixpath.relpath(stylesheets[path], chapter_dir or '.'))
+
+        for item in spine:
+            _ensure_not_cancelled(cancel_check)
+            path = item['path']
+            if item['linear'] is False or is_navigation_document(manifest[item['idref']]['properties']):
+                continue
+            chapter = get_html5_chapter(
+                read(path, MAX_EPUB_READALOUD_XML_BYTES), item['media_type'], path, on_warning=on_warning,
+                get_stylesheet=partial(get_stylesheet, posixpath.dirname(path)))
+            if chapter is not None:
+                written[path] = chapter.xhtml
+                items[item['idref']].set('media-type', XHTML_MEDIA_TYPE)
+        if not written:
+            return None
+        written[opf_path] = ET.tostring(package, encoding='utf-8', xml_declaration=True)
+        for path, data in written.items():
+            if path in member_index:
+                archive.filelist.remove(archive.NameToInfo.pop(path))
+            archive.writestr(path, data)
+    return buffer.getvalue()
+
+
+def build_epub_readaloud(*, retained_epub_bytes, cancel_check=None, **options):
     """Build a source-preserving EPUB 3 read-aloud archive.
 
     retained_epub_bytes: exact bytes from the upload retention.
+    The other arguments and the result: see :func:`_build_epub_readaloud`.
+
+    ``text/html`` chapters are read as a browser reads them. An older script,
+    or one made without the HTML parser, can have the words of the older
+    reading, so a book that does not fit is read again as it is.
+    """
+    build = partial(_build_epub_readaloud, cancel_check=cancel_check, **options)
+    book, refusal, warnings = None, None, []
+    try:
+        book = _get_xhtml_book(retained_epub_bytes, cancel_check, warnings.append)
+        if book is not None:
+            epub_bytes, report = build(retained_epub_bytes=book)
+            report['source_sha256'] = hashlib.sha256(retained_epub_bytes).hexdigest()
+            return epub_bytes, report
+    except _ExportCancelledError:
+        raise
+    except Exception as error:
+        refusal = error
+    try:
+        return build(retained_epub_bytes=retained_epub_bytes)
+    except _ExportCancelledError:
+        raise
+    except ValueError as error:
+        if isinstance(refusal, ValueError) and book is not None:
+            error = _get_clearer_refusal(refusal, error)
+        if warnings:
+            error.args = (f'{error} ({warnings[0]})',)
+        raise error from None
+
+
+def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
+                          cancel_check=None, aligned_rows=None, source_normalizations=None):
+    """Build the archive from the chapters as they are.
+
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
     script_entries: [{index, prepared_text, start_frame, end_frame}]
     aligned_rows: optional (Qwen mode) list parallel to script_entries;
@@ -4688,8 +4697,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     chapter_titles = {}
     encoding_warnings = []
     modified_xhtml = {}
-    html_css_links = {}   # css_path -> list of (chapter_path, root, link_el)
-    xhtml_linked_css = set()
     cursor = 0
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
@@ -4913,14 +4920,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 raise
             except ValueError as legacy_error:
                 _ensure_not_cancelled(cancel_check)
-                # Where only the old word breaks stop the new reading, the old
-                # reading goes on to the place that really differs.
-                # Only the old reading can match hidden words that are glued too.
-                if (_JOINED_WORDS_NOTE in str(primary_error)
-                        or _HIDDEN_WORDS_NOTE in str(legacy_error)
-                        and _HIDDEN_WORDS_NOTE not in str(primary_error)):
-                    raise legacy_error from None
-                raise primary_error from None
+                raise _get_clearer_refusal(primary_error, legacy_error) from None
             root, segments = legacy_root, legacy_segments
         if synced is None:
             continue
@@ -4941,19 +4941,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 if key.startswith(f"{{{XHTML_NS}}}"):
                     root.set("xmlns:aa2x", XHTML_NS)
                     el.set("aa2x:" + _local(key), el.attrib.pop(key))
-        # #3651: when a text/html chapter is converted to case-sensitive XHTML,
-        # lowercase uppercase HTML type selectors in inline <style> blocks and
-        # track linked stylesheets without touching strict application/xhtml+xml.
-        if get_normalized_media_type(mtype) != XHTML_MEDIA_TYPE:
-            for el in root.iter():
-                if _namespace(el.tag) == XHTML_NS and _local(el.tag) == 'style' and el.text:
-                    el.text = rewrite_html_css_type_selectors(el.text)
-            for link_el, css_path in _collect_stylesheet_links(root, spine_item["path"]):
-                html_css_links.setdefault(css_path, []).append((spine_item["path"], root, link_el))
-        else:
-            for _link_el, css_path in _collect_stylesheet_links(root, spine_item["path"]):
-                xhtml_linked_css.add(css_path)
-        modified_xhtml[spine_item["path"]] = _serialize_chapter_xhtml(root)
+        xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
+        xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
+        modified_xhtml[spine_item["path"]] = xhtml_bytes
         smil_name = PurePosixPath(spine_item["path"]).with_suffix('.smil').as_posix()
         # If every TOC link is dead, use a short opening excerpt for a chapter without a heading.
         smil_records.append({"smil_path": smil_name, "spine_path": spine_item["path"],
@@ -5094,64 +5084,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             metadata_el.remove(meta_el)
     existing_ids = {item.get('id') for item in manifest_el.findall(namespace + 'item')
                     if item.get('id')}
-    # #3651: rewrite uppercase HTML type selectors in external stylesheets linked
-    # by converted text/html chapters. If a stylesheet is shared with a strict
-    # application/xhtml+xml chapter, clone a rewritten copy so XHTML stays untouched.
-    if html_css_links:
-        with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _css_src:
-            css_member_index = _get_archive_member_index(_css_src.infolist())
-            # Also check untouched auxiliary XHTML members for shared CSS links.
-            for item_info in manifest.values():
-                item_path = item_info["path"]
-                if (item_info.get("media_type") == XHTML_MEDIA_TYPE
-                        and item_path not in modified_xhtml
-                        and item_path in css_member_index):
-                    try:
-                        aux_raw = _read_archive_member_bounded(
-                            _css_src, item_path, _get_retained_xml_limit(), member_index=css_member_index)
-                        aux_root = parse_epub_xhtml_chapter(aux_raw, item_path)
-                    except (ValueError, ET.ParseError, EpubXmlEncodingError):
-                        continue
-                    for _link_el, css_path in _collect_stylesheet_links(aux_root, item_path):
-                        xhtml_linked_css.add(css_path)
-            reserialize_chapters = {}
-            for css_path, refs in html_css_links.items():
-                if css_path not in css_member_index or css_path in output_members:
-                    continue
-                try:
-                    css_raw = _read_archive_member_bounded(
-                        _css_src, css_path, _get_retained_xml_limit(), member_index=css_member_index)
-                    css_text = css_raw.decode("utf-8-sig")
-                except (ValueError, UnicodeDecodeError):
-                    continue
-                rewritten_css = rewrite_html_css_type_selectors(css_text)
-                if rewritten_css == css_text:
-                    continue
-                rewritten_bytes = rewritten_css.encode("utf-8")
-                if css_path not in xhtml_linked_css:
-                    output_members[css_path] = rewritten_bytes
-                else:
-                    cloned_css = _stepped_path(css_path, taken)
-                    taken.add(cloned_css)
-                    output_members[cloned_css] = rewritten_bytes
-                    css_id = _fresh_id(existing_ids, 'aa2-css')
-                    existing_ids.add(css_id)
-                    ET.SubElement(manifest_el, namespace + 'item', {
-                        'id': css_id,
-                        'href': _relative_to_opf(cloned_css, base_dir),
-                        'media-type': 'text/css',
-                    })
-                    for ch_path, ch_root, link_el in refs:
-                        ch_dir = posixpath.dirname(ch_path)
-                        rel_href = posixpath.relpath(cloned_css, ch_dir) if ch_dir else cloned_css
-                        link_el.set('href', _encode_uri_path(rel_href))
-                        reserialize_chapters[ch_path] = ch_root
-            for ch_path, ch_root in reserialize_chapters.items():
-                ET.register_namespace('', XHTML_NS)
-                ET.register_namespace('epub', OPS_NS)
-                ch_bytes = _serialize_chapter_xhtml(ch_root)
-                modified_xhtml[ch_path] = ch_bytes
-                output_members[ch_path] = ch_bytes
     # Preserve the existing page when filling an empty TOC from the NCX.
     if points:
         nav_path = (f"{base_dir}/nav.xhtml" if base_dir else "nav.xhtml")

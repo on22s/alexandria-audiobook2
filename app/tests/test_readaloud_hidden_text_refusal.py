@@ -172,10 +172,10 @@ HTML_ROWS = [
      ['One.', 'Secret.', 'Words.', 'Two.'], _whole(2, 3)),
     ('beside a silent label', [
         f'<html xmlns="{XHTML_NS}"><head><title>T</title><body><p>One <svg><title>no</title></svg>'
-        '<b hidden="">secret</b> two.</p></body></head></html>'], ['One no secret two.'], _part('secret', 1)),
+        '<b hidden="">secret</b> two.</p></body></head></html>'], ['One secret two.'], _part('secret', 1)),
     ('beside the label of a graphic', [
-        '<svg><title>old</title><foreignObject><p>One <b hidden="">secret</b> two.</p></foreignObject></svg>'],
-     ['old One secret two.'], _part('secret', 1)),
+        '<svg><foreignObject><p>One <title>old</title> <b hidden="">secret</b> two.</p></foreignObject></svg>'],
+     ['One old secret two.'], _part('secret', 1)),
 ]
 
 
@@ -285,7 +285,8 @@ class HiddenTextRefusalTests(unittest.TestCase):
                                wraps=epub_readaloud.get_xhtml_segments) as read:
             refusal = _get_refusal(raw, ['One.', 'Two.', 'Three.', 'Secret.', 'Four.'], qwen=True)
         self.assertEqual(_whole(4), _split_note(refusal)[1])
-        self.assertEqual([1, 2, 3, 4, 5, 3, 4, 5], [int(re.search(r'ch(\d)', call.args[1])[1]) for call in read.mock_calls])
+        # The book as a browser reads it, then the same book as the older code reads it.
+        self.assertEqual([1, 2, 3, 4, 5, 3, 4, 5] * 2, [int(re.search(r'ch(\d)', call.args[1])[1]) for call in read.mock_calls])
 
     def test_the_note_quotes_both_ends_of_a_long_text(self):
         words = [f'word{letter}' for letter in 'abcdefghijklm']

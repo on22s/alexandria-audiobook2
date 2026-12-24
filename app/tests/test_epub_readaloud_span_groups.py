@@ -21,7 +21,7 @@ from alexandria_alignment import load_epub
 from routers.script import extract_epub_text
 from tests.test_epub_readaloud_uri import _rewrite
 from tests.test_epub_readaloud_multibody import _make_epub, _script_entries
-from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips
+from tests.test_epub_readaloud_title_prefix import _build, _chapter, _clips, get_export_book
 from tests.test_epub_readaloud_sentences import SMIL, XHTML, _source_epub
 
 BODY = '<h2>Chapter 3: River Survey (2)</h2><p>The test began at dawn.</p>'
@@ -267,18 +267,17 @@ class StructuredChunkTests(unittest.TestCase):
              math_ns + 'math', math_ns + 'mrow', math_ns + 'mi', XHTML + 'li'],
             [el.tag for el in list(root_svg.find(XHTML + 'body').iter())[1:]])
 
-        # In HTML5, xmlns:f is not an XML namespace declaration: <f:table> is an
-        # unknown HTML element, and <tr>/<td> outside a real HTML <table> are
-        # ignored by the HTML5 tree builder while <p> remains a paragraph.
+        # XHTML children of a foreign container still have HTML names.
         for foreign_uri in ('urn:foreign', 'http://example.org/'):
             with self.subTest(foreign_uri=foreign_uri):
+                foreign_ns = '{' + foreign_uri + '}'
                 _clips_foreign, root_foreign = self._export(
                     f'<f:table xmlns:f="{foreign_uri}"><TR xmlns="http://www.w3.org/1999/xhtml">'
                     '<TD>North</TD><TD>South</TD></TR>'
                     '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
-                    ['NorthSouth', 'Other'], media='text/html')
+                    ['North South', 'Other'], media='text/html')
                 self.assertEqual(
-                    [XHTML + 'fU00003Atable', XHTML + 'p'],
+                    [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'p'],
                     [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
 
     def test_html_siblings_and_ancestors_round_trip(self):
@@ -299,9 +298,9 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(['Alder', 'Birch', 'Cedar', 'Elm'], [s['text'] for s in segments])
                 self.assertEqual(clips, _clips(_build(output, chunks)[0])[0])
 
-    def test_html_last_id_and_first_class_win_before_navigation_and_smil(self):
-        # HTML5 duplicate attributes always keep the first occurrence (matching
-        # Firefox / WHATWG spec) for id, class, href, and every attribute.
+    def test_html_first_id_and_first_class_win_before_navigation_and_smil(self):
+        # A browser keeps the first of two attributes with one name. The older
+        # reader kept the last id, so a link to it went nowhere in a browser.
         for attributes, classes in (
             ('ID="nav:grove" id="other"', 'CLASS="Voice" class="other"'),
             ('id="nav:grove" ID="other"', 'class="Voice" CLASS="other"'),
@@ -312,7 +311,7 @@ class StructuredChunkTests(unittest.TestCase):
                         '<LI><A HREF="#nav:grove">Birch</A></LI></OL>')
                 raw = _make_epub(_chapter(body), media_type='TEXT/HTML; charset=UTF-8', toc_label='Alder')
                 raw = _rewrite(raw, 'OEBPS/nav.xhtml', b'ch1.xhtml"', b'ch1.xhtml#nav%3Agrove"')
-                root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[0]
+                root = get_xhtml_segments(get_export_book(raw), 'OEBPS/ch1.xhtml')[0]
                 target = root.find('.//' + XHTML + 'ol')
                 self.assertIsNotNone(target)
                 self.assertEqual({'id': 'nav:grove', 'class': 'Voice'}, target.attrib)
@@ -390,7 +389,7 @@ class StructuredChunkTests(unittest.TestCase):
             finally:
                 os.unlink(temp_path)
 
-        # HTML5 keeps the first duplicate attribute across all three readers.
+        # A browser keeps the first of two attributes with one name.
         cases = (
             ('ARIA-HIDDEN="false" aria-hidden="true"', ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
             ('ARIA-HIDDEN="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
@@ -412,7 +411,7 @@ class StructuredChunkTests(unittest.TestCase):
                 raw = _make_epub(_chapter(body), media_type='text/html', toc_label='Alder')
                 self.assertEqual(expected, extract_epub_text('synthetic.epub', archive_bytes=raw).split())
                 self.assertEqual(expected, _load_words(raw))
-                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
+                self.assertEqual(expected, [s['text'] for s in get_xhtml_segments(get_export_book(raw), 'OEBPS/ch1.xhtml')[1]])
                 built = _build(raw, expected)[0]
                 validate_epub_readaloud(built)
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
@@ -475,13 +474,10 @@ class StructuredChunkTests(unittest.TestCase):
             self.assertEqual({'hidden': ''}, tbody[2].attrib)
 
     def test_html_qualified_attributes_and_foreign_names(self):
-        # Under HTML5, SVG and MathML get their real namespaces with
-        # spec-adjusted camelCase names (viewBox, linearGradient), while
-        # prefixed HTML names and attributes are ASCII-lowercased.
         body = ('<P xmlns:f="urn:foreign" xmlns:h="http://www.w3.org/1999/xhtml" '
                 'ID="Real" h:id="Qualified" f:MixedCase="Value" f:hidden="Yes">Alder'
-                '<svg viewBox="0 0 1 1"><linearGradient/></svg>'
-                '<math><mrow MixedCase="Keep"/></math>'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><linearGradient/></svg>'
+                '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow MixedCase="Keep"/></math>'
                 '<f:MixedCase UpperAttr="Keep" f:hidden="Yes"/></P>')
         try:
             clips, root = self._export(body, ['Alder'], media='text/html')
@@ -489,26 +485,23 @@ class StructuredChunkTests(unittest.TestCase):
             self.fail(f'Qualified attributes must survive serialization: {error}')
         self.assertEqual('p', clips[0][0])
         result = root.find('.//' + XHTML + 'p')
-        self.assertEqual('Real', result.get('id'))
-        self.assertEqual('Qualified', result.get(XHTML + 'id'))
-        self.assertEqual('Value', result.get('{urn:foreign}mixedcase'))
-        self.assertEqual('Yes', result.get('{urn:foreign}hidden'))
-        svg = result.find('{http://www.w3.org/2000/svg}svg')
-        self.assertIsNotNone(svg)
-        self.assertEqual({'viewBox': '0 0 1 1'}, svg.attrib)
-        self.assertIsNotNone(svg.find('{http://www.w3.org/2000/svg}linearGradient'))
-        math = result.find('{http://www.w3.org/1998/Math/MathML}math')
-        self.assertIsNotNone(math)
+        # HTML has no namespaces, so a browser gives an attribute with a prefix no meaning.
+        self.assertEqual({'id': 'Real'}, result.attrib)
+        svg, math = '{http://www.w3.org/2000/svg}', '{http://www.w3.org/1998/Math/MathML}'
+        self.assertEqual([(svg + 'svg', {'viewBox': '0 0 1 1'}), (svg + 'linearGradient', {}),
+                          (math + 'math', {}), (math + 'mrow', {'mixedcase': 'Keep'}),
+                          (XHTML + 'span', {'upperattr': 'Keep'})],
+                         [(el.tag, el.attrib) for child in result for el in child.iter()])
 
     def test_only_html_media_folds_names(self):
         body = '<p ID="Upper" id="Lower" CLASS="Voice" ARIA-HIDDEN="true"><Custom>Alder</Custom></p>'
-        for media in ('application/xhtml+xml', 'text/plain'):
+        for media in ('application/xhtml+xml', 'application/other-html', 'text/plain'):
             with self.subTest(media=media):
                 raw = _make_epub(_chapter(body), media_type=media)
                 root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[0]
                 self.assertEqual(ET.fromstring(body).attrib, root.find('.//' + XHTML + 'p').attrib)
                 self.assertIsNotNone(root.find('.//' + XHTML + 'Custom'))
-        # Non-XHTML HTML media types (application/other-html) also parse as HTML5.
+        # No reader narrates this paragraph, so the published chapter hides it.
         raw = _make_epub(_chapter('<p HIDDEN="yes">Alder</p>'), media_type='application/other-html')
         root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')
         self.assertEqual({'hidden': 'yes'}, root.find('.//' + XHTML + 'p').attrib)
@@ -534,9 +527,7 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(expected_attrs, observed)
                 _build(built, ['Alder'])
 
-        # HTML5 tag names must start with ASCII [A-Za-z], so a custom tag like
-        # <x-Key> tests ASCII-only folding on non-ASCII tag characters.
-        for tag, attr_prefix in (('x-Key', 'data-'), ('X-KEY', 'DATA-')):
+        for tag, attr_prefix in (('Key', 'data-'), ('KEY', 'DATA-')):
             with self.subTest(tag=tag):
                 body = (f'<p><{tag} {attr_prefix}Key="Unicode" {attr_prefix}key="ASCII" '
                         f'{attr_prefix}İ="Dotted" {attr_prefix}ı="Dotless">Alder</{tag}></p>')
@@ -544,7 +535,7 @@ class StructuredChunkTests(unittest.TestCase):
                 root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual(['Alder'], [segment['text'] for segment in segments])
                 child = root.find('.//' + XHTML + 'p')[0]
-                self.assertEqual(XHTML + 'x-Key', child.tag)
+                self.assertEqual(XHTML + 'Key', child.tag)
                 self.assertEqual({'data-Key': 'Unicode', 'data-key': 'ASCII',
                                   'data-İ': 'Dotted', 'data-ı': 'Dotless'}, child.attrib)
 
@@ -575,9 +566,7 @@ class StructuredChunkTests(unittest.TestCase):
         raw = _make_epub(_chapter(body), media_type='text/html')
         parser = ET.XMLParser(target=ET.TreeBuilder(element_factory=TrackedElement))
         root = ET.fromstring(_chapter(body), parser)
-        import epub_html5
-        with patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False), \
-                patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
+        with patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
             _, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         self.assertEqual([('tag', XHTML + name) for name in ('tr', 'td') * 8], writes)
         mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['North South'] * 8), allow_span=True)

@@ -155,11 +155,7 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
-from epub_html5 import (
-    feed_html5_to_extractor,
-    select_epub_chapter_parser,
-    warn_html5_fallback,
-)
+from epub_html5 import get_html5_chapter
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -658,21 +654,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._pending_newline = 2
         if self._ruby is not None:
             self._ruby.start_tag(tag)
-            if self._anchor_ids:
-                attributes = dict(attrs)
-                anchor_id = (attributes.get('id') or attributes.get('xml:id')
-                             or (attributes.get('name') if tag == 'a' else None))
-                if anchor_id in self._anchor_ids:
-                    self.anchor_counts[anchor_id] = self.anchor_counts.get(anchor_id, 0) + 1
-                    self.parts.append(('anchor', anchor_id))
-            return
-        if tag == RUBY_TAG and not self._skip_stack:
+        elif tag == RUBY_TAG and not self._skip_stack:
             self._ruby = RubyCollector()
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
         page = self._is_page_marker(attrs)
-        if tag not in HTML_VOID_TAGS and (
-                (page and tag in self.BLOCK_TAGS) or self._page_stack):
+        if tag not in HTML_VOID_TAGS and (page or self._page_stack):
             self._page_stack.append(tag)
         if self._is_explicit_divider(attrs):
             self._at_divider = True
@@ -717,10 +704,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if tag in self.SKIP_TAGS:
                 self._skip_stack.pop()
             return
-        if self._ruby is not None:
-            if self._ruby.end_tag(tag):
-                self._flush_ruby()
-            return
         # Malformed XHTML can close a marker's container before the marker.
         # A self-closing void tag has no corresponding entry to unwind.
         if tag not in HTML_VOID_TAGS:
@@ -745,6 +728,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if self._scene_break_text_seen:
                 # The block that followed the rule has ended.
                 self._resolve_pending_scene_break()
+        if self._ruby is not None and self._ruby.end_tag(tag):
+            self._flush_ruby()
 
     def on_hidden_start(self, tag, attrs):
         anchor_id = _get_anchor_id(tag, attrs) if self._anchor_ids else None
@@ -982,11 +967,14 @@ class _HTMLTextExtractor(HtmlFlowParser):
         return pending
 
     def _finalize_pending_rcdata(self):
-        # html.parser buffers RCDATA/rawtext that is still open at EOF and its
-        # close() intentionally will not flush it while cdata_elem is set.
-        # Finalise ONLY readable textarea/xmp buffers, through handle_data so
-        # textarea entities are decoded once and xmp stays literal (#3953).
-        if self.cdata_elem == 'textarea' or (self.cdata_elem == 'xmp' and not self._xhtml):
+        # html.parser buffers RCDATA that is still open at EOF and its close()
+        # intentionally will not flush it while cdata_elem is set. Finalise
+        # ONLY that buffer, through handle_data so entities are decoded once
+        # and the same dispatch applies. Without this, a readable <textarea>
+        # left open at EOF silently loses its whole suffix. Unrelated
+        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
+        # elements (title/script/style) keep their feed-only contracts.
+        if self.cdata_elem in ('textarea', 'xmp') and not self._xhtml:
             pending = self._consume_pending_rawdata()
             if pending:
                 self.handle_data(pending)
@@ -1361,14 +1349,6 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
                              hidden_anchors=extractor.hidden_anchors)
         return text, positions, extractor.anchor_counts
 
-    def extract_html5(content):
-        extractor = _HTMLTextExtractor(
-            anchor_ids, html_rcdata=False, joined_tags=joined_tags)
-        feed_html5_to_extractor(content, extractor, xml_stats=xml_stats)
-        extractor.flush_unclosed_ruby()
-        text, positions = extractor.get_text_with_anchor_positions()
-        return text, positions, extractor.anchor_counts
-
     xml_stats = _get_new_xml_stats()
     html_content = get_epub_xhtml_text(html_bytes, resource=href)
     # XHTML resources are XML: omit true ignored subtrees via
@@ -1411,23 +1391,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         html_content = cut_content
         if not xml_semantics and has_aria:
             html_content = HtmlFlowParser.get_visible_markup(html_content)
-        text, positions, anchor_counts = extract(html_content)
-    else:
-        parser_kind = select_epub_chapter_parser(
-            media_type, legacy_fallback=bool(joined_tags))
-        if parser_kind == 'html5':
-            try:
-                text, positions, anchor_counts = extract_html5(html_content)
-            except ValueError:
-                raise
-            except (ImportError, RuntimeError, TypeError) as err:
-                warn_html5_fallback('parse_error', resource=href, error=err)
-                xml_stats = _get_new_xml_stats()
-                text, positions, anchor_counts = extract(html_content)
-        else:
-            if not joined_tags:
-                warn_html5_fallback('missing_selectolax', resource=href)
-            text, positions, anchor_counts = extract(html_content)
+    text, positions, anchor_counts = extract(html_content)
     head_body_start = xml_stats.pop('head_body_start')
     if head_body_start is not None and _is_head_body_chapter(source, href, text):
         # Read-aloud's fallback (epub_readaloud.get_xhtml_segments): that body
@@ -1619,6 +1583,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
+        reader_warnings = []
         processed_paths = set()
         skipped_paths = {}
         # Text documents declared in the spine, and how many of those are
@@ -1748,9 +1713,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
+            html5 = get_html5_chapter(html_bytes, media_type, href, on_warning=reader_warnings.append)
             try:
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
-                    html_bytes, href, media_type, anchor_ids)
+                    *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
+                    anchor_ids)
             except ValueError as error:
                 # Report and ordinary extraction share this path, so a
                 # malformed resource is an actionable error in both. The
@@ -1768,8 +1735,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     # (review 4 N5).
                     message += f' (resource {href!r})'
                 raise ValueError(message) from error
-            hidden_count = xml_stats['hidden_elements']
-            first_hidden_location = xml_stats['first_hidden_location']
+            # The report names a line of the page in the book, not of the XHTML.
+            hidden = vars(html5) if html5 else xml_stats
+            hidden_count = hidden['hidden_elements']
+            first_hidden_location = hidden['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
             if report is not None:
                 recovered_page = get_epub_utf8_recovery(html_bytes)
@@ -1890,6 +1859,16 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 extracted.update(readaloud_warning=warning,
                                  readaloud_warning_key='script.upload.ambiguous-navigation',
                                  readaloud_warning_values={})
+    if reader_warnings and (include_navigation_only or include_report):
+        warning = reader_warnings[0]
+        if len(reader_warnings) > 1:
+            warning += f' ({len(reader_warnings)} chapters)'
+        if extracted is None:
+            extracted = {}
+        extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
+        # Without a key, the page shows this text itself.
+        for key in ('readaloud_warning_key', 'readaloud_warning_values', 'ambiguous_navigation_encoding'):
+            extracted.pop(key, None)
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:

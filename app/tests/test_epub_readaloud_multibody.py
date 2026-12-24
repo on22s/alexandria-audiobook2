@@ -499,20 +499,12 @@ class MultiBodySegmentationTests(unittest.TestCase):
             '<p>BEFORE</p><body hidden=""><p>HIDDEN BODY</p></body>'
             '<body><p>VISIBLE BODY</p></body><p>AFTER</p></html>'
         )
-        # XHTML preserves separate <body> elements and skips only the hidden one.
-        raw_xhtml = _make_epub(document, media_type='application/xhtml+xml')
-        _root, segments, _full = get_xhtml_segments(raw_xhtml, 'OEBPS/ch1.xhtml')
-        self.assertEqual(['BEFORE', 'VISIBLE BODY', 'AFTER'],
-                         [segment['text'] for segment in segments])
-        # HTML5 creates a single <body> when <p>BEFORE</p> appears, and ignores
-        # hidden="" on the later <body> tag when the first <body> is already open
-        # (merging its children into the single body). Conversely, a single
-        # <body hidden=""> hides the whole body.
-        raw_html_hidden = _make_epub(
-            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
-            '<body hidden=""><p>HIDDEN BODY</p></body></html>',
-            media_type='text/html')
-        self.assertEqual([], get_xhtml_segments(raw_html_hidden, 'OEBPS/ch1.xhtml')[1])
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media_type=media_type):
+                raw = _make_epub(document, media_type=media_type)
+                _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['BEFORE', 'VISIBLE BODY', 'AFTER'],
+                                 [segment['text'] for segment in segments])
 
     def test_declared_encoding_still_decodes_every_body(self):
         document = (

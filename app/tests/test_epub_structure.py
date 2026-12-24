@@ -20,7 +20,7 @@ from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
-from tests.test_epub_readaloud_title_prefix import _build, _clips
+from tests.test_epub_readaloud_title_prefix import _build, _clips, get_export_book
 from tests.test_epub_readaloud_uri import make_epub2, make_epub3
 
 
@@ -2292,7 +2292,8 @@ class EpubStructureTests(unittest.TestCase):
         import tempfile
         from alexandria_alignment import load_epub
         from epub_readaloud import _has_mixed_flow, get_xhtml_segments
-        for body_inner, expected_seg in (
+        # <BODY> ends the head. So a graphic there has a label, as in every other body.
+        for body_inner, spoken in (
                 (f'<svg xmlns="{svg}"><title>SvgT</title><text>Real.</text></svg>', 'SvgT Real.'),
                 ('<title xmlns="urn:other">Other</title><p>Real.</p>', 'Real.'),
                 ('<title><p>Meta</p></title><p>Real.</p>', 'Real.'),
@@ -2302,25 +2303,26 @@ class EpubStructureTests(unittest.TestCase):
                 raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Ch1')])
                 path = get_spine_documents(raw)[4][0]['path']
                 segs = [s['text'] for s in get_xhtml_segments(raw, path)[1]]
-                self.assertEqual([expected_seg], segs)
+                self.assertEqual(['Real.'], segs)
+                self.assertEqual([spoken], [s['text'] for s in get_xhtml_segments(get_export_book(raw), path)[1]])
                 extracted = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
-                self.assertEqual(['Ch1', expected_seg], [part.strip() for part in extracted])
+                self.assertEqual(['Ch1', spoken], [part.strip() for part in extracted])
                 with tempfile.NamedTemporaryFile(suffix='.epub', delete=False) as tf:
                     tf.write(raw)
                     tmp_path = tf.name
                 try:
-                    self.assertEqual(expected_seg, load_epub(tmp_path).strip())
+                    self.assertEqual(spoken, load_epub(tmp_path).strip())
                 finally:
                     os.unlink(tmp_path)
                 for aligned in (False, True):
-                    built, _ = _build(raw, [expected_seg], qwen=aligned)
+                    built, _ = _build(raw, [spoken], qwen=aligned)
                     validate_epub_readaloud(built)
         # Folded BODY keeps direct <title>/<TITLE> (and inline wrappers holding only <title>)
         # outside <p>, and excludes nested <title>/<TITLE> from aligned sentence spans.
         for title_tag in ('title', 'TITLE'):
             direct_title_doc = (
                 f'<html xmlns="{X}"><head><title>T</title>'
-                f'<BODY><{title_tag}>Meta</{title_tag}><span id="empty"></span><p>Real.</p></BODY></head></html>')
+                f'<BODY><{title_tag}>Meta</{title_tag}><span id="empty"/><p>Real.</p></BODY></head></html>')
             direct_title_raw = make_epub('', media_type='text/html', raw_document=direct_title_doc, toc_links=[('ch1.xhtml', 'Ch1')])
             direct_title_path = get_spine_documents(direct_title_raw)[4][0]['path']
             dt_root, dt_segs, _ = get_xhtml_segments(direct_title_raw, direct_title_path)
@@ -2378,15 +2380,15 @@ class EpubStructureTests(unittest.TestCase):
         self.assertEqual(['Loose.', 'Real.'], [s['text'] for s in ihl_segs])
         ihl_body = ihl_root.find(f'.//{{{X}}}body')
         self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}p'], [child.tag for child in ihl_body])
-        # Under HTML5, <BODY> closes <head>, so <svg><title>Meta</title></svg>
-        # inside <BODY> is a real SVG graphic label (matching Firefox).
+        # Textless SVG containing <title> inside folded BODY emits <title> as an atom,
+        # and an empty <g><title/></g> between SVG <text> runs does not insert a label space.
         svg_title_inline = (
             f'<html xmlns="{X}"><head><title>T</title>'
             f'<BODY><p>One.<svg xmlns="{svg}"><title>Meta</title></svg>Two.</p></BODY></head></html>')
         sti_raw = make_epub('', media_type='text/html', raw_document=svg_title_inline, toc_links=[('ch1.xhtml', 'Ch1')])
         sti_path = get_spine_documents(sti_raw)[4][0]['path']
         _sti_root, sti_segs, _ = get_xhtml_segments(sti_raw, sti_path)
-        self.assertEqual(['One.MetaTwo.'], [s['text'] for s in sti_segs])
+        self.assertEqual(['One.Two.'], [s['text'] for s in sti_segs])
         from epub_readaloud import _inline_events
         sti_svg = sti_segs[0]['element'][0]
         sti_events = _inline_events(sti_segs[0]['element'], _EXCLUDE_METADATA, skip_titles=True)
@@ -2398,7 +2400,7 @@ class EpubStructureTests(unittest.TestCase):
         set_raw = make_epub('', media_type='text/html', raw_document=svg_empty_title, toc_links=[('ch1.xhtml', 'Ch1')])
         set_path = get_spine_documents(set_raw)[4][0]['path']
         _set_root, set_segs, _ = get_xhtml_segments(set_raw, set_path)
-        self.assertEqual(['One. Two.'], [s['text'] for s in set_segs])
+        self.assertEqual(['One.Two.'], [s['text'] for s in set_segs])
         set_events = _inline_events(set_segs[0]['element'], _EXCLUDE_METADATA, skip_titles=True)
         self.assertNotIn(('space', None), set_events)
         # Script-only folded BODY is skipped (kills or -> and on skip guard).
@@ -2480,51 +2482,52 @@ class EpubStructureTests(unittest.TestCase):
 
     def test_html_loose_text_after_and_around_body_exports(self):
         # #3308: loose text before, between, and after body/BODY in text/html.
-        # Under HTML5, text before/after <body> is moved into the single <body>,
-        # so all three readers agree and both modes export cleanly.
+        # A browser puts it in the body, so each sentence has its own target.
         for body in ('body', 'BODY'):
-            for doc, expected_chunks in (
+            for doc, expected_chunks, expected_rows, expected_aligned in (
                     (f'<html xmlns="{X}"><head><title>T</title></head><{body}><p>Para.</p></{body}>Tail.</html>',
-                     ['Para.', 'Tail.']),
+                     ['Para.', 'Tail.'], *[[('p', 'Para.'), ('p', 'Tail.')]] * 2),
                     (f'<html xmlns="{X}"><head><title>T</title></head>Loose.<{body}><p>Para.</p></{body}>Tail.</html>',
-                     ['Loose.', 'Para.', 'Tail.']),
+                     ['Loose.', 'Para.', 'Tail.'], *[[('p', 'Loose.'), ('p', 'Para.'), ('p', 'Tail.')]] * 2),
                     (f'<html xmlns="{X}"><HEAD><title>T</title></HEAD>Loose. <{body}>Para.</{body}></html>',
-                     ['Loose. Para.'])):
+                     ['Loose.', 'Para.'], [('body', 'Loose. Para.')], [('span', 'Loose.'), ('span', 'Para.')])):
                 raw = make_epub('', media_type='text/html', raw_document=doc, toc_links=[('ch1.xhtml', 'Zq')])
                 extracted = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
-                self.assertEqual(['Zq', *expected_chunks], extracted)
+                expected_extracted = ['Zq', 'Loose. Para.'] if 'Loose. <' in doc else ['Zq', *expected_chunks]
+                self.assertEqual(expected_extracted, extracted)
                 for aligned in (False, True):
                     with self.subTest(body=body, aligned=aligned, doc=doc):
                         built, _ = _build(raw, expected_chunks, qwen=aligned)
                         rows, _ = _clips(built)
-                        self.assertEqual(' '.join(expected_chunks), ' '.join(text for _, text, _, _ in rows))
-        # Two bodies with loose text export cleanly in CPU mode.
+                        self.assertEqual(expected_aligned if aligned else expected_rows,
+                                         [(tag.lower(), text) for tag, text, _, _ in rows])
+        # Two bodies with loose text in CPU mode must not coarsen across both bodies.
         two_body = f'<html xmlns="{X}"><head><title>T</title></head>Loose.<BODY><p>One.</p></BODY><BODY><p>Two.</p></BODY></html>'
         two_raw = make_epub('', media_type='text/html', raw_document=two_body, toc_links=[('ch1.xhtml', 'Zq')])
         two_built, _ = _build(two_raw, ['Loose.', 'One.', 'Two.'], qwen=False)
-        self.assertEqual(['Loose.', 'One.', 'Two.'],
-                         [text for _, text, _, _ in _clips(two_built)[0]])
-        # Non-html root with direct text and a body still segments both pieces.
+        self.assertEqual([('p', 'Loose.'), ('p', 'One.'), ('p', 'Two.')],
+                         [(tag.lower(), text) for tag, text, _, _ in _clips(two_built)[0]])
+        # Non-html root with direct text and a body does not enter html loose-flow coarsening.
         from epub_readaloud import get_xhtml_segments
         non_html = f'<div xmlns="{X}"><head><title>T</title></head>Loose.<body><p>One.</p></body></div>'
         non_html_raw = make_epub('', media_type='text/html', raw_document=non_html, toc_links=[('ch1.xhtml', 'Zq')])
         nh_path = get_spine_documents(non_html_raw)[4][0]['path']
         _nh_root, nh_segs, _ = get_xhtml_segments(non_html_raw, nh_path, legacy_bodyless_root=True)
         self.assertEqual(['Loose.', 'One.'], [s['text'] for s in nh_segs])
-        # Uppercase <HTML> root and direct <title> normalize to standard HTML5
-        # <head>/<body/> structure while preserving both visible segments.
+        # Uppercase <HTML> root folds for loose-flow wrapping, and a direct <title> child
+        # beside <body> stays outside the <p> made for the loose words.
         upper_html = f'<HTML xmlns="{X}"><HEAD><TITLE>T</TITLE></HEAD>Loose.<BODY><p>Body.</p></BODY></HTML>'
         upper_html_raw = make_epub('', media_type='text/html', raw_document=upper_html, toc_links=[('ch1.xhtml', 'Zq')])
         uh_path = get_spine_documents(upper_html_raw)[4][0]['path']
         uh_root, uh_segs, _ = get_xhtml_segments(upper_html_raw, uh_path)
         self.assertEqual(['Loose.', 'Body.'], [s['text'] for s in uh_segs])
-        self.assertEqual([f'{{{X}}}head', f'{{{X}}}body'], [child.tag for child in uh_root])
+        self.assertEqual([f'{{{X}}}head', f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in uh_root])
         direct_html_title = f'<html xmlns="{X}"><title>Keep</title>Loose.<body><p>Body.</p></body></html>'
         dht_raw = make_epub('', media_type='text/html', raw_document=direct_html_title, toc_links=[('ch1.xhtml', 'Zq')])
         dht_path = get_spine_documents(dht_raw)[4][0]['path']
         dht_root, dht_segs, _ = get_xhtml_segments(dht_raw, dht_path)
         self.assertEqual(['Loose.', 'Body.'], [s['text'] for s in dht_segs])
-        self.assertEqual([f'{{{X}}}head', f'{{{X}}}body'], [child.tag for child in dht_root])
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p', f'{{{X}}}body'], [child.tag for child in dht_root])
 
     def test_svg_beside_text_is_written_once_in_aligned_export(self):
         # #3301: an SVG sitting next to prose must not be duplicated across sentence spans,
@@ -2900,11 +2903,11 @@ class EpubStructureTests(unittest.TestCase):
              ['Wrapped.', 'Outside.']),
             (f'<html xmlns="{X}"><head><title>T</title><BODY aria-hidden="true"><p>Hidden.</p></BODY></head>'
              '<body><p>Outside.</p></body></html>',
-             []),
-            # HTML5 closes <head aria-hidden="true"> on <BODY>, so <BODY> is visible.
-            (f'<html xmlns="{X}"><head aria-hidden="true"><title>T</title><BODY><p>Hidden.</p></BODY></head>'
+             ['Outside.']),
+            # <BODY> ends the hidden head, so a page shows what follows.
+            (f'<html xmlns="{X}"><head aria-hidden="true"><title>T</title><BODY><p>Shown.</p></BODY></head>'
              '<body><p>Outside.</p></body></html>',
-             ['Hidden.', 'Outside.']),
+             ['Shown.', 'Outside.']),
             (f'<html xmlns="{X}"><head><title>T</title><div aria-hidden="true"><BODY><p>Hidden.</p></BODY></div></head>'
              '<body><p>Outside.</p></body></html>',
              ['Outside.']),
@@ -2924,13 +2927,12 @@ class EpubStructureTests(unittest.TestCase):
                 self.assertEqual(' '.join(expected), ' '.join(_load_bytes(raw).split()))
                 path = get_spine_documents(raw)[4][0]['path']
                 for legacy in (False, True):
-                    _, segs, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=legacy)
+                    _, segs, _ = get_xhtml_segments(get_export_book(raw), path, legacy_bodyless_root=legacy)
                     self.assertEqual(expected, [s['text'] for s in segs])
-                if expected:
-                    for aligned in (False, True):
-                        built, _ = _build(raw, expected, qwen=aligned)
-                        rows, _ = _clips(built)
-                        self.assertEqual(expected, [row[1] for row in rows])
+                for aligned in (False, True):
+                    built, _ = _build(raw, expected, qwen=aligned)
+                    rows, _ = _clips(built)
+                    self.assertEqual(expected, [row[1] for row in rows])
         # XHTML control: head is omitted when outside body exists.
         xhtml_doc = (f'<html xmlns="{X}"><head><title>T</title><body><p>InHead.</p></body></head>'
                      '<body><p>Outside.</p></body></html>')
@@ -2996,12 +2998,12 @@ class EpubStructureTests(unittest.TestCase):
         for aligned in (False, True):
             built_b, _ = _build(raw_b, ['First sentence. Second sentence.'], qwen=aligned)
             self.assertTrue(_clips(built_b)[0])
-        # Direct <title> before <body> with no loose text normalizes to <head>/<body/>.
+        # Direct <title> before <body> with no loose text does not trigger html loose-flow wrapping.
         title_only = f'<html xmlns="{X}"><title>Keep</title><body><p>Body.</p></body></html>'
         raw_to = make_epub('', media_type='text/html', raw_document=title_only, toc_links=[('ch1.xhtml', 'Zq')])
         path_to = get_spine_documents(raw_to)[4][0]['path']
         root_to, segs_to, _ = get_xhtml_segments(raw_to, path_to, legacy_bodyless_root=True)
-        self.assertEqual([f'{{{X}}}head', f'{{{X}}}body'], [c.tag for c in root_to])
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}body'], [c.tag for c in root_to])
         self.assertEqual(['Body.'], [s['text'] for s in segs_to])
         self.assertEqual(f'{{{X}}}p', segs_to[0]['element'].tag)
         # A <title> inside <body> is as silent as one beside it (#3300).
@@ -3031,7 +3033,7 @@ class EpubStructureTests(unittest.TestCase):
             ('text/html', f'<html xmlns="{X}"><head><body/></head>Loose.</html>'),
             ('text/html', f'<html xmlns="{X}"><head><BODY aria-hidden="true"><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
             ('text/html', f'<html xmlns="{X}"><head aria-hidden="true"><BODY><p>No.</p></BODY></head><body><p>Yes.</p></body></html>'),
-            ('text/html', f'<html xmlns="{X}"><head><BODY><p hidden="">No.</p></BODY></head><body><p>Out.</p></body></html>'),
+            ('text/html', f'<html xmlns="{X}"><head><BODY hidden=""><p>No.</p></BODY></head><body><p>Out.</p></body></html>'),
             # text/html: #3582 title elements in various positions
             ('text/html', f'<html xmlns="{X}"><head><title>T</title><body><title>Keep</title><p>Lower.</p></body></head></html>'),
             ('text/html', f'<html xmlns="{X}"><head><title>T</title><BODY><TITLE>Keep</TITLE><p>Upper.</p></BODY></head></html>'),
@@ -3069,7 +3071,7 @@ class EpubStructureTests(unittest.TestCase):
                 load_words = get_normalized_words(_load_bytes(raw))
                 path = get_spine_documents(raw)[4][0]['path']
                 for legacy in (False, True):
-                    _, _, seg_full = get_xhtml_segments(raw, path, legacy_bodyless_root=legacy)
+                    _, _, seg_full = get_xhtml_segments(get_export_book(raw), path, legacy_bodyless_root=legacy)
                     seg_words = get_normalized_words(seg_full)
                     self.assertEqual(ext_words, seg_words)
                     self.assertEqual(load_words, seg_words)
@@ -3265,7 +3267,7 @@ class EpubStructureTests(unittest.TestCase):
             (f'<html xmlns="{X}"><head><div hidden=""><BODY><p>No.</p></BODY></div>'
              '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><article><p>No1.</p></article><div><p>No2.</p></div>'
-             '<BODY><p>Yes.</p></BODY></head></html>', ['No1.', 'No2.', 'Yes.']),
+             '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><TITLE><BODY><p>No.</p></BODY></TITLE>'
              '<BODY><p>Yes.</p></BODY></head></html>', ['Yes.']),
             (f'<html xmlns="{X}"><head><HEAD><BODY><p>Yes.</p></BODY></HEAD></head></html>', ['Yes.']),
@@ -3485,11 +3487,11 @@ class EpubStructureTests(unittest.TestCase):
                 ['SvgTitle Out.', 'Body.'],
             ),
             (
-                'head_body_svg_title_still_skipped',
+                'svg_title_in_a_body_that_ends_the_head',
                 f'<html xmlns="{X}"><head><title>HeadT</title><body>'
-                f'<svg xmlns="{svg}"><title>SvgInBody</title><text>KeepGraphic</text></svg>'
+                f'<svg xmlns="{svg}"><title>SvgTitle</title><text>KeepGraphic</text></svg>'
                 '<p>InHead.</p></body></head><body><p>Main.</p></body></html>',
-                ['SvgInBody KeepGraphic', 'InHead.', 'Main.'],
+                ['SvgTitle KeepGraphic', 'InHead.', 'Main.'],
             ),
         ]
         for label, markup, expected_chunks in svg_cases:
@@ -3609,14 +3611,13 @@ class EpubStructureTests(unittest.TestCase):
         # A title in a graphic is a label for _process (M18) and get_xhtml_segments (M25). Elsewhere
         # it is silent for a block with no other text (M21), _has_mixed_flow (M22) and
         # _sentence_rows_for_segment (M31).
-        # Inside <svg><foreignObject><p>, <title> is an HTML <title> (silent under HTML5).
         m18_epub = make_epub(
             '', media_type='text/html',
             raw_document=f'<html xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
                          '<p><title>SvgPTitle</title>Hi.</p></foreignObject></svg>'
                          '<body><p>Body.</p></body></html>')
         _, m18_segs, _ = get_xhtml_segments(m18_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        self.assertEqual(['Hi.', 'Body.'], [s['text'] for s in m18_segs])
+        self.assertEqual(['SvgPTitleHi.', 'Body.'], [s['text'] for s in m18_segs])
 
         m21_epub = make_epub(
             '', media_type='text/html',
@@ -3639,9 +3640,8 @@ class EpubStructureTests(unittest.TestCase):
                          '<body><p>Body.</p></body></html>')
         m25_root, m25_segs, _ = get_xhtml_segments(m25_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
         m25_div = m25_root.find(f'.//{{{X}}}div')
-        # Inside <svg><foreignObject>, <div><title> is an HTML <title> (silent under HTML5).
-        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p'], [c.tag for c in m25_div])
-        self.assertEqual(['InDiv.', 'Body.'], [s['text'] for s in m25_segs])
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in m25_div])
+        self.assertEqual(['SvgTitle', 'InDiv.', 'Body.'], [s['text'] for s in m25_segs])
 
         m31_markup = (
             f'<html xmlns="{X}"><p><title>SkipMe.</title> First sentence. Second sentence.</p>'
@@ -3785,16 +3785,15 @@ class EpubStructureTests(unittest.TestCase):
         for in_svg in (False, True):
             self.assertIs(in_svg, _has_mixed_flow(title_div, _EXCLUDE_METADATA, in_svg=in_svg))
 
-        # L1161: a <title> under a non-<html> root is moved into <head> by HTML5
-        # and stays silent.
+        # L1161: a <title> under a non-<html> XHTML root is silent as well
         div_root_epub = make_epub(
             '', media_type='text/html',
             raw_document=f'<div xmlns="{X}"><title>Skip</title><p>P</p></div>')
         dr_root, dr_segs, _ = get_xhtml_segments(div_root_epub, 'OEBPS/ch1.xhtml', media_type='text/html')
-        self.assertEqual([f'{{{X}}}head', f'{{{X}}}body'], [c.tag for c in dr_root])
+        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p'], [c.tag for c in dr_root])
         self.assertEqual(['P'], [s['text'] for s in dr_segs])
 
-        # L1179: HTML <title> inside <svg><foreignObject><div> is silent under HTML5.
+        # L1179: get_xhtml_segments skip_titles requires el_tag == 'body' (not <head> or <article>)
         for tag_in_head in ('head', 'article'):
             inner = f'<svg xmlns="{svg}"><foreignObject><div xmlns="{X}"><title>T</title><p>P</p></div></foreignObject></svg>'
             doc = (
@@ -3803,8 +3802,9 @@ class EpubStructureTests(unittest.TestCase):
                 else f'<html xmlns="{X}"><head><article>{inner}</article></head><body><p>B.</p></body></html>'
             )
             ep = make_epub('', media_type='text/html', raw_document=doc)
-            _, segs_h, _ = get_xhtml_segments(ep, 'OEBPS/ch1.xhtml', media_type='text/html')
-            self.assertEqual(['P', 'B.'], [s['text'] for s in segs_h])
+            r_h, _, _ = get_xhtml_segments(ep, 'OEBPS/ch1.xhtml', media_type='text/html')
+            d_h = r_h.find(f'.//{{{X}}}div')
+            self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in d_h])
 
         # L2294, L2333, L2336, L2340, L2342, L2344, L2368, L2378, L2382: _inline_events hardening
         # Only a graphic's <title> is read
@@ -3849,7 +3849,7 @@ class EpubStructureTests(unittest.TestCase):
         from epub_readaloud import (
             _EXCLUDE_METADATA, _XHTML_EXCLUDE, _collect_ruby_element,
             _direct_pieces, _get_flow_segments, _get_loose_flow_root,
-            _get_visible_label_text, _has_mixed_flow,
+            _get_visible_label_text, _has_mixed_flow, _inline_events,
             _is_skipped_title, _visible_pieces, _visible_text, get_normalized_words,
         )
         from tests.test_epub_hidden_attribute import _load_bytes
@@ -3903,17 +3903,15 @@ class EpubStructureTests(unittest.TestCase):
                 ext_w = get_normalized_words(' '.join(script))
                 load_w = get_normalized_words(_load_bytes(raw))
                 self.assertEqual(ext_w, load_w)
-                _, seg_t, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=True)
+                mapped = get_export_book(raw)
+                _, seg_t, _ = get_xhtml_segments(mapped, path, legacy_bodyless_root=True)
                 self.assertEqual(ext_w, get_normalized_words(' '.join(s['text'] for s in seg_t)))
                 if check_aligned:
-                    _, seg_f, _ = get_xhtml_segments(raw, path, legacy_bodyless_root=False)
+                    _, seg_f, _ = get_xhtml_segments(mapped, path, legacy_bodyless_root=False)
                     self.assertEqual(ext_w, get_normalized_words(' '.join(s['text'] for s in seg_f)))
-                if script:
-                    for qwen in ((False, True) if check_aligned else (False,)):
-                        built, _ = _build(raw, script, qwen=qwen)
-                        validate_epub_readaloud(built)
-                else:
-                    self.assertEqual([], ext_w)
+                for qwen in ((False, True) if check_aligned else (False,)):
+                    built, _ = _build(raw, script, qwen=qwen)
+                    validate_epub_readaloud(built)
 
         # 3. Head-nested <body> inside <head> still suppresses <title> inside <svg><foreignObject><html>.
         head_svg_html = (
@@ -3938,11 +3936,10 @@ class EpubStructureTests(unittest.TestCase):
             f'<ruby xmlns="{X}"><svg xmlns="{svg}"><foreignObject>'
             f'<html xmlns="{X}"><title>RubySvgTitle</title></html>'
             '</foreignObject></svg>山</ruby>')
-        # Inside <svg><foreignObject> (an HTML integration point), HTML <title> is silent.
         self.assertEqual(
-            '山',
+            'RubySvgTitle山',
             _collect_ruby_element(ruby_svg_html, _EXCLUDE_METADATA).get_spoken_text())
-        self.assertEqual('山', _visible_text(ruby_svg_html, _EXCLUDE_METADATA))
+        self.assertEqual('RubySvgTitle山', _visible_text(ruby_svg_html, _EXCLUDE_METADATA))
         ruby_html_only = ET.fromstring(f'<ruby xmlns="{X}"><html xmlns="{X}"><title>Rt</title></html>山</ruby>')
         self.assertEqual('山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=False).get_spoken_text())
         self.assertEqual('Rt山', _collect_ruby_element(ruby_html_only, _EXCLUDE_METADATA, in_svg=True).get_spoken_text())
@@ -3959,11 +3956,11 @@ class EpubStructureTests(unittest.TestCase):
             _EXCLUDE_METADATA, in_svg=True)
         self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in proj_svg])
 
-        # Inside <svg><foreignObject> (an HTML integration point), HTML <title> is silent
-        # under HTML5 across all three readers (matching Firefox), while <ruby> and prose export.
+        # Segment inside <svg><foreignObject><div id="d"> carries segment["in_svg"]=True into
+        # _visible_text, _get_visible_label_text, and _sentence_rows_for_segment.
         svg_div_doc = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
-            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>SilentTitle.</title></html>'
+            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>First sentence.</title></html>'
             '<ruby>Second<rt>reading</rt></ruby> sentence.</div>'
             '</foreignObject></svg><p>After.<![CDATA[x]]></p></body></html>')
         raw_sd = make_epub('', media_type='text/html', raw_document=svg_div_doc, toc_links=[])
@@ -3971,14 +3968,17 @@ class EpubStructureTests(unittest.TestCase):
         _, segs_sd, _ = get_xhtml_segments(raw_sd, path_sd, legacy_bodyless_root=False)
         self.assertEqual(2, len(segs_sd))
         self.assertEqual('After.', segs_sd[1]['text'])
-        self.assertFalse(segs_sd[0].get('in_svg'))
-        self.assertNotIn('SilentTitle', segs_sd[0]['text'])
-        self.assertIn('Second sentence.', _get_visible_label_text(segs_sd[0], 'text/html'))
-        # Aligned E2E multi-sentence build on <svg><foreignObject><div>:
+        self.assertTrue(segs_sd[0].get('in_svg'))
+        self.assertIn('First sentence.', segs_sd[0]['text'])
+        self.assertIn('First sentence.', _get_visible_label_text(segs_sd[0], 'text/html'))
+        ev_in_svg = _inline_events(segs_sd[0]['element'], _EXCLUDE_METADATA, in_svg=True)
+        self.assertIn('First sentence.', ''.join(v for k, v in ev_in_svg if k == 'text'))
+        # Aligned E2E multi-sentence build. A page shows no title there, and main
+        # reads it. So the export keeps the words in elements that a page shows.
         svg_div_e2e = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
-            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>SilentTitle.</title></html>'
-            'First sentence. Second sentence.</div>'
+            f'<div id="d" xmlns="{X}"><html xmlns="{X}"><title>First sentence. Second sentence.</title></html>'
+            ' Third sentence.</div>'
             '</foreignObject></svg><p>After.</p></body></html>')
         raw_sde = make_epub('', media_type='text/html', raw_document=svg_div_e2e, toc_links=[('ch1.xhtml', 'Zq')])
         chunks_sde = [line for line in extract_epub_text('s.epub', archive_bytes=raw_sde).splitlines() if line.strip()]
@@ -3989,7 +3989,8 @@ class EpubStructureTests(unittest.TestCase):
             if qwen:
                 with zipfile.ZipFile(io.BytesIO(built_sde)) as archive:
                     ch1_out = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
-                self.assertIn('id="aa2-p-0002"', ch1_out)
+                self.assertIn('<span id="aa2-p-0001"><span>First sentence.</span></span>', ch1_out)
+                self.assertIn('id="aa2-p-0003"', ch1_out)
 
         # 5. Phase-2 HF mutation kills (zero production changes):
         # L465 CR #10: tag == 'svg' (not >= 'svg' on tags like 'table').
@@ -4004,39 +4005,40 @@ class EpubStructureTests(unittest.TestCase):
         segs_bl = _get_flow_segments(bodyless_root, bodyless_root, False, False, _EXCLUDE_METADATA)
         self.assertEqual(1, len(segs_bl))
         self.assertNotIn('in_svg', segs_bl[0])
-        # L945: inside <svg><foreignObject> (HTML integration point), nested
-        # HTML <title> is silent under HTML5.
+        # L945: _process forwards in_svg across nested <html> children inside <svg>.
         doc_l945 = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<html xmlns="{X}"><div><html xmlns="{X}"><title>DeepSvgTitle</title></html></div></html>'
             '</foreignObject></svg><p>Body.</p></body></html>')
         raw_l945 = make_epub('', media_type='text/html', raw_document=doc_l945, toc_links=[])
         _, segs_l945, _ = get_xhtml_segments(raw_l945, get_spine_documents(raw_l945)[4][0]['path'])
-        self.assertEqual(['body'], get_normalized_words(' '.join(s['text'] for s in segs_l945)))
-        # L949 & L955: inside <svg><foreignObject>, HTML <title> is silent under HTML5,
-        # so <blockquote> segments its <p> child and <section> with only <title> is silent.
+        self.assertEqual(['deepsvgtitle', 'body'], get_normalized_words(' '.join(s['text'] for s in segs_l945)))
+        # L949: _process forwards in_svg to _has_direct_text on a non-span-wrapped block (<blockquote>).
         bq_root = ET.fromstring(
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<blockquote xmlns="{X}"><html xmlns="{X}"><title>QuoteTitle</title></html><p>P.</p></blockquote>'
             '</foreignObject></svg></body></html>')
         segs_l949 = _get_flow_segments(bq_root, bq_root, True, False, _EXCLUDE_METADATA)
         self.assertEqual(1, len(segs_l949))
-        self.assertEqual(f'{{{X}}}p', segs_l949[0]['element'].tag)
-        self.assertEqual('P.', segs_l949[0]['text'])
+        self.assertEqual(f'{{{X}}}blockquote', segs_l949[0]['element'].tag)
+        self.assertIn('QuoteTitle', segs_l949[0]['text'])
+        # L955: _process forwards el_in_svg on _BLOCK without block descendants (container child <section>).
         sec_root = ET.fromstring(
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<p xmlns="{X}"><section><html xmlns="{X}"><title>InContainer</title></html></section></p>'
             '</foreignObject></svg></body></html>')
         segs_l955 = _get_flow_segments(sec_root, sec_root, True, False, _EXCLUDE_METADATA)
-        self.assertEqual([], [s['text'] for s in segs_l955])
-        # L959 & L1193: HTML <title> inside <svg><foreignObject> stays silent under HTML5.
+        self.assertEqual(['InContainer'], [s['text'] for s in segs_l955])
+        self.assertTrue(segs_l955[0].get('in_svg'))
+        # L959: _process forwards in_svg when recursing through a block container with block descendants.
         doc_l959 = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<div xmlns="{X}"><p><html xmlns="{X}"><title>InDivP</title></html></p></div>'
             '</foreignObject></svg></body></html>')
         raw_l959 = make_epub('', media_type='text/html', raw_document=doc_l959, toc_links=[])
         _, segs_l959, _ = get_xhtml_segments(raw_l959, get_spine_documents(raw_l959)[4][0]['path'])
-        self.assertEqual([], get_normalized_words(' '.join(s['text'] for s in segs_l959)))
+        self.assertEqual(['indivp'], get_normalized_words(' '.join(s['text'] for s in segs_l959)))
+        # L1193 & L1201: get_xhtml_segments propagates in_svg through <foreignObject> to _has_mixed_flow.
         doc_l1193 = (
             f'<html xmlns="{X}"><body><svg xmlns="{svg}"><foreignObject>'
             f'<div xmlns="{X}"><html xmlns="{X}"><title>MixSvgTitle</title></html><p>P.</p></div>'
@@ -4044,8 +4046,8 @@ class EpubStructureTests(unittest.TestCase):
         raw_l1193 = make_epub('', media_type='text/html', raw_document=doc_l1193, toc_links=[])
         root_l1193, segs_l1193, _ = get_xhtml_segments(raw_l1193, get_spine_documents(raw_l1193)[4][0]['path'])
         div_l1193 = root_l1193.find(f'.//{{{X}}}div')
-        self.assertEqual([f'{{{X}}}title', f'{{{X}}}p'], [c.tag for c in div_l1193])
-        self.assertEqual(['p'], get_normalized_words(' '.join(s['text'] for s in segs_l1193)))
+        self.assertEqual([f'{{{X}}}p', f'{{{X}}}p'], [c.tag for c in div_l1193])
+        self.assertEqual(['mixsvgtitle', 'p'], get_normalized_words(' '.join(s['text'] for s in segs_l1193)))
 
     def test_readalong_edge_round4_unicode_toc_href_and_h37(self):
         """Preserve live Unicode-only TOC hrefs (U+00A0/U+2003) while refusing ASCII-blank hrefs (F1 & H37)."""
