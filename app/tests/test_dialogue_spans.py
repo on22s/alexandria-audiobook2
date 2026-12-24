@@ -9498,6 +9498,7 @@ class CjkReportingTagIssues3869And3202Tests(unittest.TestCase):
             "我说。", "你说。", "我们说。", "听说。", "据说。", "别说。", "门关上了。",
             "慢慢说。", "老實說。", "快点回答！", "下水道。", "新闻报道。",
             "法律顾问。", "民间传说。", "曾经说。", "她对我说。",
+            "哭着说。", "早知道。", "孔孟之道。",
             "とりあえずは答えた。", "ともだちが答えた。", "となりが答えた。",
             "としよりが言った。", "とくにかれが答えた。", "と私たちは答えた。",
             "と僕たちは言った。", "と花子はそうは言った。", "と言った。",
@@ -9505,6 +9506,78 @@ class CjkReportingTagIssues3869And3202Tests(unittest.TestCase):
             with self.subTest(non_tag=non_tag):
                 self.assertFalse(dialogue_spans.is_quote_reporting_tag(non_tag))
                 self.assertFalse(dialogue_spans._has_reporting_clause(non_tag))
+
+
+class StraightQuoteEdgeGuardTests(unittest.TestCase):
+    """Listener-visible guard tests covering every edge branch of straight-quote depth and CJK spacing."""
+
+    def test_spaced_quotes_with_three_to_one_unspaced_edges_stay_spaced(self):
+        # 3 unspaced line edges vs 1 spaced line edge (<= 4x) keeps spacing == 0 so
+        # spaced non-CJK quotations do not flip speech and narration (#3871).
+        text = (
+            'ก"ข"\n'
+            'ค"ง"\n'
+            'จ"ฉ"\n\n'
+            'เขาพูด" สวัสดี "เธอตอบ" ลาก่อน "แล้วไป\n'
+            '" ไปเถอะ "เขาว่า'
+        )
+        self.assertEqual(
+            ["ข", "ง", "ฉ", "สวัสดี", "ลาก่อน", "ไปเถอะ"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_spaced_cjk_lookback_scans_past_three_punctuation_and_newline_chars(self):
+        # Even when spacing < 0 (9 unspaced vs 2 spaced edges), scanning back up to
+        # 4 chars past `——\n` finds CJK context before a spaced quote before Latin text.
+        text = (
+            '他说"甲"\n她说"乙"\n他说"丙"\n她说"丁"\n他说"戊"\n'
+            '她说"己"\n他说"庚"\n她说"辛"\n他说"壬"\n\n'
+            '他说——\n" 男子需要的\n很少。 "Tom走了。她答……\n" 好的。 "Tom笑了。'
+        )
+        self.assertEqual(
+            ["男子需要的\n很少。", "好的。"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")][-2:],
+        )
+
+    def test_cjk_fullstop_followed_by_space_and_quote_closes_speech(self):
+        text = '他说："好． "鳳姐道，可以。"'
+        self.assertEqual(["好．"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_hard_wrapped_cjk_opener_stays_neutral_and_keeps_following_quote(self):
+        text = '他说 "一\n写着是"\n贾氏宗祠。"'
+        self.assertEqual(["贾氏宗祠。"], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_post_nested_paragraph_ending_on_closer_does_not_reopen_next_paragraph(self):
+        text = '"He cried, "Come back!"\n\n"Next speaker," she said.'
+        self.assertEqual(
+            ['He cried, "Come back!', "Next speaker,"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_nested_quote_cannot_cross_a_blank_line(self):
+        text = '"He started, "Wait a minute.\n\n" and left."'
+        self.assertEqual(
+            ['Wait a minute.\n\n" and left.'],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_closer_shaped_stray_marks_do_not_pair_across_crlf_break(self):
+        text = 'a." a." a." \r\na." '
+        self.assertEqual(["a."], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+
+    def test_exact_neutral_tie_prefers_same_line_pair_over_cross_line_pair(self):
+        text = 'He said, "unclosed\nline two x"foo"y end. Also "Done," she said.'
+        self.assertEqual(
+            ["foo", "Done,"],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
+
+    def test_nested_question_mark_reply_opens_depth_two_instead_of_closing_outer_speech(self):
+        text = '"He asked me "?" and waited." "Yes."'
+        self.assertEqual(
+            ['He asked me "?" and waited.', "Yes."],
+            [text[a:b] for a, b in spoken_spans(text, "paired_quotes")],
+        )
 
 
 

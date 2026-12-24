@@ -2618,7 +2618,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             # `著"□` or `問"那`: glued CJK before a non-space non-stop is neutral.
                             return _SHAPE_NEUTRAL
                         if after_ch in "\r\n":
-                            nxt = position + (2 if text.startswith("\r\n", position + 1) else 1)
+                            nxt = position + (3 if text.startswith("\r\n", position + 1) else 2)
                             if nxt < len(text) and _UNSPACED.match(text, nxt):
                                 # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
                                 return _SHAPE_NEUTRAL
