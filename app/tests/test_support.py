@@ -682,7 +682,7 @@ def _start_adapter_fixture_child(context, payload, args, deadline, attempt):
     return process
 
 
-def start_adapter_fixture_process(target, *args, startup_timeout=60):
+def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS):
     """Start a real adapter worker process; bound imports separately from work.
 
     Full-suite discovery followed by a cold Windows spawn can spend over ten
