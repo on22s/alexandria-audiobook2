@@ -566,6 +566,7 @@ class TestInventoryTests(unittest.TestCase):
             shutil.copyfile(app / 'skip_registry.py', root / 'skip_registry.py')
             shutil.copyfile(Path(__file__), root / 'tests/test_inventory.py')
             shutil.copyfile(Path(__file__).with_name('test_support.py'), root / 'tests/test_support.py')
+            shutil.copyfile(Path(__file__).with_name('lock_watch.py'), root / 'tests/lock_watch.py')
             (root / 'tests/test_small.py').write_text('import unittest\nclass Small(unittest.TestCase):\n def test_small(self): pass\n')
             (root / 'tests/test_heavy.py').write_text('import torch\n')
             inventory = root / 'tests/unit_test_inventory.json'
