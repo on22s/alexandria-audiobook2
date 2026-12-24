@@ -36,6 +36,13 @@ from api_test_support import use_private_cpu_fixture_lock
 logger = logging.getLogger(__name__)
 
 
+# How long a test waits for something that must happen before it calls it a hang.
+# The wait ends when the event happens, so a passing test never needs this time.
+# It is long because a process that starts in 1 s on an idle computer needed
+# 10 s at a load of 47 (#3969). Don't use it to measure speed.
+HANG_SECONDS = 90
+
+
 @contextmanager
 def capture_script_worker_starts(callback=None):
     """Run real owner adoption and join each thread before fixture teardown."""

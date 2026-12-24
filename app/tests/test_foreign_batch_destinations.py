@@ -10,15 +10,18 @@ from unittest.mock import patch
 from routers import script
 from review_script import _checkpoint_path
 from tests import test_saved_destination_ownership as fixtures
+from tests.test_support import HANG_SECONDS
 
 
-SAVE_IN_FOREIGN_SERVER = '''import json,sys
+SAVE_IN_FOREIGN_SERVER = '''import faulthandler,json,sys
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import core
 from routers import scripts_library as library
 from utils import file_lock
+# The imports are done: a save that hangs from here on prints where it hangs.
+faulthandler.dump_traceback_later(30,exit=True)
 root=Path(sys.argv[1]);name=sys.argv[2]
 for module in (core,library):
  module.DATA_DIR=str(root);module.SCRIPTS_DIR=str(root/'scripts')
@@ -34,7 +37,7 @@ with TestClient(api) as client:
 class ForeignBatchDestinationTests(unittest.TestCase):
     def save_in_foreign_server(self, root, name):
         result = subprocess.run([sys.executable, '-c', SAVE_IN_FOREIGN_SERVER, str(root), name],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout.splitlines()[-1])
 
@@ -45,7 +48,7 @@ class ForeignBatchDestinationTests(unittest.TestCase):
             checkpoint = Path(_checkpoint_path(str(root / 'scripts/book.json')))
             background = fixture.start(('book', 'second'), dedupe_speakers=True,
                                        find_nicknames=True, bidirectional=True)
-            observations, snapshots, passes = [], [], []
+            observations, snapshots, passes, failures = [], [], [], []
             def stream(command, *_args, **_kwargs):
                 if not any(str(arg).endswith('review_script.py') for arg in command):
                     return 0, []
@@ -59,13 +62,20 @@ class ForeignBatchDestinationTests(unittest.TestCase):
                     self.assertEqual([('book', 'fwd'), ('second', 'fwd')], passes)
                     before = helper.artifacts(root)
                     for name in ('book', 'distinct'):
-                        observations.append(self.save_in_foreign_server(root, name))
+                        try:
+                            observations.append(self.save_in_foreign_server(root, name))
+                        except (AssertionError, subprocess.TimeoutExpired) as error:
+                            failures.append(error)
+                            raise
                     after = {name: data for name, data in helper.artifacts(root).items()
                              if not name.startswith('distinct.')}
                     snapshots.append((before, after))
                 return 0, fixtures.CLEAN
             with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
+            # The review worker logs only that the task failed, so name the cause here.
+            if failures:
+                raise failures[0]
             self.assertEqual([('book', 'fwd'), ('second', 'fwd'),
                               ('second', 'bwd'), ('book', 'bwd')], passes)
             self.assertEqual([True, True], [row['unlocked_book'] for row in observations])

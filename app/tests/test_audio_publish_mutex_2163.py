@@ -29,7 +29,7 @@ import project
 from audio_generation_owner import AudioGenerationCancelled
 from project import ProjectManager
 from routers import editor
-from tests.test_support import use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 
 
 def _m4b_settlement_ok(outcome):
@@ -594,7 +594,6 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             ledger_path = Path(root) / scope_exports.PUBLICATIONS_FILE
             prior_ledger = ledger_path.read_bytes()
             self.assertIsNone(scope_exports.read_publication_journal(root))
-            at_lstat = threading.Event()
             released = threading.Event()
             seen = []
             class FakeOs(types.ModuleType):
@@ -607,8 +606,11 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                     raise error
                 def lstat(self, path):
                     seen.append('lstat')
-                    at_lstat.set()
-                    assert released.wait(8), 'lstat never released'
+                    # The publication is here: cancel now, instead of from a
+                    # thread that must guess how long the merge needs.
+                    if watcher.ident is None:
+                        watcher.start()
+                    assert released.wait(30), 'cancel got no answer during the publication'
                     return os.stat(path)
             class Api:
                 def ReplaceFileW(self, *args):
@@ -621,7 +623,6 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 except BaseException as exc:
                     outcome['exc'] = exc
             def cancel():
-                assert at_lstat.wait(10), 'publication never reached lstat'
                 outcome['reply'] = client.post('/api/merge_m4b/cancel').json()
                 released.set()
             writer = threading.Thread(target=publish)
@@ -629,15 +630,15 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             with patch.object(eio, 'os', FakeOs('os')), \
                  patch.object(eio, '_windows_api', lambda: Api()), \
                  patch.object(editor, 'project_manager', manager):
-                watcher.start()
                 writer.start()
                 try:
-                    writer.join(20)
-                    watcher.join(20)
+                    writer.join(HANG_SECONDS)
                 finally:
                     released.set()
-            self.assertFalse(writer.is_alive())
-            self.assertFalse(watcher.is_alive())
+            self.assertFalse(writer.is_alive(), 'the merge did not finish')
+            self.assertIn('lstat', seen, f'the publication never reached lstat: {outcome}')
+            watcher.join(HANG_SECONDS)
+            self.assertFalse(watcher.is_alive(), 'the cancel request did not finish')
             self.assertEqual({'status': 'cancelling'}, outcome.get('reply'))
             self.assertEqual(2, len([event for event in seen if event == 'lstat']))
             self.assertNotIn('ReplaceFileW', seen)
@@ -809,29 +810,26 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
         with case.fixture() as (root, manager, states, client, token):
             target = root / 'cloned_audiobook.mp3'
             target.write_bytes(b'previous MP3')
-            entered, attempted, answered = (threading.Event() for _ in range(3))
+            answered = threading.Event()
             observed = {}
             def cancel():
-                assert entered.wait(8)
-                attempted.set()
                 observed['reply'] = client.post('/api/cancel_audio').json()
                 answered.set()
             real = project_scope_exports.publish_export_with_receipt
             def gate(*args, **kwargs):
-                entered.set()
-                assert attempted.wait(4)
-                observed['ack_before_io'] = answered.wait(.8)
+                # The merge is here: cancel now, instead of from a thread that
+                # must guess how long the merge needs.
+                worker.start()
+                observed['ack_before_io'] = answered.wait(30)
                 return real(*args, **kwargs)
             worker = threading.Thread(target=cancel)
             with patch.object(project_scope_exports, 'publish_export_with_receipt', gate):
-                worker.start()
-                try:
-                    self.assertEqual(200, case.merge(client, {}).status_code)
-                finally:
-                    worker.join(8)
-            self.assertFalse(worker.is_alive())
+                self.assertEqual(200, case.merge(client, {}).status_code)
+            self.assertIn('ack_before_io', observed, 'the merge never reached its receipt write')
+            worker.join(HANG_SECONDS)
+            self.assertFalse(worker.is_alive(), 'the cancel request did not finish')
+            self.assertTrue(observed['ack_before_io'], 'cancel got no answer before the receipt write')
             self.assertEqual({'status': 'cancelling'}, observed['reply'])
-            self.assertTrue(observed['ack_before_io'])
             self.assertEqual(b'previous MP3', target.read_bytes())
             self.assertIn('Merge cancelled', '\n'.join(states['audio']['logs']))
             self.assertNotIn('Merge complete', '\n'.join(states['audio']['logs']))
@@ -844,14 +842,22 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             manager = media.M4BExportQualityTests().fixture(root)
             output = Path(root) / 'audiobook.m4b'
             output.write_bytes(b'prior')
-            entered = threading.Event()
-            release = threading.Event()
+            answered = threading.Event()
+            observed = {}
             errors = []
             original = ExportSourceSnapshot._require_publication_current
+            def cancel():
+                observed['status'] = client.post('/api/merge_m4b/cancel').status_code
+                observed['cancel'] = states['m4b_export']['cancel']
+                answered.set()
+            canceller = threading.Thread(target=cancel)
             def held(snapshot, *args):
                 original(snapshot, *args)
-                entered.set()
-                assert release.wait(5), 'publication hook never released'
+                # The publication is here: cancel now, instead of from a thread
+                # that must guess how long the merge needs.
+                if canceller.ident is None:
+                    canceller.start()
+                assert answered.wait(30), 'cancel got no answer during the publication'
             def publish():
                 try:
                     response = client.post('/api/merge_m4b', json={})
@@ -862,16 +868,12 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                  patch.object(ExportSourceSnapshot, '_require_publication_current', held):
                 worker = threading.Thread(target=publish)
                 worker.start()
-                try:
-                    self.assertTrue(entered.wait(10))
-                    self.assertEqual(200, client.post('/api/merge_m4b/cancel').status_code)
-                    self.assertTrue(states['m4b_export']['cancel'])
-                finally:
-                    release.set()
-                    worker.join(10)
-            self.assertFalse(worker.is_alive())
+                worker.join(HANG_SECONDS)
+            self.assertFalse(worker.is_alive(), 'the merge did not finish')
             self.assertEqual([], errors)
-            self.assertTrue(entered.is_set())
+            self.assertTrue(answered.is_set(), 'the merge never reached its final source check')
+            self.assertEqual(200, observed['status'])
+            self.assertTrue(observed['cancel'])
             self.assertEqual(b'prior', output.read_bytes())
             self.assertEqual('cancelled', states['m4b_export']['result'].get('status'))
 
