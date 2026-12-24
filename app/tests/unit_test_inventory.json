@@ -3378,7 +3378,8 @@
     "tests.test_cast_identity_collision_ui.CastIdentityCollisionUiTests.test_loaded_and_saved_cast_rows_render_escaped_and_clear_on_clean_load"
   ]
   , "test_cast_identity_graph": [
-    "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rule_4_description_or_title_joins_nobody_without_evidence"
+    "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_random_whole_book_builds_never_refused_at_save"
+    , "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rule_4_description_or_title_joins_nobody_without_evidence"
     , "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rule_5_graph_order_independence"
     , "tests.test_cast_identity_graph.CastIdentityGraphPropertyTests.test_rules_1_2_3_6_on_incremental_builds"
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3796_cjk_descriptions_never_taken_for_names_even_when_frequent"
@@ -3389,7 +3390,14 @@
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3828_no_chance_join_through_character_with_own_row"
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_3850_and_3851_titles_under_shared_description"
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_biconnected_conflict_breaker_removes_only_conflict_paths"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_h1_shared_title_pair_never_refused_at_save_and_no_phantom_row"
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_held_out_multilingual_cases"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_l2_five_surviving_mutants_killed"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_l4_whole_book_closed_group_never_loses_valid_alias"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_m1_shared_name_with_named_claimant_gets_no_phantom_row"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_m2_title_pair_and_description_chain_are_order_independent"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_m3_two_people_answer_is_never_undone"
+    , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_m4_names_with_small_first_letter_are_names"
     , "tests.test_cast_identity_graph.CastIdentityGraphRegressionTests.test_rule_7_old_saved_cast_and_partial_state_remain_compatible"
   ]
   , "test_cast_label_warnings": [
