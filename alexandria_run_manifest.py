@@ -336,6 +336,8 @@ def get_saved_work(directory):
         return None
     except OSError:
         return SavedWork(directory, None, 0)  # It can hold work, so no run may delete it.
+    if not os.access(directory, os.R_OK | os.W_OK | os.X_OK):
+        return SavedWork(directory, None, 0)  # Its names can be read, but no run can work in it.
     try:
         manifest = get_manifest(directory) or {}
     except (RunStateError, OSError):
