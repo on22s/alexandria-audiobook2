@@ -1881,3 +1881,4 @@ trained on.
 - [Qwen3-TTS](https://github.com/Qwen/Qwen3-TTS): Apache License 2.0, Alibaba Qwen Team
 - [Qwen3](https://huggingface.co/Qwen) and [Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B): Apache License 2.0
 - [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp): MIT
+- [selectolax](https://github.com/rushter/selectolax) (MIT) with bundled [Lexbor](https://github.com/lexbor/lexbor) (Apache License 2.0)

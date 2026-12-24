@@ -710,6 +710,15 @@ The page loads these files from `app/static/vendor/`. `app/static/vendor/provena
 
 ---
 
+## Runtime HTML5 parser
+
+| Library | Version | Licence | Source |
+|---|---|---|---|
+| [selectolax](https://github.com/rushter/selectolax) | 1.0.2 | MIT | https://github.com/rushter/selectolax (tag `v1.0.2`) |
+| [Lexbor](https://github.com/lexbor/lexbor) (bundled in `selectolax`) | 3.1.0 | Apache-2.0 | https://github.com/lexbor/lexbor (submodule commit `f4cbbcd9`) |
+
+---
+
 ## Fonts for the PC-98 themes
 
 The PC-98 Light and PC-98 Dark themes (#3490) bundle two 16-dot bitmap-based fonts locally under `app/static/vendor/`, recorded in `app/static/vendor/provenance.json`.
