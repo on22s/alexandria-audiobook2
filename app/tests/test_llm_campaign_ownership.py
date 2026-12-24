@@ -108,7 +108,9 @@ if p.exists():
 with (r/'stops').open('a') as f: f.write('stopped\\n')
 raise SystemExit(4 if os.environ.get('FIXTURE_CLEANUP_FAIL') == '1' else 0)
 ''' % str(Path(REPO) / 'app'))
-        self.env.update(ALLOW_DIRTY_TREE='1', REQUIRE_LLM='1',
+        # A chain waits 90 s for the memory of the card and then goes on. Here it waits longer
+        # than a test does, so a release that nobody sees still ends the test.
+        self.env.update(ALLOW_DIRTY_TREE='1', REQUIRE_LLM='1', STAGE_VRAM_WAIT='600',
                         LLM_PREFLIGHT_PYTHON=sys.executable)
         # These campaigns commit their measured artifacts between GPU stages.
         # Use a real disposable repository rather than hiding Git failures.

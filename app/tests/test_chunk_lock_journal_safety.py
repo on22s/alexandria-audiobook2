@@ -369,7 +369,8 @@ def observe_book_wait(module):
     Before that point the code may hold the GPU mutex for a short check, so a test
     must not look at the mutex earlier. The app gives up on the book after 0.25 s.
     A busy computer can need longer to look and release the book, and these tests
-    check the order of the locks, not that limit, so the limit here is long.
+    check the order of the locks, not that limit, so 0.25 s is 180 s here. Code that
+    does not wait at all (0 s) still gives up at once.
     """
     reached, real_book = threading.Event(), module.ensure_book_state
 
@@ -378,7 +379,8 @@ def observe_book_wait(module):
         # Set this when the code enters the lock, not when it only asks for one:
         # it may take the GPU mutex between the two.
         reached.set()
-        with real_book(*args, **{**kwargs, 'timeout': HANG_SECONDS}) as state:
+        wait = kwargs.get('timeout', 10) * HANG_SECONDS / 0.25
+        with real_book(*args, **{**kwargs, 'timeout': wait}) as state:
             yield state
 
     with patch.object(module, 'ensure_book_state', observed_book):
@@ -406,7 +408,7 @@ class CancelLockOrderTests(unittest.TestCase):
                                       daemon=True)
             cancel.start()
             try:
-                self.assertTrue(cancel_reached_book.wait(30), 'cancel never reached the book journal')
+                self.assertTrue(cancel_reached_book.wait(HANG_SECONDS), 'cancel never reached the book journal')
                 cancel.join(0.1)  # It must still wait; code that doesn't wait ends here.
                 self.assertTrue(cancel.is_alive(), 'cancel finished while the book was held')
                 self.assertFalse(editor._gpu_lock.locked(),
@@ -825,7 +827,7 @@ class FencedSettingsLockOrderTests(unittest.TestCase):
                 clearer = threading.Thread(target=clear, daemon=True)
                 clearer.start()
                 try:
-                    self.assertTrue(clear_reached_book.wait(30), 'cache clear never reached the book')
+                    self.assertTrue(clear_reached_book.wait(HANG_SECONDS), 'cache clear never reached the book')
                     clearer.join(0.1)  # It must still wait; code that doesn't wait ends here.
                     self.assertTrue(clearer.is_alive(), 'cache clear finished while the book was held')
                     self.assertFalse(core._gpu_lock.locked(),

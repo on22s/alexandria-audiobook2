@@ -15,7 +15,7 @@ import core
 from book_state_transaction import ensure_book_state
 from routers import editor
 from project import ProjectManager
-from tests.test_support import HANG_SECONDS, iterate_until_hang, use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 
 
 class EditorWorkerIoTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                  patch.object(editor, 'schedule_claimed_background_task'), patch.object(editor, 'REPORTS_DIR', str(reports)), \
                  patch.object(editor, 'SCRIPTS_DIR', str(scripts)), patch.object(editor, 'AUDIOBOOK_PATH', str(book)), \
                  patch.object(editor, 'M4B_PATH', str(root / 'absent.m4b')), patch.object(editor, 'process_state', state):
-                for label, method, url, data, owner, name in iterate_until_hang(cases):
+                for label, method, url, data, owner, name in cases:
                     with self.subTest(operation=label):
                         if label == "restore":
                             data = {"at_index": 1, "chunk": self.deleted_response["deleted"],

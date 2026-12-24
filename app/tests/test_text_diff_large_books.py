@@ -87,19 +87,21 @@ class LargeBookDiffTests(unittest.TestCase):
             self.assertEqual(before,(source.read_bytes(),active.read_bytes()))
 
     def test_actual_native_100000_word_diff_keeps_three_edits_within_deadline(self):
-        program = '''import json,time
+        program = '''import json,unittest
+from tests.test_support import assert_linear_time
 from text_diff import word_diff
-source=['red','blue','green','gold','white']*20000
-changed=source.copy();changed[75003]='scarlet';changed.insert(50002,'extra');del changed[20001]
-entries=[{'text':' '.join(changed[i:i+500])} for i in range(0,len(changed),500)]
-started=time.monotonic();result=word_diff(' '.join(source),entries)
-print(json.dumps({'elapsed':time.monotonic()-started,'result':result}))
+results=[]
+def get_books(count):
+ source=['red','blue','green','gold','white']*(count//5)
+ changed=source.copy();changed[count*3//4+3]='scarlet';changed.insert(count//2+2,'extra');del changed[count//5+1]
+ return ' '.join(source),[{'text':' '.join(changed[i:i+500])} for i in range(0,len(changed),500)]
+assert_linear_time(unittest.TestCase(),lambda books:results.append(word_diff(*books)),get_books,25000)
+print(json.dumps(results[-1]))
 '''
         completed=subprocess.run([sys.executable,'-c',program],capture_output=True,text=True,timeout=HANG_SECONDS)
         self.assertEqual(0,completed.returncode,completed.stderr)
-        measured=json.loads(completed.stdout);result=measured['result']
+        result=json.loads(completed.stdout)
         self.assertEqual((100000,100000),tuple(result['totals'][k] for k in ('source_words','script_words')))
         self.assertEqual((1,1,1),tuple(result['totals'][k] for k in ('deleted','inserted','replaced')))
         self.assertEqual(3,len(result['hunks']))
-        self.assertLess(measured['elapsed'],5)
         self.assertEqual({100,150},{h['entry_index'] for h in result['hunks'] if h['kind']!='delete'})

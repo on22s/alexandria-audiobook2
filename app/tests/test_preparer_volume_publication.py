@@ -21,7 +21,7 @@ import alexandria_zip_publication as publication
 import alexandria_batch_processor as batch
 import corpus_run_report as corpus
 from tools.voice_lab import batch_train_lora as training
-from tests.test_support import HANG_SECONDS, iterate_until_hang, skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 
 class VolumePublicationTests(unittest.TestCase):
@@ -223,7 +223,7 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
         self.assertEqual(73, result.returncode, result.stdout + result.stderr)
 
     def test_owned_process_death_at_publication_phases_is_fenced_and_recovers_old_set(self):
-        for phase in iterate_until_hang(('backup', 'new', 'manifest')):
+        for phase in ('backup', 'new', 'manifest'):
             with self.subTest(phase=phase):
                 self.crash(phase)
                 with self.assertRaisesRegex(publication.ZipPublicationError, 'recovery'):
@@ -286,7 +286,7 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
         self.run_recovery_faults(('symlink',))
 
     def run_recovery_faults(self, faults):
-        for fault in iterate_until_hang(faults):
+        for fault in faults:
             with self.subTest(fault=fault):
                 self.crash()
                 journal = Path(str(self.output) + publication.JOURNAL_SUFFIX)

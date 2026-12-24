@@ -17,7 +17,7 @@ from routers import lora
 from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
                                 ensure_adapter_fixture_context)
 from utils import file_lock
-from tests.test_support import HANG_SECONDS, iterate_until_hang
+from tests.test_support import HANG_SECONDS
 
 # An isolated saved source can reproduce the old defect without editing the tree.
 if os.environ.get("PROMOTION_BASELINE_FILE"):
@@ -171,7 +171,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             self.assert_no_journal(models)
 
     def test_promotion_crashes_recover_exact_old_or_durably_committed_bundle(self):
-        for point in iterate_until_hang(("original", "first", "second", "manifest", "receipt", "committed")):
+        for point in ("original", "first", "second", "manifest", "receipt", "committed"):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, source, _gates, backups = fixture
                 before = _files(models); original_source = _files(source)
@@ -202,7 +202,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                 self.assert_no_journal(models)
 
     def test_rollback_crashes_preserve_pre_rollback_bundle_until_commit(self):
-        for point in iterate_until_hang(("original", "first", "second", "manifest", "committed")):
+        for point in ("original", "first", "second", "manifest", "committed"):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, _source, _gates, backups = fixture
                 original_manifest = (models / "manifest.json").read_bytes()
@@ -302,7 +302,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
 
 
     def test_interrupted_recovery_and_terminal_cleanup_are_repeatable(self):
-        for point in iterate_until_hang(("adapter", "manifest", "receipt", "terminal", "cleanup")):
+        for point in ("adapter", "manifest", "receipt", "terminal", "cleanup"):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, _source, _gates, backups = fixture
                 before = _files(models)

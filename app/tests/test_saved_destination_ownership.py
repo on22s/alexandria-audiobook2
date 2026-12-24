@@ -266,18 +266,13 @@ class SavedDestinationOwnershipTests(unittest.TestCase):
             self.assertEqual((root / 'annotated_script.json').read_bytes(), (root / 'scripts/book.json').read_bytes())
 
     def test_foreign_save_observes_active_review_file_lock(self):
-        code = '''import asyncio,faulthandler,json,sys
+        code = '''import asyncio,json,sys
 from contextlib import contextmanager
 from pathlib import Path
+import tests  # so that a lock it gives up on fails this test
 import core
 from routers import scripts_library as lib
 from utils import file_lock
-# The imports are done: a save that hangs from here on prints where it hangs.
-faulthandler.dump_traceback_later(60,exit=True)
-# A save waits up to 10 s for another save, but a review must refuse it at once. Without
-# that limit, a save that waits for the review hangs here instead of refusing late.
-available=core.ensure_task_resources_available
-core.ensure_task_resources_available=lambda *args,**kwargs:available(*args,**{**kwargs,'mutation_timeout':1000})
 root=Path(sys.argv[1])
 for module in (core,lib):
  module.DATA_DIR=str(root);module.SCRIPTS_DIR=str(root/'scripts')
@@ -290,26 +285,19 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
 '''
         with self.fixture() as (root, client, states, helper):
             before = helper.artifacts(root)
-            observed, failures = [], []
+            observed = []
             background = self.start()
             def stream(*_args, **_kwargs):
                 for name in ('book', 'distinct'):
-                    try:
-                        process = subprocess.run([sys.executable, '-c', code, str(root), name],
-                                                 capture_output=True, text=True, timeout=HANG_SECONDS)
-                        self.assertEqual(0, process.returncode, process.stderr)
-                    except (AssertionError, subprocess.TimeoutExpired) as error:
-                        failures.append(error)
-                        raise
+                    process = subprocess.run([sys.executable, '-c', code, str(root), name],
+                                             capture_output=True, text=True, timeout=HANG_SECONDS)
+                    self.assertEqual(0, process.returncode, process.stderr)
                     observed.append(json.loads(process.stdout.splitlines()[-1])['status'])
                 self.assertEqual(before, {name: value for name, value in helper.artifacts(root).items()
                                           if not name.startswith('distinct.')})
                 return 0, CLEAN
             with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
-            # The review worker logs only that the task failed, so name the cause here.
-            if failures:
-                raise failures[0]
             self.assertEqual([409, 200], observed)
 
     def test_save_waits_for_real_generation_launch_without_holding_task_mutex(self):

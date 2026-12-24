@@ -71,7 +71,7 @@ stage_summary fixture
     def test_real_timer_expiry_stops_worker_and_keeps_original_timeout_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);pidfile=root/'pid'
-            code=f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(30)'
+            code=f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(300)'
             script=f'''set -uo pipefail
 source {shlex.quote(str(LIB))}
 STAGE_LOG_DIR={shlex.quote(tmp)}

@@ -65,3 +65,8 @@ if not _is_inherited_test_gpu_lock():
     os.environ[_TEST_GPU_LOCK_MARKER] = '1'
     if 'experiments.gpu_guard' in sys.modules:
         sys.modules['experiments.gpu_guard'].default_lock.cache_clear()
+
+# Fail every test in which the app gave up on a lock (#3969).
+from tests import lock_watch
+
+lock_watch.install()

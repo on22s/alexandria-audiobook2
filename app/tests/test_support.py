@@ -11,6 +11,7 @@ it raises SkipTest when fork is unavailable. Consumers opt in separately.
 
 from contextlib import ExitStack, contextmanager, nullcontext
 import functools
+import gc
 from http.server import BaseHTTPRequestHandler
 import inspect
 import json
@@ -32,29 +33,43 @@ import uuid
 from unittest.mock import patch
 
 from api_test_support import use_private_cpu_fixture_lock
+from tests.lock_watch import HANG_SECONDS
 
 
 logger = logging.getLogger(__name__)
 
 
-# How long a test waits for something that must happen before it calls it a hang.
-# The wait ends when the event happens, so a passing test never needs this time.
-# One helper process took 19 s at a load of 47 and 32 s on a third of a processor
-# core (#3969), and this is over five times that. Don't use it to measure speed.
-HANG_SECONDS = 180
+def get_cpu_seconds(call):
+    """Return the CPU time of call(), which other programs hardly change.
 
-
-def iterate_until_hang(cases):
-    """Yield the cases of a loop, but end the test at a case that took HANG_SECONDS.
-
-    A fault that hangs every case would otherwise hold the test for HANG_SECONDS
-    times the number of cases, and CI could stop the job before it reports.
+    The garbage collector stays off: a full collection takes longer the more a test
+    process holds, and it would count for the call during which it happens to run.
     """
-    for case in cases:
-        started = time.monotonic()
-        yield case
-        if time.monotonic() - started >= HANG_SECONDS:
-            raise AssertionError(f'{case!r} hung, so the cases after it did not run')
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        started = time.process_time()
+        call()
+        return time.process_time() - started
+    finally:
+        if was_on:
+            gc.enable()
+
+
+def assert_linear_time(case, read, get_text, count):
+    """Fail if read() takes far longer than four times as long for four times the text.
+
+    It takes 4 times as long if its time is linear, 16 times if it is quadratic, and 8
+    times is the limit. A number of seconds would be a limit for the computer instead.
+    """
+    text, long_text = get_text(count), get_text(4 * count)
+    small = large = float('inf')
+    for _ in range(3):   # a disturbed run is only ever slower
+        small = min(small, get_cpu_seconds(lambda: read(text)))
+        large = min(large, get_cpu_seconds(lambda: read(long_text)))
+        if large < 8 * small + .05:
+            return
+    case.fail(f'{small:.3f} s became {large:.3f} s for four times the text')
 
 
 def keep_html5_helper():
@@ -1252,16 +1267,20 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
 
 
 class FixtureCapabilityTests(unittest.TestCase):
-    def test_a_loop_ends_with_an_error_at_the_case_that_hung(self):
+    def test_growth_and_not_the_speed_of_the_computer_decides_about_linear_time(self):
         from types import SimpleNamespace
-        # Two slow cases take longer than the limit together, but not each.
-        clock = iter([0, HANG_SECONDS - 1, 200, 199 + HANG_SECONDS, 500, 500 + HANG_SECONDS, 900, 900])
-        seen = []
-        with patch(__name__ + '.time', SimpleNamespace(monotonic=lambda: next(clock))), \
-                self.assertRaisesRegex(AssertionError, "'hangs' hung"):
-            for case in iterate_until_hang(['slow', 'slow too', 'hangs', 'never reached']):
-                seen.append(case)
-        self.assertEqual(['slow', 'slow too', 'hangs'], seen)
+        for power, seconds, disturbed in ((1, .001, 0), (1, 1, 0), (1, 1, 900), (2, .001, 0), (2, 1, 0)):
+            now, delays = [0], [0, disturbed]
+            def read(text, now=now, delays=delays, power=power, seconds=seconds):
+                now[0] += seconds * (len(text) / 5) ** power + (delays.pop() if delays else 0)
+            with self.subTest(power=power, seconds=seconds, disturbed=disturbed), \
+                    patch(__name__ + '.time', SimpleNamespace(process_time=lambda now=now: now[0])):
+                if power == 1:
+                    assert_linear_time(self, read, 'word '.__mul__, 10)
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'for four times the text'):
+                        assert_linear_time(self, read, 'word '.__mul__, 10)
+                self.assertTrue(gc.isenabled())
 
     def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
         from types import SimpleNamespace

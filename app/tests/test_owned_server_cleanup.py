@@ -137,7 +137,7 @@ class OwnedServerLauncherTests(unittest.TestCase):
                 self.assertIsNone(sentinel.poll(),'unrelated child was stopped')
                 self.assertEqual(b'CPU model stand-in, never read as weights',model.read_bytes())
                 if mode=='cooperate':self.assertTrue((root/'term_seen').exists())
-                if mode=='ignore':self.assertIn('escalating',result.stderr)
+                if mode=='ignore':self.assertIn('escalating after 1s',result.stderr)
             finally:
                 if (root/'server.pid').exists():pid=int((root/'server.pid').read_text());cleanup_fixture(pid)
                 sentinel.terminate();sentinel.wait(timeout=3)

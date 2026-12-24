@@ -1,5 +1,5 @@
 """CPU providers and complete isolated chains exercise resume decisions."""
-from tests.test_support import HANG_SECONDS, get_isolated_git_environment, iterate_until_hang
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 from contextlib import ExitStack
 import builtins
 import copy
@@ -136,7 +136,7 @@ class StopGateChainTests(unittest.TestCase):
             (None,True,0,1,True),(None,False,3,1,False),({'passed':False},False,3,1,False),
             ('{bad',False,0,1,False),({'passed':False},True,3,1,False),
             (None,'malformed',0,1,False))
-        for cached,fresh,rc,gate_calls,allowed in iterate_until_hang(cases):
+        for cached,fresh,rc,gate_calls,allowed in cases:
             with self.subTest(cached=cached,fresh=fresh,rc=rc),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);(root/'run_chains/lib').mkdir(parents=True);(root/'app/experiments').mkdir(parents=True)
                 source=ROOT/'run_chains/hifitts_9017_20260913.sh'

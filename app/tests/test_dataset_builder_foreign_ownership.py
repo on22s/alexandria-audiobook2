@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests import test_dataset_builder_ownership as fixtures
-from tests.test_support import HANG_SECONDS, iterate_until_hang
+from tests.test_support import HANG_SECONDS
 
 
 def generate_in_foreign_server(root, ready, release, result):
@@ -79,12 +79,12 @@ class DatasetBuilderForeignOwnershipTests(unittest.TestCase):
             self.assertEqual(200, outcome[0], outcome)
 
     def test_mutations_refuse_foreign_generation_and_preserve_project_bytes(self):
-        for operation, payload in iterate_until_hang((
+        for operation, payload in (
                 ('delete', None),
                 ('update_meta', {'name': 'voice', 'description': 'Changed'}),
                 ('update_rows', {'name': 'voice', 'rows': []}),
                 ('edit_rows', None),
-                ('save', {'name': 'voice', 'ref_index': 0}))):
+                ('save', {'name': 'voice', 'ref_index': 0})):
             with self.subTest(operation=operation):
                 self.exercise(operation, payload)
 

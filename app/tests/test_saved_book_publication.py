@@ -250,9 +250,7 @@ class SavedBookPublicationTests(unittest.TestCase):
                 self.assertTrue(ready.wait(3))
                 worker = threading.Thread(target=delete)
                 worker.start()
-                # Each operation gives up on the book after 0.25 s. The limit stays
-                # under the 10 s that a book lock waits by default.
-                self.assertTrue(finished.wait(9), 'delete waited for the held book lock')
+                self.assertTrue(finished.wait(HANG_SECONDS), 'delete waited for the held book lock')
                 self.assertEqual([409, 409, 409, 409], outcomes)
                 self.assertTrue((root / 'scripts' / 'book.json').exists())
                 self.assertFalse(core._gpu_lock.locked())

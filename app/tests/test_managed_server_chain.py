@@ -72,7 +72,7 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),Handler).serve_forever()
                 self.assertFalse(is_running(pid))
                 self.assertFalse(Path('/proc',str(pid)).exists(),'captured server child was not reaped')
                 self.assertEqual(mode=='healthy','REQUESTS_ADMITTED' in result.stdout)
-                if mode=='ignore':self.assertIn('escalating',result.stderr)
+                if mode=='ignore':self.assertIn('escalating after 1s',result.stderr)
             finally:
                 if pid is not None:cleanup_fixture(pid)
 

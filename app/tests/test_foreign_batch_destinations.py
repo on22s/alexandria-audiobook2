@@ -13,19 +13,14 @@ from tests import test_saved_destination_ownership as fixtures
 from tests.test_support import HANG_SECONDS
 
 
-SAVE_IN_FOREIGN_SERVER = '''import faulthandler,json,sys
+SAVE_IN_FOREIGN_SERVER = '''import json,sys
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import tests  # so that a lock it gives up on fails this test
 import core
 from routers import scripts_library as library
 from utils import file_lock
-# The imports are done: a save that hangs from here on prints where it hangs.
-faulthandler.dump_traceback_later(60,exit=True)
-# A save waits up to 10 s for another save, but a review must refuse it at once. Without
-# that limit, a save that waits for the review hangs here instead of refusing late.
-available=core.ensure_task_resources_available
-core.ensure_task_resources_available=lambda *args,**kwargs:available(*args,**{**kwargs,'mutation_timeout':1000})
 root=Path(sys.argv[1]);name=sys.argv[2]
 for module in (core,library):
  module.DATA_DIR=str(root);module.SCRIPTS_DIR=str(root/'scripts')
@@ -52,7 +47,7 @@ class ForeignBatchDestinationTests(unittest.TestCase):
             checkpoint = Path(_checkpoint_path(str(root / 'scripts/book.json')))
             background = fixture.start(('book', 'second'), dedupe_speakers=True,
                                        find_nicknames=True, bidirectional=True)
-            observations, snapshots, passes, failures = [], [], [], []
+            observations, snapshots, passes = [], [], []
             def stream(command, *_args, **_kwargs):
                 if not any(str(arg).endswith('review_script.py') for arg in command):
                     return 0, []
@@ -66,20 +61,13 @@ class ForeignBatchDestinationTests(unittest.TestCase):
                     self.assertEqual([('book', 'fwd'), ('second', 'fwd')], passes)
                     before = helper.artifacts(root)
                     for name in ('book', 'distinct'):
-                        try:
-                            observations.append(self.save_in_foreign_server(root, name))
-                        except (AssertionError, subprocess.TimeoutExpired) as error:
-                            failures.append(error)
-                            raise
+                        observations.append(self.save_in_foreign_server(root, name))
                     after = {name: data for name, data in helper.artifacts(root).items()
                              if not name.startswith('distinct.')}
                     snapshots.append((before, after))
                 return 0, fixtures.CLEAN
             with patch.object(script, '_stream_subprocess_to_logs', side_effect=stream):
                 asyncio.run(background())
-            # The review worker logs only that the task failed, so name the cause here.
-            if failures:
-                raise failures[0]
             self.assertEqual([('book', 'fwd'), ('second', 'fwd'),
                               ('second', 'bwd'), ('book', 'bwd')], passes)
             self.assertEqual([True, True], [row['unlocked_book'] for row in observations])

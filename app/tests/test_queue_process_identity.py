@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 import uuid
-from tests.test_support import HANG_SECONDS, get_bash_executable, get_bash_path, iterate_until_hang, requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, get_bash_executable, get_bash_path, requires_linux_queue_tools
 from tests.test_support import run_bash_fixture
 
 
@@ -101,7 +101,7 @@ class LegacyChainPredicateTests(unittest.TestCase):
             "regate_finish_20260818.sh",
         )
         repo = LIB.parents[2]
-        for name in iterate_until_hang(names):
+        for name in names:
             with self.subTest(chain=name):
                 source = (repo / "run_chains" / name).read_text()
                 wiring = next(line for line in source.splitlines()

@@ -19,7 +19,7 @@ from project_scope_apply import (apply_source_scope, apply_source_scope_undo,
                                  get_source_scope_undo_preview, FILES, UNDO)
 from project_scope_plan import get_scope_preview
 from take_retention import get_captured_take
-from tests.test_support import HANG_SECONDS, book_publication_mutations, iterate_until_hang
+from tests.test_support import HANG_SECONDS, book_publication_mutations
 
 
 class InjectedScopeFault(OSError):
@@ -136,7 +136,7 @@ class ScopeFailureTests(unittest.TestCase):
         for mode in ('apply','undo'):
             points=self.mutation_points(mode)
             chosen=sorted({1,max(1,points//2),points})
-            for boundary in iterate_until_hang(tuple(str(n) for n in chosen)+('committed',)):
+            for boundary in tuple(str(n) for n in chosen)+('committed',):
                 with self.subTest(mode=mode,boundary=boundary),tempfile.TemporaryDirectory() as tmp:
                     root=Path(tmp).resolve();get_fixture(root)
                     with admission(root):

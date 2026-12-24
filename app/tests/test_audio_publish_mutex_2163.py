@@ -610,7 +610,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                     # thread that must guess how long the merge needs.
                     if watcher.ident is None:
                         watcher.start()
-                    assert released.wait(30), 'cancel got no answer during the publication'
+                    assert released.wait(HANG_SECONDS), 'cancel got no answer during the publication'
                     return os.stat(path)
             class Api:
                 def ReplaceFileW(self, *args):
@@ -820,7 +820,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 # The merge is here: cancel now, instead of from a thread that
                 # must guess how long the merge needs.
                 worker.start()
-                observed['ack_before_io'] = answered.wait(30)
+                observed['ack_before_io'] = answered.wait(HANG_SECONDS)
                 return real(*args, **kwargs)
             worker = threading.Thread(target=cancel)
             with patch.object(project_scope_exports, 'publish_export_with_receipt', gate):
@@ -857,7 +857,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 # that must guess how long the merge needs.
                 if canceller.ident is None:
                     canceller.start()
-                assert answered.wait(30), 'cancel got no answer during the publication'
+                assert answered.wait(HANG_SECONDS), 'cancel got no answer during the publication'
             def publish():
                 try:
                     response = client.post('/api/merge_m4b', json={})

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 from benchmark_execution import BenchmarkCancelled
 import benchmark_worker_protocol as protocol
-from tests.test_support import HANG_SECONDS, iterate_until_hang
+from tests.test_support import HANG_SECONDS
 
 WORKERS = ('tts_benchmark','export_benchmark','dataset_builder_benchmark','profiling_benchmark',
            'naming_benchmark','dedup_benchmark','lora_training_benchmark','preparer_benchmark')
@@ -102,7 +102,7 @@ class WorkerProtocolTests(unittest.TestCase):
         self.native_results=[]
         with tempfile.TemporaryDirectory() as tmp:
             env=dict(os.environ,ALEXANDRIA_DATA_DIR=tmp)
-            for name in iterate_until_hang((*WORKERS,'llm_benchmark_worker')):
+            for name in (*WORKERS,'llm_benchmark_worker'):
                 with self.subTest(worker=name):
                     path=Path(__file__).resolve().parent.parent/(name+'.py')
                     args=['--stage','fixture','--payload-stdin'] if name=='llm_benchmark_worker' else ['--payload','!!!!']

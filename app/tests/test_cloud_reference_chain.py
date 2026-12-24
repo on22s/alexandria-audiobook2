@@ -1,5 +1,5 @@
 """Run the real cloud reference chain with CPU-only artifact producers."""
-from tests.test_support import HANG_SECONDS, get_bash_path, iterate_until_hang, run_bash_fixture, write_bash_fixture
+from tests.test_support import HANG_SECONDS, get_bash_path, run_bash_fixture, write_bash_fixture
 import json
 import os
 import re
@@ -34,13 +34,13 @@ class CloudReferenceChainTests(unittest.TestCase):
                                  [(c['stage'], c['arm']) for c in calls])
 
     def test_arm0_is_checked_before_any_expensive_worker(self):
-        for value in iterate_until_hang((
+        for value in (
                 'missing', '{', '[]', '{}',
                 '{"summary":{"clone":{"ecapa":null,"n":2}}}',
                 '{"summary":{"clone":{"ecapa":NaN,"n":2}}}',
                 '{"summary":{"clone":{"ecapa":1.1,"n":2}}}',
                 '{"summary":{"clone":{"ecapa":true,"n":2}}}',
-                '{"summary":{"clone":{"ecapa":0.7,"n":0}}}')):
+                '{"summary":{"clone":{"ecapa":0.7,"n":0}}}'):
             with self.subTest(arm0=value):
                 result, calls, prior, remaining, compared = self._run(arm0=value)
                 self.assertNotEqual(0, result.returncode)

@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from tests.test_support import HANG_SECONDS, iterate_until_hang, skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -33,7 +33,7 @@ class ERowCacheTests(unittest.TestCase):
 args=sys.argv;root=pathlib.Path(os.environ['FIXTURE_ROOT'])
 limit=int(args[args.index('--limit')+1]);out=pathlib.Path(args[args.index('--out')+1])
 mode=os.environ.get('FIXTURE_MODE','success')
-if mode=='timeout':time.sleep(10)
+if mode=='timeout':time.sleep(300)
 if mode=='noop':raise SystemExit(0)
 if out.exists() and json.loads(out.read_text()).get('run_identity',{}).get('limit',limit)!=limit:raise SystemExit(2)
 rows=limit-1 if mode=='partial' else limit
@@ -80,7 +80,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_MODE')=='score_fail' else 0)
 
     @skip_unless_symlink
     def test_failed_or_incomplete_generation_never_scores_but_attempts_other_blocks(self):
-        for mode in iterate_until_hang(('fail_full','partial','timeout','noop')):
+        for mode in ('fail_full','partial','timeout','noop'):
             with self.subTest(mode=mode):
                 for p in self.artifacts.glob('*.json'):p.unlink()
                 for marker in ('jobs','scores'):

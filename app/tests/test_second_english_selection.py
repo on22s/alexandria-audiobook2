@@ -1,5 +1,5 @@
 """Native Bash selection admission and GPU/CPU dispatch order with CPU fixtures."""
-from tests.test_support import HANG_SECONDS, iterate_until_hang, get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 import json
 import os
 from pathlib import Path
@@ -69,7 +69,7 @@ if '--out' in args:
         return result, [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
     def test_invalid_later_score_refuses_before_any_worker(self):
-        for score in iterate_until_hang(('not-a-number', 'nan', 'inf', '1.01', '-1.01', '')):
+        for score in ('not-a-number', 'nan', 'inf', '1.01', '-1.01', ''):
             with self.subTest(score=score):
                 calls_path = self.root / 'calls'
                 calls_path.unlink(missing_ok=True)
@@ -126,7 +126,7 @@ if '--out' in args:
         self.assertIn('SUMMARY', result.stdout)
 
     def test_empty_malformed_or_missing_selection_refuses(self):
-        for selection in iterate_until_hang(('', '\n', 'alpha|data/alpha|0.55|extra\n', '|data/alpha|0.55\n')):
+        for selection in ('', '\n', 'alpha|data/alpha|0.55|extra\n', '|data/alpha|0.55\n'):
             with self.subTest(selection=selection):
                 (self.root / 'calls').unlink(missing_ok=True)
                 result, calls = self.run_chain(selection)

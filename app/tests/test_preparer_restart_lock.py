@@ -16,7 +16,7 @@ import unittest
 
 from tests.test_gpu_job import isolated_env, copy_gpu_owner
 from tests.test_gpu_lock_owner import run_owned_cpu_chain
-from tests.test_support import HANG_SECONDS, get_isolated_git_environment
+from tests.test_support import get_isolated_git_environment
 from tests.test_support import requires_linux_queue_tools
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,7 +119,9 @@ raise SystemExit(statuses[min(len(rows)-1,len(statuses)-1)])
                     time.sleep(.01)
                 self.assertIn("HELD", log.read_text())
                 process.send_signal(signal.SIGHUP)
-                stdout, stderr = process.communicate(timeout=HANG_SECONDS)
+                # The queue looks at the pause every second. It did so every 20 s once, and a
+                # signal then waited for that sleep, so this limit is shorter.
+                stdout, stderr = process.communicate(timeout=15)
                 self.assertEqual(129, process.returncode, (stdout, stderr))
                 self.assertFalse((root / "attempts.json").exists())
                 self.assertFalse(list(Path(env["GPU_PENDING_DIR"]).iterdir()))

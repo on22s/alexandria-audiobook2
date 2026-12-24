@@ -20,7 +20,7 @@ from book_state_transaction import ensure_book_state
 from synthesis_recovery_context import RecoveryParent
 import synthesis_workspace as workspace
 from task_ownership import ensure_startup_recovery
-from tests.test_support import HANG_SECONDS, iterate_until_hang
+from tests.test_support import HANG_SECONDS
 
 
 @contextmanager
@@ -239,7 +239,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
         variants=['zero','window','parent','published','default-zero','default-parent','default-published']
         if shutil.which('ffmpeg'):
             variants += ['encoded','rendered','default-encoded','default-rendered']
-        for variant in iterate_until_hang(variants):
+        for variant in variants:
             phase=variant.removeprefix('default-');policies_off=variant.startswith('default-')
             with self.subTest(phase=variant),tempfile.TemporaryDirectory() as tmp:
                 bound=Path(tmp);note=bound/'note.json'
@@ -293,7 +293,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
     def test_project_list_batch_hard_exit_reclaims_both_registered_parents(self):
         modes=['windowed','default']
         if shutil.which('ffmpeg'):modes += ['windowed:encoded','windowed:rendered','default:encoded','default:rendered']
-        for mode in iterate_until_hang(modes):
+        for mode in modes:
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as bound:
                 note=Path(bound)/'batch-note.json';env=dict(os.environ,TMPDIR=bound,PYTHONDONTWRITEBYTECODE='1')
                 result=subprocess.run([sys.executable,'-B','-c',_PROJECT_BATCH_CHILD,str(note),mode],
