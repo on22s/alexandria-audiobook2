@@ -227,7 +227,7 @@ class DatasetLanguageResolution:
 
     dataset_language: str | None
     training_language: str | None
-    source: str  # "override" | "recorded" | "detected" | "uncertain" | "conflict"
+    source: str  # "override" | "fallback" | "recorded" | "detected" | "uncertain" | "conflict"
     reason: str | None = None
     candidates: tuple[str, ...] = ()
 
@@ -577,12 +577,21 @@ def resolve_dataset_language(
     source: str | os.PathLike[str] | zipfile.ZipFile | Sequence[Mapping[str, object]],
     *,
     override: str | None = None,
+    fallback: str | None = None,
 ) -> DatasetLanguageResolution:
     """Resolve one dataset's language from override, recorded metadata, or transcripts.
 
     This is the single dispatch point (Rule 15) shared by Preparer consumers,
     Voice Lab inspect/preflight, batch training, and the Training tab.
+    ``override`` replaces every dataset's language. ``fallback`` is used only for
+    a dataset whose own language is unknown or contradictory.
     """
+    validated_fallback = validate_training_language_override(fallback)
+    if validated_fallback is not None:
+        resolution = resolve_dataset_language(source, override=override)
+        if resolution.is_resolved:
+            return resolution
+        return DatasetLanguageResolution(validated_fallback, validated_fallback, "fallback")
     validated_override = validate_training_language_override(override)
     if validated_override is not None:
         return DatasetLanguageResolution(

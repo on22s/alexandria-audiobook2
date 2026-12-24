@@ -157,7 +157,7 @@ class VoiceLabRequest(BaseModel):
     zips_dir: Optional[str] = None                 # narrator-subfolder root; default from config
     stages: List[str] = Field(default=list(VOICELAB_STAGES), max_length=6)
     device: Optional[Literal["auto", "cpu", "cuda", "mps", "rocm", "hip"]] = None
-    language: Optional[str] = None                 # optional override; None = read from each dataset
+    language: Optional[str] = None                 # used only for datasets whose own language is unknown
     target_loss: float = Field(4.15, gt=0, le=100)
     max_epochs: int = Field(6, ge=1, le=100)
     lora_r: int = Field(64, ge=1, le=1024)
@@ -289,7 +289,7 @@ def get_voicelab_zip_files(folder: str) -> list[str]:
 
 
 def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True,
-                                override: Optional[str] = None) -> dict:
+                                fallback: Optional[str] = None) -> dict:
     """Resolve dataset languages for valid ZIP archives in one Voice Lab root."""
     targets: list[tuple[str, str]] = []
     if zips_dir and os.path.isdir(zips_dir):
@@ -312,7 +312,7 @@ def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True,
     uncertain = []
     for label, path in targets:
         try:
-            resolution = resolve_dataset_language(path, override=override)
+            resolution = resolve_dataset_language(path, fallback=fallback)
         except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             # Non-ZIP or unreadable archives are reported by archive preflight.
             continue
@@ -324,7 +324,7 @@ def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True,
         else:
             uncertain.append(item)
     return {
-        "override": override,
+        "fallback": fallback,
         "supported": list(QWEN_TRAINING_LANGUAGES),
         "datasets": datasets,
         "summary": summary,
@@ -467,10 +467,10 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
         _inspect_voicelab_languages(
             zips_dir,
             prefer_deduped="dedup" not in stages,
-            override=request.language,
+            fallback=request.language,
         )
         if ("train" in stages and os.path.isdir(zips_dir))
-        else {"override": request.language, "supported": list(QWEN_TRAINING_LANGUAGES),
+        else {"fallback": request.language, "supported": list(QWEN_TRAINING_LANGUAGES),
               "datasets": [], "summary": {}, "uncertain": []}
     )
     if "train" in stages and language_info["uncertain"] and not request.language:
@@ -935,7 +935,7 @@ def _voicelab_build_commands(req: VoiceLabRequest, cfg: dict, zips_dir: str):
                "--lora_r", str(req.lora_r)]
         cmd += ["--candidate_checkpoints", str(req.candidate_checkpoints)]
         if req.language:
-            cmd += ["--language", req.language]
+            cmd += ["--fallback_language", req.language]
         if req.device:
             cmd += ["--device", req.device]
         steps.append(("train", cmd, ROOT_DIR, rocm_env))

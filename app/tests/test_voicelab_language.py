@@ -665,7 +665,7 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
             cmd_override = voicelab_router._voicelab_build_commands(
                 voicelab_router.VoiceLabRequest(stages=["train"], device="cpu", language="german"), cfg, str(root)
             )[0][1]
-            self.assertEqual("german", cmd_override[cmd_override.index("--language") + 1])
+            self.assertEqual("german", cmd_override[cmd_override.index("--fallback_language") + 1])
 
     def test_training_tab_routes_expose_dataset_language_and_validate_training_language(self):
         app = FastAPI()

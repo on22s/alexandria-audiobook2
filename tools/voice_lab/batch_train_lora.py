@@ -345,7 +345,8 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         lang_override = getattr(args, "_resume_language_override", None)
         if lang_override is None:
             lang_override = args.language
-        resolution = resolve_dataset_language(dataset_dir, override=lang_override)
+        resolution = resolve_dataset_language(
+            dataset_dir, override=lang_override, fallback=getattr(args, "fallback_language", None))
     except (OSError, ValueError) as exc:
         fail(f"resolving dataset language: {get_safe_error(exc)}")
         return None
@@ -525,6 +526,8 @@ def main() -> int:
     parser.add_argument("--grad_accum",  type=int,   default=4,     help="Gradient accumulation steps")
     parser.add_argument("--language",    default=None,
                         help="Optional language override for every dataset (default: read from each dataset)")
+    parser.add_argument("--fallback_language", default=None,
+                        help="Language only for datasets whose own language is unknown")
     parser.add_argument("--keep_datasets", action="store_true",
                         help="Don't delete extracted datasets after training")
     parser.add_argument("--candidate_checkpoints", type=int, default=0, choices=range(0, 3),
@@ -536,6 +539,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         args.language = validate_training_language_override(args.language)
+        args.fallback_language = validate_training_language_override(args.fallback_language)
     except ValueError as error:
         print(f"ERROR: {error}")
         return 1
@@ -671,7 +675,8 @@ def main() -> int:
                         adapter_id = get_fresh_batch_adapter_id(args.models_dir, dataset_id)
                         intent_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
                         try:
-                            planned_lang = resolve_dataset_language(zip_path, override=args.language)
+                            planned_lang = resolve_dataset_language(
+                                zip_path, override=args.language, fallback=args.fallback_language)
                             if planned_lang.training_language:
                                 intent_settings["language"] = planned_lang.training_language
                         except (OSError, ValueError, zipfile.BadZipFile):
