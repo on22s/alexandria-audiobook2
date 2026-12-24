@@ -180,7 +180,7 @@ PARTS = {
         ["THE DOCTOR|HARRIET BELL|BELL", TALL, "EDWARD BELL|NED"], 1),
     "a name of another person never moves": (
         ENGLISH, [[("BELL", ["HARRIET BELL"])], [("NED", ["EDWARD"])], [("NED", ["BELL"])], [("BELL", ["EDWARD"])]], [],
-        ["BELL|HARRIET BELL", "NED"], 0),
+        ["BELL|HARRIET BELL", "NED"], 1),
     "a full name next to a relative with a row of her own": (       # Clara is in the reply, so TOBY HART is not her full name.
         ENGLISH, [[("CLARA HART", ["HART"])], [("HART", ["THE CAPTAIN"]), ("CLARA HART", ["HART"])],
                   [("THE CAPTAIN", ["TOBY HART"]), ("CLARA HART", ["HART"])]], [], ["CLARA HART|HART", "THE CAPTAIN", "TOBY HART"], 0),
@@ -235,7 +235,7 @@ PARTS = {
         ENGLISH, [[("HART", ["CLARA HART"])], [("THE COOK", ["HART"])]], ["CLARA HART|THE COOK"], ["HART|CLARA HART|THE COOK"], 1),
     "a name of one person that somebody else has too": (
         write_text("Anne, Anne Keller, Anne of the Hill, Mabel"), [[("ANNE KELLER", ["ANNE"])], [("MABEL", ["ANNE"])], [("ANNE OF THE HILL", ["ANNE"])], [("ANNE", [])]],
-        ["ANNE KELLER|ANNE OF THE HILL", "MABEL"], ["ANNE KELLER|ANNE OF THE HILL", "MABEL", "ANNE"], 1),
+        ["ANNE KELLER|ANNE OF THE HILL", "MABEL"], ["ANNE KELLER|ANNE OF THE HILL", "MABEL", "ANNE"], 2),
     "a guest who is not the colonel next to him": (
         ENGLISH, [[("THE COLONEL", [GUARD]), (GUARD, [])]], [], ["THE COLONEL", GUARD], 0),
     "a cook in the crowd": (ENGLISH, [[("THE COOK", [])], [("THE LANDLADY", [CROWD])]], [], ["THE COOK", f"THE LANDLADY|{CROWD}"], 0),
@@ -244,10 +244,10 @@ PARTS = {
         ["TOBY|MR. HART|TOBY HART", "HART|CLARA HART"], 1),
     "an answer about two names of Toby never joins the landlady, whose row HART leads": (
         ENGLISH, [[("HART", ["THE LANDLADY"]), ("TOBY", ["HART", "TOBY HART"])], [("MR. HART", ["HART"])]], ["TOBY|TOBY HART|MR. HART"],
-        ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 1),
+        ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 2),
     "an answer about two names of Toby never gives him the name that the landlady has too": (
         ENGLISH, [[("THE LANDLADY", ["HART"]), ("TOBY", ["HART", "TOBY HART"])], [("MR. HART", ["HART"]), ("HART", ["THE LANDLADY"])]],
-        ["TOBY|TOBY HART|MR. HART"], ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 1),
+        ["TOBY|TOBY HART|MR. HART"], ["TOBY|TOBY HART|MR. HART", "HART|THE LANDLADY"], 2),
     "the shared name goes with the answer": (
         ENGLISH, [[(GUARD, ["TOBY HART"])], [("TOBY", ["TOBY HART"])]], [f"{GUARD}|TOBY"], [f"{GUARD}|TOBY|TOBY HART"], 1),
     "a nickname next to a known name": (
@@ -279,6 +279,19 @@ PARTS = {
         ENGLISH, [[("TOBY HART", ["MR. HART"])], [(GUARD, ["TOBY HART", "TOBY"])]], [], [f"TOBY HART|MR. HART|{GUARD}|TOBY"], 0),
     "a family name and then the full name of the same person": (
         ENGLISH, [[("TOBY", ["HART"])], [("HART", ["TOBY HART"])]], [], ["TOBY|HART|TOBY HART"], 0),
+    "two rows with the cook in one reply prove nothing about the guard": (
+        ENGLISH, [[("THE GUARD", ["THE COOK"])], [("HART", ["THE COOK"]), ("THE COOK", [])]], [], ["THE GUARD", "HART", "THE COOK"], 0),
+    "a nickname first, and later the full name": (
+        ENGLISH, [[("TOBY", ["TOBIAS"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBIAS|TOBY HART"], 0),
+    "a first name with a title first, and later the full name": (
+        ENGLISH, [[("TOBY", ["MR. HART"])], [("TOBY", ["TOBY HART", "HART"])]], [], ["TOBY|MR. HART|TOBY HART|HART"], 0),
+    "a Japanese nickname first, and later the full name": (
+        write_text("太郎, 若紫, 田中太郎", UNCASED), [[("太郎", ["若紫"])], [("太郎", ["田中太郎"])]], [], ["太郎|若紫|田中太郎"], 0),
+    "a family name with a first name, and later with a title": (
+        write_text("Winterbourne, Frederick, Mr. Winterbourne"), [[("WINTERBOURNE", ["FREDERICK"])], [("WINTERBOURNE", ["MR. WINTERBOURNE"])]],
+        ["FREDERICK|MR. WINTERBOURNE"], ["WINTERBOURNE|FREDERICK|MR. WINTERBOURNE"], 1),
+    "a family name with a first name, and later the full name of a relative": (
+        ENGLISH, [[("HART", ["MABEL"])], [("HART", ["CLARA HART"])]], ["MABEL", "CLARA HART"], ["HART|MABEL", "CLARA HART"], 1),
     "a new relative behind a title": (
         ENGLISH, [[("THE DOCTOR", ["MABEL", "MR. HART"]), ("TOBY", ["TOBY HART", "HART"])], [("THE DOCTOR", ["HART", "CLARA HART", "MR. HART"])]],
         [], ["THE DOCTOR", "MABEL|MR. HART", "TOBY|TOBY HART", "CLARA HART"], 1),
@@ -553,6 +566,7 @@ class CastPropertyTests(unittest.TestCase):
             self.assertFalse(missing and (is_group or names.isdisjoint(labels)), (names, cast))
 
     @given(replies=write_true_replies(), clear=st.booleans(), limit=st.sampled_from([0, 20]))
+    @example(replies=("English", [[["TOBY", "MR. HART"]], [["TOBY", "TOBY HART"]]]), clear=False, limit=20)
     @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [["MABEL"], ["THE OLD MAN", "TOBY HART"]]]), clear=False, limit=20)
     @example(replies=("English", [[["THE OLD MAN", "MABEL", "HART"]], [[GUARD, "MABEL"], ["THE OLD MAN", "TOBY HART", "HART"]]]), clear=False, limit=20)
     @example(replies=("English", [[["TOBY", "HART", GUARD]], [[GUARD, "CLARA HART", "MABEL", "HART"]]]), clear=False, limit=20)
