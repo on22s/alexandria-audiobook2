@@ -3,7 +3,7 @@
 # Guardados y cambios de libro interrumpidos
 
 Cargar un libro guardado, o guardar el activo, reemplaza varios archivos a la vez:
-el guion, los ajustes de voz, los archivos de capítulo, etc. La app hace esto como una transacción con diario (journal) para que un fallo, un corte de energía o un disco lleno nunca dejen
+el guion, los ajustes de voz, el archivo de fragmentos, etc. La app hace esto como una transacción con diario (journal) para que un fallo, un corte de energía o un disco lleno nunca dejen
 un libro mitad viejo y mitad nuevo. Esta guía cubre qué pasa tras esa
 interrupción y qué hacer cuando la app no puede terminar el trabajo sola.
 

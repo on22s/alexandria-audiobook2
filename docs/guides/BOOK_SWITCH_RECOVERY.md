@@ -3,7 +3,7 @@
 # Interrupted book saves and switches
 
 Loading a saved book, or saving the active one, replaces several files at once:
-the script, the voice settings, chapter files and so on. The app does this as a
+the script, the voice settings, the chunk file and so on. The app does this as a
 journaled transaction so that a crash, power loss or full disk can never leave
 a book half-old and half-new. This guide covers what happens after such an
 interruption, and what to do when the app cannot finish the job by itself.
