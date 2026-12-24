@@ -971,14 +971,11 @@ class _HTMLTextExtractor(HtmlFlowParser):
         return pending
 
     def _finalize_pending_rcdata(self):
-        # html.parser buffers RCDATA that is still open at EOF and its close()
-        # intentionally will not flush it while cdata_elem is set. Finalise
-        # ONLY that buffer, through handle_data so entities are decoded once
-        # and the same dispatch applies. Without this, a readable <textarea>
-        # left open at EOF silently loses its whole suffix. Unrelated
-        # incomplete EOF tags (no cdata_elem) and genuinely unclosed skipped
-        # elements (title/script/style) keep their feed-only contracts.
-        if self.cdata_elem == 'textarea':
+        # html.parser buffers RCDATA/rawtext that is still open at EOF and its
+        # close() intentionally will not flush it while cdata_elem is set.
+        # Finalise ONLY readable textarea/xmp buffers, through handle_data so
+        # textarea entities are decoded once and xmp stays literal (#3953).
+        if self.cdata_elem in ('textarea', 'xmp'):
             pending = self._consume_pending_rawdata()
             if pending:
                 self.handle_data(pending)

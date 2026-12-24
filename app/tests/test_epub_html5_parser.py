@@ -313,5 +313,25 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
             self.assertIn('style.css', zf.read("OEBPS/ch2.xhtml").decode("utf-8"))
 
 
+class UnclosedXmpTests(unittest.TestCase):
+    """#3953: unclosed <xmp> keeps its literal text without expanding entities."""
+
+    def test_issue_3953_unclosed_xmp_preserves_literal_text_with_and_without_selectolax(self):
+        cases = (
+            (b"<html><body><p>One.</p><xmp>tail words", "One. tail words"),
+            (b"<html><body><p>One.</p><xmp>tail &amp; <b>raw</b> &am", "One. tail &amp; <b>raw</b> &am"),
+        )
+        for doc, expected in cases:
+            raw = make_epub("", media_type=HTML, raw_document=doc, toc_links=[])
+            with self.subTest(doc=doc, mode="selectolax"):
+                self.assertEqual(expected, _norm(extract_epub_text("t.epub", archive_bytes=raw)))
+                self.assertEqual(expected, _norm(_load_bytes(raw)))
+                self.assertEqual(expected, _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+            with self.subTest(doc=doc, mode="fallback"), patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False):
+                epub_html5.reset_html5_fallback_warnings()
+                self.assertEqual(expected, _norm(extract_epub_text("t.epub", archive_bytes=raw)))
+                self.assertEqual(expected, _norm(_load_bytes(raw)))
+
+
 if __name__ == "__main__":
     unittest.main()
