@@ -258,13 +258,13 @@ class DamagedBookTests(LibraryCase):
         self.assertEqual((3, [], 2), (answer["book_count"], answer["warnings"], answer["proposals"][0]["line_count"]))
 
     def test_deeply_nested_active_script_does_not_500_voice_library(self):
-        import core
-        self.write_book({}, ["ANNA"])
+        self.write_book({"ANNA": {"type": "custom", "voice": "Serena", "seed": 5}}, ["ANNA"])
         (self.root / "annotated_script.json").write_bytes(b"[" * 1_000_000 + b"]" * 1_000_000)
-        self.assertEqual({}, core._script_line_counts(str(self.root / "annotated_script.json")))
         answer = self.get_answer("GET", "/api/voice_library")
         self.assertEqual([], answer["current_characters"])
         self.assertEqual(1, len(answer["casts"]))
+        self.assertEqual(400, self.send("POST", "/api/voice_library/match", name="series").status_code)
+        self.assertEqual(["ANNA"], self.get_answer("POST", "/api/voice_library/save", cast="series", characters=["ANNA"])["saved"]["cast"])
 
     def test_half_a_character_in_a_name_of_the_open_book_does_not_stop_the_voices(self):
         self.write_book({}, ["ANNA"])
@@ -274,6 +274,8 @@ class DamagedBookTests(LibraryCase):
             answer = self.get_answer("GET", "/api/voice_library")
         self.assertEqual({"ANNA", "B\U0001f600"}, {row["name"] for row in answer["current_characters"]})
         self.assertIn("Leaving out 1 speaker name(s)", logs.output[0])
+        answer = self.get_answer("POST", "/api/voice_library/match", name="series")
+        self.assertEqual({"ANNA", "B\U0001f600"}, {row["character"] for row in answer["proposals"]})
 
     def test_valid_surrogate_pair_emoji_speaker_matches_in_bulk(self):
         (self.books / "two.json").write_bytes(b'[{"speaker": "ANNA \\ud83d\\ude00", "text": "Hello."}]')

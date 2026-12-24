@@ -530,17 +530,7 @@ def _load_voice_library(*, for_update=False) -> dict:
 
 def _script_line_counts(path: str = SCRIPT_PATH) -> dict:
     """Per-speaker line counts from the given annotated script (defaults to the current one)."""
-    try:
-        script = safe_load_json(path)
-    except RecursionError as error:
-        _warn_corrupted_json("script", path, "using empty line counts", error)
-        return {}
-    counts = get_script_line_counts(script)
-    # Half of a character that needs two (a lone surrogate) cannot be sent to the page as JSON.
-    damaged = [name for name in counts if name.encode("utf-8", errors="replace").decode("utf-8") != name]
-    if damaged:
-        logger.warning("Leaving out %d speaker name(s) with half a character in %s", len(damaged), get_safe_file_name(path))
-    return {name: count for name, count in counts.items() if name not in damaged}
+    return get_script_line_counts(safe_load_json(path))
 
 
 def get_cast_importance_order(names, line_counts):
