@@ -177,9 +177,11 @@ def get_voices_with_kept_names(before, after, names, failed=()):
             after = {name: card for name, card in after.items() if name != speaker}
             after.update({speaker: before[speaker]} if speaker in before else {})
     links = get_spelling_links(before, spoken)
+    linked = {name for name in spoken for key, card in [get_voice_card_entry(before, name)]
+              if isinstance(card, dict) and get_voice_alias(card) and after.get(key) == card}  # they follow the link, like the name on the card
     kept = {name: links.get(name) or before[name] for name in spoken
             if not (speaker := get_speaking_name(name, after))
-            or name not in after and (speaker != get_speaking_name(name, before)
+            or name not in after and (speaker != get_speaking_name(name, before) and name not in linked
                                       or is_card_shared_by_chance(name, after) and not is_card_shared_by_chance(name, before))}
     after = {**after, **kept}
     for link in links.values():  # two spellings of one name must not link to two names: the save refuses that

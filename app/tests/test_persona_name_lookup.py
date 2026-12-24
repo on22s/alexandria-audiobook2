@@ -17,7 +17,7 @@ import core
 from core import AppError
 import generate_personas as gp
 from project import ProjectManager
-from replaced_voice_lines import get_voice_card_entry, get_voices_with_kept_names, is_same_person_card
+from replaced_voice_lines import get_speaking_name, get_voice_card_entry, get_voices_with_kept_names, is_same_person_card
 from routers import voice_library as vl, voices as rv
 from tests.test_voice_candidate_page_save import LINES
 from tests.test_voice_design_text_range import FakeEngine, run_main
@@ -497,6 +497,23 @@ class AlternateSpellingPageFlowTests(FinishedBookCase):
         self.assertEqual(1, len(designed))
         self.assertEqual(saved["Narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
         self.assertIn(kept, saved["NARRATOR"]["candidates"])
+
+    def test_a_narrator_without_a_card_gets_the_new_voice_without_the_saved_ones(self):
+        # A saved voice belongs to the card on which the user made it.
+        old = {**LORA_OAK, "alias": "narrator", "candidates": [{**SERENA, "candidate_id": "mine"}]}
+        with tempfile.TemporaryDirectory() as folder:
+            saved, designed = _run_main_with_fake_llm(Path(folder), {"Narrator": {"alias": "Narrator"}, "narrator": old}, ["narrator", "NARRATOR"], ["--speaker", "narrator"])
+        self.assertEqual(1, len(designed))
+        self.assertEqual(saved["narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
+        self.assertIn("mine", [voice["candidate_id"] for voice in saved["narrator"]["candidates"]])
+        self.assertEqual([saved["narrator"]["ref_audio"]], [voice["ref_audio"] for voice in saved["NARRATOR"]["candidates"]])
+
+    def test_the_card_of_a_narrator_is_the_one_that_the_renderer_uses(self):
+        for voices, card, voice in (
+                ({"Narrator": {"alias_of": "TOM"}, "narrator": LORA_OAK, "TOM": SERENA}, "Narrator", "TOM"),
+                ({"Narrator": RYAN, "narrator": LORA_OAK}, None, None)):  # two voices without a link: nobody chose one
+            with self.subTest(voices=voices):
+                self.assertEqual((card, voice), (get_voice_card_entry(voices, "NARRATOR")[0], get_speaking_name("NARRATOR", voices)))
 
     def test_a_button_on_the_row_keeps_the_voice_and_the_finished_lines(self):
         clone = {"type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": LINES[0], "seed": 7}
