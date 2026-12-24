@@ -4345,7 +4345,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 ('<p><![CDATA[Head]]></p>', '<body><p><![CDATA[Alpha.]]></p></body>', 'Alpha.'),
                 ('<body><p><![CDATA[Old.]]></p></body>', '', 'Old.'),
                 ('<body><p><![CDATA[Old.]]></p></body>', '<p>***</p>', 'Old.'),
-                ('<body><p><![CDATA[Old.]]></p></body>', '<p>★</p>', '★'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>★</p>', 'Old.'),  # silent alone since #3877
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>→</p>', '→'),
                 ('<body><p><![CDATA[Old.]]></p></body>', '<body><p>Alpha.</p></body>', 'Alpha.')):
             with self.subTest(inner=inner, after=after):
                 doc = f'<html xmlns="{XHTML_NS}"><head>{inner}</head>{after}</html>'
@@ -4356,7 +4357,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         from tests.test_epub_head_metadata import DTD
         # The external DTD lets Expat accept &nbsp; but the overlay tree
         # cannot resolve it. A silent ornament must not displace the chapter.
-        for outside, expected in (('***', 'Old one.'), ('&nbsp;Other.', 'Other.'), ('★', '★')):
+        for outside, expected in (('***', 'Old one.'), ('&nbsp;Other.', 'Other.'), ('★', 'Old one.'), ('→', '→')):
             with self.subTest(outside=outside):
                 doc = (f'{DTD}<html xmlns="{XHTML_NS}"><head><body><p>Old&nbsp;one.</p></body>'
                        f'</head><body><p>{outside}</p></body></html>')
