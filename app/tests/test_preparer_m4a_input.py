@@ -145,6 +145,41 @@ class PreparerM4aInputTests(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
+    def test_a_cut_m4a_says_how_much_is_missing(self):
+        for expected, decoded, warns in ((30.0, 14.8, True), (30.0, 29.9, False), (0.0, 30.0, False),
+                                         (36000.0, 35990.0, False), (36000.0, 30000.0, True)):
+            with self.subTest(expected=expected, decoded=decoded), \
+                 patch.object(preparer.logger, "warning") as warning:
+                preparer.warn_if_audio_is_cut(expected, decoded)
+                self.assertEqual(warns, warning.called)
+
+    def test_two_audio_streams_use_the_stream_that_was_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "two.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                 "-f", "lavfi", "-i", "sine=frequency=880:duration=5",
+                 "-map", "0:a", "-map", "1:a", "-c:a", "aac", "-ac:a:1", "2",
+                 "-disposition:a:0", "0", "-disposition:a:1", "default", "-f", "ipod", str(audio)], check=True)
+            samples = preparer.decode_audio_to_asr_streams(str(audio), str(root / "s.wav"), str(root / "a.f32"))
+            try:
+                self.assertAlmostEqual(preparer._probe_audio_with_ffprobe(audio)[1], len(samples) / 16000, delta=0.2)
+            finally:
+                samples._mmap.close()
+
+    def test_missing_ffprobe_is_not_called_a_bad_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "book.m4a"
+            _make_synthetic_m4a(audio)
+            args = SimpleNamespace(audio=str(audio), model=None, fallback_model=None, source=None, phase="asr")
+            with patch.object(preparer.subprocess, "run", side_effect=FileNotFoundError("ffprobe")), \
+                 self.assertLogs(preparer.logger, "ERROR") as logs, self.assertRaises(SystemExit):
+                preparer.validate_inputs(args)
+            self.assertIn("Install ffmpeg and ffprobe", "\n".join(logs.output))
+            self.assertNotIn("Invalid audio file", "\n".join(logs.output))
+
     def test_corrupt_empty_and_video_only_m4a_are_still_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

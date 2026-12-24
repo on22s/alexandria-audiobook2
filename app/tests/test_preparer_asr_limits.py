@@ -7,7 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 import numpy as np
 import soundfile as sf
@@ -79,8 +79,8 @@ class PreparerAsrLimitTests(unittest.TestCase):
                     os.chdir(root)
                     with patch.object(sys,'argv',argv),patch.object(preparer,'acquire_run_lock',side_effect=acquire), \
                          patch.object(preparer,'_lazy_import_torch'),patch.object(preparer,'resolve_cuda_device',return_value='cpu'), \
-                         patch.object(preparer,'log_torch_info'),patch.object(preparer,'log_gpu_stats'), \
-                         patch.object(preparer,'validate_inputs'),patch.object(preparer,'clear_vram'), \
+                         patch.multiple(preparer,log_torch_info=DEFAULT,log_gpu_stats=DEFAULT,warn_if_audio_is_cut=DEFAULT) as mocks, \
+                         patch.object(preparer,'validate_inputs',return_value=90.0),patch.object(preparer,'clear_vram'), \
                          patch.object(preparer,'_lazy_import_librosa',return_value=SimpleNamespace(
                              load=lambda path,**kwargs:sf.read(path,dtype='float32'),resample=resample)), \
                          patch.object(preparer,'detect_speaker_count',side_effect=detect), \
@@ -98,6 +98,7 @@ class PreparerAsrLimitTests(unittest.TestCase):
                         if handler not in existing_handlers:
                             preparer.logger.removeHandler(handler)
                             handler.close()
+                mocks['warn_if_audio_is_cut'].assert_called_once_with(90.0,60.0)
                 wanted=60 if mode=='unlimited' else 30
                 self.assertTrue(spans)
                 self.assertTrue(all(duration==wanted for _name,duration,_hint in spans),spans)

@@ -391,19 +391,23 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
             return volumes
         return []
 
-def get_existing_run_manifest_audio(temp_dir) -> tuple[bool, str | None]:
-    """Return (manifest_present, recorded_audio_path) for an unfinished run dir."""
-    manifest_path = Path(temp_dir) / MANIFEST_NAME
-    if not (manifest_path.exists() or manifest_path.is_symlink()):
-        return False, None
+def get_unfinished_work(temp_dir) -> tuple[bool, str | None]:
+    """Return (has_work, recorded_audio_path) for a run directory.
+
+    Only a finished transcription or labeled clips are work that a fresh start
+    would lose. A run that stopped before that, for example on an audio file that
+    it can't read, leaves only its manifest. An unreadable manifest counts as work.
+    """
+    directory = Path(temp_dir)
+    has_clips = (directory / "metadata.jsonl").exists()
+    if not os.path.lexists(directory / MANIFEST_NAME):
+        return has_clips, None
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        audio = (data.get("identity") or {}).get("audio") if isinstance(data, dict) else None
-        if isinstance(audio, dict) and isinstance(audio.get("path"), str):
-            return True, audio["path"]
-    except (OSError, ValueError, TypeError):
-        pass
-    return True, None
+        data = json.loads((directory / MANIFEST_NAME).read_text(encoding="utf-8"))
+        audio_path = data["identity"]["audio"]["path"]
+        return has_clips or "asr" in data["artifacts"], str(audio_path)
+    except (OSError, ValueError, TypeError, KeyError):
+        return True, None
 
 
 class BatchProcessor:
@@ -667,20 +671,21 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
-        # Pass --resume only when dataset_temp holds an unfinished run manifest
-        # (#3901). New books start fresh; if a manifest belongs to another book,
-        # the preparer refuses instead of deleting that book's unfinished work.
+        # Pass --resume only when dataset_temp holds work (#3901). Never start
+        # over another book's work without --force: the preparer would delete it.
         work_temp_dir = os.path.join(os.getcwd(), "dataset_temp")
-        has_run_manifest, prev_audio_path = get_existing_run_manifest_audio(work_temp_dir)
-        if not self.force:
-            if has_run_manifest:
-                cmd.append("--resume")
-        elif has_run_manifest:
-            prev_label = os.path.basename(prev_audio_path) if prev_audio_path else "an earlier run"
-            logger.warning(
-                f"  ⚠ --force starting fresh without --resume: existing unfinished work "
-                f"in {work_temp_dir} ({prev_label}) will be discarded"
-            )
+        has_work, work_audio = get_unfinished_work(work_temp_dir)
+        work_label = os.path.basename(work_audio) if work_audio else "an earlier run"
+        if self.force:
+            if has_work:
+                logger.warning(f"  ⚠ --force deletes the unfinished work of {work_label} in {work_temp_dir}")
+        elif has_work and work_audio != str(Path(audio_file).resolve()):
+            self._record_file_error(audio_file, (
+                f"{work_temp_dir} holds the unfinished work of {work_label}. Finish that book first, "
+                "or move the folder away, or use --force to delete that work"))
+            return
+        elif has_work:
+            cmd.append("--resume")
 
         # ── Source-guided mode: per-file source lookup ────────────────────────
         # `--source` takes precedence (single source applied to every file).

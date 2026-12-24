@@ -672,7 +672,9 @@ class BatchProcessorPreflightTests(unittest.TestCase):
                         child.returncode = 2
                         return child
                     if keep_temp:
-                        (work_dir / "asr_segments.json").write_text('{"partial": true}', encoding="utf-8")
+                        asr = work_dir / "asr_segments.json"
+                        asr.write_text('{"detected_lang": "en", "word_segments": []}', encoding="utf-8")
+                        run_manifest.mark_artifact_complete(work_dir, identity, "asr", asr)
                         child.returncode = 1
                         return child
                     with zipfile.ZipFile(out_zip, "w") as archive:
@@ -684,7 +686,7 @@ class BatchProcessorPreflightTests(unittest.TestCase):
                 with patch.object(batch, "get_output_name", return_value=str(out_zip)), \
                      patch.object(batch, "start_owned_subprocess", side_effect=spawn):
                     processor.process_file(str(audio_path), 1, 1)
-                return seen_cmd[0]
+                return seen_cmd[0] if seen_cmd else None
 
             # 1. New book without --force: no manifest exists -> no --resume -> succeeds.
             proc_new = batch.BatchProcessor(str(self.model), skip_disk_check=True)
@@ -701,12 +703,13 @@ class BatchProcessorPreflightTests(unittest.TestCase):
             self.assertTrue((work_dir / "asr_segments.json").is_file())
 
             # 3. Different book (book_b) after interrupted book_a without --force:
-            #    passes --resume so preparer refuses and preserves book_a's unfinished work.
+            #    refused before it starts, with a message that names book_a. Its work stays.
             proc_other = batch.BatchProcessor(str(self.model), skip_disk_check=True)
             cmd_other = run_with_real_manifest(proc_other, book_b)
-            self.assertIn("--resume", cmd_other)
+            self.assertIsNone(cmd_other)
             self.assertEqual([], proc_other.results["succeeded"])
-            self.assertEqual(1, len(proc_other.results["failed"]))
+            self.assertIn("book_a.wav", proc_other.results["failed"][0]["reason"])
+            self.assertIn("--force", proc_other.results["failed"][0]["reason"])
             self.assertTrue((work_dir / "asr_segments.json").is_file())
 
             # 4. Resuming the interrupted book_a without --force: passes --resume -> succeeds.
@@ -729,6 +732,26 @@ class BatchProcessorPreflightTests(unittest.TestCase):
             joined_logs = "\n".join(logs.output)
             self.assertIn("unfinished work", joined_logs)
             self.assertIn("book_a.wav", joined_logs)
+
+            # 6. A run that stopped before it had any work (a file that can't be
+            #    read) leaves only its manifest. It must not block the next book.
+            run_manifest.ensure_run_manifest(work_dir, {"audio": {"path": str(book_a)}}, fresh=True)
+            proc_next = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+            self.assertNotIn("--resume", run_with_real_manifest(proc_next, book_b))
+            self.assertEqual(1, len(proc_next.results["succeeded"]))
+
+            # 7. Clips without a manifest (runs from before #707) or with a damaged
+            #    one are never deleted without --force.
+            for manifest in (None, "", '{"identity": "x", "artifacts": {}}'):
+                with self.subTest(manifest=manifest):
+                    work_dir.mkdir(exist_ok=True)
+                    (work_dir / "metadata.jsonl").write_text("{}\n", encoding="utf-8")
+                    if manifest is not None:
+                        (work_dir / run_manifest.MANIFEST_NAME).write_text(manifest, encoding="utf-8")
+                    proc_old = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+                    self.assertIsNone(run_with_real_manifest(proc_old, book_b))
+                    self.assertEqual(1, len(proc_old.results["failed"]))
+                    self.assertTrue((work_dir / "metadata.jsonl").is_file())
         finally:
             os.chdir(previous_cwd)
 

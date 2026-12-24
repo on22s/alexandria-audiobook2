@@ -156,6 +156,19 @@ class VoiceLabRequest(BaseModel):
         return normalize_device(value) if value is not None else None
 
 
+def _can_import_llama_cpp(rocm_python: str) -> bool:
+    """Load llama_cpp in a child of its own.
+
+    A library that crashes or loads slowly must not hide the Torch report, because
+    most stages don't use llama_cpp. After a timeout the profiler's own check decides.
+    """
+    try:
+        return subprocess.run([rocm_python, "-c", "import llama_cpp"], capture_output=True,
+                              timeout=20, check=False, env=_rocm_env(rocm_python)).returncode == 0
+    except subprocess.TimeoutExpired:
+        return True
+
+
 def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
     """Read Torch/device/dependency state from the interpreter that will run ML stages.
 
@@ -168,29 +181,21 @@ def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
     normalized = normalize_device(device)
     index = get_cuda_device_index(normalized) if normalized.startswith("cuda:") else -1
     code = (
-        "import importlib,importlib.util,json,sys\n"
-        "def _llama_ok():\n"
-        " try:\n"
-        "  importlib.import_module('llama_cpp')\n"
-        "  return True\n"
-        " except (ImportError,OSError,RuntimeError):\n"
-        "  return False\n"
-        "llama_ok=_llama_ok()\n"
-        "import torch\n"
-        "idx=int(sys.argv[1]) if len(sys.argv)>1 else -1\n"
-        "ok=torch.cuda.is_available()\n"
-        "index_ok=True if not ok else (idx<0 or idx<torch.cuda.device_count())\n"
-        "mps=bool(getattr(getattr(torch,'backends',None),'mps',None) and torch.backends.mps.is_available())\n"
+        "import importlib.util,json,sys,torch; "
+        "idx=int(sys.argv[1]) if len(sys.argv)>1 else -1; "
+        "ok=torch.cuda.is_available(); "
+        "index_ok=True if not ok else (idx<0 or idx<torch.cuda.device_count()); "
+        "mps=bool(getattr(getattr(torch,'backends',None),'mps',None) and torch.backends.mps.is_available()); "
         "gpu=(torch.cuda.get_device_name(idx if idx>=0 else 0) if index_ok else None) "
-        "if ok else ('Apple MPS' if mps else None)\n"
+        "if ok else ('Apple MPS' if mps else None); "
         "vram=((torch.cuda.mem_get_info(idx) if idx>=0 else torch.cuda.mem_get_info()) "
-        "if index_ok else None) if ok else None\n"
-        "deps={n:importlib.util.find_spec(n) is not None for n in ['speechbrain','librosa','peft']}\n"
-        "deps['llama_cpp']=llama_ok\n"
-        "print(json.dumps({'python':sys.version.split()[0],"
+        "if index_ok else None) if ok else None; "
+        "print(json.dumps({'python':__import__('sys').version.split()[0],"
         "'torch':torch.__version__,'hip':getattr(torch.version,'hip',None),"
         "'cuda_available':ok,'mps_available':mps,'device_index_ok':index_ok,"
-        "'gpu':gpu,'vram':vram,'deps':deps}))\n")
+        "'gpu':gpu,'vram':vram,"
+        "'deps':{n:importlib.util.find_spec(n) is not None for n in "
+        "['speechbrain','librosa','peft','llama_cpp']}}))")
     try:
         result = subprocess.run([rocm_python, "-c", code, str(index)], capture_output=True,
                                 text=True, timeout=20, check=False,
@@ -200,7 +205,10 @@ def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
             record_failure('voicelab_probe_unavailable', task='voicelab', resource=rocm_python,
                            exit_code=result.returncode, level=logging.WARNING)
             return {}
-        return json.loads(lines[-1])
+        report = json.loads(lines[-1])
+        if report.get("deps", {}).get("llama_cpp"):
+            report["deps"]["llama_cpp"] = _can_import_llama_cpp(rocm_python)
+        return report
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
         record_failure('voicelab_probe_failed', error, task='voicelab', resource=rocm_python,
                        level=logging.WARNING)

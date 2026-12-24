@@ -34,7 +34,7 @@ def _write_torch_stub(directory: Path) -> None:
 
 class PreparerLlamaStartupTests(unittest.TestCase):
     def test_preparer_starts_and_logs_reason_when_llama_cpp_cannot_load(self):
-        for exc_name in ("RuntimeError", "OSError"):
+        for exc_name in ("RuntimeError", "OSError", "AttributeError"):
             with self.subTest(exc_name=exc_name), tempfile.TemporaryDirectory() as tmp:
                 stub_root = Path(tmp)
                 _write_llama_stub(
@@ -101,6 +101,10 @@ class PreparerLlamaStartupTests(unittest.TestCase):
         cases = (
             ("runtime_error", "raise RuntimeError('Failed to load shared library')\n", False),
             ("os_error", "raise OSError('missing libggml')\n", False),
+            # These must not hide the Torch report: most stages don't use llama_cpp.
+            ("missing_symbol", "raise AttributeError('undefined symbol: llama_new')\n", False),
+            ("crash", "import os\nos.abort()\n", False),
+            ("prints_at_exit", "import atexit\natexit.register(print, 'bye')\nclass Llama: pass\n", True),
             ("loadable", "class Llama: pass\n", True),
         )
         for label, body, expected in cases:

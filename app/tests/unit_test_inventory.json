@@ -15236,6 +15236,7 @@
   , "test_preparer_gpu_logging": [
     "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_broken_pipe_retry_preserves_the_requested_layers"
     , "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_failed_warmup_is_not_reported_as_verified"
+    , "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_gpu_library_answers_without_starting_the_gpu_runtime"
     , "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_gpu_offload_detection_honors_api_and_non_rocm_backends"
     , "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_native_annotation_saves_audio_without_unproven_gpu_claims"
     , "tests.test_preparer_gpu_logging.PreparerGpuLoggingTests.test_startup_warning_stays_silent_for_cuda_build_and_warns_for_cpu_only_on_gpu"
@@ -15285,12 +15286,15 @@
     , "tests.test_preparer_logging_lifecycle.PreparerLoggingLifecycleTests.test_repeated_library_loads_do_not_create_logs_or_handlers"
   ]
   , "test_preparer_m4a_input": [
-    "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_asr_phase_loads_short_m4a_through_ffmpeg_without_librosa"
+    "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_a_cut_m4a_says_how_much_is_missing"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_asr_phase_loads_short_m4a_through_ffmpeg_without_librosa"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_batch_processor_accepts_m4a_and_m4b_extensions"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_corrupt_empty_and_video_only_m4a_are_still_refused"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffmpeg_input_args_passes_ignore_length_only_for_riff_wav"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_ffprobe_falls_back_to_format_duration_when_stream_duration_is_na"
     , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_m4a_and_m4b_with_cover_validate_and_decode_real_audio"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_missing_ffprobe_is_not_called_a_bad_file"
+    , "tests.test_preparer_m4a_input.PreparerM4aInputTests.test_two_audio_streams_use_the_stream_that_was_checked"
   ]
   , "test_preparer_metadata_reads": [
     "tests.test_preparer_metadata_reads.PreparerMetadataReadTests.test_annotation_keeps_native_zip_name_and_wave_title_tag"

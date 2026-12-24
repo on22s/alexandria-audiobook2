@@ -52,15 +52,19 @@ _GPU_BACKEND_LIBS = (
 
 
 def _llama_supports_gpu_offload(llama_cpp_mod) -> bool:
-    """True when the installed llama_cpp build can offload layers to a GPU."""
-    checker = getattr(llama_cpp_mod, "llama_supports_gpu_offload", None)
-    if callable(checker):
-        return bool(checker())
+    """True when the installed llama_cpp build can offload layers to a GPU.
+
+    Look at the library files first. The call starts the HIP or CUDA runtime,
+    also in the ASR process, where only PyTorch must use the card. It also says
+    False for a GPU build that cannot see the card right now.
+    """
     mod_file = getattr(llama_cpp_mod, "__file__", None)
-    if not mod_file:
-        return False
-    lib_dir = os.path.join(os.path.dirname(mod_file), "lib")
-    return any(os.path.exists(os.path.join(lib_dir, name)) for name in _GPU_BACKEND_LIBS)
+    if mod_file:
+        lib_dir = os.path.join(os.path.dirname(mod_file), "lib")
+        if any(os.path.exists(os.path.join(lib_dir, name)) for name in _GPU_BACKEND_LIBS):
+            return True
+    checker = getattr(llama_cpp_mod, "llama_supports_gpu_offload", None)
+    return bool(checker()) if callable(checker) else False
 
 
 # Force llama_cpp to load first to ensure system ROCm libs are prioritized over torch's bundled ones.
@@ -87,12 +91,12 @@ try:
             )
     from llama_cpp import Llama
     LLAMA_CPP_AVAILABLE = True
-except ModuleNotFoundError:
-    LLAMA_CPP_AVAILABLE = False
-except (ImportError, OSError, RuntimeError) as _llama_err:
+except (ImportError, OSError, RuntimeError, AttributeError) as _llama_err:
+    # ctypes raises AttributeError when a library lacks a function of this version.
     Llama = None
     LLAMA_CPP_AVAILABLE = False
-    _LLAMA_CPP_LOAD_ERROR = f"{type(_llama_err).__name__}: {_llama_err}"
+    if not (isinstance(_llama_err, ModuleNotFoundError) and _llama_err.name == "llama_cpp"):
+        _LLAMA_CPP_LOAD_ERROR = f"{type(_llama_err).__name__}: {_llama_err}"
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -468,7 +472,7 @@ def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel=
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         *_ffmpeg_input_args(src_path),
-        "-vn",
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
@@ -485,7 +489,7 @@ def decode_audio_to_memmap(src_path, target_sr, output_path, mono=True, channel=
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
         *_ffmpeg_input_args(src_path),
-        "-vn",
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
@@ -511,11 +515,11 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         *_ffmpeg_input_args(src_path),
-        "-vn",
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "24000",
         "-c:a", "pcm_s16le", scratch_path,
-        "-vn",
+        "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "16000",
         "-f", "f32le", "-acodec", "pcm_f32le", asr_path,
@@ -523,6 +527,15 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     logger.debug(f"  ffmpeg decode → {scratch_path} (24kHz) and {asr_path} (16kHz)")
     subprocess.run(cmd, check=True)
     return get_decoded_audio_memmap(asr_path)
+
+
+def warn_if_audio_is_cut(expected_seconds, decoded_seconds):
+    """Say when ffmpeg read clearly less audio than the file header promises."""
+    missing = expected_seconds - decoded_seconds
+    if missing > max(2.0, expected_seconds * 0.01):
+        logger.warning(
+            f"⚠ Only {decoded_seconds:.1f}s of {expected_seconds:.1f}s could be read. The audio file is "
+            "damaged or incomplete, so the dataset will miss that part.")
 
 
 def validate_inputs(args):
@@ -595,6 +608,10 @@ def validate_inputs(args):
     except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
         try:
             samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
+        except FileNotFoundError:
+            logger.error(f"Cannot read this audio file without ffmpeg: {sf_err}. "
+                         "Install ffmpeg and ffprobe, or convert the file to WAV.")
+            sys.exit(1)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as probe_err:
             logger.error(f"Invalid audio file: {sf_err} (ffprobe: {probe_err})")
             logger.debug(traceback.format_exc())
@@ -3649,7 +3666,7 @@ def main():
             log_torch_info()
 
             progress.start("Validate inputs")
-            validate_inputs(args)
+            expected_duration = validate_inputs(args)
             progress.complete()
 
             progress.start("Load audio")
@@ -3702,6 +3719,7 @@ def main():
                 scratch_size_mb = os.path.getsize(audio_24k_scratch) / (1024 * 1024)
                 logger.info(f"  ├─ Scratch audio: {audio_24k_scratch} ({scratch_size_mb:.1f} MB, PCM_16) - freed from RAM")
 
+            warn_if_audio_is_cut(expected_duration, duration_secs)
             mark_artifact_complete(temp_dir, run_identity, 'scratch', audio_24k_path)
             progress.complete()
 

@@ -58,12 +58,20 @@ class PreparerGpuLoggingTests(unittest.TestCase):
             if has_offload_api:
                 attrs['llama_supports_gpu_offload'] = lambda flag=offload_enabled: flag
             mod = SimpleNamespace(**attrs)
-            expected = (
-                offload_enabled
-                if has_offload_api
-                else any(name in preparer._GPU_BACKEND_LIBS for name in lib_names)
-            )
+            # A GPU library settles it. The call would start the GPU runtime, and it
+            # says False when a GPU build can't see the card at this moment.
+            expected = (any(name in preparer._GPU_BACKEND_LIBS for name in lib_names)
+                        or (has_offload_api and offload_enabled))
             self.assertEqual(expected, preparer._llama_supports_gpu_offload(mod))
+
+    def test_gpu_library_answers_without_starting_the_gpu_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'lib').mkdir()
+            (Path(tmp) / 'lib' / 'libggml-hip.so').write_bytes(b'')
+            checker = Mock(return_value=False)
+            mod = SimpleNamespace(__file__=str(Path(tmp) / '__init__.py'), llama_supports_gpu_offload=checker)
+            self.assertTrue(preparer._llama_supports_gpu_offload(mod))
+            checker.assert_not_called()
 
     def test_startup_warning_stays_silent_for_cuda_build_and_warns_for_cpu_only_on_gpu(self):
         cases = (
