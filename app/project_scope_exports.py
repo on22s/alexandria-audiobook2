@@ -828,6 +828,16 @@ def _get_registered_set_stage(record):
     return stage, expected
 
 
+def _check_settled_set_stage(root, record):
+    from book_state_transaction import _capture_target_parent_identities_path
+    stage, expected = _get_registered_set_stage(record)
+    # The registry remains after success. A missing slot or stage can
+    # be a prior retirement step, but a replaced ancestor is foreign.
+    chain = _capture_target_parent_identities_path(root, (stage / 'owner').as_posix())
+    if chain[:-2] != expected[:-2]:
+        raise ExportSetChanged('Export staging registry changed during settlement.')
+
+
 def is_export_set_pending(record):
     return (record is not None and (record['phase'] != 'committed'
             or any('source' in member for member in record['members'])))
@@ -1046,11 +1056,14 @@ def get_stuck_export_set_fault(root):
     folder. recover_set_journal() keeps such a record and only returns False,
     as it does after a file error that a new try can get past."""
     from book_state_transaction import ExportTransactionError
+    root = Path(os.path.abspath(root))
     record = read_valid_set_journal(root)
-    if record is None or record['version'] != 3 or record['phase'] == 'settled':
+    if record is None or record['version'] != 3:
         return None
     try:
-        if record['phase'] == 'committed':
+        if record['phase'] == 'settled':
+            _check_settled_set_stage(root, record)
+        elif record['phase'] == 'committed':
             _check_export_set_commit(root, record)
         else:
             for member in record['members']:
@@ -1060,6 +1073,25 @@ def get_stuck_export_set_fault(root):
         return ExportTransactionError(f'{PUBLICATION_SET_JOURNAL}: {error}', [PUBLICATION_SET_JOURNAL], 'damaged')
     except OSError:
         return None
+    return None
+
+
+def get_untrusted_work_folder_fault(root):
+    """-> the error if the app refuses its own work folder while a record waits, or None (#3958).
+
+    After `chmod -R`, for example, anybody can write there. Then each try to
+    settle the record ends in the same error."""
+    from book_state_transaction import ExportTransactionError
+    from export_staging_directory import StageDirectoryChanged
+    files = [name for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL) if os.path.lexists(Path(root) / name)]
+    if files:
+        try:
+            with _publication_scratch(root, '.export-check-'):
+                pass
+        except StageDirectoryChanged as error:
+            return ExportTransactionError(f'{", ".join(files)}: {error}', files)
+        except OSError:
+            pass
     return None
 
 
@@ -1234,15 +1266,13 @@ def retire_set_journal(root, restored_targets=(), *, cleanup_stage=False):
         record = read_set_journal(root)
         registered = _get_registered_set_stage(record) if record is not None else None
         if registered is not None:
-            from book_state_transaction import _capture_target_parent_identities_path
             from export_staging import retire_settled_export_staging
 
             stage, expected = registered
-            # The registry remains after success. A missing slot or stage can
-            # be a prior retirement step, but a replaced ancestor is foreign.
-            chain = _capture_target_parent_identities_path(root, (stage / 'owner').as_posix())
-            if chain[:-2] != expected[:-2]:
-                raise OSError('Export staging registry changed during settlement.')
+            try:
+                _check_settled_set_stage(root, record)
+            except ExportSetChanged as error:
+                raise OSError(str(error)) from error
             if record['phase'] != 'settled':
                 # Media and ledger are settled. Retry now needs only the stage
                 # identities, even after partially removing the stage or slot.

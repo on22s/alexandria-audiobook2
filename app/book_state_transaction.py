@@ -5518,12 +5518,18 @@ def _ensure_no_export_waits(root, names):
     the next start could neither finish nor undo the export."""
     if not has_export_record(root):
         return
-    from project_scope_exports import EXPORTS, PUBLICATIONS_FILE, get_stuck_export_set_fault
+    from project_scope_exports import (EXPORTS, PUBLICATIONS_FILE, get_stuck_export_set_fault,
+                                       get_untrusted_work_folder_fault, read_valid_set_journal)
     if any(name.split('/')[0] in (PUBLICATIONS_FILE, *EXPORTS) for name in names):
-        stuck = get_stuck_export_set_fault(root)
+        waiting = [name for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL) if _has_book_entry(root, name)]
+        if (read_valid_set_journal(root) or {}).get('phase') == 'settled':
+            # Only the work folder is left to remove. That needs neither the list nor the exports.
+            waiting.remove(PUBLICATION_SET_JOURNAL)
+        if not waiting:
+            return
+        stuck = get_untrusted_work_folder_fault(root) or get_stuck_export_set_fault(root)
         if stuck is not None:
             raise stuck  # "Try again" would keep the user in this book for good.
-        waiting = [name for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL) if _has_book_entry(root, name)]
         raise ExportUnsettledError('the change would replace files that the record names', waiting, 'folder')
 
 

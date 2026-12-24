@@ -41,7 +41,8 @@ from core import (
 from project import CHAPTER_EXPORT_DIR
 from project_scope_exports import (PUBLICATIONS_FILE,
                                    get_compacted_publication_receipts, get_export_record_fault,
-                                   get_scope_export_inventory, get_stuck_export_set_fault, read_book_state_bounded,
+                                   get_scope_export_inventory, get_stuck_export_set_fault,
+                                   get_untrusted_work_folder_fault, read_book_state_bounded,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
 from review_script import _checkpoint_path, clear_checkpoint
@@ -66,7 +67,7 @@ from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES
 from collection_overview import MAX_OVERVIEW_BOOKS
-from voice_storage import raise_book_fault, translate_voice_storage_errors
+from voice_storage import raise_book_fault, raise_book_record_fault, translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
 from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
@@ -242,7 +243,8 @@ def _get_book_workspace_sync():
     try:
         with ensure_book_state(DATA_DIR, recover=False):
             # A stopped export: finish it now, or say why the book can't be changed (#3958).
-            fault = get_export_record_fault(DATA_DIR, recover=True) or get_stuck_export_set_fault(DATA_DIR)
+            fault = (get_export_record_fault(DATA_DIR, recover=True) or get_untrusted_work_folder_fault(DATA_DIR)
+                     or get_stuck_export_set_fault(DATA_DIR))
             workspace = get_book_workspace(DATA_DIR, {"MP3": AUDIOBOOK_PATH, "M4B": M4B_PATH},
                                           get_voice_rows, project_manager.get_chunk_audio_path, export_states=process_state)
             workspace["collection_overview_limit"] = MAX_OVERVIEW_BOOKS
@@ -788,6 +790,7 @@ def _load_script_sync(request: ScriptLoadRequest):
         from project_scope_exports import read_publication_journal, read_set_journal
         if (read_publication_journal(DATA_DIR) is not None
                 or read_set_journal(DATA_DIR) is not None):
+            raise_book_record_fault(get_untrusted_work_folder_fault(DATA_DIR) or get_stuck_export_set_fault(DATA_DIR))
             _refuse_inspection('An export publication is pending; retry the load after recovery.')
         prior_state_valid = True
         try:

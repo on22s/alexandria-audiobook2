@@ -115,6 +115,18 @@ def _is_missing_file_error(error):
     return isinstance(error, (FileNotFoundError, NotADirectoryError))
 
 
+def _get_real_open_error(path, error):
+    """A folder that may not be opened is refused as if it were a link (ValueError). -> the real reason then."""
+    if isinstance(error, ValueError):
+        try:
+            path.lstat()
+        except PermissionError as refused:
+            return refused
+        except (OSError, ValueError):
+            pass
+    return error
+
+
 def _encode(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True,
                       separators=(',', ':'), allow_nan=False).encode('ascii')
@@ -209,8 +221,8 @@ def _is_unreadable(path, root):
             _hash(stream, MAX_AUDIO_BYTES)
     except OSError:
         return True
-    except ValueError:
-        return False  # it can be read, but it changed
+    except ValueError as error:
+        return isinstance(_get_real_open_error(path, error), OSError)  # else it can be read, but it changed
     return False
 
 
@@ -635,10 +647,11 @@ class AudioTakeHistory:
                         stream, info = _open_regular(source_path, self.root, MAX_AUDIO_BYTES, allow_hardlinks=True)
                     except TakeFileChangedError:
                         raise
-                    except (OSError, ValueError) as error:
+                    except (OSError, ValueError) as opening:
+                        error = _get_real_open_error(source_path, opening)
                         if (isinstance(error, OSError) and not _is_missing_file_error(error)
                                 and not (same_book and _is_unreadable(source_path, self.root))):
-                            raise
+                            raise error
                         log.warning('Skipping retired take %s: audio unavailable.', row.get('uid'))
                         seen += 1
                         continue

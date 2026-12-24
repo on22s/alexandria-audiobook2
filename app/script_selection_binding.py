@@ -1111,8 +1111,11 @@ def _get_retired_publication_rows(rows, planned):
 
 def _apply_active_publication_locked(data_dir, replacements, old_script, *,
                                      before_replace=None, extra_removals=None,
-                                     speaker_mapping=None):
-    """Publish a script and its planned snapshot in one recoverable book transaction."""
+                                     speaker_mapping=None, same_book=None):
+    """Publish a script and its planned snapshot in one recoverable book transaction.
+
+    `same_book` is for a review of a book without a script binding: it has no
+    `old_script` here, but one unreadable take must not stop it either (#3100)."""
     from audio_take_history import preserve_retired_takes
     from book_state_transaction import (apply_book_state_locked, get_book_operation_identity,
                                         get_book_operation_token)
@@ -1167,7 +1170,7 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
             if name not in replacements and name not in removals:
                 removals.append(name)
     with preserve_retired_takes(data_dir, retired_rows, token, book_label=book_label, reason='script_publication',
-                                same_book=old_script is not None):
+                                same_book=old_script is not None if same_book is None else same_book):
         apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
     return {'pronunciation_rule_losses': losses}
 
@@ -1275,7 +1278,7 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                 replacements[voice.name] = voice_committed
         result = _apply_active_publication_locked(
             data_dir, replacements, old_script if binding else None,
-            speaker_mapping=voice_mapping)
+            speaker_mapping=voice_mapping, same_book=True)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)

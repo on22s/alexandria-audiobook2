@@ -3,6 +3,7 @@ import builtins
 import contextlib
 import errno
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,12 @@ class _Library:
             ssb._apply_active_publication_locked(
                 str(self.root), {'annotated_script.json': json.dumps(NEW_SCRIPT).encode()},
                 (self.root / 'annotated_script.json').read_bytes())
+
+    def publish_review(self):
+        """This book has no script binding, like each book from before that file existed."""
+        with books.ensure_book_state(str(self.root)):
+            ssb.publish_controlled_script_edit(
+                str(self.root), (self.root / 'annotated_script.json').read_bytes(), json.dumps(NEW_SCRIPT).encode())
 
     @contextlib.contextmanager
     def _library_paths(self):
@@ -193,6 +200,19 @@ def _damage_recording(recording, fault):
         yield
 
 
+@contextlib.contextmanager
+def _close_folder(folder):
+    """Nobody may open the folder. Made up with a refused lstat, so it is the same for root and on Windows."""
+    def refuse(real):
+        def lstat(path, *args, **options):
+            if os.path.dirname(os.fspath(path)) == str(folder):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+            return real(path, *args, **options)
+        return lstat
+    with patch.object(Path, 'lstat', refuse(Path.lstat)), patch.object(os, 'lstat', refuse(os.lstat)):
+        yield
+
+
 class SwitchErrorTests(unittest.TestCase):
     PATHS = {'input': _Library.open_input, 'load': _Library.load_saved_book, 'publish': _Library.publish_script}
 
@@ -241,6 +261,16 @@ class SwitchErrorTests(unittest.TestCase):
                 self.assertEqual(('error.file.take_copy', {'name': 'u1.wav'}), (refusal.key, refusal.values))
                 self.assertIn('u1.wav', str(caught.exception))
                 self.assertNotIn(str(library.root), str(caught.exception))
+
+    def test_a_recordings_folder_that_cannot_be_opened_stops_the_switch(self):
+        for path, switch in self.PATHS.items():
+            with self.subTest(path=path), self._library() as library:
+                before = library.get_files()
+                with _close_folder(library.root / 'voicelines'), self.assertRaises(TakeCopyError):
+                    switch(library)
+                self.assertEqual(before, library.get_files())
+                switch(library)
+                self.assertEqual(TAKES, library.get_listed())
 
     def test_a_copy_that_differs_from_the_take_stops_the_switch(self):
         real, seen = audio_take_history._hash, []
@@ -321,17 +351,27 @@ class SameBookTests(unittest.TestCase):
     _library = SwitchErrorTests._library
 
     def test_a_recording_that_cannot_be_opened_or_read_is_left_out(self):
-        for name in ('open', 'read'):
-            with self.subTest(fault=name), self._library() as library:
+        for name, change in itertools.product(('open', 'read'), (_Library.revise_script, _Library.publish_review)):
+            with self.subTest(fault=name, change=change.__name__), self._library() as library:
                 recording = library.root / 'voicelines' / 'u1.wav'
                 before = recording.read_bytes()
                 with _damage_recording(recording, name):
-                    library.revise_script()
+                    change(library)
                 self.assertFalse(library.is_old_book_open())
                 self.assertEqual(['u0', 'u2'], library.get_listed())
                 self.assertEqual([], library.get_pending())
                 self.assertEqual(before, recording.read_bytes())
             self.assertIn('Skipping retired take u1', self.logs)
+
+    def test_a_recordings_folder_that_cannot_be_opened_does_not_refuse_the_review(self):
+        with self._library() as library:
+            before = library.get_files()
+            with _close_folder(library.root / 'voicelines'):
+                library.revise_script()
+            self.assertFalse(library.is_old_book_open())
+            self.assertEqual([], library.get_listed())
+            for name in ('voicelines/u0.wav', 'voicelines/u1.wav', 'voicelines/u2.wav'):
+                self.assertEqual(before[name], library.get_files()[name])
 
     def test_another_book_still_waits_for_a_recording_that_cannot_be_read(self):
         for path, switch in SwitchErrorTests.PATHS.items():

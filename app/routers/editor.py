@@ -2622,7 +2622,10 @@ def _build_chapter_zip_response(names: Optional[str] = None, expected=None):
             if not isinstance(manifest, dict) or not isinstance(manifest.get('chapters'), list):
                 require_scope_export_current(DATA_DIR, manifest_path)
         members = []
-        for row in get_chapter_export_rows(manifest):
+        rows = get_chapter_export_rows(manifest)
+        if wanted is not None and wanted - {row["file"] for row in rows}:
+            raise_damaged_export_record(DATA_DIR)  # This list can be older than the chapters that were asked for.
+        for row in rows:
             name = row["file"]
             if wanted is not None and name not in wanted:
                 continue

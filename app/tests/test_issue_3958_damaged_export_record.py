@@ -5,11 +5,13 @@ exports is refused by name, and Workspace says what to do. A record in order is
 still finished or undone at the start.
 """
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import errno
 import json
 import ntpath
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,9 @@ from hypothesis import example, given, strategies as st
 import app as app_module
 import book_state_transaction as books
 import core
+from export_file_io import EXPORT_RETIREMENT_DIRECTORY
+import export_staging
+from export_staging_directory import StageDirectoryChanged
 import file_access
 import project_scope_exports as exports
 from tests import _damaged_journal_walk as walk
@@ -361,6 +366,19 @@ class AnswerTests(unittest.TestCase):
         for url in ("/api/chapter_exports/zip", "/api/chapter_exports/file/2.mp3"):
             with self.subTest(url):
                 self.assertIn(SET, client.get(url).json()["detail"])  # Not "belongs to a previous book".
+        (folder / "1.aside").rename(folder / "1.mp3")
+        self.assertIn(SET, client.get("/api/chapter_exports/zip").json()["detail"])  # Not chapters 1 and 3 only.
+        (folder / "manifest.json").unlink()
+        self.assertIn(SET, client.get("/api/chapter_exports/zip").json()["detail"])  # Not "Export first".
+
+    def test_a_chapter_that_was_asked_for_by_name_is_never_left_out_beside_a_damaged_record(self):
+        self.write_chapters("1.mp3", "2.mp3")
+        client = TestClient(app_module.app, raise_server_exceptions=False)
+        with patch("routers.editor.DATA_DIR", str(self.root)):
+            (self.root / SET).write_bytes(b"{bad")
+            self.assertEqual(200, client.get("/api/chapter_exports/zip?names=1.mp3,2.mp3").status_code)
+            answer = client.get("/api/chapter_exports/zip?names=1.mp3,3.mp3")  # The list is older than chapter 3.
+        self.assertEqual((500, "error.book.export_record"), (answer.status_code, answer.json().get("message_key")))
 
     def test_a_reader_never_removes_the_older_version_of_the_stopped_export(self):
         stopped = subprocess.run([sys.executable, "-c", STOPPED_STAGING, str(self.root)], cwd=APP,
@@ -378,44 +396,118 @@ class AnswerTests(unittest.TestCase):
             pass
         self.assertFalse(older.exists())  # So the check above had something to keep.
 
-    def test_a_set_whose_files_someone_changed_is_called_damaged(self):
-        """No new try settles it, so "try again" would keep the user in this book for good."""
+    def stop_set_export(self, committed=False):
+        """Leave the export of one file as a crash does: the file is new, the record is not finished."""
         from export_quality import get_export_file_identity
-        from export_staging import create_export_staging
         target = self.root / "cloned_audiobook.mp3"
         target.write_bytes(b"ID3 the older export")
         exports.record_export_publication(self.root, target)
         with books.ensure_book_state(self.root):
-            staging = create_export_staging(self.root, "sidecar")
-            self.addCleanup(staging.finish, remove=False)
+            staging = export_staging.create_export_staging(self.root, "sidecar")
             source, backup = staging.path / "new.mp3", staging.path / "old" / target.name
             source.write_bytes(b"ID3 the newer export")
             backup.parent.mkdir()
             report = get_export_file_identity(source)
             exports.write_set_journal(self.root, [target], [backup], staged=[report], sources=[source])
             member, = exports.read_set_journal(self.root)["members"]
-            exports.publish_export_set_member(self.root, member, report)
-        target.write_bytes(b"ID3 retagged by a music player")
+            made = exports.publish_export_set_member(self.root, member, report)
+            if committed:
+                exports.record_export_publication(self.root, target, made["sha256"], made["file_version"], export_set=True)
+                with patch.object(exports, "recover_set_journal", return_value=False):
+                    exports.write_set_journal(self.root, [target], [backup], committed=True)
+                self.assertEqual("committed", exports.read_set_journal(self.root)["phase"])
+            staging.finish(remove=False)
         (self.root / "other.txt").write_text("Chapter 1. Another story.", encoding="utf-8")
+        return target
 
-        def switch():
-            return books.apply_book_input_selection(str(self.root), str(self.root / "other.txt"), "other")
-        with self.assertRaises(books.ExportTransactionError) as refused:
-            switch()
-        self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
+    def open_other_book(self):
+        books.apply_book_input_selection(str(self.root), str(self.root / "other.txt"), "other")
+        self.assertEqual("other", json.loads((self.root / "state.json").read_bytes())["active_book_id"])
+
+    def get_named_record(self):
         with patch("routers.scripts_library.DATA_DIR", str(self.root)):
-            page = TestClient(app_module.app).get("/api/workspace").json()
-        self.assertEqual({"files": [SET], "reason": "damaged"}, page.get("export_record"))
+            return TestClient(app_module.app).get("/api/workspace").json().get("export_record")
+
+    @contextlib.contextmanager
+    def open_work_folder_to_all(self):
+        """The app refuses its work folder then. Windows has no such rights, so there the refusal is made up."""
+        folder = self.root / EXPORT_RETIREMENT_DIRECTORY
+        if os.name != "nt":
+            folder.chmod(0o777)
+            yield
+            return
+        create = export_staging.create_export_staging
+
+        def refuse(*args, **options):
+            if folder.exists():
+                raise StageDirectoryChanged("Unsafe or replaced retirement root")
+            return create(*args, **options)
+        with patch.object(export_staging, "create_export_staging", refuse):
+            yield
+
+    def test_a_record_that_waits_for_a_refused_work_folder_is_called_damaged(self):
+        """After `chmod -R` no new try settles the record."""
+        self.stop_set_export()
+        with self.open_work_folder_to_all():
+            with self.assertRaises(books.ExportTransactionError) as refused:
+                self.open_other_book()
+            self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
+            self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
+            (self.root / SET).rename(self.root / "moved away")
+            self.assertIsNone(self.get_named_record())
+            self.open_other_book()  # The advice of Workspace works.
+
+    def test_a_record_that_only_waits_for_the_work_folder_does_not_keep_the_user_in_the_book(self):
+        """The app stopped again while it cleaned up, then the folder came back from a backup."""
+        target = self.stop_set_export()
+        with patch.object(export_staging, "retire_settled_export_staging", side_effect=OSError(errno.EIO, "stopped")), \
+                books.ensure_book_state(self.root):
+            self.assertEqual("settled", exports.read_set_journal(self.root)["phase"])
+        self.assertEqual(b"ID3 the older export", target.read_bytes())
+        folder = self.root / EXPORT_RETIREMENT_DIRECTORY
+        shutil.copytree(folder, self.root / "backup")
+        folder.rename(self.root / "first")  # It stays, so the copy can't get the same inode.
+        (self.root / "backup").rename(folder)
+        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
+        self.open_other_book()
+
+    def test_opening_a_saved_book_names_a_record_that_no_try_settles(self):
+        self.stop_set_export().write_bytes(b"ID3 retagged by a music player")
+        (self.root / "scripts").mkdir(exist_ok=True)
+        (self.root / "scripts" / "saved.json").write_text('[{"speaker": "NARRATOR", "text": "A line."}]', encoding="utf-8")
+        with patch.multiple("routers.scripts_library", DATA_DIR=str(self.root), SCRIPTS_DIR=str(self.root / "scripts")):
+            answer = TestClient(app_module.app, raise_server_exceptions=False).post("/api/scripts/load", json={"name": "saved"})
+        self.assertEqual((500, books.EXPORT_RECORD_KEY), (answer.status_code, answer.json().get("message_key")), answer.text)
+
+    def test_a_finished_set_is_settled_unless_someone_changed_its_files(self):
+        target = self.stop_set_export(committed=True)
+        target.write_bytes(b"ID3 retagged by a music player")
+        with self.assertRaises(books.ExportTransactionError) as refused:
+            self.open_other_book()
+        self.assertEqual("damaged", refused.exception.reason)
+        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
+        (self.root / SET).unlink()
+        self.stop_set_export(committed=True)
+        self.open_other_book()
+        self.assertEqual((b"ID3 the newer export", False), (target.read_bytes(), (self.root / SET).exists()))
+
+    def test_a_set_whose_files_someone_changed_is_called_damaged(self):
+        """No new try settles it, so "try again" would keep the user in this book for good."""
+        target = self.stop_set_export()
+        target.write_bytes(b"ID3 retagged by a music player")
+        with self.assertRaises(books.ExportTransactionError) as refused:
+            self.open_other_book()
+        self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
+        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
         with books.ensure_book_state(self.root):  # A line can still be changed.
             books.apply_book_state_locked(self.root, {"voice_config.json": b"{}"}, [])
         self.assertEqual(b"ID3 retagged by a music player", target.read_bytes())
         with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
                 patch.object(exports, "_get_set_rollback_plan", side_effect=OSError(errno.EIO, "Input/output error")), \
                 self.assertRaises(books.ExportUnsettledError):
-            switch()  # A file error can pass, so here "try again" is right.
+            self.open_other_book()  # A file error can pass, so here "try again" is right.
         (self.root / SET).rename(self.root / "moved away")
-        switch()  # The advice of Workspace works.
-        self.assertEqual("other", json.loads((self.root / "state.json").read_bytes())["active_book_id"])
+        self.open_other_book()  # The advice of Workspace works.
 
     def ask(self, method):
         probe = FastAPI()
