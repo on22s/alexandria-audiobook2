@@ -51,23 +51,29 @@ off, the build stops at that window. It then saves a partial file only if it alr
 refused an earlier window. Other unfinished or unknown completion
 reasons are refused in experimental mode even if the JSON parses. No repair of truncated JSON is attempted.
 
-Two characters can share a description such as "the guard". Sometimes only that
-description joins a new name to a character who is already in the roster. The builder
-then asks the model one short question: are the two names one person? The question
-contains short passages from the book. If the answer is two people, each name gets
-its own row. If the answer is one person, the names stay in one row. They also stay
-in one row if the model gives no clear answer or if the request fails, and the build
-continues.
+Only a name joins the rows of two parts. A description such as "the guard" or a title
+such as "the Doctor" does not, because two characters can share it. If only one character
+fits the description, the description goes into the row of that character. If two
+characters fit, the builder asks the model one short question: are the two one person?
+The question contains short passages from the book. The builder also asks if two
+descriptions have the same name, such as "the old man [Hart]" and "the old woman [Hart]".
 
-After the answer "two people", more than one character has the description. A later
-part can give the same description to another new name. The builder then compares that
-name with each of these characters, one question at a time, until an answer is "one
-person". A question never joins two characters that an earlier answer separated.
+If the answer is one person, the two rows become one row. If the answer is two people,
+each character keeps a row, and no later part puts them into one row. The rows also stay
+separate if the model gives no clear answer or if the request fails, and the build
+continues. A description that fits two characters gets its own row.
 
-One build asks at most 20 questions. After that, a new name joins a character who
-shares its description, and the task log says that no questions are left. A question
-uses the same reply budget and the same three attempts as a window. The task log shows each question and its
-answer. The window record in the provenance lists them under `questions`.
+The builder asks no question if the answer cannot change the cast. One example is a
+description that no reply gave a row of its own. Another is a label for one person of
+many, such as "a man in the crowd". Two names with such a label always stay separate.
+
+One build asks at most 20 questions. After that, the rows stay separate, and the task
+log says that no questions are left. A question uses the same reply budget and the same
+three attempts as a window. The task log shows each question and its answer. The window
+record in the provenance lists them under `questions`.
+
+If two descriptions claim one name and no other row has it, the name gets its own row.
+The default whole-book mode does the same. So a character does not disappear from the cast.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the
