@@ -105,6 +105,9 @@ class SilentMarksTests(Step1TestCase):
                 self.assert_book_text(spell(f"‘{said}’ said Mara."), (spell("+" + said), TAG), *(("+" + text, TAG) for text in typed))
         self.assert_book_text("‘I went—’ She sat… and then she slept.", ("+I went—", "-She sat… and then she slept."),
                               ("+I went--", "-She sat... and then she slept."))
+        for typed in ("I don't know...", "I don't know ...", "I don't know . . .", "I don't know. . ."):
+            self.assert_book_text("‘I don’t know…’ said Mara.", ("+I don’t know…", TAG), ("+" + typed, TAG))
+        self.assert_refused("‘I don’t know…’ said Mara.", ("+I don't know .", TAG), ("+I don't know", TAG))
         self.assert_refused("‘I went—no, I ran… home,’ said Mara.", ("+I went no, I ran… home,", TAG), ("+I went—no, I ran home,", TAG),
                             ("+I went…no, I ran—home,", TAG), ("+I went—no I ran… home,", TAG))
 

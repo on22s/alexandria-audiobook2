@@ -5972,7 +5972,7 @@ _SPELLING_PIECE = re.compile(
 _SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
 # A comma or a full stop right behind the mark that closes a quotation. `.5` and `…` are no such sign.
 _SIGN_BEHIND_CLOSER = re.compile(r"\s*([,.;:，。；：、])(?![.…\d])")
-_SPACED_STOP = re.compile(r"\s+[,.](?![.…\d])")
+_SPACED_STOP = re.compile(r"\s+(?:,|\.(?!\s?[.…\d]))")
 
 
 def _fold_spelling(text):
