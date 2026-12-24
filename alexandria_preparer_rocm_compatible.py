@@ -137,6 +137,7 @@ from alexandria_run_manifest import (
 )
 import zipfile
 import shutil
+import struct
 import soundfile as sf
 import numpy as np
 import traceback
@@ -465,7 +466,103 @@ def _probe_audio_with_ffprobe(path) -> tuple[int, float, int]:
     return sample_rate, duration, channels
 
 
-def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel="mix"):
+# 32-bit RIFF WAV chunk-size fields overflow at 2**32 bytes (~24h 51m 18s at
+# 24 kHz mono PCM_16). Reserve 1 MiB of header headroom so files safely under
+# 4 GiB stay byte-for-byte plain RIFF WAV and old runs keep their resume hashes.
+_WAV_RIFF_MAX_BYTES = 2**32 - 1024 * 1024
+
+
+def _scratch_wav_needs_rf64(
+    duration_secs: Optional[float] = None,
+    *,
+    num_samples: Optional[int] = None,
+    sample_rate: int = 24000,
+    channels: int = 1,
+    bytes_per_sample: int = 2,
+    max_bytes: int = _WAV_RIFF_MAX_BYTES,
+) -> bool:
+    """True when a PCM WAV would exceed the 32-bit RIFF size limit."""
+    if num_samples is not None:
+        return num_samples * channels * bytes_per_sample > max_bytes
+    if duration_secs is None or not math.isfinite(duration_secs) or duration_secs <= 0:
+        return False
+    return duration_secs * sample_rate * channels * bytes_per_sample > max_bytes
+
+
+def _get_riff_declared_end(path) -> Optional[int]:
+    """Return 8 + RIFF chunk size for a RIFF/WAVE file, or None for other formats."""
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(12)
+        if len(header) != 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            return None
+        return 8 + struct.unpack("<I", header[4:8])[0]
+    except OSError:
+        return None
+
+
+def ensure_readable_scratch_wav(wav_path, *, max_bytes: int = _WAV_RIFF_MAX_BYTES) -> bool:
+    """Upgrade a wrapped or oversized RIFF scratch WAV to RF64 atomically.
+
+    Files under ``max_bytes`` with a consistent RIFF header are untouched
+    byte-for-byte so existing runs keep their resume SHA-256 hashes.
+    """
+    declared_end = _get_riff_declared_end(wav_path)
+    if declared_end is None:
+        return False
+    try:
+        file_size = os.path.getsize(wav_path)
+    except OSError:
+        return False
+    if file_size <= max_bytes and file_size <= declared_end + 1:
+        return False
+    logger.warning(
+        f"⚠ 24 kHz scratch WAV exceeds 32-bit RIFF limit ({file_size} bytes, "
+        f"header end {declared_end}); rewriting header as RF64 so the tail is readable."
+    )
+    parent = os.path.dirname(os.path.abspath(wav_path)) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".rf64_", suffix=".wav", dir=parent)
+    os.close(fd)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ignore_length", "1", "-i", str(wav_path),
+                "-map", "0:a:0", "-c:a", "copy", "-rf64", "always", tmp_path,
+            ],
+            check=True,
+        )
+        os.replace(tmp_path, wav_path)
+        return True
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def _write_scratch_wav(path, audio, sample_rate: int = 24000, *, max_bytes: int = _WAV_RIFF_MAX_BYTES) -> None:
+    """Write a 24 kHz PCM_16 scratch WAV, switching to RF64 only over the 32-bit limit."""
+    if _scratch_wav_needs_rf64(num_samples=len(audio), sample_rate=sample_rate, max_bytes=max_bytes):
+        sf.write(path, audio, sample_rate, format="RF64", subtype="PCM_16")
+    else:
+        sf.write(path, audio, sample_rate, subtype="PCM_16")
+
+
+def _get_audio_duration_hint(src_path, fallback_duration: Optional[float] = None) -> float:
+    """Best-effort source duration in seconds for deciding RF64 before decoding."""
+    if fallback_duration is not None and math.isfinite(fallback_duration) and fallback_duration > 0:
+        return float(fallback_duration)
+    _oversized, true_dur, _header_dur = _wav_overflow_info(src_path)
+    if math.isfinite(true_dur) and true_dur > 0:
+        return float(true_dur)
+    try:
+        _sr, probed_dur, _ch = _probe_audio_with_ffprobe(src_path)
+        return float(probed_dur)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return 0.0
+
+
+def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel="mix",
+                          *, use_rf64: bool = False, max_riff_bytes: int = _WAV_RIFF_MAX_BYTES):
     """Decode an audio file to a 16-bit PCM WAV via ffmpeg, ignoring any
     bogus WAV chunk-size header. Returns the resulting file's on-disk size.
     Raises subprocess.CalledProcessError on ffmpeg failure.
@@ -478,10 +575,13 @@ def _ffmpeg_decode_to_wav(src_path, dst_wav_path, target_sr, mono=True, channel=
         "-ac", "1" if mono else "2",
         "-ar", str(target_sr),
         "-c:a", "pcm_s16le",
+        *(["-rf64", "always"] if use_rf64 else []),
         dst_wav_path,
     ]
     logger.debug(f"  ffmpeg decode → {dst_wav_path} ({target_sr}Hz, {'mono' if mono else 'stereo'})")
     subprocess.run(cmd, check=True)
+    if not use_rf64:
+        ensure_readable_scratch_wav(dst_wav_path, max_bytes=max_riff_bytes)
     return os.path.getsize(dst_wav_path)
 
 
@@ -511,7 +611,8 @@ def get_decoded_audio_memmap(output_path):
     return np.memmap(output_path, dtype=np.float32, mode="r")
 
 
-def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix"):
+def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix",
+                                *, use_rf64: bool = False, max_riff_bytes: int = _WAV_RIFF_MAX_BYTES):
     """Decode once into independently resampled scratch and ASR streams."""
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -519,7 +620,9 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
         "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "24000",
-        "-c:a", "pcm_s16le", scratch_path,
+        "-c:a", "pcm_s16le",
+        *(["-rf64", "always"] if use_rf64 else []),
+        scratch_path,
         "-map", "0:a:0",
         *get_validated_audio_channel_filter(src_path, channel),
         "-ac", "1", "-ar", "16000",
@@ -527,6 +630,8 @@ def decode_audio_to_asr_streams(src_path, scratch_path, asr_path, channel="mix")
     ]
     logger.debug(f"  ffmpeg decode → {scratch_path} (24kHz) and {asr_path} (16kHz)")
     subprocess.run(cmd, check=True)
+    if not use_rf64:
+        ensure_readable_scratch_wav(scratch_path, max_bytes=max_riff_bytes)
     return get_decoded_audio_memmap(asr_path)
 
 
@@ -3726,6 +3831,9 @@ def main():
             logger.debug(f"Loading audio from {args.audio} (single read)...")
             load_t0 = time.monotonic()
             is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
+            scratch_use_rf64 = _scratch_wav_needs_rf64(
+                duration_secs=_get_audio_duration_hint(args.audio, expected_duration)
+            )
 
             if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
                 logger.info("  Using file-backed ffmpeg loader for audio")
@@ -3734,7 +3842,9 @@ def main():
                 audio_16k = decode_audio_to_asr_streams(
                     args.audio, audio_24k_path,
                     os.path.join(decode_temp_dir.name, "audio_16k.f32"),
-                    **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))
+                    **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}),
+                    **({"use_rf64": True} if scratch_use_rf64 else {}),
+                )
                 decoded_audio_mapping = audio_16k
                 sf_info_24k = sf.info(audio_24k_path)
                 duration_secs = sf_info_24k.duration
@@ -3764,7 +3874,7 @@ def main():
                 logger.info(f"  Audio: {duration_secs:.1f}s @ {len(audio_24k)} samples (loaded in {time.monotonic()-load_t0:.1f}s)")
 
                 logger.debug(f"  Spilling 24kHz audio to scratch file: {audio_24k_scratch}")
-                sf.write(audio_24k_scratch, audio_24k, 24000, subtype="PCM_16")
+                _write_scratch_wav(audio_24k_scratch, audio_24k, 24000)
                 del audio_24k
                 gc.collect()
 
@@ -3997,10 +4107,16 @@ def main():
             if not os.path.exists(audio_24k_path):
                 logger.info(f"▶ Scratch audio not found at {audio_24k_path}, recreating from source...")
                 is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
+                scratch_use_rf64 = _scratch_wav_needs_rf64(
+                    duration_secs=_get_audio_duration_hint(args.audio, input_duration)
+                )
                 if is_oversized or input_duration > 600 or input_duration <= 0 or args.audio_channel != "mix":
                     logger.info("  Using file-backed ffmpeg loader for audio")
-                    _ffmpeg_decode_to_wav(args.audio, audio_24k_path, 24000, mono=True,
-                                          **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}))
+                    _ffmpeg_decode_to_wav(
+                        args.audio, audio_24k_path, 24000, mono=True,
+                        **({"channel": args.audio_channel} if args.audio_channel != "mix" else {}),
+                        **({"use_rf64": True} if scratch_use_rf64 else {}),
+                    )
                 else:
                     l = _lazy_import_librosa()
                     audio_native, native_sr = l.load(args.audio, sr=None, mono=True)
@@ -4009,7 +4125,7 @@ def main():
                     else:
                         logger.debug(f"  Resampling to 24kHz (in memory)...")
                         audio_24k = l.resample(audio_native, orig_sr=native_sr, target_sr=24000)
-                    sf.write(audio_24k_path, audio_24k, 24000, subtype="PCM_16")
+                    _write_scratch_wav(audio_24k_path, audio_24k, 24000)
                     del audio_native, audio_24k
                 logger.info(f"  Scratch audio recreated: {audio_24k_path}")
                 mark_artifact_complete(temp_dir, run_identity, 'scratch', audio_24k_path)

@@ -15319,6 +15319,12 @@
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_ignored_hup_stops_direct_entry_while_queued"
     , "tests.test_preparer_restart_lock.PreparerRestartLockTests.test_nested_owner_preserves_retry_resume_and_exit_classification"
   ]
+  , "test_preparer_rf64_scratch": [
+    "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_every_reader_reads_full_rf64_scratch_including_tail"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_property_write_scratch_wav_chooses_rf64_iff_over_threshold"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_threshold_decision_and_byte_identity_under_limit"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_wrong_size_riff_wav_upgrades_to_rf64_and_recovers_full_tail"
+  ]
   , "test_preparer_run_manifest": [
     "tests.test_preparer_run_manifest.PreparerRunManifestTests.test_content_and_effective_options_identify_one_run"
     , "tests.test_preparer_run_manifest.PreparerRunManifestTests.test_failed_atomic_write_preserves_old_artifact"
