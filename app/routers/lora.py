@@ -987,6 +987,13 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         "--gradient_accumulation_steps", str(request.gradient_accumulation_steps),
         "--language", request.language,
     ]
+    if request.language == "auto":
+        try:
+            ds_lang = resolve_dataset_language(dataset_dir).dataset_language
+            if ds_lang and ds_lang != "auto":
+                command.extend(["--dataset_language", ds_lang])
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            pass
 
     def on_training_complete():
         """After training subprocess finishes, update manifest if adapter was saved."""

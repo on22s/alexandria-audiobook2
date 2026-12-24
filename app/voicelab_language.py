@@ -383,11 +383,13 @@ def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageRes
     cyrillic = scripts["CYRILLIC"]
     latin = scripts["LATIN"]
 
-    if kana >= 2 and (kana + han) / total_letters >= 0.35:
+    if kana >= 2 and (kana + han) / total_letters >= 0.35 and kana / (kana + han) >= 0.02:
         return DatasetLanguageResolution("japanese", "japanese", "detected")
     if hangul >= 3 and hangul / total_letters >= 0.50:
         return DatasetLanguageResolution("korean", "korean", "detected")
-    if han >= 4 and han / total_letters >= 0.50 and kana == 0:
+    if han >= 4 and (han + kana) / total_letters >= 0.50 and (
+        kana == 0 or (han >= 50 and kana / (han + kana) < 0.02)
+    ):
         return DatasetLanguageResolution("chinese", "chinese", "detected")
     if cyrillic >= 6 and cyrillic / total_letters >= 0.50:
         lowered = combined.casefold()
@@ -478,7 +480,7 @@ def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageRes
         )
 
     best_hits = stopword_hits[best_lang]
-    min_hits = 2 if len(words) <= 10 else 3
+    min_hits = 2 if (len(words) <= 15 and second_score == 0) or len(words) <= 10 else 3
     hit_ratio = best_hits / len(words)
     if best_hits < min_hits or hit_ratio < 0.10:
         candidates = tuple(

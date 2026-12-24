@@ -140,6 +140,14 @@ class VoiceLabLanguageCoreTests(unittest.TestCase):
                 self.assertEqual("uncertain", res.source, res)
                 self.assertIsNone(res.training_language)
 
+        # Chinese corpus with a single stylistic stray kana still detects Chinese.
+        zh_with_stray_kana = ["清晨的微风吹过安静的街道，远处的屋顶渐渐被阳光照亮。" * 3 + "の"]
+        zh_res = vl.detect_language_from_transcripts(zh_with_stray_kana)
+        self.assertEqual("chinese", zh_res.dataset_language)
+        # Single clean 11-word English sentence with no competing language detects English.
+        en_single = vl.detect_language_from_transcripts([vl.PROBES_BY_LANGUAGE["english"][0][1]])
+        self.assertEqual("english", en_single.dataset_language)
+
     def test_recorded_language_conflict_is_refused(self):
         res = vl.resolve_dataset_language([
             {"audio_filepath": "a.wav", "text": "Hello there.", "language": "english"},
