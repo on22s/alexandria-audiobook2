@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 import core
-from book_state_transaction import ensure_book_state
+from book_state_transaction import ensure_book_state, ensure_saved_book_state
 from voice_storage import raise_book_fault
 from config_settings import load_app_config
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
@@ -109,7 +109,7 @@ def _inputs_locked(reference_name=None, *, recover=True, pending_detail=None):
     other pending journal gets pending_detail (Apply's own wording).
     """
     with (ensure_book_state(core.DATA_DIR, recover=recover, pending_detail=pending_detail),
-          ensure_book_state(core.SCRIPTS_DIR, recover=recover, pending_detail=pending_detail),
+          ensure_saved_book_state(core.DATA_DIR, core.SCRIPTS_DIR, recover=recover, pending_detail=pending_detail),
           contextlib.ExitStack() as locks):
         # Match voice edits: chunks before voices. A checkpoint reader is told it is locked.
         paths = [core.SCRIPT_PATH, core.CHUNKS_PATH, core.VOICE_CONFIG_PATH,

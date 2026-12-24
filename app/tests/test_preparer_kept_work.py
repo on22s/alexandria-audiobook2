@@ -175,7 +175,7 @@ class KeptWorkTableTests(KeptWorkCase):
 
     def test_every_state(self):
         templates = self.make_templates()
-        real_listdir, real_is_link = os.listdir, run_manifest.is_link_or_junction
+        real_listdir, real_iterdir, real_is_link = os.listdir, Path.iterdir, run_manifest.is_link_or_junction
         cells = 0
         for run, kept, force, outcome in itertools.product(self.RUN, self.KEPT, (False, True), (GOOD, EARLY, LATE)):
             cells += 1
@@ -210,11 +210,18 @@ class KeptWorkTableTests(KeptWorkCase):
                         raise PermissionError(errno.EACCES, "denied", str(path))
                     return real_listdir(path)
 
+                def iterdir(path, listdir=listdir):
+                    # Not every Python asks os.listdir() here, so the fault needs a door of its own.
+                    # Up to 3.12 the error comes with the first name, not with the call.
+                    listdir(path)
+                    yield from real_iterdir(path)
+
                 def is_link(path, linked=str(work) if run == "linked" else None):
                     return os.path.abspath(path) == linked or real_is_link(path)
 
                 lock = run_manifest.acquire_run_lock(work) if run == "in use" else None
-                with patch.object(os, "listdir", listdir), patch.object(run_manifest, "is_link_or_junction", is_link):
+                with patch.object(os, "listdir", listdir), patch.object(Path, "iterdir", iterdir), \
+                        patch.object(run_manifest, "is_link_or_junction", is_link):
                     finished = self.run_batch(self.one, outcome, force=force)
                     log, phases, after = self.log, self.phases, self.get_clips()
                     if lock is not None:
@@ -270,6 +277,25 @@ class KeptWorkTests(KeptWorkCase):
                 self.run_batch(self.one, force=force)
                 command = start.call_args.args[0]
                 self.assertEqual((force, False), ("--force" in command, "--resume" in command))
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs real missing rights")
+    def test_a_folder_with_missing_rights_waits_and_the_book_is_made(self):
+        for mode, stopped, force in itertools.product((0o000, 0o100, 0o400, 0o500), (EARLY, LATE), (False, True)):
+            with self.subTest(mode=oct(mode), stopped=stopped, force=force):
+                self.folder = self.make_folder()
+                work, moved = self.folder / "dataset_temp", self.folder / "dataset_temp_kept_unknown"
+                self.run_alone(self.one, outcome=stopped)
+                (work / "alexandria_asr_x").mkdir()
+                before = sorted(path.name for path in work.iterdir())
+                work.chmod(mode)
+                try:
+                    self.assertTrue(self.run_batch(self.one, force=force), self.log)
+                    self.assertIn(str(moved), self.log)
+                    self.assertTrue(self.run_batch(self.two), self.log)
+                finally:
+                    for path in self.folder.glob("dataset_temp*"):
+                        path.chmod(0o755)
+                self.assertEqual(before, sorted(path.name for path in moved.iterdir()))
 
     def test_a_renamed_or_copied_book_keeps_its_work_and_an_edited_book_starts_again(self):
         self.stop_book(self.one, "clip of one")

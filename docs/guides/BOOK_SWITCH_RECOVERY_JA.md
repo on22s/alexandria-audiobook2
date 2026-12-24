@@ -14,6 +14,18 @@
 
 本がこの理由で開けないとき、**ワークスペース**は以下を試す順に表示します。`inspect`、次に `finish`、`finish` が拒否した場合にのみ `quarantine --accept-current-files` です。
 
+## ワークスペースに記録が壊れていると表示されたとき
+
+ジャーナルは、進行中だった変更についてのアプリ自身の記録です。このファイルが空、途中で切れている、またはジャーナルとして読めない場合、どのファイルが古く、どれが新しいのかを判断できません。現在、これを修復できるコマンドはありません。`finish`、`quarantine`、`migrate-legacy` も拒否します。解決するまで、どの本も開いたり変更したりできません。何も削除されておらず、録音も残っています。次の手順にターミナルは必要ありません。
+
+1. Alexandria を停止します。
+2. フォルダーを開きます。Pinokio で Alexandria のページを開き、**Files**、次に **Open in File Explorer** をクリックします。Alexandria のデータを別のフォルダー（`ALEXANDRIA_DATA_DIR`）に置いている場合は、そのフォルダーを開きます。
+3. 1 つ上のフォルダーに移動し、Alexandria フォルダー全体を別のディスクなどの安全な場所にコピーします。すべてをコピーする空きがない場合は、フォルダーの直下にあるすべてのファイル、`scripts`、`voicelines`、`take_history`、`uploads` の各フォルダー、名前が `.book-switch-` で始まるすべてのフォルダーをコピーします。macOS と Linux では、ドットで始まる名前は表示されません。Cmd+Shift+.（macOS）または Ctrl+H（Linux）を押すと表示されます。
+4. 元のフォルダーでは、何も削除、名前変更、移動しないでください。Pinokio の **Reset** もクリックしないでください。
+5. [issue を開きます](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)。ジャーナルが壊れていることと、止まったときに Alexandria が何をしていたかを書いてください。issue は公開されます。本やコピーしたフォルダーは添付しないでください。
+
+**新しいバージョン**が途中で止まったと表示された場合は、Pinokio で **Update** をクリックするか、Alexandria フォルダーで `git pull` を実行してから、Alexandria をもう一度起動します。新しいバージョンなら、自分の記録を読み取れます。**データフォルダーを読み取れない**と表示された場合は、バックアップ、同期、ウイルス対策など、フォルダーを使っているプログラムを閉じてから、Alexandria をもう一度起動します。フォルダーを移動または復元した場合は、自分のユーザーアカウントで読み取れるか確認してください。どちらでも解決しない場合は、上の手順に従ってください。
+
 ## クラッシュによる残骸
 
 クラッシュは、どのジャーナルにも属さない 2 種類のものを残すことがあります。
@@ -85,7 +97,13 @@ Linux または macOS でファイルを作成または削除している間、�
 
 ## 復旧コマンド
 
-Alexandria フォルダーのターミナルで、アプリの Python を使って実行します（Pinokio では `app/env` の環境）。
+Alexandria フォルダーのターミナルで、`app/env` にあるアプリの Python を使って実行します。ターミナルの開き方は次のとおりです。
+
+- **Pinokio の場合：** Alexandria のページを開き、**Ask AI** をクリックして、**Project Shells** の **Project Shell** を選びます。Alexandria フォルダーで開きます。
+- **Pinokio を使わない Windows の場合：** エクスプローラーで Alexandria フォルダーを開き、アドレスバーに `cmd` と入力して Enter を押します。
+- **Pinokio を使わない macOS と Linux の場合：** ターミナルを開き、`cd` で Alexandria フォルダーに移動します。
+
+`python` の代わりに、Windows では `app\env\Scripts\python`、macOS と Linux では `app/env/bin/python` と入力します。
 
 ```
 python app/book_state_recovery.py inspect --hash
