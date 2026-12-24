@@ -5303,9 +5303,11 @@
   , "test_damaged_cast_and_books": [
     "tests.test_damaged_cast_and_books.DamagedBookTests.test_a_book_without_the_character_is_no_error"
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_a_damaged_script_is_named_when_a_cast_is_applied"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_deeply_nested_active_script_does_not_500_voice_library"
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_every_book_is_counted"
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_no_usable_book_is_an_error_that_names_them"
     , "tests.test_damaged_cast_and_books.DamagedBookTests.test_the_other_books_match"
+    , "tests.test_damaged_cast_and_books.DamagedBookTests.test_valid_surrogate_pair_emoji_speaker_matches_in_bulk"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_damaged_cast_does_not_hide_the_others"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_guard_of_another_book_is_no_match"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_a_healthy_library_has_no_warning"
@@ -9420,6 +9422,8 @@
   ]
   , "test_find_nicknames": [
     "tests.test_find_nicknames.ConcurrentAliasPublicationTests.test_http_correction_and_discovery_share_lock_and_latest_human_values"
+    , "tests.test_find_nicknames.DamagedScriptEntryTests.test_entry_helpers_preserve_valid_speaker_and_legacy_type_fallback"
+    , "tests.test_find_nicknames.DamagedScriptEntryTests.test_non_text_speaker_type_or_text_rows_are_skipped_without_attribute_error"
     , "tests.test_find_nicknames.ParseAliasResponseTests.test_alias_free_discovery_preserves_human_registry"
     , "tests.test_find_nicknames.ParseAliasResponseTests.test_clean_miss_variant_is_dropped_silently"
     , "tests.test_find_nicknames.ParseAliasResponseTests.test_discovery_merges_latest_registry_and_keeps_existing_conflicts"
@@ -18717,6 +18721,7 @@
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_alias_and_reverse_alias_and_ensemble_merges_keep_audio"
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_chain_a_to_b_to_c_keeps_all_same_sound_lines"
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_lora_and_builtin_lora_merge_keeps_audio"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_non_ascii_and_cjk_speaker_merges_keep_audio"
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_old_saved_book_layout_and_legacy_cards_and_subsequent_review"
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_preserved_system_bracket_row_keeps_audio_beside_renamed_dialogue"
     , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_real_take_proof_survives_rename_and_rejects_tampered_proof"
