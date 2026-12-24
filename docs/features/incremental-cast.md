@@ -73,7 +73,8 @@ continues. A description that fits two characters gets its own row.
 
 The builder does not ask about a description that never came first in a row of a reply. It
 also does not ask about a label for one person of many, such as "a man in the crowd". Such
-a label doesn't join two names.
+a label doesn't join two names, even if the two characters have the same family name. So
+"a woman in the crowd [Clara Hart, Hart]" and "Hart [Toby Hart]" stay two rows.
 
 One build asks at most 20 questions. After that, the rows stay separate, and the task
 log says that no questions are left. A question uses the same reply budget and the same
@@ -89,6 +90,18 @@ Then Toby gets his own row, so that he does not disappear from the cast. The def
 whole-book mode does the same, but there the name gets no row if a character who claims it
 already has another name in the cast. A group is more than one person. So if a row for a group has
 two names or more, and no other row has them, each of these names gets its own row.
+
+Both modes refuse a label that the text does not have. They also refuse a single word that the
+text has only with a small letter. For example, "the porter" in the text does not prove a
+character with the name "Porter". The label "the porter" is accepted. At the end, the task
+log names the characters that were left out and gives the reason. It shows 20 names for each
+reason and counts the others.
+
+The other names in the row of a refused label stay in the cast. "Porter [Hart, Clara Hart]"
+becomes "Clara Hart [Hart]". A name that another row has stays with that row. A description in
+the row of a refused label, such as "the guard", is left out if the row also has a name. If the
+refused label is for a group, each full name gets its own row. If an earlier part already has
+Clara Hart, "Hart" joins her row, and any other name gets a new row.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the

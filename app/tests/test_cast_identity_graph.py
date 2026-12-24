@@ -98,6 +98,29 @@ PARTS = {
         ["张三", "李四"], ["黑衣人", "张三", "李四"], 1),
     "#3798 two men in the crowd": (
         ENGLISH, [[(CROWD, ["TOBY"])], [(CROWD, ["MILES"])]], ["TOBY", "MILES"], [CROWD + "|TOBY", "MILES"], 0),
+    "#3973 a woman in the crowd and her brother": (
+        ENGLISH, [[(WOMAN, ["CLARA HART", "HART"])], [("HART", ["TOBY HART"])]], [], [f"{WOMAN}|CLARA HART", "HART|TOBY HART"], 0),
+    "#3973 her brother first": (
+        ENGLISH, [[("HART", ["TOBY HART"])], [(WOMAN, ["CLARA HART", "HART"])]], [], [f"{WOMAN}|CLARA HART", "HART|TOBY HART"], 0),
+    "#3973 her brother in the crowd too": (
+        ENGLISH, [[(CROWD, ["CLARA HART", "HART"])], [(CROWD, ["TOBY HART", "HART"])]], [], [f"{CROWD}|CLARA HART|HART", "TOBY HART"], 0),
+    "#3973 a full name in each row": (
+        ENGLISH, [[(WOMAN, ["CLARA HART", "HART"])], [("CLARA HART", ["HART"])]], [], [f"CLARA HART|{WOMAN}|HART"], 0),
+    "#3973 two people in the crowd with one title": (
+        ENGLISH, [[(CROWD, ["MILES VANE", "THE DOCTOR"])], [(CROWD, ["CLARA HART", "THE DOCTOR"])]], [],
+        [f"{CROWD}|MILES VANE|THE DOCTOR", "CLARA HART"], 0),
+    "#3973 two people in the crowd with one description": (
+        ENGLISH, [[(CROWD, ["MABEL", GUARD])], [(CROWD, ["TOBY HART", "TOBY", GUARD])]], [], [CROWD, "MABEL", GUARD, "TOBY HART|TOBY"], 0),
+    "#3973 a description and then a name in two rows": (
+        ENGLISH, [[(CROWD, ["TOBY HART"])], [("CLARA HART", []), ("TOBY HART", [GUARD]), ("MILES", [GUARD])], [(CROWD, ["CLARA HART", "MABEL", GUARD])],
+                  [(CROWD, ["CLARA HART", "MABEL", "HART"])]], [], ["CLARA HART", f"TOBY HART|{GUARD}|{CROWD}", "MILES"], 0),
+    "#3974 a refused label before two names": (ENGLISH, [[(COOK, ["HART", "CLARA HART"])], []], [], ["CLARA HART|HART"], 0),
+    "#3974 a refused label before a known name": (
+        ENGLISH, [[("CLARA HART", [])], [(COOK, ["HART", "CLARA HART", "MABEL"])]], [], ["CLARA HART|HART", "MABEL"], 0),
+    "#3974 a refused group with a known name": (
+        ENGLISH, [[("CLARA HART", [])], [("THE HARTS", ["CLARA HART", "HART", "TOBY"])]], [], ["CLARA HART", "TOBY"], 0),
+    "#3974 a refused label before a known relative": (
+        ENGLISH, [[("HART", ["TOBY HART"])], [(COOK, ["HART", "CLARA HART"])]], [], ["HART|TOBY HART", "CLARA HART"], 0),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (
@@ -358,6 +381,25 @@ WHOLE = {
     "a name of two people with names": (ENGLISH, [("MABEL", ["HART"]), ("TOBY", ["HART"])], ["MABEL", "TOBY"], []),
     "a name with a row": (ENGLISH, [(GUARD, ["TOBY"]), (TALL, ["TOBY"]), ("TOBY", [])], [GUARD, TALL, "TOBY"], []),
     "#3798 two men in the crowd": (ENGLISH, [(CROWD, ["TOBY"]), (CROWD, ["MILES"])], [CROWD + "|TOBY"], ["MILES"]),
+    "#3973 a woman in the crowd and her brother": (
+        ENGLISH, [(WOMAN, ["CLARA HART", "HART"]), ("HART", ["TOBY HART"])], [f"{WOMAN}|CLARA HART", "HART|TOBY HART"], []),
+    "#3973 one of the crowd and her brother": (
+        ENGLISH, [("ONE OF THE CROWD", ["CLARA HART", "HART"]), ("HART", ["TOBY HART"])], ["ONE OF THE CROWD", "HART|TOBY HART"], ["CLARA HART"]),
+    "#3973 brother and sister in the crowd": (
+        ENGLISH, [(CROWD, ["CLARA HART", "HART"]), (CROWD, ["TOBY HART", "HART"])], [f"{CROWD}|CLARA HART|HART"], ["TOBY HART"]),
+    "#3974 a refused label before two names": (ENGLISH, [(COOK, ["HART", "CLARA HART"])], ["CLARA HART|HART"], []),
+    "#3974 a refused label before a name of another row": (ENGLISH, [(COOK, ["TOBY", "MILES"]), (GUARD, ["TOBY"])], ["MILES", f"{GUARD}|TOBY"], []),
+    "#3974 a refused label before the family name of another row": (
+        ENGLISH, [(COOK, ["HART", "CLARA HART"]), ("CLARA HART", [])], ["CLARA HART"], []),
+    "#3974 two refused rows with a relative each": (
+        ENGLISH, [(COOK, ["HART", "CLARA HART"]), (COOK, ["TOBY HART", "HART"])], ["CLARA HART", "TOBY HART"], []),
+    "#3974 two refused rows for one person": (ENGLISH, [(COOK, ["MABEL"]), (COOK, ["CLARA HART", "MABEL"])], ["MABEL|CLARA HART"], []),
+    "#3974 a refused group": (ENGLISH, [("THE HARTS", ["HART", "CLARA HART", "TOBY HART"])], ["CLARA HART", "TOBY HART"], []),
+    "#3974 a refused label before a group": (ENGLISH, [(COOK, ["THE GUARDS", "MABEL", "NED"])], ["MABEL|NED"], []),
+    "#3974 a refused label before a description": (ENGLISH, [(COOK, [GUARD, "MABEL"])], ["MABEL"], []),
+    "#3974 a refused label before only a description": (ENGLISH, [(COOK, [GUARD])], [GUARD], []),
+    "#3974 a refused Russian label": (
+        write_text("Клара Берг, Берг, капитан", "Вот {} вошла. "), [("КАПИТАН", ["БЕРГ", "КЛАРА БЕРГ"])], ["КЛАРА БЕРГ|БЕРГ"], []),
     "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
     "two short names of one person": (ENGLISH, [("TOBY", ["TOBY HART"]), ("HART", ["TOBY HART"])], ["TOBY", "HART"], []),
@@ -383,7 +425,28 @@ class WholeBookTests(unittest.TestCase):
                 self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
                 self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
                 missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
-                self.assertLessEqual(missing, {alias for alias, _, _ in dropped})
+                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН"}, {alias for alias, _, _ in dropped})
+
+
+class RefusedNameTests(unittest.TestCase):
+    """The task log names each character that the cast doesn't have (#3974)."""
+
+    def get_reasons(self, *labels):
+        return cast_list.get_cast_attested_in_source([{"name": label, "aliases": []} for label in labels], ENGLISH)[2]
+
+    def test_a_line_for_each_reason(self):
+        self.assertEqual(["Left out COOK, LANDLADY: the text that the model read has this word with a small letter, not as a name.",
+                          "Left out DORA, OLD COOK: the text that the model read does not have this name."],
+                         cast_list.get_refused_name_lines(self.get_reasons("COOK", "DORA", "LANDLADY", "OLD COOK", "COOK", GUARD)))
+        self.assertEqual([], cast_list.get_refused_name_lines([]))
+
+    def test_a_long_list_is_cut_with_a_count(self):
+        names = [f"DORA {chr(65 + number)}" for number in range(26)]
+        for count, end in ((20, "DORA S, DORA T: "), (21, "DORA S, DORA T and 1 more: "), (26, "DORA S, DORA T and 6 more: ")):
+            line, = cast_list.get_refused_name_lines(self.get_reasons(*names[:count]))
+            self.assertIn(end, line)
+        line, = cast_list.get_refused_name_lines(self.get_reasons("DORA\n" + 100 * "X"))
+        self.assertEqual("Left out DORA " + 55 * "X" + "...: the text that the model read does not have this name.", line)
 
 
 class PartsTests(unittest.TestCase):
@@ -393,6 +456,19 @@ class PartsTests(unittest.TestCase):
                 cast, _, model, _ = build_parts(windows, text, [person.split("|") for person in people])
                 self.assertEqual({frozenset(row.split("|")) for row in rows}, get_groups(cast))
                 self.assertEqual(questions, len(model.questions), model.questions)
+
+    def test_a_refused_label_makes_no_later_reply_fail(self):
+        """A failed reply loses the characters of its part. The names behind COOK must not cause that (#3974)."""
+        text = ENGLISH + write_text("Mrs. Hart")
+        for windows, people in (
+                ([[(COOK, [GUARD, "THE DOCTOR", "NED"]), ("TOBY", [GUARD])], [("TOBY", ["HART"]), (GUARD, ["MILES", "THE DOCTOR"]), ("THE DOCTOR", ["NED"])]],
+                 {"NED", "TOBY", "MILES"}),
+                ([[("MABEL", ["CLARA HART"]), ("TOBY HART", ["MR. HART"])], [(COOK, ["MRS. HART", "HART"])],
+                  [("HART", ["MRS. HART", "CLARA HART"]), ("TOBY HART", ["HART"])]], {"MABEL", "TOBY HART", "MRS. HART"})):
+            with self.subTest(windows=windows):
+                cast, _, _, report = build_parts(windows, text)
+                self.assertEqual({"completed"}, {window["status"] for window in report})
+                self.assertLessEqual(people, set().union(*get_groups(cast)))
 
     def test_a_label_that_disappears_is_named_in_a_message(self):
         for case, windows, messages in (

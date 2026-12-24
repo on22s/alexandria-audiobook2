@@ -148,7 +148,7 @@ class CastRound3PromotionAndContestedTests(unittest.TestCase):
              [("ALICE", ()), ("BOB", ()), ("CAROL", ()), ("HENRY", ())]),
             ("two_names_of_one_person",
              [{"name": "PORTER", "aliases": ["BRADDOCKS", "MRS. BRADDOCKS"]}],
-             [("MRS. BRADDOCKS", ("BRADDOCKS",))]),
+             [("MRS. BRADDOCKS", ())]),      # The end of the build adds BRADDOCKS, if nobody else claims it.
             ("two_names_and_one_belongs_to_another_row",
              [{"name": "PORTER", "aliases": ["ALICE", "HENRY"]}, {"name": "BOB", "aliases": ["HENRY"]}],
              [("ALICE", ()), ("BOB", ("HENRY",))]),
@@ -2989,7 +2989,7 @@ class CastWindowContractTests(unittest.TestCase):
     def test_refused_identity_promotion_aggregates_aliases_across_rows(self):
         from three_pass_generate import load_cast
         text = "Then Clara, Cl\u00e1ra, and Nadia told the guards to wait."
-        kept_cases = (      # Two rows for one refused label are one person only if they share a name (#3974).
+        kept_cases = (      # Two rows for one refused label are two people, but not if one has all labels of the other (#3974).
             ("multi_and_single", [{"clara", "nadia"}], [
                 {"name": "UNSEEN", "aliases": ["CLARA", "NADIA"]},
                 {"name": "UNSEEN", "aliases": ["CLARA"]},
@@ -3006,9 +3006,9 @@ class CastWindowContractTests(unittest.TestCase):
         for tag, people, pair in kept_cases:
             for order in (pair, pair[::-1]):
                 kept, dropped, refused = cast_list.get_cast_attested_in_source(order, text)
-                self.assertCountEqual(people, [{K(label) for label in (row["name"], *row["aliases"])} for row in kept], tag)
+                self.assertCountEqual(people, [{K(row["name"]), *(K(alias) for alias, name, _ in dropped if name == row["name"])} for row in kept], tag)
                 self.assertEqual(2, len(refused), tag)
-                self.assertEqual([], dropped, tag)
+                self.assertEqual({"the reply had it next to a refused name"} if len(people) == 1 else set(), {reason for _, _, reason in dropped}, tag)
                 for mode in ("--no-incremental", "--incremental"):
                     with self.subTest(tag=tag, order=order, mode=mode), tempfile.TemporaryDirectory() as directory:
                         source, out = Path(directory) / "book.txt", Path(directory) / "cast.json"
