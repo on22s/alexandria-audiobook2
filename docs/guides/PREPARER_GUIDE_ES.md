@@ -11,8 +11,6 @@ El preparer toma un archivo de audio (audiolibro) y produce un archivo ZIP que c
 - `metadata.jsonl` con anotaciones de texto, duraciones y rangos de tiempo
 - Listo para usarse como conjunto de datos de entrenamiento TTS
 
-# Guía del Preparer de Alexandria
-
 ## Qué hace esta herramienta (versión muy sencilla)
 
 El Preparer convierte un audiolibro (archivo de audio) en un conjunto de datos de entrenamiento para el motor TTS de Alexandria. Hace tres cosas:
@@ -38,7 +36,7 @@ La salida es un archivo `.zip` que puedes alimentar a la pestaña LoRA Training 
 Antes de ejecutar el Preparer, asegúrate de que:
 
 1. **Tienes Pinokio instalado** y Alexandria está instalado en Pinokio
-2. **Tienes un archivo WAV de audiolibro**: si tienes un MP3, conviértelo primero a WAV (puedes usar un conversor en línea o Audacity)
+2. **Tienes un archivo de audiolibro**: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`
 3. **Tienes el archivo del libro original** (.epub o .txt): es opcional pero muy recomendable para obtener mejores resultados
 
 ### Paso 1: abre una terminal
@@ -52,7 +50,7 @@ Antes de ejecutar el Preparer, asegúrate de que:
 Escribe este comando y pulsa Enter:
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 Si instalaste Alexandria en otra ubicación, usa esa ruta en su lugar.
@@ -88,14 +86,13 @@ Cuando termine, verás:
 
 ### Paso 5: usa la salida
 
-1. Descomprime `alexandria_dataset.zip`: contiene archivos WAV y un archivo `metadata.jsonl`
-2. En la interfaz web de Alexandria, ve a la pestaña **Dataset**
-3. Sube el archivo `metadata.jsonl` y los archivos WAV
-4. Úsalo para entrenar una voz personalizada en la pestaña **Training**
+1. En la interfaz web de Alexandria, abre **Avanzado** y ve a **Entrenamiento**.
+2. Haz clic en **Subir ZIP** y selecciona `alexandria_dataset.zip` directamente (no lo descomprimas).
+3. En **Configuración del entrenamiento**, escribe el **Nombre del adaptador**, selecciona el conjunto de datos subido y haz clic en **Empezar el entrenamiento**.
 
 ---
 
-## Qué hace esta herramienta (versión muy sencilla)
+## Cómo funciona en detalle
 
 Imagina que tienes un audiolibro largo: alguien leyendo una novela entera en voz alta,
 quizá 60 minutos o 6 horas. Para enseñar a una computadora a hablar como ese
@@ -141,12 +138,12 @@ o cualquier otro trozo que no coincida con la historia real.
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 Qué hace esto, en palabras sencillas:
-- Lee el audiolibro en `/home/fakemitch/Desktop/audiobook.wav`.
+- Lee el audiolibro en `/path/to/audiobook.wav`.
 - Usa el asistente de IA de `models/Qwen2.5-14B-Instruct-Q6_K.gguf` para etiquetar los clips.
 - Guarda el resultado como `alexandria_dataset.zip` en la carpeta actual.
 
@@ -154,9 +151,9 @@ Qué hace esto, en palabras sencillas:
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 La única diferencia: esa última línea le dice a la herramienta dónde está el libro. Los nombres
@@ -167,9 +164,9 @@ descartará.
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -178,14 +175,15 @@ nada: usa la mejor conjetura de la IA que escucha y conserva el clip de todos mo
 
 ### "He perdido la cuenta de por dónde iba: empieza de nuevo"
 
-Simplemente no uses `--resume`. Cada ejecución empieza de cero por defecto. Si el intento
-anterior dejó basura, se limpia automáticamente.
+Pasa `--force`. Borra el trabajo sin terminar de este libro y empieza de cero. Sin `--force`, el Preparer continúa el trabajo que encuentra.
+
+En la página web, marca **Empezar de cero** antes de iniciar. Vale para un solo inicio.
 
 ### "Falló a las tres horas: continúa donde lo dejé"
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
@@ -193,6 +191,8 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 El mismo comando, solo añade `--resume` al final. Se saltará los clips que ya
 creó y continuará donde lo dejó. (Si usaste `--source` originalmente,
 añádelo aquí también: debe coincidir con la ejecución original.)
+
+El Preparer también encuentra este trabajo sin `--resume`. Con `--resume`, se detiene si este libro no tiene trabajo sin terminar.
 
 ## ¿Cuánto tarda?
 
@@ -258,7 +258,7 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 ## Opciones de línea de comandos
 
 ### Obligatorias
-- `--audio PATH`: archivo de audio de entrada (.wav, .mp3, .m4a, .flac, .ogg)
+- `--audio PATH`: archivo de audio de entrada: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`. `.m4a` y `.m4b` necesitan `ffprobe`, que viene con ffmpeg
 - `--model PATH`: ruta al modelo GGUF principal (obligatorio)
 
 ### Opcionales
@@ -266,7 +266,8 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 - `--chunk-size SECONDS`: duración objetivo por fragmento en segundos (por defecto: `10.0`)
 - `--lang CODE`: código de idioma para la transcripción (por defecto: `en`)
 - `--output PATH`: ruta del ZIP de salida (por defecto: `alexandria_dataset.zip`)
-- `--resume`: reanuda desde el `dataset_temp/` existente en lugar de empezar de cero
+- `--resume`: continúa el trabajo sin terminar de este libro y se detiene si no hay ninguno. Sin `--resume`, la ejecución continúa el trabajo sin terminar que encuentra o empieza de cero
+- `--force`: borra el trabajo sin terminar de este libro y empieza de cero
 - `--skip-annotation`: reservado; actualmente se rechaza porque la exportación solo de transcripción no está implementada
 
 ### Preprocesamiento con LLM (Enrichment)
@@ -399,7 +400,7 @@ sigue intentando alinearse desde donde se sabía por última vez que coincidía 
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### Qué verás en los logs
@@ -486,7 +487,7 @@ WAV resultantes son utilizables para el entrenamiento TTS con una edición manua
 
 1. **Valida las entradas** — Comprueba que existen el archivo de audio y el modelo
 2. **Carga el audio** — Una sola lectura a la frecuencia nativa, remuestreo a 16 kHz (para ASR) y 24 kHz (para salida)
-3. **Vuelca 24 kHz a disco** — Escribe `.alexandria_audio_24k.wav` y libera RAM
+3. **Vuelca 24 kHz a disco** — Escribe `dataset_temp/audio_24k_scratch.wav` y libera RAM
 4. **Transcribe el audio** (Wav2Vec2 → IFW → WhisperX-CPU):
    - Wav2Vec2 procesa el audio en fragmentos de 30 s con 3 s de solape
    - Cada fragmento se decodifica con `output_word_offsets=True` para una alineación real de tramas CTC
@@ -525,13 +526,20 @@ Con `--resume`:
 
 **Si tiene éxito**: `dataset_temp/` se borra después de crear el zip.
 
-### Comprobación de seguridad del archivo fuente
+### Trabajo sin terminar de este libro y de otros libros
 
-Se escribe un marcador `.source` en `dataset_temp/` que contiene la ruta absoluta del archivo de audio que se está procesando. Con `--resume`:
-- Si el marcador coincide con el `--audio` actual → reanudar con seguridad.
-- Si el marcador falta o apunta a otro archivo → **borrar `dataset_temp/` y empezar de cero** (registrado como advertencia).
+El archivo `dataset_temp/.run_manifest.json` registra el contenido de los archivos de audio y de texto fuente, y la configuración de la ejecución. Cada inicio los compara con el trabajo sin terminar que hay en el disco:
+- **El mismo contenido y la misma configuración.** La ejecución continúa ese trabajo, también si cambiaste el nombre o la ubicación del archivo de audio, o si cambiaste `--output`, `--summary-output`, `--val-split` o `--zip-max-files`.
+- **Otro libro u otra configuración.** El Preparer mueve el trabajo a `dataset_temp_kept_<id>`, junto a `dataset_temp/`, y después empieza. Ese trabajo continúa cuando vuelves a procesar ese libro con la misma configuración.
+- **Archivos sin un registro legible.** El Preparer los mueve a `dataset_temp_kept_unknown`. No puede continuarlos.
 
-Esto evita corrupciones accidentales al reutilizar el directorio de trabajo para audiolibros distintos. El procesador por lotes depende de esta garantía para pasar `--resume` con seguridad en cada reintento.
+Solo `--force`, o **Empezar de cero** en la página web, borra trabajo sin terminar, y solo el del libro que inicias.
+
+La página web guarda su trabajo en `app/`. Los comandos de esta guía lo guardan en la carpeta del proyecto. Cada inicio busca en los dos lugares.
+
+Una carpeta guardada ocupa espacio en disco hasta que vuelves a procesar su libro con la misma configuración o hasta que la borras. El log muestra cuánto. Puedes borrar las carpetas de los libros que no necesites.
+
+El Preparer no puede mover `dataset_temp/` si es un enlace o una unidad propia, o si otro programa la está usando. En ese caso, la ejecución se detiene e indica la carpeta.
 
 ## Monitoreo de la GPU
 
@@ -626,13 +634,13 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - Aviso informativo de PyTorch: AMD ROCm no admite esa optimización de memoria. PyTorch recurre a la asignación estándar. No hace falta hacer nada.
 
-### La reanudación eligió el archivo equivocado
-- El preparer sigue la fuente mediante el marcador `dataset_temp/.source`. Los marcadores que no coinciden hacen que `dataset_temp/` se borre automáticamente (con una advertencia) antes de procesar de cero.
-- Si quieres forzar un inicio limpio de todos modos, borra `dataset_temp/` a mano u omite `--resume`.
+### La ejecución empieza de cero o continúa un trabajo antiguo
+- Si una ejecución empieza de cero, el log indica la carpeta con el trabajo antiguo y lo que cambió, por ejemplo `(min_snr)`. Para continuar el trabajo antiguo, usa la configuración antigua.
+- Para empezar de cero, pasa `--force`.
 
 ### Sin espacio en disco
-- Comprueba con `du -sh dataset_temp/ .alexandria_audio_24k.wav`.
-- Libera espacio y vuelve a ejecutar con `--resume`.
+- Ejecuta `du -sh dataset_temp* app/dataset_temp*`. Borra las carpetas `dataset_temp_kept_...` de los libros que no necesites.
+- Libera espacio y vuelve a ejecutar el mismo comando.
 
 ### WAV sobredimensionado (>4 GiB): la cabecera informa de una duración minúscula
 Síntoma: un WAV de audiolibro de varios GB informa de una duración de unos minutos en lugar
@@ -661,9 +669,9 @@ así que la RAM máxima queda acotada sea cual sea la duración del audio.
 Qué deberías hacer: nada, normalmente; la corrección es automática cuando
 el preparer detecta el desbordamiento. Si prefieres recodificar el WAV una vez para
 arreglarlo de forma permanente (y evitar la decodificación duplicada con ffmpeg), convierte a
-FLAC o RF64-WAV, por ejemplo:
+RF64-WAV, por ejemplo:
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API (invocación programática)

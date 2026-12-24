@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -42,6 +43,17 @@ def get_default_workers():
 UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gradio.txt', '--no-deps '))
 
 
+def _test_requirement_marker_matches(marker):
+    match = re.fullmatch(r'python_version\s*(==|!=|<=|>=|<|>)\s*["\'](\d+\.\d+)["\']', marker.strip())
+    if not match:
+        raise ValueError(f'Unsupported unit test dependency marker: {marker}')
+    op, raw = match.groups()
+    target = tuple(int(part) for part in raw.split('.'))
+    current = sys.version_info[:len(target)]
+    return {'==': current == target, '!=': current != target, '<=': current <= target,
+            '>=': current >= target, '<': current < target, '>': current > target}[op]
+
+
 def get_unit_test_dependency_errors():
     errors = []
     for line in [line for name, _ in UNIT_TEST_REQUIREMENTS
@@ -49,7 +61,11 @@ def get_unit_test_dependency_errors():
         requirement = line.partition('#')[0].strip()
         if not requirement:
             continue
-        name, separator, expected = requirement.partition('==')
+        spec, has_marker, marker = requirement.partition(';')
+        if has_marker and not _test_requirement_marker_matches(marker):
+            continue
+        spec = spec.strip()
+        name, separator, expected = spec.partition('==')
         if not separator or not name or not expected:
             raise ValueError(f'Unit test dependency must be version-pinned: {requirement}')
         try:
@@ -57,7 +73,7 @@ def get_unit_test_dependency_errors():
         except metadata.PackageNotFoundError:
             installed = 'missing'
         if installed != expected:
-            errors.append(f'{requirement} (installed: {installed})')
+            errors.append(f'{spec} (installed: {installed})')
     return errors
 
 

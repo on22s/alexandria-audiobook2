@@ -165,7 +165,9 @@ class ReviewAudioProxyTests(unittest.TestCase):
                 async def send(message):
                     messages.append(message)
                 async def receive():
-                    return {"type": "http.disconnect"}
+                    # A connected client sends nothing. Starlette 1.11 stops the
+                    # download as soon as the client reports that it has left.
+                    await asyncio.Event().wait()
                 asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, send))
                 with open(source, "rb") as handle:
                     self.assertEqual(handle.read(), b"".join(message.get("body", b"") for message in messages))
