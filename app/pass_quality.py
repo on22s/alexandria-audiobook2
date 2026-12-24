@@ -1255,7 +1255,10 @@ def _find_unquoted_tag(text, start, stop):
     """-> the place of the first punctuation mark in `text[start + 1:stop]` with a reporting tag right behind it, or None."""
     return next((mark.start() for mark in _TAG_LEAD_PUNCTUATION.finditer(text, start + 1, stop)
                  if _AUTO_GROUNDED_TAIL.match(text[mark.end():min(mark.end() + _ATTRIBUTION_WINDOW, stop)])
-                 or _is_reporting_tag_after(text, mark.start(), stop)), None)
+                 or _is_reporting_tag_after(text, mark.start(), stop)
+                 # A tag that runs into the opener leads into that speech (`She asked ‘…?’`).
+                 or _TAG_LEAD_PUNCTUATION.search(text, mark.end(), stop) is not None
+                 and _is_quote_reporting_tag(text[mark.end():min(mark.end() + _ATTRIBUTION_WINDOW, stop)])), None)
 
 
 def _find_tag_behind_lost_closer(text, marks, start, end):
@@ -2465,6 +2468,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     half = len(_get_pause_across_cut(text, next_head)[0]) if allow_open_end and not _all_single_spans else 0
     if (auto_quote_roles is True and not initial_depth and not earlier_reading
             and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))
+            and not _CLOSER_BEFORE_CJK.search(text)  # The search would take such a closer for an apostrophe.
             and not (half and [start for start, _ in _failed_single_ranges] == [len(text) - half])):
         found = {span[0]: span[3] for span in _all_single_spans}
         closed, single_speeches, open_ranges = _get_single_speeches(
@@ -4485,6 +4489,8 @@ _WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 _TURNED_ELISION = re.compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
 # A closer can lack the space behind it (`‘Hi,’she said`). An apostrophe can stand there too (`‘Well,’ow is he?’`).
 _GLUED_CLOSER = re.compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
+# No word holds an apostrophe there, and no space has to follow a closer (`‘我们走吧。’她说`, `‘가자’고 말했다`).
+_CLOSER_BEFORE_CJK = re.compile(r"(?<=\S)['’](?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3])")
 # A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
 # name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`).
 _GLUED_APOSTROPHE = re.compile(r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])")
@@ -5337,7 +5343,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
-        default_sink=defaults, label_hints=label_hints, continuations=reopened_marks, soft_hint_sink=soft_hints, **single_options)
+        default_sink=defaults, label_hints=label_hints, continuations=reopened_marks, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
@@ -5778,6 +5784,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                     if source[before].isalnum() or source[before] in "'’" and is_apostrophe_shaped(source, before):
                         return stopped(match.start())
                     return consume_rest(match.start())
+                if match.start() in speech.ends and is_left_out(match.start()):
+                    return consume_rest(match.end())  # No row, or the next speech, follows a closer of the wrong kind.
                 if not consume(match.start(), match.end(), "SPOKEN"):
                     return stopped(failed_at)
             return None

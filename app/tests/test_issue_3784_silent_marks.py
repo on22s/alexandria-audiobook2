@@ -52,6 +52,28 @@ class SilentMarksTests(Step1TestCase):
                 right = ("-Mara said,", "+" + spell(last))
                 self.assert_book_text(chunk, right, ("-Mara said,", "+" + put_straight(last)), ("-Mara said,", "+" + curl(last)), later=later)
 
+    def test_no_space_follows_a_closer_in_chinese_japanese_and_korean(self):
+        for spell in (str, put_straight):
+            for chunk, *right in (
+                    ("‘我们回家吧。’她说。", "+我们回家吧。", "-她说。"),
+                    ("他说：‘我们回家吧。’她点点头。", "-他说：", "+我们回家吧。", "-她点点头。"),
+                    ("‘天气很冷，’他回答。‘走吧！’", "+天气很冷，", "-他回答。", "+走吧！"),
+                    ("‘船が遅れたそうですね’と彼は言った。", "+船が遅れたそうですね", "-と彼は言った。"),
+                    ("‘배가 늦었다’고 그는 생각했다.", "+배가 늦었다", "-고 그는 생각했다."),
+                    ("그는 ‘고향’이라는 책을 읽었다.", "-그는 ‘고향’이라는 책을 읽었다.")):
+                self.assert_book_text(spell(chunk), tuple(map(spell, right)))
+
+    def test_a_closer_of_the_wrong_kind_can_end_the_chunk(self):
+        for said in ("We left.", "I don't know.", "We left…"):
+            self.assert_book_text(f"‘{said}'", ("+" + said,))
+            self.assert_book_text(f"She sat down. ‘{said}'", ("-She sat down.", "+" + said))
+
+    def test_another_capital_letter_is_not_heard(self):
+        for chunk, said, typed in (("‘I don’t know the alte Hof,’ said Mara.", "I don’t know the alte Hof,", "I don't know the Alte Hof,"),
+                                   ("‘It’s the River Road,’ said Mara.", "It’s the River Road,", "It's the river road,")):
+            self.assert_book_text(chunk, ("+" + said, TAG), ("+" + typed, TAG))
+            self.assert_refused(chunk, ("+" + typed.replace("the ", ""), TAG))
+
     def test_a_lost_letter_is_heard(self):
         for said, *wrong in (("We’ll go home,", "Well go home,", "We go home,"), ("It’s late,", "Its late,"),
                              ("I was goin’ home,", "I was going home,", "I was goin home,"),
@@ -306,7 +328,9 @@ class LostCloserTests(Step1TestCase):
                 ("‘Three miles, sir, answered the carter. ‘Four by the road.’", ("+Three miles, sir,", "-answered the carter.", "+Four by the road.")),
                 ("Then Mara spoke. ‘I saw him go, she said. ‘He had a bag.’", ("-Then Mara spoke.", "+I saw him go,", "-she said.", "+He had a bag.")),
                 ("‘It is ‘late’ now, said Mara, ‘so go.’", ("+It is ‘late’ now,", "-said Mara,", "+so go.")),
-                ("‘Father is asleep, whispered Anne, ‘so be quiet.’ She sat.", ("+Father is asleep,", "-whispered Anne,", "+so be quiet.", "-She sat."))):
+                ("‘Father is asleep, whispered Anne, ‘so be quiet.’ She sat.", ("+Father is asleep,", "-whispered Anne,", "+so be quiet.", "-She sat.")),
+                ("‘The gate is shut, growled Tom. ‘Go round.’", ("+The gate is shut,", "-growled Tom.", "+Go round.")),
+                ("‘He is late, sighed Mara, ‘and it rains.’", ("+He is late,", "-sighed Mara,", "+and it rains."))):
             at = next(at for at, row in enumerate(right) if row[0] == "+")
             for before, after in (("", ""), ("‘Who is it?’ asked Tom.\n\n", ""), ("", "\n\n‘Nobody,’ said Idris."),
                                   ("‘Who is it?’ asked Tom.\n\n", "\n\n‘Nobody,’ said Idris.")):

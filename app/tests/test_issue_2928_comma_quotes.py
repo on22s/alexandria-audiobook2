@@ -67,6 +67,16 @@ class CommaQuotesTests(unittest.TestCase):
                 with self.subTest(paragraph=paragraph, role=role):
                     self.assertEqual((reply, ["clean"], 1), self.run_step1(chunk, reply))
 
+    def test_a_comma_changes_nothing_where_paragraphs_reopen_a_speech(self):
+        # Two paragraphs without a closer: typed marks pair in two ways then, and one way takes the tags for speech.
+        for between in ("", '"Did you?" asked Tom.\n\n', "The rain came down.\n\n"):
+            chunk = (f'"I was born by the sea.\n\n"And there I stayed," said Mara.\n\n{between}'
+                     '"I was born in a town.\n\n"And there I stayed," said Tom.')
+            rows = [{"type": "SPOKEN" if i % 2 else "NARRATOR", "text": part.strip()}
+                    for paragraph in chunk.split("\n\n") for i, part in enumerate(paragraph.split('"')) if part.strip()]
+            with self.subTest(between=between):
+                self.assertEqual((rows, ["clean"]), self.run_step1(chunk, rows)[:2])
+
     def test_the_model_decides_no_other_quote_of_such_a_chunk(self):
         motto = "He copied the old motto “We never close.” in blue paint."
         other = "Then the old man looked up: “The shop is shut, my dear.” He went back in."
