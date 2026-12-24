@@ -5471,24 +5471,27 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                     history = AudioTakeHistory(str(root))
                     if history.has_pending_retired_bundles():
                         active_token = None
-                        active_rows = None
                         try:
                             active_token = get_book_operation_token(str(root))
                         except (OSError, ValueError):
                             active_token = None
-                        if active_token is not None:
+
+                        def _load_active_rows():
                             chunks_path = root / 'chunks.json'
                             from chunk_status_journal import get_chunk_status_journal_path
                             journal_path = Path(get_chunk_status_journal_path(chunks_path))
-                            if chunks_path.exists() or journal_path.exists():
-                                from project import ProjectManager
-                                try:
-                                    active_rows = ProjectManager(
-                                        str(root), create_audio_dir=False).read_saved_chunk_rows()
-                                except (OSError, ValueError, RecursionError):
-                                    active_rows = None
+                            if not (chunks_path.exists() or journal_path.exists()):
+                                return None
+                            from project import ProjectManager
+                            try:
+                                return ProjectManager(
+                                    str(root), create_audio_dir=False).read_saved_chunk_rows()
+                            except (OSError, ValueError, RecursionError):
+                                return None
+
                         history.reconcile_pending_retired_bundles(
-                            active_book_token=active_token, active_rows=active_rows)
+                            active_book_token=active_token,
+                            load_active_rows=_load_active_rows if active_token is not None else None)
                 except (OSError, ValueError, RecursionError) as error:
                     logger.warning('Retired take history recovery: %s', error)
         elif _has_book_transaction(root):

@@ -15930,6 +15930,7 @@
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_doubled_braces_format_specs_and_builtin_passage_instructions_are_accepted"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_save_endpoint_naming_step_and_preset"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_one_decision_function_drives_start_routes_and_modes"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_single_pass_edit_on_default_passage_and_step2_missing_placeholders_and_passage_to_template"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_text_that_is_saved_already_never_blocks_a_save_or_delete"
   ]
   , "test_prompt_defaults_recovery_js": [
@@ -23243,8 +23244,12 @@
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_removes_stale_report_and_carries_corrupt_report"
     , "tests.test_takes_repair_bundle.DeliveryRetryPronunciationWarningTests.test_delivery_retry_without_report_creates_no_warning_file"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_512_old_bundles_do_not_hide_newest_bundle"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_a_bundle_that_stays_is_looked_at_once_a_minute_and_never_stops_the_book"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_a_bundle_without_manifest_is_removed_only_while_live_takes_hold_its_audio"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_a_duplicate_bundle_is_kept_when_a_copy_changes_or_a_foreign_file_is_inside"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_a_duplicate_is_discarded_only_while_every_take_is_live_and_identical"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_book_load_archives_retired_takes_auditionable_and_refuses_cross_book_restore"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_deferred_pending_bundle_is_skipped_in_reconcile_loop_while_another_commits"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_ensure_book_state_recovers_committed_and_aborted_pending_retired_bundles"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_hf_survivor_boundaries_and_rollback_invariants"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_list_ordering_pagination_multibook_filter_and_find_retired_validation"
@@ -23252,6 +23257,7 @@
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_manifest_fsync_failure_does_not_double_close_fd"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_multiple_changes_create_one_bundle_per_change_and_keep_mutable_history_intact"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_oversized_or_unserializable_row_does_not_abort_valid_takes"
+    , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_pending_recovery_errors_log_warning_and_never_stop_book"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_recovery_defends_against_read_errors_late_manifest_wav_race_target_collision_and_rename_lock"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_recovery_never_deletes_the_good_takes_of_a_disturbed_bundle"
     , "tests.test_takes_repair_bundle.RetiredTakeHistoryTests.test_retired_bundle_ignores_pending_crash_leftovers_and_blocks_traversal"
