@@ -23397,6 +23397,7 @@
   ]
   , "test_text_check_growth": [
     "tests.test_text_check_growth.ContextGrowthTests.test_a_device_named_after_a_run_of_spaces"
+    , "tests.test_text_check_growth.ContextGrowthTests.test_a_last_sentence_of_one_letter_is_found"
     , "tests.test_text_check_growth.ContextGrowthTests.test_a_radio_sentence_through_the_step_one_check"
     , "tests.test_text_check_growth.ContextGrowthTests.test_a_reply_that_stops_in_a_code_block"
     , "tests.test_text_check_growth.ContextGrowthTests.test_dash_lines_without_a_blank_line"
@@ -23426,6 +23427,7 @@
     , "tests.test_text_check_growth.QuoteWalkTests.test_single_marks_share_what_they_looked_up"
     , "tests.test_text_check_growth.QuoteWalkTests.test_twice_the_marks_take_twice_the_reads"
     , "tests.test_text_check_growth.QuoteWalkTests.test_unpaired_stretches_are_merged_in_one_pass"
+    , "tests.test_text_check_growth.QuoteWalkTests.test_what_a_failed_walk_read_does_not_change_the_rest"
     , "tests.test_text_check_growth.SameMatchTests.test_a_guarded_pattern_has_the_matches_of_its_plain_form"
     , "tests.test_text_check_growth.SameMatchTests.test_a_notice_after_a_line_break"
     , "tests.test_text_check_growth.SameMatchTests.test_a_reporting_verb_near_the_end"

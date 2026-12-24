@@ -14379,6 +14379,7 @@ _SHUTDOWN_MANNER = (
 # Long runs of spaces in the patterns below (#3926). `.+?` before a gap can stop at each
 # space of a run, but the first one settles what follows the run. After `\s+`, an operand
 # starts at the first word: only a run with no word after it leaves a space for the operand.
+# Use these patterns with `fullmatch` only: a search can start inside a run and then finds less.
 _TO_GAP = r"(?:(?<!\s)|(?<=\A.))"
 _WORDS_TO_GAP = r"(?:\S.*?(?<!\s)|[^\S\n](?=\n*\s\S))"
 _SHUTDOWN_PASSIVE = re.compile(

@@ -193,6 +193,23 @@ class QuoteWalkTests(unittest.TestCase):
             short, long = (count_reads(walk, head + unit * count) for count in (40, 80))
             self.assertLessEqual(long, 2.6 * short + 200, name)
 
+    @given(st.lists(st.sampled_from([*QUOTE_PARTS, '\n\n“', '\n\n„', '\n\n"']), max_size=24).map(''.join), st.booleans(), st.booleans())
+    @example('„\n\n"\n\n“”\n\n"', False, False)
+    @example('『"\n\n"\n\n"', True, True)
+    @example('『\n\n“\n\n“', True, True)
+    @example('\n\n„\n\n„"\n\n"', True, True)
+    def test_what_a_failed_walk_read_does_not_change_the_rest(self, text, reading, keep):
+        # After an unpaired stretch the walk goes on with what it read before.
+        # A call that starts there has read nothing yet and must find the same rest.
+        def walk(begin, rest_from):
+            continued, unpaired = [] if reading else None, []
+            pairs = pq._paired_quote_intervals(text, begin, len(text), continued, unpaired, keep_open_turn=keep)
+            return ([row for row in pairs if row[0] >= rest_from], [row for row in unpaired if row[0] >= rest_from],
+                    [mark for mark in continued or [] if mark >= rest_from])
+        with patch.object(pq, '_get_guillemet_direction', return_value=('«', '»')):
+            for _, stop in walk(0, 0)[1]:
+                self.assertEqual(walk(stop, stop), walk(0, stop), (text, stop))
+
     def test_a_mark_that_was_a_closer_before(self):
         # Each `“` closes a `„` for one walk and opens the next walk, because the single quotes hide the `„`.
         short, long = (count_reads(pq._split_nested_quote_segments, '‘„’“ ' * count) for count in (200, 400))
@@ -285,11 +302,14 @@ class ContextGrowthTests(GrowthCase):
     def test_line_breaks_before_a_quote(self):
         self.check_growth(lambda text: pq._get_auto_event_prefix(text, 240, 480), lambda n: 'He ran. ' * 100 + '\n' * n)
 
+    def test_a_last_sentence_of_one_letter_is_found(self):
+        self.assertEqual('A  ', pq._get_auto_event_prefix('Many words before. He went. A  ', 7, 0))
+
     def test_dash_lines_without_a_blank_line(self):
         self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: '— Oui.\n' * (n // 7), start=500)
 
     def test_stray_closers(self):
-        self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: 'a ”' * (n // 3), start=1000)
+        self.check_growth(lambda text: pq.analyze_outer_quote_regions(text, auto_quote_roles=False), lambda n: 'a ”' * (n // 3))
 
     def test_a_device_named_after_a_run_of_spaces(self):
         self.check_growth(lambda text: pq._get_device_antecedent(text, 0, [], None), lambda n: 'he read' + ' ' * n + 'x y')
