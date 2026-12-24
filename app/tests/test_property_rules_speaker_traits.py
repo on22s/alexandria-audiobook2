@@ -145,7 +145,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_r08_segment_sha256_sensitivity_and_isolation(self, case):
         """If this breaks, a character's voice-state persona fails to update when their lines change or churns when another character changes.
 
-        Promise: app/speaker_traits.py:217-229.
+        Promise: app/speaker_traits.py (`get_segment_sha256`).
         """
         target, other, _num_states, script = case
         n = len(script)
@@ -171,7 +171,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_r09_persona_state_targets_partition_and_preserve_spoken_lines(self, case):
         """If this breaks, a character who ages or changes state loses spoken lines or has overlapping voice-state spans.
 
-        Promise: app/speaker_traits.py:237-265,291-295.
+        Promise: app/speaker_traits.py (`get_persona_state_targets`, `get_state_spoken_lines`, `get_segment_sha256`).
         """
         target, _other, num_states, script = case
         targets_by_speaker = traits.get_persona_state_targets(script)
@@ -204,7 +204,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_r10_persona_state_entries_exact_speaker_and_window_monotonicity(self, case, w_a, w_b):
         """If this breaks, a character's voice persona is designed from another character's dialogue or drops nearby narration cues.
 
-        Promise: app/speaker_traits.py:298-318.
+        Promise: app/speaker_traits.py (`get_persona_state_entries`).
         """
         target, other, _num_states, script = case
         targets = traits.get_persona_state_targets(script).get(target, [])
@@ -252,7 +252,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_r11_persona_state_chunk_indices_speaker_order_and_merged_boundary_refusal(self, case):
         """If this breaks, a character's voice-state switch lands on the wrong chunk or on another character's line.
 
-        Promise: app/speaker_traits.py:321-369.
+        Promise: app/speaker_traits.py (`get_persona_state_chunk_indices`).
         """
         target, _other, _num_states, base_script = case
         for mode in ("exact", "merge_within", "merge_across", "repeated_text"):
@@ -308,7 +308,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_r12_established_traits_and_age_distance_metric(self, case, a1, a2, a3):
         """If this breaks, settled character traits drift across batches or age-band switches become asymmetric.
 
-        Promise: app/speaker_traits.py:97-100,396-418.
+        Promise: app/speaker_traits.py (`get_established_traits`, `get_age_distance`).
         """
         sp_a, sp_a_var, sp_b, rows, want_unsettled = case
         base_entries = [
@@ -361,7 +361,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_issue_3902_stray_age_does_not_prevent_gender_settling(self, name, gender, cycles):
         """If this breaks, one stray age tag in every ten lines keeps a character's settled gender unknown or out of date (#3902).
 
-        Promise: app/speaker_traits.py (fix/traits-and-editor #3902).
+        Promise: app/speaker_traits.py (`get_speaker_trait_summary`).
         """
         speaker = name.upper()
         opening = [
@@ -389,7 +389,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
     def test_issue_3903_early_growth_transition_is_detected(self, name, gender, child_lines):
         """If this breaks, a character who grows up within their first ten lines keeps the child voice for the whole book (#3903).
 
-        Promise: app/speaker_traits.py (fix/traits-and-editor #3903).
+        Promise: app/speaker_traits.py (`get_state_timeline`).
         """
         speaker = name.upper()
         entries = [

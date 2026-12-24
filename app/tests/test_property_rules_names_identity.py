@@ -27,6 +27,7 @@ from tests.property_rules_pools import (
     PEOPLE,
     PROTECTED_LABELS,
     SINGLE_PERSON_GROUP_MENTIONS,
+    strip_accents,
 )
 
 SINGLE_NAME_ST = st.sampled_from(FULL_NAMES)
@@ -36,13 +37,8 @@ MENTION_ST = st.sampled_from(SINGLE_PERSON_GROUP_MENTIONS)
 ACCENTED_PERSON_ST = st.sampled_from(ACCENTED_PEOPLE)
 
 
-def _strip_accents(text: str) -> str:
-    nfd = unicodedata.normalize("NFD", text)
-    return "".join(c for c in nfd if unicodedata.category(c) != "Mn")
-
-
 def _strip_accents_upper(text: str) -> str:
-    return _strip_accents(text).strip().upper()
+    return strip_accents(text).strip().upper()
 
 
 def _outside_edge_allowed(src: str, tgt: str, role_table: dict[str, str]) -> bool:
@@ -328,7 +324,7 @@ def rename_equivariance_case(draw):
 def clear_pair_case(draw):
     clean_accented = [
         p for p in ACCENTED_PEOPLE
-        if _strip_accents(p.full) != p.full
+        if strip_accents(p.full) != p.full
         and not any(c in p.full for c in ("Ł", "ł", "Ø", "ø", "İ", "ı", "ß"))
     ]
     target = draw(st.sampled_from(clean_accented))
@@ -342,13 +338,13 @@ def clear_pair_case(draw):
     if variant_kind == "case":
         variant = target.full.lower()
     elif variant_kind == "accent":
-        variant = _strip_accents(target.full).upper()
+        variant = strip_accents(target.full).upper()
     elif variant_kind == "spacing":
         variant = f"  {target.first}   {target.surname}  "
     elif variant_kind == "nfd":
         variant = unicodedata.normalize("NFD", target.full.upper())
     else:
-        variant = f"  {_strip_accents(target.first).lower()}   {_strip_accents(target.surname)}  "
+        variant = f"  {strip_accents(target.first).lower()}   {strip_accents(target.surname)}  "
     return variant_kind, base, variant, others
 
 
@@ -404,7 +400,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r13_protected_and_group_merge_guards_and_case_invariance(self, single, prot, grp, mention):
         """If this breaks, narration or a crowd merges into a single character and gets read in that character's voice.
 
-        Promise: app/speaker_identity.py:1071-1107; app/tests/test_speaker_identity.py:2540.
+        Promise: app/speaker_identity.py (`is_speaker_merge_allowed`, `is_group_speaker_label`, `is_group_mention`).
         """
         self.assertFalse(si.is_speaker_merge_allowed(prot, single), (prot, single))
         self.assertFalse(si.is_speaker_merge_allowed(single, prot), (single, prot))
@@ -422,7 +418,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r14_resolved_merge_map_outside_oracle_idempotent_and_cycle_safe(self, case):
         """If this breaks, circular or protected aliases survive and silently assign lines to the wrong voice or loop.
 
-        Promise: app/speaker_identity.py:1149-1205.
+        Promise: app/speaker_identity.py (`get_resolved_speaker_merge_map`, `get_saveable_alias_graph`).
         """
         mapping, role_table, cyc_labels = case
         flat = si.get_resolved_speaker_merge_map(mapping)
@@ -470,7 +466,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r15_safe_alias_proposals_outside_person_oracle(self, case):
         """If this breaks, automatic alias suggestions overwrite the user's own alias choices or introduce voice loops.
 
-        Promise: app/speaker_identity.py:1208-1277.
+        Promise: app/speaker_identity.py (`get_safe_alias_proposals`).
         """
         proposals, roster, existing, role_table, human_protected_keys, extra_speaker = case
         allowed_targets = set(roster) | set(existing.values())
@@ -506,7 +502,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r16_stabilize_speaker_identities_drawn_names_pure_idempotent(self, case):
         """If this breaks, stabilizing speaker names mutates script text, drifts on a second pass, or merges distinct people.
 
-        Promise: app/speaker_identity.py:270-456.
+        Promise: app/speaker_identity.py (`stabilize_speaker_identities`).
         """
         speakers, established, n1, n2, n3 = case
         entries = [{"speaker": s, "text": f"Line {i}."} for i, s in enumerate(speakers)]
@@ -534,7 +530,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r17_fixed_unicode_examples(self):
         """If this breaks, Turkish dotted/dotless I or German eszett names silently merge or split voices.
 
-        Promise: app/speaker_identity.py:620-652.
+        Promise: app/speaker_identity.py (`get_look_alike_key`, `get_case_folded`).
         """
         self.assertNotEqual(si.get_look_alike_key("ı"), si.get_look_alike_key("i"))
         self.assertNotEqual(si.get_look_alike_key("ß"), si.get_look_alike_key("ss"))
@@ -550,7 +546,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r17_look_alike_and_case_folded_drawn(self, name, invis, pos_raw):
         """If this breaks, invisible format characters or decomposed accents split one character into two voices.
 
-        Promise: app/speaker_identity.py:620-652.
+        Promise: app/speaker_identity.py (`get_look_alike_key`, `get_case_folded`).
         """
         nfc = unicodedata.normalize("NFC", name)
         nfd = unicodedata.normalize("NFD", name)
@@ -568,7 +564,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r18_fixed_accent_pairs(self):
         """If this breaks, conflicting accented and unaccented aliases silently pick one character's voice.
 
-        Promise: app/speaker_identity.py:173-207.
+        Promise: app/speaker_identity.py (`get_alias_identity_review_rows`).
         """
         self.assertEqual([], si.get_alias_identity_review_rows({"JOSÉ": "TARGET_A", "JOSE": "TARGET_A"}))
         with self.assertRaises(ValueError):
@@ -585,7 +581,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_r18_alias_identity_review_drawn(self, acc_person, targets):
         """If this breaks, accented and plain spellings pointing to different voices go unflagged instead of refusing.
 
-        Promise: app/speaker_identity.py:173-207.
+        Promise: app/speaker_identity.py (`get_alias_identity_review_rows`).
         """
         acc = acc_person.first.upper()
         plain = _strip_accents_upper(acc_person.first)
@@ -610,7 +606,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n1_order_invariance_with_ambiguous_shared_label(self, case):
         """If this breaks, the listener hears different voices on the next run simply because names arrived in another order.
 
-        Promise: app/cast_list.py:880-883; app/speaker_identity.py:1255-1259.
+        Promise: app/cast_list.py (`get_cast_without_refused_aliases`, `merge_cast_window`); app/speaker_identity.py (`get_safe_alias_proposals`).
         """
         kind, _a_can, _b_can, _shared, rows, roster, proposals, perm_rows, perm_roster = case
         c1, _ = cl.get_cast_without_refused_aliases(rows)
@@ -637,7 +633,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n2_ambiguous_label_never_joins_two_people_or_picks_first(self, case):
         """If this breaks, two characters who share a surname or short name get merged into one voice.
 
-        Promise: app/cast_list.py:880-883,1556; app/speaker_identity.py:1255-1259.
+        Promise: app/cast_list.py (`get_cast_without_refused_aliases`, `merge_cast_window`); app/speaker_identity.py (`get_safe_alias_proposals`).
         """
         kind, a_can, b_can, shared, rows, roster, proposals, _perm_rows, _perm_roster = case
         rev_rows = [rows[1], rows[0]] + rows[2:]
@@ -685,7 +681,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n3_every_pair_in_merged_group_is_directly_allowed(self, case):
         """If this breaks, an indirect alias bridge merges a character with narration or a crowd voice.
 
-        Promise: app/speaker_identity.py:1176-1179; app/cast_list.py:880-885.
+        Promise: app/speaker_identity.py (`get_resolved_speaker_merge_map`, `get_safe_alias_proposals`); app/cast_list.py (`get_cast_without_refused_aliases`).
         """
         _mode, mapping, roster, cast_rows, role_table = case
         flat = si.get_resolved_speaker_merge_map(mapping)
@@ -743,7 +739,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n5_clear_variant_pair_is_joined_to_one_voice(self, case):
         """If this breaks, one character whose name differs only by case, accent, or spacing gets split into two voices.
 
-        Promise: app/speaker_identity.py:270-310; app/cast_list.py:882-883.
+        Promise: app/speaker_identity.py (`stabilize_speaker_identities`); app/cast_list.py (`get_cast_without_refused_aliases`).
         """
         variant_kind, base, variant, others = case
         entries = [
@@ -774,7 +770,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n6_each_label_ends_at_cast_name_and_cast_name_ends_at_itself(self, case):
         """If this breaks, a character's alias points outside the cast and leaves their lines without a voice.
 
-        Promise: app/speaker_identity.py:864-866,964-978,1268-1276.
+        Promise: app/speaker_identity.py (`get_safe_alias_proposals`, `get_resolved_speaker_merge_map`, `resolve_speaker_label`, `resolve_alias_source`).
         """
         roster, proposals = case
         safe = si.get_safe_alias_proposals(proposals, roster, flatten=True)
@@ -796,7 +792,7 @@ class NamesAndIdentityRuleTests(unittest.TestCase):
     def test_n7_groups_do_not_depend_on_which_label_is_shown(self, case):
         """If this breaks, renaming a character's shown display name breaks matching of their aliases in later chapters.
 
-        Promise: app/cast_list.py:1556-1645.
+        Promise: app/cast_list.py (`merge_cast_window`).
         """
         prev_a, prev_b, contrib = case
         ma, _, _ = cl.merge_cast_window(prev_a, contrib)

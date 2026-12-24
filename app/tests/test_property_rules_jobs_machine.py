@@ -27,23 +27,15 @@ import time
 import unittest
 from unittest.mock import patch
 
-from hypothesis import example, given, settings as hyp_settings, strategies as st
+from hypothesis import example, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 import core
 import routers.editor as editor_router
 import routers.script as script_router
 from tests import hypothesis_profile
-from tests.property_rules_pools import known_bug
+from tests.property_rules_pools import known_bug, stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
-
-
-def _stateful_settings(ci_examples: int, step_count: int):
-    """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
-    active = hyp_settings.default
-    if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
-        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
-    return hyp_settings(active, stateful_step_count=step_count)
 
 
 # Tiny real child process for script generation: finishes worker handoff if
@@ -139,7 +131,7 @@ def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool
 class JobsStateMachine(RuleBasedStateMachine):
     """If this breaks, cancelling, pausing, resuming, or restarting after a crash leaves jobs wedged or chunks stuck generating (audio worker is a synchronized stub).
 
-    Promise: app/routers/script.py:3746,6646-6760; app/routers/editor.py:1474,3781,3912; app/core.py:1827,3251-3278; app/app.py:53,114.
+    Promise: app/routers/script.py (`start_script_generation`, `_cancel_admitted_script`); app/routers/editor.py (`generate_batch_endpoint`, `_apply_audio_cancel`); app/core.py (`_pause_task`, `_cancel_task`, `run_process`); app/app.py (`reset_stuck_chunks`, `_recover_startup_state`).
     """
 
     def __init__(self):
@@ -532,7 +524,7 @@ class JobsStateMachine(RuleBasedStateMachine):
 class TestJobsStateMachine(JobsStateMachine.TestCase):
     """Stateful Jobs machine (Machine 4) exposed directly for CI and nightly discovery."""
 
-    settings = _stateful_settings(ci_examples=4, step_count=12)
+    settings = stateful_settings(ci_examples=4, step_count=12)
 
 
 class JobsMachineWalkTests(unittest.TestCase):
@@ -582,7 +574,7 @@ class JobsOpenBugTests(unittest.TestCase):
     def test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942(self, chunk_idx, recovery_path):
         """If this breaks, restarting or running idle cancel while re-generating a finished line marks it pending, so the next Render Pending replaces a take that is still good.
 
-        Promise: app/project.py:2765 (`_restore_cancelled_generation` restores prior `done` status); app/app.py:53-75; app/routers/editor.py:3964-3969.
+        Promise: app/project.py (`_restore_cancelled_generation`); app/app.py (`reset_stuck_chunks`); app/routers/editor.py (`_apply_audio_cancel`).
         """
         session = IsolatedAppSession(_seed_jobs_book)
         try:
@@ -609,7 +601,7 @@ class JobsOpenBugTests(unittest.TestCase):
     def test_paused_worker_death_clears_paused_flag_issue_3943(self, start_over):
         """If this breaks, killing or OOM-ending a paused script job leaves GET /api/status/script reporting paused=True even though the job failed and stopped.
 
-        Promise: app/core.py:1645-1806 (`run_process`), app/static/js/app-workspace.js:513.
+        Promise: app/core.py (`run_process`).
         """
         machine = JobsStateMachine()
         try:
@@ -643,7 +635,7 @@ class JobsOpenBugTests(unittest.TestCase):
     def test_single_chunk_cancel_clears_cancel_flag_on_exit_issue_3943(self, chunk_idx):
         """If this breaks, cancelling a single-line render leaves GET /api/status/audio reporting cancel=True, so a program that reads it waits for a worker that has already stopped.
 
-        Promise: app/routers/editor.py:1515 vs :3837,:3907; app/static/js/app-workspace.js:508.
+        Promise: app/routers/editor.py (`generate_chunk_endpoint`, `_apply_audio_cancel`).
         """
         machine = JobsStateMachine()
         try:

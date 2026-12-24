@@ -406,7 +406,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r01_extract_delivery_cues_preserves_words_and_sung_hint(self, case):
         """If this breaks, a sung line loses words, keeps music notes in speech, or loses its sung delivery hint.
 
-        Promise: app/speech_policy.py:161-177.
+        Promise: app/speech_policy.py (`extract_delivery_cues`).
         """
         kind, text, words = case
         cleaned, hints = sp.extract_delivery_cues(text)
@@ -433,7 +433,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r01_spaced_repeated_music_notes_stripped_issue_3935(self, word, m1, m2):
         """If this breaks, spaced repeated music notes leave raw note glyphs inside a sung line (#3935).
 
-        Promise: app/speech_policy.py:161-177.
+        Promise: app/speech_policy.py (`extract_delivery_cues`).
         """
         text = f"{m1} {m1} {word} {m2} {m2}"
         cleaned, hints = sp.extract_delivery_cues(text)
@@ -448,7 +448,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r02_split_bracketed_spans_keeps_words_and_strips_brackets(self, case):
         """If this breaks, angle-bracketed system messages drop words or read raw angle brackets aloud.
 
-        Promise: app/speech_policy.py:180-202.
+        Promise: app/speech_policy.py (`split_bracketed_spans`).
         """
         kind, text, expected_words, expected_spans = case
         parts = sp.split_bracketed_spans(text)
@@ -473,7 +473,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r03_strip_emoji_dividers_turns_runs_into_scene_breaks(self, case):
         """If this breaks, decorative emoji dividers lose scene-break pauses or drop surrounding words.
 
-        Promise: app/speech_policy.py:205-211.
+        Promise: app/speech_policy.py (`strip_emoji_dividers`).
         """
         kind, text, expected_words, expected_runs = case
         out, count = sp.strip_emoji_dividers(text)
@@ -493,7 +493,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r03_bmp_emoji_divider_runs_folded_issue_3934(self, w1, w2, emoji, count_n):
         """If this breaks, a row of ⭐ or ❤ gives no scene-break pause and stays in spoken text (#3934).
 
-        Promise: app/speech_policy.py:205-211.
+        Promise: app/speech_policy.py (`strip_emoji_dividers`).
         """
         text = f"{w1} {emoji * count_n} {w2}"
         out, count = sp.strip_emoji_dividers(text)
@@ -505,7 +505,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r04_inline_signs_and_scene_breaks_keep_letters_and_punctuation(self, case):
         """If this breaks, decorative signs drop letters or punctuation, or inline dashes break a sentence into a scene pause.
 
-        Promise: app/speech_policy.py:369-391,410-412.
+        Promise: app/speech_policy.py (`get_inline_sign_text`, `get_scene_break_text`).
         """
         kind, text, expected_kept_signs = case
         inlined = sp.get_inline_sign_text(text)
@@ -532,7 +532,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r05_get_marks_end_keeps_trailing_punctuation_with_its_word(self, case):
         """If this breaks, a long line splits before its period or closing quote, stranding punctuation in the next take.
 
-        Promise: app/speech_policy.py:227-236.
+        Promise: app/speech_policy.py (`get_marks_end`).
         """
         kind, text, cut, expected_end = case
         end = sp.get_marks_end(text, cut)
@@ -547,7 +547,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r06_spacing_and_symbol_classification_match_table(self, text, table_row, currency_ch):
         """If this breaks, spaces before punctuation or verbalized symbols are misspoken or flagged wrongly for review.
 
-        Promise: app/speech_policy.py:39-51,81-84,144-158.
+        Promise: app/speech_policy.py (`get_spoken_text_spacing`, `classify`, `get_spoken_symbol`, `get_spoken_word_text`, `is_unspeakable_character`).
         """
         ch, expected_class, expected_spoken = table_row
         cleaned, removed = sp.get_spoken_text_spacing(text)
@@ -577,7 +577,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_r07_is_pictographic_kana_separates_lone_kana_from_japanese_words(self, tagged, non_kana_ctx, extra_kana):
         """If this breaks, real Japanese words are flagged as pictographic glyphs or lone stray kana slips through unflagged.
 
-        Promise: app/speech_policy.py:128-141.
+        Promise: app/speech_policy.py (`is_kana`, `is_pictographic_kana`).
         """
         ch, expected_is_kana = tagged
         self.assertEqual(expected_is_kana, sp.is_kana(ch), repr(ch))
@@ -593,7 +593,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_t1_joined_rows_recover_source_words_in_order(self, case):
         """If this breaks, the listener hears missing or doubled words compared with the book text.
 
-        Promise: app/dialogue_spans.py:4514-4568; app/pass_quality.py:1928-1955; app/project.py:1168-1284.
+        Promise: app/dialogue_spans.py (`apply_dialogue_map`); app/pass_quality.py (`analyze_outer_quote_regions`); app/project.py (`group_into_chunks`).
         """
         source, entries, expected_words, limit = case
         regions = pq.analyze_outer_quote_regions(source)["regions"]
@@ -652,7 +652,7 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_t3_different_lines_never_get_same_saved_take_key(self, case):
         """If this breaks, an edited line or changed voice reuses an old audio take and plays the wrong recording.
 
-        Promise: app/project.py:233-239; app/publication_chunks.py:29-62; app/take_publication.py:38-65.
+        Promise: app/project.py (`get_chunk_generation_inputs`, `get_chapter_text_digest`); app/synthesis_windows.py (`plan_synthesis_windows`); app/take_publication.py (`get_receipt_voice_digest`).
         """
         diff_kind, chunk_a, chunk_b, voice_a, voice_b, seed_a, seed_b = case
         if diff_kind in (

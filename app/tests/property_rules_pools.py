@@ -9,7 +9,22 @@ from dataclasses import dataclass
 import functools
 import unicodedata
 
-from hypothesis import given, strategies as st
+from hypothesis import given, settings as hyp_settings, strategies as st
+
+from tests import hypothesis_profile
+
+
+def strip_accents(text: str) -> str:
+    nfd = unicodedata.normalize("NFD", text)
+    return "".join(c for c in nfd if unicodedata.category(c) != "Mn")
+
+
+def stateful_settings(ci_examples: int, step_count: int):
+    """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
+    active = hyp_settings.default
+    if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
+        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
+    return hyp_settings(active, stateful_step_count=step_count)
 
 
 def known_bug(match: str, error: type[Exception] = AssertionError):
@@ -146,8 +161,6 @@ PEOPLE: tuple[PersonSpec, ...] = (
 
 FULL_NAMES: tuple[str, ...] = tuple(p.full for p in PEOPLE)
 FIRST_NAMES: tuple[str, ...] = tuple(p.first for p in PEOPLE)
-SURNAMES: tuple[str, ...] = tuple(p.surname for p in PEOPLE)
-TITLED_NAMES: tuple[str, ...] = tuple(p.titled for p in PEOPLE)
 ACCENTED_PEOPLE: tuple[PersonSpec, ...] = tuple(
     p for p in PEOPLE if p.ascii_full != p.full
 )

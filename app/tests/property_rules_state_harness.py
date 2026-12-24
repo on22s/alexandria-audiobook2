@@ -131,9 +131,11 @@ def _app_modules(app_dir: str) -> list:
 
 def _remap_path_value(value, new_paths: dict[str, str]):
     if isinstance(value, str):
-        return new_paths.get(value, value)
+        return new_paths.get(os.path.normcase(os.path.abspath(value)), value) if os.path.isabs(value) else value
     if isinstance(value, Path):
-        mapped = new_paths.get(os.path.abspath(str(value)))
+        if not value.is_absolute():
+            return value
+        mapped = new_paths.get(os.path.normcase(os.path.abspath(str(value))))
         return Path(mapped) if mapped is not None else value
     return value
 
@@ -238,11 +240,11 @@ class IsolatedAppSession:
         app_dir = os.path.dirname(os.path.abspath(core.__file__))
         overrides = _build_path_overrides(self.data_dir)
         orig_values = {attr: getattr(core, attr) for attr in _CORE_PATH_ATTRS if hasattr(core, attr)}
-        orig_data_dir = os.path.abspath(orig_values["DATA_DIR"])
-        new_paths = {os.path.abspath(path): overrides[attr] for attr, path in orig_values.items()}
+        orig_data_dir = os.path.normcase(os.path.abspath(orig_values["DATA_DIR"]))
+        new_paths = {os.path.normcase(os.path.abspath(path)): overrides[attr] for attr, path in orig_values.items()}
         for parts in _EXTRA_DATA_REL_PATHS:
             new_paths.setdefault(
-                os.path.abspath(os.path.join(orig_data_dir, *parts)),
+                os.path.normcase(os.path.abspath(os.path.join(orig_data_dir, *parts))),
                 os.path.join(str(self.data_dir), *parts),
             )
         orig_manager = core.project_manager
@@ -297,6 +299,8 @@ class IsolatedAppSession:
     @staticmethod
     def _assert_no_unredirected_data_paths(app_dir: str, orig_data_dir: str) -> None:
         tests_prefix = os.path.join(app_dir, "tests") + os.sep
+        app_norm = os.path.normcase(os.path.abspath(app_dir))
+        app_prefix = app_norm + os.sep
         prefix = orig_data_dir + os.sep
         leaked: list[str] = []
         for mod in _app_modules(app_dir):
@@ -308,14 +312,18 @@ class IsolatedAppSession:
                 if attr in _READONLY_REPO_ATTRS:
                     continue
                 if isinstance(val, (str, Path)) and os.path.isabs(str(val)):
-                    sval = os.path.abspath(str(val))
-                    if (sval == orig_data_dir or sval.startswith(prefix)) and not sval.startswith(app_dir):
+                    sval = os.path.normcase(os.path.abspath(str(val)))
+                    if (sval == orig_data_dir or sval.startswith(prefix)) and not (
+                        sval == app_norm or sval.startswith(app_prefix)
+                    ):
                         leaked.append(f"{mod.__name__}.{attr}={sval}")
             for fn in _iter_module_functions(mod_vars):
                 for val in [*(fn.__defaults__ or ()), *(fn.__kwdefaults__ or {}).values()]:
                     if isinstance(val, (str, Path)) and str(val) and os.path.isabs(str(val)):
-                        sval = os.path.abspath(str(val))
-                        if (sval == orig_data_dir or sval.startswith(prefix)) and not sval.startswith(app_dir):
+                        sval = os.path.normcase(os.path.abspath(str(val)))
+                        if (sval == orig_data_dir or sval.startswith(prefix)) and not (
+                            sval == app_norm or sval.startswith(app_prefix)
+                        ):
                             leaked.append(f"{fn.__module__}.{fn.__qualname__} default={sval}")
         if leaked:
             raise AssertionError(f"Unredirected DATA_DIR bindings in IsolatedAppSession: {leaked[:8]}")

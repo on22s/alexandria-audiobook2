@@ -33,7 +33,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from hypothesis import example, given, settings as hyp_settings, strategies as st
+from hypothesis import example, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, precondition, rule
 
 import book_state_recovery as bsr
@@ -55,7 +55,7 @@ import source_upload_publication as sup
 import three_pass_generate as tp
 import utils
 from tests import hypothesis_profile
-from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS, known_bug
+from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS, known_bug, stateful_settings
 
 MARKERS = (bst.JOURNAL, bst.COMMIT_INTENT, bst.DISPATCH_INTENT, bst.DISPATCH_PROOF)
 BOOK_NAMES = ("state.json", "chunks.json", "cast.json", "sub/a.json")
@@ -74,14 +74,6 @@ LINES_POOL = (
 
 class _SimulatedAppStop(BaseException):
     """Stops an in-flight call immediately without entering ``except Exception`` handlers."""
-
-
-def _stateful_settings(ci_examples: int, step_count: int):
-    """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
-    active = hyp_settings.default
-    if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
-        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
-    return hyp_settings(active, stateful_step_count=step_count)
 
 
 def _write_book_files(root: Path, files: dict[str, bytes]) -> None:
@@ -480,7 +472,7 @@ def _read_external_calls(call_log: Path) -> list[dict]:
 class BookSaveRecoveryMachine(RuleBasedStateMachine):
     """If this breaks, a crash during a book save or during recovery leaves mixed files from two books on disk.
 
-    Promise: app/book_state_transaction.py:4250-4254,5425,5735-5751.
+    Promise: app/book_state_transaction.py (`ensure_book_state`, `apply_book_state_locked`, `recover_book_state_locked`).
     """
 
     def __init__(self):
@@ -583,7 +575,7 @@ class BookSaveRecoveryMachine(RuleBasedStateMachine):
 class TestBookSaveRecoveryMachine(BookSaveRecoveryMachine.TestCase):
     """Stateful Rule 1 & 2 machine exposed directly for CI and nightly discovery."""
 
-    settings = _stateful_settings(ci_examples=6, step_count=12)
+    settings = stateful_settings(ci_examples=6, step_count=12)
 
 
 class SavingAndResumeRuleTests(unittest.TestCase):
@@ -602,7 +594,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r1_atomic_json_write_every_step_is_old_or_new(self, old_val, new_val, step_frac):
         """If this breaks, stopping mid-save leaves a torn JSON file instead of the old or new saved state.
 
-        Promise: app/utils.py:480.
+        Promise: app/utils.py (`atomic_json_write`).
         """
         old = {"v": old_val}
         new = {"v": new_val}
@@ -627,7 +619,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r1_chunk_status_journal_every_step_recovers_cleanly(self, status1, status2, step_frac):
         """If this breaks, stopping during a render status update or compaction corrupts chunk progress.
 
-        Promise: app/chunk_status_journal.py:1,119,217,278.
+        Promise: app/chunk_status_journal.py (`ChunkStatusJournal.apply_update`, `ChunkStatusJournal.save_compacted`, `ChunkStatusJournal.get_rows`).
         """
         rows0 = [{"uid": "u1", "text": "alpha", "status": "pending"}]
         rows1 = [{"uid": "u1", "text": "alpha", "status": status1}]
@@ -657,7 +649,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r1_atomic_json_write_pair_crash_leaves_consistent_pair_issue_3937(self, word_a, word_b):
         """If this breaks, a crash while applying a cast saves the new voice for the book without updating the cast library (#3937).
 
-        Promise: app/utils.py:620-624.
+        Promise: app/utils.py (`atomic_json_write_pair`).
         """
         old1, old2 = {"voice": f"old_{word_a}"}, {"cast": f"old_{word_b}"}
         new1, new2 = {"voice": f"new_{word_a}"}, {"cast": f"new_{word_b}"}
@@ -684,7 +676,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r3_atomic_json_write_and_chunk_status_journal_flush_in_order(self):
         """If this breaks, a power cut can reorder unflushed directory writes and corrupt chunks or saved JSON.
 
-        Promise: app/utils.py:480; app/chunk_status_journal.py:119,278.
+        Promise: app/utils.py (`atomic_json_write`); app/chunk_status_journal.py (`ChunkStatusJournal.apply_update`, `ChunkStatusJournal.save_compacted`).
         """
         with tempfile.TemporaryDirectory(prefix="aa2-r3-clean-") as d:
             root = Path(d).resolve()
@@ -737,7 +729,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r3_checkpoint_deltas_syncs_parent_after_mkdir_issue_3937(self, word):
         """If this breaks, a power cut after the first three-pass checkpoint save can lose the shard folder and brick resume (#3937).
 
-        Promise: app/generation_checkpoint_deltas.py:184.
+        Promise: app/generation_checkpoint_deltas.py (`GenerationCheckpointDeltas.save_checkpoint`).
         """
         s1 = {"stage": "attribute", "named": [{"speaker": "NARRATOR", "text": word}]}
         with tempfile.TemporaryDirectory(prefix="aa2-r3-del-") as d:
@@ -758,7 +750,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r3_checkpoint_shards_syncs_parent_after_mkdir_issue_3937(self, word):
         """If this breaks, a power cut after the first single-pass checkpoint save can lose the shard folder and brick resume (#3937).
 
-        Promise: app/generation_checkpoint_shards.py:139.
+        Promise: app/generation_checkpoint_shards.py (`GenerationCheckpointShards.save_chunks`).
         """
         fp = {"chunk_sha256": ["h0"]}
         c0 = {"entries": [{"text": word}], "source_sha256": "h0", "quality": {"passed": True}}
@@ -777,7 +769,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r4_concurrent_writers_and_readers_never_corrupt(self):
         """If this breaks, two concurrent saves or a background status poll reads torn JSON or drops updates.
 
-        Promise: app/utils.py:717-730; app/chunk_status_journal.py:1; app/generation_checkpoint_deltas.py:124.
+        Promise: app/utils.py (`file_lock`, `atomic_json_write`); app/generation_checkpoint_deltas.py (`GenerationCheckpointDeltas`, `load_generation_delta_checkpoint`).
         """
         with tempfile.TemporaryDirectory(prefix="aa2-r4-conc-") as d:
             root = Path(d).resolve()
@@ -841,7 +833,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r5_three_pass_stop_and_resume_gives_same_book_and_no_double_pay(self, paras, stop_fraction):
         """If this breaks, resuming an interrupted script generation produces a different book or pays twice for finished parts.
 
-        Promise: app/three_pass_generate.py:4932-4938.
+        Promise: app/three_pass_generate.py (`run_three_pass`).
         """
         source = _build_synthetic_book(paras)
         with tempfile.TemporaryDirectory(prefix="aa2-r5-base-") as d_base:
@@ -963,11 +955,11 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             base_dir.mkdir()
             res_dir.mkdir()
             base_log = base_dir / "base.jsonl"
-            ok_b, base_book = _run_main(base_dir, base_dir / "annotated_script.json", base_log, None)
+            ok_b, base_book = _run_main(base_dir, base_dir / "book.json", base_log, None)
             self.assertTrue(ok_b)
             base_calls = _read_external_calls(base_log)
 
-            res_out = res_dir / "annotated_script.json"
+            res_out = res_dir / "book.json"
             res_log = res_dir / "res.jsonl"
             ok1, _ = _run_main(res_dir, res_out, res_log, stop_chunk)
             self.assertFalse(ok1)
@@ -1009,7 +1001,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_damaged_book_journal_refuses_cleanly_preserving_book(self, mode, pos_frac, xor_val):
         """If this breaks, a damaged book-switch journal wipes the user's saved book or crashes with an unhandled error.
 
-        Promise: app/book_state_transaction.py:45-56,90; app/book_state_recovery.py:25-31.
+        Promise: app/book_state_transaction.py (`ensure_book_state`); app/book_state_recovery.py (`run`).
         """
         with tempfile.TemporaryDirectory(prefix="aa2-r6-bj-") as d:
             root = Path(d).resolve()
@@ -1057,7 +1049,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_damaged_checkpoint_deltas_never_silently_corrupts(self, target, mode, pos_frac, xor_val):
         """If this breaks, a corrupted three-pass checkpoint loads garbled progress instead of refusing on load or resume.
 
-        Promise: app/generation_checkpoint_deltas.py:88-117.
+        Promise: app/generation_checkpoint_deltas.py (`load_generation_delta_checkpoint`); app/three_pass_generate.py (`validate_checkpoint_fingerprint`).
         """
         s0 = {"stage": "segment", "segmented": [{"type": "NARRATOR", "text": "Hello world."}], "named": [None]}
         s1 = {
@@ -1101,7 +1093,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_damaged_checkpoint_shard_body_never_silently_corrupts(self, mode, pos_frac, xor_val):
         """If this breaks, a damaged single-pass shard silently loads altered script lines into the book.
 
-        Promise: app/generation_checkpoint_shards.py:55-68.
+        Promise: app/generation_checkpoint_shards.py (`load_generation_shard_checkpoint`).
         """
         fp = {"chunk_sha256": ["a" * 64]}
         c0 = {"entries": [{"speaker": "CLARA", "text": "Hello."}], "source_sha256": "a" * 64, "quality": {"passed": True}}
@@ -1131,7 +1123,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_shard_header_fingerprint_bitflip_refused_issue_3937(self, xor_bit):
         """If this breaks, one flipped byte in a single-pass checkpoint header silently drops all finished chunks (#3937).
 
-        Promise: app/generation_checkpoint_shards.py:55-69.
+        Promise: app/generation_checkpoint_shards.py (`load_generation_shard_checkpoint`).
         """
         fp = {"chunk_sha256": ["a" * 64]}
         c0 = {"entries": [{"speaker": "CLARA", "text": "Hello."}], "source_sha256": "a" * 64, "quality": {"passed": True}}
@@ -1150,7 +1142,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_damaged_chunk_status_journal_preserves_committed_prefix(self, pos_frac):
         """If this breaks, a truncated render journal crashes or loses earlier completed lines instead of recovering cleanly.
 
-        Promise: app/chunk_status_journal.py:67-95,166-205.
+        Promise: app/chunk_status_journal.py (`ChunkStatusJournal.get_rows`, `ChunkStatusJournal.apply_update`).
         """
         rows0 = [{"uid": "u1", "text": "alpha", "status": "pending"}, {"uid": "u2", "text": "beta", "status": "pending"}]
         rows1 = [{"uid": "u1", "text": "alpha", "status": "done"}, {"uid": "u2", "text": "beta", "status": "pending"}]
@@ -1182,7 +1174,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
     def test_r6_older_versions_load_or_refuse_clearly(self):
         """If this breaks, opening a book saved by an older version of the app silently drops data or crashes.
 
-        Promise: app/book_state_transaction.py:90,5295; app/generation_checkpoint_deltas.py:88; app/chunk_status_journal.py:67.
+        Promise: app/book_state_transaction.py (`ensure_book_state`); app/generation_checkpoint_deltas.py (`load_generation_delta_checkpoint`); app/generation_checkpoint_shards.py (`load_generation_shard_checkpoint`); app/chunk_status_journal.py (`ChunkStatusJournal.get_rows`).
         """
         with tempfile.TemporaryDirectory(prefix="aa2-r6-old-") as d:
             root = Path(d)

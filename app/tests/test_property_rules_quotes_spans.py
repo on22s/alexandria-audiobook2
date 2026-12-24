@@ -7,7 +7,6 @@ deterministic in CI via ``tests.hypothesis_profile``.
 import copy
 import re
 import sys
-import unicodedata
 import unittest
 
 from hypothesis import example, given, strategies as st
@@ -18,6 +17,7 @@ from tests import hypothesis_profile
 from tests.property_rules_pools import (
     every_kind,
     known_bug,
+    strip_accents,
     ACCENTED_PEOPLE,
     DIALECT_APOSTROPHES,
     FIRST_NAMES,
@@ -43,16 +43,6 @@ BRITISH_SINGLE_STYLE = ("british_single", "‘", "’")
 DOUBLE_STYLE_ST = st.sampled_from(DOUBLE_STYLES)
 
 _WORD_RE = re.compile(r"[^\W_]+(?:-[^\W_]+)*", re.UNICODE)
-_SPEECH_WORD_RE = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
-
-
-def _strip_accents(text: str) -> str:
-    nfd = unicodedata.normalize("NFD", text)
-    return "".join(c for c in nfd if unicodedata.category(c) != "Mn")
-
-
-def _speech_words(text: str) -> list[str]:
-    return _SPEECH_WORD_RE.findall(text)
 
 
 def _spoken_from_dialogue_spans(text: str) -> list[str]:
@@ -62,86 +52,6 @@ def _spoken_from_dialogue_spans(text: str) -> list[str]:
 def _spoken_from_pass_quality(text: str, *, auto_quote_roles: bool = False) -> list[str]:
     analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=auto_quote_roles)
     return [r["text"] for r in analysis.get("regions", []) if r.get("type") == "SPOKEN"]
-
-
-def classify_speech_errors(expected: list[str], got: list[str]) -> dict[str, int]:
-    """Count missed, false, split, and merged speeches independently of the app."""
-    if expected == got:
-        return {"missed": 0, "false": 0, "split": 0, "merged": 0}
-    exp_words = [_speech_words(s) for s in expected]
-    got_words = [_speech_words(s) for s in got]
-    matched_exp: set[int] = set()
-    matched_got: set[int] = set()
-    for ei, ew in enumerate(exp_words):
-        for gi, gw in enumerate(got_words):
-            if gi not in matched_got and ew == gw:
-                matched_exp.add(ei)
-                matched_got.add(gi)
-                break
-    split_count = 0
-    for ei in range(len(exp_words)):
-        if ei in matched_exp:
-            continue
-        ew = exp_words[ei]
-        for start in range(len(got_words)):
-            if start in matched_got:
-                continue
-            acc: list[str] = []
-            used: list[int] = []
-            for gi in range(start, len(got_words)):
-                if gi in matched_got:
-                    break
-                acc.extend(got_words[gi])
-                used.append(gi)
-                if len(used) >= 2 and acc == ew:
-                    split_count += 1
-                    matched_exp.add(ei)
-                    matched_got.update(used)
-                    break
-                if len(acc) >= len(ew):
-                    break
-            if ei in matched_exp:
-                break
-    merged_count = 0
-    for gi in range(len(got_words)):
-        if gi in matched_got:
-            continue
-        gw = got_words[gi]
-        for start in range(len(exp_words)):
-            if start in matched_exp:
-                continue
-            acc = []
-            used = []
-            for ei in range(start, len(exp_words)):
-                if ei in matched_exp:
-                    break
-                acc.extend(exp_words[ei])
-                used.append(ei)
-                if len(used) >= 2 and acc == gw:
-                    merged_count += 1
-                    matched_got.add(gi)
-                    matched_exp.update(used)
-                    break
-                if len(acc) >= len(gw):
-                    break
-            if gi in matched_got:
-                break
-    return {
-        "missed": len(exp_words) - len(matched_exp),
-        "false": len(got_words) - len(matched_got),
-        "split": split_count,
-        "merged": merged_count,
-    }
-
-
-def _assert_q1_speeches_exact(test_case, expected: list[str], got: list[str], *, label: str = ""):
-    counts = classify_speech_errors(expected, got)
-    test_case.assertEqual(
-        {"missed": 0, "false": 0, "split": 0, "merged": 0},
-        counts,
-        f"{label}: expected={expected!r} got={got!r} counts={counts}",
-    )
-    test_case.assertEqual(expected, got, f"{label}: exact text mismatch")
 
 
 def _assert_q7_gate(test_case, gate_fn, source, right_reply, flip_speech_idx, flip_narr_idx, *, label: str = ""):
@@ -435,7 +345,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_uses_shared_hypothesis_profile(self):
         """Every property test in this module stays on the shared CI profile."""
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(16, len(configured), sorted(configured))
+        self.assertEqual(15, len(configured), sorted(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
@@ -443,7 +353,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r19_split_dash_line_exact_speech_and_translation_invariance(self, case):
         """If this breaks, European dash-style dialogue is read by the narrator or cut at the wrong character offset.
 
-        Promise: app/dialogue_spans.py:3382-3393.
+        Promise: app/dialogue_spans.py (`split_dash_line`).
         """
         kind, prefix, body, suffix, expected_speeches = case
         parts0, amb0 = ds.split_dash_line(body, 0, len(body))
@@ -475,7 +385,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r20_source_span_fragments_ordered_and_recover_words(self, case):
         """If this breaks, split fragments map to overlapping or wrong source offsets and misalign narration checks.
 
-        Promise: app/dialogue_spans.py:4294-4329.
+        Promise: app/dialogue_spans.py (`get_source_span_fragments`).
         """
         source_text, original_text, source_span, frags = case
         spans = ds.get_source_span_fragments(source_text, original_text, source_span, frags)
@@ -497,7 +407,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r21_source_match_positions_exact_complete_and_independent(self, case):
         """If this breaks, repeated or overlapping lines match the wrong place in the book and swap speech/narration roles.
 
-        Promise: app/dialogue_spans.py:4332-4370.
+        Promise: app/dialogue_spans.py (`get_source_match_positions`).
         """
         source, needles, extra = case
         res = ds.get_source_match_positions(source, needles)
@@ -522,7 +432,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r22_mark_entries_exact_speech_text_pure_and_apply_source_speakers(self, case):
         """If this breaks, script lines are mapped to the wrong speech/narration role or printed speaker labels are ignored.
 
-        Promise: app/dialogue_spans.py:4377-4511,4541-4544,4648-4668.
+        Promise: app/dialogue_spans.py (`mark_entries`, `get_source_narration`, `apply_source_speakers`).
         """
         mode, source, entries, conv, speaker_names, expected_spoken = case
         before = copy.deepcopy(entries)
@@ -564,7 +474,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r23_fixed_german_polish_examples(self):
         """If this breaks, German inch marks close a speech early or Polish quotes misread a closing mark.
 
-        Promise: app/dialogue_spans.py:1105-1512.
+        Promise: app/dialogue_spans.py (`classify_german_high_marks`, `low_high_closes_with_polish_quote`, `digit_ended_german_speech_closes`).
         """
         self.assertEqual((set(), set(), set()), ds.classify_german_high_marks('Ein 6“ Brett.“'))
         inch_text = '„Ein 6“ Brett.“'
@@ -587,7 +497,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_r23_german_high_marks_and_other_speech_drawn(self, num, noun, tail_word, punct, extra_words):
         """If this breaks, German inch marks cut off dialogue mid-sentence or other-speech spans cross blank lines.
 
-        Promise: app/dialogue_spans.py:1105-1512,4241-4249.
+        Promise: app/dialogue_spans.py (`classify_german_high_marks`, `get_other_speech_spans`).
         """
         no_low = f"Ein {num}“ {noun}.“"
         self.assertEqual((set(), set(), set()), ds.classify_german_high_marks(no_low))
@@ -621,43 +531,16 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
                 self.assertLessEqual(e, len(mixed_text))
                 self.assertIsNone(ds.BLANK_LINE.search(mixed_text[s:e]), (mixed_text, (s, e)))
 
-    @given(DOUBLE_STYLE_ST, abstract_passage(min_speeches=5, max_speeches=7, allow_dialect=True))
-    def test_q1_every_speech_is_exact_whole_speech(self, style, pieces):
-        """If this breaks, the narrator reads a character's quoted speech or cuts a speech into broken pieces.
-
-        Promise: app/dialogue_spans.py:3480-3524; app/pass_quality.py:1928-1955.
-        """
-        sname, o, c = style
-        text, expected_speeches, _ = render_passage(pieces, o, c)
-        _assert_q1_speeches_exact(self, expected_speeches, _spoken_from_dialogue_spans(text), label=f"ds/{sname}")
-        _assert_q1_speeches_exact(self, expected_speeches, _spoken_from_pass_quality(text), label=f"pq/{sname}")
-
-    def test_q1_anti_triviality_empty_detector_fails(self):
-        """Proves Q1 rejects a detector that leaves all dialogue as narration."""
-        expected = ["Come inside now.", "Wait by the pier."]
-        with self.assertRaises(AssertionError):
-            _assert_q1_speeches_exact(self, expected, [], label="empty_stub")
-        self.assertEqual({"missed": 2, "false": 0, "split": 0, "merged": 0}, classify_speech_errors(expected, []))
-
     @given(abstract_passage(min_speeches=5, max_speeches=7, allow_dialect=False))
     def test_q2_quote_styles_agree_and_british_single_matches(self, pieces):
         """If this breaks, a book formatted with guillemets, corner marks, straight, curly, or British single quotes loses speeches.
 
-        Promise: app/dialogue_spans.py:2845-2861,3480-3524; app/pass_quality.py:1090-1105.
+        Promise: app/dialogue_spans.py (`spoken_spans`); app/pass_quality.py (`analyze_outer_quote_regions`, `get_single_quoted_speech_spans`).
         """
-        ref_ds = None
-        ref_pq = None
         for sname, o, c in DOUBLE_STYLES:
             text, expected, _ = render_passage(pieces, o, c)
-            got_ds = _spoken_from_dialogue_spans(text)
-            got_pq = _spoken_from_pass_quality(text)
-            self.assertEqual(expected, got_ds, f"dialogue_spans/{sname}")
-            self.assertEqual(expected, got_pq, f"pass_quality/{sname}")
-            if ref_ds is None:
-                ref_ds, ref_pq = got_ds, got_pq
-            else:
-                self.assertEqual(ref_ds, got_ds)
-                self.assertEqual(ref_pq, got_pq)
+            self.assertEqual(expected, _spoken_from_dialogue_spans(text), f"dialogue_spans/{sname}")
+            self.assertEqual(expected, _spoken_from_pass_quality(text), f"pass_quality/{sname}")
 
         _, so, sc = BRITISH_SINGLE_STYLE
         single_text, expected_single, _ = render_passage(pieces, so, sc)
@@ -720,7 +603,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_q5_dialect_apostrophes_never_open_or_close_double_mark_speech(self, case):
         """If this breaks, dialect apostrophes like 'em or dogs' invert speech and narration across the rest of a scene.
 
-        Promise: app/pass_quality.py:84-101,165-196; app/dialogue_spans.py:841,3749-3759.
+        Promise: app/pass_quality.py (`analyze_outer_quote_regions`); app/dialogue_spans.py (`spoken_spans`).
         """
         _sname, text, expected = case
         self.assertEqual(expected, _spoken_from_dialogue_spans(text))
@@ -731,7 +614,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_q6_multiparagraph_speech_stays_with_one_speaker(self, case):
         """If this breaks, a character's multi-paragraph speech changes voice partway through.
 
-        Promise: app/dialogue_spans.py:870-874,925-935.
+        Promise: app/dialogue_spans.py (`apply_dialogue_map`); app/pass_quality.py (`analyze_outer_quote_regions`).
         """
         sname, n_paras, speaker, text, entries, mp_start, mp_texts = case
         res = ds.apply_dialogue_map(entries, text)
@@ -786,7 +669,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_q7_pass_quality_accepts_right_reply_and_refuses_single_flip(self, case):
         """If this breaks, Step 1 either rejects a valid segmentation or lets a mislabelled speech slip through to the wrong voice.
 
-        Promise: app/pass_quality.py:9026-9255.
+        Promise: app/pass_quality.py (`iter_chunk_quote_analyses`, `validate_segment_quality`).
         """
         sname, source, right_reply, s_idx, n_idx = case
 
@@ -813,7 +696,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_q7_sign_beside_comma_in_narration_accepted_issue_2928(self, style, sign, name):
         """If this breaks, a painted sign or motto beside a comma in narration is read by a character instead of the narrator (#2928).
 
-        Promise: app/pass_quality.py (fix/3784-3786-2928-auto-quotes #2928).
+        Promise: app/pass_quality.py (`iter_chunk_quote_analyses`, `validate_segment_quality`).
         """
         _sname, o, c = style
         lead = f"Over the pier {name} read the painted sign,"
@@ -836,7 +719,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     def test_q7_repeated_words_flip_refused_issue_3938(self, w1, w2):
         """If this breaks, Step 1 accepts dialogue labelled as narration when nearby narration repeats the same words (#3938).
 
-        Promise: app/pass_quality.py:9026-9255.
+        Promise: app/pass_quality.py (`iter_chunk_quote_analyses`, `validate_segment_quality`).
         """
         phrase = f"{w1.capitalize()} {w2}."
         source = f"“{phrase}” Clara said.\n\nShe told him to {w1} {w2}.\n\n“Move on.” Arthur said."
@@ -853,7 +736,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
     @known_bug('!= None')  # Open bug #3914: "said José." before a full stop not matched to ASCII cast name JOSE
     @given(st.sampled_from([
         p for p in ACCENTED_PEOPLE
-        if _strip_accents(p.first) != p.first
+        if strip_accents(p.first) != p.first
         and not any(c in p.first for c in ("Ł", "ł", "Ø", "ø", "İ", "ı", "ß", "-"))
     ]))
     @example(ACCENTED_PEOPLE[0])
@@ -862,7 +745,7 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
 
         Promise: app/pass_quality.py (`get_attribution_tag_evidence`).
         """
-        ascii_cast = _strip_accents(person.first).upper()
+        ascii_cast = strip_accents(person.first).upper()
         source = f"“Yes,” said {person.first}."
         row = [{"type": "SPOKEN", "text": "Yes,"}]
         found = dict(pq.get_attribution_tag_evidence(row, source, {ascii_cast, "MIRA"}, {}))

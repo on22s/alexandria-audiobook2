@@ -12,20 +12,12 @@ from pathlib import Path
 import sys
 import unittest
 
-from hypothesis import example, given, settings as hyp_settings, strategies as st
+from hypothesis import example, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from tests import hypothesis_profile
-from tests.property_rules_pools import known_bug
+from tests.property_rules_pools import known_bug, stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
-
-
-def _stateful_settings(ci_examples: int, step_count: int):
-    """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
-    active = hyp_settings.default
-    if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
-        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
-    return hyp_settings(active, stateful_step_count=step_count)
 
 
 # ── Machine 1: Editor ────────────────────────────────────────────────────────
@@ -80,7 +72,7 @@ def _seed_editor_book(data_dir: Path, initial_rows: list[dict]) -> None:
 class EditorStateMachine(RuleBasedStateMachine):
     """If this breaks, editing, deleting, or undoing lines in the Editor loses text or leaves stale audio attached.
 
-    Promise: app/routers/editor.py:1193-1289,1417-1470; app/project.py:2010-2104,2192-2231.
+    Promise: app/routers/editor.py (`apply_chunk_insertion`, `apply_chunk_restore`); app/project.py (`update_chunk`, `insert_chunk`, `restore_chunk`).
     """
 
     def __init__(self):
@@ -324,7 +316,7 @@ class EditorStateMachine(RuleBasedStateMachine):
 class TestEditorStateMachine(EditorStateMachine.TestCase):
     """Stateful Editor machine exposed directly for CI and nightly discovery."""
 
-    settings = _stateful_settings(ci_examples=5, step_count=15)
+    settings = stateful_settings(ci_examples=5, step_count=15)
 
 
 # ── Machine 2: Characters and Voices ─────────────────────────────────────────
@@ -350,12 +342,6 @@ CV_RENAME_POOL = [
     ("SQUIRE PENDLETON", "Squire Pendleton"),
     ("MARA BELL", "Mara"),
     ("JULIAN SHAW", "Julian"),
-]
-CV_ALIAS_POOL = [
-    ("MISS CLARA", "Miss Clara"),
-    ("OLD ARTHUR", "Old Arthur"),
-    ("CAPTAIN MARA", "Captain Mara"),
-    ("DR. THORNE", "Dr. Thorne"),
 ]
 
 
@@ -432,7 +418,7 @@ def _seed_cv_book(data_dir: Path) -> None:
 class CharactersVoicesMachine(RuleBasedStateMachine):
     """If this breaks, renaming characters, assigning voices, or applying a cast loses voices or breaks undo.
 
-    Promise: app/routers/character_roster.py:161-202; app/routers/voices.py:2710-2930; app/routers/voice_library.py:313-330.
+    Promise: app/routers/character_roster.py (`find_character_source`); app/routers/voices.py (`_apply_voice_save`, `_ensure_voice_snapshot`); app/routers/voice_library.py (`_get_kept_alias`).
     """
 
     def __init__(self):
@@ -700,7 +686,7 @@ class CharactersVoicesMachine(RuleBasedStateMachine):
 class TestCharactersVoicesStateMachine(CharactersVoicesMachine.TestCase):
     """Stateful Characters & Voices machine exposed directly for CI and nightly discovery."""
 
-    settings = _stateful_settings(ci_examples=4, step_count=12)
+    settings = stateful_settings(ci_examples=4, step_count=12)
 
 
 # ── Machine 3: Saved Books ───────────────────────────────────────────────────
@@ -778,7 +764,7 @@ def _seed_saved_books(data_dir: Path) -> None:
 class SavedBooksMachine(RuleBasedStateMachine):
     """If this breaks, saving, loading, or deleting books mixes lines or voices from Book B into Book A.
 
-    Promise: app/routers/scripts_library.py:230-260,520-870,1265-1289; app/book_state_transaction.py.
+    Promise: app/routers/scripts_library.py (`_load_script_sync`, `_delete_script_sync`); app/book_state_transaction.py (`ensure_book_state`, `apply_book_state_locked`).
     """
 
     def __init__(self):
@@ -917,7 +903,7 @@ class SavedBooksMachine(RuleBasedStateMachine):
 class TestSavedBooksStateMachine(SavedBooksMachine.TestCase):
     """Stateful Saved Books machine exposed directly for CI and nightly discovery."""
 
-    settings = _stateful_settings(ci_examples=5, step_count=15)
+    settings = stateful_settings(ci_examples=5, step_count=15)
 
 
 class EditorMachineWalkTests(unittest.TestCase):
@@ -1025,7 +1011,7 @@ class EditorUndoPathErrorTests(unittest.TestCase):
     def test_editor_undo_deleted_failed_line_with_path_error_issue_3940(self, clip_name):
         """If this breaks, deleting a failed line whose error names a file path loses the line from Undo (#3940).
 
-        Promise: app/routers/editor.py:1244,1469 (fix/traits-and-editor #3940).
+        Promise: app/routers/editor.py (`apply_chunk_restore`).
         """
         rows = [
             {
