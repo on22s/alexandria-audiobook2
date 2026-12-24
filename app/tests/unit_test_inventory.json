@@ -15286,9 +15286,18 @@
     , "tests.test_pooled_take_restoration.PooledTakeRestorationTests.test_saved_speech_receipt_binding"
   ]
   , "test_pr_check_completeness": [
-    "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_actual_main_blocks_later_checks_and_legacy_failures_and_accepts_recovery"
+    "tests.test_pr_check_completeness.NewestRunTests.test_a_later_green_check_of_another_origin_hides_nothing"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_an_unknown_order_counts_every_run"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_more_than_100_runs_on_several_pages"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_one_repeated_job_does_not_clear_another_red_job"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_ready_exactly_when_the_last_run_of_each_workflow_is_green"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_recorded_label_audit_and_repeated_macos_job"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_the_newest_run_of_a_repeated_workflow_decides"
+    , "tests.test_pr_check_completeness.NewestRunTests.test_the_newest_workflow_run_counts_without_a_newer_check_run"
+    , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_actual_main_blocks_later_checks_and_legacy_failures_and_accepts_recovery"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_api_errors_and_malformed_pages_are_not_success"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_real_gh_pagination_reads_later_failed_check_and_latest_legacy_statuses"
+    , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_unreadable_runs_are_not_success"
   ]
   , "test_pr_readiness_worktree": [
     "tests.test_pr_readiness_worktree.PrReadinessWorktreeTests.test_clean_and_ignored_runtime_trees_reach_verifier"
