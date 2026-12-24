@@ -365,6 +365,16 @@ class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
                 if flag == 'true':
                     self.assertEqual(data['readaloud_warning'], data['extraction_report']['readaloud_warning'])
 
+    async def test_the_notice_of_the_older_html_reader_reaches_the_page(self):
+        from tests.test_epub_hidden_attribute import make_epub
+        raw = make_epub('', raw_document='<html><body><td>One.</td><td>Two.</td></body></html>', media_type='text/html')
+        async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
+            response = await client.post('/api/upload?select_active=false', files={'file': ('sample.epub', raw)})
+        self.assertEqual(200, response.status_code, response.text)
+        data = response.json()
+        self.assertEqual({'count': 1, 'resource': 'OEBPS/ch1.xhtml', 'command': ''}, data['html_reader_warning'])
+        self.assertIn('older HTML reader', data['readaloud_warning'])  # for a client that does not know the field
+
     async def test_opt_in_response_matches_published_text_and_default_upload(self):
         async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
             raw = archive()

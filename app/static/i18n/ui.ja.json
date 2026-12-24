@@ -3964,6 +3964,8 @@
   "script.translated-edition.refresh": "インストール済みの言語ペアを更新",
   "script.translated-edition.title": "翻訳版をプレビュー（提案のみ）",
   "script.upload.ambiguous-navigation": "EPUB の目次は 2 種類の文字コードで読み取れます。録音前に章のタイトルを確認してください。",
+  "script.upload.html-older-reader": "一部の HTML の章は、新しい読み取り方法では正しく読み取れないため、従来の方法で読み取ります。各章の理由はログに記録されています。章の数：{count}。最初の章：{resource}",
+  "script.upload.html-package-missing": "パッケージ selectolax がないか、読み込めないため、HTML の章は従来の読み取り方法で読み取ります。理由はログに記録されています。Pinokio を使っている場合は、アプリを停止してから Update をクリックしてください。自分で作った Python 環境の場合は、その環境で次のコマンドを実行してから、アプリを再起動してください：{command}",
   "script.upload.label": "本／小説を選択（テキスト、Markdown、EPUB、DOCX）",
   "setup.audio.batch-group-by-type.help": "声の種類ごとにまとめて GPU 効率を高めます（順次実行は無効）",
   "setup.audio.batch-group-by-type.label": "バッチ順を最適化",
