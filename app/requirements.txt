@@ -103,4 +103,6 @@ setuptools>=84.1.0
 # still starts without it — but delivery config must not be assumed usable.
 keyring>=24.3.0
 # Seekable, pre-write bounded muxing for mixed M4B delivery.
-av==17.0.0
+# av 19.1 needs Python 3.12.
+av==17.0.0; python_version < "3.12"
+av==19.1.0; python_version >= "3.12"
