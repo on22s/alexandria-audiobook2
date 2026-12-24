@@ -5,6 +5,7 @@ This PR is from <model>, an AI model, posting on behalf of @<user>. -->
 
 <!-- One to three plain sentences. What was wrong, and what happens now? -->
 
+<!-- If there is no issue, write: No issue: <the reason> -->
 Closes #
 
 ## Limits

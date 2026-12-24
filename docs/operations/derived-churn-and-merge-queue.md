@@ -89,6 +89,7 @@ Exact job/check names (expand every listed matrix value):
 |---|---|
 | tests | `unit (1/6)` through `unit (6/6)`; `derived-files`; `test`; `windows-owner`; `windows-portability` |
 | security lint | `bandit` |
+| pull request text | `pr-text` |
 | external TTS lifetime | `external-tts (ubuntu-latest)`; `external-tts (windows-latest)`; `external-tts (macos-latest)` |
 | source upload publication | `source-upload (ubuntu-latest)`; `source-upload (windows-latest)`; `source-upload (macos-latest)` |
 | qwen read-aloud | `qwen-readalong (ubuntu-latest)`; `qwen-readalong (windows-latest)`; `qwen-readalong (macos-latest)` |
