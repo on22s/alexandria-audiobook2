@@ -4551,6 +4551,105 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         return _describe_hidden_words(read_chapter, recent_chapters, segment_index,
                                       script_entries, chunk, matched_words)
 
+    def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
+                      start_cursor, start_carry, start_consumed, legacy_joined):
+        ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
+            ch_segments, script_entries, start=start_cursor, allow_span=True,
+            optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
+                                                 spine_path, _get_excluded_tags(mtype)),
+            carry=start_carry, allow_open_end=True,
+            source_normalizations=source_normalizations,
+            initial_consumed_normalizations=start_consumed,
+            allow_joined_title=aligned_rows is None,
+            get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
+                                         spine_path, mtype, ch_root, ch_segments, get_targets)
+                                 if meta["toc"] else None),
+            get_hidden_note=get_hidden_note)
+        if not ch_mapping:
+            return None
+        ch_carry = get_open_group_carry(ch_mapping)
+        if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
+            raise ValueError(
+                f"A script chunk continues from one EPUB file into the next (a chapter split "
+                f"across files, at {spine_path!r}). Chunk-timed mode has no timing "
+                f"inside a chunk to split its audio between the files; build in Qwen mode, "
+                f"which times each file from aligned words."
+                f"{get_hidden_note(None, ch_carry['group'], ch_carry['matched_words'])}")
+        xml_local = '{http://www.w3.org/XML/1998/namespace}id'
+        ch_existing_ids = set()
+        for el in ch_root.iter():
+            if el.get('id'):
+                ch_existing_ids.add(el.get('id'))
+            if el.get(xml_local):
+                ch_existing_ids.add(el.get(xml_local))
+        assigned = set(ch_existing_ids)
+        if aligned_rows is not None:
+            if len(aligned_rows) != len(script_entries):
+                raise ValueError("Qwen alignment does not cover every script entry.")
+            counter = [0]
+
+            def next_id():
+                counter[0] += 1
+                while True:
+                    _ensure_not_cancelled(cancel_check)
+                    cand = f"aa2-p-{counter[0]:04d}"
+                    if cand not in assigned:
+                        assigned.add(cand)
+                        return cand
+                    counter[0] += 1
+
+            # `assigned` is reserved for collision avoidance only; original
+            # ids are NOT considered emitted, so inline clones preserve
+            # them exactly once (#1844 P7). Emitted ids track what the
+            # reconstruction actually wrote.
+            emitted_ids = set()
+            expanded = []
+            clone_bytes = 0
+            for row in ch_mapping:
+                _ensure_not_cancelled(cancel_check)
+                segment = ch_segments[row["segment_index"]]
+                sentence_rows, used_bytes = _sentence_rows_for_segment(
+                    segment, row, script_entries, aligned_rows, sample_rate,
+                    next_id, emitted_ids, cancel_check=cancel_check,
+                    excluded=(_XHTML_BODY_EXCLUDE if segment.get("in_body")
+                              else _get_excluded_tags(mtype)),
+                    clone_budget=MAX_SENTENCE_CLONE_BYTES - clone_bytes,
+                    legacy_joined=legacy_joined)
+                clone_bytes += used_bytes
+                expanded.extend(sentence_rows)
+            ch_mapping = expanded
+            for row in ch_mapping:
+                _ensure_not_cancelled(cancel_check)
+                if row["fragment"] is None:
+                    segment = ch_segments[row["segment_index"]]
+                    existing_frag = segment["fragment"]
+                    if existing_frag is not None:
+                        row["fragment"] = existing_frag
+                        continue
+                    cand = next_id()
+                    segment["element"].set('id', cand)
+                    row["fragment"] = cand
+        else:
+            ch_mapping = _apply_span_group_wrappers(
+                ch_root, ch_segments, ch_mapping, assigned, _get_excluded_tags(mtype))
+            for position, row in enumerate(ch_mapping, 1):
+                if row.get("fragment") is not None and row.get("span_group") is not None:
+                    continue
+                segment = ch_segments[row["segment_index"]]
+                frag = segment["fragment"]
+                if frag is None:
+                    n = position
+                    while True:
+                        cand = f"aa2-p-{n:04d}"
+                        if cand not in assigned:
+                            frag = cand
+                            break
+                        n += 1
+                    segment["element"].set('id', frag)
+                assigned.add(frag)
+                row["fragment"] = frag
+        return ch_mapping, ch_cursor, ch_carry, ch_consumed, ch_existing_ids
+
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
     for spine_item in spine:
@@ -4629,106 +4728,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # required and no chunks consumed; real visible text still maps.
             continue
 
-        def _sync_chapter(ch_root, ch_segments, *, legacy_joined):
-            ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
-                ch_segments, script_entries, start=cursor, allow_span=True,
-                optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
-                                                     spine_item["path"], _get_excluded_tags(mtype)),
-                carry=carry, allow_open_end=True,
-                source_normalizations=source_normalizations,
-                initial_consumed_normalizations=consumed_normalizations,
-                allow_joined_title=aligned_rows is None,
-                get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
-                                             spine_item["path"], mtype, ch_root, ch_segments, get_targets)
-                                     if meta["toc"] else None),
-                get_hidden_note=get_hidden_note)
-            if not ch_mapping:
-                return None
-            ch_carry = get_open_group_carry(ch_mapping)
-            if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
-                raise ValueError(
-                    f"A script chunk continues from one EPUB file into the next (a chapter split "
-                    f"across files, at {spine_item['path']!r}). Chunk-timed mode has no timing "
-                    f"inside a chunk to split its audio between the files; build in Qwen mode, "
-                    f"which times each file from aligned words."
-                    f"{get_hidden_note(None, ch_carry['group'], ch_carry['matched_words'])}")
-            xml_local = '{http://www.w3.org/XML/1998/namespace}id'
-            ch_existing_ids = set()
-            for el in ch_root.iter():
-                if el.get('id'):
-                    ch_existing_ids.add(el.get('id'))
-                if el.get(xml_local):
-                    ch_existing_ids.add(el.get(xml_local))
-            assigned = set(ch_existing_ids)
-            if aligned_rows is not None:
-                if len(aligned_rows) != len(script_entries):
-                    raise ValueError("Qwen alignment does not cover every script entry.")
-                counter = [0]
-
-                def next_id():
-                    counter[0] += 1
-                    while True:
-                        _ensure_not_cancelled(cancel_check)
-                        cand = f"aa2-p-{counter[0]:04d}"
-                        if cand not in assigned:
-                            assigned.add(cand)
-                            return cand
-                        counter[0] += 1
-
-                # `assigned` is reserved for collision avoidance only; original
-                # ids are NOT considered emitted, so inline clones preserve
-                # them exactly once (#1844 P7). Emitted ids track what the
-                # reconstruction actually wrote.
-                emitted_ids = set()
-                expanded = []
-                clone_bytes = 0
-                for row in ch_mapping:
-                    _ensure_not_cancelled(cancel_check)
-                    segment = ch_segments[row["segment_index"]]
-                    sentence_rows, used_bytes = _sentence_rows_for_segment(
-                        segment, row, script_entries, aligned_rows, sample_rate,
-                        next_id, emitted_ids, cancel_check=cancel_check,
-                        excluded=(_XHTML_BODY_EXCLUDE if segment.get("in_body")
-                                  else _get_excluded_tags(mtype)),
-                        clone_budget=MAX_SENTENCE_CLONE_BYTES - clone_bytes,
-                        legacy_joined=legacy_joined)
-                    clone_bytes += used_bytes
-                    expanded.extend(sentence_rows)
-                ch_mapping = expanded
-                for row in ch_mapping:
-                    _ensure_not_cancelled(cancel_check)
-                    if row["fragment"] is None:
-                        segment = ch_segments[row["segment_index"]]
-                        existing_frag = segment["fragment"]
-                        if existing_frag is not None:
-                            row["fragment"] = existing_frag
-                            continue
-                        cand = next_id()
-                        segment["element"].set('id', cand)
-                        row["fragment"] = cand
-            else:
-                ch_mapping = _apply_span_group_wrappers(
-                    ch_root, ch_segments, ch_mapping, assigned, _get_excluded_tags(mtype))
-                for position, row in enumerate(ch_mapping, 1):
-                    if row.get("fragment") is not None and row.get("span_group") is not None:
-                        continue
-                    segment = ch_segments[row["segment_index"]]
-                    frag = segment["fragment"]
-                    if frag is None:
-                        n = position
-                        while True:
-                            cand = f"aa2-p-{n:04d}"
-                            if cand not in assigned:
-                                frag = cand
-                                break
-                            n += 1
-                        segment["element"].set('id', frag)
-                    assigned.add(frag)
-                    row["fragment"] = frag
-            return ch_mapping, ch_cursor, ch_carry, ch_consumed, ch_existing_ids
-
         try:
-            synced = _sync_chapter(root, segments, legacy_joined=False)
+            synced = _sync_chapter(
+                spine_item["path"], mtype, root, segments,
+                start_cursor=cursor, start_carry=carry,
+                start_consumed=consumed_normalizations, legacy_joined=False)
         except ValueError as primary_error:
             # #3702: a script saved by an older version may lack spaces at
             # newly separated block/option boundaries. Retry that exact old
@@ -4743,7 +4747,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             if not legacy_segments:
                 raise
             try:
-                synced = _sync_chapter(legacy_root, legacy_segments, legacy_joined=True)
+                synced = _sync_chapter(
+                    spine_item["path"], mtype, legacy_root, legacy_segments,
+                    start_cursor=cursor, start_carry=carry,
+                    start_consumed=consumed_normalizations, legacy_joined=True)
             except ValueError:
                 raise primary_error from None
             root, segments = legacy_root, legacy_segments
