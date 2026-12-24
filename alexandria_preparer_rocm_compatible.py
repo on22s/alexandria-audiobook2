@@ -3537,7 +3537,7 @@ def main():
     parser.add_argument("--asr-output", help="Path to save/load ASR word segments (default: dataset_temp/asr_segments.json)")
     parser.add_argument("--alignment-report", help="Sampled source-alignment JSON report; requires --phase asr and --source")
     parser.add_argument("--summary-output", help="Structured annotation-attempt summary JSON destination")
-    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k.wav)")
+    parser.add_argument("--scratch-audio", help="Path to 24k scratch WAV (default: dataset_temp/audio_24k_scratch.wav)")
     parser.add_argument("--output", default="alexandria_dataset.zip",
                         help="Output ZIP path. If left at the default — or set to "
                              "'dataset.zip' / 'output.zip' — a name is auto-derived "
