@@ -572,7 +572,10 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                 ("a link of the narrator starts to lead to a card", "ready", ["MARIA", "NARRATOR"],
                  {"narrator": TENOR, "Narrator": {"alias": "MARIA"}, "Maria": states}),
                 ("a link to a narrator without a card works already", "ready", ["NARRATOR", "TOM"],
-                 {"BOB": TENOR, "Narrator": {"alias_of": "BOB"}, "TOM": {"alias_of": "NARRATOR"}})):
+                 {"BOB": TENOR, "Narrator": {"alias_of": "BOB"}, "TOM": {"alias_of": "NARRATOR"}}),
+                *((f"a saved link starts to work, and the other narrators had a voice all along: {step}", step, ["Maria", "NARRATOR", "narrator", "Narrator"],
+                   {"Narrator": CLONE, "MARIA": {"alias_of": "Narrator"}, "narrator": {**PRESET, "alias_of": "Maria"}})
+                  for step in ("style", "presentation", "ready"))):
             with self.subTest(label):
                 self.assertEqual([], [fault[:2] for fault in run_book(random.Random(1), speakers, copy.deepcopy(cards), [(step, 0)])])
 

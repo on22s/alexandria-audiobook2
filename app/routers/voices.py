@@ -423,7 +423,7 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
             for name, card in current.items():
                 # A saved link to the new card led to no voice until now, so the lines with that link sound different.
                 if isinstance(card, dict) and get_voice_alias(card) in copies and get_speaking_name(name, current) is None:
-                    before_for_invalidation[name] = {key: value for key, value in card.items() if key not in ("alias", "alias_of")}
+                    before_for_invalidation[name] = {**card, "alias_of": "(no card)"}
             if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
                 # Damaged version_timeline entries (e.g. non-integer from_index) raise
                 # ValueError inside active_version_id during invalidation; replace with a
