@@ -9615,6 +9615,17 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             "<倒了『好』>[4]向导說。<走吧。>",
         )
 
+    def test_a_latin_name_beside_a_chinese_or_japanese_mark_proves_nothing(self):
+        self.assert_speeches(
+            "<你好，Tom！>Ann说。<你好。>",
+            "<你认识Tom？>Ann问他。他走到窗前看了很久。<不认识。>",
+            "<OK，>Tom说，<走吧。>",
+            "<Tom……>Ann说。<OK——>Tom说。<走吧。>",
+            "<你好（Tom）>Ann说。<现在是1920。>Tom说。<你好，Tom～>Ann说。<好。>",
+            '<……>"Tom说。\n\n<？>',
+            "<行こう、Tom！>Annは言った。<うん。>",
+        )
+
     def test_chinese_marks_can_hold_a_sign_or_nothing(self):
         self.assert_speeches(
             '他常用<大馬虎>這句話嚇人。這三個字寫起來，須是""。我走了。<走吧。>他說。',
@@ -9699,6 +9710,32 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
         for width in range(20, 41):
             cut = re.sub(rf"([^\n]{{{width}}})(?=[^\n])", r"\1\n", page)
             self.assert_speeches(cut, cut.replace("\n", "\r\n"))
+
+    def test_quoted_terms_inside_a_chinese_or_japanese_speech_stay_in_it(self):
+        self.assert_speeches(
+            '甲說：<你好。>乙說：<他說的"自由"，你信嗎？這就是"面子"，懂了吧？>大家笑了。甲說：<走吧。>',
+            '甲說：<你好。>乙說：<他告訴我：‘這是"自由"，那是"面子"。’>大家笑了。',
+            '花子は<彼は‘あれは"自由"、これは"面子"。’と言った。>と答えた。太郎は<行こう。>と言った。',
+            '"<五月三日——>雨が降った。\n\n<ええ。>',
+        )
+
+    def test_a_line_of_fixed_columns_breaks_anywhere(self):
+        """A straight mark or a Latin letter fills one column, a Chinese sign two."""
+        page = ("他们沿着河边走了很久，天快黑了，街上一个人也没有。老人关上门点了灯，坐在窗前等孩子们回来。"
+                "风起来了，河水慢慢地涨上来，把小船推到了石桥的另一边。那天晚上谁也没有睡着，大家都在听外面的雨声。\n"
+                "　　<好。><走吧！><OK！>Tom说。<好。><谁拿了我的外衣？>她关上门。<Tom！><好。>他说：<走吧。>\n"
+                "　　<好。><没有人受伤。><走吧。>老人低声说。<好。><走吧！><我们再也没有见过他，我们再也没有见过他。>")
+        for columns in range(44, 81):
+            lines = []
+            for line in page.split("\n"):
+                cut, used = "", 0
+                for char in line:
+                    wide = 1 if char.isascii() else 2
+                    if used + wide > columns:
+                        cut, used = cut + "\n", 0
+                    cut, used = cut + char, used + wide
+                lines.append(cut)
+            self.assert_speeches("\n".join(lines))
 
     def test_only_a_break_at_the_fixed_width_says_nothing(self):
         self.assert_speeches(

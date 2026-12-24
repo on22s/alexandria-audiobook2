@@ -1305,14 +1305,14 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_attached_narration_after_a_guillemet_pause_still_resumes(self):
         # #3908: a standalone forward «…?» pause is now read as spoken speech,
-        # not flipped to reverse guillemets; the live gate accepts it and resume
-        # requires SPOKEN.
+        # not flipped to reverse guillemets, so the live gate accepts it. A run
+        # saved before that may hold it as narration, and it still resumes (#3348).
         self.params.model_system = False
         fwd_chunks = ["«…?»— Mara", "shut the", "door.", "Rain fell."]
-        for kind, ok in (("NARRATOR", False), ("SPOKEN", True)):
+        for kind in ("NARRATOR", "SPOKEN"):
             rows = [{"type": kind, "text": "…?"}, *narrated("— Mara shut the door.")]
             with self.subTest(case="forward", kind=kind):
-                self.assert_resume(fwd_chunks[:3], None, rows, ok)
+                self.assert_resume(fwd_chunks[:3], None, rows, True)
         fwd_analysis = list(pq.iter_chunk_quote_analyses(fwd_chunks))[0]
         fwd_spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
         self.assertTrue(worker.validate_segment_for_params(fwd_chunks[0], fwd_spoken, self.params, fwd_analysis)["passed"])

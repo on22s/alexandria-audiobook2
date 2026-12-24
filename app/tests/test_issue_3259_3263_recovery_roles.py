@@ -755,6 +755,24 @@ class RecoveryBoundaryTests(unittest.TestCase):
             [dict(type="NARRATOR", text="…?"), dict(type="NARRATOR", text="— Mara shut the door.")],
             ["«…?»— Mara", "shut the", "door."], 3, auto_quote_roles=True))
 
+    def test_a_run_saved_before_3908_keeps_its_narrated_guillemet_pause(self):
+        # The old version read no direction in `«…?»— Mara`, so the model chose the role.
+        glued = "«…?»— Mara shut the door."
+        rows = [dict(type="NARRATOR", text="…?"), dict(type="NARRATOR", text="— Mara shut the door.")]
+        for counted in (False, True):
+            for chunk, saved, accepted in (
+                    (glued, rows, True),
+                    (glued, _flip(rows, 0), True),
+                    (glued, _flip(rows, 1), False),
+                    ("«…?» — Mara shut the door.", rows, False),
+                    ("«…?»— Mara shut the door. «Non.» Rain fell.", [
+                        *rows, dict(type="SPOKEN", text="Non."), dict(type="NARRATOR", text="Rain fell.")], False),
+                    ("«Non.»— Mara shut the door.", [dict(rows[0], text="Non."), rows[1]], False)):
+                with self.subTest(counted=counted, chunk=chunk, saved=saved):
+                    self.assertIs(accepted, pq.is_completed_prefix_matching(
+                        saved, [chunk], 1, segment_chunk_counts=[len(saved)] if counted else None,
+                        **{**_options([chunk]), "resolutions": ["clean"]}))
+
     def test_exact_and_legacy_role_alignment_invariants(self):
         # Unclosed single-region cut continuation directly on exact prefix and exact chunk end.
         cut_chunks = ["“Fine。", "。”"]

@@ -24,7 +24,7 @@ that does not mark dialogue".
 """
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
-from itertools import pairwise
+from itertools import accumulate, pairwise
 import logging
 import math
 import re
@@ -1604,11 +1604,15 @@ def is_opener_shaped(text, position):
 # The bound keeps a long run of marks linear: each mark looks 40 signs ahead.
 _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
 _UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
-_UNSPACED_BEFORE = re.compile(rf"[\u3040-\u30ff\u3400-\u9fff](?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
+# A full-width sign is as good as a letter: `"OK！"Tom说` has no word spaces either.
+_UNSPACED_BEFORE = re.compile(
+    rf"(?:[\u3040-\u30ff\u3400-\u9fff]|[，。、；！？～）〉》」』】]|——|……)(?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
 _PARAGRAPH_BEGIN = re.compile(r"[\r\n]|\s\s")  # an empty or an indented line
 _STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+_UNSPACED_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_UNSPACED_TERM = re.compile(r"[\u3040-\u30ff\u3400-\u9fff][^\s。！？!?，,；;：:]{0,11}")
 _CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
 _FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
 _SHAPE_OPEN = 1
@@ -2471,12 +2475,18 @@ def _join_fixed_width_lines(text):
     """
     breaks = [found.span() for found in _LINE_BREAK_RE.finditer(text)]
     starts = [0, *(after for _at, after in breaks)]
-    widths = [at - start for (at, _after), start in zip(breaks, starts, strict=False)]
-    inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
-                     if width >= 20 and _UNSPACED.match(text[at - 1]))
-    full = max(inside, key=inside.get, default=0)
-    lines = [abs(width - full) <= 1 for width in widths]
-    count = sum(inside[full + step] for step in (-1, 0, 1))
+    # Editors count signs or columns; a straight mark or a Latin letter is half as wide as a sign.
+    narrow = [0, *accumulate(char.isascii() for char in text)]
+    lines, count = [], 0
+    for half in (0, 1):
+        widths = [at - start - half * ((narrow[at] - narrow[start]) // 2)
+                  for (at, _after), start in zip(breaks, starts, strict=False)]
+        inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
+                         if width >= 20 and _UNSPACED.match(text[at - 1]))
+        full = max(inside, key=inside.get, default=0)
+        found = sum(inside[full + step] for step in (-1, 0, 1))
+        if found > count:
+            lines, count = [abs(width - full) <= 1 for width in widths], found
     kept, start = [], 0
     if count >= 2 and 4 * count > sum(lines):
         for (at, after), is_full in zip(breaks, lines, strict=True):
@@ -2771,6 +2781,15 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     return above is not None and (speech_start in opening or not text[speech_start + 1].isspace()) and (
                         above <= speech_start or text[_skip_spaces(text, above)] == opener)
 
+                def opens_term(i):
+                    # `他說的"自由"，你信嗎`: no space or colon shows where a term inside
+                    # a Chinese or Japanese speech opens, but words stand on both sides
+                    # of its first mark, and no stop stands before its second one.
+                    p = seg[i]
+                    if i + 1 == len(seg) or not p or not _UNSPACED_WORD.match(text[p - 1]):
+                        return False
+                    return bool(_UNSPACED_TERM.fullmatch(text, p + 1, seg[i + 1]))
+
                 n = len(seg)
                 if n < 2:
                     return []
@@ -2907,6 +2926,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # opener can nest only when both its closer and the outer closer
                         # sit on the same line (not when a line break intervenes, which is
                         # a continuation or a new speaker turn, #3868).
+                        if shape == _SHAPE_NEUTRAL and opens_term(i):
+                            # Dearer than a tie, cheaper than one mark read against its
+                            # shape: a speech may hold more than one such term.
+                            relax(i + 1, d2_state, c_val + stride // 2, op, i, state, None)
                         if shape == _SHAPE_OPEN and (not is_reopen or soft_wrap):
                             line_nest_ok = (
                                 not line_starts.get(p)
