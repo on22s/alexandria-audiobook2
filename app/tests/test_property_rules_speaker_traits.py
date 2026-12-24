@@ -12,7 +12,7 @@ from hypothesis import example, given, strategies as st
 import speaker_identity as si
 import speaker_traits as traits
 from tests import hypothesis_profile
-from tests.property_rules_pools import FULL_NAMES, WORDS, known_bug
+from tests.property_rules_pools import FULL_NAMES, WORDS
 
 GENDERS = ("male", "female", "genderless", "unknown")
 KNOWN_GENDERS = ("male", "female", "genderless")
@@ -336,7 +336,6 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertEqual(0, traits.get_age_distance("unknown", a1))
         self.assertEqual(0, traits.get_age_distance(a1, "unknown"))
 
-    @known_bug("!= 'unknown'")  # Open bug #3902 (fixed on fix/traits-and-editor): one stray age label resets gender settling
     @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(2, 3))
     @example("Clara Vance", "female", 2)
     def test_issue_3902_stray_age_does_not_prevent_gender_settling(self, name, gender, cycles):
@@ -364,7 +363,6 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertIsNotNone(summary)
         self.assertEqual(gender, summary["current"]["gender"])
 
-    @known_bug('not found in {}')  # Open bug #3903 (fixed on fix/traits-and-editor): early age jump missed inside first 10 lines
     @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(5, 9))
     @example("Tobias Bramwell", "male", 9)
     def test_issue_3903_early_growth_transition_is_detected(self, name, gender, child_lines):

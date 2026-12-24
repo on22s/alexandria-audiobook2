@@ -20,7 +20,7 @@ from hypothesis import example, given, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from tests import hypothesis_profile
-from tests.property_rules_pools import known_bug, stateful_settings
+from tests.property_rules_pools import stateful_settings
 from tests.property_rules_state_harness import IsolatedAppSession, write_json, write_tiny_wav
 
 
@@ -1032,7 +1032,6 @@ class EditorUndoPathErrorTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @known_bug('Undo expired')  # Open bug #3940 (fixed on fix/traits-and-editor): Undo returns 409 after deleting failed line with path in error
     @given(clip_name=st.sampled_from(["clara_voice.wav", "arthur_ref.wav", "mara_clip.wav"]))
     @example("clara_voice.wav")
     def test_editor_undo_deleted_failed_line_with_path_error_issue_3940(self, clip_name):
