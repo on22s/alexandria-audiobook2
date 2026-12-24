@@ -34,6 +34,7 @@ import unicodedata
 from dataclasses import fields, replace
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from config_settings import (load_app_config, get_review_labels_only, validate_review_batch_size,
                              get_llm_retry_delay_settings)
 from llm_provider import (make_llm_client, make_run_client, get_run_model_binding,
@@ -60,6 +61,7 @@ from literal_policy import (get_literal_policy, get_literal_policy_identity,
                             get_scope_coverage_intervals, is_scope_cut_proof, get_scope_identity,
                             is_literal_marker_lineage, SCRIPT_POLICY_KEY)
 from literal_fidelity import audit_literal_words, iter_literal_words
+from lora_evidence import get_tts_model_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_current_status, get_effective_max_tokens)
 from lmstudio_settings import get_failover_llm_config
@@ -1865,41 +1867,78 @@ _CARD_VOICE_FIELDS = frozenset((
 _PAGE_DEFAULT_VOICE = "Aiden"
 
 
-def _has_own_voice(card):
-    """Whether somebody chose the voice on this card, or linked it to another one.
+# What a card keeps of the voice that a preset replaced. The page never writes these for a character without a card.
+_REPLACED_VOICE_FIELDS = ("ref_audio", "adapter_id", "adapter_path", "members")
+
+
+def _has_own_voice(name, card):
+    """Whether somebody chose the voice on the card of `name`, or linked it to another one.
 
     One edit on the Voices page saves the first voice of its list with seed -1 for every character without
-    a card, and a card can hold only a note or a state. Nobody chose those voices. Any other preset was picked."""
+    a card, its button for stable seeds gives each of them the seed of its name, and a card can hold only a
+    note or a state. Nobody chose those voices. Any other preset was picked. So was the first one if it
+    replaced another kind of voice, or came with a cast: only a cast or a suggestion writes `voice_gender`."""
     from tts import get_voice_alias, voice_category
+    from utils import character_voice_seed
     if not isinstance(card, dict):
         return False
     if get_voice_alias(card) or voice_category(card) != "custom" or card.get("version_timeline"):
         return True
     if "voice" not in card:
         return False
-    return (card["voice"] not in (None, "", _PAGE_DEFAULT_VOICE) or card.get("seed") not in (None, "", -1, "-1")
-            or any(card.get(field) for field in _CARD_STATES)
+    return (card["voice"] not in (None, "", _PAGE_DEFAULT_VOICE)
+            or str(card.get("seed")) not in ("None", "", "-1", str(character_voice_seed(name)))
+            or any(card.get(field) for field in (*_CARD_STATES, *_REPLACED_VOICE_FIELDS)) or "voice_gender" in card
             or bool(card.get("ready")) or card.get("voice_status") in ("assigned", "reviewed", "approved"))
 
 
-def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
+def _is_voice_finished(card):
+    """Whether the recording, the adapter or the description of the kind of voice that was picked is there."""
+    from tts import voice_category
+    needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",)}
+    return all(card.get(field) for field in needed.get(voice_category(card), ()))
+
+
+def _is_voice_usable(card, config):
+    """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there."""
+    from tts import _resolve_asset_path, voice_category
+    from tts_capabilities import get_tts_backend_capabilities
+    from voice_manifest import get_resolved_adapter_path
+    kind = voice_category(card)
+    try:
+        if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
+            return False
+        path = card.get("ref_audio") if kind == "clone" else card.get("adapter_path") if card.get("type") == "lora" else None
+        if not path:  # a built-in adapter is downloaded when a line needs it
+            return True
+        path = path if os.path.isabs(path) else _resolve_asset_path(path)
+        return os.path.exists(get_resolved_adapter_path(path) if kind == "lora" else path)
+    except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice
+        return True
+    except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
+        return False
+
+
+def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     """Return (remapped_config, moved) without touching `cfg`.
 
     Joining Al into Alice leaves one card, Alice. Who speaks with it:
     1. the joined card that Alice was linked to;
-    2. Alice herself, if somebody chose a voice for her;
+    2. Alice herself, if somebody chose a voice for her and finished it;
     3. the first joined card with a chosen voice;
     4. nobody was chosen: Alice's card, filled up from the joined cards.
     That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
     were saved to choose from and the lines that use a whisper or shout recording. Links and groups that named Al now name Alice. A link that
     leads to no voice stays as it is, so generation still refuses the line and says why.
 
+    `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from speaker_identity import get_joined_names
     from replaced_voice_lines import get_speaking_name
-    from tts import VERSION_OVERLAY_EXCLUDED, get_ensemble_member_names, get_voice_alias, voice_category
-    from voice_candidates import get_refused_fields
+    from tts import (VERSION_OVERLAY_EXCLUDED, get_ensemble_member_names, get_voice_alias, get_voice_config_for_version,
+                     resolve_flat_ensemble_members, voice_category)
+    from voice_candidates import get_refused_fields, get_versions_in_changes
 
     joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
     gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
@@ -1929,11 +1968,14 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
 
     def can_speak(name):
         """Whether generation can use the voice of `name`. One that it refuses must not replace a voice that works."""
-        speaking = cfg.get(get_speaking_name(name, cfg)) or {}
-        # The kind of voice was picked, but not the recording, the adapter or the description.
-        needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",)}
-        return (bool(speaking) and all(speaking.get(field) for field in needed.get(voice_category(speaking), ()))
-                and not get_refused_fields(cfg[name]) and isinstance(cfg[name].get("character_style") or "", str))
+        speaking = cfg.get(get_speaking_name(name, cfg))
+        if not speaking or get_refused_fields(cfg[name]) or not isinstance(cfg[name].get("character_style") or "", str):
+            return False
+        voices = [speaking]
+        if voice_category(speaking) == "ensemble":
+            voices += [cfg[member] for member in resolve_flat_ensemble_members(cfg, speaking)]
+        voices += [get_voice_config_for_version(cfg[name], version) for version in get_versions_in_changes(cfg[name])]
+        return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices)
 
     def get_joined_card(root):
         own, names = cfg.get(root), [name for name in joined if joined[name] == root]
@@ -1941,10 +1983,10 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
         if not isinstance(own, dict) or not own:
             own = None
         voice = linked = get_linked_card(own, root)
-        chosen = linked is not None or _has_own_voice(own)
-        if not chosen:
+        chosen = linked is not None or _has_own_voice(root, own)
+        if not chosen or linked is None and get_voice_alias(own) is None and not _is_voice_finished(own):
             # A name that stays in the script is still a character of its own. It only fills an empty place.
-            voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(cfg[name])
+            voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(name, cfg[name])
                           and can_speak(name) and not speaks_through(cfg[name], root)), None)
         if voice is None and own is None:
             if not cards:
@@ -1957,8 +1999,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
             result.update((key, value) for key, value in voice.items() if key in _CARD_VOICE_FIELDS)
             if own is not None and linked is None:  # states that were set before a voice was
                 result.update((key, own[key]) for key in _CARD_STATES if own.get(key) and not result.get(key))
-        for card in cards:
-            only_notes = chosen or voice is not None or _has_own_voice(card)
+        for name, card in ((name, cfg[name]) for name in names if isinstance(cfg[name], dict)):
+            only_notes = chosen or voice is not None or _has_own_voice(name, card)
             for key, value in card.items():
                 if not (only_notes and key in _CARD_VOICE_FIELDS):
                     result.setdefault(key, value)
@@ -2018,7 +2060,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
 
 
 def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, strict=False,
-                        expected_sha256=None, stage_only=False, keep_sources=()):
+                        expected_sha256=None, stage_only=False, keep_sources=(), is_usable=None):
     """Rename voice keys; optionally stage bytes for a shared commit."""
     import hashlib
     def result(moved, identity=None, staged=None):
@@ -2050,7 +2092,7 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                 cfg = safe_load_json(voice_config_path)
             if cfg is None:
                 return result(0, get_review_sidecar_identity(voice_config_path))
-            cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources)
+            cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources, is_usable=is_usable)
             staged = cfg if moved else None
             staged_payload = (json.dumps(cfg, ensure_ascii=False, indent=2,
                                  allow_nan=False).encode('utf-8') if moved else None)
@@ -4340,6 +4382,7 @@ def main():
     config = load_app_config(config_path)
     startup_event('config_loaded', entries=len(entries))
 
+    is_voice_usable = partial(_is_voice_usable, config=config)
     llm_config = get_active_llm_config(config)
     bind_run_context(config=config, llm=llm_config)
     base_url = llm_config.get("base_url", "http://localhost:11434/v1")
@@ -5082,7 +5125,7 @@ def main():
                     args.remap_voice_config, dedupe_map, return_identity=True, strict=True,
                     expected_sha256=(companions.get('voice') or {}).get('sha256')
                     if isinstance(companions, dict) else None, stage_only=True,
-                    keep_sources=preserved_voice_sources)
+                    keep_sources=preserved_voice_sources, is_usable=is_voice_usable)
                 if voice_identity is not None:
                     companions['voice'] = voice_identity
                 if moved:
@@ -5147,10 +5190,7 @@ def main():
         if any(is_bracket_system_row(entry) for entry in all_corrected)
         else ()
     )
-    voice_remapper = (
-        (lambda cfg, mapping: _remapped_voice_config(cfg, mapping, keep_sources=preserved_voice_sources))
-        if preserved_voice_sources else _remapped_voice_config
-    )
+    voice_remapper = partial(_remapped_voice_config, keep_sources=preserved_voice_sources, is_usable=is_voice_usable)
     if publication_withheld:
         pass
     elif active_review:

@@ -803,6 +803,12 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
         self.assertEqual("pending", rows[2]["status"])
         self.assertNotEqual(book.rows[2]["uid"], rows[2]["uid"])
 
+    def test_the_running_render_of_a_line_that_the_join_does_not_reach_goes_on(self):
+        def start_render(_root, rows, _token):
+            rows[1].update(status="generating")
+        book, rows, _ = self.review({"Alice": dict(CLONE), "Al": dict(CLONE)}, modify_rows=start_render)
+        self.assertEqual(("generating", book.rows[1]["uid"]), (rows[1]["status"], rows[1]["uid"]))
+
     def test_the_older_link_name_follows_a_join(self):
         for label, voices, expected in (
                 ("Carol speaks as Al", {"Alice": dict(CLONE), "Al": dict(CLONE), "Carol": {"alias": "Al"}}, {"alias_of": "Alice"}),
@@ -876,21 +882,8 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
 
 
 class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
-    def test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk(self):
+    def review_through_route(self, book, before):
         """Drive the real POST /api/review_script route into review_script.main() with a stand-in LLM."""
-        before = [
-            {"speaker": "Alice", "text": "Morning at the station."},
-            {"speaker": "Bob", "text": "A brief pause."},
-            {"speaker": "Al", "text": "The train arrived on time."},
-        ]
-        book = self.seed_book(
-            before,
-            {
-                "Alice": dict(PRESET),
-                "Bob": dict(SERENA),
-                "Al": {**PRESET, "ref_text": "old clone text", "character_style": ""},
-            },
-        )
         aliases_path = book.root / "character_aliases.json"
         aliases_path.write_text("{}", encoding="utf-8")
 
@@ -947,6 +940,22 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         self.assertEqual("review", captured_commands[0][0])
         self.assertIn("--dedupe-speakers", captured_commands[0][1])
 
+    def test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk(self):
+        before = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Al", "text": "The train arrived on time."},
+        ]
+        book = self.seed_book(
+            before,
+            {
+                "Alice": dict(PRESET),
+                "Bob": dict(SERENA),
+                "Al": {**PRESET, "ref_text": "old clone text", "character_style": ""},
+            },
+        )
+        self.review_through_route(book, before)
+
         published_script = json.loads(book.script_path.read_text(encoding="utf-8"))
         self.assertEqual(["Alice", "Bob", "Alice"], [entry["speaker"] for entry in published_script])
         published_voices = json.loads(book.voices_path.read_text(encoding="utf-8"))
@@ -955,6 +964,27 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         after_rows = ProjectManager(str(book.root)).load_chunks()
         for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
             self.assert_kept(book, after_rows[index], book.rows[index], expected)
+
+    def test_a_voice_that_cannot_speak_here_does_not_replace_a_finished_line(self):
+        before = [{"speaker": "Alice", "text": "Morning at the station."},
+                  {"speaker": "Bob", "text": "A brief pause."},
+                  {"speaker": "Al", "text": "The train arrived on time."}]
+        page_default = {"type": "custom", "voice": "Aiden", "seed": "-1"}
+        for label, joined, mode, takes_over in (
+                ("a design voice in local mode", DESIGN, "local", True),
+                ("a design voice with an external server", DESIGN, "external", False),
+                ("a clone without its recording", {**CLONE, "ref_audio": "designed_voices/gone.wav"}, "local", False)):
+            with self.subTest(label):
+                book = self.seed_book(before, {"Alice": page_default, "Bob": dict(SERENA), "Al": joined},
+                                      config_override={"tts": {"mode": mode}})
+                self.review_through_route(book, before)
+                alice = json.loads(book.voices_path.read_text(encoding="utf-8"))["Alice"]
+                self.assertEqual(joined["type"] if takes_over else "custom", alice["type"])
+                row = ProjectManager(str(book.root)).load_chunks()[0]
+                if takes_over:
+                    self.assertEqual("pending", row["status"])
+                else:
+                    self.assert_kept(book, row, book.rows[0], "Alice")
 
 
 if __name__ == "__main__":
