@@ -104,6 +104,8 @@ docker compose up --build
 
 [Docker](https://docs.docker.com/get-docker/) と [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) が必要です。UI は `http://localhost:4200` で開きます。TTS の重みは初回の音声生成時にボリュームへダウンロードされ、アップロード、声の設定、アダプター、音声はバインドマウントで保存されます。
 
+GTX 900 または GTX 10 の場合は、ビルドの前に `docker-compose.yml` と同じ場所に `.env` というファイルを作り、`ALEXANDRIA_PYTORCH=2.14.1-cuda12.6` と書いてください。RTX 50 では設定しないでください。そのイメージは RTX 50 では動きません。
+
 Compose はホスト側のポートを `127.0.0.1` にだけ公開します。コンテナー内部は転送のため `0.0.0.0` にバインドします。ホスト側を `0.0.0.0` に公開する場合は、[認証](#認証と外部からのアクセス)を設定してください。
 
 ## 初回起動

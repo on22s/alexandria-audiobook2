@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 from routers import editor
@@ -129,8 +129,10 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
                     upload = root / 'cover.upload'
                     upload.write_bytes(image_bytes(fmt))
                     with patch.object(Image.Image, 'save', side_effect=OSError('fixture normalization failure')):
-                        with self.assertRaisesRegex(OSError, 'fixture normalization failure'):
+                        # A picture that decodes but cannot be saved is refused like a damaged one.
+                        with self.assertRaisesRegex(HTTPException, 'complete, decodable image') as refused:
                             editor._apply_m4b_cover(str(upload), str(cover))
+                    self.assertEqual(400, refused.exception.status_code)
                     self.assertEqual(original, cover.read_bytes())
                     self.assertFalse(upload.exists())
                     self.assertFalse(Path(str(upload) + '.jpg').exists())
