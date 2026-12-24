@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 import audio_take_history
 from audio_take_history import AudioTakeHistory, RETIRED_HISTORY_DIR
 import book_state_transaction as books
+import core
 import file_access
 from file_access import TakeCopyError
 from project import ProjectManager
@@ -85,6 +86,8 @@ class _Library:
         with contextlib.ExitStack() as stack:
             for name, value in names.items():
                 stack.enter_context(patch.object(scripts_library, name, str(value)))
+            # The switch asks for the admission lock here; another test process may hold the shared one.
+            stack.enter_context(patch.object(core, 'DATA_DIR', str(self.root)))
             yield
 
     def load_saved_book(self):
