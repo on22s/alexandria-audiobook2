@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -43,3 +44,19 @@ class RepeatedWorkEfficiencyTests(unittest.TestCase):
                     observed = speech_policy.strip_emoji_dividers(text)
                 self.assertEqual(expected, observed)
                 self.assertEqual(1, len(regex.method_calls))
+
+    def test_spoken_text_spacing_is_linear_on_long_space_runs(self):
+        """A long space run without punctuation must not backtrack quadratically (#3926)."""
+        for source, expected in (
+            ('Hello   , world   !', ('Hello, world!', 2)),
+            ('Normal , prose.', ('Normal, prose.', 1)),
+            ('a\t  ; b  ? c', ('a; b? c', 2)),
+            ('   no punctuation', ('   no punctuation', 0)),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, speech_policy.get_spoken_text_spacing(source))
+        long_spaces = 'a' + ' ' * 20000 + 'b'
+        started = time.perf_counter()
+        self.assertEqual((long_spaces, 0), speech_policy.get_spoken_text_spacing(long_spaces))
+        self.assertLess(time.perf_counter() - started, 0.5)
+

@@ -17912,6 +17912,7 @@
   , "test_repeated_work_efficiency": [
     "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_actual_comparison_cli_aligns_once_and_preserves_saved_report"
     , "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_emoji_replacement_and_count_use_one_regex_pass"
+    , "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_spoken_text_spacing_is_linear_on_long_space_runs"
   ]
   , "test_repetition_scan": [
     "tests.test_repetition_scan.RepetitionScanTests.test_disabled_phrase_width_preserves_source"

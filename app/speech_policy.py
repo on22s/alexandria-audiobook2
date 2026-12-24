@@ -48,7 +48,7 @@ def get_spoken_word_text(word):
 
 def get_spoken_text_spacing(text):
     """Return speech text and the count of spaces removed before punctuation."""
-    return re.subn(r"[ \t]+(?=[,;:.!?])", "", text)
+    return re.subn(r"(?<![ \t])[ \t]+(?=[,;:.!?])", "", text)
 
 
 # Quotation marks that close speech in one language and open it in another, as in
