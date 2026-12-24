@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import math
+import operator
 import re
 import unicodedata
 from collections import Counter, defaultdict, deque
@@ -40,7 +41,7 @@ from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_syste
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
-                            _DASH_HEADING_SHAPE,
+                            _DASH_ENGLISH_FORMS, _DASH_HEADING_SHAPE, _DASH_TAG_FORMS,
                             _is_closer_shaped as _is_straight_closer_shaped,
                             HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
                             LINE_BREAK as _LINE_BREAK,
@@ -81,6 +82,7 @@ _SELF_PAIRED = {'"', '＂'}
 # the next stray apostrophe in a later paragraph.
 _SINGLE_QUOTE_MAX_SPAN = 500
 _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
+_SINGLE_QUOTE_MARKS = frozenset("\u2018\u2019'")
 # A straight single quote also elides: 'tis, 'em, '90s open a word, not speech.
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
@@ -1002,7 +1004,7 @@ def _exclude_enclosed_spans(spans, ranges):
     return result
 
 
-def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
+def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     """-> (spans, failed_ranges, ambiguous_marks, elision_spans,
     settled_levels); the one scan (#2331).
 
@@ -1012,16 +1014,35 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
     would put inside the speech (#2709). `settled_levels` holds, for each
     word-final closer settled because an enclosing pair closes in its
     paragraph, that pair's `(opener, closer)` positions as the walk read them.
+    `pieces` maps an opener to `(end, closes)`, as `_get_single_speeches`
+    reads it, and its end stands (#3784). With `pieces`, a mark right behind
+    a word opens nothing here either, and no other quotation reaches into a piece.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
     memo = {}
+    starts = sorted(pieces or ())
+
+    def is_opener(at):
+        return _is_single_quote_opener(text, at) and (pieces is None or not _GLUED_APOSTROPHE.match(text, at))
+
     while index < length:
         closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[index])
-        if closer is None or not _is_single_quote_opener(text, index):
+        piece = pieces.get(index) if pieces else None
+        if closer is None or not (piece or is_opener(index)):
             index += 1
             continue
+        if piece:
+            end, closes = piece
+            if closes:
+                spans.append((index, index + 1, end, end))
+            else:
+                failed_ranges.append((index, end))
+            index = max(end + closes, index + 1)  # Always forward, or a wrong piece would keep the scan here for good.
+            continue
         limit = _single_quote_span_limit(text, index)
+        if pieces:
+            limit = min([limit, *starts[bisect.bisect_left(starts, index):][:1]])
         stack = [(index, closer)]
         cursor = index + 1
         closed = False
@@ -1053,8 +1074,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
                     break
             else:
                 inner_closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[cursor])
-                if (inner_closer is not None
-                        and _is_single_quote_opener(text, cursor)):
+                if inner_closer is not None and is_opener(cursor):
                     stack.append((cursor, inner_closer))
             cursor += 1
         if not closed:
@@ -1094,6 +1114,190 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
             spans = sorted(spans + recovered)
     return (_exclude_enclosed_spans(spans, failed_ranges), failed_ranges, ambiguous,
             elision_spans, memo.get("settled_levels", []))
+
+
+def get_range_reach(ranges):
+    """-> a function that gives the furthest end of the `(start, end)` ranges that start before a position, or -1."""
+    ranges = sorted(ranges)
+    reach = [-1, *itertools.accumulate((end for _, end in ranges), max)]
+    return lambda position: reach[bisect.bisect_left(ranges, (position,))]
+
+
+class OpenSpeech(NamedTuple):
+    """The role of a range where a single-quoted speech opens and the marks do not prove its end (#3784).
+
+    The reply decides, but only between the readings that the marks allow. The speech ends at one of the marks of
+    `ends`, which the reply then drops, and the rest of the range is narration around the quotations of `inner`. With
+    `runs_on` the speech can also go on to the end of the range. A mark that stays in a spoken row is an apostrophe and
+    ends nothing. `is_lost` is True where the closer can be missing, and then the speech can end behind any punctuation
+    mark too. `may_narrate` is True where the opener can belong to a term, to a letter or to no quotation, so the range
+    can be narration as a whole.
+    """
+
+    ends: tuple
+    runs_on: bool
+    is_lost: bool = False
+    may_narrate: bool = False
+    inner: tuple = ()
+
+
+def _get_single_turn_ends(text, marks, start, stop, runs_on):
+    """-> (ends, sure): the marks from `start` to `stop` that can end the single-quoted speech that `start` opens or reopens.
+
+    With `sure` the speech goes no further than the last of them: that mark stands behind punctuation, and no quotation
+    can be open inside the speech there.
+    """
+    ends, depth, most, doubt = [], 1, 1, False
+    for at, kind in marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (stop + 1,))]:
+        if kind in ("close", "letter"):
+            # An opener inside can be an apostrophe, as in `_find_single_turn_end`.
+            if depth == 1 or doubt and kind == "close":
+                ends.append(at)
+            if kind == "close" and most == 1:
+                return tuple(ends), True
+            depth, most = max(depth - 1, 1), most - (kind == "close")
+        elif kind == "open":
+            depth, most = depth + 1, most + 1
+            doubt = doubt or _is_apostrophe_shaped_opener(text, at)
+    if runs_on and _is_paragraph_continuation_opener(text, start):
+        # The missing closer has a reason, and so has an apostrophe. The speech goes on.
+        ends = [at for at in ends if not _is_apostrophe_before_word(text, at, stop)]
+    return tuple(ends), False
+
+
+def _get_single_speeches(text, turns, is_cut, next_head=""):
+    """-> (closed, speeches, open_ranges): what the marks prove about the single-quoted speeches of `turns` (#3784).
+
+    `closed` maps each opener to the one closer in its paragraph. `speeches` holds `(start, end, reopened)` for each
+    speech over several paragraphs, or into the next chunk. The marks at `reopened` open its later paragraphs, and `end`
+    is its closer, or the end of its last paragraph if that has none. `open_ranges` holds
+    `(start, stop, ends, runs_on, first)` for each paragraph whose end stays open, see `OpenSpeech`. The speech itself
+    starts at `first`. The closer can be lost where the range goes on behind the last of `ends` without `runs_on`.
+    With `is_cut`, more text follows this one. `next_head` is that text, or "" when it is not known.
+    """
+    source = _get_single_turn_source([text], True)
+    quoted = _get_double_quoted_ranges(source)[0]  # As the search reads them: a quoted pause can stand inside one.
+    marks = {opener: _get_single_turn_marks(source, opener, (), quoted, True)[0] for opener in {text[turn[0]] for turn in turns}}
+    closed, speeches, open_ranges, paragraphs, reach = {}, [], [], {}, 0
+    doubtful = {opener for opener, first, last, sure in turns
+                if not sure and first == last and _is_opener_in_doubt(text, marks[text[opener]], opener, first)}
+    for opener, first, last, sure in turns:
+        if opener < reach:
+            continue  # It opens inside a paragraph whose end is open.
+        start, end = opener, first if sure else last
+        for paragraph in (*_iter_single_quote_paragraph_ends(text, start + 1, end), None):
+            stop = paragraph.start() if paragraph else end
+            runs_on = paragraph is not None or is_cut and not sure and end >= len(text)
+            if sure:
+                ends, has_sure_end = () if paragraph else (end,), True
+            else:
+                ends, has_sure_end = _get_single_turn_ends(text, marks[text[start]], start, stop, runs_on)
+                if first is None and start == opener and ends and _is_opener_in_doubt(text, marks[text[start]], start, ends[0]):
+                    doubtful.add(start)
+                # A term stands right behind a word (`the ‘Tern’ and`), and it never goes on in the next paragraph.
+                runs_on = runs_on and not (ends and _is_single_opener_behind_word(text, start))
+            tag = _find_tag_behind_lost_closer(text, marks[text[start]], start, ends[-1]) if ends and (paragraph or not runs_on) else None
+            if tag is not None:
+                # The speech has lost its closer there, or it goes on up to the last mark.
+                stop, ends, runs_on = stop if paragraph else ends[-1] + 1, tuple(at for at in ends if at < tag), False
+            elif ends and not runs_on:
+                stop = ends[-1] + 1
+                if not sure and _is_paragraph_continuation_opener(text, start):
+                    rest = next(_iter_single_quote_paragraph_ends(text, stop), None)
+                    after = _get_text_start(source, rest.end()) if rest else -1
+                    rest = rest.start() if rest else len(text)
+                    if (after, "reopen") in marks[text[start]] and not has_sure_end:
+                        # The next paragraph explains a missing closer.
+                        stop, ends, runs_on = rest, _get_single_turn_ends(text, marks[text[start]], start, rest, True)[0], True
+                    # Every mark can be an apostrophe here, so the closer can be lost (`‘Is that James’ hat? asked Mara.`).
+                    # One of them can also end a term (`‘Fivers’ melted`), but not where a speech goes on.
+                    elif all(_is_apostrophe_before_word(text, at, rest) for at in ends):
+                        stop, ends = rest, ends if start == opener else ()
+            if sure or start not in paragraphs:
+                paragraphs[start] = stop, ends, runs_on
+            if tag is not None or (paragraph or runs_on) and (_has_speech_inside(marks[text[start]], start, stop)
+                                           or start == opener and _is_unclosed_opener_in_doubt(text, marks[text[start]], start, stop)
+                                           or not ends and _find_unquoted_tag(text, start, stop) is not None
+                                           or not paragraph and next_head and not _is_speech_running_into(next_head, text[start])):
+                # The speech goes on around it, or it has lost its closer before it (`‘It rained. ‘Go,’ said Mara.`).
+                doubtful.add(start)
+            if len(ends) > 1 or ends and runs_on or start in doubtful or not sure and stop > end + 1:
+                reach = stop
+            if paragraph:
+                start = _get_text_start(source, paragraph.end())  # Behind a quoted pause (`‘…’ ‘Go.’`), as the search reads it.
+    first, reopened, end = None, [], 0
+    for start, (stop, ends, runs_on) in sorted(paragraphs.items()):
+        if first is not None and text[end:start].strip():
+            speeches.append((first, end, tuple(reopened)))
+            first = None
+        if first is None:
+            first, reopened = start, []
+        else:
+            reopened.append(start)
+        if runs_on and not ends and start not in doubtful:
+            end = stop
+            continue
+        if len(ends) == 1 and not runs_on and stop == ends[0] + 1 and start not in doubtful:
+            closed[start] = ends[0]
+            if reopened:
+                speeches.append((first, ends[0], tuple(reopened)))
+        else:
+            open_ranges.append((start, stop, ends, runs_on, first))
+            if reopened:
+                speeches.append((first, end, tuple(reopened[:-1])))
+        first = None
+    if first is not None:
+        speeches.append((first, end, tuple(reopened)))
+    return closed, speeches, open_ranges
+
+
+def _find_unquoted_tag(text, start, stop):
+    """-> the place of the first punctuation mark in `text[start + 1:stop]` with a reporting tag right behind it, or None."""
+    return next((mark.start() for mark in _TAG_LEAD_PUNCTUATION.finditer(text, start + 1, stop)
+                 if _AUTO_GROUNDED_TAIL.match(text[mark.end():min(mark.end() + _ATTRIBUTION_WINDOW, stop)])
+                 or _is_reporting_tag_after(text, mark.start(), stop)
+                 # A tag that runs into the opener leads into that speech (`She asked ‘…?’`).
+                 or _TAG_LEAD_PUNCTUATION.search(text, mark.end(), stop) is not None
+                 and _is_quote_reporting_tag(text[mark.end():min(mark.end() + _ATTRIBUTION_WINDOW, stop)])), None)
+
+
+def _find_tag_behind_lost_closer(text, marks, start, end):
+    """-> the place of `_find_unquoted_tag` before the opener of a second speech, or None if each opener from `start` to
+    `end` has its closer (`'Thank you, sir, said Mara. 'I am well.'` has lost one)."""
+    inside = marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (end,))]
+    openers = [at for at, kind in inside if kind == "open"]
+    if len(openers) <= sum(kind == "close" or kind == "letter" and not _is_apostrophe_before_word(text, at, end) for at, kind in inside):
+        return None
+    tags = (_find_unquoted_tag(text, before, at) for before, at in itertools.pairwise((start, *openers)))
+    return next((tag for tag in tags if tag is not None), None)
+
+
+def _has_speech_inside(marks, start, stop):
+    """True when another quotation that ends behind punctuation opens from `start` to `stop`."""
+    kinds = [kind for _, kind in marks[bisect.bisect_left(marks, (start + 1,)):bisect.bisect_left(marks, (stop,))]]
+    return "open" in kinds and "close" in kinds[kinds.index("open"):]
+
+
+def _is_speech_running_into(text, opener):
+    """True when `text` can go on with a speech that `opener` has left open before it: it reopens the speech, or a mark can close it."""
+    start = _get_text_start(text, 0)
+    return (text[start:start + 1] == opener and _is_single_quote_opener(text, start, allow_padding=True)
+            or _get_single_turns([text], opener=opener, scanned={})[0][1] is not None)
+
+
+def _get_text_start(text, at):
+    """-> the place of the first character from `at` on that is no space."""
+    while text[at:at + 1].isspace():
+        at += 1
+    return at
+
+
+def _is_single_opener_behind_word(text, start):
+    """True when the text before the mark at `start` ends on a word in the same paragraph."""
+    before = start
+    while before and text[before - 1].isspace():
+        before -= 1
+    return text[before - 1:before].isalnum() and not _is_paragraph_continuation_opener(text, start)
 
 
 def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
@@ -1989,7 +2193,8 @@ def _is_quote_reopener(mark, outer_opener, openers):
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
-                                carried_cut_word_roles=False, single_turns=None, closes_later=True):
+                                carried_cut_word_roles=False, single_turns=None, closes_later=True,
+                                earlier_reading=True):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -1998,13 +2203,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     nesting level. Quote delimiters are intentionally omitted from speakable
     text; a straight mark after a number is an inch mark, not a delimiter, and
     stays in the region.
+
+    `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate of native Auto asks
+    for the later one. Every other reader of the marks, a saved cut and a saved row keep the earlier one.
     """
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
                    unmarked_start=unmarked_start, enclosing_speech=bool(enclosing_speech),
                    carried_cut_word_roles=carried_cut_word_roles, single_turns=single_turns,
-                   closes_later=closes_later)
+                   closes_later=closes_later, earlier_reading=earlier_reading)
     cut_prefix = cut_leading = ""
     if auto_quote_roles is True:
         if (not initial_depth and previous_tail
@@ -2016,7 +2224,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             single_turns = _get_chunk_turns(_get_single_turns(
                 [text, next_head], before=previous_tail,
                 opener=initial_outer_opener if carries_single else None, complete=not allow_open_end), 0, len(text))
-        if carries_single and single_turns and single_turns[0][1] is not None:
+        # A first turn that opens later in the chunk is another one (#3803). Then the search knows of none that runs in.
+        if (carries_single and single_turns and single_turns[0][1] is not None
+                and (earlier_reading or single_turns[0][0] <= 0)):
             return _get_single_turn_analysis(text, single_turns, context)
     single_turns = single_turns or ()
     if cut_prefix and enclosing_speech is None:
@@ -2252,11 +2462,52 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
      _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
         text, mixed_siblings=mixed_siblings)
+    closed, single_speeches, open_ranges = {}, [], []
+    # The half of a pause at the chunk's edge (`He said ‘…`) is no speech. Where it holds the only single quotation mark
+    # that opens anything, `_get_cut_pause_analysis` reads it.
+    half = len(_get_pause_across_cut(text, next_head)[0]) if allow_open_end and not _all_single_spans else 0
+    if (auto_quote_roles is True and not initial_depth and not earlier_reading
+            and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))
+            # The search would take such a closer for an apostrophe or for an opener.
+            and not _has_unspaced_closer(text) and not _GERMAN_SINGLE_QUOTE.search(text)
+            and not (half and [start for start, _ in _failed_single_ranges] == [len(text) - half])):
+        found = {span[0]: span[3] for span in _all_single_spans}
+        closed, single_speeches, open_ranges = _get_single_speeches(
+            text, _get_single_turns([text], complete=not allow_open_end, scanned=found), allow_open_end, next_head)
+        pieces = {start: (end, True) for start, end in closed.items()}
+        for start, end, reopened in single_speeches:
+            for at in (start, *reopened):
+                if at not in closed:
+                    stop = next(_iter_single_quote_paragraph_ends(text, at + 1, end), None)
+                    pieces[at] = stop.start() if stop else end, False
+        pieces.update({start: (stop, False) for start, stop, *_ in open_ranges if found.get(start, stop) >= stop})
+        if pieces:
+            # The search reads around the quoted pauses, so the scan has to know them.
+            pieces = {**{start: (end, True) for start, end in _iter_single_pauses(text)}, **pieces}
+        (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
+         _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
+            text, mixed_siblings=mixed_siblings, pieces=pieces)
+        # The search has read every mark in these speeches, so the scan's doubt about one of them is settled.
+        get_read_reach = get_range_reach([*closed.items(), *((start, end) for start, end, *_ in (*single_speeches, *open_ranges))])
+        _ambiguous_single_marks = [mark for mark in _ambiguous_single_marks if mark > get_read_reach(mark + 1)]
     unresolved_sibling, confirmed = (False, [])
     if mixed_siblings and not initial_depth:
         unresolved_sibling, confirmed = _get_mixed_sibling_evidence(text, _all_single_spans)
     adopted_single_spans = _get_adopted_single_quote_spans(
         text, _all_single_spans, _failed_single_ranges, confirmed)
+    single_ranges = [*((start, end) for start, end, _ in single_speeches), *((start, stop) for start, stop, *_ in open_ranges),
+                     *((span[0], span[3] + 1) for span in _all_single_spans)]
+    if (single_speeches or open_ranges) and _has_paired_quote_outside(text, single_ranges):
+        # Double quotes outside single-quoted speech can be the speech marks of this chunk. A speech without a closer is
+        # none then. Beside a quoted word (`[Skill “Dash” acquired.]`) a paragraph without a quotation is left to the reply.
+        get_single_reach = get_range_reach(single_ranges)
+        double_ranges, unclosed_doubles = _get_double_quoted_ranges(text)
+        if any(start >= get_single_reach(start) for start, end in [
+                *unclosed_doubles, *(found for found in double_ranges if _QUOTED_CLAUSE_END.search(text, *found))]):
+            open_ranges = []
+        open_ranges = [found for found in open_ranges
+                       if not found[3] and not _contains_paired_quote(text, found[0] + 1, found[1])]
+        single_speeches = [speech for speech in single_speeches if (speech[2] or speech[:1])[-1] in closed]
     # A range whose single-quote nesting could not be resolved is uncertain
     # when a paired quote sits inside it and the chunk does not already pair
     # quotes outside it: the analysis cannot tell whether that pair is the
@@ -2266,13 +2517,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # unresolvable range is uncertain (`‘He said “run”,’ she said. ‘Then she
     # said “go”`), while a double-quoted book whose prose has a stray straight
     # apostrophe keeps main's analysis (#2331 review 4).
-    uncertain_single = any(
-        _is_plausible_uncertain_opener(text, start)
+    uncertain_starts = [
+        start for start, end in _failed_single_ranges
+        if _is_plausible_uncertain_opener(text, start)
         and _contains_paired_quote(text, start, end)
         and not _has_paired_quote_outside(
             text, [(start, end)]
-            + [(span[0], span[3] + 1) for span in adopted_single_spans])
-        for start, end in _failed_single_ranges)
+            + [(span[0], span[3] + 1) for span in adopted_single_spans])]
+    # The check of every word can leave an open range to the reply, and the rest of the chunk is certain (#3784).
+    get_open_reach = get_range_reach([(start, stop) for start, stop, *_ in (*single_speeches, *open_ranges)])
+    only_open = bool(uncertain_starts) and all(start < get_open_reach(start + 1) for start in uncertain_starts)
+    uncertain_single = bool(uncertain_starts) and not only_open
     if adopted_single_spans and _ambiguous_single_marks:
         # The possessive lookahead could not choose between a nested quotation
         # and a sibling speech; the scan took the sibling reading so the spans
@@ -2862,6 +3117,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
               "unadopted_single_quote_spans": unadopted_single_spans}
     if exact_siblings:
         result["exact_sibling_regions"] = True
+    reply_decides = {start for start, *_ in open_ranges}
     if mixed_siblings and not initial_depth:
         display = _match_displayed_object(text)
         if display and display["regions"]:
@@ -2873,27 +3129,30 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                           unadopted_single_quote_spans=[])
             outer_pairs = [(0, end, ())]
             outer_closers = [end]
-        elif (display or unresolved_sibling or _has_unclosed_nested_prefix(text, _failed_single_ranges)
-              or _has_clipped_single_continuation(text, _failed_single_ranges)):
+        elif (display or unresolved_sibling
+              or not only_open and _has_unclosed_nested_prefix(text, _failed_single_ranges)
+              or _has_clipped_single_continuation(
+                  text, [span for span in _failed_single_ranges if span[0] not in reply_decides])):
             result.update(unresolved_single_boundary=True,
                           uncertain_single_quoted_speech=True)
     if (not result.get("exact_displayed_object")
-            and (_has_unsettled_possessive_closer(text, opened_single_spans)
-                 or _has_unsettled_possessive_closer(text, [
-                     span for span in _all_single_spans
-                     if span not in opened_single_spans and _opens_sentence(text, span[0])
-                     and _contains_paired_quote(text, span[1], span[2])]))):
+            and _has_unsettled_possessive_closer(text, [
+                span for span in [*opened_single_spans, *_all_single_spans]
+                if span[0] not in reply_decides and (span in opened_single_spans or _opens_sentence(text, span[0])
+                                                     and _contains_paired_quote(text, span[1], span[2]))])):
         # The regions above take one of two readings the marks support equally,
         # so no reader may certify either (#2852). A span the analysis did not
         # adopt counts when it opens a sentence and holds a pair: the analysis
-        # then reads that pair as the speech (#2903).
+        # then reads that pair as the speech (#2903). Where the reply decides
+        # the end, no reader certifies one (#3784).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if (not result.get("exact_displayed_object") and unadopted_single_spans
-            and any(_is_title_shaped_single_span(text, span) for span in opened_single_spans)):
+            and any(_is_title_shaped_single_span(text, span) for span in opened_single_spans if span[0] not in closed)):
         # The adopted span can be a quoted title or exhibit (`holding up
         # 'Exhibit «Q»'`), while complete single-quoted spans the analysis did
         # not adopt can be the speech. The marks settle neither (#2902).
+        # Where the search has found the end of the span, its role is a question for the model (#3784).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if uncertain_start is not None:
@@ -2957,10 +3216,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # Auto still checks independent speech tags. Only a guessed role
         # at one of these openers becomes the model's choice.
         result["source_label_hints"] = sorted(label_hints)
+    later_reading = auto_quote_roles is True and not earlier_reading
     can_pair = (auto_quote_roles and not unverified_dash
-                and not result.get("uncertain_single_quoted_speech") and not nested_single)
+                and not result.get("uncertain_single_quoted_speech") and (not nested_single or later_reading))
     balanced = not initial_depth and not depth and not repairs and not result.get("unverified_quote_split")
-    if can_pair and (_all_single_spans or repairs or any(r["type"] == "SPOKEN" for r in regions)):
+    if can_pair and (_all_single_spans or single_speeches or open_ranges or repairs
+                     or any(r["type"] == "SPOKEN" for r in regions)):
         if balanced:
             abstentions = []
             hint_options = {"label_hints": label_hints} if "source_label_hints" in result else {}
@@ -2974,9 +3235,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # A printed cue is removed from the spoken row (#2981).
                 # The positional Auto gate cannot consume it as narration.
                 hint_options["straight_roles"] = False
-            result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
-                                                  next_head, abstention_sink=abstentions,
-                                                  **hint_options))
+            hint_options["soft_marks"] = later_reading
+            if later_reading:
+                hint_options.update(speeches=single_speeches, open_ranges=open_ranges, adopted=opened_single_spans)
+            reading = _get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
+                                              next_head, abstention_sink=abstentions, **hint_options)
+            result.update(reading)
             if abstentions:
                 # The quotes the parse gate left to the Step 1 model (#2625), with the reason.
                 result["auto_quote_abstentions"] = abstentions
@@ -2987,6 +3251,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if stretches:
                 # The marks Auto cannot pair are left to the model (#2815).
                 result["auto_quote_unpaired_ranges"] = stretches
+    if only_open and not result.get("auto_quote_spans"):
+        result["uncertain_single_quoted_speech"] = True
+    if single_speeches or open_ranges:
+        # Where a single-quoted speech opens or reopens, and where the marks leave its end to the reply (#3784).
+        result["single_speeches"] = single_speeches
+        result["open_single_ranges"] = open_ranges
     if dialogue_dashes:
         result["dialogue_dashes"] = dialogue_dashes
     if dash_title:
@@ -3011,8 +3281,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     if outer_closers:
         result["outer_quote_closers"] = outer_closers
     if auto_quote_roles is True:
-        return _get_cut_pause_analysis(text, result, _all_single_spans, can_pair and balanced, context,
-                                       enclosing_speech or single_turns)
+        if later_reading:
+            result["later_quote_reading"] = True
+        known = {at for start, _, reopened in single_speeches for at in (start, *reopened)}
+        result = _get_cut_pause_analysis(text, result, [
+            *(span for span in _all_single_spans if span[0] not in known),
+            *((start, start + 1, end, end) for start, end, _ in single_speeches)], can_pair and balanced, context,
+                                         enclosing_speech or single_turns)
     return result
 
 
@@ -3984,6 +4259,22 @@ def _get_pause_elisions(text, opened=False, open_end=False):
     return frozenset(result)
 
 
+def _join_pause_spans(text, spans, pauses):
+    """-> the spans and the pauses in order. Behind the speech of an open range, a pause is one of its quotations (#3784)."""
+    joined, pauses, places = list(pauses), sorted(pauses), {pause[:2] for pause in pauses}
+    for start, end, role in spans:
+        if (start, end) in places:
+            continue
+        if isinstance(role, OpenSpeech):
+            inside = [pause for pause in pauses[bisect.bisect_left(pauses, (start,)):bisect.bisect_left(pauses, (end + 1,))]
+                      if pause[1] <= end]
+            joined = [pause for pause in joined if pause not in inside]
+            inner = {span[:2]: span for span in (*role.inner, *inside)}
+            role = role._replace(inner=tuple(inner[key] for key in sorted(inner)))
+        joined.append((start, end, role))
+    return sorted(joined, key=lambda span: span[:2])
+
+
 def _get_complete_pause_reading(text, ordinary, singles, before, after):
     paired = _paired_quote_intervals(text, 0, len(text), [])
     if paired is None:
@@ -3999,8 +4290,7 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
     positions = {(a, b) for a, b, _ in pauses}
     spans = ordinary.get("auto_quote_spans")
     if spans:
-        reading["auto_quote_spans"] = sorted(
-            [span for span in spans if span[:2] not in positions] + pauses)
+        reading["auto_quote_spans"] = _join_pause_spans(text, spans, pauses)
         defaults = ordinary.get("auto_quote_defaults", ())
         if defaults:
             reading["auto_quote_defaults"] = tuple(
@@ -4107,15 +4397,35 @@ _CHUNK_EDGE = "\x1f"
 # A lower-case word that `_STRAIGHT_SINGLE_ELISION` lists is no speech right after another word (`hold 'em!`).
 _PLAIN_ELISION = re.compile(r"(?<=[A-Za-z] )'[a-z\d]")
 # A straight mark opens a pause only where a quotation can open.
-_SINGLE_PAUSE = re.compile(rf"‘{_PAUSE_HALF}’|(?<![^\s(\[{{«»“”„\"'‘’])'{_PAUSE_HALF}'")
+_BEFORE_OPENER = r"""(?<![^\s(\[{«»“”„"'‘’])"""
+_SINGLE_PAUSE = re.compile(rf"‘{_PAUSE_HALF}’|{_BEFORE_OPENER}'{_PAUSE_HALF}'")
+_PAUSE_MARK = re.compile(_BEFORE_OPENER + _PAUSE_OPENER)
 _CLAUSE_PUNCT = frozenset(",;:—–-)]}、，；：）］」』")
 _QUOTED_PAUSE = re.compile(_PAUSE_OPENER + _LEADING_PAUSE_HALF.pattern)
 _WORDED_SINGLE_MARK = re.compile(r"[‘'](?=[^\w‘’']*\w)")
 
 
-def _get_single_turn_source(chunks):
-    """Join `chunks` at `_CHUNK_EDGE` without the marks of each single-quoted pause, also one a chunk edge cuts in two."""
-    return _SINGLE_PAUSE.sub(lambda match: f" {match[0][1:-1]} ", _CHUNK_EDGE.join(chunks))
+def _get_single_turn_source(chunks, padded=False):
+    """Join `chunks` at `_CHUNK_EDGE` without the marks of each single-quoted pause, also one a chunk edge cuts in two.
+
+    With `padded`, a closer and the next opener with nothing but space between them are no pause (`"No."'`, then `'Go.'`).
+    """
+    return _SINGLE_PAUSE.sub(
+        lambda match: f" {match[0][1:-1]} " if not padded or _is_padded_pause(match) else match[0], _CHUNK_EDGE.join(chunks))
+
+
+def _iter_single_pauses(text):
+    """Yield the `(start, end)` of each single-quoted pause of `text`, as `_get_single_turn_source` reads them with `padded`.
+
+    A closer right before a letter (`‘…?’s`) closes none.
+    """
+    return ((match.start(), match.end() - 1) for match in _SINGLE_PAUSE.finditer(text)
+            if _is_padded_pause(match) and not text[match.end():match.end() + 1].isalpha())
+
+
+def _is_padded_pause(match):
+    """True when the `match` of `_SINGLE_PAUSE` is a pause also where an opener can stand apart from its speech."""
+    return bool(match[0][1:-1].strip()) and not _PADDED_SINGLE_OPENER.match(match.string, match.start())
 
 
 def _get_double_quoted_ranges(text):
@@ -4164,7 +4474,47 @@ def _has_certain_double_end(text, at, ranges, open_ranges):
     return end is not None and _is_cut_clause(text, at, end)
 
 
-def _get_single_turn_marks(source, opener, breaks, quoted):
+# `‘You said that?’9`: a closer can stand between the punctuation of a speech and the number of a footnote.
+_FOOTNOTE_LEAD = _SENTENCE_END | {","}
+# A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
+_PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
+_TAG_LEAD_PUNCTUATION = re.compile(r"[,.!?…](?=\s)")
+# The first dot of `...` or `. . .` is no full stop, nor is the point of `.5`.
+_FULL_STOP = r"\.(?!\s?[.…]|\d)"
+# These signs show that the mark before them closes (`'He said "run"', said Mara.`). Dots can begin a speech.
+_NOT_BEHIND_OPENER = re.compile(rf"[,;:!?)\]]|{_FULL_STOP}")
+# A mark that no opener of its kind asks for can still be the closer of a speech (`‘We left.' He nodded.`).
+_WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
+# Automatic quote conversion turns the apostrophe of a dropped letter the wrong way (`and ‘twas good`).
+# A capital starts a speech there (`He said, ‘Till then we wait.`).
+_TURNED_ELISION = re.compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
+# A closer can lack the space behind it (`‘Hi,’she said`). An apostrophe can stand there too (`‘Well,’ow is he?’`).
+_GLUED_CLOSER = re.compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
+# German closes with the sign that opens an English speech (`‚Komm!‘, sagte er.`, `‚Aber ich –‘, sagte er.`).
+_GERMAN_SINGLE_QUOTE = re.compile("‚[^‚‘]*‘")
+# Its opener can stand in an earlier chunk. No English speech starts with these signs. It can start with a pause (`‘... and`).
+_GERMAN_CLOSER = re.compile(r"(?<=\S)‘(?=[,;:)\]])|(?<=[.!?…])‘(?=[.!?](?!\s?\.))")
+_CJK_LETTER = re.compile(r"[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
+# No word holds an apostrophe there, and no space has to follow a closer (`‘我们走吧。’她说`, `‘가자’고 말했다`).
+_CLOSER_BEFORE_CJK = re.compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
+# Such a closer can also stand before a comma or before a line that goes on (`‘走吧’，她说`). Before an empty line any mark closes.
+_CLOSER_BEHIND_CJK = re.compile(
+    r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’](?=[，、；：]|[^\S\n]*\n[^\S\n]*[^\s'‘’])")
+# A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
+# name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`). The same goes for the Dutch words `'t` and `'s`
+# (`'t Regende.`) if no mark behind punctuation follows in the paragraph.
+_GLUED_APOSTROPHE = re.compile(
+    r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])"
+    r"|[‘'](?=[st]\s)(?!(?:[^\n]|\n(?![^\S\n]*\n)){0,500}?[^\w\s]['’])")
+
+
+def _has_unspaced_closer(text):
+    """True when a single quotation mark closes beside a Chinese, Japanese or Korean letter, as such a text prints it."""
+    return _CLOSER_BEFORE_CJK.search(text) is not None or (
+        _CLOSER_BEHIND_CJK.search(text) is not None and 2 * len(_CJK_LETTER.findall(text)) > sum(map(str.isalnum, text)))
+
+
+def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
     """-> (marks, stops) for one kind of single quote in the joined `source`.
 
     `marks` holds `(offset, kind)`. An "open" mark opens a quotation, a "reopen" or "edge" mark does so at the
@@ -4184,14 +4534,27 @@ def _get_single_turn_marks(source, opener, breaks, quoted):
         if pair < len(quoted) and quoted[pair][0] < at:
             continue
         before = source[at - 1] if at else " "
+        is_open = bool(marks) and marks[-1][1] in ("open", "reopen", "edge")
+        glued = (padded and char == closer and _GLUED_CLOSER.match(source, at) is not None
+                 and (char == "’" or (source[at + 1].islower() or is_open) and (
+                     before not in "—–" or is_open and _is_reporting_tag_after(source, at, len(source)))))
         # `‘Go.’‘Run!’` holds two speeches without a space between them.
-        opens = (char == opener and not _LOCAL_ELISION.match(source, at)
+        opens = (char == opener and not glued and not _LOCAL_ELISION.match(source, at)
+                 and not (padded and (_GLUED_APOSTROPHE.match(source, at) or _TURNED_ELISION.match(source, at)
+                                  or _GERMAN_CLOSER.match(source, at)))
                  and (_is_single_quote_opener(source, at)
-                      or char == "‘" and before == "’" and not source[at + 1:at + 2].isspace()))
-        closes = char == closer and _record_single_quote_closer(source, at)
+                      or char == "‘" and before == "’" and not source[at + 1:at + 2].isspace()
+                      or padded and _PADDED_SINGLE_OPENER.match(source, at)))
+        closes = char == closer and (_record_single_quote_closer(source, at) or glued
+                                     or padded and source[at + 1:at + 2].isdigit() and (
+                                         before in _FOOTNOTE_LEAD or before.isalpha()
+                                         or before.isspace() and source[at - 2:at - 1] == "”"))
+        # A closer can be typed the wrong way round (`‘We left.‘, said Mara.`).
+        closes = closes or padded and is_open and char == "‘" and _GERMAN_CLOSER.match(source, at) is not None
         if opens and closes:
-            # A straight mark between punctuation marks opens only where a quotation can start.
-            opens = before.isspace() or before in "([{«»“”„\""
+            # A straight mark between punctuation marks opens only where a quotation can start, or right before italics (`—'_Go_`).
+            opens = ((before.isspace() or before in "([{«»“”„\"") and _NOT_BEHIND_OPENER.match(source, at + 1) is None
+                     or padded and re.match(r"[_*]{1,2}[^\W_]", source[at + 1:at + 4]) is not None)
         if opens:
             lead = at
             while lead and source[lead - 1].isspace():
@@ -4205,14 +4568,17 @@ def _get_single_turn_marks(source, opener, breaks, quoted):
                 else:
                     reopened.add(lead)
         elif closes:
-            if not before.isalnum():
+            if glued:
+                kind = "letter"
+            elif not before.isalnum():
                 kind = "close"
             elif _get_elided_word_before(source, at) in _MID_PHRASE_ELISIONS:
                 continue
             else:
                 kind = "letter"
         elif (char == "'" and not (before.isalnum() or before in "‘’'‚")
-              and _STRAIGHT_SINGLE_ELISION.match(source, at + 1) and not _PLAIN_ELISION.match(source, at)):
+              and _STRAIGHT_SINGLE_ELISION.match(source, at + 1) and not _PLAIN_ELISION.match(source, at)
+              or padded and _TURNED_ELISION.match(source, at)):
             kind = "word"
         else:
             continue
@@ -4257,7 +4623,24 @@ def _is_reporting_tag_after(source, at, stop):
         rf"{_PERSONAL_PRONOUN_SUBJECT}|the|an?|my|your|his|her|our|their|{_REPORTING_VERBS}", lead[0]) is not None
 
 
-def _choose_single_turn_end(source, marks, ends, stop, following):
+def is_apostrophe_shaped(source, at):
+    """True when the mark at `at` can be the apostrophe of a possessive or of a dropped letter at the end of a word."""
+    return _is_possessive_shaped_closer(source, at) or _is_elided_word_before(source, at)
+
+
+def _is_apostrophe_before_word(source, at, stop):
+    """True when the mark ends a possessive or a dropped letter, and the clause just goes on (`the boys’ boat`, `goin’ home`).
+
+    A reporting tag behind the mark speaks for the end of a speech, and a finite verb for a term (`‘Mons’ is a name`).
+    """
+    tail = source[at + 1:min(at + 1 + _ATTRIBUTION_WINDOW, stop)]
+    return (tail[:1].isspace() and tail.lstrip()[:1].islower()
+            and (_is_elided_word_before(source, at)
+                 or _is_possessive_shaped_closer(source, at) and not _AUTO_FINITE_PREDICATE.match(tail))
+            and not _is_reporting_tag_after(source, at, stop))
+
+
+def _choose_single_turn_end(source, marks, ends, stop, following, padded=False):
     """-> (first, last, sure) for a turn that can end at each mark of `ends`, or None to read on.
 
     `following` is the kind of the opening mark that comes next. It is "" at the end of the paragraph, and
@@ -4277,7 +4660,11 @@ def _choose_single_turn_end(source, marks, ends, stop, following):
         best = max(letters, key=levels.get)
         sure = (levels[best] > max((levels[mark] for mark in letters if mark != best), default=0)
                 and (levels[best] == 3 or not any(levels[mark] for mark in letters if mark < best))
-                and (levels[best] == 3 or following != "cut"))
+                and (levels[best] == 3 or following != "cut")
+                # Nothing explains an earlier mark behind an ordinary word but an end (`the ‘sacking’ went on`).
+                and not (padded and any(not _is_possessive_shaped_closer(source, marks[mark][0])
+                                        and not _is_elided_word_before(source, marks[mark][0])
+                                        for mark in letters if mark < best)))
     if sure:
         return marks[best][0], marks[best][0], True
     first, last = marks[ends[0]][0], marks[ends[-1]][0]
@@ -4289,39 +4676,78 @@ def _choose_single_turn_end(source, marks, ends, stop, following):
     return first, last, False
 
 
-def _find_single_turn_end(source, marks, orphans, index, stop, complete):
+def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens=False, padded=False, even_ends=()):
     """-> (first, last, sure): where the turn that is open before `marks[index]` ends.
 
     `low` and `high` are the fewest and the most quotations that can be open, the turn included. The turn can end
     at a closing mark while `low` is 1, and must end at a "close" mark when `high` is 1. An end that leaves a
-    later "close" mark without an opener (`orphans`) loses to one that explains it.
+    later "close" mark without an opener (`orphans`) loses to one that explains it. With `reopens`, each paragraph
+    that starts with the mark can go on with the turn. Without it, only the next one can.
+    With `padded`, an apostrophe before the next word ends no paragraph that starts with the turn's mark, when the next
+    paragraph reopens the turn or the text ends first (#3784). The paragraph has no other end then.
+    `even_ends` comes from `_get_even_ends`.
     """
     low = high = 1
+    typed = 0  # The marks that can open a term inside the turn or be an apostrophe. The mark of `'em` ("word") opens none.
     ends = []
-    asked = settled = False
+    turn = index - 1
+    asked = settled = reopened = has_term = False
+    # The place in `ends` where the paragraph starts, or None when something else than the mark starts it.
+    earlier = 0 if padded and index and _is_paragraph_continuation_opener(source, marks[index - 1][0]) else None
+
+    def get_proved_ends(at):
+        return ends[:earlier] + [mark for mark in ends[earlier:] if not _is_apostrophe_before_word(source, marks[mark][0], at)]
+
     while index < len(marks) and marks[index][0] < stop:
         at, kind = marks[index]
-        if kind in ("close", "letter"):
+        if kind == "letter" and typed:
+            typed -= 1
+            high -= 1  # A speech ends behind punctuation, so this one ends a term inside (`'You'd think 'dear' was'`).
+            has_term = True
+        elif kind in ("close", "letter"):
+            typed -= kind == "close" and typed > 0
             if low == 1:
                 ends.append(index)
-                if kind == "close" and high == 1:
+                if kind == "close" and high == 1 and not (has_term and orphans[index]):
                     settled = True
                     break
             low = max(low - 1, 1)
-            high -= kind == "close"
+            high = max(high - (kind == "close"), 1)
         else:
+            if padded and kind == "reopen":
+                if reopened and not reopens:
+                    # An earlier turn has read the paragraphs behind this one.
+                    stop = at
+                    while source[stop - 1].isspace():
+                        stop -= 1
+                    break
+                reopened = True
+                ends = ends if earlier is None else get_proved_ends(at)
+                earlier = len(ends)
             if ends and low == 1 and kind != "word":
-                if asked:
+                if asked and not (reopens and kind == "reopen"):
                     # The speech after the mark has ended, and the next one shows nothing new.
                     break
-                if not orphans[ends[-1]]:
+                if not asked and not orphans[ends[-1]]:
                     asked = True
-                    chosen = _choose_single_turn_end(source, marks, ends, stop, kind)
+                    if padded and kind == "open" and _is_apostrophe_shaped_opener(source, at) and turn >= 0 and not _is_reporting_tag_after(
+                            source, marks[ends[-1]][0], stop):
+                        even = even_ends[turn + 1]
+                        if even is not None and even < stop:
+                            return marks[ends[0]][0], even, False
+                    chosen = _choose_single_turn_end(source, marks, ends, stop, kind, padded)
                     if chosen:
                         return chosen
-            low += kind == "open"
+            # A mark can open a quotation inside the turn or be an apostrophe (`'Oh! go 'long!'`).
+            if padded and kind == "open" and _is_apostrophe_shaped_opener(source, at):
+                typed += 1
+            else:
+                low += kind == "open"
             high += kind != "reopen"
         index += 1
+    is_cut = not complete and stop == len(source)
+    if earlier is not None and is_cut and not settled:
+        ends = get_proved_ends(stop)
     if not ends:
         return None, stop, False
     fewest = min(orphans[mark] for mark in ends)
@@ -4334,10 +4760,64 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete):
     if settled:
         return marks[best[0]][0], marks[index][0], len(best) == 1
     first, last, sure = _choose_single_turn_end(
-        source, marks, best, stop, "" if complete or stop < len(source) else "cut")
+        source, marks, best, stop, "cut" if is_cut else "", padded)
     if asked and len(best) > 1:
         first, sure = marks[best[0]][0], False
-    return first, last if sure or complete or stop < len(source) else stop, sure
+    return first, stop if is_cut and not sure else last, sure
+
+
+def _get_even_ends(marks):
+    """-> for each place in `marks`, the mark that closes a turn opened right before it when each opener has a closer.
+
+    It is None where that never comes out even in the paragraph. The marks of `'em` ("word") and `goin'` (a "letter"
+    without a term around it) are no quote marks here. One pass from the last mark back finds all of them.
+    """
+    turns, terms = [None] * (len(marks) + 1), [None] * (len(marks) + 1)
+    for index in range(len(marks) - 1, -1, -1):
+        at, kind = marks[index]
+        if kind == "word":
+            turns[index], terms[index] = turns[index + 1], terms[index + 1]
+        elif kind == "open":
+            behind = terms[index + 1]
+            if behind is not None:
+                turns[index], terms[index] = turns[behind + 1], terms[behind + 1]
+        elif kind in ("close", "letter"):
+            turns[index], terms[index] = at if kind == "close" else turns[index + 1], index
+    return turns
+
+
+def _is_apostrophe_shaped_opener(source, start):
+    """True when the opener at `start` can be an apostrophe: a typed mark (`on the 'phone`), or `‘` before a lower-case word.
+
+    Automatic quote conversion turns the apostrophe at the start of a word the wrong way (`on the ‘phone`, `‘Tis`).
+    """
+    return (source[start] == "'" or source[start + 1:start + 2].islower()
+            or _STRAIGHT_SINGLE_ELISION.match(source, start + 1) is not None)
+
+
+def _is_opener_in_doubt(source, marks, start, end):
+    """True when the mark at `start`, in the middle of a paragraph, can be an apostrophe: more marks open than close up to `end`.
+
+    One of the openers is an apostrophe then, and the first one can be it too (`'ere she spoke. 'Go,' he said`).
+    """
+    index = bisect.bisect_left(marks, (start,))
+    if marks[index][1] != "open" or not _is_apostrophe_shaped_opener(source, start):
+        return False
+    kinds = [kind for _, kind in marks[index:bisect.bisect_right(marks, (end, "~"))] if kind != "word"]
+    return 2 * sum(kind in ("close", "letter") for kind in kinds) < len(kinds)
+
+
+def _is_unclosed_opener_in_doubt(source, marks, start, stop):
+    """True when the mark at `start` can be an apostrophe: none up to `stop`, the end of its paragraph, can close it.
+
+    The end of a later paragraph proves nothing here. A mark that starts a paragraph is a quotation mark, except before a
+    listed elision (`‘Twas late.`).
+    """
+    index = bisect.bisect_left(marks, (start,))
+    return _is_apostrophe_shaped_opener(source, start) and (
+        marks[index][1] == "open" or _STRAIGHT_SINGLE_ELISION.match(source, start + 1) is not None) and not any(
+        kind == "close" or kind == "letter" and not _is_apostrophe_before_word(source, at, stop)
+        for at, kind in marks[index:bisect.bisect_left(marks, (stop,))])
 
 
 def _find_missing_closer(source, marks, index, first):
@@ -4358,7 +4838,7 @@ def _find_missing_closer(source, marks, index, first):
     return None
 
 
-def _get_single_turns(chunks, *, before="", opener=None, complete=True):
+def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=None):
     """-> [(start, first, last, sure)] for the single-quoted turns of the joined chunks, in order (#3368).
 
     The one place that decides where a single-quoted turn ends. The turn that opens at `start` ends at `first`
@@ -4367,8 +4847,12 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True):
     its `start` is -1. `before` is the text before the chunks, and more text follows them unless `complete`.
     Offsets count from the first chunk, and one edge separates two chunks. Each mark is read a fixed number of
     times, so the search is linear and needs no length limit.
+    `scanned` holds the ends that the scan found, by opener. After a turn that is not `sure`, the search goes on from
+    that end, because the turn must not hide the speeches behind it. Then turns can overlap, and the search also knows
+    a padded opener (#3784).
     """
-    source = _get_single_turn_source([before, *chunks] if before else chunks)
+    padded = scanned is not None
+    source = _get_single_turn_source([before, *chunks] if before else chunks, padded)
     shift = len(before) + 1 if before else 0
     if opener and before:
         # The turn is already open. Of the text before the chunks, only a pause that their edge cuts in two counts.
@@ -4378,7 +4862,8 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True):
     quoted, unclosed = _get_double_quoted_ranges(source)
     kinds = []
     for mark in _SINGLE_QUOTE_OPEN_CLOSE:
-        marks, stops = _get_single_turn_marks(source, mark, breaks, quoted)
+        marks, stops = _get_single_turn_marks(source, mark, breaks, quoted, padded)
+        even_ends = _get_even_ends(marks) if padded else ()
         orphans, count, stop = [0] * len(marks), 0, len(stops) - 1
         for index in range(len(marks) - 1, -1, -1):
             at, kind = marks[index]
@@ -4387,23 +4872,24 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True):
                 count = 0
             orphans[index] = count
             count = count + 1 if kind == "close" else count if kind == "letter" else max(count - 1, 0)
-        kinds.append((mark, marks, stops, orphans))
+        kinds.append((mark, marks, stops, orphans, even_ends))
     turns = []
-    at = 0
+    at = reach = 0
 
-    def find_end(marks, orphans, index, stop):
-        first, last, sure = _find_single_turn_end(source, marks, orphans, index, stop, complete)
+    def find_end(marks, orphans, even_ends, index, stop, reopens=False):
+        first, last, sure = _find_single_turn_end(
+            source, marks, orphans, index, stop, complete, reopens, padded, even_ends)
         lost = None if first is None else _find_missing_closer(source, marks, index, first)
         return (first, last, sure) if lost is None else (lost, last, False)
 
     if opener:
-        _, marks, stops, orphans = next(kind for kind in kinds if kind[0] == opener)
-        turns.append((-1, *find_end(marks, orphans, 0, stops[0])))
+        _, marks, stops, orphans, even_ends = next(kind for kind in kinds if kind[0] == opener)
+        turns.append((-1, *find_end(marks, orphans, even_ends, 0, stops[0])))
         at = turns[0][2] + 1
     cursors = [0] * len(kinds)
     while True:
         starts = []
-        for number, (_, marks, _, orphans) in enumerate(kinds):
+        for number, (_, marks, _, orphans, _) in enumerate(kinds):
             index = cursors[number]
             while index < len(marks) and (marks[index][0] < at or marks[index][1] in ("close", "letter")
                                           or marks[index][1] == "word" and not orphans[index]):
@@ -4414,14 +4900,19 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True):
         if not starts:
             break
         start, number = min(starts)
-        _, marks, stops, orphans = kinds[number]
+        _, marks, stops, orphans, even_ends = kinds[number]
         index = cursors[number]
-        first, last, sure = find_end(marks, orphans, index + 1, stops[bisect.bisect_right(stops, start)])
+        # A turn that is not sure has read the paragraphs up to `reach`. A second look at them all would not be linear.
+        first, last, sure = find_end(marks, orphans, even_ends, index + 1, stops[bisect.bisect_right(stops, start)],
+                                     reopens=padded and start >= reach)
         if marks[index][1] == "word" and not sure:
             at = start + 1
             continue
+        sure = sure and not (padded and _is_opener_in_doubt(source, marks, start, first))
         turns.append((start, first, last, sure))
         at = last + 1
+        if padded and not sure and first != last:
+            at, reach = scanned.get(start, last) + 1, max(reach, last)
     found = []
     pair = 0
     for start, first, last, sure in turns:
@@ -4473,6 +4964,16 @@ def _get_reopened_turn_start(text, turns):
                  if first is not None and last >= len(text) and _BLANK_LINE.search(text, start)), None)
 
 
+def _is_pause_leading_into_turn(text, leading, turns):
+    """Does the cut pause that ends with `leading` belong to the single-quoted turn that runs out of `text`? (#3803)
+
+    The turn surrounds the pause, starts right after it, or is the one that a later paragraph reopens.
+    """
+    start = next((start for start, _, last, _ in turns if last >= len(text)), None)
+    return start is not None and (start < 0 or not text[len(leading):start].strip()
+                                  or start == _get_reopened_turn_start(text, turns))
+
+
 def _agrees_with_open_turn(regions, enclosing):
     """False when a turn is `enclosing` the cut pause, and a misread closer gives its next words to the narrator."""
     return not enclosing or next((region["type"] == "SPOKEN" for region in regions if tokens(region["text"])), True)
@@ -4498,7 +4999,7 @@ def _get_role_regions(text, start, spans):
         if role != "SPOKEN":
             if not single:
                 terms.append((first, last + 1))
-            if role is None:
+            if role is None or isinstance(role, OpenSpeech):
                 open_ranges.append((first, last + 1))
             continue
         narration = text[start:first].strip()
@@ -4534,7 +5035,7 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         start, end = 0, min(last + 1, len(text))
         # The filler keeps the offsets and holds no mark, except for the closer before the rest.
         read = "x" * (end - 1) + text[end - 1:] if sure else text
-        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head")}
+        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading")}
         half = len(_get_pause_across_cut(read, context["next_head"])[0]) if sure else 0
         if half:
             # Auto cannot pair a pause that the chunk's end cuts. Main still carries its opener into the next chunk.
@@ -4544,7 +5045,8 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
     else:
         first = next(first for start, first, _, _ in turns if start == opens)
         start, end, last, sure = opens, len(text), len(text), True
-        read, options = " " * cut + text[cut:opens], {"mixed_siblings": context["mixed_siblings"]}
+        read = " " * cut + text[cut:opens]
+        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading")}
     result = dict(_get_original_analysis(analyze_outer_quote_regions(read, auto_quote_roles=True, **options)))
     result.update(runs_on)
     regions, adopted = result["regions"], result["adopted_single_quote_spans"]
@@ -4753,7 +5255,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     if (spans and not analysis.get("auto_quote_pauses")) or len(leading) + len(trailing) == len(text):
         # Extend an existing positional check only. An otherwise literal
         # chunk keeps the same neighbour gate on either side of a cut.
-        reading["auto_quote_spans"] = sorted([*spans, *edges])
+        reading["auto_quote_spans"] = _join_pause_spans(text, spans, edges)
     else:
         # No Auto partition here. Leave the mechanical gate in charge of
         # every other quote, including labels and unverified ranges.
@@ -4795,7 +5297,8 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
 
 
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                            label_hints=(), straight_roles=True, content_marks=()):
+                            label_hints=(), straight_roles=True, content_marks=(), soft_marks=True, speeches=(),
+                            open_ranges=(), adopted=()):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -4810,7 +5313,27 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
 
     `auto_quote_defaults` lists the spans whose role no rule decided (#2759).
     Every other span's role, or its None, came from a rule.
+    `auto_quote_marks_agree` says that only a hint of #2928 sends the chunk to the model. The marks settled such a
+    chunk before, so their split still stands when the model fails.
+
+    `speeches` and `open_ranges` come from `_get_single_speeches` and are spans too (#3784). `adopted` are the
+    single-quoted speeches that hold a paired quotation. Neither is a term, so no guess makes them narration.
     """
+    soft_hints = [] if soft_marks and auto_quote_roles is True and straight_roles else None
+    single_options = {}
+    if speeches or open_ranges or adopted:
+        # A quotation inside a sure speech is content.
+        content_marks = {*content_marks, *(at for start, end, _ in speeches for at in range(start, end)
+                                           if text[at] in _PAIRED_QUOTE_CHARS)}
+        known = {at for start, _, reopened in speeches for at in (start, *reopened)} | {start for start, *_ in open_ranges}
+        single_spans = [*(span for span in single_spans if span[0] not in known),
+                        *((start, start + 1, end, end) for start, end, _ in speeches)]
+        # Behind narration, the only quotation, cut by the chunk edge, can be a passage that the narrator quotes, as a closed one can.
+        cut = {start for start, end, reopened in speeches if len(single_spans) == 1 and end >= len(text) and not reopened
+               and not _is_paragraph_continuation_opener(text, start)}
+        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges, single_spans, after),
+                              spoken_openers=known.difference(cut).union(_get_settled_nested_openers(text, adopted)))
+    reopened_marks = [at for *_, reopened in speeches for at in reopened]
     strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations, content_marks=content_marks)
@@ -4820,26 +5343,21 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     )
     if (paired is not None and (strict_unbalanced or (paired == strict and not continuations))
             and not _has_inch_or_reopen_mark(text)):
+        continuations.extend(reopened_marks)
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
-                                      label_hints=label_hints, continuations=continuations)
+                                      label_hints=label_hints, continuations=continuations,
+                                      soft_hint_sink=soft_hints, **single_options)
         if spans is None:
             return {"auto_quote_unverified": True}
-        if not spans:
-            # Check an unambiguous literal split in Auto even when every
-            # role was the ordinary paired-quote default (#2745).
-            if auto_quote_roles is not True or not straight_roles or continuations or single_spans:
-                return {}
-            straight = [(a, b) for a, b in paired if text[a] == '"']
-            if any(not (_is_straight_opener_shaped(text, a) and _is_straight_closer_shaped(text, b))
-                   for a, b in straight):
-                return {"auto_quote_unverified": True}
-            if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
-                return {}
-            # Only the literal split checks these defaults. The model,
-            # forecast and recovery keep the ordinary mechanical gate.
-            return {"auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
+        if not spans or soft_hints:
+            literal = _get_literal_quote_reading(
+                text, paired, auto_quote_roles is True and straight_roles and not continuations and not single_spans)
+            if not spans or literal.get("auto_quote_unverified"):
+                return literal
         reading = {"auto_quote_spans": spans}
+        if soft_hints:
+            reading["auto_quote_marks_agree"] = True
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
         if strict_unbalanced:
@@ -4849,9 +5367,27 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
-        default_sink=defaults, label_hints=label_hints)
+        default_sink=defaults, label_hints=label_hints, continuations=reopened_marks, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
+            **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
+
+
+def _get_literal_quote_reading(text, paired, checks_straight):
+    """-> the analysis keys of a chunk where every quote keeps the ordinary role of its mark."""
+    # Check an unambiguous literal split in Auto even when every
+    # role was the ordinary paired-quote default (#2745).
+    if not checks_straight:
+        return {}
+    straight = [(a, b) for a, b in paired if text[a] == '"']
+    if any(not (_is_straight_opener_shaped(text, a) and _is_straight_closer_shaped(text, b))
+           for a, b in straight):
+        return {"auto_quote_unverified": True}
+    if not straight or any(_contains_paired_quote(text, a + 1, b) for a, b in straight):
+        return {}
+    # Only the literal split checks these defaults. The model,
+    # forecast and recovery keep the ordinary mechanical gate.
+    return {"auto_quote_straight_defaults": [(a, b, "SPOKEN") for a, b in paired]}
 
 
 def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
@@ -4878,24 +5414,34 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
 
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
-                          default_sink=None, label_hints=(), continuations=()):
+                          default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
+                          spoken_openers=(), keeps_defaults=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
-    The list is empty when all defaults bind and no rule changes the split.
+    Each `(start, stop, role)` of `open_ranges` is one span too, with that role for its rows. A quotation that opens at
+    one of `spoken_openers` is no term. Without a rule it is speech, but a letter that somebody reads stays open, and
+    so does a text that a colon in the paragraph before announces without a speech verb.
+
+    The list is empty when all defaults bind and no rule changes the split, unless `keeps_defaults`. `soft_hint_sink`
+    receives the hints of #2928 when nothing else keeps the list.
     It is None when a single span and a paired one cross.
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
     None where Auto leaves a term-shaped guess to the model (#2759).
     """
-    outer = _get_outer_quote_intervals(paired, single_spans)
+    outer = _get_outer_quote_intervals(paired + [(start, stop - 1) for start, stop, _ in open_ranges], single_spans)
     if outer is None:
         return None
-    cont_set = set(continuations)
-    result = []
+    cont_set, open_roles = set(continuations), {start: role for start, _, role in open_ranges}
+    result, soft_hints = [], []
     changed = False
     window = _AUTO_BOUND_CONTEXT if auto_quote_roles in _AUTO_BOUND_POLICIES else _AUTO_CONTEXT
     prefix_window = 2 * window if auto_quote_roles in (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES) else window
     for i, (start, end) in enumerate(outer):
+        if start in open_roles:
+            changed = True
+            result.append((start, end, open_roles[start]))
+            continue
         prefix_floor = outer[i - 1][1] + 1 if i else 0
         suffix_ceil = outer[i + 1][0] if i + 1 < len(outer) else len(text)
         prefix = text[max(prefix_floor, start - prefix_window):start]
@@ -4937,7 +5483,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             if (role == "NARRATOR" and _is_auto_letter_lead(text[:start])
                     and _is_quoted_letter_span(text, start, end, cont_set, prefix=prefix)):
                 role = None
-            if role == "AMBIGUOUS":
+            if role == "AMBIGUOUS" or role == "NARRATOR" and start in spoken_openers:
                 role = None
             elif role == "NARRATOR" or (attached and role == "SPOKEN" and _AUTO_ARTICLE.search(prefix)):
                 # Literal regions may voice a display or absorb the article as a speaker label.
@@ -4947,6 +5493,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
+                if start in spoken_openers and (is_default or role is None) and not (
+                        prefix.rstrip().endswith(":") and _is_paragraph_continuation_opener(text, start)):
+                    role, is_default = "SPOKEN", False
                 if is_default:
                     if start in label_hints:
                         role = None
@@ -4961,13 +5510,107 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         role = None
                     # Keep the whole partition even if every mark agrees with
                     # the literal split. A hint still needs a model decision.
-                    if auto_quote_roles is True and _is_auto_quote_hint(text, start, end):
-                        changed = True
+                    if auto_quote_roles is True:
+                        if _is_auto_quote_hint(text, start, end, soft_marks=False):
+                            changed = True
+                        elif soft_hint_sink is not None and _is_auto_quote_hint(text, start, end):
+                            soft_hints.append((start, end))
                     if default_sink is not None:
                         default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
-    return result if changed else []
+    if soft_hints and not changed:
+        soft_hint_sink.extend(soft_hints)
+        changed = True
+    return result if changed or keeps_defaults else []
+
+
+def _can_open_nothing(text, start, closers):
+    """True when the mark at `start`, in the middle of a paragraph that never closes it, can be an apostrophe.
+
+    A mark behind a word can (`on the 'phone.`), and one before a listed elision. Any other mark behind punctuation can as
+    long as no speech has ended in its paragraph. After one it opens the next speech (`'No,' he said. 'It rained.`).
+    `closers` are the places where speeches end.
+    """
+    if not _is_apostrophe_shaped_opener(text, start):
+        return False
+    if _is_paragraph_continuation_opener(text, start):
+        return _STRAIGHT_SINGLE_ELISION.match(text, start + 1) is not None
+    number = bisect.bisect_left(closers, start)
+    return (_is_single_opener_behind_word(text, start) or _STRAIGHT_SINGLE_ELISION.match(text, start + 1) is not None
+            or not number or _BLANK_LINE.search(text, closers[number - 1], start) is not None)
+
+
+def _get_nearest_single_pairs(text):
+    """-> [(start, end)]: each closing single mark behind punctuation with the nearest opening mark before it."""
+    source, pairs = _get_single_turn_source([text], True), []
+    for opener in _SINGLE_QUOTE_OPEN_CLOSE:
+        start = None
+        for at, kind in _get_single_turn_marks(source, opener, (), (), True)[0]:
+            if kind == "close":
+                pairs += [] if start is None else [(start, at)]
+                start = None
+            elif kind != "letter":
+                start = at
+    return sorted(pairs)
+
+
+def _get_open_speech_roles(text, open_ranges, single_spans, next_head):
+    """-> [(start, stop, OpenSpeech)] for the `open_ranges` of `_get_single_speeches`, beside the closed `single_spans`.
+
+    The quotations inside a range count behind the speech. A rule can settle that one is speech. All other ones are
+    left to the reply.
+    """
+    if not open_ranges:
+        return []
+    starts = [start for start, *_ in open_ranges]
+    closers = sorted(end for *_, end in single_spans if not text[end - 1].isalnum())
+
+    def is_inside(start, end):
+        number = bisect.bisect_left(starts, start) - 1
+        return number >= 0 and end < open_ranges[number][1]
+
+    def get_settled_speeches(paired, singles):
+        guesses = []
+        spans = _get_auto_quote_spans(text, paired, singles, True, "", "", default_sink=guesses, keeps_defaults=True) or ()
+        return {span[:2] for span in spans if span[2] == "SPOKEN"}.difference(span[:2] for span in guesses)
+
+    paired = [pair for pair in _paired_quote_intervals(text, 0, len(text), []) or () if is_inside(*pair)]
+    singles = []
+    for begin, stop in ((start + 1, stop) for start, stop, *_ in open_ranges):
+        turns = [(first, end) for first, end, last, _ in _get_single_turns([text[begin:stop]], scanned={}) if end == last]
+        singles += [(begin + first, begin + first + 1, begin + end, begin + end)
+                    for first, end in turns or _get_nearest_single_pairs(text[begin:stop])]
+    singles += [(first, first + 1, end, end) for first, end in _iter_single_pauses(text) if is_inside(first, end)]
+    outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
+    settled = get_settled_speeches(paired, singles)
+    nearest = get_settled_speeches([], [(start, start + 1, end, end) for start, stop, ends, *_ in open_ranges
+                                        for end in (ends[0] if ends else stop,)])
+    result, number = [], 0
+    for start, stop, ends, runs_on, first in open_ranges:
+        inner = []
+        while number < len(outer) and outer[number][0] < stop:
+            inner.append((*outer[number], "SPOKEN" if outer[number] in settled else None))
+            number += 1
+        # The next chunk can show that no speech runs into it.
+        goes_on = runs_on and (stop < len(text) or not next_head or _is_speech_running_into(next_head, text[start]))
+        may_narrate = first == start and (
+            (start, ends[0]) not in nearest or any(end == ends[0] for _, end, _ in inner) if ends else
+            not goes_on or _can_open_nothing(text, start, closers) and (
+                (start, stop) not in nearest or _STRAIGHT_SINGLE_ELISION.match(text, start + 1) is not None)) or bool(
+            _AUTO_BARE_READ.search(text, max(0, first - _AUTO_CONTEXT), first) or _is_auto_letter_lead(text[:first]))
+        is_lost = not ends or stop > ends[-1] + 1 and not runs_on
+        if not ends:
+            # A closer of the wrong kind (`‘We left.' He nodded.`).
+            ends = tuple(match.start() for match in _WRONG_CLOSER.finditer(text, start + 1, stop)
+                         if match[0] != text[start] and not any(first <= match.start() <= last for first, last, _ in inner))
+        result.append((start, stop, OpenSpeech(ends, runs_on, is_lost, may_narrate, tuple(inner))))
+    return result
+
+
+def _get_settled_nested_openers(text, adopted):
+    """-> the openers of the `adopted` single-quoted speeches whose place in the sentence is no quotation in prose (#2861)."""
+    return {span[0] for span in adopted}.difference(_get_undecided_nested_openers(text, adopted))
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -5006,6 +5649,11 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     (`auto_quote_continuations`). A row may drop them with the outer marks.
     """
     return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
+
+
+# Dashes and dots that begin what is told behind a quotation. A dash right before a number can be a minus.
+_SILENT_TAIL = re.compile(r"((?:(?<!\S)[.…⋯‥]+|(?<![—–―‒-])[—–―‒-]+)\s*)$")
+_SILENT_LEAD = re.compile(r"\s*(?=[—–―‒…⋯‥-]|\.\s?\.)(?![\s.…⋯‥—–―‒-]*\d)([\s.…⋯‥—–―‒-]+)")
 
 
 def _is_outer_system_quote(source, start, end, row_words, *, at_row_start, continuations=()):
@@ -5087,7 +5735,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if current_is_system():
                 if _fold_segment_text(current[0]) != _fold_segment_text(match.group()):
                     return False
-            elif current[0] != match.group() or current[1] != role:
+            elif current[0] != match.group() or role != current[1]:
                 return False
             if current[2] == previous_row and not (
                     current_is_system() and _is_system_space_optional(source[previous_end - 1], match.group())):
@@ -5106,10 +5754,77 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         row = current[2] if current is not None else len(entries) - 1 if previous_row is None else previous_row
         return None, (row, offset)
 
-    pos = 0
-    for start, end, role in spans:
-        if not consume(pos, start, "NARRATOR"):
-            return stopped(failed_at)
+    def is_left_out(at):
+        return current is None or current[2] != previous_row and (current[0] != source[at] or current[1] == "SPOKEN")
+
+    def consume_narration(pos, stop, is_before_quotation=False):
+        # Nobody hears a dash beside a quotation, or dots of their own there (`‘Go.’—‘No.’`, `‘Go!’ … said Mara`, #3784),
+        # nor a comma or a full stop that stands behind its closing mark (`„Geh“, sagte er.`).
+        for silent in (_SIGN_BEHIND_CLOSER, _SILENT_LEAD):
+            lead = silent.match(source, pos, stop) if pos > 0 else None
+            if lead and is_left_out(lead.start(1)):
+                pos = lead.end()
+        tail = _SILENT_TAIL.search(source, pos, stop) if is_before_quotation else None
+        if not consume(pos, tail.start(1) if tail else stop, "NARRATOR"):
+            return False
+        return tail is None or is_left_out(tail.start(1)) or consume(tail.start(1), stop, "NARRATOR")
+
+    def consume_quotations(pos, stop, quotations):
+        """Read the narration of `source[pos:stop]` and the quotations in it. -> where the walk stopped, or None."""
+        open_end = None
+        for start, end, role in quotations:
+            if not consume_narration(pos, start, True):
+                return stopped(failed_at)
+            if isinstance(role, OpenSpeech):
+                failure = consume_open_speech(start, end + 1, role)
+                open_end = end + 1
+            else:
+                failure = consume_quotation(start, end, role, open_end)
+            if failure:
+                return failure
+            pos = end + 1
+        return None if consume_narration(pos, stop) else stopped(failed_at)
+
+    def consume_open_speech(start, stop, speech):
+        """Read a range of `_get_single_speeches` as the reply does, see `OpenSpeech`. -> as `consume_quotations`."""
+        def consume_rest(pos):
+            return consume_quotations(pos, stop, [span for span in speech.inner if span[0] >= pos])
+
+        if current is None:
+            return stopped(start)
+        if current[1] == "NARRATOR" and not current_is_system():
+            return consume_rest(start) if speech.may_narrate else stopped(start)
+        pos = start if current_is_system() and current[0] == source[start] else start + 1
+        if speech.is_lost:
+            openers = {span[0] for span in speech.inner}
+            for match in words.finditer(source, pos, stop):
+                if current is not None and not current_is_system() and (
+                        current[1] == "NARRATOR" or match.start() in openers and current[0] != source[match.start()]):
+                    if match.start() in speech.ends and current[0] != source[match.start()]:
+                        return consume_rest(match.end())
+                    before = match.start() - 1
+                    while source[before].isspace():
+                        before -= 1
+                    if source[before].isalnum() or source[before] in "'’" and is_apostrophe_shaped(source, before):
+                        return stopped(match.start())
+                    return consume_rest(match.start())
+                if match.start() in speech.ends and is_left_out(match.start()):
+                    return consume_rest(match.end())  # No row, or the next speech, follows a closer of the wrong kind.
+                if not consume(match.start(), match.end(), "SPOKEN"):
+                    return stopped(failed_at)
+            return None
+        for end in speech.ends:
+            if not consume(pos, end, "SPOKEN"):
+                return stopped(failed_at)
+            pos = end + 1
+            # The mark of the next word (`boys ’em`) is not this one.
+            if (current is None or current[0] != source[end] or current[2] != previous_row
+                    or not consume(end, pos, "SPOKEN")):
+                return consume_rest(pos)
+        return None if consume(pos, stop, "SPOKEN") else stopped(failed_at)
+
+    def consume_quotation(start, end, role, open_end):
+        """Read one quotation, whose rows all have the same role. -> as `consume_quotations`."""
         if current is None:
             return stopped(start)
         # A saved bracket SYSTEM row is narration when model SYSTEM is off.
@@ -5118,7 +5833,9 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 and is_bracket_system_row(entries[current[2]]) and current[0] != source[start]):
             return stopped(start)
         role = role or current[1]
-        if role == "SPOKEN" and previous_row == current[2] and not current_is_system():
+        if (role == "SPOKEN" and previous_row == current[2] and not current_is_system()
+                and (open_end is None or source[open_end:start].strip())):
+            # Only a speech whose paragraph before is left open can go on in the same row (#3784).
             return stopped(start)
         if (role == "SPOKEN" and 0 <= start < end < len(source) and current[0] == source[start] == "‘"
                 and _PAUSE_BODY.fullmatch(source, start + 1, end)):
@@ -5141,9 +5858,11 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
             return stopped(failed_at)
-        pos = end + 1
-    if not consume(pos, len(source), "NARRATOR"):
-        return stopped(failed_at)
+        return None
+
+    failure = consume_quotations(0, len(source), spans)
+    if failure:
+        return failure
     if previous_row is None or (current and current[2] == previous_row):
         return stopped(None)
     return previous_row + 1, None
@@ -5172,20 +5891,47 @@ _PAUSE_BODY = re.compile(
     r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}(?!\.)|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]{1,2}|[—–―-])?\s*")
 # These marks and a dash or bracket can introduce a continued utterance.
 _AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
+# #2928: a comma right before the quote, and a comma or a full stop in it, leave a guess to the model.
+_AUTO_HINT_LEAD_COMMAS = ",，"
+_AUTO_HINT_SOFT_MARKS = re.compile(rf"[,，、。]|{_FULL_STOP}|\.(?=\d)")
+# The marks that close a quote in one language or another.
+_AUTO_HINT_CLOSERS = "”\"’'»」』“‘«›‹"
+# `“You said,” he went on, “that …”`: the comma beside the mark before shows that this quote goes on with its sentence.
+# The comma can stand behind the mark too (`»Ja«, sagte sie, »das ist er.«`).
+_AUTO_HINT_INTERRUPTED = re.compile(
+    rf"(?:[,，][{_AUTO_HINT_CLOSERS}]|[{_AUTO_HINT_CLOSERS}][,，])"
+    r"(?:[^“”\"„«»‘’'「」『』.!?…。！？]|(?<=\w)['’])*[,，]\s*$")
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
 # shapes below build on the same list (Rule 15, #2893).
 _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
 # A reporting lead needs a subject and the past tense, but a name after any
 # tense of an utterance verb stays bound, so those forms are added here.
-_AUTO_HINT_SPEECH_VERB = re.compile(
+_AUTO_HINT_ANY_SPEECH_VERB = re.compile(
     rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
-    r"added|repeated|went)[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
+    r"added|repeated|went)\b", re.IGNORECASE)
+_AUTO_HINT_SPEECH_VERB = re.compile(rf"{_AUTO_HINT_ANY_SPEECH_VERB.pattern}[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
+# The same evidence in other languages, before the quote or behind it (`Elle dit, « … »`, `„…“, sagte er`, `她说，“…”`).
+# A word too many here only keeps the older reading. `fit` is an English word too.
+_AUTO_HINT_FOREIGN_SPEECH_VERB = re.compile(
+    rf"\b(?:{'|'.join(form for form in _DASH_TAG_FORMS if form not in _DASH_ENGLISH_FORMS and form != 'fit')}"
+    r"|sagt|sagen|sprach|sprachen|schrie|schrien|versetzte|bemerkte|wiederholte|dachte|zei|zeiden|vroeg|riep|antwoordde)\b"
+    r"|[说說道问問答喊叫嚷曰]|言[っいう]|話し|尋ね|聞い|呟|囁|말하|말했|말한|물었|묻|대답|외쳤|외치|소리쳤|소리치|속삭|중얼", re.IGNORECASE)
+# Without a comma only a verb right before the quote counts, as in English.
+_AUTO_HINT_FOREIGN_SPEECH_LEAD = re.compile(rf"(?:{_AUTO_HINT_FOREIGN_SPEECH_VERB.pattern})\w*[\s,，、]*$", re.IGNORECASE)
+# More English tags. Only #2928 asks for these, so the older hints stay as they were.
+_AUTO_HINT_LATER_SPEECH_VERB = re.compile(
+    rf"\b(?:{'|'.join(sorted(_DASH_ENGLISH_FORMS))}|observed|remarked|returned|resumed|thought|told|went\s+on)\b", re.IGNORECASE)
+_AUTO_HINT_INITIAL = re.compile(r"\b([A-Z])\.(?=\s+[A-Z])")  # `replied M. Morrel, “…”`
+_AUTO_HINT_TAIL_CLAUSE = re.compile(r"(?:[^.!?…。！？\n]|\n(?!\s*\n)){0,40}")
 
 
-def _is_auto_quote_hint(text, start, end):
-    """Can the model choose the role of this otherwise undecided mention?"""
+def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
+    """Can the model choose the role of this otherwise undecided mention?
+
+    Without `soft_marks`, a comma or a full stop still binds, as before #2928.
+    """
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
     after = text[end + 1:len(text) if line_end < 0 else line_end]
@@ -5202,11 +5948,27 @@ def _is_auto_quote_hint(text, start, end):
         return False
     # Keep clause endings, interruptions and continuations after a tag
     # bound. A bare word retains its existing exception after a speech verb.
-    if not body or _AUTO_CLAUSE_SHAPED_BODY.search(body) or any(c in body for c in ".；：「」『』~*"):
+    # A byte order mark or an emphasis mark alone ("*“Run.”*") is no lead.
+    words = _AUTO_HINT_SOFT_MARKS.sub("", body) if soft_marks and any(map(str.isalnum, lead)) else body
+    if not words or _AUTO_CLAUSE_SHAPED_BODY.search(words) or any(c in words for c in ".；：「」『』~*"):
         return False
-    if len(body.split()) == 1 and "-" not in body:
+    if words == body and len(body.split()) == 1 and "-" not in body:
         return True
-    return (lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
+    if words != body and lead[-1] in _AUTO_HINT_CLOSERS and not lead[-2:-1].isalnum():
+        # Behind another quote a speech answers it, as behind the marks of `_AUTO_HINT_SENTENCE_END` (`»Zu?« »Ja, fest.«`).
+        return False
+    has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
+    if has_comma or words != body:
+        # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She said to him, “…”",
+        # "“…,” said Mr. Hale, “…”") still shows a speech. A line break can stand in the sentence.
+        sentence = _AUTO_HINT_INITIAL.sub(r"\1", text[max(0, start - _AUTO_SENTENCE_REACH):start])
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(sentence))[-1]
+        if (has_comma and (_AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence)
+                           or _AUTO_HINT_LATER_SPEECH_VERB.search(sentence) or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(sentence))
+                or _AUTO_HINT_FOREIGN_SPEECH_LEAD.search(sentence)
+                or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(_AUTO_HINT_TAIL_CLAUSE.match(text, end + 1)[0])):
+            return False
+    return (has_comma or lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
             and not _AUTO_HINT_SPEECH_VERB.search(before))
 
@@ -5221,8 +5983,9 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
         return spans
+    soft_marks = bool(analysis.get("later_quote_reading"))
     hints = {(start, end) for start, end, _ in analysis.get("auto_quote_defaults", ())
-             if _is_auto_quote_hint(text, start, end)}
+             if _is_auto_quote_hint(text, start, end, soft_marks=soft_marks)}
     if not hints:
         return spans
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
@@ -5234,12 +5997,15 @@ def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
     The reply decides guesses except a character's pause (#2791, #3292).
     Rule decisions and older plans retain their roles. Track which
     spans changed so saved SYSTEM rows keep the original hint policy.
+    Where only a hint of #2928 sends the chunk to the model, the marks
+    still settle its other speeches.
     """
     spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
     if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
         return spans, ()
-    defaults = {(start, end) for start, end, _ in analysis["auto_quote_defaults"]
-                if not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
+    marks_agree = analysis.get("auto_quote_marks_agree")
+    defaults = {(start, end) for start, end, role in analysis["auto_quote_defaults"]
+                if not (marks_agree and role == "SPOKEN") and not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
     freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}
     return [(start, end, None if (start, end) in defaults else role) for start, end, role in spans], freed
 
@@ -5248,6 +6014,225 @@ def matches_auto_quote_roles(source, entries, spans, continuations=()):
     """Allow paired delimiters on mentions and one model-selected role per unresolved span."""
     return isinstance(entries, list) and _get_auto_quote_rows_end(
         source, entries, spans, 0, continuations) == len(entries)
+
+
+# What a reply can spell another way than the book: a quotation mark, an apostrophe, a run of dots and a run of dashes.
+_SPELLING_PIECE = re.compile(
+    rf"(?P<mark>[{re.escape(''.join(sorted(_PAIRED_QUOTE_CHARS.union(_APOSTROPHE_VARIANTS))))}])"
+    r"|(?P<dots>[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[^\S\n]*\.)+)|(?P<dash>[—–―‒-]+)|[^\w\s]")
+_SPELLING_FOLDS = {"mark": "", "dots": "…", "dash": "—"}
+# A comma or a full stop right behind the mark that closes a quotation. `.5` and `…` are no such sign.
+_SIGN_BEHIND_CLOSER = re.compile(rf"\s*([,;:，。；：、](?![.…\d])|{_FULL_STOP})")
+_SPACED_STOP = re.compile(rf"\s+(?:,|{_FULL_STOP})")
+
+
+def _fold_spelling(text):
+    """-> the `text` between two words with one spelling for dots, dashes and spaces, and without its marks.
+
+    French books print a space before `!`, `?`, `;` and `:`, and a model often types none.
+    """
+    folded = _SPELLING_PIECE.sub(lambda match: _SPELLING_FOLDS.get(match.lastgroup, match.group()), text)
+    return re.sub(" ?([…—]) ?| (?=[!?;:])", r"\1", re.sub(r"\s+", " ", folded))
+
+
+def _get_spelling_words(text):
+    """-> [(word, start, end)]: the words of `text` as `tokens` reads them, with their places in it."""
+    folded, starts, ends = _get_folded_word_offsets(text)
+    return [(match.group().casefold(), starts[match.start()], ends[match.end() - 1])
+            for match in re.finditer(r"\w+", folded)]
+
+
+def _get_spelling_pieces(text, start=0, end=None):
+    """-> (marks, signs): the places of the marks in `text[start:end]`, and the `(start, end)` of each other sign there."""
+    marks, signs = [], []
+    for match in _SPELLING_PIECE.finditer(text, start, len(text) if end is None else end):
+        if match["mark"]:
+            marks.append(match.start())
+        else:
+            signs.append(match.span())
+    return marks, signs
+
+
+def _match_spelling_marks(source, marks, said):
+    """-> the places of `marks` in the book that the marks `said` in a reply stand for, in order. None if it has more."""
+    found = []
+    for left, mark in zip(range(len(said) - 1, -1, -1), said, strict=True):
+        choice = marks[:max(len(marks) - left, 0)]
+        if not choice:
+            return None
+        # The reply can have left out one of two marks (`“Go,”’`). A double mark and a single one stay apart.
+        same = [at for at in choice if (source[at] in _PAIRED_QUOTE_CHARS) == (mark in _PAIRED_QUOTE_CHARS)]
+        found.append((same or choice)[0])
+        marks = marks[marks.index(found[-1]) + 1:]
+    return found
+
+
+def _get_silent_marks(source, spans, continuations, is_in_row):
+    """-> the places of the marks that a reply may leave out: those of a quotation inside another one.
+
+    An apostrophe is none of them, and neither is a mark that can start or end a speech. So where the marks leave the end
+    of the speech open, the row must go on around the quotation, or up to it from a word right before it.
+    `is_in_row` tells whether the words before and behind a place are in the same row.
+    """
+    silent = set()
+    for start, end, role in spans:
+        if isinstance(role, OpenSpeech):
+            for first, last, _ in role.inner:
+                if source[first] in _PAIRED_QUOTE_CHARS and is_in_row(first) and (
+                        is_in_row(last) or _is_single_opener_behind_word(source, first)):
+                    silent.update((first, last))
+            continue
+        silent.update(at for at in _get_spelling_pieces(source, max(start, 0) + 1, end)[0]
+                      if at not in continuations and (
+                          source[at] in _PAIRED_QUOTE_CHARS or not (
+                              source[at - 1].isalnum() and source[at + 1:at + 2].isalnum() or is_apostrophe_shaped(source, at)
+                              or _STRAIGHT_SINGLE_ELISION.match(source, at + 1))))
+    return silent
+
+
+def _get_spelling_fold(source, start, end):
+    """-> the function that folds `source[start:end]` between two words.
+
+    It folds nothing around a quotation without a word, or around the half that a cut leaves of one. The marks are all
+    that a reply can say about such a pause, so they have checks of their own (#3305).
+    """
+    marks, signs = _get_spelling_pieces(source, start, end)
+    dots = [first for first, last in signs if _fold_spelling(source[first:last]) == "…"]
+    # The mark behind a word or a comma opens nothing: `'We were goin'…'`, `‘Go home,’ … ‘now’`.
+    opener = next((at for at in marks if _PAUSE_MARK.match(source, at)), end)
+    is_pause = marks and any((opener < at or not start) and (marks[-1] > at or end == len(source)) for at in dots)
+    return str if is_pause else _fold_spelling
+
+
+def _split_spelling_gap(source, start, end, tail, head, silent):
+    """-> (stop, begin, left_out): where the book ends the row before `source[start:end]` and begins the row behind it.
+
+    `tail` and `head` are the texts of these rows in the gap, and `left_out` holds the marks that the rows have not.
+    The result is None if a row has another sign than the book there.
+    """
+    # The whole gap tells whether a mark opens a quoted pause, also where a row ends inside it.
+    fold = _get_spelling_fold(source, start, end)
+
+    def is_same(first, last, said):
+        return (fold(source[first:last]).strip() == fold(said).strip()
+                and bool(_SPACED_STOP.match(source, first)) == bool(_SPACED_STOP.match(said)))
+
+    marks, signs = _get_spelling_pieces(source, start, end)
+    (tail_marks, tail_signs), (head_marks, head_signs) = _get_spelling_pieces(tail), _get_spelling_pieces(head)
+    ended = _match_spelling_marks(source, marks, [tail[at] for at in tail_marks])
+    opened = None if ended is None else _match_spelling_marks(
+        source, [at for at in reversed(marks) if not ended or at > ended[-1]], [head[at] for at in reversed(head_marks)])
+    if opened is None or len(tail_signs) + len(head_signs) > len(signs):
+        return None
+    stop = max([start, *(at + 1 for at in ended), *(last for _, last in signs[:len(tail_signs)])])
+    begin = min([end, *opened, *(first for first, _ in signs[len(signs) - len(head_signs):])])
+    if stop > begin or not is_same(start, stop, tail) or not is_same(begin, end, head):
+        return None
+    for at in marks:
+        if at in silent and stop <= at < begin:
+            if source[at + 1:at + 2].isalnum() or source[at - 1:at].isspace():
+                begin = at
+            else:
+                stop = at + 1
+    return stop, begin, set(marks).difference(ended, opened, silent)
+
+
+def get_book_spelled_rows(source, entries, analysis):
+    """-> `entries` in the spelling of the book, or as they are if they have other words or signs than `source` (#3784).
+
+    A model types `don't` for `don’t` and `--` for `—`, or leaves out the marks of a quotation inside a speech. Nobody
+    hears that, and it says nothing about the words, the voices or the borders between the rows. Those stay as the reply
+    has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
+    Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
+    """
+    spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
+    if not spans or not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+        return entries
+    book, rows = _get_spelling_words(source), [_get_spelling_words(row["text"]) for row in entries]
+    if [word for word, *_ in book] != [word for row in rows for word, *_ in row]:
+        return entries
+    owners = [number for number, row in enumerate(rows) for _ in row]
+    word_ends = [end for *_, end in book]
+
+    def is_in_row(at):
+        number = bisect.bisect_right(word_ends, at)
+        return 0 < number < len(book) and owners[number - 1] == owners[number]
+
+    def get_row_stop(number, start, tail, cut):
+        # `Go home,` for `‘Go home’,`: the speech ends at its mark, and the sign behind it is no part of it.
+        stop, _, lost = cut
+        for at in _get_spelling_pieces(source, start, stop)[0] if entries[number]["type"] == "SPOKEN" else ():
+            sign = _SIGN_BEHIND_CLOSER.match(source, at + 1)
+            if sign and sign.end() == stop and at not in silent and (at in lost or not tail.rstrip().endswith(sign[1])):
+                return at + (at not in lost)
+        return stop
+
+    silent = _get_silent_marks(source, spans, analysis.get("auto_quote_continuations", ()), is_in_row)
+    bounds, left_out = [[0, 0] for _ in entries], set()
+    start, word, left, tail, wordless = 0, 0, None, "", []
+    for right in (*range(len(entries)), None):
+        if right is not None and not rows[right]:
+            wordless.append(right)
+            continue
+        end = len(source) if right is None else book[word][1]
+        fold = _get_spelling_fold(source, start, end)
+        for number in wordless:
+            # A row without a word is a pause or a dash. The row before can have the same one at its end.
+            text = entries[number]["text"].strip()
+            (marks, signs), said = _get_spelling_pieces(source, start, end), _get_spelling_pieces(text)[1]
+            first = len(_get_spelling_pieces(tail)[1])
+            place = next(((signs[at][0], signs[at + len(said) - 1][1]) for at in range(first, len(signs) - len(said) + 1)
+                          if said and fold(source[signs[at][0]:signs[at + len(said) - 1][1]]) == fold(text[said[0][0]:said[-1][1]])), None)
+            if place is None:
+                return entries
+            # Its own marks stand right beside it, or it is another pause (`‘…’` for `‘…—’`).
+            if said[0][0] > 0:
+                place = max((at for at in marks if at < place[0]), default=place[0]), place[1]
+            if said[-1][1] < len(text):
+                place = place[0], min((at + 1 for at in marks if at >= place[1]), default=place[1])
+            if len(_get_spelling_pieces(source, *place)[1]) != len(said):
+                return entries
+            cut = _split_spelling_gap(source, start, place[0], tail, "", silent)
+            if cut is None:
+                return entries
+            if left is not None:
+                bounds[left][1] = get_row_stop(left, start, tail, cut)
+                left_out |= cut[2]
+            bounds[number] = place
+            start, left, tail = place[1], None, ""
+        text = "" if right is None else entries[right]["text"]
+        cut = _split_spelling_gap(source, start, end, tail, "" if right is None else text[:rows[right][0][1]], silent)
+        if cut is None:
+            return entries
+        if left is not None:
+            bounds[left][1] = get_row_stop(left, start, tail, cut)
+        left_out |= cut[2]
+        if right is None:
+            break
+        bounds[right][0] = cut[1]
+        for (_, _, first), (_, last, _), (_, _, begin), (_, stop, _) in zip(
+                rows[right], rows[right][1:], book[word:], book[word + 1:], strict=False):
+            if text[first:last] != source[begin:stop]:
+                marks, said = _get_spelling_pieces(source, begin, stop)[0], _get_spelling_pieces(text, first, last)[0]
+                found = _match_spelling_marks(source, marks, [text[at] for at in said])
+                fold = _get_spelling_fold(source, begin, stop)
+                if found is None or fold(text[first:last]) != fold(source[begin:stop]):
+                    return entries
+                left_out.update(set(marks).difference(found, silent))
+        word += len(rows[right])
+        start, left, tail, wordless = book[word - 1][2], right, text[rows[right][-1][2]:], []
+
+    def read_words(text):
+        return [(match.group(), text[match.start() - 1:match.start()].isspace()) for match in _AUTO_WORDS.finditer(text)]
+
+    spelled = []
+    for entry, (begin, stop) in zip(entries, bounds, strict=True):
+        text = "".join(char for at, char in enumerate(source[begin:stop], begin) if at not in left_out)
+        if "\n" not in entry["text"]:
+            text = re.sub(r"\s+", " ", text)
+        is_same = is_model_system_row(entry, True) or read_words(text) == read_words(entry["text"])
+        spelled.append(entry if is_same else {**entry, "text": text})
+    return entries if all(map(operator.is_, spelled, entries)) else spelled
 
 
 def _split_quote_regions(source_text):
@@ -5552,12 +6537,8 @@ def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts
 _ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
-def _matches_nested_narration_reading(text, entries, adopted):
-    """A comma, dash or bracket can introduce a quotation in prose (#2861).
-
-    Match by position so the inner phrase cannot trade roles with a separate
-    speech, even if both have the same words. Keep explicit speech tags.
-    """
+def _get_undecided_nested_openers(text, adopted):
+    """-> the openers of the `adopted` speeches behind a comma, dash or bracket, which can introduce a quotation in prose (#2861)."""
     undecided = set()
     for opener, start, end, closer in adopted:
         lead = text[max(0, opener - _AUTO_CONTEXT):opener].rstrip()
@@ -5567,6 +6548,14 @@ def _matches_nested_narration_reading(text, entries, adopted):
                 and not _AUTO_SPEECH_TAIL.match(text[closer + 1:closer + 1 + _AUTO_CONTEXT])
                 and _ends_on_speech_punctuation(text, start, end)):
             undecided.add(opener)
+    return undecided
+
+
+def _matches_nested_narration_reading(text, entries, adopted):
+    """Match by position so the inner phrase cannot trade roles with a separate
+    speech, even if both have the same words. Keep explicit speech tags.
+    """
+    undecided = _get_undecided_nested_openers(text, adopted)
     if not undecided:
         return False
     paired = _paired_quote_intervals(text, 0, len(text))
@@ -5878,8 +6867,11 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # Only the supplied analysis knows the run's Auto policy. The fallback
     # walk cannot grant Auto exemptions to a legacy paste (#2993).
     if range_analysis:
-        unverified_ranges = [*unverified_ranges, *range_analysis.get("unverified_carried_ranges", ())]
-    speech_starts = set()
+        unverified_ranges = [*unverified_ranges, *range_analysis.get("unverified_carried_ranges", ()),
+                             *((start, stop) for start, stop, *_ in (*range_analysis.get("single_speeches", ()),
+                                                                     *range_analysis.get("open_single_ranges", ())))]
+    speech_starts = {word.start() for start, end, _ in (range_analysis or {}).get("single_speeches", ())
+                     for word in _ROW_PLACEMENT_WORDS.finditer(source_text, start, end)}
     if range_analysis and range_analysis.get("auto_quote_unpaired_ranges"):
         stretches = range_analysis["auto_quote_unpaired_ranges"]
         unverified_ranges = [*unverified_ranges, *stretches]
@@ -6752,11 +7744,12 @@ def _get_checkpoint_word_end(rows, cursor, source, model_system):
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
-                              unverified_parent=False, previous_tail="", after_pause=False):
+                              unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `after_pause` says that a pause cut by a chunk edge leads into the quotation that is open where the chunks start.
-    Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before (#3368).
+    Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before, also
+    one that opens later in the chunk where the pause ends (#3368, #3803).
     """
     html = None
     if bracket_roles and bracket_roles.get("angle", "narration") != "narration":
@@ -6775,7 +7768,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         enclosing, chunk_turns, cut_prefix, closes_later = False, (), "", True
         if auto_quote_roles is True:
             if before and _LEADING_PAUSE_HALF.match(chunk) and _TRAILING_PAUSE_HALF.search(before):
-                cut_prefix, _ = _get_pause_across_cut(before, chunk)
+                cut_prefix, cut_leading = _get_pause_across_cut(before, chunk)
             after_pause = bool(cut_prefix or after_pause and depth == 1 and outer_opener in _SINGLE_QUOTE_OPEN_CLOSE)
             if after_pause:
                 if turns is None:
@@ -6786,6 +7779,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                 chunk_turns = _get_chunk_turns(turns, offset, len(chunk))
             if cut_prefix:
                 enclosing = _is_enclosing_cut_speech(before, cut_prefix, chunk_turns, prev_depth, prev_opener, prev_turns)
+                after_pause = earlier_reading or _is_pause_leading_into_turn(chunk, cut_leading, chunk_turns)
             if (index + 1 < len(chunks) and (cut_prefix or carry_cut_roles)
                     and not any(last >= len(chunk) for _, _, last, _ in chunk_turns)):
                 if doubles is None:
@@ -6799,8 +7793,18 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        next_head=chunks[index + 1] if index + 1 < len(chunks) else "",
                        enclosing_speech=enclosing,
                        carried_cut_word_roles=carry_cut_roles, single_turns=chunk_turns,
-                       closes_later=closes_later)
-        analysis = _analyze_chunk_quotes(chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
+                       closes_later=closes_later, earlier_reading=earlier_reading)
+        analysis = None
+        if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
+            # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
+            # word. The region gate reads a quotation in a speech without a closer as the speech (#3784).
+            own = _analyze_chunk_quotes(chunk, {**context, "unverified_continuation": False}, auto_quote_roles,
+                                        html[index] if html else None, bracket_roles)
+            if own.get("auto_quote_spans") and (own.get("single_speeches") or own.get("open_single_ranges")
+                                                or own["adopted_single_quote_spans"]):
+                analysis = {**own, "auto_quote_unverified": True, "unverified_quote_split": True}
+        analysis = analysis or _analyze_chunk_quotes(
+            chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
         depth = analysis["final_depth"]
@@ -6876,16 +7880,38 @@ def _get_expected_resolutions(quote_resolutions, chunks_done):
     return list(quote_resolutions[:chunks_done])
 
 
-def _are_resolutions_consistent(resolutions, expected):
-    """True when each saved resolution agrees with its expected quote decision.
+def is_same_quote_reading(chunk, earlier, now):
+    """Do the Auto reading from before #2928, #3784 and #3803 and the current one agree on this chunk?"""
+    def read(analysis):
+        return {key: value for key, value in analysis.items()
+                if key not in ("chunk_quote_context", "later_quote_reading")}
 
-    The gate path requires a complete list; a short, failed or disagreeing
-    label refuses."""
-    if not isinstance(resolutions, list) or len(resolutions) < len(expected):
-        return False
-    return all(_is_resolution_consistent(resolution, expected_resolution)
-               for resolution, expected_resolution in zip(
-                   resolutions[:len(expected)], expected, strict=True))
+    return read(earlier) == read(now) and (
+        get_auto_quote_reply_spans(chunk, earlier, True) == get_auto_quote_reply_spans(chunk, now, True))
+
+
+def get_earlier_quote_analysis(chunk, analysis):
+    """-> the Auto reading from before #2928, #3784 and #3803 of one chunk, in the context of its current `analysis`."""
+    return _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], "earlier_reading": True}, True,
+                                 analysis.get("html_lines"), analysis.get("html_roles"))
+
+
+def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
+    """-> per chunk of `analyses`, its Auto reading from before #2928, #3784 and #3803, or None where the two agree.
+
+    A book that stopped half way keeps the rows that were accepted with the earlier reading. Each of its chunks is
+    then checked with the reading that accepted it.
+    """
+    earlier = iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles, earlier_reading=True)
+    return [None if is_same_quote_reading(chunk, before, now) else before
+            for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
+
+
+def _has_earlier_reading(chunks, chunks_done, bracket_roles):
+    """Does the Auto reading from before #2928, #3784 and #3803 differ on one of the completed chunks?"""
+    analyses = itertools.islice(iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles),
+                                chunks_done)
+    return any(before is not None for before in _get_earlier_analyses(chunks, analyses, bracket_roles=bracket_roles))
 
 
 def is_segment_quality_accepted(quality, *, allow_near_miss=False):
@@ -6927,7 +7953,8 @@ def validate_segment_for_controls(
             quote_analysis = next(iter_chunk_quote_analyses(
                 [source_text], auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles))
         elif quote_analysis is None:
-            quote_analysis = analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+            quote_analysis = analyze_outer_quote_regions(
+                source_text, auto_quote_roles=auto_quote_roles, earlier_reading=False)
         if model_system:
             quote_analysis = get_system_quote_analysis(
                 source_text, entries, quote_analysis, auto_quote_roles=auto_quote_roles)
@@ -8045,13 +9072,14 @@ def _get_split_checkpoint_rows(rows, cursor, source):
 
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
-                                    bracket_roles=None, model_system=False, expected=None, segmentation="auto"):
+                                    bracket_roles=None, model_system=False, expected=None, segmentation="auto",
+                                    earlier_reading=False):
     cursor = 0
     ordinary_start = 0
     ordinary = []
     if auto_quote_roles or model_system or expected is None or any(expected):
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
-                                             bracket_roles=bracket_roles)
+                                             bracket_roles=bracket_roles, earlier_reading=earlier_reading)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
             start = cursor
             settled = expected is not None and expected[index] is not None
@@ -8076,7 +9104,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     elif (analysis.get("check_cut_word_roles") and analysis.get("regions")
                           and (_has_cut_single_turn(analysis) or not analysis.get("unverified_carried_ranges"))):
                         analysis = dict(analysis, checkpoint_regions=_get_cut_word_regions(chunk, analysis))
-                    elif expected is None and not pause_reading and auto_quote_roles in (False, True):
+                    # `expected` holds the decisions of the new reading, so the earlier one compares the roles here too.
+                    elif (expected is None or earlier_reading) and not pause_reading and auto_quote_roles in (False, True):
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
                             regions = split_outer_quote_regions(chunk)
@@ -8322,10 +9351,12 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     expected = _get_expected_resolutions(quote_resolutions, chunks_done)
     if expected is None:
         return False
-    settled = [value is not None for value in expected]
     # The worker records one resolution per completed chunk. A missing, short
     # or edited list cannot loosen anything; it refuses.
-    if not isinstance(resolutions, list) or not _are_resolutions_consistent(resolutions, expected):
+    if not isinstance(resolutions, list) or len(resolutions) < chunks_done:
+        return False
+    resolutions = resolutions[:chunks_done]
+    if any(not isinstance(resolution, str) or resolution == "fail" for resolution in resolutions):
         return False
 
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
@@ -8334,14 +9365,24 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles), chunks_done))
+    earlier = (_get_earlier_analyses(admitted_chunks, analyses, bracket_roles=bracket_roles)
+               if auto_quote_roles is True and segmentation == "auto" else [None] * chunks_done)
+    # The readings that can have accepted each chunk. The label says how: with a quote-mark label its rows must be the
+    # marks' rows exactly, and with any other label they must pass the gate.
+    settled = [resolution in STEP1_QUOTE_MARK_RESOLUTIONS for resolution in resolutions]
+    readings = [[*([now] if _is_resolution_consistent(resolution, value) else []), *([before] if before else [])]
+                for resolution, value, now, before in zip(resolutions, expected, analyses, earlier, strict=True)]
+    if not all(readings):
+        return False
 
     def check_chunk(index, chunk_rows):
-        return _matches_accepted_segment_chunk(
-            chunk_rows, admitted_chunks[index], analyses[index],
+        return any(_matches_accepted_segment_chunk(
+            chunk_rows, admitted_chunks[index], analysis,
             quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system,
             segmentation=segmentation, quoted_must_be_spoken=quoted,
             unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
+            for analysis in readings[index])
 
     if segment_chunk_counts is not None:
         offset = 0
@@ -8396,10 +9437,11 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         else:
             max_end = len(segmented) - (chunks_done - index - 1)
             if settled[index]:
-                end = _get_exact_chunk_end(
-                    segmented, cursor, admitted_chunks[index], analyses[index],
+                ends = {_get_exact_chunk_end(
+                    segmented, cursor, admitted_chunks[index], analysis,
                     auto_quote_roles=auto_quote_roles, model_system=model_system, segmentation=segmentation)
-                result = bool(end is not None and cursor < end <= max_end and match_from(index + 1, end))
+                    for analysis in readings[index]}
+                result = any(end is not None and cursor < end <= max_end and match_from(index + 1, end) for end in ends)
             else:
                 # Descend before checking: the gate runs on a chunk only once
                 # every later chunk has matched behind it, so a refusal costs
@@ -8474,12 +9516,17 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
     if model_system and segmentation != "quotes":
         segmented = [{**row, "type": SYSTEM_SPEAKER} if is_bracket_system_row(row) else row for row in segmented]
-    if _matches_exact_completed_prefix(
-            segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
-            bracket_roles=bracket_roles, model_system=model_system,
-            expected=_get_expected_resolutions(quote_resolutions, chunks_done) if segment_controls is not None else None,
-            segmentation=segmentation):
-        return True
+    for earlier_reading in (False, True):
+        # Rows saved before #2928, #3784 and #3803 have to match the reading that accepted them.
+        if earlier_reading and not (auto_quote_roles is True and segmentation == "auto"
+                                    and _has_earlier_reading(admitted_chunks, chunks_done, bracket_roles)):
+            break
+        if _matches_exact_completed_prefix(
+                segmented, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+                bracket_roles=bracket_roles, model_system=model_system,
+                expected=_get_expected_resolutions(quote_resolutions, chunks_done) if segment_controls is not None else None,
+                segmentation=segmentation, earlier_reading=earlier_reading):
+            return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(
@@ -9135,6 +10182,26 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
                              model_system=False):
+    """Judge the rows as they are typed, and if they fail in the spelling of the book (#3784)."""
+    options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
+                   unquoted_must_be_narrator=unquoted_must_be_narrator,
+                   source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system)
+    report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
+    if (report["passed"] or not entries
+            or get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True):
+        return report
+    spelled = get_book_spelled_rows(
+        source_text, entries, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+    if spelled is entries:
+        return report
+    spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
+    return spelled_report if spelled_report["passed"] else report
+
+
+def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
+                                    quoted_must_be_spoken=True,
+                                    unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
+                                    model_system=False):
     """Keep the ordinary Step 1 verdict except for a proven pause (#3305)."""
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
@@ -9142,12 +10209,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     analysis = quote_analysis
     if (get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is True
             and isinstance(entries, list) and entries):
-        analysis = analysis or analyze_outer_quote_regions(source_text)
+        analysis = analysis or analyze_outer_quote_regions(source_text, earlier_reading=False)
         if model_system and any(is_model_system_row(row, True) for row in entries):
             analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=True)
             views = get_system_mask_views(analysis)
             if len(views) > 1:
-                reports = [validate_segment_quality(source_text, entries, view, **options) for view in views]
+                reports = [_validate_typed_segment_quality(source_text, entries, view, **options) for view in views]
                 return next((report for report in reports if not report["passed"]), reports[0])
     else:
         return _validate_segment_quality(source_text, entries, analysis, **options)
@@ -9227,7 +10294,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=auto_quote_roles)
         views = get_system_mask_views(quote_analysis)
         if len(views) > 1:
-            reports = [validate_segment_quality(
+            reports = [_validate_typed_segment_quality(
                 source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
                 auto_quote_roles=auto_quote_roles, model_system=model_system) for view in views]
@@ -9565,6 +10632,11 @@ def _get_auto_span_words(source_text, spans, continuations=()):
         words.extend((match.group(), "NARRATOR", match.start(), False, False)
                      for match in _AUTO_WORDS.finditer(source_text, position, start))
         inner = [match for match in _AUTO_WORDS.finditer(source_text, start, end + 1)]
+        if isinstance(role, OpenSpeech):
+            words.extend((match.group(), None, match.start(), match.group() in _SINGLE_QUOTE_MARKS, False)
+                         for match in inner)
+            position = end + 1
+            continue
         first = next((match.start() for match in inner if match.start() not in (start, end)), None)
         words.extend((match.group(), role, match.start(),
                       match.start() in (start, end) or match.start() in continuations,
