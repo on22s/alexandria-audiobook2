@@ -26,7 +26,7 @@ TAIL_CORRECT = [{"type": "SPOKEN", "text": "Quiet,"}, {"type": "NARRATOR", "text
 
 
 def analyze(text, policy=POLICY):
-    return pq.analyze_outer_quote_regions(text, auto_quote_roles=policy)
+    return pq.analyze_outer_quote_regions(text, auto_quote_roles=policy, earlier_reading=False)
 
 
 def get_role(text, analysis, body):
@@ -108,19 +108,21 @@ class GuessedTermRoleTests(unittest.TestCase):
             "breaks off with a dash": ("Then came the captain’s “we hold the line until—” speech.",
                                        "we hold the line until—"),
             "ends a clause inside emphasis": ("The bear made the usual “_Help!_” noises in the jar.", "_Help!_"),
-            "holds a clause break": ("They gave the usual “Oh, help” chant from the back row.", "Oh, help"),
-            "ends a sentence": ("They gave the usual “We lose again.” chant from the back row.", "We lose again."),
-            "ends a sentence inside emphasis": ("They gave the usual “_We lose again._” chant from the back row.",
-                                                "_We lose again._"),
+            "holds a clause break": ("They gave the usual “Oh; help” chant from the back row.", "Oh; help"),
             "ends in a question mark": ("Then came the usual “Why me?” chant from the back row.", "Why me?"),
             "holds a question mark": ("Then came the usual “Why me? why” chant from the back row.", "Why me? why"),
             "trails off": ("Then came the usual “Well…” sigh from the back row.", "Well…"),
-            "ends a CJK clause": ("Then came the usual “好吧。” chant from the back row.", "好吧。"),
-            "holds a CJK comma": ("Then came the usual “好吧、走” chant from the back row.", "好吧、走"),
+            "ends a CJK clause": ("Then came the usual “好吧！” chant from the back row.", "好吧！"),
         }
         for label, (middle, body) in cases.items():
             with self.subTest(label):
                 self.assert_routing_keeps_guess(LEAD + middle + TAIL, body)
+
+    def test_a_comma_or_a_full_stop_in_the_quote_does_not_guide_routing(self):
+        # #2928: these marks stand in a quoted mention as often as in a spoken line.
+        for body in ("Oh, help", "We lose again.", "_We lose again._", "好吧。", "好吧、走"):
+            with self.subTest(body):
+                self.assert_guess_is_hint(LEAD + f"They gave the usual “{body}” chant from the back row." + TAIL, body)
 
     def test_guesses_outside_a_noun_phrase_stay_guesses(self):
         cases = {
@@ -249,14 +251,16 @@ class GuessedTermRoleTests(unittest.TestCase):
     def test_each_clause_mark_preserves_a_guess_the_parse_would_free(self):
         # For each sentence the parse alone reads the quote as a noun
         # modifier, so the clause mark is the only reason routing keeps the guess.
-        bodies = ("Hell, yes", "Very; hard", "Hell: yes", "Hell!", "Hell?", "Hell…", "Hell。", "Hell！", "Hell？",
-                  "Hell，", "Hell、", "Hell— yes", "Hell–", "Hell--", "Hell.", "Hell._")
-        for body in bodies:
+        # A comma or a full stop still keeps the guess on record, but only as a hint (#2928).
+        bound = ("Very; hard", "Hell: yes", "Hell!", "Hell?", "Hell…", "Hell！", "Hell？", "Hell— yes", "Hell–", "Hell--")
+        hints = ("Hell, yes", "Hell。", "Hell，", "Hell、", "Hell.", "Hell._")
+        for body in bound + hints:
             with self.subTest(body):
                 middle = f"He beat the infamous “{body}” mode at last."
                 start = middle.index("“")
                 self.assertTrue(quote_role_parser.is_quoted_noun_modifier(middle, start, start + len(body) + 1))
-                self.assert_routing_keeps_guess(LEAD + middle + TAIL, body)
+                check = self.assert_guess_is_hint if body in hints else self.assert_routing_keeps_guess
+                check(LEAD + middle + TAIL, body)
 
     def test_leads_that_are_not_an_article_and_one_word_keep_the_guess(self):
         cases = {
@@ -305,8 +309,10 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertTrue(report["passed"], report["findings"])
 
     def assert_guess_is_hint(self, text, body, mark="“"):
-        """The guess is only a hint (#2791): narrating only this quote passes."""
+        """The guess is only a hint (#2791): the model is asked, and narrating only this quote passes."""
         analysis = self.assert_guess_recorded(text, body, mark)
+        start = text.index(mark + body)
+        self.assertIn((start, start + len(body) + 1, None), pq.get_auto_quote_reply_spans(text, analysis, POLICY))
         report = validate(text, narrate_guess(text), analysis)
         self.assertTrue(report["passed"], report["findings"])
 

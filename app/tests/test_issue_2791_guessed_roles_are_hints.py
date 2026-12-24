@@ -25,7 +25,7 @@ TAIL_CORRECT = [{"type": "SPOKEN", "text": "Quiet,"}, {"type": "NARRATOR", "text
 
 
 def analyze(text, policy=POLICY):
-    return pq.analyze_outer_quote_regions(text, auto_quote_roles=policy)
+    return pq.analyze_outer_quote_regions(text, auto_quote_roles=policy, earlier_reading=False)
 
 
 def validate(text, entries, policy=POLICY):
@@ -194,7 +194,9 @@ class HintShapeTests(unittest.TestCase):
         "a five-word name": ("They marched toward “Old North Iron Toll Road” at dawn.", "Old North Iron Toll Road",
                              True),
         "a name after a speech verb": ("Then he went “Mister Grey” and laughed.", "Mister Grey", False),
-        "a name with a clause mark": ("They marched toward “Iron Wastes,” at dawn.", "Iron Wastes,", False),
+        # #2928: a comma or a full stop in the quote no longer binds.
+        "a name with a comma": ("They marched toward “Iron Wastes,” at dawn.", "Iron Wastes,", True),
+        "a name with a clause mark": ("They marched toward “Iron Wastes!” at dawn.", "Iron Wastes!", False),
         "a name with a lowercase word": ("They marched toward “Iron wastes” at dawn.", "Iron wastes", True),
         "a bare word inside a sentence": ("He beat the boss “Grimfang” at last.", "Grimfang", True),
         "a bare word opening its paragraph": ("\n\n“Grimfang” was gone.", "Grimfang", False),
@@ -229,7 +231,8 @@ class HintShapeTests(unittest.TestCase):
         "a Chinese exclamation after a comma": ("他看着她，“快跑！”然后转身离开。", "快跑！", False),
         "a Chinese line after a full stop": ("她笑了。“走吧”他说。", "走吧", False),
         "a Chinese line with no mark": ("他看着她“走吧”然后转身离开。", "走吧", True),
-        "a Japanese line without a particle": ("彼は「行こう。」そう決めた。", "行こう。", False),
+        "a Japanese line without a particle": ("彼は「行こう。」そう決めた。", "行こう。", True),
+        "a Japanese exclamation without a particle": ("彼は「行こう！」そう決めた。", "行こう！", False),
         "a Japanese sign with no mark": ("彼は「出口」を見た。", "出口", True),
         "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", True),
         "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", True),
@@ -324,25 +327,25 @@ class HintShapeTests(unittest.TestCase):
             # Two words is enough, and a hard line wrap inside the quote is a space.
             "He called it “a mess” and left.": True,
             "She expected him to “live like\na pig” all winter.": True,
-            # Punctuation inside the quote.
-            "She expected him to “live like a pig,” all winter.": False,
+            # Punctuation inside the quote. A comma or a full stop is no evidence (#2928).
+            "She expected him to “live like a pig,” all winter.": True,
             "She expected him to “live like a pig;” all winter.": False,
             "She expected him to “live like a pig:” all winter.": False,
             "She expected him to “live like a pig!” all winter.": False,
             "She expected him to “live like a pig?” all winter.": False,
             "She expected him to “live like a pig…” all winter.": False,
-            "She expected him to “live like a pig.” all winter.": False,
+            "She expected him to “live like a pig.” all winter.": True,
             "She expected him to “live like a pig-dog” all winter.": True,
             "She expected him to “live like a dog's pup” all winter.": True,
             "She expected him to “live like a pig (or worse)” all winter.": True,
-            # The text before the quote.
-            "She expected him, “live like a pig” all winter.": False,
+            # The text before the quote. A comma is no evidence either (#2928).
+            "She expected him, “live like a pig” all winter.": True,
             "She expected him; “live like a pig” all winter.": False,
             "She expected him: “live like a pig” all winter.": False,
             "She expected him— “live like a pig” all winter.": False,
             "She expected him – “live like a pig” all winter.": False,
             "She expected him -- “live like a pig” all winter.": False,
-            "She expected him，“live like a pig” all winter.": False,
+            "She expected him，“live like a pig” all winter.": True,
             "She expected him；“live like a pig” all winter.": False,
             "She expected him：“live like a pig” all winter.": False,
             "She expected him (“live like a pig”) all winter.": False,
