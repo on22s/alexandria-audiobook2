@@ -521,7 +521,8 @@ class RenderedUiFollowupTests(unittest.TestCase):
 
                     def delayed(target=url, send=send_result, caught=errors):
                         try:
-                            time.sleep(0.35)
+                            # Longer than the 0.2 s page limit plus the 0.5 s completion grace.
+                            time.sleep(1.5)
                             with urlopen(target, timeout=5) as response:
                                 self.assertEqual(200, response.status)
                             if send:
@@ -541,13 +542,13 @@ class RenderedUiFollowupTests(unittest.TestCase):
                     if post_result:
                         self.assertEqual(
                             {'finished': True},
-                            get_browser_result('', 500, timeout=0.2, startup_timeout=2.0),
+                            get_browser_result('', 500, timeout=0.2, startup_timeout=10.0),
                         )
                     else:
                         with self.assertRaisesRegex(
                                 RuntimeError,
                                 r'page loaded but the fixture reported no progress stage within 0\.2s'):
-                            get_browser_result('', 500, timeout=0.2, startup_timeout=2.0)
+                            get_browser_result('', 500, timeout=0.2, startup_timeout=10.0)
                 self.assertEqual([], worker_errors)
 
     def test_browser_waits_for_async_fixture_completion(self):
