@@ -12,8 +12,6 @@ Preparer は音声ファイル（オーディオブック）を受け取り、�
 - テキストの注釈、長さ、時間範囲を含む `metadata.jsonl`
 - TTS の学習データセットとしてそのまま使える形
 
-# Alexandria Preparer ガイド
-
 ## このツールの役割（とても簡単な説明）
 
 Preparer はオーディオブック（音声ファイル）を、Alexandria の TTS エンジン用の学習データセットに変換します。やることは 3 つです。
@@ -39,7 +37,7 @@ Preparer はオーディオブック（音声ファイル）を、Alexandria の
 Preparer を実行する前に、次を確認してください。
 
 1. **Pinokio がインストールされていて**、Pinokio に Alexandria が入っている
-2. **オーディオブックの WAV ファイルがある** — MP3 なら先に WAV に変換します（オンラインの変換サービスか Audacity を使えます）
+2. **オーディオブックのファイルがある** — `.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac`、`.ogg` のどれか
 3. **元の本のファイル（.epub か .txt）がある** — 任意ですが、良い結果のために強く推奨します
 
 ### ステップ 1：ターミナルを開く
@@ -53,7 +51,7 @@ Preparer を実行する前に、次を確認してください。
 次のコマンドを入力して Enter を押します。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 Alexandria を別の場所に入れた場合は、そのパスを使ってください。
@@ -92,14 +90,13 @@ Preparer は次の処理をします。
 
 ### ステップ 5：出力を使う
 
-1. `alexandria_dataset.zip` を展開します。WAV ファイルと `metadata.jsonl` が入っています。
-2. Alexandria の Web UI で **Dataset** タブを開きます。
-3. `metadata.jsonl` と WAV ファイルをアップロードします。
-4. **Training** タブでカスタムボイスの学習に使います。
+1. Alexandria の Web UI で**詳細**から**トレーニング**を開きます。
+2. **ZIP をアップロード**をクリックし、`alexandria_dataset.zip` を展開せずにそのまま選びます。
+3. **トレーニング設定**で**アダプター名**を入力し、アップロードしたデータセットを選び、**トレーニングを開始**をクリックします。
 
 ---
 
-## このツールの役割（とても簡単な説明）
+## 仕組みの詳しい説明
 
 長いオーディオブックがあるとします。誰かが小説全体を声に出して読んでいて、60 分か 6 時間かもしれません。コンピューターにそのナレーターのように話す方法を教えるには、その人が話している**短いクリップ**がたくさん必要で、それぞれに**実際に話した正確な単語**のラベルが付いている必要があります。このツールがそのクリップを自動で作ります。
 
@@ -130,13 +127,13 @@ Preparer は次の処理をします。
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 これがやること（やさしい言葉で）：
 
-- `/home/fakemitch/Desktop/audiobook.wav` のオーディオブックを読みます。
+- `/path/to/audiobook.wav` のオーディオブックを読みます。
 - `models/Qwen2.5-14B-Instruct-Q6_K.gguf` の AI ヘルパーでクリップにラベルを付けます。
 - 結果を現在のフォルダーに `alexandria_dataset.zip` として保存します。
 
@@ -144,9 +141,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 違いは最後の行だけです。本の場所をツールに伝えています。名前は正しい綴りで出てきて、音声だけの部分（クレジット、導入）は捨てられます。
@@ -155,9 +152,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -165,18 +162,22 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ### 「どこまで進んだか分からなくなった。やり直したい」
 
-`--resume` を使わないだけです。すべての実行は既定で最初から始まります。前回の試行が残した不要なファイルは自動で片付けられます。
+`--force` を指定します。この本の未完了の作業を削除し、最初から始めます。`--force` なしでは、Preparer は見つかった作業を続けます。
+
+Web ページでは、開始する前に「最初からやり直す」にチェックを入れます。有効なのは一度の開始だけです。
 
 ### 「3 時間でクラッシュした。止まったところから再開したい」
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
 
 同じコマンドで、末尾に `--resume` を足すだけです。すでに作ったクリップを飛ばし、止まったところから続けます（最初に `--source` を使ったなら、ここでも付けてください。元の実行と一致させる必要があります）。
+
+`--resume` を付けなくても、Preparer はこの作業を見つけます。`--resume` を付けると、この本に未完了の作業がない場合は停止します。
 
 ## どのくらい時間がかかるか
 
@@ -240,7 +241,7 @@ python alexandria_preparer_rocm_compatible.py \
 
 ### 必須
 
-- `--audio PATH` — 入力の音声ファイル（.wav、.mp3、.m4a、.flac、.ogg）
+- `--audio PATH` — 入力の音声ファイル。`.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac`、`.ogg` を使えます。`.m4a` と `.m4b` には、ffmpeg に付属する `ffprobe` が必要です
 - `--model PATH` — 主経路の GGUF モデルのパス（必須）
 
 ### 任意
@@ -249,7 +250,8 @@ python alexandria_preparer_rocm_compatible.py \
 - `--chunk-size SECONDS` — チャンクごとの目標の長さ（秒、既定：`10.0`）
 - `--lang CODE` — 文字起こしの言語コード（既定：`en`）
 - `--output PATH` — 出力する ZIP のパス（既定：`alexandria_dataset.zip`）
-- `--resume` — 最初からやり直さず、既存の `dataset_temp/` から再開する
+- `--resume` — この本の未完了の作業を続け、なければ停止する。`--resume` なしでは、見つかった未完了の作業を続け、なければ最初から始める
+- `--force` — この本の未完了の作業を削除し、最初から始める
 - `--skip-annotation` — 予約済み。文字起こしだけの書き出しが未実装のため、現在は拒否されます
 
 ### LLM 前処理（Enrichment）
@@ -373,7 +375,7 @@ python alexandria_preparer_rocm_compatible.py \
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### ログに表示されるもの
@@ -438,7 +440,7 @@ LLM の注釈が始まる前に、Preparer は最初の約 30 個の ASR チャ�
 
 1. **入力の検証** — 音声ファイルとモデルが存在するか確認
 2. **音声の読み込み** — 元のサンプルレートで 1 回だけ読み、16 kHz（ASR 用）と 24 kHz（出力用）にリサンプリング
-3. **24 kHz をディスクへ退避** — `.alexandria_audio_24k.wav` を書き、RAM を解放
+3. **24 kHz をディスクへ退避** — `dataset_temp/audio_24k_scratch.wav` を書き、RAM を解放
 4. **音声の文字起こし**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 は音声を 30 秒のチャンクに 3 秒の重なりで処理
    - 各チャンクは真の CTC フレーム整列のために `output_word_offsets=True` でデコード
@@ -478,14 +480,21 @@ Preparer は各セグメントのメタデータを、処理の直後に（終�
 
 **成功したとき**：ZIP を作った後に `dataset_temp/` は削除されます。
 
-### ソースファイルの安全チェック
+### この本とほかの本の未完了の作業
 
-処理中の音声ファイルの絶対パスを含む `.source` マーカーが `dataset_temp/` に書かれます。`--resume` のときは：
+`dataset_temp/.run_manifest.json` には、音声ファイルとソースファイルの内容、および実行の設定が記録されます。開始するたびに、ディスク上の未完了の作業と比べます。
 
-- マーカーが現在の `--audio` と一致する → 安全に再開。
-- マーカーがないか別のファイルを指している → **`dataset_temp/` を消して最初からやり直す**（警告として記録）。
+- **内容も設定も同じ場合。** その作業を続けます。音声ファイルの名前や場所を変えた場合や、`--output`、`--summary-output`、`--val-split`、`--zip-max-files` を変えた場合も同じです。
+- **別の本、または設定が違う場合。** Preparer はその作業を `dataset_temp/` の隣の `dataset_temp_kept_<id>` へ移してから開始します。その本を同じ設定でもう一度実行すると、作業の続きから始まります。
+- **読み取れる記録がないファイルの場合。** Preparer は `dataset_temp_kept_unknown` へ移します。その作業は続けられません。
 
-これにより、別のオーディオブックで作業ディレクトリーを再利用したときの偶発的な破損を防ぎます。バッチプロセッサーはこの保証を前提に、再試行のたびに安全に `--resume` を渡します。
+未完了の作業を削除するのは、`--force` と Web ページの「最初からやり直す」だけです。削除するのは、開始した本の作業だけです。
+
+Web ページは作業を `app/` に保存します。このガイドのコマンドはプロジェクトのフォルダーに保存します。開始するたびに、両方の場所を探します。
+
+残したフォルダーは、その本を同じ設定でもう一度実行するか、フォルダーを削除するまで、ディスク容量を使います。使用量はログに表示されます。不要な本のフォルダーは削除できます。
+
+`dataset_temp/` がリンクか独立したドライブの場合、またはほかのプログラムが使っている場合、Preparer は移動できません。そのときは実行を停止し、フォルダーを示します。
 
 ## GPU の監視
 
@@ -593,15 +602,15 @@ Error: Model file not found: ...
 
 - PyTorch からの情報提供の警告です。AMD ROCm はそのメモリー最適化に対応していません。PyTorch は標準の割り当てにフォールバックします。対応は不要です。
 
-### 再開で間違ったファイルを選んだ
+### 最初から始まる、または古い作業の続きになる
 
-- Preparer は `dataset_temp/.source` マーカーでソースを追跡します。マーカーが一致しないと、新しい処理の前に `dataset_temp/` が自動で消されます（警告付き）。
-- それでも強制的に最初からやりたい場合は、`dataset_temp/` を手動で削除するか、`--resume` を省きます。
+- 最初から始まった場合、ログには古い作業のフォルダーと、変わった項目（例：`(min_snr)`）が表示されます。古い作業を続けるには、元の設定を使います。
+- 最初から始めるには、`--force` を指定します。
 
 ### ディスクの空きがない
 
-- `du -sh dataset_temp/ .alexandria_audio_24k.wav` で確認します。
-- 空きを増やしてから、`--resume` で再実行します。
+- `du -sh dataset_temp* app/dataset_temp*` を実行し、不要な本の `dataset_temp_kept_...` フォルダーを削除します。
+- 空きを増やしてから、同じコマンドを再実行します。
 
 ### 大きすぎる WAV（4 GiB 超） — ヘッダーがごく短い長さを報告する
 
@@ -617,10 +626,10 @@ wrapped — ffmpeg `-ignore_length 1` will be used to read the full audio.
 
 Preparer の対応：`validate_inputs` がファイルサイズとヘッダーが示すバイト数を比べ、食い違うと上の警告を出して、読み込みを ffmpeg（`-ignore_length 1`）経由にします。24 kHz の一時ファイルは直接ディスクにストリームされ、16 kHz の ASR 用バッファーは float32 の numpy 配列にパイプされます。元のレートの中間ファイルは作らないので、音声の長さにかかわらずピークの RAM は抑えられます。
 
-通常は何もする必要がありません。Preparer が折り返しを検出すれば自動で直ります。重複した ffmpeg のデコードを避け、恒久的に直したい場合は、WAV を一度 FLAC か RF64-WAV に再エンコードします。たとえば：
+通常は何もする必要がありません。Preparer が折り返しを検出すれば自動で直ります。重複した ffmpeg のデコードを避け、恒久的に直したい場合は、WAV を一度 RF64-WAV に再エンコードします。たとえば：
 
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API（プログラムからの呼び出し）

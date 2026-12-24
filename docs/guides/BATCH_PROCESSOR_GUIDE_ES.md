@@ -29,7 +29,7 @@ El procesador por lotes es solo un envoltorio alrededor del Preparer. Hace lo si
 
 Pon todos los archivos WAV de audiolibro que quieres procesar en una carpeta. Por ejemplo:
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -46,7 +46,7 @@ Pon todos los archivos WAV de audiolibro que quieres procesar en una carpeta. Po
 Copia y pega este comando (sustituye la ruta de la carpeta por la tuya):
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -54,11 +54,11 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 ### Paso 4: espera
 
-Cada archivo tarda aproximadamente 1 hora por cada 5 horas de audio. Si tienes 3 audiolibros de 5 horas cada uno, calcula unas 3 horas en total.
+Calcula aproximadamente 1 hora de trabajo por cada hora de audio. Si tienes 3 audiolibros de 5 horas cada uno, calcula unas 15 horas en total. Consulta [Estimaciones de tiempo](#estimaciones-de-tiempo).
 
 ### Paso 5: comprueba los resultados
 
-Al terminar, cada audiolibro tendrá su propia carpeta de salida con un archivo de conjunto de datos `.zip`.
+Al terminar, la carpeta desde la que ejecutaste el comando contiene un archivo de conjunto de datos `.zip` por cada audiolibro.
 
 ---
 
@@ -141,15 +141,16 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 ## Opciones de línea de comandos
 
 ### Argumentos posicionales
-- `audio_files` - Uno o más archivos de audio a procesar (obligatorio, separados por espacios)
+- `audio_files` - Uno o más archivos de audio a procesar (separados por espacios; opcional si se indica `--folder`)
 
 ### Argumentos opcionales
-- `--folder DIR` - Escanea una carpeta en busca de todos los archivos de audio compatibles (`.wav .flac .ogg`), ordenados alfabéticamente; se puede combinar con archivos listados individualmente
+- `--folder DIR` - Escanea una carpeta en busca de archivos de audio, ordenados alfabéticamente; se puede combinar con archivos listados individualmente. Consulta los tipos de archivo en [Formato no compatible](#formato-no-compatible)
 - `--model PATH` - Ruta al archivo de modelo GGUF principal (obligatorio, recomendado: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Modelo GGUF de respaldo opcional si `--model` no carga (por ejemplo, `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
 - `--lang CODE` - Código de idioma para la transcripción (por defecto: en)
-- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>.zip` (por defecto: saltar)
+- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>_<id>.zip` (por defecto: saltar) y borra el trabajo sin terminar de estos archivos
+- `--skip-disk-check` - Omite las comprobaciones de espacio en disco del lote sin verificar la capacidad
 
 ### Modo guiado por la fuente (opcional)
 
@@ -162,8 +163,7 @@ introducciones de capítulo) se descartan automáticamente.
 - `--source-folder DIR` - Carpeta de archivos fuente `.epub` o `.txt`. Cada
   archivo de audio se empareja con una fuente por su nombre base: `audio/Book1.wav` busca
   `<source-folder>/Book1.epub` (preferido) o `<source-folder>/Book1.txt`.
-  Los archivos de audio sin fuente correspondiente se ejecutan en el modo heredado solo-ASR con un
-  aviso. Mutuamente excluyente con `--source`.
+  Los archivos de audio sin fuente correspondiente requieren `--allow-no-source` o confirmación interactiva para ejecutarse en modo solo-ASR. Mutuamente excluyente con `--source`.
 - `--source PATH` - Un único archivo fuente aplicado a **todos** los archivos de audio
   del lote. Útil cuando procesas varias grabaciones del
   mismo libro (por ejemplo, distintos narradores). Mutuamente excluyente con
@@ -172,6 +172,7 @@ introducciones de capítulo) se descartan automáticamente.
   (por defecto: 0.65). Se reenvía al `--source-threshold` del preparer.
 - `--keep-unaligned` - No descartes los fragmentos de baja confianza; usa el texto
   del ASR en su lugar. Se reenvía al `--keep-unaligned` del preparer.
+- `--allow-no-source` - Permite que los archivos de `--source-folder` sin fuente correspondiente se ejecuten en modo solo-ASR sin preguntar de forma interactiva.
 
 Al inicio del lote, el procesador imprime qué archivos coincidieron y
 cuántos no, para que puedas detectar problemas de nombres antes de que la ejecución avance
@@ -204,11 +205,13 @@ El procesador por lotes hará lo siguiente:
 
 El procesador por lotes admite **dos capas de reanudación**:
 
-**1. Omisión a nivel de archivo** — Los archivos cuyo zip de salida (`alexandria_dataset_<name>.zip`) ya existe se saltan en ejecuciones posteriores.
+**1. Omisión a nivel de archivo** — Los archivos cuyo zip de salida (`alexandria_dataset_<name>_<id>.zip`) ya existe se saltan en ejecuciones posteriores.
 
-**2. Reanudación a mitad de archivo** — Si un archivo se interrumpió a mitad de anotación (por Ctrl+C o un fallo), el procesador por lotes pasa `--resume` al preparer automáticamente. El preparer lee su punto de control y continúa desde el último segmento completado.
+**2. Reanudación a mitad de archivo** — Si un archivo se interrumpió a mitad de anotación (por Ctrl+C o un fallo), vuelve a ejecutar el mismo comando. El preparer encuentra su punto de control y continúa desde el último segmento completado.
 
-El marcador `.source` del preparer en `dataset_temp/` asegura que nunca reanudemos por error el trabajo parcial de otro archivo: si el marcador no coincide con el archivo de audio actual, se borra `dataset_temp/` y el procesamiento empieza desde cero.
+Si después se procesa otro archivo de audio, el preparer mueve el trabajo sin terminar a `dataset_temp_kept_...`, junto a `dataset_temp/`, y el lote continúa. Ese trabajo continúa cuando vuelves a procesar el primer archivo con la misma configuración.
+
+Una carpeta guardada ocupa espacio en disco hasta que vuelves a procesar su archivo con la misma configuración o hasta que la borras. El resumen del lote muestra cada carpeta con su tamaño. Puedes borrar las carpetas que no necesites. Solo `--force` borra trabajo sin terminar, y solo el de los archivos de ese lote. Consulta la [guía del Preparer](PREPARER_GUIDE_ES.md#trabajo-sin-terminar-de-este-libro-y-de-otros-libros).
 
 ```bash
 # First run - processes all 3 files
@@ -263,15 +266,13 @@ python alexandria_batch_processor.py \
 
 ### Guiado por la fuente: lote con un EPUB por audiolibro
 
-Cada archivo de audio se empareja con una fuente vecina por su nombre base. Así,
-`audio/MyHappyMarriage.wav` se empareja con `books/MyHappyMarriage.epub`,
-etc. Los archivos de audio que no tienen una fuente correspondiente también se procesan,
-solo que en el modo heredado solo-ASR (con un aviso al arrancar).
+Cada archivo de audio se empareja con una fuente vecina por su nombre base. Por ejemplo,
+`audio/Book1.wav` se empareja con `books/Book1.epub`. Los archivos de audio sin fuente correspondiente requieren `--allow-no-source` o confirmación interactiva para ejecutarse en modo solo-ASR.
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -284,7 +285,7 @@ el mismo archivo fuente a todas ellas:
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -310,16 +311,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## Archivos de salida
 
 Para cada archivo de entrada, el procesador por lotes crea:
-- `alexandria_dataset_<filename>.zip` - Conjunto de datos anotado
-- Renombrado automáticamente desde `alexandria_dataset.zip` para evitar conflictos
+- `alexandria_dataset_<name>_<id>.zip` - Conjunto de datos anotado
+- Renombrado automáticamente desde `alexandria_dataset.zip` para evitar conflictos. `<id>` son 12 caracteres calculados a partir de la ruta completa del archivo de audio. Si mueves o renombras el archivo de audio, el procesador por lotes lo trata como un archivo nuevo.
 
 Ejemplo:
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## Registro
@@ -348,7 +349,7 @@ Ejemplo:
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -452,8 +453,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Formatos admitidos: `.wav`, `.flac`, `.ogg` (de forma nativa mediante soundfile/libsndfile)
-- `.mp3` y `.m4a` no son fiables: convierte primero a `.wav`: `ffmpeg -i input.mp3 output.wav`
+- Usa `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`.
+- Convierte primero cualquier otro archivo a `.wav`: `ffmpeg -i input.aac output.wav`
 
 ### Modelo no encontrado
 ```
@@ -496,7 +497,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Los archivos se toman por orden alfabético. Formatos admitidos: `.wav .flac .ogg`, que tienen soporte nativo en soundfile/libsndfile. Convierte primero los archivos `.mp3` o `.m4a` a `.wav` (por ejemplo, `ffmpeg -i input.mp3 output.wav`).
+Los archivos se toman por orden alfabético. El escaneo recoge archivos `.wav .mp3 .m4a .m4b .flac .ogg`.
 
 También puedes mezclar una carpeta con archivos listados individualmente:
 ```bash

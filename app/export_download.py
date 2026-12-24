@@ -4,7 +4,8 @@ import os
 import stat
 from secrets import token_hex
 from fastapi.responses import FileResponse, JSONResponse
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import MalformedRangeHeader, PlainTextResponse, RangeNotSatisfiable
 from upload_operation import await_upload_operation
 from export_file_io import open_export_reader
 from book_placeholder import is_book_placeholder_stream
@@ -42,7 +43,40 @@ class ExportFileResponse(FileResponse):
                 return await JSONResponse({'detail': SWITCH_IN_PROGRESS}, status_code=409)(
                     scope, receive, send)
             self.set_stat_headers(self.stat_result)
-            return await super().__call__(scope, receive, send)
+            # Dispatch ranges directly on the pinned descriptor instead of
+            # calling FileResponse.__call__: Starlette 1.11+ opens self.path
+            # again and changed its private _handle_* signatures.
+            scope_type = scope['type']
+            method = scope.get('method', 'GET').upper()
+            send_header_only = scope_type == 'http' and method == 'HEAD'
+            headers = Headers(scope=scope)
+            http_range = headers.get('range')
+            http_if_range = headers.get('if-range')
+            if (self.status_code != 200 or http_range is None
+                    or (scope_type == 'http' and method not in ('GET', 'HEAD'))
+                    or (http_if_range is not None and not self._should_use_range(http_if_range))):
+                await self._handle_simple(send, send_header_only, False)
+            else:
+                try:
+                    ranges = self._parse_range_header(http_range, self.stat_result.st_size)
+                except MalformedRangeHeader as exc:
+                    return await PlainTextResponse(exc.content, status_code=400)(scope, receive, send)
+                except RangeNotSatisfiable as exc:
+                    return await PlainTextResponse(
+                        status_code=416,
+                        headers={'Content-Range': f'bytes */{exc.max_size}'},
+                    )(scope, receive, send)
+                if not ranges:
+                    await self._handle_simple(send, send_header_only, False)
+                elif len(ranges) == 1:
+                    start, end = ranges[0]
+                    await self._handle_single_range(
+                        send, start, end, self.stat_result.st_size, send_header_only)
+                else:
+                    await self._handle_multiple_ranges(
+                        send, ranges, self.stat_result.st_size, send_header_only)
+            if self.background is not None:
+                await self.background()
         finally:
             await self._io(self.stream.close)
 

@@ -17,7 +17,7 @@ README 的 [Troubleshooting](../../README.md#troubleshooting) 一节覆盖启动
 
 加载或保存一本书会一起替换好几个文件。应用会为每次切换记一份事务日志（journal），所以切换被打断时（崩溃、断电、磁盘满），下次打开这本书时应用会把它做完或撤销。通常你根本察觉不到。
 
-如果书的文件和事务日志对不上，比如另一个程序在切换途中改了某个文件，应用不会去猜哪个版本才对。它会拒绝打开这本书，并在 Home 页告诉你该试哪些命令。在 Alexandria 文件夹里用应用的 Python 运行：
+如果书的文件和事务日志对不上，比如另一个程序在切换途中改了某个文件，应用不会去猜哪个版本才对。它会拒绝打开这本书，并在**工作区**告诉你该试哪些命令。在 Alexandria 文件夹里用应用的 Python 运行：
 
 ```bash
 python app/book_state_recovery.py inspect --hash
@@ -30,20 +30,20 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - `quarantine --accept-current-files` 是最后手段。它把书的文件原样保留，把事务日志和工作文件夹移到一个 `.book-switch-quarantine-*` 文件夹里。不会删除任何东西。
 - 如果应用提示事务日志来自旧版本，请用 `migrate-legacy --trust-journal-hashes`。
 
-在确定没有切换正在进行之前，不要动任何 `.book-switch-*` 文件夹。崩溃在事务日志写入之前留下的文件夹不会被自动清理，所以等书能正常打开后，你可以自己删掉它。每种崩溃状态、Home 页上的摘要和退出码，见[书的保存与切换被中断](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
+在确定没有切换正在进行之前，不要动任何 `.book-switch-*` 文件夹。崩溃在事务日志写入之前留下的文件夹不会被自动清理，所以等书能正常打开后，你可以自己删掉它。每种崩溃状态、**工作区**上的摘要和退出码，见[书的保存与切换被中断](../guides/BOOK_SWITCH_RECOVERY_CN.md)。
 
 ## 脚本生成
 
 ### 生成失败或产出垃圾
 
-- 检查语言模型服务器正在运行，并且能在 **Base URL** 访问；在 Setup 里点击 **Test Connection**。
-- 检查 **Model Name** 与服务器已加载的模型一致（刷新按钮会列出它们）。
+- 检查语言模型服务器正在运行，并且能在**基础 URL** 访问；在 **1. 设置**里点击**测试连接**。
+- 检查**模型名称**与服务器已加载的模型一致（刷新按钮会列出它们）。
 - 在 `logs/llm_responses.log`（生成）或 `logs/review_responses.log`（审阅）里读模型的实际回复，并在对应的 `.requests.log` 里看它背后的请求。
 - 使用[适合你显卡的模型](Which-Model-For-Your-Card-CN.md)里的模型，保持 JSON schema 开启，并把推理设为 *low*。
 
 ### 推理（"思考"）模型
 
-推理模型工作得很好——事实上更好。把 **Reasoning effort** 设为 *low*，让服务器限制预算。**不要**把 `<think>` 加进禁用 token：在每一个会推理的模型上，reasoning low 测得都比关闭推理更好。
+推理模型工作得很好——事实上更好。把**推理强度**设为 *low*，让服务器限制预算。**不要**把 `<think>` 加进禁用 token：在每一个会推理的模型上，reasoning low 测得都比关闭推理更好。
 
 ### 模型加载的上下文太小
 
@@ -52,28 +52,28 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - 改设置之前，先读服务器错误和 token 数。
 - 减少受影响请求的文本、行数或审阅窗口；如果模型和可用内存支持，就增大上下文。
 - LM Studio 的优化器使用按模型限定的受保护配置档，本地回退为 8,192 token；它并不总是选 32k。
-- 按[选择上下文大小](Setup-and-Serving-CN.md#选择上下文大小)操作，然后运行 **Test this book with the LLM**。样本通过并不证明之后每个分块都装得下。
+- 按[选择上下文大小](Setup-and-Serving-CN.md#选择上下文大小)操作，然后运行**用 LLM 测试这本书**。样本通过并不证明之后每个分块都装得下。
 
 ### 长时间"闲置"
 
 读活动行：它写明步骤、单元、第几次尝试，以及在等什么（模型、限流退避、重试）。
 
-- 如果几分钟都没有变化，服务器已停止回应——在 Setup 里测试它。
-- 被 **When retries run out → pause** 暂停的运行在等你点击 Resume。
+- 如果几分钟都没有变化，服务器已停止回应——在**设置**里测试它。
+- 因**重试用尽时 → 暂停并等待我**而暂停的运行，正在等你点击**恢复**。
 
-### Pause 是灰的
+### 暂停按钮是灰的
 
-在 Windows 上应用无法挂起工作进程，所以那里的 Pause 被禁用。Cancel 和 **Resume failed run** 仍然可用。
+在 Windows 上应用无法挂起工作进程，所以那里的暂停被禁用。取消和**继续失败的运行**仍然可用。
 
 ### 角色名不一致
 
 - 角色表会在请求之间携带，以保持名字一致。
-- 用 **Find Nicknames** 和 **Edit aliases**，让同一个人的不同名字共用一个声音。
-- 你可以在 Editor 里手动修正名字，或用 Saved Scripts 里的说话人修复。
+- 用**查找昵称**和**编辑别名**，让同一个人的不同名字共用一个声音。
+- 你可以在编辑器里手动修正名字。
 
 ### 完全没有 API
 
-把 **How requests are sent** 设为 `manual`。应用会把每个请求写入 `manual_llm/pending.json`，Script 页会显示一个面板，供你复制提示词并粘贴回复。
+把**请求的发送方式**设为 `manual`。应用会把每个请求写入 `manual_llm/pending.json`，**2. 脚本**页会显示一个面板，供你复制提示词并粘贴回复。
 
 ## 语音生成
 
@@ -95,14 +95,14 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 - 读 `logs/api/audio-latest.log` 里的第一个 traceback。
 - 确认显存足够（见 README 的 [GPU 兼容性](../../README.md#gpu-compatibility)）。
-- 最后手段：把 **Device** 设为 `cpu`——会慢很多。
+- 最后手段：把**设备**设为 `cpu`——会慢很多。
 - 在 AMD APU 上应用会自动使用 fp32；如果你强制了 `bf16`，去掉它。
 
 ### 克隆声音不工作
 
 - 检查配置路径上的参考音频存在。
 - 参考文本必须是音频的确切文字稿。
-- 使用干净的 5–15 秒音频；短于约 7 秒的参考会得到不稳定的声音。
+- 使用干净的 3–30 秒音频（建议 7–15 秒以保持稳定；短于约 7 秒的参考会得到不稳定的声音，短于 3 秒或长于 30 秒会被拒绝）。
 - 确认设计的声音已经**保存**，而不只是预览过。
 
 ### 找不到 LoRA 适配器
@@ -129,17 +129,17 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ### 渲染很慢
 
-1. 在 Setup 里点击 **Auto-Configure**。
-2. 开启 **Compile Codec**——一次性 30–60 秒预热后快 3–4 倍。
-3. 开启 **Sub-batching**——减少在填充上浪费的 GPU 时间。
-4. 如果内存允许，提高 **Parallel Workers**。
-5. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开 **Provider request options**，把 **Runs on this machine's GPU?** 设为 **No**。
+1. 在 **1. 设置**里点击**自动配置**。
+2. 开启**编译编解码器**——一次性 30–60 秒预热后快 3–4 倍。
+3. 开启**子批处理**——减少在填充上浪费的 GPU 时间。
+4. 如果内存允许，提高**并行工作进程**。
+5. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开**提供方请求选项**，把**在此机器的 GPU 上运行？**设为**否**。
 
 见[批量生成](Batch-Generation-CN.md)。
 
 ### 显存不足
 
-- 调低 **Parallel Workers** 和 **Max Items/Batch**。
+- 调低**并行工作进程**和**每批最大项数**。
 - 关闭其他使用 GPU 的程序。
 - 内存检查会拒绝装不下的批次，所以运行中途显存不足通常意味着检查之后有别的进程占用了显卡。
 - LoRA 训练需要独占 GPU；应用会自动卸载自己的模型。
@@ -167,7 +167,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### 音频质量
 
-- 克隆时使用干净的 5–15 秒参考。
+- 克隆时使用干净的 3–30 秒参考（建议 7–15 秒以保持稳定）。
 - 为 Custom 声音换一个 seed（或留空以随机）。
 - 检查指令：自相矛盾的指令，或描述身体而非声音的指令，会降低质量。描述声音本身的词（"deep"、"raspy"）会和选定的声音打架；身份锚点会去掉它们。
 - 对 LoRA 声音，确认训练数据有情绪多样性。
@@ -175,7 +175,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 ### 文本里的乱码
 
 - 上传时的修复会处理常见编码问题。
-- 如果书里仍显示 `â€™`，从 Saved Scripts 运行修复预览。
+- 如果书里仍显示 `â€™`，在编辑器里改正对应的行。
 - 确认输入文件是 UTF-8。
 - 图形假名和其他不可读字符会在 TTS 之前被有意移除。
 
@@ -206,7 +206,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 Windows 在并行读写时可能锁定 JSON 文件。应用会原子地写文件并以退避重试。如果错误持续：
 
-- 调低 **Parallel Workers**；
+- 调低**并行工作进程**；
 - 关闭打开了项目文件的编辑器或文件资源管理器。
 
 ## 检查安装

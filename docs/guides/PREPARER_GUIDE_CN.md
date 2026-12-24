@@ -11,8 +11,6 @@ Preparer 接受一个音频文件（有声书），产出一个 ZIP 归档，里
 - `metadata.jsonl`，带文本标注、时长和时间区间
 - 可以直接当作 TTS 训练数据集使用
 
-# Alexandria Preparer 指南
-
 ## 这个工具做什么（极简版）
 
 Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的训练数据集。它做三件事：
@@ -38,7 +36,7 @@ Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的�
 运行 Preparer 之前，请确认：
 
 1. **你装了 Pinokio**，并且 Alexandria 是装在 Pinokio 里的
-2. **你有一个有声书 WAV 文件**——如果手上是 MP3，先转成 WAV（可以用在线转换器或 Audacity）
+2. **你有一个有声书文件**——`.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`
 3. **你有原始的书文件**（.epub 或 .txt）——这是可选的，但强烈推荐，效果会好很多
 
 ### 第 1 步：打开终端
@@ -52,7 +50,7 @@ Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的�
 输入这条命令并回车：
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ```
 
 如果你把 Alexandria 装在别的位置，就换成那个路径。
@@ -88,14 +86,13 @@ Preparer 会：
 
 ### 第 5 步：使用输出
 
-1. 解压 `alexandria_dataset.zip`——里面有 WAV 文件和 `metadata.jsonl`
-2. 在 Alexandria 的 Web UI 里打开 **Dataset** 页
-3. 上传 `metadata.jsonl` 和那些 WAV 文件
-4. 在 **Training** 页用它训练一个自定义声音
+1. 在 Alexandria 的 Web UI 里打开**高级**菜单，进入**训练**页。
+2. 点击**上传 ZIP**，直接选择 `alexandria_dataset.zip`（不要解压）。
+3. 在**训练配置**下填写**适配器名称**，选择上传好的数据集，然后点击**开始训练**。
 
 ---
 
-## 这个工具做什么（极简版）
+## 详细工作原理
 
 想象你有一本很长的有声书——有人把一整本小说读了出来，
 可能有 60 分钟，也可能有 6 小时。要教计算机像那位朗读者一样说话，
@@ -135,12 +132,12 @@ Preparer 会：
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
 用大白话说，它做了这些：
-- 读取 `/home/fakemitch/Desktop/audiobook.wav` 这本有声书。
+- 读取 `/path/to/audiobook.wav` 这本有声书。
 - 用 `models/Qwen2.5-14B-Instruct-Q6_K.gguf` 这个 AI 助手给片段打标签。
 - 把结果存成当前文件夹下的 `alexandria_dataset.zip`。
 
@@ -148,9 +145,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 唯一的区别：最后那一行告诉工具书在哪里。名字会拼对，
@@ -160,9 +157,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/book.epub" \
+  --source "/path/to/books/book.epub" \
   --keep-unaligned
 ```
 
@@ -170,18 +167,22 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ### "我搞不清它跑到哪了——重来"
 
-别用 `--resume` 就行。默认每次运行都是从头开始。如果上一次尝试留下了垃圾，会自动清理掉。
+传入 `--force`。它会删除这本书未完成的工作，并从头开始。不加 `--force` 时，Preparer 会继续它找到的工作。
+
+在网页上，请在启动前勾选“重新开始”。它只对这一次启动有效。
 
 ### "它跑了三小时崩了——请从停下的地方接着跑"
 
 ```bash
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
-  --audio "/home/fakemitch/Desktop/audiobook.wav" \
+  --audio "/path/to/audiobook.wav" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf \
   --resume
 ```
 
 同样的命令，只是末尾加上 `--resume`。它会跳过已经做好的片段，从停下的地方继续。（如果你当初用了 `--source`，这里也要加上——必须和最初那次运行一致。）
+
+不加 `--resume` 时，Preparer 也会找到这些工作。加上 `--resume` 后，如果这本书没有未完成的工作，它会停止。
 
 ## 要跑多久？
 
@@ -243,7 +244,7 @@ python alexandria_preparer_rocm_compatible.py \
 ## 命令行选项
 
 ### 必填
-- `--audio PATH` —— 输入音频文件（.wav、.mp3、.m4a、.flac、.ogg）
+- `--audio PATH` —— 输入音频文件：`.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`。`.m4a` 和 `.m4b` 需要 `ffprobe`（随 ffmpeg 一起安装）
 - `--model PATH` —— 主 GGUF 模型路径（必填）
 
 ### 可选
@@ -251,7 +252,8 @@ python alexandria_preparer_rocm_compatible.py \
 - `--chunk-size SECONDS` —— 每个分块的目标时长，单位秒（默认 `10.0`）
 - `--lang CODE` —— 转写用的语言代码（默认 `en`）
 - `--output PATH` —— 输出 ZIP 路径（默认 `alexandria_dataset.zip`）
-- `--resume` —— 从已有的 `dataset_temp/` 续跑，而不是从头开始
+- `--resume` —— 继续这本书未完成的工作；如果没有，则停止。不加 `--resume` 时，会继续找到的未完成工作，没有时才从头开始
+- `--force` —— 删除这本书未完成的工作，并从头开始
 - `--skip-annotation` —— 保留项；目前会被拒绝，因为只做转写的导出还没实现
 
 ### LLM 预处理（富化）
@@ -366,7 +368,7 @@ python alexandria_preparer_rocm_compatible.py \
 app/env/bin/python alexandria_preparer_rocm_compatible.py \
   --audio audiobook.wav \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub"
+  --source "/path/to/books/my-book.epub"
 ```
 
 ### 日志里会看到什么
@@ -429,7 +431,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 1. **校验输入**——检查音频文件和模型是否存在
 2. **加载音频**——按原生采样率只读一次，重采样到 16 kHz（给 ASR）和 24 kHz（给输出）
-3. **把 24 kHz 落盘**——写出 `.alexandria_audio_24k.wav` 并释放内存
+3. **把 24 kHz 落盘**——写出 `dataset_temp/audio_24k_scratch.wav` 并释放内存
 4. **转写音频**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 以 30 秒为单位处理音频，重叠 3 秒
    - 每个分块用 `output_word_offsets=True` 解码，得到真正的 CTC 帧对齐
@@ -468,13 +470,20 @@ Preparer 在处理完一个片段后**立刻**把它的元数据写入 `dataset_
 
 **成功时**：zip 创建完成后删除 `dataset_temp/`。
 
-### 源文件安全检查
+### 这本书和其他书未完成的工作
 
-`dataset_temp/` 里会写入一个 `.source` 标记文件，内容是正在处理的音频文件的绝对路径。`--resume` 时：
-- 标记与当前的 `--audio` 一致 → 安全续跑。
-- 标记缺失或指向另一个文件 → **清空 `dataset_temp/` 并从零开始**（会记一条警告日志）。
+`dataset_temp/.run_manifest.json` 记录音频文件和源文件的内容，以及本次运行的设置。每次启动时，都会把它们与磁盘上未完成的工作进行比较：
+- **内容和设置都相同。** 继续这些工作。即使你重命名或移动了音频文件，或更改了 `--output`、`--summary-output`、`--val-split` 或 `--zip-max-files`，也是如此。
+- **另一本书，或设置不同。** Preparer 把这些工作移到 `dataset_temp/` 旁边的 `dataset_temp_kept_<id>`，然后开始。用相同的设置再次运行那本书时，会继续这些工作。
+- **没有可读记录的文件。** Preparer 把它们移到 `dataset_temp_kept_unknown`，无法继续这些工作。
 
-这能在把同一个工作目录用于不同有声书时防止意外污染。批处理器正是依赖这项保证，才敢在每次重试时安全地传 `--resume`。
+只有 `--force` 或网页上的“重新开始”会删除未完成的工作，而且只删除你启动的那本书的工作。
+
+网页把工作保存在 `app/` 里，本指南中的命令把工作保存在项目文件夹里。每次启动时，两处都会查找。
+
+保留的文件夹会占用磁盘空间，直到那本书用相同的设置再次运行，或你删除该文件夹。日志会显示占用了多少。你可以删除不需要的书的文件夹。
+
+如果 `dataset_temp/` 是链接或单独的驱动器，或者有其他程序正在使用它，Preparer 就无法移动它。这时运行会停止，并指出是哪个文件夹。
 
 ## GPU 监控
 
@@ -569,13 +578,13 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - 来自 PyTorch 的提示性警告——AMD ROCm 不支持那个内存优化。PyTorch 会退回标准分配。不需要处理。
 
-### 续跑选错了文件
-- Preparer 通过 `dataset_temp/.source` 标记跟踪源文件。标记对不上时，会在重新处理之前自动清空 `dataset_temp/`（并给出警告）。
-- 如果你无论如何都想强制从头开始，手动删掉 `dataset_temp/`，或者不加 `--resume`。
+### 运行从头开始，或继续了旧的工作
+- 如果运行从头开始，日志会指出旧工作所在的文件夹以及哪些内容变了，例如 `(min_snr)`。要继续旧的工作，请使用原来的设置。
+- 要从头开始，请传入 `--force`。
 
 ### 磁盘空间不足
-- 用 `du -sh dataset_temp/ .alexandria_audio_24k.wav` 检查。
-- 腾出空间，然后用 `--resume` 重跑。
+- 运行 `du -sh dataset_temp* app/dataset_temp*`，并删除不需要的书的 `dataset_temp_kept_...` 文件夹。
+- 腾出空间，然后重新运行同一条命令。
 
 ### 超大 WAV（>4 GiB）——文件头报出的时长很小
 症状：一个几 GB 的有声书 WAV 报出的时长只有几分钟，而不是几小时。启动日志示例：
@@ -589,9 +598,9 @@ wrapped — ffmpeg `-ignore_length 1` will be used to read the full audio.
 
 Preparer 怎么处理：`validate_inputs` 会把文件大小与文件头隐含的字节数比较，不一致时打印上面那条警告，并让加载走 ffmpeg（`-ignore_length 1`）。24 kHz 的临时文件直接流式落盘，16 kHz 的 ASR 缓冲区通过管道进入 float32 numpy 数组。不会在原生采样率上生成中间文件，所以无论音频多长，内存峰值都是有界的。
 
-你该做什么：正常情况下什么都不用做——Preparer 检测到回绕时会自动修复。如果你想把 WAV 重新编码一次以永久解决（并避免重复的 ffmpeg 解码），可以转成 FLAC 或 RF64-WAV，例如：
+你该做什么：正常情况下什么都不用做——Preparer 检测到回绕时会自动修复。如果你想把 WAV 重新编码一次以永久解决（并避免重复的 ffmpeg 解码），可以转成 RF64-WAV，例如：
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API（以编程方式调用）

@@ -13,8 +13,8 @@ solo para enviar una carga creada para un libro anterior.
 
 Todo lo que hace la interfaz web es una llamada HTTP, así que la app se puede programar. Esta página muestra
 las tareas habituales con ejemplos. La **lista generada de la API**, construida a partir de
-`app/api_contract/routes.json`, está en la
-[referencia de la API](../../README.md#api-reference) del README en inglés (y en la
+`app/api_contract/routes.json`, está en la sección
+[Routes](../../README.md#routes) del README en inglés (también enlazada desde la
 [referencia de la API](../../README_ES.md#referencia-de-la-api) del README en español); la documentación interactiva está
 en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
 
@@ -29,18 +29,23 @@ en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
   `GET /api/status/<task>` hasta que `running` sea false, o `GET /api/status/eta` para el progreso y el
   tiempo restante de lo que esté en ejecución.
 
-Nombres de tarea que puedes sondear:
+Nombres de tarea que puedes sondear (llama a `GET /api/status` para listar dinámicamente todos los nombres registrados):
 
 | tarea | la inicia |
 |---|---|
-| `script` | generar un guion |
+| `script` / `batch_script` | generar un guion / varios |
 | `review` / `batch_review` | revisar un guion / varios |
-| `nicknames` | encontrar apodos |
+| `nicknames` / `cast_list` | encontrar apodos / construir el reparto |
 | `persona` | generar personas |
 | `voices` | sugerir voces LoRA |
 | `audio` | renderizar audio |
-| `audacity_export` / `chapter_export` | exportaciones |
-| `drift_check` | Check Voices |
+| `audacity_export` / `chapter_export` / `m4b_export` | exportaciones a Audacity, capítulos y M4B |
+| `readalong_sidecar` / `readaloud_epub` | sidecar de lectura sincronizada / EPUB 3 |
+| `drift_check` / `outlier_check` | Comprobar voces / escaneo acústico de valores atípicos |
+| `speaker_review` / `speech_verification` | revisión de etiquetas de hablante / verificación de voz |
+| `word_timing` | tiempos por palabra y análisis de intervalos entre frases |
+| `report_explanation` | Explicar este informe |
+| `llm_test` / `lmstudio_optimize` | Probar conexión / optimización de LM Studio |
 | `lora_training` / `lora_test` | entrenar / probar un adaptador de voz |
 | `voice_design` | vistas previas de Voice Designer |
 | `dataset_builder` | generación por lotes del Dataset Builder |
@@ -117,11 +122,11 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 |---|---|---|
 | `type` | todos | `custom`, `builtin_lora`, `clone`, `lora`, `design` o `ensemble` |
 | `voice` | custom | el nombre de la voz integrada (Aiden, Dylan, Eric, …) |
-| `character_style` | custom, lora | el ancla de identidad que se envía con cada línea |
-| `style_timeline` | custom, lora | puntos de cambio: `{"from_index": N, "character_style": "..."}` |
+| `character_style` | custom, builtin_lora, lora | el ancla de identidad que se envía con cada línea |
+| `style_timeline` | custom, builtin_lora, lora | puntos de cambio: `{"from_index": N, "character_style": "..."}` |
 | `seed` | todos | semilla aleatoria; `"-1"` para aleatoria |
 | `ref_audio`, `ref_text` | clone | el audio de referencia y su transcripción exacta |
-| `adapter_id`, `adapter_path` | lora | el adaptador |
+| `adapter_id`, `adapter_path` | builtin_lora, lora | ID y ruta del adaptador (`builtin_lora/<id>` para integrados, `lora_models/<id>` para entrenados) |
 | `description` | design | la descripción de la voz base |
 | `members` | ensemble | los hablantes que hablan juntos |
 | `alias_of` | cualquiera | usar la voz de otro hablante |
@@ -163,6 +168,8 @@ Para regenerar un estado, haz POST a `/api/generate_personas` con `speaker`, `st
 Los endpoints de creación/selección/favorito de candidato y de aprobación/auditoría aceptan campos opcionales `version_id` y `book_token` para actuar sobre una versión de estado. El borrado de candidatos los acepta como parámetros de consulta. Las acciones de estado requieren el token actual y una identidad de origen validada; los selectores de versión omitidos conservan el comportamiento heredado a nivel de personaje. `POST /api/suggest_voices` acepta `state_version`, `book_token` y exactamente un personaje en `characters` para emparejar usando solo la evidencia/persona de ese estado. Guarda/selecciona esas sugerencias mediante los endpoints de candidato con ámbito de versión.
 
 Las ediciones del formulario de una tarjeta de estado usan el `/api/voice_config/save` existente protegido por revisión, conservando la entrada padre y sus versiones hermanas. `/api/voices/{speaker}/version_timeline` sigue siendo un paso de aplicación explícito; las versiones de estado generadas deben coincidir con su guion actual y con un límite de fragmento exacto. Los límites obsoletos, ausentes, ambiguos o combinados devuelven un conflicto en lugar de adivinar una ubicación.
+
+Una lista de puntos vacía para un hablante explícitamente sin configurar tiene éxito sin guardar cuando `expected_timeline_revision` coincide con la revisión de `GET /api/voices/{speaker}/state_timeline`. Omitir la revisión devuelve 422. Una revisión obsoleta devuelve 409.
 
 Ambos endpoints de guardado de configuración completa también rechazan límites de línea de tiempo de estado generado inválidos y la eliminación de una versión aplicada. Las ediciones ordinarias que conservan una línea de tiempo obsoleta existente siguen admitiéndose. Los guardados de versión genéricos deben conservar la procedencia generada actual al sobrescribir un ID de estado; guardar una nueva copia manual de la base no copia la procedencia de estado generado.
 
@@ -209,7 +216,7 @@ curl -X POST http://127.0.0.1:4200/api/scripts/load \
   -H "Content-Type: application/json" -d '{"name": "my-novel"}'
 
 # read-only: an interrupted save or switch, set-aside evidence, and the
-# recovery commands (the app shows the same summary on its Home page)
+# recovery commands (the app shows the same summary in Workspace)
 curl http://127.0.0.1:4200/api/book/recovery
 ```
 
@@ -479,7 +486,7 @@ arrendamiento privado de cierre propio con el tiempo de palabra, así que un pro
 
 El Deshacer del Editor usa el `undo_token` devuelto por `DELETE /api/chunks/{index}`.
 Envía ese token, el objeto `deleted` devuelto como `chunk` y el `at_index` original
-a `POST /api/chunks/restore` en 60 segundos. Un recibo puede restaurar
+a `POST /api/chunks/restore` en 1,800 segundos (30 minutos). Un recibo puede restaurar
 solo su borrado original en la misma generación de libro activa, una vez; las solicitudes obsoletas,
 modificadas o repetidas devuelven 409.
 

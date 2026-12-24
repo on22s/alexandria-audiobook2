@@ -275,3 +275,71 @@ class ExportDownloadSharingTests(unittest.TestCase):
             for backup in (False, True):
                 with self.subTest(route=route, backup=backup), tempfile.TemporaryDirectory() as directory:
                     asyncio.run(exercise(Path(directory), route, backup))
+
+    def test_pinned_stream_never_reopens_unlinked_path(self):
+        # Starlette 1.11+ FileResponse.__call__ opens self.path before dispatch.
+        # ExportFileResponse must serve only its pinned descriptor even after
+        # the path is unlinked, for both GET and HEAD range requests.
+        from export_download import ExportFileResponse
+        from export_file_io import open_export_reader
+        async def exercise(root, method, requested_range):
+            path = root / 'export.mp3'
+            payload = b'0123456789abcdefghij'
+            path.write_bytes(payload)
+            stream = open_export_reader(path)
+            path.unlink()
+            response = ExportFileResponse(path, filename='export.mp3', media_type='audio/mpeg', stream=stream)
+            messages = []
+            async def send(message):
+                messages.append(message)
+            async def receive():
+                raise AssertionError('Unexpected receive')
+            headers = [] if requested_range is None else [(b'range', requested_range.encode())]
+            await response({'type': 'http', 'method': method, 'headers': headers}, receive, send)
+            self.assertTrue(stream.closed)
+            body = b''.join(m.get('body', b'') for m in messages[1:])
+            if method == 'HEAD':
+                self.assertEqual(b'', body)
+            elif requested_range:
+                self.assertEqual(206, messages[0]['status'])
+                self.assertEqual(payload[2:7], body)
+            else:
+                self.assertEqual(200, messages[0]['status'])
+                self.assertEqual(payload, body)
+        for method, requested_range in (('GET', None), ('GET', 'bytes=2-6'), ('HEAD', 'bytes=2-6')):
+            with self.subTest(method=method, requested_range=requested_range), \
+                    tempfile.TemporaryDirectory() as directory:
+                asyncio.run(exercise(Path(directory), method, requested_range))
+
+    def test_refused_and_excessive_ranges_and_the_background_task(self):
+        # ExportFileResponse has its own copy of Starlette's range dispatch.
+        from fastapi.responses import FileResponse
+        from starlette.background import BackgroundTask
+        from export_download import ExportFileResponse
+        payload = b'0123456789' * 60
+        many = 'bytes=' + ','.join(f'{start}-{start}' for start in range(0, 404, 4))   # 101 ranges
+        # Starlette 1.11 answers more than ``max_ranges`` with the whole file; 1.3 (Python 3.10) has no limit.
+        limited = len(many.split(',')) > getattr(FileResponse, 'max_ranges', 1000)
+        async def exercise(path, requested_range):
+            path.write_bytes(payload)
+            finished, messages = [], []
+            async def send(message):
+                messages.append(message)
+            async def receive():
+                raise AssertionError('Unexpected receive')
+            response = ExportFileResponse(path, media_type='audio/mpeg',
+                                          background=BackgroundTask(finished.append, requested_range))
+            await response({'type': 'http', 'method': 'GET', 'headers': [(b'range', requested_range.encode())]},
+                           receive, send)
+            self.assertTrue(response.stream.closed)
+            return (messages[0]['status'], dict(messages[0]['headers']),
+                    b''.join(message.get('body', b'') for message in messages[1:]), finished)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'export.mp3'
+            status, headers, _body, _finished = asyncio.run(exercise(path, 'bytes=600-'))
+            self.assertEqual((416, b'bytes */600'), (status, headers.get(b'content-range')))
+            status, _headers, body, finished = asyncio.run(exercise(path, many))
+            self.assertEqual((200, True) if limited else (206, False), (status, body == payload))
+            self.assertEqual([many], finished)
+            status, _headers, body, finished = asyncio.run(exercise(path, 'bytes=2-6'))
+            self.assertEqual((206, payload[2:7], ['bytes=2-6']), (status, body, finished))
