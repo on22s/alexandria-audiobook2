@@ -202,13 +202,13 @@ class KeptWorkTableTests(KeptWorkCase):
                         unreadable.add(os.stat(kept_one).st_ino)
                 before = {*same, *own, *others}
 
-                def listdir(path="."):
+                def listdir(path=".", unreadable=unreadable):
                     if not isinstance(path, int) and os.stat(path).st_ino in unreadable:
                         raise PermissionError(errno.EACCES, "denied", str(path))
                     return real_listdir(path)
 
-                def is_link(path):
-                    return (run == "linked" and os.path.abspath(path) == str(work)) or real_is_link(path)
+                def is_link(path, linked=str(work) if run == "linked" else None):
+                    return os.path.abspath(path) == linked or real_is_link(path)
 
                 lock = run_manifest.acquire_run_lock(work) if run == "in use" else None
                 with patch.object(os, "listdir", listdir), patch.object(run_manifest, "is_link_or_junction", is_link):
@@ -344,7 +344,7 @@ class KeptWorkTests(KeptWorkCase):
                     self.stop_book(self.one, "clip of one")
                     calls = []
 
-                    def rename(source, target):
+                    def rename(source, target, calls=calls, stop_at=stop_at, before=before):
                         calls.append(target)
                         if len(calls) == stop_at and before:
                             raise SystemExit("power cut")
