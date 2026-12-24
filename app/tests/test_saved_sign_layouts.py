@@ -2,6 +2,8 @@
 
 SAVED holds what `project.group_into_chunks` gave at commit 401dd3035, the last one without those rules.
 """
+import contextlib
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -77,6 +79,14 @@ SAVED = [
      [('He read', 1000), ('؟ Then he left. She left.', None), ('I am old.', None)]),
     (JOINED, ['♪ ♪ La la ♪ ♪', 'She sang.'],
      [('♪ ♪ La la ♪ ♪ She sang.', None), ('I am old.', None)]),
+    (ENTRIES, ['Mr. *** was old.', 'It was─a lamp.', '“Wait! ─── No!” he said.'],
+     [('Mr.', 1000), ('was old. It was—a lamp. “Wait!', 1000), ('No!” he said.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '――☆――', 'I ❤️ you!', 'She stayed.'],
+     [('He left.', 1000), ('star', 1000), ('I ❤️ you! She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['He left.', '❤️', '――☆――', '❤️', 'She stayed.'],
+     [('He left.', 500), ('She stayed.', None), ('I am old.', None)]),
+    (JOINED, ['He left.', '*♥*', 'She stayed.', '❤️', '❤️', 'He slept.'],
+     [('He left.', 1000), ('heart', 1000), ('She stayed. ❤️ ❤️ He slept.', None), ('I am old.', None)]),
 ]
 SILENT_IN_MAIN = "\ufe0f"  # "❤️" was dropped and left this mark
 
@@ -106,6 +116,8 @@ class SavedSignLayoutTests(unittest.TestCase):
                 self.assertEqual(rows, get_delivery_retry_chunks(script, script, rows))
                 self.assertEqual({len(script) - 1: len(rows) - 1},
                                  get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
+                if "✧" not in "".join(paragraphs):  # A state that says only "･ﾟ" had no match at 401dd3035 either.
+                    self.assertEqual(0, get_persona_state_chunk_indices(script, rows, "NARRATOR", state_targets={})[0])
 
     def test_the_other_readings_are_tried_only_for_a_script_that_needs_them(self):
         """Every reading costs seconds for a long novel."""
@@ -126,8 +138,21 @@ class SavedSignLayoutTests(unittest.TestCase):
                     epub_readaloud.build_epub_readaloud(**build)
                     self.assertFalse(epub_readaloud._is_former_book.get())
                     entries[-1]["prepared_text"] += " Another word."
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ValueError) as refusal:
+                        epub_readaloud._build_epub_readaloud(**build)
+                    with self.assertRaisesRegex(ValueError, f"^{re.escape(str(refusal.exception))}$"):
                         epub_readaloud.build_epub_readaloud(**build)
+
+    def test_a_heart_that_ends_a_saved_book_needs_no_audio(self):
+        texts = ["He left.", "star", "She stayed."]
+        entries = [{"index": i, "prepared_text": text, "sample_rate": 24000, "start_frame": i * 24000,
+                    "end_frame": (i + 1) * 24000} for i, text in enumerate(texts)]
+        for ornament, exports in (("――☆――", True), ("* * *", False)):  # The second book never had a take of "star".
+            with self.subTest(ornament=ornament):
+                book = _make_epub([f"<p>He left.</p><p>{ornament}</p><p>She stayed.</p><p>❤️</p>"])
+                with contextlib.nullcontext() if exports else self.assertRaises(ValueError):
+                    epub_readaloud.build_epub_readaloud(retained_epub_bytes=book, script_entries=entries,
+                                                        audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
 
     def test_saved_books_export_through_the_real_route(self):
         """The books with an ornament or a frame in one, a chapter for each, with real clips."""

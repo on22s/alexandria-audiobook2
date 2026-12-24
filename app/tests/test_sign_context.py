@@ -403,6 +403,7 @@ class SignContextTests(unittest.TestCase):
             ("三○一号室で待っている。", "三〇一号室で待っている。"),
             ("二○○○年になった。", "二〇〇〇年になった。"),
             ("第一百○三章。", "第一百〇三章。"),
+            ("他生于二○○○", "他生于二〇〇〇"),
             ("一九三○至一九四○", "一九三〇至一九四〇"),  # any word can follow one zero, or nothing
             ("他跑了三○公里。", "他跑了三〇公里。"),
             ("他二○岁。", "他二〇岁。"),
@@ -424,6 +425,7 @@ class SignContextTests(unittest.TestCase):
             "(____ is the capital of ____)",
             "(●´ω｀●)",
             "【○○は○○】",
+            "（○小学校の○○）",
         ):
             with self.subTest(line=line):
                 self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{line}\nShe stayed.")])
@@ -437,7 +439,7 @@ class SignContextTests(unittest.TestCase):
         for line in (
             "———", "—————", "--------", "- - -", "–––", "−−−", "－－－",
             "＊\u3000＊\u3000＊", "※", "⁂", "・・・", "❦", "✦ ✦ ✦", "◎", "▼", "═══════", "~~~~", "～～～～",
-            "――☆――", "♥ ◆ ♥", "☆─☆─☆", "☆・☆ ─",
+            "――☆――", "♥ ◆ ♥", "☆─☆─☆", "☆・☆ ─", "♪ ☆ ♪",
             "*:･ﾟ✧*:･ﾟ✧", "*｡ﾟ*", "*｡ﾞ*", "ﾞ", "｡ﾟ+.ﾟ｡",
             "⭐⭐⭐", "❤️❤️❤️", "❤❤❤", "♥♥♥",
         ):
@@ -459,10 +461,15 @@ class SignContextTests(unittest.TestCase):
                 takes = get_takes(f"He left.\n{framed}\nShe stayed.")
                 self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("The Storm", EXPLICIT_SILENCE_MS), ("She stayed.", None)], takes)
         # Guards: single dash, silent replies, lone ♥/❤/⭐, elongation ~, inline ・, and real halfwidth kana words stay intact.
-        for non_divider in ("—", "--", "——", "…", "“…”", "「……」", "・", "～", "・・"):
+        for non_divider in ("—", "--", "——", "…", "“…”", "「……」", "・", "～", "・・", "👍", "♥?!", "…☆"):
             with self.subTest(non_divider=non_divider):
                 self.assertFalse(is_scene_break_ornament(non_divider), non_divider)
                 self.assertEqual(1, len(get_takes(f"He left.\n{non_divider}\nShe stayed.")))
+        self.assertEqual([("I heart you!", None)], get_takes("I ❤︎ you!"))
+        for line in ("“How kind!” ❤️❤️ she wrote.", "“Wait! ⭐⭐ No!” he said."):
+            with self.subTest(line=line):
+                self.assertEqual(1, len(get_takes(line)))
+        self.assertEqual("The family left.", normalize_for_speech("The 👩‍❤️‍👩 family left."))
         self.assertEqual([("good food", None)], get_takes("good⭐⭐⭐food"))  # a rating or a word next to it stays
         self.assertEqual([("He gave   to it.".split(), None)], [(text.split(), pause) for text, pause in get_takes("He gave ⭐⭐⭐ to it.")])
         self.assertEqual("I heart you!", normalize_for_speech("I ♥ you!"))
@@ -497,6 +504,7 @@ class SignContextTests(unittest.TestCase):
             ("He left. *** She stayed.", ["He left.", "She stayed."]),
             ("He left. ─── She stayed.", ["He left.", "She stayed."]),
             ("He left. █ She stayed.", ["He left.", "She stayed."]),
+            ("He left. ███ She stayed.", ["He left.", "She stayed."]),
             ("He left. · She stayed.", ["He left.", "She stayed."]),
             ("“Go!” ────── She stayed.", ["“Go!”", "She stayed."]),
             ("He left. * She stayed.", ["He left.", "She stayed."]),
@@ -543,6 +551,8 @@ class SignContextTests(unittest.TestCase):
             "**“The Storm”**",
             "**【第一章】**",
             "**⚔️ The Storm**",
+            "**[ System: Level up ]**",
+            "**[ He left the house. ]**",
         ):
             with self.subTest(ambiguous=ambiguous):
                 self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{ambiguous}\nShe stayed.")])

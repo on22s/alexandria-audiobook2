@@ -330,12 +330,12 @@ _ZERO_RE = re.compile(
     r"|(?<=[十百千万萬億])○+(?=[〇零一二三四五六七八九])")
 _PICTURE = r"[\u2600-\u2668\u2670-\u27BF\u2B00-\u2BFF\U0001F300-\U0001FAFF][\uFE0E\uFE0F]?"
 # A line without a word divides with a drawn ornament, two emoji, or three signs such as "—" (#3832, #3834, #3877, #3878).
-# With a quotation mark, "…", "?" or "!" it is a silent reply, and with a music note a song.
+# With a quotation mark, "…", "?" or "!" it is a reply.
 _ORNAMENT_LINE_RE = re.compile(
     r"(?=.*[※⁂＊\u2500-\u25FF★☆☙♠-♧⚜✠-❋❖❣-❧⭐ﾞﾟ]|\s*(?:[-—–−－・･~～〜=≡]\s*){3,}$"
-    rf"|\s*(?:{_PICTURE}\s*){{2,}}$)(?:[ﾞﾟ_]|(?![♪♫…?!？！⁇⁈⁉‼\"'“”‘’«»„‚‹›「」『』])\W)+")
+    rf"|\s*(?:{_PICTURE}\s*){{2,}}$)(?:[ﾞﾟ_]|(?![…?!？！⁇⁈⁉‼\"'“”‘’«»„‚‹›「」『』])\W)+")
 _ROW_OR_HEART_RE = re.compile(r"((?:[\U0001F300-\U0001FAFF✨✧★☆⭐❤][\uFE0E\uFE0F]?\s*){2,})"
-                              r"|(?<!\u200D)[❤♥](?![\uFE0E\uFE0F]?\u200D)[\uFE0E\uFE0F]?")
+                              r"|[❤♥](?![\uFE0E\uFE0F]?\u200D)[\uFE0E\uFE0F]?")
 _SILENT_ROW_SIGN_RE = re.compile(r"[⭐❤][\uFE0E\uFE0F]?")
 # These set off a title only as a whole (#3880). A colon shows a message, as in "**[ System: Level up ]**".
 _RARE_FRAME_RE = re.compile(r"\s*(?:>([*_]+)<([^*_<>]+)>\1<|([*_])'\3(\s[^*_]+\s)\3'\3"
