@@ -117,6 +117,8 @@ class PullRequestTextTests(unittest.TestCase):
         long = GOOD.replace("None known.", "word " * check.MAX_WORDS)
         self.assertEqual([], check.get_problems(long))
         self.assertRegex(check.get_warnings(long)[0], r"has \d+ words")
+        issues = "".join(f"- Closes #{number}: a title of several words\n" for number in range(99))
+        self.assertEqual([], check.get_warnings(GOOD.replace("Closes #12", issues)))
         self.assertIn("401 lines", check.get_warnings(GOOD, 401)[0])
         self.assertIn("closes an issue even if", check.get_warnings(GOOD + "This doesn't fix #13.")[0])
 

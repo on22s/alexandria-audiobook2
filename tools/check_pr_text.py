@@ -28,6 +28,7 @@ _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
 _ISSUE_LINE = re.compile(rf"{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE})|^[^\w\n]*No issue[:\uff1a][ \t]*\w", re.IGNORECASE | re.MULTILINE)
+_ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_CLOSES}.*$", re.IGNORECASE | re.MULTILINE)
 _NEGATED_CLOSE = re.compile(rf"(?:\bnot|n['’]t)[ \t]+{_CLOSES}", re.IGNORECASE)
 _AI = re.compile(r"^[^\w\n]*This (?:pull request|PR) is from\b.*\bAI model\b|\bGenerated with \[Claude Code\]", re.IGNORECASE | re.MULTILINE)
 _REVIEW = re.compile(r"^[^\w\n]*Review:.*\b\d+(?:\.\d+)?/10\b", re.IGNORECASE | re.MULTILINE)
@@ -84,7 +85,7 @@ def get_warnings(body, app_lines=0):
     """Return one sentence for each thing to look at again. None of them blocks a merge."""
     body = get_plain_text(body)
     warnings = []
-    if (words := len(body.split())) > MAX_WORDS:
+    if (words := len(_ISSUE_LIST.sub("", body).split())) > MAX_WORDS:  # A list of issues with their titles is quick to skip.
         warnings.append(f"The description has {words} words. Aim for {MAX_WORDS} or fewer.")
     if app_lines > MAX_APP_LINES:
         warnings.append(f"This changes {app_lines} lines of app code. Aim for fewer than {MAX_APP_LINES}, or say why it can't be split.")
