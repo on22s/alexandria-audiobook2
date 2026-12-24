@@ -1344,13 +1344,14 @@ def _describe_first_difference(source_words, chunk_words):
     return "the spoken script continues past the EPUB text"
 
 
+_HIDDEN_WORDS_NOTE = " The EPUB hides"
 # XML has no such character, so a chapter's own text cannot hold this mark.
 _HIDDEN_MARK_RE = re.compile('\x01(\\d+)\x01')
 
 
-def _scan_hidden_elements(read_chapter, path, media_type):
+def _scan_hidden_elements(read_chapter, path, media_type, legacy_joined):
     """Collect hidden/<template> word runs for one chapter without scanning visible words yet."""
-    root, segments, _full = read_chapter(path, media_type=media_type)
+    root, segments, _full = read_chapter(path, media_type=media_type, legacy_joined=legacy_joined)
     excluded = _get_excluded_tags(media_type)
     order = {id(segment["element"]): number for number, segment in enumerate(segments, 1)}
     hidden, after, started = [], {}, 0
@@ -1370,7 +1371,7 @@ def _scan_hidden_elements(read_chapter, path, media_type):
             tail, element.tail = element.tail, None
             parent = ET.Element(f'{{{XHTML_NS}}}div')
             parent.append(element)
-            words = get_spoken_words(_visible_text(parent, policy))
+            words = get_spoken_words(_visible_text(parent, policy, legacy_joined=legacy_joined))
             # Hide it again from the text around it, and mark its place there.
             element.set('aria-hidden', 'true')
             element.tail = f'\x01{len(hidden)}\x01{tail or ""}'
@@ -1381,7 +1382,7 @@ def _scan_hidden_elements(read_chapter, path, media_type):
     return segments, excluded, hidden, after
 
 
-def _place_hidden_runs(segments, excluded, hidden, after):
+def _place_hidden_runs(segments, excluded, hidden, after, legacy_joined):
     """Place collected hidden runs among a chapter's visible words."""
     visible, starts = [], []
     runs = [(0, hidden[mark]) for mark in after.get(0, ())]
@@ -1390,7 +1391,8 @@ def _place_hidden_runs(segments, excluded, hidden, after):
         if hidden:
             marked = _visible_text(
                 segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
-                skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")))
+                skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")),
+                legacy_joined=legacy_joined)
             if '\x01' in marked:
                 pieces = _HIDDEN_MARK_RE.split(marked)
                 parts = [get_spoken_words(piece) for piece in pieces[::2]]
@@ -1459,20 +1461,19 @@ def _find_hidden_words(visible, runs, position, spoken, at, ends):
 def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries, chunk, matched_words):
     """Say what helps when the script holds words that the EPUB hides.
 
-    ``chapters`` are the (path, media type) pairs of the last synchronized
-    chapter and of those read after it. The mismatch is at ``segment_index``
-    of the last pair, or at that chapter's end for None, ``matched_words``
+    ``chapters`` are the (path, media type, legacy_joined) rows of the last
+    synchronized chapter and of those read after it. The mismatch is at
+    ``segment_index`` of the last row, or at that chapter's end for None, ``matched_words``
     into ``chunk``. Returns '' when hidden text does not explain it.
     """
     visible, starts, runs, offset = [], [], [], 0
     try:
-        scanned = [_scan_hidden_elements(read_chapter, path, media_type)
-                   for path, media_type in chapters]
-        if not any(words for _, _, hidden, _ in scanned for words in hidden):
+        scanned = [(*_scan_hidden_elements(read_chapter, *chapter), chapter[2]) for chapter in chapters]
+        if not any(words for _, _, hidden, _, _ in scanned for words in hidden):
             return ""
-        for segments, excluded, hidden, after in scanned:
+        for chapter in scanned:
             offset = len(visible)
-            words, starts, hidden_runs = _place_hidden_runs(segments, excluded, hidden, after)
+            words, starts, hidden_runs = _place_hidden_runs(*chapter)
             visible.extend(words)
             for place, hidden_words in hidden_runs:
                 if runs and runs[-1][0] == offset + place:
@@ -1508,7 +1509,7 @@ def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries
             words = words[:6] + ['...'] + words[-6:]
         note = (f"{' '.join(words)!r} in audio {chunks}, so the export leaves it out. "
                 f"Take it out of {those} and generate {whose} audio again")
-    return (f" The EPUB hides {note}. If an older version of the app imported this book, "
+    return (f"{_HIDDEN_WORDS_NOTE} {note}. If an older version of the app imported this book, "
             "you can also import it again and generate a new script.")
 
 
@@ -4776,7 +4777,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                "narrated, as in text extraction."})
             continue
         root, segments, _full = read_chapter(spine_item["path"], media_type=mtype)
-        recent_chapters.append((spine_item["path"], mtype))
+        recent_chapters.append((spine_item["path"], mtype, False))
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -4804,6 +4805,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 spine_item["path"], media_type=mtype, legacy_joined=True)
             if not legacy_segments:
                 raise
+            # A hint counts paragraphs and words as this reading does.
+            recent_chapters[-1] = (spine_item["path"], mtype, True)
             try:
                 synced = _sync_chapter(
                     spine_item["path"], mtype, legacy_root, legacy_segments,
@@ -4816,7 +4819,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 _ensure_not_cancelled(cancel_check)
                 # Where only the old word breaks stop the new reading, the old
                 # reading goes on to the place that really differs.
-                if _JOINED_WORDS_NOTE in str(primary_error):
+                # Only the old reading can match hidden words that are glued too.
+                if (_JOINED_WORDS_NOTE in str(primary_error)
+                        or _HIDDEN_WORDS_NOTE in str(legacy_error)
+                        and _HIDDEN_WORDS_NOTE not in str(primary_error)):
                     raise legacy_error from None
                 raise primary_error from None
             root, segments = legacy_root, legacy_segments

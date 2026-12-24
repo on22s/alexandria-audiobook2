@@ -546,6 +546,14 @@ class ReaderAgreementTests(unittest.TestCase):
                         rows, _ = _clips(_build(raw, texts, qwen=qwen)[0])
                         self.assertNotIn(title, ' '.join(row[1] for row in rows))
 
+    def test_new_script_with_an_inserted_title_in_its_first_chunk_exports(self):
+        # Only the new reading inserts this title: the joined text already is the title.
+        raw = make_epub('<center>One</center><center>Two</center><p>It rained.</p>', toc_links=[('ch1.xhtml', 'OneTwo')])
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen):
+                rows, _ = _clips(_build(raw, ['OneTwo One Two It rained.'], qwen=qwen)[0])
+                self.assertEqual('One Two It rained.', ' '.join(row[1] for row in rows))
+
     def test_saved_script_exports_for_each_tag_an_older_version_joined(self):
         # The helper reads a space between the text nodes of one target.
         for tag in ('center', 'details', 'summary', 'dir', 'form', 'legend', 'listing', 'menu', 'search'):
@@ -698,6 +706,28 @@ class ReaderAgreementTests(unittest.TestCase):
         text, _, _, _ = script.get_epub_resource_text_with_anchors(
             doc, 'ch1.html', HTML, set(), joined_tags=reader._LEGACY_JOINED_TAGS)
         self.assertEqual('visible\n\nend', text)
+
+    def test_saved_script_with_joined_words_keeps_the_hidden_words_hint(self):
+        # The hint counts paragraphs and words as the old reading does.
+        glued = '<center>One</center><center>Two</center><p>Three.</p>'
+        for body, texts, chunk in (
+                (glued + '<p hidden="">secret words</p><p>Four.</p>', ['OneTwo', 'Three.', 'secret words', 'Four.'], 3),
+                (glued + '<template><p>secret words</p></template><p>Four.</p>',
+                 ['OneTwo', 'Three.', 'secret words Four.'], 3),
+                ('<p>One.</p><div aria-hidden="true">new<menu>here</menu></div><p>Two <search>three.</search></p>',
+                 ['One.', 'newhere', 'Two three.'], 2),
+                # The old reading has more paragraphs here than the new one.
+                ('<listing><div>One</div><div>Two</div><div hidden="">secret</div><div>Three</div></listing>',
+                 ['One', 'Two', 'secret', 'Three'], 3)):
+            for media in (HTML, XHTML):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                for qwen in (False, True):
+                    with self.subTest(body=body, media=media, qwen=qwen):
+                        with self.assertRaises(ValueError) as refusal:
+                            _build(raw, texts, qwen=qwen)
+                        self.assertIn('The EPUB hides', str(refusal.exception))
+                        self.assertIn(f'in audio chunk {chunk}', str(refusal.exception))
+                        self.assertIn('import it again', str(refusal.exception))
 
     def test_saved_template_script_refuses_with_hidden_and_reimport_note(self):
         cases = (
