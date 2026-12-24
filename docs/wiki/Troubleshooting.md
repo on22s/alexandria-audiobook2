@@ -100,7 +100,7 @@ On Windows the app cannot suspend the worker process, so Pause is disabled there
 
 - The cast list is carried from request to request to keep names consistent.
 - Use **Find Nicknames** and **Edit aliases** so different names for one person share a voice.
-- You can fix names by hand in the Editor, or with the speaker repair in Saved Scripts.
+- You can fix names by hand in the Editor.
 
 ### No API at all
 
@@ -224,7 +224,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 ### Garbled characters in the text
 
 - Upload repair fixes common encoding problems.
-- If a book still shows `â€™`, run the repair preview from Saved Scripts.
+- If a book still shows `â€™`, correct the line in the Editor.
 - Make sure input files are UTF-8.
 - Pictographic kana and other unspeakable characters are removed before the TTS on purpose.
 

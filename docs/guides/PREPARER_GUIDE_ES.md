@@ -88,7 +88,7 @@ Cuando termine, verás:
 
 1. En la interfaz web de Alexandria, abre **Avanzado** y ve a **Entrenamiento**.
 2. Haz clic en **Subir ZIP** y selecciona `alexandria_dataset.zip` directamente (no lo descomprimas).
-3. Selecciona el conjunto de datos subido en **Configuración del entrenamiento** y haz clic en **Empezar el entrenamiento**.
+3. En **Configuración del entrenamiento**, escribe el **Nombre del adaptador**, selecciona el conjunto de datos subido y haz clic en **Empezar el entrenamiento**.
 
 ---
 
@@ -483,7 +483,7 @@ WAV resultantes son utilizables para el entrenamiento TTS con una edición manua
 
 1. **Valida las entradas** — Comprueba que existen el archivo de audio y el modelo
 2. **Carga el audio** — Una sola lectura a la frecuencia nativa, remuestreo a 16 kHz (para ASR) y 24 kHz (para salida)
-3. **Vuelca 24 kHz a disco** — Escribe `dataset_temp/audio_24k.wav` y libera RAM
+3. **Vuelca 24 kHz a disco** — Escribe `dataset_temp/audio_24k_scratch.wav` y libera RAM
 4. **Transcribe el audio** (Wav2Vec2 → IFW → WhisperX-CPU):
    - Wav2Vec2 procesa el audio en fragmentos de 30 s con 3 s de solape
    - Cada fragmento se decodifica con `output_word_offsets=True` para una alineación real de tramas CTC
@@ -628,7 +628,7 @@ Error: Model file not found: ...
 - Si quieres forzar un inicio limpio de todos modos, borra `dataset_temp/` a mano u omite `--resume`.
 
 ### Sin espacio en disco
-- Comprueba con `du -sh dataset_temp/ dataset_temp/audio_24k.wav`.
+- Comprueba con `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav`.
 - Libera espacio y vuelve a ejecutar con `--resume`.
 
 ### WAV sobredimensionado (>4 GiB): la cabecera informa de una duración minúscula

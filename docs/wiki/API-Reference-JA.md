@@ -201,6 +201,10 @@ curl http://127.0.0.1:4200/api/lora/models
 
 `dataset_id` は実際の ID に置き換え、`language` はデータに一致させます（日本語なら `japanese`）。**`lr` を `5e-6` に上げないでください**。
 
+## Dataset Builder
+
+[プロジェクト、行の定義、個別・一括生成、学習データへの保存の API（英語）](API-Reference.md#dataset-builder)を参照してください。メタデータ変更と行更新は既存の生成状態・音声を保持します。`ref_index` で学習用の参照を選びます。Emotion は音声生成のプロンプトで、学習ラベルではありません。
+
 ## ダウンロードと書き出し
 
 ```bash

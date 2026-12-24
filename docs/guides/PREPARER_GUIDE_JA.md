@@ -92,7 +92,7 @@ Preparer は次の処理をします。
 
 1. Alexandria の Web UI で**詳細**から**トレーニング**を開きます。
 2. **ZIP をアップロード**をクリックし、`alexandria_dataset.zip` を展開せずにそのまま選びます。
-3. **トレーニング設定**でアップロードしたデータセットを選び、**トレーニングを開始**をクリックします。
+3. **トレーニング設定**で**アダプター名**を入力し、アップロードしたデータセットを選び、**トレーニングを開始**をクリックします。
 
 ---
 
@@ -435,7 +435,7 @@ LLM の注釈が始まる前に、Preparer は最初の約 30 個の ASR チャ�
 
 1. **入力の検証** — 音声ファイルとモデルが存在するか確認
 2. **音声の読み込み** — 元のサンプルレートで 1 回だけ読み、16 kHz（ASR 用）と 24 kHz（出力用）にリサンプリング
-3. **24 kHz をディスクへ退避** — `dataset_temp/audio_24k.wav` を書き、RAM を解放
+3. **24 kHz をディスクへ退避** — `dataset_temp/audio_24k_scratch.wav` を書き、RAM を解放
 4. **音声の文字起こし**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 は音声を 30 秒のチャンクに 3 秒の重なりで処理
    - 各チャンクは真の CTC フレーム整列のために `output_word_offsets=True` でデコード
@@ -597,7 +597,7 @@ Error: Model file not found: ...
 
 ### ディスクの空きがない
 
-- `du -sh dataset_temp/ dataset_temp/audio_24k.wav` で確認します。
+- `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav` で確認します。
 - 空きを増やしてから、`--resume` で再実行します。
 
 ### 大きすぎる WAV（4 GiB 超） — ヘッダーがごく短い長さを報告する

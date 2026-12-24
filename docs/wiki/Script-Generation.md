@@ -10,7 +10,7 @@ a delivery instruction for the voice.
 2. **Generate Annotated Script** runs three passes over the text:
    1. **Split** — divide the text into narration and spoken lines. Setup → **Step 1:
       dialogue detection** chooses how:
-      - **Auto** (recommended) — use the quote marks when they clearly split a chunk and
+      - **Quote marks first, model for the rest** (recommended): use the quote marks when they clearly split a chunk and
         pass a check; otherwise ask the model. Every published result used this.
       - **Quote marks only** — never ask the model.
       - **Quote-aware** — like quote marks, but quoted terms inside narration stay
@@ -211,7 +211,7 @@ Each file holds a system message, a `---SEPARATOR---` line, then a user message 
 
 To change them:
 
-- **In Setup** — choose the attribution prompt variant, edit the text, and **Save as preset**.
+- **In Setup**: choose the attribution prompt variant, edit the text, and click **Save preset and Setup**.
   Presets survive restarts. `michel2_full` is the default. `michel2_spoken`, which asks only
   about the spoken lines, scored 70.1% against 63.6% on Qwen3-14B without an adapter (a local
   three-book gold set) with about 3× less step-2 time ([details](../features/spoken-only-attribution.md)).

@@ -358,7 +358,7 @@ local support-report JSON before download. Nothing uploads automatically. See
    - You can **Pause**, **Save snapshot** (keep the finished part as a script),
      **Start over**, or later **Resume failed run**.
 4. When it finishes, you can optionally:
-   - run **Review Script** or **Contextual Review (+/- N)**;
+   - run **Review Script** or **Contextual Review (+/- N entries)**;
    - run **Find Nicknames** and **Edit aliases**, so "Betty" and "BEATRICE" share a voice;
    - click **Save Current** to keep the script in your library.
 
@@ -447,10 +447,14 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
 - **TTS Mode** (**Local Model (built in)** / **External Server** / **Apple MLX (experimental, Apple Silicon)**), **TTS Server URL**, and **Server pool** (one URL
   per line, one locked client per configured worker), **External call timeout**.
 - **Device** (**Auto (best available)** / **CUDA GPU 0** / **CUDA GPU 1** / **CPU**; `mps` can be set in `config.json`), **TTS Language**.
-- **Parallel Workers**, **Batch Seed**, **Compile Codec**, **Optimize Batch Order**.
-- **Sub-batching** with **Min Sub-batch Size** and **Length Ratio**; **Max Items/Batch**;
+- **Parallel Workers**, **Batch Seed**.
+
+**Audio & timing** (enable **Expert settings** in the Setup sidebar):
+
+- **Speaker Change Pause** and **Same Speaker Pause** (milliseconds).
+- Under **Advanced local rendering and batching**: **Compile Codec**, **Optimize Batch Order**,
+  **Sub-batching** with **Min Sub-batch Size** and **Length Ratio**, **Max Items/Batch**, and
   **Max New Tokens**.
-- **Speaker Change Pause** and **Same Speaker Pause** (milliseconds, under **Audio & timing**).
 
 **Generation, Script strategy, and Prompt studio** (enable **Expert settings** in the Setup sidebar):
 
@@ -458,7 +462,7 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
   **Min P**, **Presence Penalty**, **Banned Tokens**, **Merge consecutive narrator lines**.
 - **Three-pass**:
   - **Step 1: text per request** (default 3,000 characters);
-  - **Step 1: dialogue detection** (Auto / Quote marks only / Model only);
+  - **Step 1: dialogue detection** (**Quote marks first, model for the rest** / **Quote marks only** / **Quote-aware** / **Model only**);
   - **Segment output ratio**;
   - **Step 2: lines per request** (default 25);
   - **Step 2: extra text around each request** (default 2,000, the `michel2_full`
@@ -468,7 +472,7 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
 - **Step 2 prompt preset (speaker attribution)** dropdown (each option starts with the variant name used in
   RECIPES), with the **System prompt**, **User instruction** (the pipeline fills in
   `{roster}` and `{batch}`) and **Worked example** as editable text.
-  - **Save as preset** and **Delete selected**.
+  - **Save preset and Setup** and **Delete preset and save Setup**.
   - **What the model will see** shows the exact messages pass 2 would send.
   - **Reset to Defaults** reloads the `default_prompts_*.txt` files without a restart.
 - **Review System Prompt** and **Review User Prompt Template**.
@@ -503,12 +507,11 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
 - The activity line shows `Step N (name): unit i of N — asking the model`, retries by
   attempt, a **Plan:** line with the planned model calls, and
   `ETA: about X left (Step k of 3, d of t model calls done)`.
-- **Review Script (Optional)**, **Contextual Review (+/- N)** with a **Context Window**,
+- **Review Script (Optional)**, **Contextual Review (+/- N entries)** with a **Context Window**,
   **Find Nicknames** and **Edit aliases**.
   - Batch review offers **Discover nicknames first** and **Two-pass (forward +
     backward)**, then **Start Batch Review**.
-- **Saved Scripts**: **Save Current**, load, preview repairs for content and speakers,
-  delete.
+- **Saved Scripts**: **Save Current**, **Audit**, **Load**, and delete.
 - **Speaker-label review**: preview saved-reference disagreements without model calls;
   explicitly review bounded suggestions and manually save guarded aliases.
   See [speaker-label review](docs/speaker-label-review.md) for limitations.
@@ -753,7 +756,7 @@ In the order you meet them in the app:
     hosted model annotates.
   - A **manual transport** where you are the model: the app writes each request to a
     file and waits for your reply.
-- **Pass-1 dialogue detection**: Auto / Quote marks only / Model only.
+- **Pass-1 dialogue detection**: Quote marks first, model for the rest / Quote marks only / Quote-aware / Model only.
 - **Script tab progress**: an activity line saying what the run is waiting on, retries by
   attempt, and a time-left estimate from the pipeline itself; plus Start over, Save
   snapshot, and a Pause button that is greyed out on Windows instead of failing on every
@@ -1076,7 +1079,7 @@ How to change them:
   reshapes the request (the `michel2_full` surrounding block, the `michel2_shot` worked
   example, and so on). The Setup dropdown selects one, and the text shown is what will be
   sent.
-- **Presets**: edit the text in Setup and click **Save as preset**. Presets are stored in
+- **Presets**: edit the text in Setup and click **Save preset and Setup**. Presets are stored in
   `config.json` and survive restarts. **Reset to Defaults** reloads the files without a
   restart.
 - **What the model will see**: shows the exact system and user messages pass 2 would
@@ -1191,7 +1194,7 @@ ffmpeg is missing or not on the PATH. The installer builds it into the environme
 ### Garbled or missing characters in the text
 
 Source repair on upload fixes common encoding problems. For a book that still shows `â€™`,
-run the repair preview from Saved Scripts. Pictographic kana and other unspeakable
+correct the line in the **Editor**. Pictographic kana and other unspeakable
 characters are deliberately removed before the TTS (goal 5.1).
 
 ### A saved book will not open after a crash

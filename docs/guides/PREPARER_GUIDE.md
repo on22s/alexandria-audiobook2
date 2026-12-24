@@ -88,7 +88,7 @@ When it finishes, you'll see:
 
 1. In Alexandria's web UI, open **Advanced** and go to **Training**.
 2. Click **Upload ZIP** and select `alexandria_dataset.zip` directly (do not unzip it).
-3. Select the uploaded dataset under **Training Configuration** and click **Start Training**.
+3. Under **Training Configuration**, enter an **Adapter Name**, select the uploaded dataset, and click **Start Training**.
 
 ---
 
@@ -484,7 +484,7 @@ resulting WAVs are usable for TTS training with minimal hand-editing.
 
 1. **Validate inputs** — Check audio file and model exist
 2. **Load audio** — Single read at native sample rate, resample to 16 kHz (for ASR) and 24 kHz (for output)
-3. **Spill 24 kHz to disk:** write `dataset_temp/audio_24k.wav` and free RAM.
+3. **Spill 24 kHz to disk:** write `dataset_temp/audio_24k_scratch.wav` and free RAM.
 4. **Transcribe audio** (Wav2Vec2 → IFW → WhisperX-CPU):
    - Wav2Vec2 processes audio in 30 s chunks with 3 s overlap
    - Each chunk decoded with `output_word_offsets=True` for true CTC-frame alignment
@@ -629,7 +629,7 @@ Error: Model file not found: ...
 - If you want to force a fresh start regardless, delete `dataset_temp/` manually or omit `--resume`.
 
 ### Out of disk space
-- Check `du -sh dataset_temp/ dataset_temp/audio_24k.wav`.
+- Check `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav`.
 - Free up space, then rerun with `--resume`.
 
 ### Oversized WAV (>4 GiB) — header reports a tiny duration

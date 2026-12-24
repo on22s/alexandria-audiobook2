@@ -392,10 +392,14 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 
 - **Modo de TTS** (**Modelo local (integrado)** / **Servidor externo** / **Apple MLX (en pruebas, Apple Silicon)**), **URL del servidor TTS** y **Grupo de servidores (una URL por línea, opcional)** (un cliente bloqueado por cada trabajador configurado), **Tiempo de espera de llamada externa (s)**.
 - **Dispositivo** (**Automático (el mejor disponible)** / **CUDA GPU 0 (primera)** / **CUDA GPU 1 (segunda)** / **CPU**; `mps` se puede configurar en `config.json`), **Idioma del TTS**.
-- **Trabajadores en paralelo**, **Semilla del lote**, **Compilar el códec**, **Optimizar el orden de los lotes**.
-- **Subdivisión de lotes** con **Tamaño mínimo del sublote** y **Relación de longitud**; **Máx. de elementos por lote**;
+- **Trabajadores en paralelo**, **Semilla del lote**.
+
+**Audio y tiempos** (activa **Ajustes expertos** en la barra lateral):
+
+- **Pausa al cambiar de hablante (ms)** y **Pausa del mismo hablante (ms)**.
+- En **Renderizado y lotes locales avanzados**: **Compilar el códec**, **Optimizar el orden de los lotes**,
+  **Subdivisión de lotes** con **Tamaño mínimo del sublote** y **Relación de longitud**, **Máx. de elementos por lote** y
   **Máx. de tokens nuevos**.
-- **Pausa al cambiar de hablante (ms)** y **Pausa del mismo hablante (ms)** (en **Audio y tiempos**).
 
 **Generación, Estrategia de guion y Estudio de prompts** (activa **Ajustes expertos** en la barra lateral):
 
@@ -403,7 +407,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
   **Mín. P**, **Penalización de presencia**, **Tokens prohibidos**, **Combinar líneas de narrador consecutivas**.
 - Tres pasadas:
   - **Paso 1: texto por solicitud** (3,000 caracteres por defecto);
-  - **Step 1: dialogue detection** (Auto / Quote marks only / Model only);
+  - **Paso 1: detección de diálogo** (**Comillas primero, modelo para el resto** / **Solo comillas** / **Consciente de comillas** / **Solo modelo**);
   - **Proporción de salida de segmentación**;
   - **Paso 2: líneas por solicitud** (25 por defecto);
   - **Paso 2: texto adicional alrededor de cada solicitud** (2,000 por defecto: el bloque circundante de `michel2_full`;
@@ -413,7 +417,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 - Desplegable **Preajuste de prompt del paso 2 (atribución de hablantes)** (cada opción empieza por el nombre de variante usado en
   RECIPES), con **Prompt de sistema**, **Instrucción del usuario** (el pipeline rellena
   `{roster}` y `{batch}`) y **Ejemplo práctico** como texto editable.
-  - Guardar como preajuste y eliminar selección.
+  - **Guardar preajuste y configuración** y **Eliminar preajuste y guardar configuración**.
   - **Lo que verá el modelo** muestra los mensajes exactos que enviaría la pasada 2.
   - **Restablecer los valores predeterminados** recarga los archivos `default_prompts_*.txt` sin reiniciar.
 - **Prompt de sistema de revisión** y **Plantilla de prompt de usuario de revisión**.
@@ -451,7 +455,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 - **Revisar el guion (opcional)**, revisión con contexto (`+/- N`) con una **Ventana de contexto**,
   **Buscar apodos** y **Editar alias**.
   - La revisión por lotes ofrece **Descubrir primero los apodos** y doble pasada (hacia delante y hacia atrás), y luego **Iniciar la revisión por lotes**.
-- **Guiones guardados**: **Guardar el actual**, cargar, previsualizar reparaciones de contenido y hablantes,
+- **Guiones guardados**: **Guardar el actual**, **Auditar**, **Cargar** y
   borrar.
 - Revisión de etiquetas de hablante: previsualiza desacuerdos de referencias guardadas sin llamadas al modelo;
   revisa explícitamente las sugerencias acotadas y guarda a mano los alias protegidos.
@@ -691,7 +695,7 @@ En el orden en que los encuentras en la app:
     un modelo alojado anota.
   - Un **transporte manual** donde tú eres el modelo: la app escribe cada solicitud en un
     archivo y espera tu respuesta.
-- **Detección de diálogo de la pasada 1**: Auto / Quote marks only / Model only.
+- **Detección de diálogo de la pasada 1**: Comillas primero, modelo para el resto / Solo comillas / Consciente de comillas / Solo modelo.
 - **Progreso de la pestaña Script**: una línea de actividad que dice qué espera la ejecución, los reintentos por
   intento y una estimación del tiempo restante del propio pipeline; además de Start over, Save
   snapshot y un botón Pause que se muestra en gris en Windows en lugar de fallar en cada
@@ -915,12 +919,12 @@ se indique otra cosa:
 | Qwen3-14B Q4_K_M en llama.cpp, totalmente en la tarjeta | unos 32 tokens/s |
 | suite completa de pruebas unitarias (CPU, más de 23,000 pruebas) | se ejecuta en 6 fragmentos de CI |
 
-**Ajustes de lote:** sube Parallel Workers tanto como permita la memoria, Sub-batching activado y
-Compile Codec activado para libros largos (calentamiento de 30-60 s, luego decodificación 3-4× más rápida). Medido en la
+**Ajustes de lote:** sube **Trabajadores en paralelo** tanto como permita la memoria, con **Subdivisión de lotes** y
+**Compilar el códec** activados para libros largos (calentamiento de 30-60 s, luego decodificación 3-4× más rápida). Medido en la
 RX 9070 XT (48 líneas, CustomVoice, ruta de lote de producción, códec sin compilar), la velocidad seguía
 subiendo con 16:
 
-| Parallel Workers | 1 | 2 | 4 | 8 | 16 |
+| Trabajadores en paralelo | 1 | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
 | × tiempo real | 1.20 | 1.56 | 2.24 | 2.78 | 3.93 |
 | VRAM máxima (torch) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
@@ -1097,14 +1101,14 @@ prueba de nuevo; `download_model.py` obtiene los pesos fuera de la app.
 
 ### La generación por lotes es lenta
 
-- Activa Compile Codec y Sub-batching, y sube Parallel Workers tanto como permita la memoria
+- Activa **Compilar el códec** y **Subdivisión de lotes**, y sube **Trabajadores en paralelo** tanto como permita la memoria
   de tu GPU. El primer lote incluye la carga del modelo y el calentamiento de compilación.
 - Un LLM en la misma tarjeta reduce a la mitad lo que el TTS puede usar. Si usas un LLM alojado, márcalo como
   no presente en esta GPU.
 
 ### Sin memoria
 
-Baja Parallel Workers y Max Items/Batch. La comprobación de memoria se niega a iniciar un lote que
+Baja **Trabajadores en paralelo** y **Máx. de elementos por lote**. La comprobación de memoria se niega a iniciar un lote que
 no cabe, así que un error de falta de memoria a mitad de una ejecución normalmente significa que otro
 proceso tomó la tarjeta después de la comprobación.
 
@@ -1124,7 +1128,7 @@ archivo de 428 bytes significa que la app se está ejecutando fuera de `app/env`
 ### Caracteres corruptos o faltantes en el texto
 
 La reparación de la fuente al subir corrige problemas de codificación habituales. Para un libro que sigue mostrando `â€™`,
-ejecuta la vista previa de reparación desde Saved Scripts. El kana pictográfico y otros caracteres
+corrige la línea en **4. Editor de líneas**. El kana pictográfico y otros caracteres
 impronunciables se eliminan deliberadamente antes del TTS (objetivo 5.1).
 
 ### Un libro guardado no se abre después de un fallo

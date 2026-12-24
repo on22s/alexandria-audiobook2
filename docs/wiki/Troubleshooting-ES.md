@@ -102,7 +102,7 @@ En Windows la app no puede suspender el proceso worker, así que Pausar está de
 
 - La lista de reparto se lleva de solicitud en solicitud para que los nombres sean consistentes.
 - Usa **Buscar apodos** y **Editar alias** para que distintos nombres de una misma persona compartan una voz.
-- Puedes corregir los nombres a mano en el Editor, o con la reparación de hablantes de **Guiones guardados**.
+- Puedes corregir los nombres a mano en el Editor.
 
 ### Ninguna API
 
@@ -226,7 +226,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 ### Caracteres corruptos en el texto
 
 - La reparación de subidas corrige problemas de codificación habituales.
-- Si un libro sigue mostrando `â€™`, ejecuta la vista previa de reparación desde Saved Scripts.
+- Si un libro sigue mostrando `â€™`, corrige la línea en **4. Editor de líneas**.
 - Asegúrate de que los archivos de entrada son UTF-8.
 - El kana pictográfico y otros caracteres impronunciables se eliminan antes del TTS a propósito.
 

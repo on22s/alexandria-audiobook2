@@ -66,7 +66,7 @@ Desactivar la división por ratio de longitud sigue respetando los topes de memo
 
 | ajuste (Setup) | por defecto | significado |
 |---|---|---|
-| Sub-batching | activado | divide los lotes por longitud |
+| Subdivisión de lotes | activado | divide los lotes por longitud |
 | Min Sub-batch Size | 4 | mínimo antes de una división por ratio de longitud; los topes y las semillas pueden dividir grupos más pequeños |
 | Length Ratio | 5 | el ratio máximo permitido entre el más largo y el más corto |
 
@@ -75,20 +75,20 @@ Desactivar la división por ratio de longitud sigue respetando los topes de memo
 
 ## Ajuste
 
-**Haz clic primero en Auto-Configure.** Lee la memoria de tu GPU y fija los ajustes de lote a partir de
+**Haz clic primero en Configuración automática.** Lee la memoria de tu GPU y fija los ajustes de lote a partir de
 mediciones en una RX 9070 XT (el modelo por sí solo ocupa unos 4.2 GB; los lotes de 4, 8 y 16 líneas
 llegan a unos 7.3, 9.6 y 11.8 GB).
 
 | ajuste | qué hace |
 |---|---|
 | TTS Mode | `local` es necesario para el renderizado por lotes |
-| Parallel Workers | el tamaño de lote para el renderizado local; Auto-Configure fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
-| Max Items/Batch | un tope de líneas por lote |
-| Compile Codec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |
-| Sub-batching | activado: reduce el desperdicio por relleno |
+| Trabajadores en paralelo | el tamaño de lote para el renderizado local; Configuración automática fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
+| Máx. de elementos por lote | un tope de líneas por lote |
+| Compilar el códec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |
+| Subdivisión de lotes | activado: reduce el desperdicio por relleno |
 
 Alexandria upstream midió recuentos de workers mayores (20-60) en una RX 7900 XTX de 24 GB. Esos
-números no se volvieron a medir en este fork; empieza por Auto-Configure y sube el valor solo
+números no se volvieron a medir en este fork; empieza por Configuración automática y sube el valor solo
 si la memoria lo permite.
 
 ### Benchmarks de upstream (RX 7900 XTX, 24 GB, ROCm 6.3)

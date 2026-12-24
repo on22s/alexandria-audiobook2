@@ -39,7 +39,7 @@ Necesitas **30-120 clips de audio cortos** (de 2-10 segundos cada uno) de la voz
 #### Paso 3: entrena el adaptador LoRA
 
 1. Abre **Avanzado** y ve a **Entrenamiento**.
-2. Selecciona tu conjunto de datos en **Configuración del entrenamiento**.
+2. En **Configuración del entrenamiento**, escribe el **Nombre del adaptador** y selecciona tu conjunto de datos.
 3. Los valores por defecto de la interfaz son **Épocas** 5, **Tasa de aprendizaje** `1e-6`, **Tamaño de lote** 1, **Rango de LoRA** 32, **Alpha de LoRA** 128 y **Pasos de acumulación de gradiente** 8. Abre **Ajuste del entrenamiento** para ajustar **Tasa de aprendizaje**, **Tamaño de lote**, **Rango de LoRA**, **Alpha de LoRA** y **Pasos de acumulación de gradiente**. Para un primer entrenamiento con unas 60 muestras, prueba:
    - **Épocas:** 9-10
    - **Tasa de aprendizaje:** `1e-6` (valor por defecto de la app)

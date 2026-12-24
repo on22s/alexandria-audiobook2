@@ -12,12 +12,12 @@ una instrucción de interpretación para la voz.
 2. **Generar guion anotado** ejecuta tres pasadas sobre el texto:
    1. **Split** — divide el texto en narración y líneas habladas. Setup → **Step 1:
       dialogue detection** elige cómo:
-      - **Auto** (recomendado): usa las comillas cuando dividen claramente un fragmento y
+      - **Comillas primero, modelo para el resto** (recomendado): usa las comillas cuando dividen claramente un fragmento y
         pasan una comprobación; si no, pregunta al modelo. Todos los resultados publicados usaron esto.
-      - **Quote marks only**: nunca pregunta al modelo.
-      - **Quote-aware**: como las comillas, pero los términos entrecomillados dentro de la narración se quedan
+      - **Solo comillas**: nunca pregunta al modelo.
+      - **Consciente de comillas**: como las comillas, pero los términos entrecomillados dentro de la narración se quedan
         como narración.
-      - **Model only**: pregunta siempre al modelo.
+      - **Solo modelo**: pregunta siempre al modelo.
    2. **Attribute** — da a cada línea hablada un hablante de la lista de reparto del libro, usando el
       texto circundante.
    3. **Instrucción** — escribe una instrucción de interpretación para cada línea.
@@ -211,7 +211,7 @@ los marcadores `{roster}` y `{batch}`.
 
 Para cambiarlos:
 
-- **En Setup**: elige la variante del prompt de atribución, edita el texto y **Save as preset**.
+- **En Setup**: elige la variante del prompt de atribución, edita el texto y haz clic en **Guardar preajuste y configuración**.
   Los presets sobreviven a los reinicios. `michel2_full` es el valor por defecto. `michel2_spoken`, que pregunta solo
   por las líneas habladas, puntuó 70.1% frente a 63.6% en Qwen3-14B sin adaptador (un conjunto
   local de referencia de tres libros) con unas 3× menos tiempo en el paso 2 ([detalles](../features/spoken-only-attribution.md)).

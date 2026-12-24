@@ -39,7 +39,7 @@ You need **30-120 short audio clips** (2-10 seconds each) of the voice you want 
 #### Step 3: Train the LoRA adapter
 
 1. Open **Advanced** and go to **Training**.
-2. Select your dataset under **Training Configuration**.
+2. Under **Training Configuration**, enter an **Adapter Name** and select your dataset.
 3. The UI defaults are **Epochs** 5, **Learning Rate** `1e-6`, **Batch Size** 1, **LoRA Rank** 32, **LoRA Alpha** 128, and **Grad Accum Steps** 8. Open **Training tuning** to adjust **Learning Rate**, **Batch Size**, **LoRA Rank**, **LoRA Alpha**, and **Grad Accum Steps**. For a first training run with about 60 samples, try:
    - **Epochs:** 9 to 10
    - **Learning Rate:** `1e-6` (the app's default)

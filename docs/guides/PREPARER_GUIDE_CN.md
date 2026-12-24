@@ -88,7 +88,7 @@ Preparer 会：
 
 1. 在 Alexandria 的 Web UI 里打开**高级**菜单，进入**训练**页。
 2. 点击**上传 ZIP**，直接选择 `alexandria_dataset.zip`（不要解压）。
-3. 在**训练配置**下选择上传好的数据集，然后点击**开始训练**。
+3. 在**训练配置**下填写**适配器名称**，选择上传好的数据集，然后点击**开始训练**。
 
 ---
 
@@ -426,7 +426,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 1. **校验输入**——检查音频文件和模型是否存在
 2. **加载音频**——按原生采样率只读一次，重采样到 16 kHz（给 ASR）和 24 kHz（给输出）
-3. **把 24 kHz 落盘**——写出 `dataset_temp/audio_24k.wav` 并释放内存
+3. **把 24 kHz 落盘**——写出 `dataset_temp/audio_24k_scratch.wav` 并释放内存
 4. **转写音频**（Wav2Vec2 → IFW → WhisperX-CPU）：
    - Wav2Vec2 以 30 秒为单位处理音频，重叠 3 秒
    - 每个分块用 `output_word_offsets=True` 解码，得到真正的 CTC 帧对齐
@@ -571,7 +571,7 @@ Error: Model file not found: ...
 - 如果你无论如何都想强制从头开始，手动删掉 `dataset_temp/`，或者不加 `--resume`。
 
 ### 磁盘空间不足
-- 用 `du -sh dataset_temp/ dataset_temp/audio_24k.wav` 检查。
+- 用 `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav` 检查。
 - 腾出空间，然后用 `--resume` 重跑。
 
 ### 超大 WAV（>4 GiB）——文件头报出的时长很小
