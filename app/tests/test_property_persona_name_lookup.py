@@ -211,7 +211,7 @@ def _sound_map(voices: dict, speakers: list[str]) -> dict[str, object]:
     for s in speakers:
         try:
             out[s] = tts.get_voice_sound(voices, s, 0)
-        except Exception as exc:
+        except (AppError, tts.VoiceAliasResolutionError, ValueError, KeyError, TypeError) as exc:
             out[s] = f"ERR:{type(exc).__name__}"
     return out
 
@@ -311,10 +311,8 @@ def _run_workflow_book(
                 if row["name"] not in before_cfg and cfg.get("seed") is None:
                     echo.setdefault("character_style", "")
                     echo["seed"] = "-1"
-                try:
+                with contextlib.suppress(ValueError, TypeError):
                     payload[row["name"]] = rv.VoiceConfigItem.model_validate(echo)
-                except Exception:
-                    continue
             return payload
 
         user_split_book = _is_book_split(initial_voices, speakers)

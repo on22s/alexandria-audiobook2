@@ -509,7 +509,7 @@ app/routers/voicelab.py	BLE001	f2f6f0a315930ca4	_run - Boundary reports failure 
 app/routers/voicelab.py	BLE001	518118b293c03a97	_safe_config_summary - Boundary reports failure or records an unavailable result.
 app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
-app/routers/voices.py	B904	48df764f5376bdb1 f08e515f38152190 787eb6ba30a763c6	Preserve exception chains and existing error reporting.
+app/routers/voices.py	B904	48df764f5376bdb1 787eb6ba30a763c6	Preserve exception chains and existing error reporting.
 app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
 app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
