@@ -118,6 +118,10 @@ class PreparerLlamaStartupTests(unittest.TestCase):
                 self.assertEqual("synthetic", report.get("torch"), report)
                 self.assertIs(expected, report.get("deps", {}).get("llama_cpp"), report)
 
+    def test_a_llama_cpp_that_hangs_counts_as_broken(self):
+        with patch.object(voicelab.subprocess, "run", side_effect=subprocess.TimeoutExpired("python", 20)):
+            self.assertEqual((False, "import timed out after 20s"), voicelab._probe_llama_cpp(sys.executable))
+
     def test_voicelab_non_profile_stages_skip_llama_probe_and_profile_reports_cause(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

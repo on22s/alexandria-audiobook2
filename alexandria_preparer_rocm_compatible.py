@@ -546,7 +546,8 @@ def _is_mp3_without_duration_header(path) -> bool:
             if len(head) >= 8 and head[4:8] == b"ftyp":
                 return False
             offset = 0
-            if len(head) == 10 and head[:3] == b"ID3":
+            # Some taggers put a second ID3v2 tag in front of the first one.
+            while len(head) == 10 and head[:3] == b"ID3":
                 size = (
                     ((head[6] & 0x7F) << 21)
                     | ((head[7] & 0x7F) << 14)
@@ -554,7 +555,9 @@ def _is_mp3_without_duration_header(path) -> bool:
                     | (head[9] & 0x7F)
                 )
                 footer = 10 if (head[5] & 0x10) else 0
-                offset = 10 + size + footer
+                offset += 10 + size + footer
+                handle.seek(offset)
+                head = handle.read(10)
             handle.seek(offset)
             chunk = handle.read(2048).lstrip(b"\x00")
     except OSError:
@@ -566,9 +569,36 @@ def _is_mp3_without_duration_header(path) -> bool:
     return not any(marker in chunk[:1500] for marker in (b"Xing", b"Info", b"VBRI"))
 
 
+# A stream written through a pipe, or joined Ogg files, has no length in its
+# header. libsndfile then reports 2^63-1 frames. No recording lasts a year.
+UNKNOWN_LENGTH_SECONDS = 365 * 24 * 3600
+
+
+def get_declared_wav_duration(path, info) -> float:
+    """Return the seconds that a RIFF WAV's data chunk declares, or 0 when it declares nothing usable.
+
+    libsndfile shortens info.duration to the bytes on disk, which hides a cut file.
+    """
+    bytes_per_sample = {'PCM_U8': 1, 'PCM_16': 2, 'PCM_24': 3, 'PCM_32': 4, 'FLOAT': 4, 'DOUBLE': 8}.get(info.subtype)
+    if info.format not in ('WAV', 'WAVEX') or not bytes_per_sample or not _is_riff_wav(path):
+        return 0.0
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(12)
+            while len(header := stream.read(8)) == 8:
+                size = int.from_bytes(header[4:], "little")
+                if header[:4] == b"data":
+                    # Writers to a pipe put a placeholder of 2 or 4 GiB here.
+                    return 0.0 if size >= 0x7FFFF000 else size / (info.samplerate * info.channels * bytes_per_sample)
+                stream.seek(size + size % 2, 1)
+    except OSError:
+        pass
+    return 0.0
+
+
 def warn_if_audio_is_cut(expected_seconds, decoded_seconds, src_path=None):
     """Say when decoding read clearly less audio than the file header promises."""
-    if not expected_seconds or expected_seconds <= 0:
+    if not expected_seconds or not 0 < expected_seconds < UNKNOWN_LENGTH_SECONDS:
         return
     if src_path is not None and _is_mp3_without_duration_header(src_path):
         return
@@ -645,7 +675,7 @@ def validate_inputs(args):
             )
             return true_dur
         logger.info(f"Audio file: {info.samplerate}Hz, {info.duration:.2f}s, {info.channels}ch")
-        return info.duration
+        return max(info.duration, get_declared_wav_duration(args.audio, info))
     except (sf.LibsndfileError, OSError, RuntimeError, ValueError) as sf_err:
         try:
             samplerate, duration, channels = _probe_audio_with_ffprobe(args.audio)
@@ -3835,7 +3865,8 @@ def main():
             write_json_atomic({
                 "detected_lang": detected_lang,
                 "word_segments": word_segments,
-                "audio_duration": duration_secs
+                "audio_duration": duration_secs,
+                "expected_duration": expected_duration
             }, asr_output_path)
             mark_artifact_complete(temp_dir, run_identity, 'asr', asr_output_path)
 
@@ -4099,6 +4130,10 @@ def main():
             progress.start("Create output dataset")
             _create_zip_dataset(metadata, args.output, val_split=args.val_split, zip_max_files=args.zip_max_files, unique_speakers=unique_speakers)
             progress.complete()
+            # The first warning is hours up in the log, or in the log of an earlier run.
+            with open(asr_output_path, "r", encoding="utf-8") as f:
+                asr_data = json.load(f)
+            warn_if_audio_is_cut(asr_data.get("expected_duration"), asr_data.get("audio_duration"), args.audio)
 
             logger.info("✓ Annotation Phase completed successfully.")
             return 0

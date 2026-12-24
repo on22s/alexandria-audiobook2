@@ -165,10 +165,11 @@ class PreparerM4aInputTests(unittest.TestCase):
                 temp_dir = Path("dataset_temp")
                 temp_dir.mkdir()
                 (temp_dir / "asr_segments.json").write_text(
-                    '{"detected_lang": "en", "word_segments": [{"word": "hello", "start": 0.0, "end": 0.5}]}',
+                    '{"detected_lang": "en", "word_segments": [{"word": "hello", "start": 0.0, "end": 0.5}], '
+                    '"audio_duration": 15.0, "expected_duration": 30.0}',
                     encoding="utf-8",
                 )
-                with patch.object(sys, "argv", [
+                with patch.object(preparer.logger, "warning") as warning, patch.object(sys, "argv", [
                         "preparer", "--audio", str(audio), "--model", str(model),
                         "--output", str(output), "--phase", "annotate", "--resume"]), \
                      patch.object(preparer, "LLAMA_CPP_AVAILABLE", True), \
@@ -188,16 +189,63 @@ class PreparerM4aInputTests(unittest.TestCase):
                 self.assertEqual(1, len(recreated))
                 self.assertEqual((24000, 1), recreated[0][:2])
                 self.assertGreater(recreated[0][2], 1.5)
+                # The user sees at the end of the log, also after a resume, that audio is missing.
+                self.assertIn("Only 15.0s of 30.0s could be read", warning.call_args.args[0])
             finally:
                 os.chdir(old_cwd)
 
     def test_a_cut_m4a_says_how_much_is_missing(self):
-        for expected, decoded, warns in ((30.0, 14.8, True), (30.0, 29.9, False), (0.0, 30.0, False),
+        for expected, decoded, warns in ((30.0, 14.8, True), (30.0, 29.0, False), (0.0, 30.0, False),
                                          (36000.0, 35990.0, False), (36000.0, 30000.0, True)):
             with self.subTest(expected=expected, decoded=decoded), \
                  patch.object(preparer.logger, "warning") as warning:
                 preparer.warn_if_audio_is_cut(expected, decoded)
                 self.assertEqual(warns, warning.called)
+
+    def _get_cut_warnings(self, path, read_seconds):
+        args = SimpleNamespace(audio=str(path), model=str(path), fallback_model=None, source=None, phase="asr")
+        with patch.object(preparer.logger, "warning") as warning:
+            preparer.warn_if_audio_is_cut(preparer.validate_inputs(args), read_seconds, str(path))
+        return [call.args[0] for call in warning.call_args_list]
+
+    def test_good_files_without_a_length_and_with_two_tags_do_not_warn_as_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sr = 44100
+            t = np.arange(8 * sr) / sr
+            noise = np.random.default_rng(7).standard_normal(len(t))
+            ref = root / "ref.wav"
+            sf.write(str(ref), np.concatenate(
+                [np.zeros(2 * sr), 0.2 * np.sin(2 * np.pi * 300 * t) + 0.15 * noise]), sr, subtype="PCM_16")
+
+            def encode(*args):
+                return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(ref), *args, "-"],
+                                      check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout
+
+            tag = b"ID3\x03\x00\x00\x00\x00\x02\x00" + bytes(256)
+            joined = b"".join(encode("-c:a", codec, "-f", "ogg") for codec in ("libvorbis", "libopus"))
+            mp3 = encode("-c:a", "libmp3lame", "-q:a", "4", "-write_xing", "0", "-f", "mp3")
+            cases = {"piped.flac": (encode("-f", "flac"), 10.0), "piped.wav": (encode("-f", "wav"), 10.0),
+                     "joined.ogg": (joined, 20.0), "two_tags.mp3": (tag + tag + mp3, 10.0)}
+            for name, (data, seconds) in cases.items():
+                with self.subTest(name=name):
+                    path = root / name
+                    path.write_bytes(data)
+                    self.assertEqual([], self._get_cut_warnings(path, seconds))
+
+    def test_a_cut_wav_says_how_much_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for subtype in ("PCM_16", "PCM_24", "FLOAT"):
+                with self.subTest(subtype=subtype):
+                    whole, cut = root / "whole.wav", root / "cut.wav"
+                    sf.write(str(whole), np.zeros((30 * 8000, 2)), 8000, subtype=subtype)
+                    data = whole.read_bytes()
+                    cut.write_bytes(data[:len(data) // 2])
+                    self.assertEqual([], self._get_cut_warnings(whole, 30.0))
+                    warnings = self._get_cut_warnings(cut, sf.info(str(cut)).duration)
+                    self.assertEqual(1, len(warnings))
+                    self.assertIn("of 30.0s could be read", warnings[0])
 
     def test_good_vbr_mp3_without_xing_ogg_and_m4a_edit_list_do_not_warn_as_cut(self):
         with tempfile.TemporaryDirectory() as tmp:

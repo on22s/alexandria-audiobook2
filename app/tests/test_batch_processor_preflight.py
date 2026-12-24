@@ -703,21 +703,53 @@ class BatchProcessorPreflightTests(unittest.TestCase):
             self.assertTrue((work_dir / "asr_segments.json").is_file())
 
             # 3. Different book (book_b) after interrupted book_a without --force:
-            #    refused before it starts, with a message that names book_a. Its work stays.
+            #    book_a's work is kept in its own folder, and book_b is made.
+            before = (work_dir / "asr_segments.json").read_bytes()
+            kept = Path(batch.get_kept_work_dir(str(work_dir), str(book_a.resolve())))
             proc_other = batch.BatchProcessor(str(self.model), skip_disk_check=True)
-            cmd_other = run_with_real_manifest(proc_other, book_b)
-            self.assertIsNone(cmd_other)
-            self.assertEqual([], proc_other.results["succeeded"])
-            self.assertIn("book_a.wav", proc_other.results["failed"][0]["reason"])
-            self.assertIn("--force", proc_other.results["failed"][0]["reason"])
-            self.assertTrue((work_dir / "asr_segments.json").is_file())
+            self.assertNotIn("--resume", run_with_real_manifest(proc_other, book_b))
+            self.assertEqual(1, len(proc_other.results["succeeded"]))
+            self.assertEqual(before, (kept / "asr_segments.json").read_bytes())
 
             # 4. Resuming the interrupted book_a without --force: passes --resume -> succeeds.
             proc_resume = batch.BatchProcessor(str(self.model), skip_disk_check=True)
-            cmd_resume = run_with_real_manifest(proc_resume, book_a)
+            cmd_resume = run_with_real_manifest(proc_resume, Path("book_a.wav"))  # also with a relative path
             self.assertIn("--resume", cmd_resume)
             self.assertEqual(1, len(proc_resume.results["succeeded"]))
             self.assertEqual([], proc_resume.results["failed"])
+
+            self.assertFalse(kept.exists())
+
+            #    A book that fails for good after its transcription never stops another
+            #    one, in this run or the next, and its work stays.
+            for _run in range(2):
+                run_with_real_manifest(batch.BatchProcessor(str(self.model), skip_disk_check=True),
+                                       book_a, keep_temp=True)
+                proc_after_bad = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+                self.assertNotIn("--resume", run_with_real_manifest(proc_after_bad, book_b))
+                self.assertEqual(1, len(proc_after_bad.results["succeeded"]))
+                self.assertEqual(before, (kept / "asr_segments.json").read_bytes())
+            batch.ensure_own_work_restored(str(work_dir), str(book_a.resolve()))
+
+            #    It is refused, and nothing moves, while another run owns the folder, when the
+            #    folder is a link, or when the kept folder already holds work.
+            def refuse_book_b(message):
+                proc_refused = batch.BatchProcessor(str(self.model), skip_disk_check=True)
+                self.assertIsNone(run_with_real_manifest(proc_refused, book_b))
+                self.assertIn(message, proc_refused.results["failed"][0]["reason"])
+                self.assertIn("book_a.wav", proc_refused.results["failed"][0]["reason"])
+                self.assertEqual(before, (work_dir / "asr_segments.json").read_bytes())
+
+            with patch.object(batch, "acquire_run_lock", side_effect=run_manifest.RunStateError("Another run")):
+                refuse_book_b("Another run")
+            with patch.object(batch, "is_link_or_junction", return_value=True):
+                refuse_book_b("is a link")
+            kept.mkdir()
+            (kept / "metadata.jsonl").write_text("{}\n", encoding="utf-8")
+            refuse_book_b("holds work too")
+            self.assertTrue((kept / "metadata.jsonl").is_file())
+            (kept / "metadata.jsonl").unlink()
+            kept.rmdir()
 
             # 5. Interrupted book_a followed by book_b WITH --force: logs warning before discarding.
             run_with_real_manifest(
@@ -743,7 +775,7 @@ class BatchProcessorPreflightTests(unittest.TestCase):
             # 7. Clips, metadata, or finished ASR without a manifest (runs from
             #    before #707) or with a damaged/odd manifest are never deleted without --force.
             for manifest in (None, "", '{"identity": "x", "artifacts": {}}'):
-                for work_file in ("metadata.jsonl", "sample_00000.wav", "asr_segments.json"):
+                for work_file in ("metadata.jsonl", "sample_00000.wav", "asr_segments.json", "enriched_segments.json"):
                     with self.subTest(manifest=manifest, work_file=work_file):
                         if work_dir.exists():
                             for child in work_dir.iterdir():
@@ -756,6 +788,10 @@ class BatchProcessorPreflightTests(unittest.TestCase):
                         self.assertIsNone(run_with_real_manifest(proc_old, book_b))
                         self.assertEqual(1, len(proc_old.results["failed"]))
                         self.assertTrue((work_dir / work_file).is_file())
+
+            #    A folder that can't be listed may hold work.
+            with patch.object(batch.os, "scandir", side_effect=PermissionError("denied")):
+                self.assertTrue(batch.get_unfinished_work(work_dir)[0])
 
             # 8. An odd or damaged manifest with no clips, metadata, or finished
             #    ASR must not block the next good book without --force.
