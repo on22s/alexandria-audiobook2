@@ -12,7 +12,7 @@ import contextlib
 from pathlib import Path
 from book_state_transaction import (ensure_book_state, apply_book_state_locked,
                                     get_book_operation_token, get_book_snapshot,
-                                    BookTransactionError,
+                                    BookTransactionError, raise_if_saved_book_journal_invalid,
                                     BookJournalMigrationRequired,
                                     BookJournalPublicationUncertain, BookExchangeDiverged)
 from publication_source import (get_publication_source_path, get_publication_source_capture,
@@ -222,6 +222,7 @@ def _list_saved_scripts_sync():
         with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR, recover=False):
             return _build_saved_scripts_list()
     except (OSError, ValueError, TypeError) as error:
+        raise_if_saved_book_journal_invalid(SCRIPTS_DIR)
         raise HTTPException(status_code=409, detail=(
             "Saved books could not be read. Complete any pending library recovery "
             "before refreshing the list. No recovery was attempted.")) from error

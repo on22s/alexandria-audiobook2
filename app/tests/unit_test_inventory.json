@@ -11803,6 +11803,7 @@
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_every_journal_fault_gets_a_text_and_no_path"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_only_the_named_tasks_start_beside_a_damaged_journal"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_the_book_is_asked_before_the_gpu_mutex_is_taken"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_the_saved_books_admission_keeps_its_options_and_the_cause"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_the_sentence_names_the_book_whose_record_is_stuck"
   ]
   , "test_issue_3884_damaged_journal_startup": [

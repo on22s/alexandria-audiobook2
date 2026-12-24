@@ -146,26 +146,64 @@ class TaskDoorTests(unittest.TestCase):
     def test_the_sentence_names_the_book_whose_record_is_stuck(self):
         client = TestClient(app_module.app, raise_server_exceptions=False)
         scripts = self.root / "scripts"
-        for module in (core, scripts_library):
+        for module in (core, script, scripts_library):
             patcher = patch.object(module, "SCRIPTS_DIR", str(scripts))
             patcher.start()
             self.addCleanup(patcher.stop)
         patcher = patch.object(scripts_library, "DATA_DIR", str(self.root))
         patcher.start()
         self.addCleanup(patcher.stop)
+        saved = ("saved books", "scripts/" + books.JOURNAL, "delete nothing")
+        uploads = patch.object(script, "UPLOADS_DIR", str(self.root / "uploads"))
+        uploads.start()
+        self.addCleanup(uploads.stop)
+        (self.root / "uploads").mkdir(exist_ok=True)
+        bodies = {"/api/review_script/batch/start": {"script_names": ["demo"]},
+                  "/api/generate_script/batch/start": {"tasks": [{"filename": "new.txt"}]}}
+        (self.root / "uploads" / "new.txt").write_text("A new book.", encoding="utf-8")
         for folder, url, words in (
+                (scripts, "/api/review_script/batch/start", saved),
+                (scripts, "/api/generate_script/batch/start", saved),
                 (self.root, "/api/scripts/demo/preflight", ("active book", "Home page")),
-                (scripts, "/api/scripts/demo/preflight", ("saved books", "scripts/" + books.JOURNAL, "delete nothing"))):
+                (scripts, "/api/scripts/demo/preflight", saved),
+                (self.root, "/api/speaker_review/preview", ("active book", "Home page")),
+                (scripts, "/api/speaker_review/preview", saved)):
             with self.subTest(folder=folder.name, url=url):
                 (folder / books.JOURNAL).write_bytes(b"{bad")
                 with self.assertLogs("AlexandriaUI", "WARNING"):
-                    detail = client.post(url, json={}).json()["detail"]
+                    detail = client.post(url, json=bodies.get(url, {"reference_name": "demo"})).json()["detail"]
                 (folder / books.JOURNAL).unlink()
                 for word in words:
                     self.assertIn(word, detail)
+        (scripts / books.JOURNAL).write_bytes(b"{bad")
+        with self.assertLogs("AlexandriaUI", "WARNING"):
+            self.assertEqual(books.SavedBookTransactionError.DETAIL, client.get("/api/scripts").json()["detail"])
         for word in ("active book", books.JOURNAL, "Nothing was deleted", "Home page"):
             self.assertIn(word, books.BookTransactionError.DETAIL)
         self.assertNotIn("Home page", books.SavedBookTransactionError.DETAIL)
+
+    def test_the_saved_books_admission_keeps_its_options_and_the_cause(self):
+        scripts = self.root / "scripts"
+        (scripts / books.JOURNAL).write_bytes(b"{bad")
+        with self.assertRaises(books.SavedBookTransactionError) as damaged, \
+                books.ensure_saved_book_state(self.root, scripts):
+            self.fail("A damaged record let the caller in.")
+        self.assertIsInstance(damaged.exception.__cause__, json.JSONDecodeError)
+        (scripts / books.JOURNAL).unlink()
+        fault = books.BookTransactionError("The caller's own.")
+        with self.assertRaises(books.BookTransactionError) as own, books.ensure_saved_book_state(self.root, scripts):
+            raise fault
+        self.assertIs(fault, own.exception)
+        (scripts / books.JOURNAL).write_bytes(b"{bad")
+        with patch.object(books, "recover_book_state_locked") as recover, \
+                self.assertRaisesRegex(ValueError, "Later"), \
+                books.ensure_saved_book_state(self.root, scripts, recover=False, pending_detail="Later"):
+            self.fail("A pending record let the reader in.")
+        recover.assert_not_called()
+        with patch.object(books, "book_operator_locked", side_effect=TimeoutError) as lock, \
+                self.assertRaises(TimeoutError), books.ensure_saved_book_state(self.root, scripts, timeout=0.25):
+            self.fail("A held lock let the caller in.")
+        lock.assert_called_once_with(scripts, timeout=0.25)
 
     def test_a_check_that_was_running_does_not_write_after_the_journal_broke(self):
         manager = ProjectManager(str(self.root))

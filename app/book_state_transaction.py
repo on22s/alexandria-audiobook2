@@ -5418,6 +5418,13 @@ def raise_if_book_journal_invalid(root):
         raise BookTransactionError(str(error) or BookTransactionError.DETAIL) from error
 
 
+def raise_if_saved_book_journal_invalid(scripts_dir):
+    """The same for the saved books. A read or a batch asks this before its own refusal hides the reason."""
+    status, error = get_book_journal_diagnostic(scripts_dir)
+    if status == 'invalid':
+        raise SavedBookTransactionError(str(error) or SavedBookTransactionError.DETAIL) from error
+
+
 def get_admitted_book_root(data_dir):
     """-> the admitted book root for data_dir, without taking the lock (#1660)."""
     return _direct_book_root(data_dir)[0]
@@ -5763,7 +5770,7 @@ def inspect_book_recovery_state(root, *, entry_limit=MAX_LEGACY_CLEANUP_ENTRIES,
 
 
 @contextlib.contextmanager
-def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True):
+def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True, pending_detail=None):
     """Fence saved-book readers against an interrupted parent transaction.
 
     Parent transactions touching saved files must also hold this child lock.
@@ -5772,7 +5779,8 @@ def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True):
     """
     with contextlib.ExitStack() as admission:
         try:
-            admission.enter_context(ensure_book_state(scripts_dir, timeout=timeout, recover=recover))
+            admission.enter_context(ensure_book_state(
+                scripts_dir, timeout=timeout, recover=recover, pending_detail=pending_detail))
         except BookTransactionError as error:
             raise SavedBookTransactionError(str(error)) from error.__cause__
         root = Path(data_dir)
