@@ -68,7 +68,7 @@ class PreparerLlamaStartupTests(unittest.TestCase):
                 self.assertIn(exc_name, import_run.stdout + import_run.stderr)
 
     def test_voice_profiler_preflight_reports_runtime_load_error_without_traceback(self):
-        for exc_name in ("RuntimeError", "OSError"):
+        for exc_name in ("RuntimeError", "OSError", "AttributeError"):
             with self.subTest(exc_name=exc_name), tempfile.TemporaryDirectory() as tmp:
                 stub_root = Path(tmp)
                 _write_llama_stub(
@@ -117,6 +117,52 @@ class PreparerLlamaStartupTests(unittest.TestCase):
                     report = voicelab._probe_voicelab_interpreter(sys.executable, "cpu")
                 self.assertEqual("synthetic", report.get("torch"), report)
                 self.assertIs(expected, report.get("deps", {}).get("llama_cpp"), report)
+
+    def test_voicelab_non_profile_stages_skip_llama_probe_and_profile_reports_cause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_torch_stub(root)
+            for dep in ("speechbrain", "librosa", "peft"):
+                (root / f"{dep}.py").write_text("", encoding="utf-8")
+            _write_llama_stub(root, "raise AttributeError('undefined symbol: llama_new')\n")
+            zips = root / "zips"
+            (zips / "narr").mkdir(parents=True)
+            (zips / "narr" / "a.zip").write_bytes(b"x")
+            (zips / "_deduped").mkdir(parents=True)
+            (zips / "_deduped" / "narr.zip").write_bytes(b"x")
+            model = root / "model.gguf"
+            model.write_bytes(b"x")
+            cfg = {"zips_dir": str(zips), "rocm_python": sys.executable, "profiler_model": str(model), "epub_dirs": []}
+            path = str(root) + os.pathsep + os.environ.get("PYTHONPATH", "")
+            with patch.dict(os.environ, {"PYTHONPATH": path}), \
+                 patch.object(voicelab, "DATA_DIR", str(root)), \
+                 patch.object(voicelab, "_probe_llama_cpp", wraps=voicelab._probe_llama_cpp) as llama_probe:
+                non_profile = voicelab._build_voicelab_preflight(
+                    voicelab.VoiceLabRequest(zips_dir=str(zips), stages=["quality", "dedup", "train", "evaluate"], device="cpu"),
+                    cfg,
+                )
+                self.assertTrue(non_profile["ready"], non_profile["blockers"])
+                llama_probe.assert_not_called()
+
+                profile = voicelab._build_voicelab_preflight(
+                    voicelab.VoiceLabRequest(zips_dir=str(zips), stages=["profile"], device="cpu"),
+                    cfg,
+                )
+                self.assertFalse(profile["ready"])
+                llama_probe.assert_called_once()
+                msg = " ".join(b["message"] for b in profile["blockers"])
+                self.assertIn("llama_cpp", msg)
+                self.assertIn("AttributeError", msg)
+
+    def test_profiler_preflight_tolerates_atexit_stdout_noise(self):
+        fake = subprocess.CompletedProcess(
+            ["python"], 0,
+            stdout='{"status": "passed", "errors": [], "warnings": []}\nggml: bye\n',
+            stderr="",
+        )
+        with patch.object(voicelab.subprocess, "run", return_value=fake):
+            report = voicelab._run_profiler_preflight(["python", "voice_profiler.py"], {})
+        self.assertEqual("passed", report.get("status"))
 
 
 if __name__ == "__main__":

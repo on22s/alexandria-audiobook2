@@ -106,12 +106,22 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
     except OSError as e:
         raise HTTPException(status_code=400, detail=f"Voice profiler preflight could not start: {e}")
     lines = [line for line in result.stdout.splitlines() if line.strip()]
-    try:
-        report = json.loads(lines[-1]) if lines else {}
-    except json.JSONDecodeError:
-        report = {}
+    report = {}
+    for line in reversed(lines):
+        try:
+            candidate = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict) and "status" in candidate:
+            report = candidate
+            break
     if result.returncode or report.get("status") != "passed":
-        detail = "; ".join(report.get("errors", [])) or result.stderr.strip() or "unknown preflight failure"
+        exit_hint = (
+            f"process crashed with signal {-result.returncode}" if result.returncode < 0
+            else f"process exited with code {result.returncode}" if result.returncode > 0
+            else "unknown preflight failure"
+        )
+        detail = "; ".join(report.get("errors", [])) or result.stderr.strip() or exit_hint
         raise HTTPException(status_code=400, detail=f"Voice profiler is not ready: {detail}")
     return report
 
@@ -156,20 +166,29 @@ class VoiceLabRequest(BaseModel):
         return normalize_device(value) if value is not None else None
 
 
-def _can_import_llama_cpp(rocm_python: str) -> bool:
-    """Load llama_cpp in a child of its own.
-
-    A library that crashes or loads slowly must not hide the Torch report, because
-    most stages don't use llama_cpp. After a timeout the profiler's own check decides.
-    """
+def _probe_llama_cpp(rocm_python: str) -> tuple[bool, str | None]:
+    """Load llama_cpp in a child of its own so crashes/hangs never hide Torch."""
     try:
-        return subprocess.run([rocm_python, "-c", "import llama_cpp"], capture_output=True,
-                              timeout=20, check=False, env=_rocm_env(rocm_python)).returncode == 0
+        result = subprocess.run(
+            [rocm_python, "-c", "import llama_cpp"],
+            capture_output=True, text=True, timeout=20, check=False,
+            env=_rocm_env(rocm_python),
+        )
     except subprocess.TimeoutExpired:
-        return True
+        return False, "import timed out after 20s"
+    except OSError as error:
+        return False, f"check could not start: {get_safe_error(error)}"
+    if result.returncode == 0:
+        return True, None
+    if result.returncode < 0:
+        return False, f"crashed with signal {-result.returncode}"
+    stderr_lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+    detail = get_path_free_text(stderr_lines[-1]) if stderr_lines else f"exited with code {result.returncode}"
+    return False, detail
 
 
-def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
+def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto", *,
+                                check_llama_cpp: bool = True) -> dict:
     """Read Torch/device/dependency state from the interpreter that will run ML stages.
 
     An explicit cuda:N is passed to the subprocess as a validated integer argv
@@ -206,8 +225,11 @@ def _probe_voicelab_interpreter(rocm_python: str, device: str = "auto") -> dict:
                            exit_code=result.returncode, level=logging.WARNING)
             return {}
         report = json.loads(lines[-1])
-        if report.get("deps", {}).get("llama_cpp"):
-            report["deps"]["llama_cpp"] = _can_import_llama_cpp(rocm_python)
+        if check_llama_cpp and report.get("deps", {}).get("llama_cpp"):
+            llama_ok, llama_err = _probe_llama_cpp(rocm_python)
+            report["deps"]["llama_cpp"] = llama_ok
+            if llama_err:
+                report["llama_cpp_error"] = llama_err
         return report
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
         record_failure('voicelab_probe_failed', error, task='voicelab', resource=rocm_python,
@@ -316,7 +338,8 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
     rocm = cfg.get("rocm_python") or ""
     interpreter_ok = bool(rocm and os.path.isfile(rocm) and os.access(rocm, os.X_OK))
     requested_device = request.device or "auto"
-    probe = (_probe_voicelab_interpreter(rocm, requested_device)
+    probe = (_probe_voicelab_interpreter(rocm, requested_device,
+                                         check_llama_cpp="profile" in stages)
              if needs_rocm and interpreter_ok else {})
     if needs_rocm and not interpreter_ok:
         finding(blockers, "interpreter_missing", "Configure an executable ROCm Python interpreter.")
@@ -332,7 +355,12 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
         required_deps.add("llama_cpp")
     missing_deps = sorted(name for name in required_deps if not deps.get(name))
     if missing_deps:
-        finding(blockers, "dependencies_missing", "Missing stage dependencies: " + ", ".join(missing_deps) + ".")
+        llama_err = probe.get("llama_cpp_error")
+        labels = [
+            f"llama_cpp ({llama_err})" if name == "llama_cpp" and llama_err else name
+            for name in missing_deps
+        ]
+        finding(blockers, "dependencies_missing", "Missing stage dependencies: " + ", ".join(labels) + ".")
 
     profiler_model = (request.profiler_model or cfg.get("profiler_model") or "").strip()
     if "profile" in stages and profiler_model and not os.path.isfile(profiler_model):
