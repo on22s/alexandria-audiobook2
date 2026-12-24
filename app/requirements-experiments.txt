@@ -6,15 +6,19 @@
 # installing both files resolves fsspec to exactly 2026.6.0.
 # tools/deptry/deptry_check.py reads this file in its full scan; production code
 # that imports one of these is still reported by the production scan.
-scipy==1.15.3
-scikit-learn==1.7.2
+# 1.15.3 / 1.7.2 have no Python 3.14 wheels. app/requirements.txt pins neither package;
+# in December 2026 it brought 1.18.1 / 1.10.0 on 3.14.
+scipy==1.15.3; python_version < "3.14"
+scipy==1.18.1; python_version >= "3.14"
+scikit-learn==1.7.2; python_version < "3.14"
+scikit-learn==1.10.0; python_version >= "3.14"
 pyarrow==25.0.1
 datasets==5.0.1
 tiktoken==0.13.0
 funasr==1.4.1
 speechmos==0.0.1.1
 # Same pin as the root requirements-preparer.txt (asr_backends.py's VAD).
-silero-vad==6.2.1
+silero-vad==6.3
 # Also in requirements-test.txt for the EPUB fixture tests; the extractor
 # comparisons in app/experiments import them directly.
 beautifulsoup4==4.15.0
