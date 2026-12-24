@@ -1,6 +1,7 @@
         let loraDatasetsRequest = 0;
         let loraModelsRequest = 0;
         const loraDatasetCatalog = new Map();
+        let loraLanguageDataset = '';
 
         function applyTrainingDatasetLanguage(datasetId) {
             const langEl = document.getElementById('lora-language');
@@ -12,13 +13,17 @@
                 hintEl.className = 'form-text small';
                 return;
             }
+            // Only a newly selected dataset sets the language; a refresh keeps the user's choice.
+            const isNewDataset = loraLanguageDataset !== datasetId;
+            loraLanguageDataset = datasetId;
             if (meta.training_language) {
-                langEl.value = meta.training_language;
+                if (isNewDataset) { langEl.value = meta.training_language; }
                 hintEl.className = 'form-text small text-muted';
                 hintEl.textContent = meta.language_source === 'recorded'
                     ? t('training.language.recorded', 'Dataset language: {language}', {language: meta.language || meta.training_language})
                     : t('training.language.detected', 'Detected from transcripts: {language}', {language: meta.language || meta.training_language});
             } else if (meta.language_source === 'uncertain' || meta.language_source === 'conflict') {
+                if (isNewDataset) { langEl.value = ''; }
                 hintEl.className = 'form-text small text-warning';
                 hintEl.textContent = t(
                     'training.language.uncertain',
@@ -153,6 +158,7 @@
             const datasetId = document.getElementById('lora-dataset-select').value;
             if (!name) { showToast(t('training.train.no-name', 'Enter an adapter name.'), 'warning'); return; }
             if (!datasetId) { showToast(t('training.train.no-dataset', 'Select a dataset.'), 'warning'); return; }
+            if (!document.getElementById('lora-language').value) { showToast(t('training.language.uncertain', 'Could not detect this dataset’s language automatically. Confirm the language before starting.'), 'warning'); return; }
 
             const request = {
                 name: name,
