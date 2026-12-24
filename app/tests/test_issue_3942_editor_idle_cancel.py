@@ -44,6 +44,29 @@ class EditorIdleCancelRestoreTests(unittest.TestCase):
                 self.assertEqual(published["audio_path"], after["audio_path"])
                 self.assertTrue((root / published["audio_path"]).is_file())
 
+    def test_idle_cancel_leaves_a_line_that_another_server_changed_meanwhile(self):
+        for change in ({"text": "Edited meanwhile."}, {"status": "done", "audio_path": "voicelines/newer.wav"}):
+            with self.subTest(change), _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+                _publish_proven_row(root, manager)
+                rows = manager.load_chunks()
+                rows[0]["status"] = "generating"
+                manager.save_chunks(rows)
+
+                def compare(project, chunks, change=change):
+                    live = project.load_chunks()
+                    live[0].update(change)
+                    project.save_chunks(live)
+                    return {0: "pending"}
+
+                with patch.object(editor, "DATA_DIR", str(root)), \
+                     patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch.object(editor, "project_manager", manager), \
+                     patch.object(editor, "is_task_running", return_value=False), \
+                     patch("publication_chunks.get_interrupted_chunk_statuses", compare):
+                    self.assertEqual({"status": "not_running", "reset_chunks": 0}, editor._apply_audio_cancel())
+                after = manager.load_chunks()[0]
+                self.assertEqual({"status": "generating", **change}, {key: after[key] for key in {"status": 0, **change}})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11796,10 +11796,14 @@
     "tests.test_issue_3884_book_write_walk.BookWriteWalkTests.test_no_way_in_changes_a_book_with_a_damaged_journal"
     , "tests.test_issue_3884_book_write_walk.BookWriteWalkTests.test_the_same_requests_change_a_healthy_book"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_a_check_that_was_running_does_not_write_after_the_journal_broke"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_a_record_of_an_older_version_refuses_a_task_too"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_a_task_starts_while_another_change_of_the_book_runs"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_an_upload_that_leaves_the_active_book_alone_still_works"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_drift_scores_wait_for_an_export_that_holds_the_book"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_every_journal_fault_gets_a_text_and_no_path"
     , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_only_the_named_tasks_start_beside_a_damaged_journal"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_the_book_is_asked_before_the_gpu_mutex_is_taken"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_the_sentence_names_the_book_whose_record_is_stuck"
   ]
   , "test_issue_3884_damaged_journal_startup": [
     "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_a_folder_that_cannot_be_read_is_not_called_a_damaged_journal"
@@ -11815,6 +11819,7 @@
   ]
   , "test_issue_3942_editor_idle_cancel": [
     "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
+    , "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_leaves_a_line_that_another_server_changed_meanwhile"
   ]
   , "test_issue_3942_stuck_chunk_restore": [
     "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_line_is_done_only_if_a_render_would_make_the_same_take_today"

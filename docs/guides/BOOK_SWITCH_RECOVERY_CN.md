@@ -20,7 +20,7 @@
 
 1. 停止 Alexandria。
 2. 打开它的文件夹。在 Pinokio 中打开 Alexandria 的页面，先点 **Files**，再点 **Open in File Explorer**。如果 Alexandria 的数据放在别的文件夹（`ALEXANDRIA_DATA_DIR`），请打开那个文件夹。
-3. 回到上一级文件夹，把整个 Alexandria 文件夹复制到安全的位置，例如另一块硬盘。如果空间不够，请复制直接位于该文件夹中的所有文件，`scripts`、`voicelines`、`take_history` 和 `uploads` 文件夹，以及名称以 `.book-switch-` 开头的所有文件夹。macOS 和 Linux 会隐藏以点开头的名称。按 Cmd+Shift+.（macOS）或 Ctrl+H（Linux）可以显示它们。
+3. 回到上一级文件夹，把整个 Alexandria 文件夹复制到安全的位置，例如另一块硬盘。如果空间不够，请复制直接位于该文件夹中的所有文件，`scripts`、`voicelines`、`take_history` 和 `uploads` 文件夹，以及名称以 `.book-switch-` 开头的所有文件夹。macOS 和 Linux 会隐藏以英文句点（.）开头的名称。按 Cmd+Shift+.（macOS）或 Ctrl+H（Linux）可以显示它们。
 4. 不要在原文件夹中删除、重命名或移动任何内容，也不要在 Pinokio 中点击 **Reset**。
 5. [提交 issue](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)。说明事务日志已损坏，以及 Alexandria 停止时正在做什么。issue 是公开的：不要附上你的书或复制的文件夹。
 
@@ -97,7 +97,7 @@
 
 ## 恢复命令
 
-在 Alexandria 文件夹的终端里，使用 `app/env` 中的应用 Python 运行。打开终端的方法：
+在 Alexandria 文件夹中打开终端，使用 `app/env` 中应用自带的 Python 运行恢复命令。打开终端的方法：
 
 - **在 Pinokio 中：** 打开 Alexandria 的页面，点击 **Ask AI**，在 **Project Shells** 下选择 **Project Shell**。它会在 Alexandria 文件夹中打开。
 - **在没有 Pinokio 的 Windows 上：** 在文件资源管理器中打开 Alexandria 文件夹，在地址栏输入 `cmd` 并按 Enter。
@@ -114,17 +114,17 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 
 | 命令 | 作用 |
 |---|---|
-| `inspect` | 只读报告：待处理的事务日志、每个文件的预期状态与当前状态、工作文件夹、每个隔离文件夹及其回执，以及任何崩溃残留（`orphaned_staging`、`journal_temporaries`）。加 `--hash` 会哈希每个文件，并报告它持有事务日志的 `old` 字节、`new` 字节，还是 `neither`。仅凭时间戳可能漏掉同样大小的重写：FAT/exFAT 驱动器保留 2 秒精度的时间。`--no-lock` 在应用忙碌时读取，作为尽力而为的快照；它显示的条目可能是正在运行的切换的暂存。 |
+| `inspect` | 只读报告：待处理的事务日志、每个文件的预期状态与当前状态、工作文件夹、每个被移走另存的文件夹（隔离或迁移）及其回执，以及任何崩溃残留（`orphaned_staging`、`journal_temporaries`）。加上 `--hash` 会为每个文件计算哈希，并报告它的内容是事务日志记录的 `old` 字节、`new` 字节，还是 `neither`（新旧都不是）。仅凭时间戳可能漏掉同样大小的重写：FAT/exFAT 驱动器的时间戳精度只有 2 秒。`--no-lock` 会在应用忙碌时读取，得到的是一份尽力而为的快照；它显示的条目可能是某个正在进行的切换暂存的文件。 |
 | `finish` | 立即运行应用所运行的同一套恢复。 |
-| `quarantine --accept-current-files` | 即使书籍文件与事务日志不一致，也按它们当前的样子保留。工作文件夹和事务日志被移走，不删除任何内容，书会打开。在 `inspect` 显示当前文件正是你想要的文件之后使用。 |
-| `migrate-legacy --trust-journal-hashes` | 用于旧版本应用的事务日志（v1），它记录每个文件的哈希但不记录身份。加上该标志后，持有其阶段所记录哈希的文件会被信任。当每个文件都匹配时，工作文件夹和旧日志会被移入 `.book-switch-migration-<hash>-<nonce>/`，书会打开。发布中途被中断的保存两种状态都不匹配：每个不匹配的文件都会被列出，什么也不会移动。 |
+| `quarantine --accept-current-files` | 即使书籍文件与事务日志不一致，也按它们当前的样子保留。工作文件夹和事务日志被移走，不删除任何内容，书会打开。请先运行 `inspect`，确认当前文件正是你要保留的文件，再使用此命令。 |
+| `migrate-legacy --trust-journal-hashes` | 用于旧版本应用的事务日志（v1），它记录每个文件的哈希但不记录身份。加上该标志后，只要文件的内容哈希与该文件所在阶段记录的哈希一致，就会被信任。当每个文件都匹配时，工作文件夹和旧日志会被移入 `.book-switch-migration-<hash>-<nonce>/`，书会打开。发布中途被中断的保存两种状态都不匹配：每个不匹配的文件都会被列出，什么也不会移动。 |
 
-常用选项：`--json` 打印一个 JSON 对象，`--data-dir DIR` 指定数据文件夹（默认是应用自己的：`ALEXANDRIA_DATA_DIR`，否则是 Alexandria 文件夹），`--wait SECONDS` 等待另一个书籍操作结束。不加 `--wait` 时，忙碌的应用会立即被报告，而不是挂起。
+常用选项：`--json` 打印一个 JSON 对象，`--data-dir DIR` 指定数据文件夹（默认使用应用自己的数据文件夹：优先取 `ALEXANDRIA_DATA_DIR`，未设置时使用 Alexandria 文件夹），`--wait SECONDS` 等待另一个书籍操作结束。不加 `--wait` 时，如果应用正忙，命令会立即报告忙碌，而不会挂起等待。
 
 | 退出码 | 含义 |
 |---|---|
 | 0 | 已完成，或没有待处理的事务。 |
-| 1 | 系统错误，包括不确定的事务日志写入（证据保留；重试）。 |
+| 1 | 系统错误，包括事务日志写入结果不确定的情况（已保留证据；请重试）。 |
 | 2 | 用法错误，例如缺少确认标志。 |
 | 3 | 拒绝；消息说明原因，什么也没有移动。当 `inspect` 无法读取事务日志时也会返回。 |
 | 4 | 忙碌：另一个书籍操作持有锁。 |

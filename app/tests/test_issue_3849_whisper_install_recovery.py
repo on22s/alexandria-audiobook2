@@ -348,7 +348,13 @@ class WhisperInstallRecoveryTests(unittest.TestCase):
         def add_note():
             (source / ".git" / "notes.txt").write_text("mine\n", encoding="utf-8")
 
-        for setup in (add_hook, add_staged_file, add_branch, add_note):
+        def add_copy_of_head():
+            (source / ".git" / "HEAD.mine").write_text("mine\n", encoding="utf-8")
+
+        def add_branch_without_log():
+            (source / ".git" / "refs" / "heads" / "mine").write_text("a" * 40 + "\n", encoding="utf-8")
+
+        for setup in (add_hook, add_staged_file, add_branch, add_note, add_copy_of_head, add_branch_without_log):
             with self.subTest(setup=setup.__name__):
                 shutil.rmtree(source, ignore_errors=True)
                 subprocess.run(["git", "init", "-q", str(source)], check=True, env=self.env)

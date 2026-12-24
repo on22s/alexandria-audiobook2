@@ -21,6 +21,7 @@ import app as app_module
 import book_state_transaction as books
 import core
 from project import ProjectManager
+from routers import script, scripts_library
 import voice_drift
 from tests import _damaged_journal_walk as walk
 
@@ -111,10 +112,60 @@ class TaskDoorTests(unittest.TestCase):
                     self.assertFalse(core.is_task_running(task))
             self.assertEqual(journal, (self.root / books.JOURNAL).read_bytes())
 
+    def test_a_record_of_an_older_version_refuses_a_task_too(self):
+        entry = {"path": "state.json", "existed": False, "old_sha256": None, "new_sha256": None}
+        (self.root / books.JOURNAL).write_text(json.dumps(
+            {"version": 1, "phase": "committed", "workspace": ".book-switch-" + "b" * 32, "entries": [entry]}))
+        self.assertEqual("legacy", books.get_book_journal_status(self.root))
+        with self.assertLogs("AlexandriaUI", "WARNING"), self.assertRaises(core.AppError) as refused:
+            self.claim("audio")
+        self.assertEqual(books.BOOK_JOURNAL_MIGRATION_DETAIL, refused.exception.detail)
+
     def test_a_task_starts_while_another_change_of_the_book_runs(self):
         (self.root / books.JOURNAL).write_bytes(b"{}")
         with patch.object(books, "ensure_book_state", side_effect=TimeoutError):
             self.claim("audio")
+
+    def test_an_upload_that_leaves_the_active_book_alone_still_works(self):
+        (self.root / books.JOURNAL).write_bytes(b"{bad")
+        for name, folder in (("DATA_DIR", self.root), ("UPLOADS_DIR", self.root / "uploads")):
+            patcher = patch.object(script, name, str(folder))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        answer = TestClient(app_module.app).post(
+            "/api/upload?select_active=false", files={"file": ("new.txt", b"A new book.", "text/plain")})
+        self.assertEqual(200, answer.status_code, answer.text)
+        self.assertEqual(b"A new book.", (self.root / "uploads" / "new.txt").read_bytes())
+
+    def test_the_book_is_asked_before_the_gpu_mutex_is_taken(self):
+        held = []
+        with patch.object(core, "ensure_active_book_usable", lambda: held.append(core._gpu_lock.locked())):
+            self.claim("audio")
+        self.assertEqual([False], held)
+
+    def test_the_sentence_names_the_book_whose_record_is_stuck(self):
+        client = TestClient(app_module.app, raise_server_exceptions=False)
+        scripts = self.root / "scripts"
+        for module in (core, scripts_library):
+            patcher = patch.object(module, "SCRIPTS_DIR", str(scripts))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(scripts_library, "DATA_DIR", str(self.root))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for folder, url, words in (
+                (self.root, "/api/scripts/demo/preflight", ("active book", "Home page")),
+                (scripts, "/api/scripts/demo/preflight", ("saved books", "scripts/" + books.JOURNAL, "delete nothing"))):
+            with self.subTest(folder=folder.name, url=url):
+                (folder / books.JOURNAL).write_bytes(b"{bad")
+                with self.assertLogs("AlexandriaUI", "WARNING"):
+                    detail = client.post(url, json={}).json()["detail"]
+                (folder / books.JOURNAL).unlink()
+                for word in words:
+                    self.assertIn(word, detail)
+        for word in ("active book", books.JOURNAL, "Nothing was deleted", "Home page"):
+            self.assertIn(word, books.BookTransactionError.DETAIL)
+        self.assertNotIn("Home page", books.SavedBookTransactionError.DETAIL)
 
     def test_a_check_that_was_running_does_not_write_after_the_journal_broke(self):
         manager = ProjectManager(str(self.root))
