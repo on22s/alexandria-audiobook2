@@ -970,16 +970,17 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
                   {"speaker": "Bob", "text": "A brief pause."},
                   {"speaker": "Al", "text": "The train arrived on time."}]
         page_default = {"type": "custom", "voice": "Aiden", "seed": "-1"}
-        for label, joined, mode, takes_over in (
-                ("a design voice in local mode", DESIGN, "local", True),
-                ("a design voice with an external server", DESIGN, "external", False),
-                ("a clone without its recording", {**CLONE, "ref_audio": "designed_voices/gone.wav"}, "local", False)):
+        for label, own, joined, mode, takes_over in (
+                ("a design voice in local mode", page_default, DESIGN, "local", True),
+                ("a design voice with an external server", page_default, DESIGN, "external", False),
+                ("a clone without its recording", page_default, {**CLONE, "ref_audio": "designed_voices/gone.wav"}, "local", False),
+                ("her own design voice without a description speaks", {**page_default, "type": "design", "description": ""}, dict(SERENA), "local", False)):
             with self.subTest(label):
-                book = self.seed_book(before, {"Alice": page_default, "Bob": dict(SERENA), "Al": joined},
+                book = self.seed_book(before, {"Alice": own, "Bob": dict(SERENA), "Al": joined},
                                       config_override={"tts": {"mode": mode}})
                 self.review_through_route(book, before)
                 alice = json.loads(book.voices_path.read_text(encoding="utf-8"))["Alice"]
-                self.assertEqual(joined["type"] if takes_over else "custom", alice["type"])
+                self.assertEqual((joined if takes_over else own)["type"], alice["type"])
                 row = ProjectManager(str(book.root)).load_chunks()[0]
                 if takes_over:
                     self.assertEqual("pending", row["status"])

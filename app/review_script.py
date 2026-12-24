@@ -1899,21 +1899,42 @@ def _is_voice_finished(card):
     return all(card.get(field) for field in needed.get(voice_category(card), ()))
 
 
-def _is_voice_usable(card, config):
-    """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there."""
+def _is_voice_missing(card, is_usable):
+    """Whether generation refuses every line of this card, because the voice that was picked is not there yet.
+
+    The local model speaks a design voice without a description, and a voice change can bring a finished voice."""
+    from tts import active_version_id, get_voice_alias, get_voice_change_lines, get_voice_config_for_version, voice_category
+    try:
+        used = [get_voice_config_for_version(card, active_version_id(card, line)) for line in get_voice_change_lines({"": card})]
+    except ValueError:  # a damaged voice change, which generation reports
+        used = [card]
+    return not (any(get_voice_alias(voice) or _is_voice_finished(voice) for voice in (card, *used))
+                or any(voice_category(voice) == "design" and (is_usable is None or is_usable(voice)) for voice in used))
+
+
+def _is_voice_usable(card, config, busy_folders=None):
+    """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there.
+
+    `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
-    from voice_manifest import get_resolved_adapter_path
-    kind = voice_category(card)
+    from voice_manifest import get_adapter_asset_snapshot, get_resolved_adapter_path
+    kind, folder, busy = voice_category(card), None, set() if busy_folders is None else busy_folders
     try:
         if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
             return False
-        path = card.get("ref_audio") if kind == "clone" else card.get("adapter_path") if card.get("type") == "lora" else None
-        if not path:  # a built-in adapter is downloaded when a line needs it
+        path = {"clone": card.get("ref_audio"), "lora": card.get("adapter_path")}.get(kind)
+        if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
-        return os.path.exists(get_resolved_adapter_path(path) if kind == "lora" else path)
+        if kind == "clone":  # a recording in the folder of a renamed adapter is found by the reader of the renderer
+            return os.path.isfile(path) or bool(get_adapter_asset_snapshot(path))
+        if os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
+            return True
+        folder = os.path.dirname(path)
+        return folder in busy or os.path.isdir(get_resolved_adapter_path(path))
     except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice
+        busy.add(folder)
         return True
     except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
         return False
@@ -1924,7 +1945,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
 
     Joining Al into Alice leaves one card, Alice. Who speaks with it:
     1. the joined card that Alice was linked to;
-    2. Alice herself, if somebody chose a voice for her and finished it;
+    2. Alice herself, if somebody chose a voice for her and a line can use it;
     3. the first joined card with a chosen voice;
     4. nobody was chosen: Alice's card, filled up from the joined cards.
     That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
@@ -1935,10 +1956,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from speaker_identity import get_joined_names
-    from replaced_voice_lines import get_speaking_name
-    from tts import (VERSION_OVERLAY_EXCLUDED, get_ensemble_member_names, get_voice_alias, get_voice_config_for_version,
-                     resolve_flat_ensemble_members, voice_category)
-    from voice_candidates import get_refused_fields, get_versions_in_changes
+    from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
+                     get_voice_change_lines, resolve_flat_ensemble_members, voice_category)
+    from voice_candidates import get_refused_fields
 
     joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
     gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
@@ -1967,15 +1987,23 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
         return any(joined.get(name, name) == root for name in names)
 
     def can_speak(name):
-        """Whether generation can use the voice of `name`. One that it refuses must not replace a voice that works."""
-        speaking = cfg.get(get_speaking_name(name, cfg))
-        if not speaking or get_refused_fields(cfg[name]) or not isinstance(cfg[name].get("character_style") or "", str):
+        """Whether generation can use the voice of `name` on every line. One that it refuses must not replace a voice that works.
+
+        The renderer itself says which cards it reads, so links, groups and voice changes count at every depth."""
+        if get_refused_fields(cfg[name]) or not isinstance(cfg[name].get("character_style") or "", str):
             return False
-        voices = [speaking]
-        if voice_category(speaking) == "ensemble":
-            voices += [cfg[member] for member in resolve_flat_ensemble_members(cfg, speaking)]
-        voices += [get_voice_config_for_version(cfg[name], version) for version in get_versions_in_changes(cfg[name])]
-        return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices)
+        voices = {}
+        try:
+            for line in get_voice_change_lines(cfg):
+                speaker, cards, _ = get_chunk_render_voice_selection(cfg, name, {}, line)
+                members = resolve_flat_ensemble_members(cards, cards[speaker]) if voice_category(cards.get(speaker)) == "ensemble" else []
+                for voice in (cards.get(speaker) or {}, *(cards[member] for member in members)):
+                    voices[repr([voice.get(field) for field in ("type", "ref_audio", "ref_text", "adapter_path", "description")])] = voice
+                    if not voice:
+                        return False
+        except (AttributeError, TypeError, ValueError):  # a damaged card, links that form a loop, or a member without a voice
+            return False
+        return all(_is_voice_finished(voice) and (is_usable is None or is_usable(voice)) for voice in voices.values())
 
     def get_joined_card(root):
         own, names = cfg.get(root), [name for name in joined if joined[name] == root]
@@ -1984,7 +2012,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
             own = None
         voice = linked = get_linked_card(own, root)
         chosen = linked is not None or _has_own_voice(root, own)
-        if not chosen or linked is None and get_voice_alias(own) is None and not _is_voice_finished(own):
+        if not chosen or linked is None and _is_voice_missing(own, is_usable):
             # A name that stays in the script is still a character of its own. It only fills an empty place.
             voice = next((cfg[name] for name in names if (name in gone or own is None) and _has_own_voice(name, cfg[name])
                           and can_speak(name) and not speaks_through(cfg[name], root)), None)
@@ -4382,7 +4410,7 @@ def main():
     config = load_app_config(config_path)
     startup_event('config_loaded', entries=len(entries))
 
-    is_voice_usable = partial(_is_voice_usable, config=config)
+    is_voice_usable = partial(_is_voice_usable, config=config, busy_folders=set())
     llm_config = get_active_llm_config(config)
     bind_run_context(config=config, llm=llm_config)
     base_url = llm_config.get("base_url", "http://localhost:11434/v1")

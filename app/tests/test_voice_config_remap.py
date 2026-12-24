@@ -146,6 +146,10 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertNotIn(cards["Alice"]["seed"], ("-1", cards["Ally"]["seed"]))
         self.assertEqual("Serena", self.join(cards)["Alice"]["voice"])
         self.assertEqual("Aiden", self.join({**cards, "Alice": {**cards["Alice"], "seed": cards["Ally"]["seed"]}})["Alice"]["voice"])
+        # The seed belongs to the name on the card, not to the name that it is joined into.
+        cards = {"Alice": cards["Alice"], "Ally": cards["Ally"], "Al": cards["Al"]}
+        self.assertEqual("Serena", self.join(cards, {"Ally": "Alice", "Al": "Alice"})["Alice"]["voice"])
+        self.assertEqual("Aiden", self.join({"Alice": {"description": "Kind."}, "Ally": cards["Ally"]}, {"Ally": "Alice"})["Alice"]["voice"])
 
     def test_the_review_of_a_loose_script_checks_the_voice_too(self):
         """`review_script.py --remap-voice-config` has a join of its own, apart from the open and the saved book."""
@@ -192,6 +196,56 @@ class ChosenVoiceTests(unittest.TestCase):
         linked = {**empty, "alias_of": "Bob"}
         self.assertEqual(linked, self.join({"Alice": dict(linked), "Al": dict(self.SERENA), "Bob": dict(self.CLONE)})["Alice"])
 
+    def test_the_renderer_says_which_cards_a_voice_that_takes_over_is_made_of(self):
+        """A link, a group and a voice change can stand inside each other, and each line from the first one on counts."""
+        empty = {**self.UNSET, "type": "clone", "voice": None, "ref_audio": "", "ref_text": ""}
+        late, early = ({"versions": {"v": dict(voice)}, "version_timeline": [{"from_index": line, "version_id": "v"}]} for voice, line in ((empty, 5), (self.CLONE, 0)))
+        group = {"type": "ensemble", "members": ["Bob", "Dora"]}
+        for label, al, dora, works in (
+                ("a link to a voice that changes to an unfinished one", {"alias_of": "Dora"}, {**self.CLONE, **late}, False),
+                ("a link to an empty voice that a finished one replaces", {"alias_of": "Dora"}, {**empty, **early}, True),
+                ("a group with a member that changes to an unfinished one", group, {**self.CLONE, **late}, False),
+                ("a group with an empty member that a finished one replaces", group, {**empty, **early}, True),
+                ("an empty voice that a finished one replaces", {**empty, **early}, self.SERENA, True),
+                ("a change to a link to an unfinished voice", {**self.SERENA, **late, "versions": {"v": {"alias_of": "Dora"}}}, empty, False),
+                ("a change to a group with an unknown member", {**self.SERENA, **late, "versions": {"v": {"type": "ensemble", "members": ["Zed"]}}}, self.SERENA, False)):
+            with self.subTest(label):
+                card = self.join({"Alice": dict(self.UNSET), "Al": copy.deepcopy(al), "Bob": dict(self.SERENA), "Dora": copy.deepcopy(dora)})["Alice"]
+                self.assertEqual(works, card != self.UNSET)
+
+    def test_her_own_voice_stays_if_a_line_can_use_it(self):
+        empty, design = ({**self.UNSET, "type": kind, "voice": None, "description": ""} for kind in ("clone", "design"))
+        change = {"versions": {"v": dict(self.CLONE)}, "version_timeline": [{"from_index": 5, "version_id": "v"}]}
+        for label, own, mode, stays in (
+                ("the local model speaks a design voice without a description", design, "local", True), ("an external server does not", design, "external", False),
+                ("a finished voice from line 5 on", {**empty, **change}, "local", True), ("a link from line 5 on", {**empty, **change, "versions": {"v": {"alias_of": "Bob"}}}, "local", True),
+                ("nothing finished", {**empty, **change, "versions": {"v": dict(empty)}}, "local", False),
+                ("an unfinished clone from the first line on", {**design, "versions": {"v": dict(empty)}, "version_timeline": [{"from_index": 0, "version_id": "v"}]}, "local", False),
+                ("a damaged voice change", {**design, "version_timeline": [{"from_index": "x", "version_id": "v"}]}, "local", True)):
+            with self.subTest(label):
+                card = self.join({"Alice": copy.deepcopy(own), "Al": dict(self.SERENA), "Bob": dict(self.SERENA)},
+                                 is_usable=partial(review._is_voice_usable, config={"tts": {"mode": mode}}))["Alice"]
+                self.assertEqual(own if stays else "Serena", card if stays else card["voice"])
+
+    def test_a_busy_adapter_list_costs_one_wait_and_a_renamed_adapter_keeps_its_recording(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a", "b"):
+                Path(folder, name).mkdir()
+            Path(folder, "a", "ref_sample.wav").write_bytes(b"RIFF")
+            Path(folder, "manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}, {"id": "b"}]), encoding="utf-8")
+            for path, usable in (("before/ref_sample.wav", True), ("a/ref_sample.wav", True), ("a", False), ("before/gone.wav", False)):
+                with self.subTest(path):
+                    self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, path))}, {}))
+            self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, "before"))}, {}))
+            with unittest.mock.patch.dict("os.environ", ALEXANDRIA_DATA_DIR=folder):  # the form in which the app saves a path
+                for path, usable in (("a/ref_sample.wav", True), ("a/gone.wav", False)):
+                    self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": path}, {}))
+            busy = set()
+            with unittest.mock.patch("voice_manifest.get_resolved_adapter_path", side_effect=TimeoutError) as wait:
+                for name in ("a", "b"):
+                    self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, name))}, {}, busy))
+            self.assertEqual(({folder}, 1), (busy, wait.call_count))
+
     def test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over(self):
         with tempfile.TemporaryDirectory() as folder:
             wav, adapter = Path(folder, "a.wav"), Path(folder, "lora_models", "a")
@@ -201,7 +255,7 @@ class ChosenVoiceTests(unittest.TestCase):
             for label, voice, mode, usable in (
                     ("clone", clone, "local", True), ("clone, external", clone, "external", True), ("clone, no file", {**clone, "ref_audio": folder + "/b.wav"}, "local", False),
                     ("adapter", lora, "local", True), ("adapter, external", lora, "external", False), ("adapter, no folder", {**lora, "adapter_path": str(adapter) + "2"}, "local", False),
-                    ("built-in adapter, not downloaded yet", {**lora, "type": "builtin_lora", "adapter_path": "builtin_lora/none"}, "local", True),
+                    ("built-in adapter, not downloaded yet", {**lora, "type": "builtin_lora", "adapter_path": "builtin_lora/builtin_none"}, "local", True),
                     ("design", {"type": "design", "description": "Low."}, "local", True), ("design, external", {"type": "design", "description": "Low."}, "external", False),
                     ("preset", self.SERENA, "external", True), ("a path outside the data folder", {**clone, "ref_audio": "../a.wav"}, "local", False)):
                 config = {"tts": {"mode": mode}}
