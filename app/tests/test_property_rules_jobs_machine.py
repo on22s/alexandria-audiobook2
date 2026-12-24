@@ -468,7 +468,7 @@ class JobsStateMachine(RuleBasedStateMachine):
         """Simulate abrupt app crash (mid-job or idle), then run real startup recovery."""
         self._kill_live_script_subprocess()
         # Capture which pending chunks were generating at crash time (regenerating an already-done
-        # chunk across crash is pinned separately by test_jobs_new_bug_j1_restart_preserves_done_audio).
+        # chunk across crash is pinned separately by test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942).
         pending_generating = [
             idx for idx in self.audio_target_indices
             if f"job-uid-{idx}" not in self.done_uids
@@ -523,8 +523,8 @@ class TestJobsStateMachine(JobsStateMachine.TestCase):
     settings = _stateful_settings(ci_examples=4, step_count=12)
 
 
-class JobsNewBugTests(unittest.TestCase):
-    """New job-lifecycle bugs found by Machine 4 on main (draft issues in REPORT_rulesrepo.md)."""
+class JobsOpenBugTests(unittest.TestCase):
+    """Open bugs of jobs that stop, are cancelled or are killed."""
 
     def test_uses_shared_hypothesis_profile(self):
         """Every @given property test in this module stays on the shared CI profile."""
@@ -533,11 +533,11 @@ class JobsNewBugTests(unittest.TestCase):
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
-    @unittest.expectedFailure  # New bug J1 (app/app.py:66-70, app/routers/editor.py:3964-3969): restart/idle cancel resets re-generating done chunk to pending
+    @unittest.expectedFailure  # #3942: a restart or an idle cancel sets a finished line back to pending
     @given(chunk_idx=st.integers(0, 2), recovery_path=st.sampled_from(["startup_reset", "idle_cancel"]))
     @example(0, "startup_reset")
-    def test_jobs_new_bug_j1_restart_or_idle_cancel_keeps_existing_done_audio(self, chunk_idx, recovery_path):
-        """If this breaks, restarting or running idle cancel while re-generating a finished line marks it pending and blocks export even though its audio file is intact.
+    def test_restart_or_idle_cancel_keeps_existing_done_audio_issue_3942(self, chunk_idx, recovery_path):
+        """If this breaks, restarting or running idle cancel while re-generating a finished line marks it pending, so the next Render Pending replaces a take that is still good.
 
         Promise: app/project.py:2765 (`_restore_cancelled_generation` restores prior `done` status); app/app.py:53-75; app/routers/editor.py:3964-3969.
         """
@@ -560,17 +560,17 @@ class JobsNewBugTests(unittest.TestCase):
         finally:
             session.close()
 
-    @unittest.expectedFailure  # New bug J2 (app/core.py:1798-1806): run_process never clears paused=False when a paused worker dies
+    @unittest.expectedFailure  # #3943: a paused worker that dies leaves paused=True
     @given(start_over=st.booleans())
     @example(False)
-    def test_jobs_new_bug_j2_paused_worker_death_clears_paused_flag(self, start_over):
+    def test_paused_worker_death_clears_paused_flag_issue_3943(self, start_over):
         """If this breaks, killing or OOM-ending a paused script job leaves GET /api/status/script reporting paused=True even though the job failed and stopped.
 
         Promise: app/core.py:1645-1806 (`run_process`), app/static/js/app-workspace.js:513.
         """
         if not core.pause_resume_supported():
             # On Windows pause is 501; assert the failure explicitly so expectedFailure stays consistent.
-            self.fail("POSIX-only pause/SIGKILL bug J2")
+            self.fail("Pause works only on POSIX (#3943)")
         machine = JobsStateMachine()
         try:
             machine.init_jobs()
@@ -591,11 +591,11 @@ class JobsNewBugTests(unittest.TestCase):
         finally:
             machine.teardown()
 
-    @unittest.expectedFailure  # New bug J3 (app/routers/editor.py:1515): single-chunk cancel leaves audio cancel=True after exit
+    @unittest.expectedFailure  # #3943: a cancelled single-line render leaves cancel=True
     @given(chunk_idx=st.integers(0, 2))
     @example(0)
-    def test_jobs_new_bug_j3_single_chunk_cancel_clears_cancel_flag_on_exit(self, chunk_idx):
-        """If this breaks, cancelling a single-line render leaves GET /api/status/audio reporting cancel=True so the workspace keeps saying 'Cancellation requested; waiting for the worker to stop'.
+    def test_single_chunk_cancel_clears_cancel_flag_on_exit_issue_3943(self, chunk_idx):
+        """If this breaks, cancelling a single-line render leaves GET /api/status/audio reporting cancel=True, so a program that reads it waits for a worker that has already stopped.
 
         Promise: app/routers/editor.py:1515 vs :3837,:3907; app/static/js/app-workspace.js:508.
         """
