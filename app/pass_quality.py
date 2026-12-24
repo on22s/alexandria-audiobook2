@@ -1537,7 +1537,7 @@ def _is_reopen_after_attribution(text, index, *, nested=False, at_boundary=False
         if tail.lstrip().startswith(("’", "'")) or any(char in _QUOTE_CHARS for char in tail):
             return False
         return (_is_mixed_sibling_reporting_tag(tail, before)
-                or _is_quote_reporting_tag(tail, allow_bare=True))
+                or _is_quote_reporting_tag(tail, allow_bare=True, inside_speech=True))
 
     # A continued quote may have lost both the comma and the closer
     # before a short tag ("Go home he said."). Check only the final words.
@@ -8412,6 +8412,25 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     return match_from(0, 0)
 
 
+_GLUED_GUILLEMET_PAUSE = re.compile(r"[«»]\s*((?:…|\.{3}|[?!])[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
+_GUILLEMET_PAIR = re.compile("[«»]([^«»]*)[«»]")
+
+
+def _get_rows_with_spoken_glued_pauses(rows, chunks):
+    """-> `rows` with the narrated pause of `«…?»— Mara` as speech, or None when there is none.
+
+    Where the guillemets of a chunk hold no words, they showed the versions
+    before #3908 no direction, so the model chose the role of the pause.
+    """
+    pauses = {match[1] for chunk in chunks if not re.search(r"\w", "".join(_GUILLEMET_PAIR.findall(chunk)))
+              for match in _GLUED_GUILLEMET_PAUSE.finditer(chunk)}
+    changed = [isinstance(row, dict) and row.get("type") == "NARRATOR" and isinstance(row.get("text"), str)
+               and row["text"].strip("«» ") in pauses for row in rows]
+    if not any(changed):
+        return None
+    return [{**row, "type": "SPOKEN"} if change else row for row, change in zip(rows, changed, strict=True)]
+
+
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                  bracket_roles=None, model_system=False,
                                  segment_controls=None, quote_resolutions=None,
@@ -8436,6 +8455,14 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                 or any(type(count) is not int or count < 1 for count in segment_chunk_counts)
                 or sum(segment_chunk_counts) != len(segmented)):
             return False
+    # A pause holds no words, so a run saved with the narrator there goes on.
+    older_rows = _get_rows_with_spoken_glued_pauses(segmented, admitted_chunks[:chunks_done])
+    if older_rows is not None and is_completed_prefix_matching(
+            older_rows, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+            bracket_roles=bracket_roles, model_system=model_system,
+            segment_controls=segment_controls, quote_resolutions=quote_resolutions,
+            resolutions=resolutions, segment_chunk_counts=segment_chunk_counts):
+        return True
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
     from bracket_roles import BRACKET_ROLE_FIELD, get_source_typed_rows
