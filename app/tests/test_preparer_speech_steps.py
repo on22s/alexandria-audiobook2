@@ -210,6 +210,7 @@ class MainCase(SpeechCase):
         os.chdir(self.root)
         self.audio = self.root / "book.wav"
         self.audio.write_bytes(b"never decoded")
+        (self.root / "model.gguf").write_bytes(b"never loaded")
         self.missing = []
         self.stack.enter_context(patch.object(preparer, "get_missing_speaker_packages", lambda: self.missing))
 

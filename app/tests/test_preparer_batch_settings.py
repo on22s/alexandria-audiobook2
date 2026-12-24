@@ -206,6 +206,63 @@ class PreparerBatchRouteTests(RouteCase):
         self.assertEqual("one.zip", self.get_runs(["one.wav"], SETTINGS, batch=True)[0][0][3])
         self.assertEqual([], [path.name for path in output.parent.iterdir() if not path.name.endswith(".lock")])
 
+    def test_every_book_starts_with_a_settled_folder(self):
+        """A stop can also come while an earlier book of the same batch is published."""
+        outputs, run_book, replace = self.root / "outputs", self.run_book, os.replace
+        outputs.mkdir(exist_ok=True)
+
+        def stop_publication(name):
+            """The new ZIP is not in place yet, and nobody undoes the move."""
+            def stop(source, target):
+                replace(source, target)
+                if "volumes-stage" in str(target):
+                    raise SystemExit
+
+            with patch.object(os, "replace", stop), self.assertRaises(publication.ZipPublicationError), \
+                    patch.object(publication, "_recover_publication", side_effect=SystemExit):
+                with publication.apply_zip_volume_set(outputs / name, [name]) as stage:
+                    (stage / name).write_bytes(b"new")
+
+        for name in ("one.zip", "zoo.zip"):
+            with publication.apply_zip_volume_set(outputs / name, [name]) as stage:
+                (stage / name).write_bytes(b"old " + name.encode())
+        # The first record is damaged and the lock of the second one cannot be opened. The third one can be repaired.
+        (outputs / "bad.zip.volumes.pending.json").write_bytes(b"")
+        (outputs / "locked.zip.volumes.pending.json").write_bytes(b"{}")
+        (outputs / ".locked.zip.volumes.lock").mkdir()
+        stop_publication("zoo.zip")
+        self.assertFalse((outputs / "zoo.zip").exists())
+        seen = []
+
+        def run(command, *arguments, **options):
+            seen.append({path.name: path.read_bytes() for path in outputs.glob("*.zip")})
+            if len(seen) == 1:
+                stop_publication("one.zip")
+            return run_book(command, *arguments, **options)
+
+        self.stack.enter_context(patch.object(preparer, "_stream_subprocess_to_logs", run))
+        with self.assertLogs(preparer.logger, "ERROR") as logs:
+            self.get_runs(["new.wav", "two.wav"], SETTINGS, batch=True)
+        self.assertEqual([{"one.zip": b"old one.zip", "zoo.zip": b"old zoo.zip"}] * 2, seen)
+        self.assertEqual(["done", "done"], [task["status"] for task in self.state["batch_preparer"]["tasks"]])
+        self.assertIn("Invalid ZIP publication journal", "\n".join(logs.output))
+
+    def test_a_long_name_keeps_its_ending(self):
+        """secure_filename() cuts a name at 150 bytes, which is about 44 Chinese characters."""
+        for name in ("书" * 60, "a long title " * 12):
+            with self.subTest(name=name):
+                for batch in (True, False):
+                    output = self.get_runs([name + ".wav"], SETTINGS, batch=batch)[0][0][3]
+                    self.assertRegex(output, r"_[0-9a-f]{8}\.zip\Z")
+                    self.assertLess(len(output.encode()), 160)
+                (self.root / "outputs").mkdir(exist_ok=True)
+                (self.root / "outputs" / output).write_bytes(b"finished")
+                self.assertEqual(output.replace(".zip", "_1.zip"),
+                                 self.get_runs([name + ".wav"], SETTINGS, batch=True)[0][0][3])
+        self.assertEqual("short.zip", preparer._get_dataset_file_name("short.zip"))
+        self.assertEqual("mine", preparer._get_dataset_file_name("mine"))
+        self.assertEqual("", preparer._get_dataset_file_name(""))
+
     def test_a_book_that_cannot_be_read_stops_only_itself(self):
         def check(audio_path):
             if audio_path.endswith("two.wav"):

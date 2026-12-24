@@ -404,6 +404,15 @@ def _is_output_name_used(name: str, files: set) -> bool:
         for other in files)
 
 
+def _get_dataset_file_name(value: str) -> str:
+    """Make a safe file name for a dataset. secure_filename() cuts a long name and its ending with it.
+
+    Without ".zip", the page does not list the dataset, and the user cannot download it.
+    """
+    name = secure_filename(value)
+    return name + ".zip" if name and value.lower().endswith(".zip") and not name.lower().endswith(".zip") else name
+
+
 def _get_unfinished_work_hint() -> str:
     """Tell a user without disk space how much of it unfinished work uses. Full paths stay out of the reply."""
     size_mb = sum(work.get_size_mb() for work in _list_unfinished_work())
@@ -450,7 +459,7 @@ async def preparer_start(
     audio_filename = secure_filename(_reject_nul_filename(config.audio_filename, "Invalid audio filename"))
     if not audio_filename:
         raise HTTPException(status_code=400, detail="Invalid audio filename")
-    output_filename = secure_filename(_reject_nul_filename(config.output_filename, "Invalid output filename"))
+    output_filename = _get_dataset_file_name(_reject_nul_filename(config.output_filename, "Invalid output filename"))
     if not output_filename:
         raise HTTPException(status_code=400, detail="Invalid output filename")
     # Claim, stage, then publish. Two overlapping starts with the same filename
@@ -791,7 +800,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 "(empty)" if not (task.output_filename or "").strip()
                 else get_safe_file_name(task.output_filename)
             )
-            safe_output = secure_filename(task.output_filename)
+            safe_output = _get_dataset_file_name(task.output_filename)
             if not safe_output:
                 state["logs"].append(
                     f"[{i+1}] Skipping — invalid output filename: {safe_output_label}")

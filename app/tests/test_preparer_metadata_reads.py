@@ -20,6 +20,8 @@ class PreparerMetadataReadTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        for model in ('model.gguf', 'llm.gguf'):
+            Path(self.temp.name, model).write_bytes(b'never loaded')
         old = Path.cwd()
         os.chdir(self.temp.name)
         self.addCleanup(os.chdir, old)

@@ -582,6 +582,23 @@ class KeptWorkTests(KeptWorkCase):
                 patch.object(preparer, "_ffmpeg_decode_to_wav", lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
             self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate", *options))
 
+    def test_a_wrong_model_path_is_refused_before_hours_of_work(self):
+        """The transcription needs no model. A corrected path is another setting, so its result would be lost."""
+        self.stop_book(self.one, "clip of one")
+        gone = str(self.root / "gone.gguf")
+        enrich = ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path")
+        for option, more in (("--model", ()), ("--model", ("--force",)), ("--fallback-model", ()), ("--llm-model-path", enrich)):
+            for wrong in (gone, str(self.root), f'"{self.model}"'):
+                with self.subTest(option=option, more=more, wrong=wrong):
+                    arguments = [*more, wrong] if more[-1:] == (option,) else [*more, option, wrong]
+                    self.assertEqual(2, self.run_alone(self.one, *arguments))
+                    self.assertIn(f"{option}: this file does not exist: {wrong}", self.log)
+                    self.assertEqual(([], {"clip of one"}), (self.phases, self.get_clips()))
+        self.assertEqual(2, self.run_alone(self.one, "--phase", "annotate", "--model", gone))
+        # These start as before: a model that nothing uses, and a transcription alone.
+        self.assertEqual(0, self.run_alone(self.two, "--llm-model-path", gone))
+        self.assertEqual(0, self.run_alone(self.one))
+
     def test_annotation_started_alone_goes_on_with_its_clips(self):
         self.stop_book(self.one, "clip of one")
         self.run_alone(self.two, outcome=EARLY)
