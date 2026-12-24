@@ -138,6 +138,8 @@ PARTS = {
         ENGLISH, [[(COOK, ["TOBY HART", "TOBY"])], [(COOK, ["MR. HART", "TOBY"])]], [], ["TOBY HART", "MR. HART"], 0),
     "#3973 a family name and then a full name behind a description": (
         ENGLISH, [[("MABEL", [])], [("HART", ["TOBY", "TOBY HART"]), (GUARD, ["HART", "MABEL", "CLARA HART"])]], [], ["MABEL", "CLARA HART", GUARD, "HART|TOBY|TOBY HART"], 1),
+    "#3973 a short name and then a family name behind a description": (
+        ENGLISH, [[("MABEL", [])], [("HART", ["TOBY HART"]), (GUARD, ["MABEL", "CLARA", "HART"])]], [], ["MABEL", "CLARA", GUARD, "HART|TOBY HART"], 1),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (

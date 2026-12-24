@@ -1488,7 +1488,7 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         lead = next((label for label in its_names if get_speaker_identity_key(label) == cast_name), own[name])
         named.append({**row, "name": lead, "aliases": [own[key] for key in leads if key not in strange] + closed})
         if strange:     # HART can be a name of TOBY too. So a new name leads the row, or CLARA HART becomes Toby.
-            strange.sort(key=lambda key: (key in known, any(_is_part_of(own[key], own[other]) for other in leads if other != key)))
+            strange.sort(key=lambda key: (key in known, any(key in keys for keys in others)))      # ORTEGA [PABLO ORTEGA] has ORTEGA too.
             named.append({**row, "name": own[strange[0]], "aliases": [own[key] for key in strange[1:]]})
     return named, described, dropped
 
