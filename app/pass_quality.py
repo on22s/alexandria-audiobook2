@@ -6007,7 +6007,7 @@ def _get_spelling_pieces(text, start=0, end=None):
 def _match_spelling_marks(source, marks, said):
     """-> the places of `marks` in the book that the marks `said` in a reply stand for, in order. None if it has more."""
     found = []
-    for left, mark in zip(range(len(said) - 1, -1, -1), said):
+    for left, mark in zip(range(len(said) - 1, -1, -1), said, strict=True):
         choice = marks[:max(len(marks) - left, 0)]
         if not choice:
             return None
@@ -6162,7 +6162,7 @@ def get_book_spelled_rows(source, entries, analysis):
             break
         bounds[right][0] = cut[1]
         for (_, _, first), (_, last, _), (_, _, begin), (_, stop, _) in zip(
-                rows[right], rows[right][1:], book[word:], book[word + 1:]):
+                rows[right], rows[right][1:], book[word:], book[word + 1:], strict=False):
             if text[first:last] != source[begin:stop]:
                 marks, said = _get_spelling_pieces(source, begin, stop)[0], _get_spelling_pieces(text, first, last)[0]
                 found = _match_spelling_marks(source, marks, [text[at] for at in said])
@@ -6177,7 +6177,7 @@ def get_book_spelled_rows(source, entries, analysis):
         return [(match.group(), text[match.start() - 1:match.start()].isspace()) for match in _AUTO_WORDS.finditer(text)]
 
     spelled = []
-    for entry, (begin, stop) in zip(entries, bounds):
+    for entry, (begin, stop) in zip(entries, bounds, strict=True):
         text = "".join(char for at, char in enumerate(source[begin:stop], begin) if at not in left_out)
         if "\n" not in entry["text"]:
             text = re.sub(r"\s+", " ", text)

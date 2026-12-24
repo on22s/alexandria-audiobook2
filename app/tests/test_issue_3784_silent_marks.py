@@ -282,8 +282,8 @@ class LongRunTests(GrowthCase):
         for unit in (" ", ".", "… ", "—", ". ", "— "):
             for text, *rows in (("‘The boys’ boat!’ {} ‘I don’t know,’ said Mara.", "+The boys' boat!", "+I don't know,", TAG),
                                 ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat {} is gone,", TAG),
-                            ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat is gone,", TAG)):
-                def make(size):
+                                ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat is gone,", TAG)):
+                def make(size, unit=unit, text=text, rows=tuple(rows)):
                     run = (unit * size)[:size]
                     chunk = text.replace("{}", run)
                     analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))

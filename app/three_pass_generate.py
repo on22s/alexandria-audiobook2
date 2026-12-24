@@ -1868,7 +1868,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 respelled = repair_typed(spelled)
                 if validate_segment_for_params(chunk, respelled["entries"], params, quote_analysis=quote_analysis)["passed"]:
                     changed = ({"entry_number": number, "code": "restored_book_spelling"}
-                               for number, (new, old) in enumerate(zip(spelled, entries), 1) if new is not old)
+                               for number, (new, old) in enumerate(zip(spelled, entries, strict=True), 1) if new is not old)
                     respelled.setdefault("changes", []).extend(changed)
                     return respelled
         return repaired
