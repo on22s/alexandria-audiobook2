@@ -1177,18 +1177,20 @@ def _get_lost_names(cast, rows, text):
     single = {key for own, _, is_group in keyed if not is_group for key in own}
     claimed = {key for own, its, is_group in keyed if not is_group for key, alias in own.items()
                if any(not _is_part_of(label, alias) for label in its)}      # TOBY HART says more than HART.
-    lost = {}
+    count, lost = collections.Counter(key for own, _, _ in keyed for key in own), {}
     for own, its, is_group in keyed:
+        # A cast row with only HART can be a relative. So MABEL of [MABEL, HART] gets a row too, if no other reply row has her.
+        is_hidden = bool(its) and all(len(known[get_speaker_identity_key(label)]) == 1 and not _is_full_name(label) for label in its)
         has_row = bool(its)
         names = [(key, alias, not number) for number, (key, alias) in enumerate(own.items())
-                 if key not in known and not (number and key in claimed) and is_name(alias)]
+                 if key not in known and not (number and key in claimed and not (is_hidden and count[key] == 1)) and is_name(alias)]
         if len(names) > 1:      # MABEL before HART, if the cast has TOBY HART: HART says less about who this is (#3973).
             names.sort(key=lambda name: any(_is_part_of(name[1], label) for person in known.values() for label in person.values()))
         for key, alias, is_lead in names:
-            if (is_lead or not has_row or is_group and key not in single) and not any(
+            if (is_lead or not has_row or is_hidden and count[key] == 1 or is_group and key not in single) and not any(
                     _is_part_of(alias, label) and (other in known or is_name(label)) for other, label in own.items() if other != key):
                 lost.setdefault(key, alias)
-                has_row = True
+                has_row, is_hidden = True, False
     return list(lost.values())
 
 

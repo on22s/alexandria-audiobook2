@@ -132,6 +132,12 @@ PARTS = {
         ENGLISH, [[(COOK, ["TOBY", "MR. HART"])], [("TOBY", ["TOBY HART"])]], [], ["TOBY|TOBY HART|MR. HART"], 0),
     "#3973 a family name first and then a relative": (
         ENGLISH, [[(CROWD, ["TOBY HART"])], [(CROWD, ["HART", "MABEL"])]], [], [f"{CROWD}|TOBY HART", "MABEL"], 0),
+    "#3974 a refused group with only the family name of somebody": (
+        ENGLISH, [[("ONE OF THE CROWD", ["MR. HART", "HART"])], [("THE HARTS", ["MABEL", "HART"])]], [], ["ONE OF THE CROWD", "MR. HART", "MABEL", "HART"], 0),
+    "#3974 two refused rows with one short name in two parts": (
+        ENGLISH, [[(COOK, ["TOBY HART", "TOBY"])], [(COOK, ["MR. HART", "TOBY"])]], [], ["TOBY HART", "MR. HART"], 0),
+    "#3973 a family name and then a full name behind a description": (
+        ENGLISH, [[("MABEL", [])], [("HART", ["TOBY", "TOBY HART"]), (GUARD, ["HART", "MABEL", "CLARA HART"])]], [], ["MABEL", "CLARA HART", GUARD, "HART|TOBY|TOBY HART"], 1),
     "#3799 the name first": (
         ENGLISH, [[("TOBY", [GUARD])], [(GUARD, ["MILES"])]], ["TOBY", "MILES"], [GUARD, "TOBY", "MILES"], 1),
     "#3799 the name last": (
@@ -402,8 +408,9 @@ WHOLE = {
         ENGLISH, [(CROWD, ["CLARA HART", "HART"]), (CROWD, ["TOBY", "HART"])], [f"{CROWD}|CLARA HART|HART", "TOBY"], []),
     "#3973 a full name after a short name in the crowd": (
         ENGLISH, [(CROWD, ["TOBY", "HART"]), (CROWD, ["CLARA HART", "HART"])], [f"{CROWD}|TOBY|HART", "CLARA HART"], []),
-    "#3973 two rows in the crowd with one title and two more names": (
-        ENGLISH, [(WOMAN, ["THE DOCTOR", "TOBY"]), (WOMAN, ["TOBY HART", "MR. HART", "THE DOCTOR"])], [f"{WOMAN}|THE DOCTOR|TOBY", "TOBY HART"], []),
+    "#3973 two rows in the crowd with one description and two more names": (
+        ENGLISH, [(WOMAN, [GUARD, "TOBY"]), (WOMAN, ["TOBY HART", "MR. HART", GUARD])], [f"{WOMAN}|{GUARD}|TOBY", "TOBY HART"], []),
+    "#3973 a row with only the family name": (ENGLISH, [("HART", []), ("ONE OF THE CROWD", ["MABEL", "HART"])], ["HART", "ONE OF THE CROWD", "MABEL"], []),
     "#3974 a refused label before two names": (ENGLISH, [(COOK, ["HART", "CLARA HART"])], ["CLARA HART|HART"], []),
     "#3974 two refused rows with the family name first": (ENGLISH, [(COOK, ["HART", "MABEL"]), (COOK, ["HART", "TOBY"])], ["MABEL", "TOBY"], []),
     "#3974 a refused label before two descriptions": (ENGLISH, [("MILES", []), (COOK, [GUARD, TALL])], ["MILES"], []),
