@@ -985,6 +985,7 @@ _CJK_DESCRIPTION_LABELS = frozenset({
     "厂长", "廠長", "黑衣人", "白衣人", "蒙面人", "神秘人", "看门人", "看門人",
     "守门人", "守門人", "保安", "狱卒", "獄卒", "囚犯", "强盗", "強盜", "土匪", "小偷",
     "刺客", "杀手", "殺手", "高个子", "高個子", "矮个子", "矮個子", "胖子", "瘦子",
+    "师父", "師父",
 })
 _CJK_DESCRIPTION_PREFIXES = (
     "見知らぬ", "若い", "老いた", "背の高い", "小柄な", "太った", "痩せた", "黒い", "白い",
@@ -1095,6 +1096,15 @@ def _is_title_label(label, text):
     return any(cleaned_text[start + 1:end] != cleaned_text[start + 1:end].lower() for start, end in small)
 
 
+def _is_name_with_small_start(label, text):
+    """True for d'Artagnan, von Aarfeld and don Diego: each small first letter has a capital word after it."""
+    text, tokens, index = _get_attestation_tokens(text)
+    keys = [key for key in map(get_speaker_identity_key, _ATTESTATION_TOKEN_RE.findall(label)) if key]
+    small = [text[start:end] for start, end in (_iter_label_occurrences(keys, tokens, index) if keys else ())
+             if text[start].islower()]
+    return bool(small) and all(span != span.lower() for span in small)
+
+
 def _is_closed_cast_label(label):
     from three_pass_generate import is_cast_alias_allowed
     return _is_cast_group_or_plural_label(label) or not is_cast_alias_allowed(label, "CHARACTER")
@@ -1112,7 +1122,9 @@ def _get_graph_label_kind(key, label, text):
         return "other"
     if style == "name":
         return "name"
-    return "title" if _is_title_label(label, text) else "other"
+    if _is_title_label(label, text):
+        return "title"
+    return "name" if _is_name_with_small_start(label, text) else "other"
 
 
 def _get_conflict_path_edges(adj, a, b):
@@ -1204,12 +1216,14 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
     Nodes are labels keyed by identity key. Reply rows and model answers supply pairwise evidence
     for or against "same person". Descriptions and titles never bridge two distinct person groups
     by themselves; negative answers are enforced in one order-independent batch via biconnected
-    components; contested aliases never bridge claimants.
+    components; contested aliases never bridge claimants; every returned cast satisfies the save rules.
 
     Returns ``(cast_rows, shared_candidates, contested_keys)`` where ``shared_candidates`` is a list
     of ``(shared_key, group_a_keys, group_b_keys)`` pairs sharing a description or title.
     """
     from pass_quality import _has_cased_letter
+    from three_pass_generate import is_cast_alias_allowed
+
     labels: dict[str, str] = {}
     row_sets: list[tuple[str, frozenset[str]]] = []
     row_owners: list[str] = []
@@ -1227,10 +1241,12 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
                 labels.setdefault(ak, alias)
                 keys.add(ak)
         row_sets.append((owner_key, frozenset(keys)))
+    extra_node_keys: set[str] = set()
     for extra in extra_nodes:
         ek = get_speaker_identity_key(extra)
         if ek:
             labels.setdefault(ek, extra)
+            extra_node_keys.add(ek)
     if preferred_spellings:
         for pk, plbl in preferred_spellings.items():
             if pk in labels:
@@ -1241,12 +1257,11 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
     kind = {k: _get_graph_label_kind(k, lbl, text) for k, lbl in labels.items()}
     all_keys = list(labels)
     order_index = {k: i for i, k in enumerate(all_keys)}
+    owner_set = set(row_owners)
     closed_key_set = set(closed_keys)
 
     # 1. Identify contested aliases: claimed as an alias by >=2 distinct non-description, non-group-mention
     #    owners that are not directly connected without going through the alias itself, plus caller-known contests.
-    #    Shared descriptions/titles (kind in ('words', 'title')) are NOT contested here — they are handled as
-    #    shared labels in Step 3/4 so they emit name questions and detach cleanly if unresolved (#3799, #3850).
     raw_claimants: dict[str, set[str]] = {}
     for owner_k, keys in row_sets:
         if kind[owner_k] != "words" and not is_group_mention(labels[owner_k]):
@@ -1275,26 +1290,22 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
                     adj_without[v].add(u)
         present_owners = sorted((o for o in owners if o in adj_without), key=order_index.__getitem__)
         extra_owners = owners - set(present_owners)
-        comps = _get_connected_components(present_owners, adj_without)
-        if len(comps) + len(extra_owners) > 1:
+        if len(_get_connected_components(present_owners, adj_without)) + len(extra_owners) > 1:
             contested.add(cand_k)
 
     # Filter contested alias claims out of their claimant rows.
-    effective_rows: list[tuple[str, frozenset[str]]] = []
-    for owner_k, keys in row_sets:
-        filtered = frozenset(k for k in keys if k == owner_k or k not in contested)
-        effective_rows.append((owner_k, filtered))
+    effective_rows: list[tuple[str, frozenset[str]]] = [
+        (owner_k, frozenset(k for k in keys if k == owner_k or k not in contested))
+        for owner_k, keys in row_sets
+    ]
 
     # 2. Build person graph on V_person = proper names + titles (ordered deterministically by order_index).
-    #    A non-closed group-mention label (e.g. A MAN IN THE CROWD even in ALL-CAPS text) never bridges
-    #    two distinct ordinary people across different rows (#3576, #3798).
     def _is_gm_bridge_blocked(k):
         return is_group_mention(labels[k]) and kind[k] != "closed"
 
     person_nodes_ordered = [k for k in all_keys if kind[k] in ("name", "title") and not _is_gm_bridge_blocked(k)]
     person_nodes = set(person_nodes_ordered)
     adj: dict[str, set[str]] = {k: set() for k in person_nodes}
-    direct_same_row: set[frozenset[str]] = set()
 
     def add_edge(u, v):
         if u != v and u in adj and v in adj:
@@ -1302,32 +1313,25 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
             adj[v].add(u)
 
     # 2a. Direct co-occurrence inside one row among proper names (or title-only rows without names).
-    #     Use a star from the row owner (when it is a person node) so separating one alias from the
-    #     owner never breaks an unrelated alias's link to the owner.
+    #     Use a star from the row owner (or lexicographically first node) so separating one alias
+    #     is strictly order-independent and leaves unrelated aliases attached.
     for owner_k, keys in effective_rows:
-        row_names = sorted((k for k in keys if kind[k] == "name" and k in person_nodes), key=order_index.__getitem__)
+        row_names = sorted(k for k in keys if kind[k] == "name" and k in person_nodes)
         if len(row_names) >= 2:
             hub = owner_k if owner_k in row_names else row_names[0]
             for other in row_names:
-                if other != hub:
-                    add_edge(hub, other)
-            for u, v in itertools.combinations(row_names, 2):
-                direct_same_row.add(frozenset((u, v)))
+                add_edge(hub, other)
         elif not row_names:
-            row_titles = sorted((k for k in keys if kind[k] == "title" and k in person_nodes), key=order_index.__getitem__)
+            row_titles = sorted(k for k in keys if kind[k] == "title" and k in person_nodes)
             if len(row_titles) >= 2:
                 hub = owner_k if owner_k in row_titles else row_titles[0]
                 for other in row_titles:
-                    if other != hub:
-                        add_edge(hub, other)
-                for u, v in itertools.combinations(row_titles, 2):
-                    direct_same_row.add(frozenset((u, v)))
+                    add_edge(hub, other)
 
-    # 2b. Non-closed 'other' labels (pronoun I, single uncased char 清, unattested/mixed labels like BAKER/OLD TOWN)
+    # 2b. Non-closed 'other' labels (pronoun I, single uncased char 清, unattested/mixed labels)
     #     bridge rows they appear in when not contested.
     for o_k in (k for k in all_keys if kind[k] == "other" and k not in contested):
-        o_names = sorted({p for _, keys in effective_rows if o_k in keys for p in keys if kind[p] == "name"},
-                         key=order_index.__getitem__)
+        o_names = sorted({p for _, keys in effective_rows if o_k in keys for p in keys if kind[p] == "name"})
         for u, v in itertools.combinations(o_names, 2):
             add_edge(u, v)
 
@@ -1340,8 +1344,7 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
     # 2d. Unambiguous _can_be_one_name (_is_form_of) among non-description labels sharing a description or title.
     for d_k in (k for k in all_keys if kind[k] in ("words", "title")):
         touched_persons = sorted(
-            {p for _, keys in effective_rows if d_k in keys for p in keys if kind[p] in ("name", "title")},
-            key=order_index.__getitem__,
+            {p for _, keys in effective_rows if d_k in keys for p in keys if kind[p] in ("name", "title")}
         )
         if len(touched_persons) < 2:
             continue
@@ -1367,11 +1370,16 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
                 if q not in ambiguous:
                     add_edge(p, q)
 
-    # 2e. Enforce diff_pairs (overridden only by a direct single-row co-occurrence) and hard_diff_pairs
-    #     (always enforced) in one order-independent batch.
-    effective_diffs = {
-        frozenset(p) for p in diff_pairs if len(p) == 2 and frozenset(p) not in direct_same_row
-    } | {frozenset(p) for p in hard_diff_pairs if len(p) == 2}
+    # 2e. Enforce every "two people" answer (diff_pairs) and hard separation (hard_diff_pairs) in
+    #     one order-independent batch: nothing may undo a "two people" answer. Discard direct
+    #     contradicted edges first so they do not pull unrelated valid edges (e.g. TOBY--TOBIAS)
+    #     onto a conflict path.
+    effective_diffs = {frozenset(p) for p in (*diff_pairs, *hard_diff_pairs) if len(p) == 2}
+    for pair in effective_diffs:
+        u, v = tuple(pair)
+        if u in adj and v in adj:
+            adj[u].discard(v)
+            adj[v].discard(u)
     bad_edges: set[frozenset[str]] = set()
     for pair in effective_diffs:
         u, v = tuple(pair)
@@ -1382,36 +1390,40 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
         adj[u].discard(v)
         adj[v].discard(u)
 
-    # 3. Preliminary person groups (ordered by earliest member); attach titles co-occurring with one name group.
+    # 3. Preliminary person groups; judge each title-only group as a whole in an order-independent batch.
     prelim = _get_connected_components(person_nodes_ordered, adj)
     group_of: dict[str, int] = {k: idx for idx, comp in enumerate(prelim) for k in comp}
     groups: list[set[str]] = [set(comp) for comp in prelim]
     shared_titles: set[str] = set()
 
-    for t_k in (k for k in person_nodes_ordered if kind[k] == "title"):
-        t_gid = group_of[t_k]
-        if any(kind[m] == "name" for m in groups[t_gid]):
+    def _get_name_gids(titles):
+        return {group_of[p] for _, keys in effective_rows if keys & titles for p in keys if kind[p] == "name"}
+
+    wanted: dict[int, list[int]] = {}
+    for t_gid, titles in enumerate(groups):
+        if any(kind[m] == "name" for m in titles):
             continue
-        co_name_gids = {
-            group_of[p]
-            for _, keys in effective_rows if t_k in keys
-            for p in keys if kind[p] == "name"
-        }
+        co_name_gids = _get_name_gids(titles)
         if len(co_name_gids) == 1:
-            target_gid = next(iter(co_name_gids))
-            if not any(frozenset((m, p)) in effective_diffs for m in groups[t_gid] for p in groups[target_gid]):
-                for m in list(groups[t_gid]):
-                    groups[target_gid].add(m)
-                    group_of[m] = target_gid
-                groups[t_gid].clear()
-        elif len(co_name_gids) >= 2:
+            wanted.setdefault(next(iter(co_name_gids)), []).append(t_gid)
+        else:
             # Rule 4: a title fitting 2+ distinct proper-name groups joins nobody by itself.
-            shared_titles.add(t_k)
+            shared = {t_k for t_k in titles if len(_get_name_gids({t_k})) >= 2}
+            shared_titles |= shared
+            groups[t_gid] = titles - shared
+    for target_gid, t_gids in wanted.items():
+        # Two titles that are two people can't both be this person, and nothing says which one is.
+        parts = {gid: groups[gid] for gid in (target_gid, *t_gids)}
+        for t_gid in t_gids:
+            if not any(frozenset((m, p)) in effective_diffs for m in parts[t_gid]
+                       for gid, others in parts.items() if gid != t_gid for p in others):
+                groups[target_gid] = groups[target_gid] | parts[t_gid]
+                groups[t_gid] = set()
 
     # Compact active person groups in deterministic order of earliest member.
     active_person_groups: list[set[str]] = []
     person_group_of: dict[str, int] = {}
-    for comp in sorted((g for g in groups if g and not g <= shared_titles),
+    for comp in sorted((g for g in groups if g),
                        key=lambda g: min(order_index[k] for k in g)):
         gid = len(active_person_groups)
         active_person_groups.append(comp)
@@ -1422,30 +1434,45 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
     final_groups: list[set[str]] = [set(comp) for comp in active_person_groups]
     shared_candidates: list[tuple[str, frozenset[str], frozenset[str]]] = []
     seen_candidate_triples: set[tuple[str, frozenset[str], frozenset[str]]] = set()
-
     handled_keys: set[str] = set(person_group_of)
-    for c_k in (k for k in all_keys if kind[k] == "closed"):
-        if c_k in handled_keys:
-            continue
+
+    def _add_shared_candidates(shared_k, touched_gids):
+        for g1, g2 in itertools.combinations(touched_gids, 2):
+            s1 = frozenset(k for k in active_person_groups[g1] if kind[k] in ("name", "title"))
+            s2 = frozenset(k for k in active_person_groups[g2] if kind[k] in ("name", "title"))
+            triple = (shared_k, s1, s2)
+            if s1 and s2 and triple not in seen_candidate_triples:
+                seen_candidate_triples.add(triple)
+                shared_candidates.append(triple)
+
+    unattached_closed: list[str] = []
+    for c_k in (k for k in all_keys if kind[k] == "closed" and k not in handled_keys):
         attached_gids = {
             person_group_of[p]
             for _, keys in effective_rows if c_k in keys
             for p in keys if p in person_group_of
         }
-        if len(attached_gids) == 1:
+        if len(attached_gids) == 1 and is_cast_alias_allowed(labels[c_k], "CHARACTER"):
             gid = next(iter(attached_gids))
-            if not any(frozenset((c_k, p)) in effective_diffs for p in final_groups[gid]):
+            if not any(frozenset((c_k, p)) in effective_diffs for p in active_person_groups[gid]):
                 final_groups[gid].add(c_k)
                 handled_keys.add(c_k)
                 continue
-        closed_group = {c_k}
+        unattached_closed.append(c_k)
+    if unattached_closed:
+        closed_set = set(unattached_closed)
+        closed_adj: dict[str, set[str]] = {k: set() for k in unattached_closed}
         for owner_k, keys in effective_rows:
-            if owner_k == c_k:
+            if owner_k in closed_set:
                 for ak in keys:
-                    if ak not in handled_keys and ak not in shared_titles and kind[ak] == "closed":
-                        closed_group.add(ak)
-        final_groups.append(closed_group)
-        handled_keys |= closed_group
+                    if (ak != owner_k and ak in closed_set
+                            and frozenset((owner_k, ak)) not in effective_diffs
+                            and is_cast_alias_allowed(labels[ak], labels[owner_k])):
+                        closed_adj[owner_k].add(ak)
+                        closed_adj[ak].add(owner_k)
+        for comp in _get_connected_components(unattached_closed, closed_adj):
+            final_groups.append(comp)
+            handled_keys |= comp
 
     for t_k in (k for k in all_keys if k in shared_titles):
         touched_gids = sorted({
@@ -1453,15 +1480,10 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
             for _, keys in effective_rows if t_k in keys
             for p in keys if p in person_group_of
         })
-        final_groups.append({t_k})
+        if t_k in owner_set:
+            final_groups.append({t_k})
         handled_keys.add(t_k)
-        for g1, g2 in itertools.combinations(touched_gids, 2):
-            s1 = frozenset(k for k in active_person_groups[g1] if kind[k] in ("name", "title"))
-            s2 = frozenset(k for k in active_person_groups[g2] if kind[k] in ("name", "title"))
-            triple = (t_k, s1, s2)
-            if triple not in seen_candidate_triples:
-                seen_candidate_triples.add(triple)
-                shared_candidates.append(triple)
+        _add_shared_candidates(t_k, touched_gids)
 
     unattached_non_person: list[str] = []
     for d_k in all_keys:
@@ -1475,57 +1497,65 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
         if len(touched_gids) == 1:
             gid = touched_gids[0]
             can_attach = (
-                (d_k not in contested or (d_k in row_owners and any(
+                (d_k not in contested or (d_k in owner_set and any(
                     ok == d_k and (keys & active_person_groups[gid]) for ok, keys in effective_rows
                 )))
-                and not any(frozenset((d_k, p)) in effective_diffs for p in final_groups[gid])
+                and not any(frozenset((d_k, p)) in effective_diffs for p in active_person_groups[gid])
             )
             if can_attach:
                 final_groups[gid].add(d_k)
                 handled_keys.add(d_k)
                 continue
         if len(touched_gids) >= 2:
-            final_groups.append({d_k})
+            if d_k in owner_set or not any(
+                    kind[ok] == "name" and not is_group_mention(labels[ok])
+                    for ok, ks in effective_rows if d_k in ks):
+                final_groups.append({d_k})
             handled_keys.add(d_k)
-            # Only emit question candidates when d_k is actually written as a description or title in text
-            # (not an ALL-CAPS synthetic group-mention label in unit tests).
             if kind[d_k] in ("words", "title"):
-                for g1, g2 in itertools.combinations(touched_gids, 2):
-                    s1 = frozenset(k for k in active_person_groups[g1] if kind[k] in ("name", "title"))
-                    s2 = frozenset(k for k in active_person_groups[g2] if kind[k] in ("name", "title"))
-                    triple = (d_k, s1, s2)
-                    if triple not in seen_candidate_triples:
-                        seen_candidate_triples.add(triple)
-                        shared_candidates.append(triple)
+                _add_shared_candidates(d_k, touched_gids)
             continue
-        if d_k in contested and d_k not in row_owners:
+        if d_k in contested and d_k not in owner_set:
             handled_keys.add(d_k)
             continue
         unattached_non_person.append(d_k)
 
-    # Attach 0-person descriptions and 'other' labels (e.g. pronoun I under THE PORTER [LIONEL],
-    # OLD TOM under THE OLD MAN [TOM], or THE TALL MAN under detached THE GUARD) to any single
-    # already-formed group whose member they co-occur with.
+    # Attach 0-person descriptions and 'other' labels to a single existing group as connected components
+    # over a frozen snapshot of final_groups so attachment never depends on row order.
     if unattached_non_person:
         group_of_any = {k: gid for gid, g in enumerate(final_groups) for k in g}
+        hanging = {k: set() for k in unattached_non_person}
+        for _, keys in effective_rows:
+            for u, v in itertools.combinations(keys & hanging.keys(), 2):
+                if frozenset((u, v)) not in effective_diffs:
+                    hanging[u].add(v)
+                    hanging[v].add(u)
+        co_gids_of = {}
+        for comp in _get_connected_components(unattached_non_person, hanging):
+            gids = {group_of_any[other] for _, keys in effective_rows if keys & comp
+                    for other in keys if other in group_of_any}
+            co_gids_of.update(dict.fromkeys(comp, gids))
+        orig_groups = [set(g) for g in final_groups]
+        target_cands: dict[int, list[str]] = {}
+        for d_k in unattached_non_person:
+            if len(co_gids_of[d_k]) == 1:
+                target_cands.setdefault(next(iter(co_gids_of[d_k])), []).append(d_k)
         remaining = []
         for d_k in unattached_non_person:
-            co_gids = {
-                group_of_any[other]
-                for _, keys in effective_rows if d_k in keys
-                for other in keys if other in group_of_any
-            }
+            co_gids = co_gids_of[d_k]
             if len(co_gids) == 1:
                 target_gid = next(iter(co_gids))
-                target_has_closed = any(kind[p] == "closed" for p in final_groups[target_gid])
-                blocked_by_diff = any(frozenset((d_k, p)) in effective_diffs for p in final_groups[target_gid])
+                target_has_closed = any(kind[p] == "closed" for p in orig_groups[target_gid])
+                siblings = [x for x in target_cands[target_gid] if x != d_k]
+                blocked_by_diff = any(
+                    frozenset((d_k, p)) in effective_diffs for p in (*orig_groups[target_gid], *siblings)
+                )
                 if is_group_mention(labels[d_k]) and (target_has_closed or blocked_by_diff):
-                    if d_k not in row_owners:
+                    if d_k not in owner_set:
                         handled_keys.add(d_k)
                         continue
                 elif d_k not in contested and not blocked_by_diff:
                     final_groups[target_gid].add(d_k)
-                    group_of_any[d_k] = target_gid
                     handled_keys.add(d_k)
                     continue
             remaining.append(d_k)
@@ -1538,6 +1568,15 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
                     if frozenset((u, v)) not in effective_diffs:
                         desc_adj[u].add(v)
                         desc_adj[v].add(u)
+            rem_bad: set[frozenset[str]] = set()
+            for pair in effective_diffs:
+                u, v = tuple(pair)
+                if u in desc_adj and v in desc_adj:
+                    rem_bad |= _get_conflict_path_edges(desc_adj, u, v)
+            for edge in rem_bad:
+                u, v = tuple(edge)
+                desc_adj[u].discard(v)
+                desc_adj[v].discard(u)
             for comp in _get_connected_components(remaining, desc_adj):
                 final_groups.append(comp)
                 handled_keys |= comp
@@ -1547,6 +1586,10 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
             return False
         lbl = labels[k]
         words = _get_words(lbl)
+        if k not in extra_node_keys and any(
+                kind.get(o) == "name" and not is_group_mention(labels.get(o, ""))
+                for o in raw_claimants.get(k, ())):
+            return False
         return (
             kind[k] == "name"
             and k not in closed_key_set
@@ -1557,12 +1600,11 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
     final_groups = [
         g for g in final_groups
         if not (len(g) == 1 and (only := next(iter(g))) in contested
-                and only not in row_owners and not _keep_contested_singleton(only))
+                and only not in owner_set and not _keep_contested_singleton(only))
     ]
 
-    # 5. Format groups into canonical rows deterministically.
+    # 5. Format groups into canonical rows deterministically and enforce save-rule validity.
     owner_index = {k: i for i, k in enumerate(row_owners)}
-    owner_set = set(row_owners)
     row_order_map = {k: i for i, k in enumerate(row_order_keys)}
     built_rows = []
     for group in final_groups:
@@ -1594,15 +1636,48 @@ def _resolve_cast_graph(evidence_rows, text, *, same_pairs=(), diff_pairs=(), ha
         )
         built_rows.append((sort_pos, {"name": labels[canon], "aliases": aliases}))
     built_rows.sort(key=lambda item: item[0])
-    cast_rows = [row for _, row in built_rows]
+
+    # Safety repair: guarantee every label appears in at most one row and satisfies is_cast_alias_allowed.
+    cast_rows: list[dict] = []
+    seen_exact: set[str] = set()
+    seen_keys: set[str] = set()
+    detached_extras: list[str] = []
+    for _, row in built_rows:
+        canon = row["name"]
+        canon_norm = remove_silent_word_characters(canon.strip().upper())
+        canon_key = get_speaker_identity_key(canon)
+        if not canon_norm or not canon_key or canon_norm in seen_exact or canon_key in seen_keys:
+            continue
+        seen_exact.add(canon_norm)
+        seen_keys.add(canon_key)
+        safe_aliases = []
+        for alias in row["aliases"]:
+            a_norm = remove_silent_word_characters(alias.strip().upper())
+            a_key = get_speaker_identity_key(alias)
+            if not a_norm or not a_key or a_norm in seen_exact or a_key in seen_keys:
+                continue
+            if not is_cast_alias_allowed(a_norm, canon_norm):
+                detached_extras.append(alias)
+                continue
+            seen_exact.add(a_norm)
+            seen_keys.add(a_key)
+            safe_aliases.append(alias)
+        cast_rows.append({"name": canon, "aliases": safe_aliases})
+    for extra in detached_extras:
+        e_norm = remove_silent_word_characters(extra.strip().upper())
+        e_key = get_speaker_identity_key(extra)
+        if e_norm and e_key and e_norm not in seen_exact and e_key not in seen_keys:
+            seen_exact.add(e_norm)
+            seen_keys.add(e_key)
+            cast_rows.append({"name": extra, "aliases": []})
     return cast_rows, shared_candidates, frozenset(contested)
 
 
-def get_cast_without_chance_joins(cast, dropped, replies, text, *, same_pairs=(), diff_pairs=(), hard_diff_pairs=()):
+def get_cast_without_chance_joins(cast, dropped, replies, text):
     """(cast, dropped) after two names that only a description or title joined get a row each (#3720).
 
-    Uses the unified Cast Identity Graph so two names stay in one cast row only when reply rows or
-    answers connect them through non-contested proper names (or unambiguous name forms). Descriptions
+    Uses the unified Cast Identity Graph so two names stay in one cast row only when reply rows
+    connect them through non-contested proper names (or unambiguous name forms). Descriptions
     and titles never join two people by themselves.
     """
     if not cast:
@@ -1616,56 +1691,41 @@ def get_cast_without_chance_joins(cast, dropped, replies, text, *, same_pairs=()
         for k in keys:
             rows_with.setdefault(k, []).append(keys)
 
-    # Fast path: when every cast row is already covered by a single reply row and there are no
-    # explicit diff/same pairs or cross-row description merges, avoid scanning the book text.
-    if not same_pairs and not diff_pairs and not hard_diff_pairs:
-        all_single = True
-        for row in cast:
-            own = frozenset(
-                k for k in (get_speaker_identity_key(lbl) for lbl in (row["name"], *row["aliases"])) if k
-            )
-            first = get_speaker_identity_key(row["name"])
-            if not any(own <= rkeys for rkeys in rows_with.get(first, ())):
-                all_single = False
-                break
-        if all_single:
-            cast_keys = {
-                get_speaker_identity_key(lbl) for row in cast for lbl in (row["name"], *row["aliases"])
-            }
-            reply_keys = {k for rkeys in rows_with.values() for rk in rkeys for k in rk}
-            if reply_keys <= cast_keys:
-                return list(cast), list(dropped)
-
-    # Resolve each cast row's labels using the unified graph built from replies.
-    graph_rows, _, _ = _resolve_cast_graph(
-        reply_rows, text,
-        same_pairs=same_pairs, diff_pairs=diff_pairs, hard_diff_pairs=hard_diff_pairs,
+    # Fast path: when every cast row is already covered by a single reply row, avoid scanning the book text.
+    all_single = all(
+        any(
+            frozenset(k for k in (get_speaker_identity_key(lbl) for lbl in (row["name"], *row["aliases"])) if k)
+            <= rkeys
+            for rkeys in rows_with.get(get_speaker_identity_key(row["name"]), ())
+        )
+        for row in cast
     )
-    graph_group_of: dict[str, int] = {}
-    for gid, grow in enumerate(graph_rows):
-        for lbl in (grow["name"], *grow["aliases"]):
-            graph_group_of[get_speaker_identity_key(lbl)] = gid
+    if all_single:
+        cast_keys = {get_speaker_identity_key(lbl) for row in cast for lbl in (row["name"], *row["aliases"])}
+        reply_keys = {k for rkeys in rows_with.values() for rk in rkeys for k in rk}
+        if reply_keys <= cast_keys:
+            return list(cast), list(dropped)
 
-    # Check which keys are shared descriptions/titles (their graph row has no proper name and
-    # replies connect them to >=2 different graph rows).
-    shared_keys: set[str] = set()
-    for k, rlist in rows_with.items():
-        gids = {graph_group_of[other] for rk in rlist for other in rk if other in graph_group_of and other != k}
-        if len(gids - {graph_group_of.get(k)}) >= 2:
-            shared_keys.add(k)
+    graph_rows, _, _ = _resolve_cast_graph(reply_rows, text)
+    graph_group_of = {
+        get_speaker_identity_key(lbl): gid
+        for gid, grow in enumerate(graph_rows) for lbl in (grow["name"], *grow["aliases"])
+    }
+    shared_keys = {
+        k for k, rlist in rows_with.items()
+        if len({graph_group_of[o] for rk in rlist for o in rk if o in graph_group_of and o != k}
+               - {graph_group_of.get(k)}) >= 2
+    }
 
     result, new_dropped = [], list(dropped)
     for row in cast:
         own = {get_speaker_identity_key(lbl): lbl for lbl in (row["name"], *row["aliases"])}
         first = next(iter(own))
-        if (not same_pairs and not diff_pairs and not hard_diff_pairs
-                and any(own.keys() <= rkeys for rkeys in rows_with.get(first, ()))):
+        if any(own.keys() <= rkeys for rkeys in rows_with.get(first, ())):
             result.append(row)
             continue
-        # Partition own labels by their graph group; labels absent from replies stay with the row name.
         first_gid = graph_group_of.get(first)
-        part_gids = {graph_group_of[k] for k in own if k in graph_group_of}
-        if len(part_gids) < 2:
+        if len({graph_group_of[k] for k in own if k in graph_group_of}) < 2:
             result.append(row)
             continue
         kept = {**row, "aliases": []}
@@ -1679,8 +1739,7 @@ def get_cast_without_chance_joins(cast, dropped, replies, text, *, same_pairs=()
                 moved[gid]["aliases"].append(lbl)
             else:
                 moved[gid] = {"name": lbl, "aliases": []}
-            reason = _SHARED_DESCRIPTION_REASON if k in shared_keys else _DESCRIPTION_JOIN_REASON
-            new_dropped.append((lbl, row["name"], reason))
+            new_dropped.append((lbl, row["name"], _SHARED_DESCRIPTION_REASON if k in shared_keys else _DESCRIPTION_JOIN_REASON))
         result += [kept, *moved.values()]
     return result, new_dropped
 
@@ -2363,52 +2422,68 @@ def _finalize_whole_book_cast(cast, text):
                 continue
         dropped.append((alias, owner, reason))
         private_unattested.append((alias, owner, reason))
-    # #3826: if a proper name was dropped only because two descriptions claimed it (no two
-    # non-description owners), let the unified cast graph keep the name and merge those descriptions.
-    desc_only_contested = set()
+    # #3826: run main's whole-book pipeline first so unrelated rows stay identical to main,
+    # then surgically merge description-only rows claiming the same proper name.
+    dropped.extend(ownership_dropped)
+    final_cast, dropped = _get_finished_cast(final_cast, dropped, [cast], [cast], text)
+    present_keys = {
+        get_speaker_identity_key(lbl)
+        for row in final_cast for lbl in (row["name"], *row["aliases"])
+    }
     contested_owners: dict[str, set[str]] = {}
+    contested_label: dict[str, str] = {}
     for alias, owner, reason in ownership_dropped:
         if reason == "more than one character claims it":
             ak = get_speaker_identity_key(alias)
             if ak:
                 contested_owners.setdefault(ak, set()).add(owner)
+                contested_label.setdefault(ak, alias)
+    merged_desc_keys: set[str] = set()
     for ak, owners in contested_owners.items():
-        if all(_get_label_style(o, text) == "words" for o in owners):
-            desc_only_contested.add(ak)
-    if desc_only_contested:
-        admissible_rows = []
-        for row in attested:
-            owner = row["name"]
-            kept_aliases = [
-                a for a in row["aliases"]
-                if is_cast_alias_allowed(a, owner)
-                and not (_is_cast_group_or_plural_label(owner) and len(row["aliases"]) >= 2)
-            ]
-            admissible_rows.append((owner, kept_aliases))
-        final_cast, _, _ = _resolve_cast_graph(admissible_rows, text)
-        dropped.extend(
-            (alias, owner, reason) for alias, owner, reason in ownership_dropped
-            if not (reason == "more than one character claims it"
-                    and get_speaker_identity_key(alias) in desc_only_contested)
-        )
-        return final_cast, dropped, private_unattested, refused_names
-    dropped.extend(ownership_dropped)
-    final_cast, dropped = _get_finished_cast(final_cast, dropped, [cast], [cast], text)
-    # Rule 1 parity with incremental mode: a contested proper name from an attested reply is never lost.
-    present_keys = {
-        get_speaker_identity_key(lbl)
-        for row in final_cast for lbl in (row["name"], *row["aliases"])
-    }
-    for alias, _owner, reason in ownership_dropped:
-        if reason != "more than one character claims it":
+        if ak in present_keys or len(owners) < 2:
             continue
-        ak = get_speaker_identity_key(alias)
-        if not ak or ak in present_keys or _is_closed_cast_label(alias) or is_group_mention(alias):
-            continue
+        alias = contested_label[ak]
         words = _get_words(alias)
-        if _get_graph_label_kind(ak, alias, text) == "name" and not (words and words[0] in _TITLE_LEADING_ARTICLES):
-            final_cast.append({"name": alias, "aliases": []})
-            present_keys.add(ak)
+        if (_is_closed_cast_label(alias) or is_group_mention(alias)
+                or _get_graph_label_kind(ak, alias, text) != "name"
+                or (words and words[0] in _TITLE_LEADING_ARTICLES)):
+            continue
+        if not all(_get_graph_label_kind(get_speaker_identity_key(o), o, text) == "words" for o in owners):
+            continue
+        owner_keys = {get_speaker_identity_key(o) for o in owners}
+        row_idxs = [i for i, r in enumerate(final_cast) if get_speaker_identity_key(r["name"]) in owner_keys]
+        if len(row_idxs) < 2:
+            continue
+        existing_names = {
+            get_speaker_identity_key(lbl): lbl
+            for i in row_idxs
+            for lbl in (final_cast[i]["name"], *final_cast[i]["aliases"])
+            if _get_graph_label_kind(get_speaker_identity_key(lbl), lbl, text) == "name"
+        }
+        if len(existing_names) > 1:
+            continue
+        canon = next(iter(existing_names.values())) if existing_names else alias
+        canon_key = get_speaker_identity_key(canon)
+        seen_in_merged = {canon_key}
+        merged_aliases = []
+        for lbl in ([alias] if canon_key != ak else []) + [
+            x for i in row_idxs for x in (final_cast[i]["name"], *final_cast[i]["aliases"])
+        ]:
+            lk = get_speaker_identity_key(lbl)
+            if lk and lk not in seen_in_merged and is_cast_alias_allowed(lbl, canon):
+                seen_in_merged.add(lk)
+                merged_aliases.append(lbl)
+        first_idx, rest_idxs = row_idxs[0], set(row_idxs[1:])
+        final_cast[first_idx] = {"name": canon, "aliases": merged_aliases}
+        final_cast = [r for i, r in enumerate(final_cast) if i not in rest_idxs]
+        present_keys.add(ak)
+        merged_desc_keys.add(ak)
+    if merged_desc_keys:
+        dropped = [
+            (a, o, r) for a, o, r in dropped
+            if not (r == "more than one character claims it"
+                    and get_speaker_identity_key(a) in merged_desc_keys)
+        ]
     return final_cast, dropped, private_unattested, refused_names
 
 
@@ -2470,11 +2545,20 @@ def _ask_name_question(client, model, text, label, names, max_tokens, **options)
 
 
 def _get_question_side_labels(group_keys, cast_row, text):
-    """Order labels of one side for build_name_question: proper names first, then titles, then descriptions."""
+    """Order labels of one side for build_name_question: group names first, then titles, then descriptions."""
     row_labels = [cast_row["name"], *cast_row["aliases"]] if cast_row else []
     def sort_key(label):
+        k = get_speaker_identity_key(label)
+        kind = _get_graph_label_kind(k, label, text)
+        in_group = k in group_keys
+        if in_group and kind == "name":
+            return 0
+        if in_group and kind == "title":
+            return 1
+        if in_group:
+            return 2
         style = _get_label_style(label, text)
-        return (0 if style == "name" else 1 if style is None else 2)
+        return (3 if style == "name" else 4 if style is None else 5)
     return sorted(row_labels, key=sort_key)
 
 
@@ -2534,12 +2618,16 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     contested_labels: dict[str, str] = {}
     closed_keys_seen: set[str] = set()
     extra_claimants: list[tuple[str, str]] = []
+    shared_link_targets: dict[str, set[str]] = {}
+    prompt_roster: list[dict] = []
+    roster_diverged = False
+    has_gm_in_evidence = False
     asked = 0
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
     source_windows = list(iter_source_window_ranges(text, source_chars))
     count = len(source_windows)
 
-    def get_current_resolved(base_cast, base_dropped, *, for_prompt=False):
+    def get_current_resolved(base_cast, *, for_prompt=False):
         """Resolve the current cast via the unified graph, keeping group-mention holdbacks out of prompts."""
         if not evidence_rows:
             return list(base_cast), []
@@ -2553,12 +2641,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             for lbl in (r["name"], *r["aliases"])
         }
         if for_prompt:
-            prompt_evidence = []
-            for owner_lbl, alias_lbls in evidence_rows:
-                if is_group_mention(owner_lbl):
-                    prompt_evidence.append((owner_lbl, []))
-                else:
-                    prompt_evidence.append((owner_lbl, [a for a in alias_lbls if not is_group_mention(a)]))
+            prompt_evidence = [
+                (owner_lbl, [] if is_group_mention(owner_lbl) else [a for a in alias_lbls if not is_group_mention(a)])
+                for owner_lbl, alias_lbls in evidence_rows
+            ]
             rows_out, cands, _ = _resolve_cast_graph(
                 prompt_evidence, text,
                 same_pairs=same_pairs, diff_pairs=diff_pairs, hard_diff_pairs=hard_diff_pairs,
@@ -2567,7 +2653,6 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 closed_keys=closed_keys_seen, row_order_keys=row_order,
             )
             return rows_out, cands
-        # Exclude group-mention aliases from rows closed by a plural/group label (e.g. NORA [THE GUARDS]).
         filtered_evidence = []
         for owner_lbl, alias_lbls in evidence_rows:
             ok = get_speaker_identity_key(owner_lbl)
@@ -2599,7 +2684,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                             "request_sha256": None, "finish_reason": None,
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0}})
             continue
-        roster, _ = get_current_resolved(cast, dropped, for_prompt=True)
+        roster = prompt_roster if roster_diverged else cast
         prompt = build_incremental_prompt(part, roster, instruction=instruction)
         messages = [{"role": "user", "content": prompt}]
         report(f"Cast window {len(windows) + 1}/{count}: source {start}:{end}; "
@@ -2658,6 +2743,18 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             for r in prev_cast_snapshot for a in r["aliases"]
         }
 
+        # Proper names that already stand alone as the sole proper name of a roster row must not vanish
+        # if a later window claims them as an alias of another character (e.g. UNDONE1: TOBIAS [MILES]).
+        solo_roster_names = set()
+        for row in roster:
+            row_proper = [
+                k for lbl in (row["name"], *row["aliases"])
+                if (k := get_speaker_identity_key(lbl))
+                and _get_graph_label_kind(k, lbl, text) == "name"
+                and not is_group_mention(lbl)
+            ]
+            if len(row_proper) == 1:
+                solo_roster_names.add(row_proper[0])
         # Map roster rows back to cast owners for merge_cast_window admission/conflict tracking.
         owners = {get_speaker_identity_key(alias): row["name"] for row in cast for alias in row["aliases"]}
         people = {get_speaker_identity_key(label): row["name"] for row in roster for label in (row["name"], *row["aliases"])}
@@ -2708,16 +2805,13 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         refused_by_claimant = _get_drops_by_claimant(refused, claims)
 
         # Detect description-only contested aliases (#3826: e.g. THE GUARD [TOBY] + THE TALL MAN [TOBY])
-        # and spurious description/canonical collisions (#3799 Pair 2, #3828 W3).
+        # and shared descriptions/titles claimed as aliases by multiple people (#3799, #3850).
         contested_claimant_owners: dict[str, set[str]] = {}
         for bad_alias, bad_owner, bad_reason in refused_by_claimant:
             if bad_reason == "more than one character claims it":
                 ak = get_speaker_identity_key(bad_alias)
                 if ak:
                     contested_claimant_owners.setdefault(ak, set()).add(bad_owner)
-        # Also treat shared descriptions/titles claimed as aliases by multiple people
-        # (e.g. TOBY [THE GUARD] + TOBIAS [THE GUARD], #3799 4th ordering) as shared labels
-        # for the graph + name question, not permanently contested aliases.
         desc_only_contested: set[str] = set()
         for ak, own_set in contested_claimant_owners.items():
             # Never exempt a separation where ak itself became a separate row in this window (e.g. HAL [] + HARRY []).
@@ -2729,8 +2823,23 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 "",
             )
             ak_kind = _get_graph_label_kind(ak, sample_alias, text) if sample_alias else "other"
-            if (ak_kind in ("words", "title")
-                    or all(_get_graph_label_kind(get_speaker_identity_key(o), o, text) == "words" for o in own_set)):
+            non_desc_owners = {
+                get_speaker_identity_key(o) for o in own_set
+                if _get_graph_label_kind(get_speaker_identity_key(o), o, text) != "words"
+            }
+            desc_owners = {
+                get_speaker_identity_key(o) for o in own_set
+                if _get_graph_label_kind(get_speaker_identity_key(o), o, text) == "words"
+            }
+            desc_agrees_with_owner = (
+                len(non_desc_owners) == 1 and bool(desc_owners) and all(
+                    any(get_speaker_identity_key(r["name"]) == dk
+                        and non_desc_owners <= {get_speaker_identity_key(a) for a in r["aliases"]}
+                        for r in raw_attested)
+                    for dk in desc_owners
+                )
+            )
+            if ak_kind in ("words", "title") or not non_desc_owners or desc_agrees_with_owner:
                 desc_only_contested.add(ak)
 
         # Filter refused drops and update contested/hard_diff_pairs.
@@ -2738,23 +2847,15 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             get_speaker_identity_key(a): get_speaker_identity_key(r["name"])
             for r in cast for a in r["aliases"]
         }
-        closed_spellings_in_win = {
+        closed_keys_seen |= {
             get_speaker_identity_key(lbl)
-            for r in raw_rows for lbl in (r["name"], *r["aliases"])
-            if _is_closed_cast_label(lbl)
-        } | {
-            get_speaker_identity_key(lbl)
-            for r in raw_attested for lbl in (r["name"], *r["aliases"])
-            if _is_closed_cast_label(lbl)
-        } | {
-            get_speaker_identity_key(lbl)
-            for r in prev_cast_snapshot for lbl in (r["name"], *r["aliases"])
+            for seq in (raw_rows, raw_attested, prev_cast_snapshot)
+            for r in seq for lbl in (r["name"], *r["aliases"])
             if _is_closed_cast_label(lbl)
         } | {
             get_speaker_identity_key(a)
             for a, _, _ in refused_by_claimant if _is_closed_cast_label(a)
         }
-        closed_keys_seen |= closed_spellings_in_win
         refused_canonical_pairs: set[tuple[str, str]] = set()
         refused_group_pairs: set[tuple[str, str]] = set(pre_refused_group_pairs)
         filtered_refused = []
@@ -2768,13 +2869,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 ak_kind = _get_graph_label_kind(ak, bad_alias, text)
                 if (ok_kind in ("words", "title") or ak_kind in ("words", "title")
                         or (is_group_mention(bad_owner) and not _is_closed_cast_label(bad_owner))):
-                    # #3799 Pair 2 (TOBIAS [THE GUARD]), #3828 W3 (THE GUARD [EDWARD]), title shares (#3850),
-                    # and group-mention rows: linking a description/title to a known person is graph evidence.
                     continue
                 if is_group_mention(bad_alias) and not _is_closed_cast_label(bad_alias):
-                    # A later person claiming an existing group-mention row name (e.g. CLARA [A MAN IN THE CROWD]):
-                    # keep the claim as graph evidence so a shared group mention detaches, while keeping the
-                    # claimant separate from an already-standalone group-mention row.
                     hard_diff_pairs.add(frozenset((ok, ak)))
                     continue
                 refused_canonical_pairs.add((ok, ak))
@@ -2782,17 +2878,22 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 refused_group_pairs.add((ok, ak))
             elif bad_reason == _SEPARATE_SPEAKER_REASON:
                 if _is_closed_cast_label(bad_owner) and not _is_closed_cast_label(bad_alias):
-                    # Protected owner (e.g. NARRATOR [MAN]) still counts as a competing claimant for MAN.
                     extra_claimants.append((ak, ok))
                     refused_group_pairs.add((ok, ak))
             if bad_reason == "more than one character claims it" and ak not in desc_only_contested:
                 contested_labels.setdefault(ak, bad_alias)
+                if _get_graph_label_kind(ok, bad_owner, text) != "words":
+                    extra_claimants.append((ak, ok))
                 if ak in listed and ak in prev_alias_owner and post_alias_owner.get(ak) != prev_alias_owner[ak]:
                     hard_diff_pairs.add(frozenset((ak, prev_alias_owner[ak])))
                 elif (ak not in closed_keys_seen
                       and _get_graph_label_kind(ak, bad_alias, text) == "name"
                       and not is_group_mention(bad_alias)
-                      and not (_get_words(bad_alias)[:1] and _get_words(bad_alias)[0] in _TITLE_LEADING_ARTICLES)):
+                      and not (_get_words(bad_alias)[:1] and _get_words(bad_alias)[0] in _TITLE_LEADING_ARTICLES)
+                      and (ak in solo_roster_names
+                           or not any(_get_graph_label_kind(get_speaker_identity_key(o), o, text) == "name"
+                                      and not is_group_mention(o)
+                                      for o in contested_claimant_owners[ak]))):
                     extra_nodes.append(bad_alias)
             filtered_refused.append((bad_alias, bad_owner, bad_reason))
 
@@ -2800,7 +2901,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         for dk in retry_disputes:
             if dk in prev_alias_owner and post_alias_owner.get(dk) != prev_alias_owner[dk]:
                 hard_diff_pairs.add(frozenset((dk, prev_alias_owner[dk])))
-        raw_row_labels = {get_speaker_identity_key(r["name"]): r["name"] for r in raw_attested if get_speaker_identity_key(r["name"])}
+        raw_row_labels = {
+            get_speaker_identity_key(r["name"]): r["name"]
+            for r in raw_attested if get_speaker_identity_key(r["name"])
+        }
         all_listed_keys = [get_speaker_identity_key(r["name"]) for r in raw_rows if get_speaker_identity_key(r["name"])]
         all_listed_labels = {get_speaker_identity_key(r["name"]): r["name"] for r in raw_rows if get_speaker_identity_key(r["name"])}
         for k1, k2 in itertools.combinations(dict.fromkeys(all_listed_keys), 2):
@@ -2824,33 +2928,31 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         raw_non_desc_owners = {
             k for k, lbl in raw_row_labels.items() if _get_graph_label_kind(k, lbl, text) != "words"
         }
+        needs_question_check = bool(desc_only_contested)
         for r in raw_attested:
             rname = r["name"]
             rk = get_speaker_identity_key(rname)
             if not rk:
                 continue
-            # Skip disputed prior-alias self-echo rows dropped by merge_cast_window (e.g. THEMEN [THE MEN]).
-            if rk in prev_alias_owner and rk in contested and rk not in post_cast_keys:
+            # Skip disputed prior-alias closed/group self-echo rows dropped by merge_cast_window (e.g. THEMEN [THE MEN]).
+            if rk in prev_alias_owner and rk in contested and rk not in post_cast_keys and (
+                    rk in closed_keys_seen or _get_graph_label_kind(rk, rname, text) != "name"):
                 continue
             rk_kind = _get_graph_label_kind(rk, rname, text)
-            # If rk is a known alias of a roster person (e.g. HAL for HARRY [HAL]) and that person
-            # isn't listed separately in this window, keep the established person as row owner.
+            # Only remap a known proper-name alias (e.g. HAL for HARRY [HAL]) to its roster person,
+            # never a closed label (THE GUARDS), description, title, or pronoun (M3).
             person_lbl = people.get(rk, "")
             person_k = get_speaker_identity_key(person_lbl)
             use_person_owner = (
                 bool(person_k) and person_k != rk and person_k not in listed
-                and rk_kind not in ("words", "title")
-                and _get_graph_label_kind(person_k, person_lbl, text) not in ("words", "title")
+                and rk_kind == "name"
+                and _get_graph_label_kind(person_k, person_lbl, text) == "name"
                 and post_alias_owner.get(rk) == get_speaker_identity_key(owners.get(person_k, person_lbl))
             )
             kept_aliases = [rname] if use_person_owner else []
             for alias in r["aliases"]:
                 ak = get_speaker_identity_key(alias)
-                if not ak or ak == rk:
-                    continue
-                if ak in contested:
-                    continue
-                if not is_cast_alias_allowed(alias, rname):
+                if not ak or ak == rk or ak in contested or not is_cast_alias_allowed(alias, rname):
                     continue
                 if _is_closed_cast_label(alias) and (
                         is_group_mention(rname)
@@ -2860,81 +2962,119 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     continue
                 if use_person_owner and (person_k, ak) in refused_group_pairs:
                     continue
-                # Same-window non-description canonical collision (e.g. TOM[MILO], MILO[]).
                 if rk_kind != "words" and ak in raw_non_desc_owners:
                     continue
                 kept_aliases.append(alias)
-            evidence_rows.append((person_lbl if use_person_owner else rname, kept_aliases))
+            ev_owner = person_lbl if use_person_owner else rname
+            evidence_rows.append((ev_owner, kept_aliases))
+            row_all = [(get_speaker_identity_key(lbl), lbl) for lbl in (ev_owner, *kept_aliases)]
+            row_keys = {k for k, _ in row_all if k}
+            for k, lbl in row_all:
+                if not k:
+                    continue
+                if is_group_mention(lbl):
+                    has_gm_in_evidence = True
+                if _get_graph_label_kind(k, lbl, text) in ("words", "title"):
+                    others = row_keys - {k}
+                    if others:
+                        targets = shared_link_targets.setdefault(k, set())
+                        before_len = len(targets)
+                        targets |= others
+                        if len(targets) >= 2 and len(targets) > before_len:
+                            needs_question_check = True
 
-        # Keep cast synced with any description-only contested name recovery (#3826) so prior_keys stays complete.
-        if desc_only_contested:
-            recovered_cast, _ = get_current_resolved(cast, dropped, for_prompt=True)
-            cast = recovered_cast
-
-        # Ask the model about any unasked pairs sharing a description or title.
+        # Ask the model about any unasked pairs sharing a description or title only when this window
+        # could have introduced a shared link or description-only contest recovery.
         questions = []
         limit_announced_in_window = False
-        while True:
-            resolved_now, shared_candidates = get_current_resolved(cast, dropped, for_prompt=False)
-            row_by_key = {
-                get_speaker_identity_key(lbl): row
-                for row in resolved_now for lbl in (row["name"], *row["aliases"])
-            }
-            label_by_key = {
+        resolved_now = None
+        if needs_question_check:
+            ev_label_by_key = {
                 get_speaker_identity_key(lbl): lbl
-                for row in resolved_now for lbl in (row["name"], *row["aliases"])
+                for owner_lbl, alias_lbls in evidence_rows for lbl in (owner_lbl, *alias_lbls)
+                if get_speaker_identity_key(lbl)
             }
-            next_candidate = None
-            for shared_key, side_a_keys, side_b_keys in shared_candidates:
-                if any(frozenset((u, v)) in diff_pairs or frozenset((u, v)) in hard_diff_pairs
-                       or frozenset((u, v)) in asked_pairs
-                       for u in side_a_keys for v in side_b_keys):
-                    continue
-                next_candidate = (shared_key, side_a_keys, side_b_keys)
-                break
-            if next_candidate is None:
-                break
-            shared_key, side_a_keys, side_b_keys = next_candidate
-            shared_label = label_by_key.get(shared_key, "")
-            row_a = row_by_key.get(next(iter(side_a_keys)))
-            row_b = row_by_key.get(next(iter(side_b_keys)))
-            side_a_labels = _get_question_side_labels(side_a_keys, row_a, text)
-            side_b_labels = _get_question_side_labels(side_b_keys, row_b, text)
-            names = (side_a_labels, side_b_labels)
-            pair_msg = (f"Cast window {index}/{count}: {names[0][0]} and {names[1][0]} "
-                        f"share the label {shared_label}.")
-            can_ask, answer = asked < MAX_NAME_QUESTIONS, "unclear"
-            if can_ask:
-                report(f"{pair_msg} Asking the model if they are one person.")
-                record = _ask_name_question(
-                    client, model, text, shared_label, names, max_tokens, limits=limits,
-                    window=index, windows=count)
-                questions.append(record)
-                asked, answer = asked + 1, record["answer"]
-                reason = f": {_FAILURE_WORDS.get(record['reason'], record['reason'])}" if "reason" in record else ""
-                report(f"No clear answer{reason}." if answer == "unclear" else f"Answer: {answer}.")
-            else:
-                if not limit_announced_in_window:
-                    report(f"{pair_msg} This build has no questions left (limit {MAX_NAME_QUESTIONS}).")
-                    report(f"{names[0][0]} and {names[1][0]} stay in separate rows.")
-                    limit_announced_in_window = True
-            for u in side_a_keys:
-                for v in side_b_keys:
-                    asked_pairs.add(frozenset((u, v)))
-            match answer:
-                case "one person":
-                    rep_a = get_speaker_identity_key(names[0][0])
-                    rep_b = get_speaker_identity_key(names[1][0])
-                    same_pairs.add(frozenset((rep_a, rep_b)))
-                case "two people":
-                    for u in side_a_keys:
-                        for v in side_b_keys:
-                            diff_pairs.add(frozenset((u, v)))
-                case _:
-                    if can_ask:
+            while True:
+                resolved_now, shared_candidates = get_current_resolved(cast, for_prompt=False)
+                row_by_key = {
+                    get_speaker_identity_key(lbl): row
+                    for row in resolved_now for lbl in (row["name"], *row["aliases"])
+                }
+                label_by_key = {
+                    **ev_label_by_key,
+                    **{get_speaker_identity_key(lbl): lbl
+                       for row in resolved_now for lbl in (row["name"], *row["aliases"])},
+                }
+                next_candidate = None
+                for shared_key, side_a_keys, side_b_keys in shared_candidates:
+                    if any(frozenset((u, v)) in diff_pairs or frozenset((u, v)) in hard_diff_pairs
+                           or frozenset((u, v)) in asked_pairs
+                           for u in side_a_keys for v in side_b_keys):
+                        continue
+                    next_candidate = (shared_key, side_a_keys, side_b_keys)
+                    break
+                if next_candidate is None:
+                    break
+                shared_key, side_a_keys, side_b_keys = next_candidate
+                shared_label = label_by_key.get(shared_key, "")
+                row_a = row_by_key.get(next(iter(side_a_keys)))
+                row_b = row_by_key.get(next(iter(side_b_keys)))
+                side_a_labels = _get_question_side_labels(side_a_keys, row_a, text)
+                side_b_labels = _get_question_side_labels(side_b_keys, row_b, text)
+                names = (side_a_labels, side_b_labels)
+                pair_msg = (f"Cast window {index}/{count}: {names[0][0]} and {names[1][0]} "
+                            f"share the label {shared_label}.")
+                can_ask, answer = asked < MAX_NAME_QUESTIONS, "unclear"
+                if can_ask:
+                    report(f"{pair_msg} Asking the model if they are one person.")
+                    record = _ask_name_question(
+                        client, model, text, shared_label, names, max_tokens, limits=limits,
+                        window=index, windows=count)
+                    questions.append(record)
+                    asked, answer = asked + 1, record["answer"]
+                    reason = f": {_FAILURE_WORDS.get(record['reason'], record['reason'])}" if "reason" in record else ""
+                    report(f"No clear answer{reason}." if answer == "unclear" else f"Answer: {answer}.")
+                else:
+                    if not limit_announced_in_window:
+                        report(f"{pair_msg} This build has no questions left (limit {MAX_NAME_QUESTIONS}).")
                         report(f"{names[0][0]} and {names[1][0]} stay in separate rows.")
-            if not can_ask:
-                break
+                        limit_announced_in_window = True
+                for u in side_a_keys:
+                    for v in side_b_keys:
+                        asked_pairs.add(frozenset((u, v)))
+                match answer:
+                    case "one person":
+                        rep_a = get_speaker_identity_key(names[0][0])
+                        rep_b = get_speaker_identity_key(names[1][0])
+                        same_pairs.add(frozenset((rep_a, rep_b)))
+                    case "two people":
+                        for u in side_a_keys:
+                            for v in side_b_keys:
+                                diff_pairs.add(frozenset((u, v)))
+                    case _:
+                        if can_ask:
+                            report(f"{names[0][0]} and {names[1][0]} stay in separate rows.")
+                if not can_ask:
+                    break
+            if has_gm_in_evidence or extra_nodes:
+                prompt_roster, _ = get_current_resolved(cast, for_prompt=True)
+            else:
+                prompt_roster = resolved_now
+            if desc_only_contested:
+                cast = prompt_roster
+            roster_diverged = prompt_roster != cast
+        elif roster_diverged:
+            # Update the cached prompt roster cheaply for normal windows without re-running the graph.
+            try:
+                updated_roster, roster_refused, _ = merge_cast_window(
+                    prompt_roster, raw_attested, contested, retry_disputes=retry_disputes)
+                if roster_refused:
+                    prompt_roster, _ = get_current_resolved(cast, for_prompt=True)
+                else:
+                    prompt_roster = updated_roster
+            except ValueError:
+                prompt_roster, _ = get_current_resolved(cast, for_prompt=True)
+            roster_diverged = prompt_roster != cast
 
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
@@ -2955,7 +3095,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                            if suspect else {})})
     if contested_out is not None:
         contested_out.update(contested_labels)
-    final_cast, _ = get_current_resolved(cast, dropped, for_prompt=False)
+    final_cast, _ = get_current_resolved(cast, for_prompt=False)
     # Remove any held group-mention drop entries that the final graph actually joined (or gave their own row).
     final_gid_of = {
         get_speaker_identity_key(lbl): gid

@@ -170,9 +170,9 @@ class NameQuestionTests(unittest.TestCase):
                 expected = {GUARD: [], "TOBY": [], "MILES": [], owner: ["PERCY"] if owner in ("TOBY", "MILES") else []}
                 self.assertEqual(expected, cast)
                 self.assertEqual(1 + sent, len(self.questions))
-        # If a later reply itself says that Toby is Miles, the guard is one man again. Percy is still compared with him.
+        # "Two people" is never undone even by a later row naming both; Percy is still compared with Toby.
         cast = self.build([FIRST, SECOND, [("TOBY", ["MILES"])], [(GUARD, ["PERCY"])]], text, answers=[two, one[0]])
-        self.assertEqual(({GUARD: ["TOBY", "MILES", "PERCY"]}, 2), (cast, len(self.questions)))
+        self.assertEqual(({GUARD: [], "TOBY": ["PERCY"], "MILES": []}, 2), (cast, len(self.questions)))
         # The tall man is Toby. If he is also Miles, the first answer still counts, and the new one is about Miles only.
         windows = [[(GUARD, [TALL, "TOBY"])], SECOND, [(TALL, ["MILES"])], [(TALL, ["PERCY"])]]
         self.assertEqual({GUARD: [], TALL: [], "TOBY": [], "MILES": ["PERCY"]}, self.build(windows, text, [["TOBY"], ["MILES", "PERCY"]]))
@@ -265,12 +265,29 @@ class NameQuestionTests(unittest.TestCase):
             with self.subTest(windows=windows):
                 self.build(windows, text)
                 self.assertEqual([], self.questions + self.records)
+        # The five shapes where two names share a description or title must ask one question and keep them apart.
+        for windows, expected in (
+                ([[("THE COLONEL", ["TOBY"])], [("THE COLONEL", ["MILES"])]], {"THE COLONEL": [], "TOBY": [], "MILES": []}),
+                ([[("TOBY", [GUARD]), (CROWD, ["PERCY"])], SECOND], {"TOBY": [], CROWD: ["PERCY"], GUARD: [], "MILES": []}),
+                ([[*FIRST, ("MILES", [])], SECOND], {GUARD: [], "TOBY": [], "MILES": []}),
+                ([[("TOBY", [GUARD])], SECOND], {"TOBY": [], GUARD: [], "MILES": []}),
+                ([[*FIRST, *SECOND], []], {GUARD: [], "TOBY": [], "MILES": []})):
+            with self.subTest(shared_windows=windows):
+                cast = self.build(windows, text, [["TOBY"], ["MILES"], ["PERCY"]])
+                self.assertEqual(expected, cast)
+                self.assertEqual(1, len(self.questions))
+                self.assertEqual([[["TOBY"], ["MILES"]]], [get_question_names(request) for request in self.questions])
 
     def test_only_a_row_that_a_description_names_runs_the_last_steps_early(self):
-        """A build without shared descriptions sends zero name questions."""
-        self.build([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])], [(GUARD, [])], FIRST, FIRST, [(GUARD, ["Toby."])]],
-                   write_passage(["Anna", "Annchen", "Frau Keller", "Toby"], ["the guard"]))
-        self.assertEqual([], self.questions)
+        """The cast graph searches the cast. A normal window must not pay for it."""
+        with patch("cast_list._resolve_cast_graph", wraps=cast_list._resolve_cast_graph) as steps:
+            self.build([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])], [(GUARD, [])], FIRST, FIRST, [(GUARD, ["Toby."])]],
+                       write_passage(["Anna", "Annchen", "Frau Keller", "Toby"], ["the guard"]))
+            self.assertEqual(1, steps.call_count)
+            self.build([FIRST, SECOND], people=[["TOBY"], ["MILES"]])
+            before = steps.call_count
+            self.build([FIRST, SECOND, [(GUARD, [])], [("TOBY", ["TOBIAS"])]], people=[["TOBY"], ["MILES"]])
+        self.assertEqual(before - 1, steps.call_count - before)
 
     def test_every_unclear_answer_keeps_the_row_as_it_is(self):
         # Rule 6: an unclear answer keeps two people in separate rows rather than merging them into one voice.

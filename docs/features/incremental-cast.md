@@ -55,17 +55,18 @@ Two characters can share a description such as "the guard". Sometimes only that
 description joins a new name to a character who is already in the roster. The builder
 then asks the model one short question: are the two names one person? The question
 contains short passages from the book. If the answer is two people, each name gets
-its own row. If the answer is one person, the names stay in one row. They also stay
-in one row if the model gives no clear answer or if the request fails, and the build
-continues.
+its own row. If the answer is one person, the names stay in one row. If the model
+gives no clear answer or if the request fails, each name stays in its own row and
+the build continues.
 
 After the answer "two people", more than one character has the description. A later
 part can give the same description to another new name. The builder then compares that
 name with each of these characters, one question at a time, until an answer is "one
 person". A question never joins two characters that an earlier answer separated.
 
-One build asks at most 20 questions. After that, a new name joins a character who
-shares its description, and the task log says that no questions are left. A question
+One build asks at most 20 questions. After that, a new name stays in its own row
+instead of joining a character who shares its description, and the task log says
+that no questions are left. A question
 uses the same reply budget and the same three attempts as a window. The task log shows each question and its
 answer. The window record in the provenance lists them under `questions`.
 

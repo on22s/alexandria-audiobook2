@@ -385,10 +385,11 @@ class ChanceJoinTests(unittest.TestCase):
     def test_an_alias_that_two_people_claim_joins_nobody(self):
         text = write_passage(["Tom", "Harry", "Sir", "Will"], ["the old man"])
         windows = [[("TOM", ["THE OLD MAN"])], [("TOM", ["WILL"])], [("THE OLD MAN", ["HARRY"])], [("HARRY", ["WILL"])]]
-        self.assert_cast({"THE OLD MAN": [], "TOM": [], "WILL": [], "HARRY": []}, windows, text)
+        # A shared alias claimed by two characters who already have proper names gets no phantom row of its own.
+        self.assert_cast({"THE OLD MAN": [], "TOM": [], "HARRY": []}, windows, text)
         rows = [("TOM BARLOW", ["THE OLD MAN"]), ("TOM BARLOW", ["TOM"]), ("THE OLD MAN", ["HARRY"]), ("HARRY", ["TOM"])]
         cast, _, _ = self.build([[row] for row in rows], write_passage(["Tom Barlow", "Harry"], ["and Tom", "the old man"]))
-        self.assertEqual({"THE OLD MAN": [], "TOM BARLOW": [], "TOM": [], "HARRY": []}, cast)
+        self.assertEqual({"THE OLD MAN": [], "TOM BARLOW": [], "HARRY": []}, cast)
 
 
 if __name__ == "__main__":
