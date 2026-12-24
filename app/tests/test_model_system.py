@@ -1439,7 +1439,8 @@ class ModelSystemTests(unittest.TestCase):
                         if valid is None:
                             speech = [*prefix, *get_rows(("SPOKEN", "Level up" + left), ("NARRATOR", tail))]
                             valid = tp.validate_segment_for_params(chunk, speech, support.get_params(mode))["passed"]
-                            self.assertEqual(mode != "auto" or "sign" not in lead, valid)
+                            # The comma may be left out everywhere (#3784). Twice is another sign than the book has.
+                            self.assertEqual(mode != "auto" or "sign" not in lead or not left, valid)
                         reply = [*prefix, *get_rows(("SYSTEM", "Level up" + left), ("NARRATOR", tail))]
                         report = tp.validate_segment_for_params(chunk, reply, params)
                         self.assertEqual(valid, report["passed"], report["findings"])
@@ -1999,10 +2000,9 @@ class ModelSystemTests(unittest.TestCase):
              {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
             # Single_turn row from score15 finding 1 (round 17 nit 3): with the
             # top-level empty `‘’` (34, 35) paired by main's scan, two 3-mark
-            # sets suffice instead of six 4-mark sets.
+            # sets suffice instead of six 4-mark sets. Auto refused the right reply until #3784.
             ("single_turn", 'Quest Hero… ‘“ "go— nothin’” „ 6" ‘’„o’”＂ gate',
-             [{15, 29, 40}, {15, 36, 40}],
-             {mode: (False, False, True) for mode in ("llm", "lexical", "auto")}),
+             [{15, 29, 40}, {15, 36, 40}], turn),
             # Score15 finding 1 stray-free and context-loss rows: consistent as
             # written under main's single scan, so nothing is masked.
             ("tail", "Title ‘Lord ‘’ Lady’ granted", [set()], free),
@@ -2018,15 +2018,16 @@ class ModelSystemTests(unittest.TestCase):
             # quote mark is a candidate, including marks inside multi-character
             # word tokens (`Rock'n'`, `rock’n’`). Masking the first mark of an
             # attached or spaced `’n’` / `'n'` elision lets the second close a
-            # span, so Auto refuses flip A under the tie rule.
-            ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}],
-             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
-            ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}],
-             {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
+            # span, so Auto refuses flip A under the tie rule. The comma in the
+            # quote leaves its role to the reply, but not the text outside (#2928).
+            ("alone", "Status: Knights’ HP ‘+10, ‘rock ’n’ roll’ active", [{20}, {26}, {32}], free),
+            ("alone", "Status: Knights’ HP ‘+10, ‘rock’n’ roll’ active", [{20}, {26}, {31}], free),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie),
             ("inline", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
-            ("alone", "Status: Guards’ HP +10,’ ‘ 'Rock'n' Roll’ active", [{27}, {32}], free),
+            # Auto reads `‘ … ’` whole here (#3784). Its role is only a guess, so no row of the chunk is checked, as for
+            # `Status: ‘It is fine’ active`.
+            ("alone", "Status: Guards’ HP +10,’ ‘ 'Rock'n' Roll’ active", [{27}, {32}], {**free, "auto": (True, True, None)}),
             ("alone", "【Notice】 ‘ 'Rock'n'「 Roll’ for the Joneses’ party", [{11, 19}, {16, 19}], free),
             ("tail", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
             ("alone", "[Skill ‘ 'Salt'n' Pepper’ acquired]", [{9}, {14}], free),
