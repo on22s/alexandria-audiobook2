@@ -311,3 +311,35 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
                 response = await self.upload(client, raw, 'book.epub')
             self.assertEqual(500, response.status_code)
             self.assertEqual(before, {p.name: p.read_bytes() for p in uploads.iterdir()})
+
+    async def test_epub_with_damaged_png_avif_or_eps_cover_imports_without_cover(self):
+        import subprocess
+        from PIL import Image
+        from tests.test_m4b_cover_bytes import DAMAGED_PNG_CRC
+        valid_png = io.BytesIO()
+        with Image.new('RGB', (8, 6), (30, 100, 170)) as image:
+            image.save(valid_png, format='PNG')
+        cases = [
+            ('png_bad_crc', epub(cover=DAMAGED_PNG_CRC), None),
+            ('avif_runtime_error', epub(cover=valid_png.getvalue()),
+             RuntimeError('Failed to decode image: Missing or empty image item')),
+            ('eps_called_process_error', epub(cover=valid_png.getvalue()),
+             subprocess.CalledProcessError(1, ['gs'])),
+        ]
+        for label, archive, exc in cases:
+            with self.subTest(case=label):
+                async with self.environment() as (_, uploads, client):
+                    ctx = patch.object(Image.Image, 'load', side_effect=exc) if exc is not None else nullcontext()
+                    with ctx:
+                        response = await self.upload(client, archive, f'{label}.epub')
+                    self.assertEqual(200, response.status_code, response.text)
+                    payload = response.json()
+                    self.assertEqual('available', payload['publication_status'])
+                    source = uploads / f'{label}.txt'
+                    self.assertEqual(TEXT, source.read_bytes())
+                    record = json.loads(Path(str(source) + '.publication.json').read_bytes())
+                    candidate = record['candidates'][0]
+                    self.assertEqual('unavailable', candidate['cover_status'])
+                    self.assertIsNone(candidate['cover'])
+                    self.assertTrue(any('Cover must contain a complete, decodable image' in w
+                                        for w in candidate['warnings']), candidate['warnings'])

@@ -1,11 +1,15 @@
-# Python 3.12 and CUDA 12.8. PyTorch 2.11 and 2.12 refuse the setuptools of requirements.txt.
-FROM pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
+# Python 3.12. The default runs every card from the Titan V to the RTX 50, also with
+# an older driver. No image of PyTorch 2.14.1 does: CUDA 12.6 has no RTX 50, and 13.0
+# has no Titan V and needs driver 580. PyTorch 2.11 and 2.12 refuse the setuptools of
+# requirements.txt. A GTX 900 or GTX 10 needs 2.14.1-cuda12.6 (see README.md).
+ARG ALEXANDRIA_PYTORCH=2.10.0-cuda12.8
+FROM pytorch/pytorch:${ALEXANDRIA_PYTORCH}-cudnn9-runtime
 
 WORKDIR /alexandria
 
-# Install system dependencies for audio processing
+# Install system dependencies for audio processing (soundfile wheels bundle libsndfile).
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
+    apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies. The image uses the Python of Ubuntu, and pip
