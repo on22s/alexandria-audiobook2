@@ -20,6 +20,7 @@ from tests import lock_watch
 from tests.test_support import HANG_SECONDS
 
 APP = Path(__file__).resolve().parent.parent
+REAL_WAIT_SECONDS = lock_watch.WAIT_SECONDS
 
 
 def give_up(path, timeout):
@@ -87,6 +88,16 @@ class LockWatchTests(unittest.TestCase):
             with utils.file_lock(self.book), patch.object(utils.time, 'monotonic', iter([0, 11]).__next__):
                 case.assertEqual('busy', give_up(self.book, 10))
         self.assertEqual([], self.run_test(body))
+
+    def test_a_wait_with_the_usual_limit_of_the_app_counts(self):
+        def body(case):
+            clock = itertools.count(0, 2).__next__   # 2 seconds pass at every look
+            with utils.file_lock(self.book), patch.object(lock_watch, 'WAIT_SECONDS', REAL_WAIT_SECONDS), \
+                    patch.object(utils.time, 'monotonic', clock), patch.object(lock_watch, 'monotonic', clock), \
+                    case.assertRaises(TimeoutError), utils.file_lock(self.book):
+                self.fail('the lock is not exclusive')
+        failure, = self.run_test(body)
+        self.assertIn("gave up on the lock 'book.json' after ", failure)
 
     def test_the_lock_still_excludes_and_passes_errors_on(self):
         with self.assertRaisesRegex(TimeoutError, 'written by the block'), utils.file_lock(self.book):
@@ -218,13 +229,27 @@ class LockWatchTests(unittest.TestCase):
             with utils.file_lock(self.book):
                 give_up(self.book, .25)
         cases = [type('Inner', (unittest.TestCase,), {'test_inner': test})('test_inner')
-                 for test in (body, lambda case: None)]
+                 for test in (body, lambda case: None, body)]
         result, output = unittest.TestResult(), (sys.stdout, sys.stderr)
         result.buffer = True   # as `unittest -b` does
-        unittest.TestSuite(cases).run(result)
-        self.assertEqual((2, 1, []), (result.testsRun, len(result.failures), result.errors))
-        self.assertIn("gave up on the lock 'book.json'", result.failures[0][1])
+        for case in cases:   # not as a suite, because a suite puts the output back itself
+            case.run(result)
+        self.assertEqual((3, 2, []), (result.testsRun, len(result.failures), result.errors))
+        for _, text in result.failures:
+            self.assertIn("gave up on the lock 'book.json'", text)
         self.assertEqual(output, (sys.stdout, sys.stderr))
+
+    def test_a_result_object_that_captures_no_output_gets_the_failure(self):
+        def body(case):
+            with utils.file_lock(self.book):
+                give_up(self.book, .25)
+        failures = []
+        result = SimpleNamespace(
+            startTest=lambda case: None, addSuccess=lambda case: None, stopTest=lambda case: None,
+            addDuration=lambda case, seconds: None, addFailure=lambda case, error: failures.append(str(error[1])))
+        type('Inner', (unittest.TestCase,), {'test_inner': body})('test_inner').run(result)
+        self.assertEqual(1, len(failures))
+        self.assertIn("gave up on the lock 'book.json'", failures[0])
 
     def test_the_error_of_the_test_itself_stays(self):
         def body(case):

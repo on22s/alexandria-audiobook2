@@ -347,8 +347,8 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 self.run_publish()
             finally:
                 release.set()
-                watcher.join(5)
-        self.assertFalse(watcher.is_alive())
+                watcher.join(HANG_SECONDS)   # its own wait began earlier, so it gives up first and says why
+        self.assertFalse(watcher.is_alive(), 'the interruption did not finish')
         self.assertEqual([], errors)
         saved = manager.load_chunks()[0]
         self.assertEqual('prior-0.wav', saved['audio_path'])
@@ -876,7 +876,8 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                     canceller.join(HANG_SECONDS)
             self.assertFalse(worker.is_alive(), 'the merge did not finish')
             self.assertEqual([], errors)
-            self.assertTrue(answered.is_set(), 'the merge never reached its final source check')
+            self.assertIsNotNone(canceller.ident, 'the merge never reached its final source check')
+            self.assertTrue(answered.is_set(), 'cancel got no answer during the publication')
             self.assertEqual(200, observed['status'])
             self.assertTrue(observed['cancel'])
             self.assertEqual(b'prior', output.read_bytes())

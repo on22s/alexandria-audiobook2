@@ -58,6 +58,8 @@ class Review18Regressions(unittest.TestCase):
             deadline = time.monotonic() + HANG_SECONDS
             while not ready.exists() and not reply.done() and time.monotonic() < deadline:
                 time.sleep(.01)
+            if not ready.exists() and not reply.done():
+                case._post('cancel')   # or the executor waits for the hung worker for ever
             self.assertTrue(ready.exists(), task['logs'])
             checkpoint = gap.script.get_current_generation_checkpoint()
             self.assertEqual(('segment', 1), (checkpoint['stage'], checkpoint['chunks_done']))

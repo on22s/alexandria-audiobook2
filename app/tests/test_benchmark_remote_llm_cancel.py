@@ -57,7 +57,7 @@ def _run_persona_case(fixture,client,model,context):
                     if started.wait(HANG_SECONDS):
                         if action=='cancel':state['cancel']=True
                         else:os.kill(json.loads(pids.read_text())[1],signal.SIGKILL)
-                steering=threading.Thread(target=steer);steering.start()
+                steering=threading.Thread(target=steer,daemon=True);steering.start()
                 try:
                     if action=='cancel':
                         try:
