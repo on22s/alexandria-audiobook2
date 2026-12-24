@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import subprocess_ownership as ownership
 
@@ -117,10 +117,12 @@ class ClosedOwnerChannelTest(unittest.TestCase):
                     ownership.stop_owned_subprocess(process, timeout=60, force_after_grace=force)
                 self.assertIsNotNone(process.returncode)
                 # An owner that stays alive is never reported as ended.
-                process = self.make_owner_with_closed_channel()
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    ownership.stop_owned_subprocess(process, timeout=.1, force_after_grace=force)
-                self.assertIsNone(process.poll())
+                for send in (ownership.send_subprocess_signal, Mock(side_effect=ConnectionResetError)):
+                    process = self.make_owner_with_closed_channel()
+                    with patch.object(ownership, "send_subprocess_signal", send), \
+                         self.assertRaises(subprocess.TimeoutExpired), self.assertNoLogs(ownership.logger):
+                        ownership.stop_owned_subprocess(process, timeout=.1, force_after_grace=force)
+                    self.assertIsNone(process.poll())
 
 
 if __name__ == "__main__":

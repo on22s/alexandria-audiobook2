@@ -78,6 +78,14 @@ class PullRequestChecksTests(unittest.TestCase):
         self.assertIn("no completed clean result is established.\n   required check 'ruff' never ran\n",
                       get_pr_answer([check, skipped], [run], required=("test", "ruff"), text=True))
 
+    def test_failed_jobs_are_listed_when_github_names_no_required_check(self):
+        # The names decide if a result is clean. They must not hide a red job.
+        for result, expected in (("failure", (1, True, [71])), ("success", (2, True, []))):
+            with self.subTest(result=result):
+                check, run = self.make_run(1, result)
+                self.assertEqual(expected, get_pr_answer([check], [run], required=()))
+        self.assertIn("   GitHub names no required checks for main\n", get_pr_answer([check], [run], required=(), text=True))
+
     def test_a_workflow_that_failed_before_its_first_job_is_read_too(self):
         _, broken = self.make_run(2, "startup_failure")
         self.assertEqual((1, False, [72]), get_pr_answer([make_check("test", "success", "10:01:00", 9)], [broken]))

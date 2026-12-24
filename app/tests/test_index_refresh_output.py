@@ -43,6 +43,8 @@ class IndexRefreshOutputTests(unittest.TestCase):
                 "print(ascii(refresh_indexes.run('worker.py', False, sys.executable)))")
         for case, worker, expected in (('bytes', "import os; os.write(2, '最終 diagnostic'.encode())", '最終 diagnostic'),
                                        ('print', "print('最終 diagnostic')", '最終 diagnostic'),
+                                       ('tail that starts inside a character', "import sys; sys.stdout.write('終' * 9000 + 'xx')", '\ufffd' * 2 + '終' * 5460 + 'xx'),
+                                       ('environment of the caller', "import os; print(os.environ['LC_ALL'])", 'C'),
                                        ('file name that is not UTF-8', "print('name \\udcff')", 'name \\udcff')):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, 'worker.py').write_text(worker, encoding='utf-8')

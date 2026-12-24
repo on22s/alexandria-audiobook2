@@ -159,13 +159,19 @@ def get_earlier_failed_attempts(repo, run_id, latest):
 def get_pr_runs(repo, pr):
     """The PR's head, and the runs behind its failed checks. `mark_pr_ready.py` decides which checks are open."""
     data = json.loads(gh("pr", "view", str(pr), "-R", repo, "--json", "headRefOid,headRefName,title"))
+    data["incomplete_checks"] = []
     try:
-        open_checks = ready.get_open_checks(ready.get_head_checks(repo, data["headRefOid"]),
-                                            ready.get_required_checks(repo))
+        checks = ready.get_head_checks(repo, data["headRefOid"])
     except RuntimeError as error:
         raise RuntimeError(redact(str(error))) from None
+    try:
+        required_checks = ready.get_required_checks(repo)
+    except RuntimeError as error:
+        # The failed jobs are still worth reading. Without the names, the result is never called clean.
+        required_checks = set()
+        data["incomplete_checks"].append(redact(str(error)))
+    open_checks = ready.get_open_checks(checks, required_checks)
     runs = set()
-    data["incomplete_checks"] = []
     for check in open_checks:
         match = re.search(r"/actions/runs/(\d+)", check.get("details_url") or check.get("html_url") or "")
         if match and check["conclusion"] in FAILED_CONCLUSIONS:
@@ -238,7 +244,7 @@ def main(argv=None):
 
     if args.json:
         print(json.dumps({"repo": repo, "target": header, "baseline_run": baseline_run,
-                          "checks_pending": pending,
+                          "checks_pending": pending, "incomplete_checks": incomplete_checks,
                           "earlier_failed_attempts": retried, "jobs": [
             {**{k: v for k, v in job.items() if k != "failures"}, "failures": [
                 {"test": t, "class": c, **entry,

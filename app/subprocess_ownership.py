@@ -100,8 +100,9 @@ def send_subprocess_signal(proc_or_pid, sig, termination_grace=SUBPROCESS_TERMIN
     Accepts a Popen or a bare pid. Raises ProcessLookupError/OSError like
     proc.send_signal so existing callers' handlers still catch an already-exited
     process. BrokenPipeError means that a task owner closed its channel, which
-    does not prove that it ended (see is_owner_channel_closed). Windows review workers first receive their private cooperative
-    cancel file; other Windows termination retains the job/taskkill operation.
+    does not prove that it ended (see is_owner_channel_closed). Windows review
+    workers first receive their private cooperative cancel file; other Windows
+    termination retains the job/taskkill operation.
     Other signals and unresolved POSIX groups retain direct-process dispatch."""
     cancel_path = getattr(proc_or_pid, '_alexandria_cancel_path', None)
     if (sys.platform == 'win32' and sig == signal.SIGTERM

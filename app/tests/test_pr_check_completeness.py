@@ -196,6 +196,7 @@ class SkippedAndRequiredChecksTests(unittest.TestCase):
                 ('required, skipped and then green', [make_check('test', 'skipped', '10:00:00'), green], None),
                 ('required, never ran', [skipped], {'test'}),
                 ('required, only a job with a longer name ran', [make_check('oldest-python / test', 'success', '10:01:00')], {'test'}),
+                ('required, green result of a run that still goes', [{**green, 'status': 'in_progress'}], {'test'}),
                 ('not required, neutral', [green, make_check('lint', 'neutral', '10:01:00')], {'lint'})):
             with self.subTest(case=case):
                 self.assertEqual(expected, get_refusals(checks, workflow_runs, required=['test']))
@@ -219,6 +220,13 @@ class SkippedAndRequiredChecksTests(unittest.TestCase):
                     checks.append(make_check('t', old, '10:01:00', 1))
                     workflow_runs.append(make_workflow_run(1, 1, old))
                 self.assertEqual(expected, get_refusals(checks, workflow_runs, required=['gate']))
+
+    def test_every_page_and_every_rule_names_required_checks(self):
+        pages = [json.loads(get_api_answer(['gh', 'api', 'repos/x/rules/branches/main'], [], [], names))[0]
+                 for names in (['test'], ['ruff'], ['pr-text'])]
+        answer = subprocess.CompletedProcess([], 0, json.dumps([pages[0] + pages[1], pages[2]]), '')
+        with patch.object(ready, 'run', return_value=answer):
+            self.assertEqual({'test', 'ruff', 'pr-text'}, ready.get_required_checks('fixture/repo'))
 
     def test_an_unreadable_list_of_required_checks_refuses(self):
         first_page = get_api_answer(['gh', 'api', 'repos/x/rules/branches/main'], [], [], ['test'])
