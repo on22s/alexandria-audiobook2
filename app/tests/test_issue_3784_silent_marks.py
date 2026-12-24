@@ -74,9 +74,23 @@ class SilentMarksTests(Step1TestCase):
                  "-少年は", "+青い舟", "-の前で足を止めた。", "+橋はこの先――いや、\n左の道かな？")):
             self.assert_book_text(chunk, right, later=(later,))
 
+    def test_a_comma_can_follow_a_chinese_closer(self):
+        self.assert_book_text("他读了‘道’，又说：‘我们走。", ("-他读了", "+道", "-，又说：", "+我们走。"), later=("天晚了。’",))
+
+    def test_a_chinese_or_japanese_speech_can_have_two_paragraphs(self):
+        for first, last, told in (("我们回家了。", "天很晚了。", "她关上了门。"), ("家に帰りました。", "もう遅いです。", "彼女は戸を閉めた。")):
+            self.assert_book_text(f"‘{first}\n\n‘{last}’\n\n{told}\n\n‘{last}\n\n‘{first}’",
+                                  ("+" + first, "+" + last, "-" + told, "+" + last, "+" + first))
+
     def test_a_chinese_word_changes_nothing_in_an_english_chunk(self):
         self.assert_book_text("He read ‘道’ aloud. ‘The boys’ hats,’ said Mara.", ("-He read ‘道’ aloud.", "+The boys’ hats,", TAG))
+        self.assert_book_text("He read ‘道。’\nand sat.\n\n‘We went home.\n\n‘It was late,’ said Mara.",
+                              ("-He read", "+道。", "-and sat.", "+We went home.", "+It was late,", "-said Mara."))
         self.assert_book_text("‘The boys’ hats,’ said Mara. The sign says ‘李’李.", ("+The boys’ hats,", "-said Mara. The sign says ‘李’李."))
+
+    def test_a_closer_can_be_typed_the_wrong_way_round(self):
+        self.assert_book_text("‘We left.‘, said Mara.\n\n‘The boys’ hats are wet,’ said Mara.",
+                              ("+We left.", "-, said Mara.", "+The boys’ hats are wet,", "-said Mara."))
 
     def test_a_closer_of_the_wrong_kind_can_end_the_chunk(self):
         for said in ("We left.", "I don't know.", "We left…"):

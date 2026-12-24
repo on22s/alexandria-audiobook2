@@ -154,7 +154,8 @@ class CommaQuotesTests(unittest.TestCase):
 
     def test_without_a_comma_before_the_quote_a_verb_further_away_binds_nothing(self):
         # The owner's decision on #2928: a comma or a full stop inside the quote doesn't show a speech.
-        for paragraph in ("He called it “a long, slow winter” in the parish book.", "She said to him “We must leave.” Then she sat."):
+        for paragraph in ("He called it “a long, slow winter” in the parish book.", "She said to him “We must leave.” Then she sat.",
+                          "Elle dit au revoir et copia «Rien ne presse.» sur le mur."):
             for role in ("NARRATOR", "SPOKEN"):
                 reply = split_rows(paragraph, role) + TAIL
                 with self.subTest(paragraph=paragraph, role=role):
@@ -183,6 +184,48 @@ class CommaQuotesTests(unittest.TestCase):
             self.assert_bound(marks, "Über der Tür stand {Zum Eber} ", "{Gutes Bier, gute Betten}", bound=False)
             text = f"{marks[0]}Zu?{marks[1]} {marks[0]}Ja fest{marks[1]}"
             self.assertTrue(all(pq._is_auto_quote_hint(text, 6, len(text) - 1, soft_marks=soft) for soft in (True, False)), text)
+
+    def test_a_speech_verb_on_the_line_before_still_shows_a_speech(self):
+        # Plain-text books break their lines at 70 characters or so. The marks settled these speeches before #2928.
+        for chunk, *rows in (
+                ("Mara said to the old man\nat the mill, “We are going home.” He nodded.",
+                 ("NARRATOR", "Mara said to the old man\nat the mill,"), ("SPOKEN", "We are going home."), ("NARRATOR", "He nodded.")),
+                ("“I think,” said the old man, looking\nat the mill, “we are going home.” He nodded.",
+                 ("SPOKEN", "I think,"), ("NARRATOR", "said the old man, looking\nat the mill,"), ("SPOKEN", "we are going home."), ("NARRATOR", "He nodded.")),
+                ("“We are late,” continued M. Hale, “and it is dark.” He nodded.",
+                 ("SPOKEN", "We are late,"), ("NARRATOR", "continued M. Hale,"), ("SPOKEN", "and it is dark."), ("NARRATOR", "He nodded.")),
+                ("Then old Mr. Hale observed,\nin a low voice, “It is dark.” He nodded.",
+                 ("NARRATOR", "Then old Mr. Hale observed,\nin a low voice,"), ("SPOKEN", "It is dark."), ("NARRATOR", "He nodded.")),
+                ("Elle se tourna, « Nous rentrons »,\ndit-elle.",
+                 ("NARRATOR", "Elle se tourna,"), ("SPOKEN", "Nous rentrons"), ("NARRATOR", ",\ndit-elle."))):
+            with self.subTest(chunk=chunk):
+                self.assertEqual(([{"type": kind, "text": text} for kind, text in rows], 0), self.run_step1(chunk, "no answer")[::2])
+        # A verb in the sentence or in the paragraph before says nothing.
+        for lead in ("Mara said nothing.\n", "Mara said\n\n"):
+            motto = "Over the door ran\nthe old motto, “We never close” in blue."
+            self.assertEqual(1, self.run_step1(lead + motto, [{"type": "NARRATOR", "text": lead.strip()}] + split_rows(motto, "NARRATOR"))[2])
+
+    def test_a_speech_verb_of_another_language_still_shows_a_speech(self):
+        # The marks settled these speeches before #2928. No request, so no reply can give them to the narrator.
+        for before, said, after in (
+                ("Elle dit, «", "Nous rentrons.", "» Elle ferma la porte."), ("Elle dit «", "Nous rentrons.", "» Elle ferma la porte."),
+                ("Elle dit au vieil homme, «", "Nous rentrons.", "» Il ferma la porte."),
+                ("Elle se tourna, «", "Nous rentrons", "», dit-elle."), ("Sie sagte, „", "Wir gehen nach Hause.", "“ Sie schloss die Tür."),
+                ("Er stand auf, »", "Wir gehen nach Hause", "«, sagte er."), ("Er sprach »", "Wir gehen nach Hause.", "« Er schloss die Tür."),
+                ("Ella dijo, «", "Volvemos a casa.", "» Cerró la puerta."), ("Lei disse, «", "Torniamo a casa.", "» Chiuse la porta."),
+                ("Она сказала, «", "Мы идём домой.", "» Она закрыла дверь."), ("Zij zei, “", "We gaan naar huis.", "” Zij sloot de deur."),
+                ("彼女は言った、「", "家に帰ろう。", "」彼女は戸を閉めた。"), ("她说，“", "我们回家。", "”她关上了门。"),
+                ("她转过身，“", "我们回家，", "”她说。"), ("그녀가 말했다, “", "집에 가자.", "” 그녀는 문을 닫았다.")):
+            rows = [{"type": kind, "text": text} for kind, text in (
+                ("NARRATOR", before[:-1].strip()), ("SPOKEN", said), ("NARRATOR", after[1:].strip()))]
+            with self.subTest(before=before, after=after):
+                self.assertEqual((rows, 0), self.run_step1(before + said + after, "no answer")[::2])
+        # `fit` is a French speech verb and an English word.
+        motto = "He saw fit to copy the old motto, “We never close.”"
+        self.assertEqual(1, self.run_step1(motto, split_rows(motto, "NARRATOR"))[2])
+        # A verb in the next paragraph says nothing.
+        motto, later = "Sur la porte courait la vieille devise, «On ne ferme jamais»", "Il dit bonjour."
+        self.assertEqual(1, self.run_step1(f"{motto}\n\n{later}", [{"type": "NARRATOR", "text": text} for text in (motto, later)])[2])
 
     def assert_bound(self, marks, first, second, bound=True):
         first, second = ((part.replace("{", marks[0]).replace("}", marks[1])) for part in (first, second))

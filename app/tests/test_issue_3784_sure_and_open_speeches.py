@@ -2,6 +2,7 @@
 
 Every case is a text, the right rows, and wrong rows that a listener would hear. The text is invented.
 """
+import itertools
 import time
 import unittest
 
@@ -197,13 +198,22 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         for chunk, *right in (("‚Komm!‘, sagte er.", "+Komm!", "-, sagte er."),
                               ("Er rief: ‚Nein!‘, und ging hinaus.", "-Er rief:", "+Nein!", "-, und ging hinaus."),
                               ("‚Wo bist du?‘, fragte Anna. ‚Hier!‘, rief Karl.", "+Wo bist du?", "-, fragte Anna.", "+Hier!", "-, rief Karl."),
-                              ("Warum denn nicht?‘, dachte Karl.", "+Warum denn nicht?", "-, dachte Karl.")):
+                              ("Warum denn nicht?‘, dachte Karl.", "+Warum denn nicht?", "-, dachte Karl."),
+                              ("Aber ich –‘, dachte Karl.", "+Aber ich –", "-, dachte Karl."),
+                              ("Er schwieg. _‚Nein!‘_, dachte er.", "-Er schwieg. _", "+Nein!", "-_, dachte er.")):
             self.assert_replies(chunk, right)
+        for said, tail in itertools.product(("Aber ich!", "Aber ich?", "Aber ich.", "Aber ich …", "Aber ich –", "Aber ich–", "Aber ich—", "_Aber ich!_"),
+                                            (", sagte er.", "; er ging.", " rief er.", "– er ging.", "—er ging.", ") Er ging.", "?", "/ Er ging.")):
+            with self.subTest(said=said, tail=tail):
+                self.assert_replies(f"Er stand auf. ‚{said}‘{tail}", ("-Er stand auf.", "+" + said, "-" + tail.strip()) if tail != "?"
+                                    else ("-Er stand auf.", "+" + said))
         # In English this sign still opens before a pause, and also where the space before it is lost.
         self.assert_replies("‘...and the boys’ boat is gone.\n\n‘The boys’ hats too,’ said Mara.",
                             ("+...and the boys’ boat is gone.", "+The boys’ hats too,", "-said Mara."))
         self.assert_replies("‘Go.’ He sat down.‘We saw the boys’ boat, and it was gone,’ said Idris. ‘No.’",
                             ("+Go.", "-He sat down.", "+We saw the boys’ boat, and it was gone,", "-said Idris.", "+No."))
+        self.assert_replies("‘Go.’ He sat down.‘...and the boys’ boat is gone,’ said Idris.",
+                            ("+Go.", "-He sat down.", "+...and the boys’ boat is gone,", "-said Idris."))
 
     def test_the_narrator_may_quote_a_passage_that_the_chunk_edge_cuts(self):
         lead, passage = "The march went past the banners of the little King’s.", "‘In every street the boats lay under flags; and the best"

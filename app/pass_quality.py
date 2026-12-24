@@ -41,7 +41,7 @@ from bracket_roles import (SYSTEM_SPEAKER, is_bracket_system_row, is_model_syste
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
-                            _DASH_HEADING_SHAPE,
+                            _DASH_ENGLISH_FORMS, _DASH_HEADING_SHAPE, _DASH_TAG_FORMS,
                             _is_closer_shaped as _is_straight_closer_shaped,
                             HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
                             LINE_BREAK as _LINE_BREAK,
@@ -2468,7 +2468,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     half = len(_get_pause_across_cut(text, next_head)[0]) if allow_open_end and not _all_single_spans else 0
     if (auto_quote_roles is True and not initial_depth and not earlier_reading
             and (_all_single_spans or _failed_single_ranges or _PADDED_SINGLE_OPENER.search(text))
-            and not _has_unspaced_closer(text)  # The search would take such a closer for an apostrophe.
+            # The search would take such a closer for an apostrophe or for an opener.
+            and not _has_unspaced_closer(text) and not _GERMAN_SINGLE_QUOTE.search(text)
             and not (half and [start for start, _ in _failed_single_ranges] == [len(text) - half])):
         found = {span[0]: span[3] for span in _all_single_spans}
         closed, single_speeches, open_ranges = _get_single_speeches(
@@ -4489,13 +4490,16 @@ _WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 _TURNED_ELISION = re.compile(rf"(?:(?<=[^\W_] )|(?<=[^\W_][,;] ))‘(?={_STRAIGHT_SINGLE_ELISION.pattern})")
 # A closer can lack the space behind it (`‘Hi,’she said`). An apostrophe can stand there too (`‘Well,’ow is he?’`).
 _GLUED_CLOSER = re.compile(rf"(?<=[,.!?…;:—–])['’](?=[^\W\d_])(?!{_STRAIGHT_SINGLE_ELISION.pattern})", re.IGNORECASE)
-# German closes with the sign that opens an English speech (`‚Komm!‘, sagte er.`).
-_GERMAN_CLOSER = re.compile(r"(?<=[.!?…])‘(?=[,;:.!?)])")
+# German closes with the sign that opens an English speech (`‚Komm!‘, sagte er.`, `‚Aber ich –‘, sagte er.`).
+_GERMAN_SINGLE_QUOTE = re.compile("‚[^‚‘]*‘")
+# Its opener can stand in an earlier chunk. No English speech starts with these signs. It can start with a pause (`‘... and`).
+_GERMAN_CLOSER = re.compile(r"(?<=\S)‘(?=[,;:)\]])|(?<=[.!?…])‘(?=[.!?](?!\s?\.))")
 _CJK_LETTER = re.compile(r"[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 # No word holds an apostrophe there, and no space has to follow a closer (`‘我们走吧。’她说`, `‘가자’고 말했다`).
 _CLOSER_BEFORE_CJK = re.compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
-# Such a closer can also stand before a line break or a comma (`‘走吧’，她说`).
-_CLOSER_BEHIND_CJK = re.compile(r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’]")
+# Such a closer can also stand before a comma or before a line that goes on (`‘走吧’，她说`). Before an empty line any mark closes.
+_CLOSER_BEHIND_CJK = re.compile(
+    r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’](?=[，、；：]|[^\S\n]*\n[^\S\n]*[^\s'‘’])")
 # A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
 # name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`).
 _GLUED_APOSTROPHE = re.compile(r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])")
@@ -4542,6 +4546,8 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
                                      or padded and source[at + 1:at + 2].isdigit() and (
                                          before in _FOOTNOTE_LEAD or before.isalpha()
                                          or before.isspace() and source[at - 2:at - 1] == "”"))
+        # A closer can be typed the wrong way round (`‘We left.‘, said Mara.`).
+        closes = closes or padded and is_open and char == "‘" and _GERMAN_CLOSER.match(source, at) is not None
         if opens and closes:
             # A straight mark between punctuation marks opens only where a quotation can start, or right before italics (`—'_Go_`).
             opens = ((before.isspace() or before in "([{«»“”„\"") and _NOT_BEHIND_OPENER.match(source, at + 1) is None
@@ -5903,6 +5909,19 @@ _AUTO_HINT_ANY_SPEECH_VERB = re.compile(
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
     r"added|repeated|went)\b", re.IGNORECASE)
 _AUTO_HINT_SPEECH_VERB = re.compile(rf"{_AUTO_HINT_ANY_SPEECH_VERB.pattern}[ \t]*(?:[,:][ \t]*)?$", re.IGNORECASE)
+# The same evidence in other languages, before the quote or behind it (`Elle dit, « … »`, `„…“, sagte er`, `她说，“…”`).
+# A word too many here only keeps the older reading. `fit` is an English word too.
+_AUTO_HINT_FOREIGN_SPEECH_VERB = re.compile(
+    rf"\b(?:{'|'.join(form for form in _DASH_TAG_FORMS if form not in _DASH_ENGLISH_FORMS and form != 'fit')}"
+    r"|sagt|sagen|sprach|sprachen|schrie|schrien|versetzte|bemerkte|wiederholte|dachte|zei|zeiden|vroeg|riep|antwoordde)\b"
+    r"|[说說道问問答喊叫嚷曰]|言[っいう]|話し|尋ね|聞い|呟|囁|말하|말했|말한|물었|묻|대답|외쳤|외치|소리쳤|소리치|속삭|중얼", re.IGNORECASE)
+# Without a comma only a verb right before the quote counts, as in English.
+_AUTO_HINT_FOREIGN_SPEECH_LEAD = re.compile(rf"(?:{_AUTO_HINT_FOREIGN_SPEECH_VERB.pattern})\w*[\s,，、]*$", re.IGNORECASE)
+# More English tags. Only #2928 asks for these, so the older hints stay as they were.
+_AUTO_HINT_LATER_SPEECH_VERB = re.compile(
+    rf"\b(?:{'|'.join(sorted(_DASH_ENGLISH_FORMS))}|observed|remarked|returned|resumed|thought|told|went\s+on)\b", re.IGNORECASE)
+_AUTO_HINT_INITIAL = re.compile(r"\b([A-Z])\.(?=\s+[A-Z])")  # `replied M. Morrel, “…”`
+_AUTO_HINT_TAIL_CLAUSE = re.compile(r"(?:[^.!?…。！？\n]|\n(?!\s*\n)){0,40}")
 
 
 def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
@@ -5936,11 +5955,15 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
         # Behind another quote a speech answers it, as behind the marks of `_AUTO_HINT_SENTENCE_END` (`»Zu?« »Ja, fest.«`).
         return False
     has_comma = soft_marks and lead[-1] in _AUTO_HINT_LEAD_COMMAS
-    if has_comma:
+    if has_comma or words != body:
         # Only #2928 opens these. A speech verb anywhere in the sentence before the comma ("She said to him, “…”",
-        # "“…,” said Mr. Hale, “…”") still shows a speech.
-        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(before[-_AUTO_SENTENCE_REACH:]))[-1]
-        if _AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence):
+        # "“…,” said Mr. Hale, “…”") still shows a speech. A line break can stand in the sentence.
+        sentence = _AUTO_HINT_INITIAL.sub(r"\1", text[max(0, start - _AUTO_SENTENCE_REACH):start])
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(sentence))[-1]
+        if (has_comma and (_AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence)
+                           or _AUTO_HINT_LATER_SPEECH_VERB.search(sentence) or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(sentence))
+                or _AUTO_HINT_FOREIGN_SPEECH_LEAD.search(sentence)
+                or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(_AUTO_HINT_TAIL_CLAUSE.match(text, end + 1)[0])):
             return False
     return (has_comma or lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
