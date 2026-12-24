@@ -118,7 +118,7 @@ _BRACKETED_SPAN = re.compile(r"<([^<>]{4,300})>")
 # decorative separators rather than content, so they become scene breaks. A run
 # is required: a lone emoji mid-sentence may carry meaning and is reported for
 # review instead of guessed at.
-_EMOJI = r"[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606]"
+_EMOJI = r"[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606\u2B50\u2764\u2665][\uFE0E\uFE0F]?"
 _EMOJI_RUN = re.compile(rf"(?:{_EMOJI}\s*){{2,}}")
 
 # Folding a run to one scene-break glyph reuses the existing pause handling
@@ -383,30 +383,84 @@ _CJK_ZERO_RE = re.compile(
     r"(?<=[〇零一二三四五六七八九十百千万萬億])○+"
     r"(?=[〇零一二三四五六七八九十百千万萬億年号號番室回話章節条條月日時分秒円元歳代階度世。、，；：！？）」』】\s]|$)")
 
+# Halfwidth kana voicing marks count as Lm (isalnum() is True) yet carry no word
+# on their own (e.g. "*:･ﾟ✧*:･ﾟ✧", #3878).
+_HALFWIDTH_VOICING_MARKS = frozenset("ﾞﾟ")
+_PURE_SPEECH_BREAKS = frozenset(SPEECH_BREAKS)
+_DASH_DIVIDER_RE = re.compile(r"^[\s—–\-−－]+$")
+_NAMED_ORNAMENT_CHARS = frozenset(
+    "＊※⁂❦❧✦❖◎▼▽═★☆♥♡❤♦♢♣♠✿❀❁✽✾❂❃❈✱✲✳✴✵✶✷✸✹✺✻✼❇❉❊❋❅❆✨⭐")
+_ORNAMENT_LINE_ALLOWED = frozenset(
+    "—–-−－─━―＊※⁂・･❦❧✦❖◎▼▽═~～〜=★☆♥♡❤♦♢♣♠✿❀❁✽✾❂❃❈✱✲✳✴✵✶✷✸✹✺✻✼❇❉❊❋❅❆✨⭐"
+    "✧❄()[]{}<>（）［］【】《》〈〉*:｡。･ﾟﾞ.·•▪◦‣∙■□◆●▲△▫+\ufe0e\ufe0f")
+_REPEATED_ORNAMENT_CHARS = frozenset("・･~～〜=")
+_TITLE_SPOKEN_ORNAMENT_RE = re.compile(r"[★☆♥❤][\uFE0E\uFE0F]?")
+_PURE_EMOJI_LINE_RE = re.compile(rf"^\s*(?:{_EMOJI}\s*){{2,}}$")
+
+
+def _is_standalone_ornament_line(line):
+    """Whether a wordless line is a decorative divider rather than silent speech (#3832,#3834,#3877,#3878,#3934)."""
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if _SCENE_BREAK_RE.search(line) or _EMOJI_RUN.search(line):
+        return True
+    compact = "".join(char for char in stripped if not char.isspace())
+    if _DASH_DIVIDER_RE.match(stripped) and len(compact) >= 3:
+        return True
+    if all(char in _ORNAMENT_LINE_ALLOWED or char.isspace() for char in stripped):
+        if any(char in _NAMED_ORNAMENT_CHARS for char in compact):
+            return True
+        if len(compact) >= 3 and set(compact) <= _REPEATED_ORNAMENT_CHARS:
+            return True
+    return False
+
+
+def _line_ending(line):
+    if line.endswith("\r\n"):
+        return "\r\n"
+    if line.endswith("\n"):
+        return "\n"
+    return ""
+
 
 def get_inline_sign_text(text):
     """Read the signs that belong to a sentence, and leave the dividers.
 
     A drawn dash becomes the usual dash. The other signs are silent. On a line
-    without a letter or a digit every sign is a divider, and the marks around
-    it, as in "[──✦──]", are part of the ornament. "――☆――" stays as it is,
-    because the star has a spoken word.
+    without a letter or a digit every ornament line becomes a divider pause and
+    is never spoken.
     """
     lines = []
     for line in text.splitlines(keepends=True):
         if "○" in line:
             line = _CJK_ZERO_RE.sub(lambda match: "〇" * len(match.group(0)), line)
-        letters = [char for char in line if char.isalnum()]
-        if any(char not in "ﾞﾟ" for char in letters):  # "*:･ﾟ✧" holds no word
+        letters = [char for char in line if char.isalnum() and char not in _HALFWIDTH_VOICING_MARKS]
+        if letters:
             title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}
+            if title_signs and any(char in "★☆♥❤" for char in line):
+                first_l = next(i for i, c in enumerate(line) if c.isalnum() and c not in _HALFWIDTH_VOICING_MARKS)
+                last_l = max(i for i, c in enumerate(line) if c.isalnum() and c not in _HALFWIDTH_VOICING_MARKS)
+                updated = (
+                    _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[:first_l])
+                    + line[first_l:last_l + 1]
+                    + _TITLE_SPOKEN_ORNAMENT_RE.sub(" ", line[last_l + 1:])
+                )
+                if updated != line:
+                    line = updated
+                    title_signs = {*_get_title_dashes(line), *_get_title_signs(line)}
 
             def get_text(run, line=line, title_signs=title_signs):
                 reading = _get_sign_reading(line, run, title_signs)
                 return run[0] if reading is None else reading
 
             line = _SIGN_RUN_RE.sub(get_text, line)
-        elif _SCENE_BREAK_RE.search(line) and not letters and not any(map(get_spoken_symbol, line)):
-            line = "".join(char for char in line if char in SPEECH_BREAKS or char.isspace())
+        elif _is_standalone_ornament_line(line):
+            has_spoken = any(get_spoken_symbol(char) is not None for char in line)
+            is_plain_breaks = all(char in _PURE_SPEECH_BREAKS or char.isspace() for char in line)
+            is_plain_emoji = not has_spoken and bool(_PURE_EMOJI_LINE_RE.match(line))
+            if not is_plain_breaks and not is_plain_emoji:
+                line = SCENE_BREAK_MARKER + _line_ending(line)
         lines.append(line)
     return "".join(lines)
 

@@ -158,13 +158,13 @@ def get_prelexicon_speech_normalization(text):
                                if char in SILENT_WORD_CHARACTERS}),
             "count": removed,
         })
-    normalized, hints = extract_delivery_cues(normalized)
-    if hints:
-        transformations.append({"type": "delivery_cues", "hints": hints})
     scene_text = get_scene_break_text(normalized)
     if scene_text != normalized:
         normalized = scene_text
         transformations.append({"type": "structural_break"})
+    normalized, hints = extract_delivery_cues(normalized)
+    if hints:
+        transformations.append({"type": "delivery_cues", "hints": hints})
     for symbol in SPEECH_WORDS:
         word = get_spoken_symbol(symbol)
         if symbol == "©":

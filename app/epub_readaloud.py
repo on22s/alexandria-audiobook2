@@ -1289,6 +1289,34 @@ def get_spoken_words(text):
     return get_normalized_words(get_spoken_text(text))
 
 
+# Characters whose spoken output changed in #3831/#3877/#3878/#3881 so already-recorded
+# pre-change books can still synchronize read-along exports without re-recording.
+_LEGACY_SPOKEN_TRIGGER = frozenset("○❤♥★☆ﾞﾟ")
+_LEGACY_EMOJI_RUN = re.compile(r"(?:[\U0001F300-\U0001FAFF\u2728\u2727\u2605\u2606]\s*){2,}")
+
+
+def _get_legacy_spoken_text(text):
+    """Reproduce the pre-#3877/#3881/#3831 spoken text for an old recorded book."""
+    from speech_policy import SPEECH_BREAKS, SCENE_BREAK_MARKER
+    value = str(text or "")
+    value = _LEGACY_EMOJI_RUN.sub(SCENE_BREAK_MARKER, value)
+    value = value.replace("❤", " ").replace("○", " ")
+    # Under the old rule, ornament lines and frames kept ★/☆/♥ spoken as star/heart.
+    sign_chars = SPEECH_BREAKS.replace("*", "").replace("_", "")
+    sign_re = re.compile(rf"(?:(?<!\s)\s+)?(?:[{re.escape(sign_chars)}]+|(?<![\w*_])[*_]+(?![\w*_]))\s*")
+    value = sign_re.sub(" " + SCENE_BREAK_MARKER + " ", value)
+    value = value.replace("★", " star ").replace("☆", " star ").replace("♥", " heart ")
+    return get_spoken_text(value)
+
+
+def _is_legacy_halfwidth_chunk(prepared_text, segment_text):
+    """Whether a wordless chunk came from old halfwidth kana ornament splitting (#3878)."""
+    if not any(ch in segment_text for ch in "ﾞﾟ"):
+        return False
+    core = prepared_text.strip(" \t\r\n.,;:!?")
+    return bool(core) and any(ch in core for ch in "ﾞﾟ") and set(core) <= set(segment_text)
+
+
 def _describe_first_difference(source_words, chunk_words):
     """Name the first word where the EPUB and the spoken script disagree."""
     for position, (book, spoken) in enumerate(zip(source_words, chunk_words)):
@@ -1760,6 +1788,31 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                                 "start_frame": entry["start_frame"], "end_frame": entry["end_frame"],
                                 "wordless": True})
                 cursor += 1
+            elif (cursor < len(script_entries) and not script_words[cursor]
+                    and _is_legacy_halfwidth_chunk(script_entries[cursor]["prepared_text"], segment["text"])):
+                start_cursor = cursor
+                while (cursor < len(script_entries) and not script_words[cursor]
+                       and _is_legacy_halfwidth_chunk(script_entries[cursor]["prepared_text"], segment["text"])):
+                    cursor += 1
+                mapping.append({"fragment": segment["fragment"], "text": segment["text"],
+                                "segment_index": segment_index,
+                                "chunk_indexes": list(range(start_cursor, cursor)),
+                                "start_frame": script_entries[start_cursor]["start_frame"],
+                                "end_frame": script_entries[cursor - 1]["end_frame"],
+                                "wordless": True})
+            elif cursor < len(script_entries) and any(ch in _LEGACY_SPOKEN_TRIGGER for ch in segment["text"]):
+                legacy_spoken = _get_legacy_spoken_text(segment["text"])
+                legacy_words = get_normalized_words(legacy_spoken)
+                if legacy_words:
+                    legacy_end = _match_chunks(legacy_words)
+                    if legacy_end is not None:
+                        chunk_indexes = list(range(cursor, legacy_end))
+                        mapping.append({"fragment": segment["fragment"], "text": segment["text"],
+                                        "segment_index": segment_index, "chunk_indexes": chunk_indexes,
+                                        "start_frame": script_entries[cursor]["start_frame"],
+                                        "end_frame": script_entries[legacy_end - 1]["end_frame"],
+                                        "spoken_text": legacy_spoken})
+                        cursor = legacy_end
             continue
         if cursor >= len(script_entries):
             if source_normalizations:
@@ -1786,6 +1839,14 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if end_candidate is not None:
                     consumed.update(used)
                     mapped_spoken = candidate_spoken
+        if end_candidate is None and any(ch in _LEGACY_SPOKEN_TRIGGER for ch in segment["text"]):
+            legacy_spoken = _get_legacy_spoken_text(segment["text"])
+            legacy_words = get_normalized_words(legacy_spoken)
+            if legacy_words and legacy_words != source_words:
+                legacy_end = _match_chunks(legacy_words)
+                if legacy_end is not None:
+                    end_candidate = legacy_end
+                    mapped_spoken = legacy_spoken
         if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
             title_words = get_spoken_words(title)
             labels = (optional_titles or {}).get(segment_index, ())

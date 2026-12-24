@@ -155,10 +155,11 @@ DIVIDERS = [
     ("彼は去った。◆彼女は残った。", ["彼は去った。", "彼女は残った。"]),
     ("Apples • Oranges • Pears", ["Apples", "Oranges", "Pears"]),
     ("First part ■ second part.", ["First part", "second part."]),
-    ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left. heart", "heart She stayed."]),
-    ("He left.\n――☆――\nShe stayed.", ["He left.", "star", "She stayed."]),
-    ("He left.\n☆─☆\nShe stayed.", ["He left. star", "star She stayed."]),
-    ("He left.\n☆・☆ ─\nShe stayed.", ["He left. star ・ star", "She stayed."]),
+    # Ornament lines with ☆ or ♥ divide silently instead of speaking "star"/"heart" (#3877).
+    ("He left.\n♥ ◆ ♥\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n――☆――\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n☆─☆\nShe stayed.", ["He left.", "She stayed."]),
+    ("He left.\n☆・☆ ─\nShe stayed.", ["He left.", "She stayed."]),
     ("He left.\n― 3 ―\nShe stayed.", ["He left.", "3", "She stayed."]),
     ("He left.\n────The Gate────\nShe stayed.", ["He left.", "The Gate", "She stayed."]),
     ("彼は去った。\n――第三章――\n彼女は残った。", ["彼は去った。", "第三章", "彼女は残った。"]),
@@ -322,8 +323,12 @@ class SignContextTests(unittest.TestCase):
             self.assertEqual(1, len(get_takes(f"He left.\n──{speech}──\nShe stayed.")), speech)
 
     def test_stars_and_halfwidth_marks_are_read_as_before(self):
-        for text in ("He was a ★·★·★ hero.", "He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed.", "He left.\n*｡ﾞ*\nShe stayed."):
-            self.assertEqual(get_takes(text, contextual_breaks=False), get_takes(text), text)
+        # Inline star runs keep their stars instead of collapsing into a silent emoji divider.
+        self.assertEqual(get_takes("He was a ★·★·★ hero.", contextual_breaks=False), get_takes("He was a ★·★·★ hero."))
+        # Halfwidth kana voicing-mark ornaments divide silently (#3878); old saved
+        # takes with ･ﾟ remain supported by map_spine_to_chunks.
+        for text in ("He left.\n*:･ﾟ✧*:･ﾟ✧\nShe stayed.", "He left.\n*｡ﾟ*\nShe stayed.", "He left.\n*｡ﾞ*\nShe stayed."):
+            self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], get_takes(text), text)
         for text in ("The hotel has ★─★ on its door.", "She got ★·3 for it."):
             self.assertEqual(1, len(get_takes(text)), text)
 
@@ -423,6 +428,46 @@ class SignContextTests(unittest.TestCase):
             with self.subTest(framed=framed):
                 pauses = [pause for _, pause in get_takes(f"He left.\n{framed}\nShe stayed.")]
                 self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
+
+    def test_ornament_and_emoji_dividers_pause_without_speaking(self):
+        """Standalone dashes, ornaments, halfwidth marks, stars/hearts and ⭐/❤ runs divide silently (#3832,#3834,#3877,#3878,#3934)."""
+        for line in (
+            "———", "—————", "--------", "- - -", "–––",
+            "＊\u3000＊\u3000＊", "※", "⁂", "・・・", "❦", "✦ ✦ ✦", "◎", "▼", "═══════", "~~~~", "～～～～",
+            "――☆――", "♥ ◆ ♥", "☆─☆─☆", "☆・☆ ─",
+            "*:･ﾟ✧*:･ﾟ✧", "*｡ﾟ*", "*｡ﾞ*",
+            "⭐⭐⭐", "❤️❤️❤️", "❤❤❤", "♥♥♥",
+        ):
+            with self.subTest(line=line):
+                text = f"He left.\n\n{line}\n\nShe stayed."
+                self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)], get_takes(text))
+                self.assertTrue(is_scene_break_ornament(line), line)
+                self.assertEqual([], get_spoken_words(line), line)
+                self.assertEqual("He left. She stayed.", normalize_for_speech(text))
+                self.assertEqual([], project.get_speakable_entries([entry(line)]))
+        # Mid-line emoji runs of ⭐ and ❤ also divide.
+        for mid in ("End. ⭐⭐⭐ Start.", "End. ❤❤❤ Start.", "End. ❤️❤️❤️ Start."):
+            with self.subTest(mid=mid):
+                self.assertEqual([("End.", EXPLICIT_SILENCE_MS), ("Start.", None)], get_takes(mid))
+        # Framed titles with ♥/☆/❤️ pause without speaking 'heart'/'star'.
+        for framed in ("*♥* The Storm *♥*", "**❤️ The Storm ❤️**", "☆·The Storm·☆"):
+            with self.subTest(framed=framed):
+                takes = get_takes(f"He left.\n{framed}\nShe stayed.")
+                self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("The Storm", EXPLICIT_SILENCE_MS), ("She stayed.", None)], takes)
+        # Guards: single dash, silent replies, lone ♥/❤/⭐, elongation ~, inline ・, and real halfwidth kana words stay intact.
+        for non_divider in ("—", "--", "——", "…", "“…”", "「……」"):
+            with self.subTest(non_divider=non_divider):
+                self.assertFalse(is_scene_break_ornament(non_divider), non_divider)
+        self.assertEqual("I heart you!", normalize_for_speech("I ♥ you!"))
+        self.assertEqual("I heart you!", normalize_for_speech("I ❤ you!"))
+        self.assertEqual("I heart you!", normalize_for_speech("I ❤️ you!"))
+        self.assertEqual([("彼はﾊﾟﾝを食べた。", None)], get_takes("彼はﾊﾟﾝを食べた。"))
+        # Standalone ~~~~ must not inject ELONGATION_HINT.
+        from speech_text import get_speech_preparation
+        prep_wave = get_speech_preparation("He left.\n\n~~~~\n\nShe stayed.")
+        self.assertEqual("He left. She stayed.", prep_wave["text"])
+        self.assertIsNone(prep_wave["instruct"])
+
 
 
 
@@ -536,9 +581,50 @@ class SavedBreakLayoutTests(unittest.TestCase):
             self.assertEqual((len(rows), [0, 1, 2]), (cursor, [row["segment_index"] for row in mapping]))
 
     def test_no_word_changes_between_the_rules(self):
-        for text in [text for text, _ in DASHES + SILENT_MARKS + DIVIDERS]:
+        # Standalone ornament lines with ☆/♥ stopped speaking "star"/"heart" (#3877);
+        # older saved recordings keep read-along compatibility via map_spine_to_chunks.
+        silenced_ornaments = {
+            "He left.\n♥ ◆ ♥\nShe stayed.",
+            "He left.\n――☆――\nShe stayed.",
+            "He left.\n☆─☆\nShe stayed.",
+            "He left.\n☆・☆ ─\nShe stayed.",
+        }
+        for text in [text for text, _ in DASHES + SILENT_MARKS + DIVIDERS if text not in silenced_ornaments]:
             former = [word for take, _ in get_takes(text, contextual_breaks=False) for word in get_spoken_words(take)]
             self.assertEqual(former, [word for take, _ in get_takes(text) for word in get_spoken_words(take)], text)
+
+    def test_read_along_fits_old_main_recordings_and_new_silent_dividers(self):
+        """Books recorded on main (with star/heart/･ﾟ/missing 〇/missing ❤️) still synchronize in read-along."""
+        cases = (
+            (["He left.", "――☆――", "She stayed."], ["He left.", "star.", "She stayed."]),
+            (["He left.", "――☆――", "She stayed."], ["He left.", "She stayed."]),
+            (["He left.\n♥ ◆ ♥\nShe stayed."], ["He left. heart.", "heart She stayed."]),
+            (["He left.\n♥ ◆ ♥\nShe stayed."], ["He left.", "She stayed."]),
+            (["He left.", "*:･ﾟ✧*:･ﾟ✧", "She stayed."], ["He left.", "･ﾟ.", "･ﾟ.", "She stayed."]),
+            (["He left.", "*:･ﾟ✧*:･ﾟ✧", "She stayed."], ["He left.", "She stayed."]),
+            (["*♥* The Storm *♥*"], ["heart.", "The Storm.", "heart."]),
+            (["*♥* The Storm *♥*"], ["The Storm."]),
+            (["I ❤️ you!"], ["I \ufe0f you!"]),
+            (["I ❤️ you!"], ["I heart you!"]),
+            (["那是一九○三年的事。"], ["那是一九 三年的事。"]),
+            (["那是一九○三年的事。"], ["那是一九〇三年的事。"]),
+        )
+        for spine_texts, recorded_texts in cases:
+            with self.subTest(spine=spine_texts, recorded=recorded_texts):
+                spine = [{"fragment": None, "text": text} for text in spine_texts]
+                spoken = [{"index": i, "prepared_text": text, "start_frame": i * 24000,
+                           "end_frame": (i + 1) * 24000, "sample_rate": 24000}
+                          for i, text in enumerate(recorded_texts)]
+                mapping, cursor, _ = map_spine_to_chunks(spine, spoken, require_full_coverage=True)
+                self.assertEqual(len(recorded_texts), cursor)
+                self.assertTrue(mapping)
+        # Genuine word differences still refuse cleanly.
+        with self.assertRaises(ValueError):
+            map_spine_to_chunks(
+                [{"fragment": None, "text": "I ❤️ you!"}],
+                [{"index": 0, "prepared_text": "I hate you!", "start_frame": 0, "end_frame": 24000, "sample_rate": 24000}],
+                require_full_coverage=True,
+            )
 
     def test_the_first_heading_of_a_spoken_entry_is_cut_with_the_same_rule(self):
         script = [entry("Chapter 3: The Gate\n\nIt was─a lamp.\n\n──────\n\n“No──” she said.", spoken=True)]
