@@ -172,10 +172,10 @@ HTML_ROWS = [
      ['One.', 'Secret.', 'Words.', 'Two.'], _whole(2, 3)),
     ('beside a silent label', [
         f'<html xmlns="{XHTML_NS}"><head><title>T</title><body><p>One <svg><title>no</title></svg>'
-        '<b hidden="">secret</b> two.</p></body></head></html>'], ['One secret two.'], _part('secret', 1)),
+        '<b hidden="">secret</b> two.</p></body></head></html>'], ['One no secret two.'], _part('secret', 1)),
     ('beside the label of a graphic', [
-        '<svg><foreignObject><p>One <title>old</title> <b hidden="">secret</b> two.</p></foreignObject></svg>'],
-     ['One old secret two.'], _part('secret', 1)),
+        '<svg><title>old</title><foreignObject><p>One <b hidden="">secret</b> two.</p></foreignObject></svg>'],
+     ['old One secret two.'], _part('secret', 1)),
 ]
 
 

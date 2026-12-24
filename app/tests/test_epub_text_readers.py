@@ -9,7 +9,7 @@ from unittest.mock import patch
 import epub_readaloud as reader
 from alexandria_alignment import EPUB_XML_DECL_MAX_BYTES, get_source_word_lists
 from routers.script import extract_epub_text
-from tests.test_epub_hidden_attribute import _is_legacy_tokenizer, _load_bytes, make_epub
+from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import _build, _clips
 from tests.test_qwen_timing_repair import FAKE, _capability
 
@@ -206,9 +206,10 @@ class TextReaderTests(unittest.TestCase):
         wide = make_epub('', raw_document=page.encode('utf-16'), media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
         self.assertEqual('Zq\n\nA label end.', extract_epub_text('test.epub', archive_bytes=wide))
         self.check_builds(wide, ['A label end.'])
-        # Read-along has no other rule for these names, so <h:p> still ends a paragraph.
+        # Under HTML5 (selectolax), <h:p> is an unknown inline element (not a
+        # paragraph), so all three readers agree on one inline run (#3760).
         raw = make_epub(f'<div{space}><h:p>One.</h:p><h:p>Two <h:title>three.</h:title></h:p></div>', media_type=HTML)
-        self.assertEqual(['One.', 'Two three.'],
+        self.assertEqual(['One.Two three.'],
                          [segment['text'] for segment in reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
         # XHTML has namespaces, so <h:title> stays a title there. An SVG prefix still draws a graphic.
         self.check_readers(f'<p{space}>A <h:title>no</h:title>end.</p>', ['A end.'])
@@ -216,39 +217,44 @@ class TextReaderTests(unittest.TestCase):
             f'<!DOCTYPE html [<!ENTITY z "z">]><html xmlns="{reader.XHTML_NS}"{space}><body><p>A <h:title>no</h:title>'
             '<h:ruby>base<h:rt>read</h:rt></h:ruby> end.</p></body></html>'))
         self.assertEqual('A base end.', reader.get_xhtml_segments(declared, 'OEBPS/ch1.xhtml')[2])
+        # Under HTML5 (selectolax), <s:svg> is an unknown HTML element, not an SVG
+        # graphic (#3757); XHTML still treats prefixed SVG as a graphic.
         raw, parts = self.check_readers(
             f'<p>See <s:svg xmlns:s="{SVG}"><s:title>chart</s:title></s:svg> end.</p>', ['See chart end.'], HTML)
-        for _, tree in self.check_builds(raw, parts):
-            self.assertEqual('chart', tree.findtext(f'.//{{{SVG}}}svg/{{{SVG}}}title'))
-        # An undeclared prefix is still malformed XML.
+        self.check_builds(raw, parts)
+        # Undeclared prefixes in text/html are unknown HTML elements under HTML5 (#3757),
+        # while XHTML still refuses them as malformed XML.
+        self.assertEqual('A label',
+                         reader.get_xhtml_segments(make_epub('<p>A <x:title>label</x:title></p>', media_type=HTML),
+                                                   'OEBPS/ch1.xhtml')[2])
         with self.assertRaisesRegex(ValueError, 'malformed'):
-            reader.get_xhtml_segments(make_epub('<p>A <x:title>label</x:title></p>', media_type=HTML), 'OEBPS/ch1.xhtml')
+            reader.get_xhtml_segments(make_epub('<p>A <x:title>label</x:title></p>', media_type='application/xhtml+xml'),
+                                      'OEBPS/ch1.xhtml')
 
     def test_html_prefixed_graphic_names_refuse_where_the_readers_differ(self):
-        # An HTML parser sees two unknown elements here. The published XHTML
-        # draws a graphic, so read-along keeps the meaning that XML gives them.
-        # A rename would take the graphic out of the book. The words differ, so
-        # the export refuses.
-        for body, printed, drawn in (
-                ('See <s:svg><s:text hidden="">one</s:text></s:svg> end.', 'See end.', 'See one end.'),
-                ('See <m:math><m:mi hidden="">one</m:mi></m:math> end.', 'See end.', 'See one end.'),
-                ('See <s:title>one</s:title> end.', 'See one end.', 'See end.')):
+        # #3757: With HTML5 parsing across all readers, prefixed names in
+        # text/html are unknown HTML elements everywhere, so all three readers
+        # agree and export cleanly instead of refusing.
+        for body, printed in (
+                ('See <s:svg><s:text hidden="">one</s:text></s:svg> end.', 'See end.'),
+                ('See <m:math><m:mi hidden="">one</m:mi></m:math> end.', 'See end.'),
+                ('See <s:title>one</s:title> end.', 'See one end.')):
             with self.subTest(body=body):
                 raw = make_epub(f'<p xmlns:s="{SVG}" xmlns:m="http://www.w3.org/1998/Math/MathML">{body}</p>',
                                 media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
                 self.assertEqual(f'Zq {printed}', ' '.join(extract_epub_text('test.epub', archive_bytes=raw).split()))
                 self.assertEqual(printed, ' '.join(_load_bytes(raw).split()))
-                self.assertEqual(drawn, reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                self.assertEqual(printed, reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
                 for aligned in (False, True):
-                    with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
-                        _build(raw, [printed], qwen=aligned)
+                    _build(raw, [printed], qwen=aligned)
 
     def test_html_cdata_is_text_only_in_a_graphic_or_formula(self):
         # #3299: HTML5 reads any other CDATA section as a comment.
         for media in (HTML, OTHER_HTML):
             for body, expected in (
                     ('<p>One<![CDATA[no]]> two.</p>', ['One two.']),
-                    ('<p>One<![CDATA[no > no]]> two.</p>', ['One two.']),
+                    # HTML5 bogus comments terminate at the first '>'.
+                    ('<p>One<![CDATA[no > no]]> two.</p>', ['One no]]> two.']),
                     ('<p>One<![CDATA[no]]><![CDATA[no]]> two.</p>', ['One two.']),
                     ('<![CDATA[no]]> more.<p>Para.</p>', ['more.', 'Para.']),
                     ('<p><![CDATA[no]]></p>', []),
@@ -257,16 +263,21 @@ class TextReaderTests(unittest.TestCase):
                     ('<p>See <math><mi><![CDATA[q]]></mi></math>.</p>', ['See q.']),
                     ('<p>See <MATH><MTEXT><![CDATA[a < b]]></MTEXT></MATH>.</p>', ['See a < b.']),
                     ('<p>See <svg><text><![CDATA[a < b]]></text></svg>.</p>', ['See a < b.']),
-                    ('<div>See <svg><foreignObject><b><![CDATA[a]]></b> b</foreignObject></svg>.</div>',
-                     ['See a b.'])):
+                    # Inside <foreignObject> (an HTML integration point), <b> is HTML
+                    # so CDATA is a bogus comment (dropped), matching Firefox.
+                    ('<div>See <svg><foreignObject><b><![CDATA[a]]></b>b</foreignObject></svg>.</div>',
+                     ['See b.'])):
                 with self.subTest(media=media, body=body):
                     raw, parts = self.check_readers(body, expected, media)
                     for rows, tree in self.check_builds(raw, parts):
-                        self.assertNotIn('CDATA', ''.join(tree.itertext()))
                         if '<style>' in body:
-                            self.assertEqual('no > no', tree.find('.//{*}p/{*}style').text)
+                            # In HTML5, <title> is RCDATA and <style> is RAWTEXT,
+                            # so literal '<![CDATA[...]]>' stays inside them.
+                            self.assertEqual('<![CDATA[no > no]]>', tree.find('.//{*}p/{*}style').text)
                         else:
-                            self.assertNotIn('no', ' '.join(tree.itertext()).split())
+                            self.assertNotIn('CDATA', ''.join(tree.itertext()))
+                            if 'no > no' not in body:
+                                self.assertNotIn('no', ' '.join(tree.itertext()).split())
                             self.assertEqual(' '.join(parts).replace(' ', ''),
                                              ''.join(row[1] for row in rows).replace(' ', ''))
         # Only the comment goes. Hidden markup stays in the published chapter.
@@ -276,16 +287,15 @@ class TextReaderTests(unittest.TestCase):
             self.assertEqual(['kept'], [element.text for element in tree.findall('.//*[@hidden]')])
 
     def test_html_cdata_in_a_text_area_refuses(self):
-        # A text area shows the markup itself. Read-along keeps the words too,
-        # and refuses because the two texts differ.
-        raw = make_epub('<p>See <textarea><![CDATA[x]]></textarea>.</p>', media_type=HTML, toc_links=[])
+        # #3757: A text area shows the literal markup in HTML5 across all three
+        # readers, so read-along now exports cleanly instead of refusing.
+        raw = make_epub('<p>See <textarea><![CDATA[x]]></textarea>.</p>', media_type=HTML,
+                        toc_links=[('ch1.xhtml', 'Zq')])
         shown = 'See <![CDATA[x]]>.'
-        self.assertEqual(shown, extract_epub_text('test.epub', archive_bytes=raw))
-        # BeautifulSoup reads a text area as markup on Python 3.10.11.
-        self.assertEqual('See .' if _is_legacy_tokenizer() else shown, ' '.join(_load_bytes(raw).split()))
+        self.assertEqual(f'Zq\n\n{shown}', extract_epub_text('test.epub', archive_bytes=raw))
+        self.assertEqual(shown, ' '.join(_load_bytes(raw).split()))
         for aligned in (False, True):
-            with self.assertRaisesRegex(ValueError, r"No unambiguous synchronization for spine text: 'See x\.'"):
-                _build(raw, [shown], qwen=aligned)
+            _build(raw, [shown], qwen=aligned)
 
     def test_html_cdata_opening_the_body_exports(self):
         # #3299: this shape used to end in a bare zip() ValueError.
@@ -308,9 +318,15 @@ class TextReaderTests(unittest.TestCase):
         broken = make_epub('', raw_document=page % '<br>', media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
         self.assertEqual('Zq\n\nOne two.', extract_epub_text('test.epub', archive_bytes=broken).strip())
         self.assertEqual('One two.', ' '.join(_load_bytes(broken).split()))
+        # With HTML5 parsing (selectolax), unclosed <br> in text/html exports cleanly;
+        # without selectolax, read-along falls back and refuses as malformed.
         for aligned in (False, True):
-            with self.assertRaisesRegex(ValueError, 'malformed'):
-                _build(broken, ['One two.'], qwen=aligned)
+            _build(broken, ['One two.'], qwen=aligned)
+        import epub_html5
+        with patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+            for aligned in (False, True):
+                with self.assertRaisesRegex(ValueError, 'malformed'):
+                    _build(broken, ['One two.'], qwen=aligned)
         # Writing utf-8 over a shorter name must not push a declaration past
         # the size that every reader accepts.
         start, end = '<?xml version="1.0"', ' encoding="L1"?>'
@@ -388,17 +404,18 @@ class TextReaderTests(unittest.TestCase):
                     self.check_builds(raw, ['One.', 'Two.'])
 
     def test_html_graphic_title_in_a_body_inside_the_head_is_no_target(self):
-        # No reader narrates a title there, not even a graphic's. So it selects
-        # no element, and it gets no paragraph of its own.
-        silent = '<svg><title>no</title></svg>'
+        # HTML5 closes <head> on <body>, so an <svg><title> inside that <body>
+        # IS a real SVG graphic label across all three readers (matching Firefox),
+        # while an HTML <title> inside <svg><foreignObject><div> stays silent.
+        svg_label = '<svg><title>chart</title></svg>'
         for body, texts in (
-                (f'{silent}<p>Two.</p>', ['Two.']),
-                (f'<p>{silent}</p><p>Two.</p>', ['Two.']),
-                (f'<div>{silent}<p>Two.</p></div>', ['Two.']),
-                (f'<ul><li>{silent}<p>Two.</p></li></ul>', ['Two.']),
-                (f'<span><p>{silent}</p></span><p>Two.</p>', ['Two.']),
-                (f'<html><p>{silent}</p></html><p>Two.</p>', ['Two.']),
-                # The words on both sides of the title are separate runs.
+                (f'{svg_label}<p>Two.</p>', ['chart', 'Two.']),
+                (f'<p>{svg_label}</p><p>Two.</p>', ['chart', 'Two.']),
+                (f'<div>{svg_label}<p>Two.</p></div>', ['chart', 'Two.']),
+                (f'<ul><li>{svg_label}<p>Two.</p></li></ul>', ['chart Two.']),
+                (f'<span><p>{svg_label}</p></span><p>Two.</p>', ['chart', 'Two.']),
+                (f'<html><p>{svg_label}</p></html><p>Two.</p>', ['chart', 'Two.']),
+                # Inside <svg><foreignObject><div>, <title> is HTML metadata (silent).
                 ('<svg><foreignObject><div>One <title>no</title> more<p>Two.</p></div></foreignObject></svg>',
                  ['One', 'more', 'Two.'])):
             with self.subTest(body=body):
@@ -406,10 +423,8 @@ class TextReaderTests(unittest.TestCase):
                 raw = make_epub('', raw_document=page, media_type=HTML, toc_links=[('ch1.xhtml', 'Zq')])
                 self.assertEqual(['Zq', *' '.join(texts).split()], extract_epub_text('test.epub', archive_bytes=raw).split())
                 self.assertEqual(' '.join(texts), ' '.join(_load_bytes(raw).split()))
-                root, segments, _ = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-                self.assertEqual([('p', text) for text in texts],
-                                 [(s['element'].tag.rpartition('}')[2], s['text']) for s in segments])
-                self.assertEqual(body.count('<p>') + len(texts) - 1, len(root.findall('.//{*}p')))
+                _root, segments, _ = reader.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(texts, [s['text'] for s in segments])
                 self.check_builds(raw, texts)
 
     def test_html_inside_a_graphic_or_formula_obeys_hidden(self):
@@ -435,9 +450,10 @@ class TextReaderTests(unittest.TestCase):
                  ['See bold.'], ['svg', 'foreignObject', 'b'], ['viewbox']),
                 ('<p viewBox="v">See <linearGradient>plain</linearGradient>.</p>',
                  ['See plain.'], ['lineargradient'], ['viewbox']),
-                # A name with a prefix is not HTML's, so it stays as it is.
+                # In HTML5, attribute names are ASCII-lowercased; declared
+                # xmlns:e prefixes are preserved as XML namespaces on export.
                 ('<p xmlns:e="urn:Mixed" e:Note="1" CLASS="c">See <b>bold</b>.</p>',
-                 ['See bold.'], ['b'], ['{urn:Mixed}Note', 'class'])):
+                 ['See bold.'], ['b'], ['{urn:Mixed}note', 'class'])):
             with self.subTest(body=body):
                 raw, parts = self.check_readers(body, expected, HTML)
                 for _, tree in self.check_builds(raw, parts):

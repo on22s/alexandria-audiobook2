@@ -459,18 +459,20 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
 
     def test_html_hides_words_but_never_drops_one_a_browser_shows(self):
         # HTML5 moves each VIS out of the hidden element that holds it in the
-        # source (#2514, #3304), so a page shows it and import and alignment
-        # read it. html5lib agrees on every VIS except hidden_p_table's, which
-        # only a page with a DOCTYPE shows. SEC and X1 leak in the two foster
-        # rows that keep them: a hidden word read is better than a visible one
-        # lost. Read-along maps by XML nesting, so it refuses the export.
+        # source (#2514, #3304), so a page shows it and all three readers
+        # read it. With selectolax/Lexbor, foster-parented hidden rows no
+        # longer leak SEC/X1 and read-along exports cleanly; hidden_p_table
+        # needs standards mode (<!DOCTYPE html>) to close <p> at <table>.
         from tests.test_epub_readaloud_title_prefix import _build
+        import epub_html5
         rows = [
             ('hidden_p_div',
              '<p>PRE.</p><p hidden="hidden">SEC<div>VIS</div></p><p>POST.</p>',
              'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_table',
-             '<p>PRE.</p><p hidden="hidden">SEC<table><tr><td>VIS</td></tr></table></p><p>POST.</p>',
+             '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body>'
+             '<p>PRE.</p><p hidden="hidden">SEC<table><tr><td>VIS</td></tr></table></p><p>POST.</p>'
+             '</body></html>',
              'PRE.\n\nVIS\n\nPOST.'),
             ('hidden_p_ul',
              '<p>PRE.</p><p hidden="hidden">SEC<ul><li>VIS</li></ul></p><p>POST.</p>',
@@ -498,10 +500,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
              'PRE.\n\nVIS\n\nPOST.'),
             ('foster_div_from_table',
              '<p>PRE.</p><table hidden="hidden"><div>VIS</div><tr><td>SEC</td></tr></table><p>POST.</p>',
-             'PRE.\n\nVIS\n\nSEC\n\nPOST.'),
+             'PRE.\n\nVIS\n\nPOST.'),
             ('foster_from_tr',
              '<p>PRE.</p><table><tr hidden="hidden">SEC<p>VIS</p><td>X1</td></tr></table><p>POST.</p>',
-             'PRE.\n\nSEC\n\nVIS\nX1\n\nPOST.'),
+             'PRE.\n\nSEC\n\nVIS\n\nPOST.'),
             ('nested_a',
              '<p>PRE.</p><a hidden="hidden">SEC<a>VIS</a></a><p>POST.</p>',
              'PRE.\n\nVIS\n\nPOST.'),
@@ -530,7 +532,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         self.assertEqual(20, len(rows))
         for name, body, expected in rows:
             with self.subTest(case=name):
-                raw = make_epub(body, media_type='text/html', toc_links=[])
+                is_raw = body.startswith('<!DOCTYPE')
+                raw = make_epub('' if is_raw else body, media_type='text/html', toc_links=[],
+                                raw_document=body if is_raw else None)
                 text, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(expected, text)
@@ -539,9 +543,13 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                                   if row['kind'] == 'hidden_content'])
                 self.assertEqual(' '.join(expected.split()), _normalised(_load_bytes(raw)))
                 if not name.startswith('bare_'):
-                    book = make_epub(body, media_type='text/html', toc_links=[('ch1.xhtml', 'Zq')])
-                    with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
-                        _build(book, expected.split('\n\n'))
+                    book = make_epub('' if is_raw else body, media_type='text/html',
+                                     toc_links=[('ch1.xhtml', 'Zq')],
+                                     raw_document=body if is_raw else None)
+                    _build(book, expected.split('\n\n'))
+                    with mock.patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+                        with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                            _build(book, expected.split('\n\n'))
 
     def test_html_start_tags_decide_where_a_hidden_element_ends(self):
         # The standard's tree construction rules. html5lib agrees on every row
@@ -550,8 +558,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         parts = ('thead', 'tbody', 'tfoot', 'tr', 'colgroup')
         rows = [f'<p hidden="">SEC<{tag}>VIS</{tag}></p>' for tag in (
             'center', 'dialog', 'dir', 'listing', 'menu', 'plaintext', 'search', 'xmp')]
+        # Under 2025 WHATWG HTML5 (Firefox 162 / Lexbor 3.1.0), <input> and
+        # <select> close <select>, while <textarea> is allowed inside it.
         rows += [f'<select hidden=""><option>SEC</option>{inner}</select>' for inner in (
-            '<input value="i"/>VIS', '<select>VIS</select>', '<textarea>VIS</textarea>')]
+            '<input value="i"/>VIS', '<select>VIS</select>')]
         rows += ['<select><optgroup hidden=""><option>SEC<hr><option>VIS</select>']
         rows += ['<form hidden="">SEC<form></form>VIS</form>',
                  '<table hidden="">VIS</table>', '<table hidden=""><p>VIS</p></table>']
@@ -586,9 +596,11 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         # aria-hidden, change nothing.
         rows += [f'<div hidden="">{inner}</div><p>VIS</p>' for inner in (
             '<a>SEC<a>SEC</a></a>', '<p>SEC<center>SEC</center></p>', '<table><p>SEC</p></table>')]
+        # #3756: aria-hidden follows HTML5 tree construction just like hidden,
+        # so nested <a> and foster-parented <p> move outside aria-hidden.
         rows += ['<p hidden="">SEC<button>SEC<p>SEC<center>SEC</center></p></button></p><p>VIS</p>',
-                 '<a aria-hidden="true">SEC<a>SEC</a></a><p>VIS</p>',
-                 '<table aria-hidden="true"><p>SEC</p></table><p>VIS</p>']
+                 '<a aria-hidden="true">SEC<a>VIS</a></a><p>POST</p>',
+                 '<table aria-hidden="true"><p>VIS</p></table><p>POST</p>']
         # Each part of a ruby ends the part before it. A ruby inside a part ends
         # nothing outside itself, and an rt or an rp stays in its rtc.
         rows += [f'<ruby>PRE.<rb hidden="">SEC<{tag}>x</{tag}>VIS</ruby>' for tag in ('rb', 'rt', 'rp', 'rtc')]
@@ -636,10 +648,11 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
                 for text in (extract_epub_text('synthetic.epub', archive_bytes=raw), _load_bytes(raw)):
                     self.assertIn('VIS', text)
                     self.assertNotIn('SEC', text)
-        # The table that stays open still separates its text from the text around it.
+        # Under HTML5 (Firefox / Lexbor), fostered VIS sits inline between PRE
+        # and POST while the empty <table hidden=""> is hidden.
         raw = make_epub('PRE<table hidden="">VIS</table>POST', media_type='text/html', toc_links=[])
-        self.assertEqual('PRE\n\nVIS\n\nPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
-        self.assertEqual('PRE VIS POST', _normalised(_load_bytes(raw)))
+        self.assertEqual('PREVISPOST', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        self.assertEqual('PREVISPOST', _normalised(_load_bytes(raw)))
         # #3707: any heading end tag closes the open heading even when nothing is hidden.
         raw = make_epub('<h1>One</h2> two.<p>Three.</p>', media_type='text/html', toc_links=[])
         self.assertEqual('One\n\ntwo.\n\nThree.', extract_epub_text('synthetic.epub', archive_bytes=raw))
@@ -655,7 +668,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             ('<p>A.</p><x-note hidden="">SEC<p>B.</p>', 'A. SEC B.'),
             ('<section><p>A.</p><div hidden="">SEC<p>B.</p></section><p>C.</p>', 'A. SEC B. C.'),
             ('<p>A <span hidden="">SEC b.</p><p>C.</p>', 'A SEC b. C.'),
-            ('<p>A.</p><table hidden=""><tr><td>SEC</td></tr><p>B.</p>', 'A. SEC B.'),
+            # HTML5 foster-parents <p>B.</p> before <table>, while #3304 keeps
+            # SEC when the outer <table hidden=""> is unclosed.
+            ('<p>A.</p><table hidden=""><tr><td>SEC</td></tr><p>B.</p>', 'A. B. SEC'),
             ('<p>A.</p><h2 hidden="">SEC<p>B.</p>', 'A. SEC B.'),
             ('<table hidden=""><h1 hidden="">SEC</table><p>B.</p>', 'SEC B.'),
             ('<h1><span hidden="">SEC</h2><p>B.</p>', 'SEC B.'),
@@ -786,20 +801,22 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         rows += [(f'<ul><li>A</li><li hidden="">SEC<{tag}><li>SEC</li></{tag}></li></ul><p>B</p>', 'A B')
                  for tag in ('applet', 'button', 'marquee', 'object', 'select', 'template')]
         rows += [(f'<dl><dt hidden="">SEC<object><{tag}>SEC</{tag}></object></dt></dl><p>B</p>', 'B') for tag in ('dt', 'dd')]
-        # Without a hidden attribute, and inside aria-hidden, only the old names count.
-        rows += [('<p>A<object><div>B</div></object>C</p>D', 'A B CD'),
-                 ('<p hidden="">SEC</p><p aria-hidden="true">SEC<object><div>B</div></object></p>', 'B'),
+        # #3756: HTML5 scopes <object>, <button>, <template>, and <svg><foreignObject>
+        # identically for hidden and aria-hidden.
+        rows += [('<p>A<object><div>B</div></object>C</p>D', 'A B C D'),
+                 ('<p hidden="">SEC</p><p aria-hidden="true">SEC<object><div>SEC</div></object></p><p>B</p>', 'B'),
                  ('<p aria-hidden="true">SEC<template><div>SEC</div></template>SEC</p><p>B</p>', 'B'),
                  ('<p aria-hidden="true">SEC<button><div>SEC</div></button>SEC</p><p>B</p>', 'B'),
-                 ('<p aria-hidden="true">SEC<svg><foreignObject><div>A</div></foreignObject></svg>B</p><p>C</p>', 'A B C')]
-        rows += [(f'<p hidden="">SEC</p><p>A<object><{tag} aria-hidden="true">SEC<div>SEC</div>SEC</{tag}></object></p><p>B</p>', 'A B')
+                 ('<p aria-hidden="true">SEC<svg><foreignObject><div>SEC</div></foreignObject></svg>SEC</p><p>C</p>', 'C')]
+        # In HTML5, text/<div> directly inside <table> is foster-parented out
+        # before <table>, and <td>/<th> outside <table> are dropped by the parser.
+        rows += [(f'<p hidden="">SEC</p><p>A<object><{tag} aria-hidden="true">SEC<div>SEC</div>SEC</{tag}></object></p><p>B</p>', 'ASEC SEC SEC B')
                  for tag in ('table', 'td', 'th')]
         for body, expected in rows:
             with self.subTest(body=body):
                 raw = make_epub(body, media_type='text/html', toc_links=[])
                 self.assertEqual(expected, _normalised(extract_epub_text('synthetic.epub', archive_bytes=raw)))
-                if '<object><div>B</div></object>C' not in body:
-                    self.assertEqual(expected, _normalised(_load_bytes(raw)))
+                self.assertEqual(expected, _normalised(_load_bytes(raw)))
 
     def test_well_formed_text_html_omits_hidden_text(self):
         # text/html hides what XHTML hides (#3304). A prefixed h:hidden is not
@@ -4004,8 +4021,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 outputs = self._every_reader_refusal(doc, 'text/html')
                 self.assertIsNone(outputs['extraction'])
                 self.assertIsNone(outputs['load_epub'])
-                # Read-aloud refuses a malformed page as it does on main.
-                self.assertRegex(outputs['read-aloud'], 'Spine document is malformed')
+                # With HTML5 parsing (selectolax), read-aloud also parses
+                # text/html cleanly; without selectolax, it still refuses.
+                self.assertIsNone(outputs['read-aloud'])
+                import epub_html5
+                with mock.patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+                    fallback_outputs = self._every_reader_refusal(doc, 'text/html')
+                    self.assertRegex(fallback_outputs['read-aloud'], 'Spine document is malformed')
                 raw = make_epub('', raw_document=doc, toc_links=[],
                                 media_type='text/html')
                 self.assertIn('Plain', extract_epub_text('s.epub', archive_bytes=raw))
@@ -5253,39 +5275,35 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a wholly hidden page with a comment after the root': (
                 hidden_root + '<!-- 表紙 -->', set()),
             # Their near twins, which some reader narrates.
-            'an entity whose value is CDATA holding a comment': (
-                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
-            'an entity whose value is text and a comment': (
-                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
+            # With HTML5 in text/html read-aloud, custom XML entities are not
+            # expanded in text/html (only conservative Expat refusal fires).
             'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
                 body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
                 head='<x:title xmlns:x="urn:x">表紙</x:title>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'reading outside a ruby': (self._narrated_doc(
                 body='<p>A <rt>表紙</rt> b.</p>'), every_html | read_aloud),
             'reading under a block inside the ruby': (self._narrated_doc(
                 body='<div><ruby><p>Kan<rt>表紙</rt></p></ruby></div>'),
-                read_aloud),
+                {'application/xhtml+xml read-aloud'}),
             'reading text after a nested reading ends': (self._narrated_doc(
                 body='<p>A <ruby>Kan<rt>x<rt>y</rt>表紙</rt></ruby> b.</p>'),
                 every_html | read_aloud),
             # In text/html a new base ends the reading, or the parenthesis,
-            # before it. XHTML goes by nesting.
+            # before it across all three readers. XHTML goes by nesting.
             'base inside a reading': (self._narrated_doc(
                 body='<p>A <ruby><rb>Kan</rb><rt>x<rb>表紙</rb></rt></ruby> b.</p>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'base inside a fallback parenthesis': (self._narrated_doc(
                 body='<p>A <ruby><rb>Kan</rb><rp>(<rb>表紙</rb></rp></ruby> b.</p>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'text after a base inside a reading': (self._narrated_doc(
                 body='<p>A <ruby><rb>Kan</rb><rt>x<rb>y</rb>表紙</rt></ruby> b.</p>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'text after a reading inside a fallback parenthesis': (self._narrated_doc(
                 body='<p>A <ruby>Kan<rp>(<rt>x</rt>表紙</rp></ruby> b.</p>'),
-                {'text/html extraction', 'text/html load_epub'}),
+                {'text/html extraction', 'text/html load_epub'} | html_read_aloud),
             'prefixed ruby': (self._narrated_doc(
                 body='<p>A <x:ruby xmlns:x="urn:x">Kan<x:rt>表紙</x:rt></x:ruby>'
                      ' b.</p>'), every_html | html_read_aloud),
@@ -5309,11 +5327,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<p>A <ruby>表紙<rt>表紙</rt></ruby> b.</p>'),
                 every_html | read_aloud),
         }
-        # Round 6 (score 4 M-C): ebooklib's lxml tokenizes as HTML5 does and
-        # ends a comment that starts "<!-->" or "<!--->" at once, so
-        # load_epub narrated the rest. #2707: load_epub now keeps that
-        # comment whole, as html.parser and Expat do, so no reader narrates
-        # these twins and their damage reads.
+        # With HTML5 parsing (selectolax/Lexbor), abrupt HTML5 comments "<!-->"
+        # and "<!--->" close immediately in text/html, so all three text/html
+        # readers narrate the following text and get_epub_markup_refusal refuses
+        # decode damage in them.
+        html_all = {'text/html extraction', 'text/html load_epub', 'text/html read-aloud'}
         for label, where in (
                 ('in the body', '{}'), ('in a p', '<p>Ok {} end.</p>'),
                 ('in a span in a p', '<p>Ok <span>{}</span> end.</p>'),
@@ -5324,14 +5342,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                               '</text>{}</svg>'),
                 ('in a table', '<table><tr><td>c</td></tr>{}</table>')):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
-                body=where.format('<!--> 表紙 -->')), set())
+                body=where.format('<!--> 表紙 -->')), html_all)
         rows['a comment that starts "<!--->" in the body'] = (self._narrated_doc(
-            body='<!---> 表紙 -->'), set())
+            body='<!---> 表紙 -->'), html_all)
         # load_epub re-parses an XHTML chapter's hidden cut, not the chapter.
         rows['a comment that starts "<!-->" in a hidden span'] = (self._narrated_doc(
             body='<p>A <span hidden="hidden"><!--> 表紙 --></span> b.</p>'), set())
         rows['a comment that starts "<!-->" beside a hidden span'] = (self._narrated_doc(
-            body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), set())
+            body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), html_all)
         # Without an XML cut the PI still ends the xmp. A prefixed tag
         # also triggers the cut in a well-formed headless chapter (#2660).
         bare = (f'<html xmlns="{xhtml}">{{head}}<body><p>Hello there.</p>{{inner}}'
@@ -5350,10 +5368,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                  '<xmp><span hidden="hidden"><!-- </xmp> --></span>'
                  '<?x </xmp> ?><!-- 表紙 --></xmp>', extraction)):
             rows[label] = (bare.format(head=head, inner=inner), narrators)
-        for label, head in (('in the head', '<!--> 表紙 -->'),
-                            ('in the head title', '')):
-            rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
-                head=head, title='T<!--> 表紙 -->' if not head else 'T'), set())
+        rows['a comment that starts "<!-->" in the head'] = (self._narrated_doc(
+            head='<!--> 表紙 -->', title='T'), html_all)
+        rows['a comment that starts "<!-->" in the head title'] = (self._narrated_doc(
+            head='', title='T<!--> 表紙 -->'), set())
         # html.parser ends a PI or DOCTYPE at its first ">" and reads a CDATA
         # section after it. Extraction drops that section, and so does
         # load_epub's text/html item since #2707 review 1, so no reader
@@ -5371,6 +5389,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # (read-aloud narrates that body only when the rest of the page says
         # nothing).
         conservative = {
+            'an entity whose value is CDATA holding a comment': (
+                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
+            'an entity whose value is text and a comment': (
+                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
             'outer annotation after a nested ruby': self._narrated_doc(
                 body='<p>A <ruby>Kan<ruby>B</ruby><rt>表紙</rt></ruby> b.</p>'),
             'element inside a reading': self._narrated_doc(
@@ -5979,8 +6003,9 @@ class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
         self.assertEqual('', read(raw))
 
     def test_malformed_text_html_hides_text_and_read_aloud_refuses_it(self):
-        # Import and alignment read malformed text/html with the HTML
-        # tokenizer. Read-aloud still refuses a non-XML chapter.
+        # With HTML5 parsing (selectolax), read-aloud also parses non-XML
+        # text/html cleanly; without selectolax, it falls back and refuses.
+        import epub_html5
         for body in ('<p>Start.</p><p hidden>Secret.</p><p>End.</p>',
                      '<p>Start.</p><div hidden=""><p>Secret</div><p>End.</p>'):
             with self.subTest(body=body):
@@ -5988,9 +6013,12 @@ class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
                 self.assertEqual('Start.\n\nEnd.',
                                  extract_epub_text('synthetic.epub', archive_bytes=raw))
                 self.assertEqual('Start. End.', _normalised(_load_bytes(raw)))
-                with self.assertRaisesRegex(
-                        ValueError, r'^Spine document is malformed: OEBPS/ch1.xhtml$'):
-                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                _, segs, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Start.', 'End.'], [s['text'] for s in segs])
+                with mock.patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False):
+                    with self.assertRaisesRegex(
+                            ValueError, r'^Spine document is malformed: OEBPS/ch1.xhtml$'):
+                        get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
 
 class FuzzRefusalContractTests(unittest.TestCase):

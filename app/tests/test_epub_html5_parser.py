@@ -9,13 +9,12 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
-import alexandria_alignment as al
 import epub_html5
 import epub_readaloud as reader
 import review_startup
 from routers.script import extract_epub_text
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
-from tests.test_epub_readaloud_title_prefix import _build, _clips
+from tests.test_epub_readaloud_title_prefix import _build
 
 HTML = "text/html"
 XHTML = "application/xhtml+xml"
@@ -352,13 +351,14 @@ class BlockSeparatorParityTests(unittest.TestCase):
                     reader.validate_epub_readaloud(out_old)
 
             with self.subTest(media=media, tag="hr"):
-                raw_hr = make_epub("<p>A<hr/>B</p>", media_type=media, toc_links=[("ch1.xhtml", "Ch1")])
-                self.assertEqual(["a", "b"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_hr).removeprefix("Ch1")))
-                self.assertEqual(["a", "b"], reader.get_spoken_words(_load_bytes(raw_hr)))
-                self.assertEqual(["a", "b"], reader.get_spoken_words(reader.get_xhtml_segments(raw_hr, "OEBPS/ch1.xhtml")[2]))
-                for qwen in (False, True):
-                    out_hr, _ = _build(raw_hr, ["A B"], qwen=qwen)
-                    reader.validate_epub_readaloud(out_hr)
+                for hr_body in ("<p>A<hr/>B</p>", "<div><span>A<hr/>B</span></div>"):
+                    raw_hr = make_epub(hr_body, media_type=media, toc_links=[("ch1.xhtml", "Ch1")])
+                    self.assertEqual(["a", "b"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_hr).removeprefix("Ch1")))
+                    self.assertEqual(["a", "b"], reader.get_spoken_words(_load_bytes(raw_hr)))
+                    self.assertEqual(["a", "b"], reader.get_spoken_words(reader.get_xhtml_segments(raw_hr, "OEBPS/ch1.xhtml")[2]))
+                    for qwen in (False, True):
+                        out_hr, _ = _build(raw_hr, ["A B"], qwen=qwen)
+                        reader.validate_epub_readaloud(out_hr)
 
             # Inline controls: <label> and <object> stay inline as in browsers.
             for inline_tag in ("label", "object"):
@@ -366,6 +366,114 @@ class BlockSeparatorParityTests(unittest.TestCase):
                     raw_in = make_epub(f"<p>One<{inline_tag}>two</{inline_tag}>three</p>", media_type=media, toc_links=[])
                     self.assertEqual(["onetwothree"], reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw_in)))
                     self.assertEqual(["onetwothree"], reader.get_spoken_words(_load_bytes(raw_in)))
+
+
+class PartTwoGuaranteesAndSafetyTests(unittest.TestCase):
+    """Item 2 guards, depth limits, and runtime parse-error fallback (Rule C)."""
+
+    def test_unclosed_template_keeps_words_and_exports_readaloud(self):
+        # #3304 + Item 2: an unclosed <template> must not silence the rest of the chapter.
+        raw = make_epub(
+            "",
+            media_type=HTML,
+            raw_document=b"<html><body><p>Before.</p><template><p>Kept words.</p><p>After.</p></body></html>",
+            toc_links=[("ch1.xhtml", "Ch1")],
+        )
+        self.assertEqual("Ch1 Before. Kept words. After.", _norm(extract_epub_text("t.epub", archive_bytes=raw)))
+        self.assertEqual("Before. Kept words. After.", _norm(_load_bytes(raw)))
+        self.assertEqual("Before. Kept words. After.", _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+        for qwen in (False, True):
+            out, _ = _build(raw, ["Before.", "Kept words.", "After."], qwen=qwen)
+            reader.validate_epub_readaloud(out)
+
+    def test_legacy_3702_saved_script_fallback_exports_old_joined_reading(self):
+        # Item 2: old scripts saved before #3702 joined words around <option> and
+        # the ten #3702 tags; read-along keeps the old reading via legacy_joined=True.
+        for body, joined in (
+            ("<p>Pick<option>one</option><option>two</option>now.</p>", "Pickonetwonow."),
+            ("<p>Start<details>mid</details>end.</p>", "Startmidend."),
+            ("<p>Start<search>mid</search>end.</p>", "Startmidend."),
+        ):
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+                out, _ = _build(raw, [joined], qwen=False)
+                reader.validate_epub_readaloud(out)
+
+    def test_excessive_html5_nesting_refuses_readaloud_cleanly(self):
+        deep = "<div>" * 450 + "Leaf." + "</div>" * 450
+        raw = make_epub("", media_type=HTML, raw_document=deep.encode("utf-8"), toc_links=[])
+        # Import and alignment walk iteratively and keep the leaf word.
+        self.assertEqual("Leaf.", _norm(extract_epub_text("t.epub", archive_bytes=raw)))
+        self.assertEqual("Leaf.", _norm(_load_bytes(raw)))
+        # Read-along refuses cleanly before ElementTree recursion limits.
+        with self.assertRaisesRegex(ValueError, "too deeply nested"):
+            reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")
+
+    def test_runtime_lexbor_failure_falls_back_with_warning_without_losing_words(self):
+        # Rule C: if selectolax raises unexpectedly at runtime, fall back to
+        # the legacy parser and log an actionable warning rather than dropping words.
+        raw = make_epub("<p>Hello world.</p>", media_type=HTML, toc_links=[("ch1.xhtml", "Ch1")])
+        epub_html5.reset_html5_fallback_warnings()
+        with patch.object(epub_html5, "_parse_lexbor", side_effect=RuntimeError("boom")), \
+                self.assertLogs("AlexandriaUI", level="WARNING") as captured:
+            self.assertEqual("Ch1 Hello world.", _norm(extract_epub_text("t.epub", archive_bytes=raw)))
+            self.assertEqual("Hello world.", _norm(_load_bytes(raw)))
+            self.assertEqual("Hello world.", _norm(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2]))
+        self.assertTrue(any("selectolax==1.0.2" in msg for msg in captured.output), captured.output)
+
+
+from hypothesis import example, given, settings, strategies as st
+from tests import hypothesis_profile as _hypothesis_profile
+
+assert _hypothesis_profile.ACTIVE_SETTINGS is not None
+
+
+class Html5ThreeReaderPropertyTests(unittest.TestCase):
+    """Property test: import, alignment, and read-along agree on generated text/html chapters."""
+
+    @settings(max_examples=60, deadline=None)
+    @example([("p", ' aria-hidden="true"', "sec"), ("div", "", "vis")])
+    @example([("table", ' aria-hidden="true"', "vis"), ("tr", "", "row")])
+    @example([("h:p", "", "one"), ("h:p", "", "two")])
+    @example([("s:svg", "", "label"), ("p", "", "end")])
+    @example([("dialog", "", "mid"), ("xmp", "", "raw")])
+    @example([("p", "", "a"), ("hr", "", "b")])
+    @example([("b", ' id="dup"', "one"), ("p", "", "two")])
+    @given(
+        st.lists(
+            st.tuples(
+                st.sampled_from([
+                    "p", "div", "span", "b", "i", "a", "table", "tr", "td",
+                    "ul", "li", "dialog", "optgroup", "option", "xmp", "hr",
+                    "svg", "math", "h:p", "s:svg",
+                ]),
+                st.sampled_from(["", ' hidden=""', ' aria-hidden="true"', "ID"]),
+                st.sampled_from(["alpha", "beta", "gamma", "delta"]),
+            ),
+            min_size=1,
+            max_size=5,
+        )
+    )
+    def test_three_readers_agree_on_spoken_words_for_generated_text_html(self, items):
+        parts = ["<p>Lead</p>"]
+        for idx, (tag, attr, word) in enumerate(items):
+            rendered_attr = f' id="k{idx}"' if attr == "ID" else attr
+            if tag == "hr":
+                parts.append(f"<hr{rendered_attr}/>{word}")
+            elif tag == "svg":
+                parts.append(f"<svg{rendered_attr}><text>{word}</text></svg>")
+            elif tag == "math":
+                parts.append(f"<math{rendered_attr}><mi>{word}</mi></math>")
+            else:
+                parts.append(f"<{tag}{rendered_attr}>{word}</{tag}>")
+        parts.append("<p>Tail</p>")
+        doc = "<!DOCTYPE html><html><body>" + " ".join(parts) + "</body></html>"
+        raw = make_epub("", media_type=HTML, raw_document=doc.encode("utf-8"), toc_links=[])
+        w_imp = reader.get_spoken_words(extract_epub_text("t.epub", archive_bytes=raw))
+        w_aln = reader.get_spoken_words(_load_bytes(raw))
+        w_ra = reader.get_spoken_words(reader.get_xhtml_segments(raw, "OEBPS/ch1.xhtml")[2])
+        self.assertEqual(w_imp, w_aln, doc)
+        self.assertEqual(w_imp, w_ra, doc)
 
 
 if __name__ == "__main__":

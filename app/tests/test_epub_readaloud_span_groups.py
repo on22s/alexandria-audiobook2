@@ -141,14 +141,14 @@ class StructuredChunkTests(unittest.TestCase):
             ('<ol><LI>Alder</LI><li>Birch</li></ol>',
              ['Alder Birch'], 'ol', ['ol', 'li', 'li'], ['Alder', 'Birch'], None, None),
             ('<TABLE><TR id="row-1" class="row"><TD>North</TD><TD>South</TD></TR></TABLE>',
-             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], 'row-1', 'row'),
+             ['North South'], 'tr', ['table', 'tbody', 'tr', 'td', 'td'], ['North', 'South'], 'row-1', 'row'),
             ('<table><TR><TD>North</TD><TD>South</TD></TR></table>',
-             ['North South'], 'tr', ['table', 'tr', 'td', 'td'], ['North', 'South'], None, None),
+             ['North South'], 'tr', ['table', 'tbody', 'tr', 'td', 'td'], ['North', 'South'], None, None),
             ('<DL><DT>Dogwood</DT><DD>Tree</DD><Dd>Flowering</Dd></DL>',
              ['Dogwood Tree Flowering'], 'dl', ['dl', 'dt', 'dd', 'dd'],
              ['Dogwood', 'Tree', 'Flowering'], None, None),
             ('<P>Schedule</P><TABLE><TR><TD>North</TD><TD>South</TD></TR></TABLE>',
-             ['Schedule North South'], 'div', ['div', 'p', 'table', 'tr', 'td', 'td'],
+             ['Schedule North South'], 'div', ['div', 'p', 'table', 'tbody', 'tr', 'td', 'td'],
              ['Schedule', 'North', 'South'], None, None),
         )
         for body, chunks, target_tag, expected_tags, expected_segs, expected_id, expected_class in cases:
@@ -196,7 +196,7 @@ class StructuredChunkTests(unittest.TestCase):
         row_clips, row_root = _clips(exported_rows)
         self.assertEqual(['tr', 'tr'], [clip[0] for clip in row_clips])
         self.assertEqual(
-            [XHTML + name for name in ('table', 'tr', 'td', 'td', 'tr', 'td', 'td')],
+            [XHTML + name for name in ('table', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td')],
             [el.tag for el in list(row_root.find(XHTML + 'body').iter())[1:]])
         _re_root, re_row_segs, _ = get_xhtml_segments(exported_rows, 'OEBPS/ch1.xhtml')
         self.assertEqual(['North', 'South', 'East', 'West'], [seg['text'] for seg in re_row_segs])
@@ -267,17 +267,18 @@ class StructuredChunkTests(unittest.TestCase):
              math_ns + 'math', math_ns + 'mrow', math_ns + 'mi', XHTML + 'li'],
             [el.tag for el in list(root_svg.find(XHTML + 'body').iter())[1:]])
 
-        # XHTML children of a foreign container still have HTML names.
+        # In HTML5, xmlns:f is not an XML namespace declaration: <f:table> is an
+        # unknown HTML element, and <tr>/<td> outside a real HTML <table> are
+        # ignored by the HTML5 tree builder while <p> remains a paragraph.
         for foreign_uri in ('urn:foreign', 'http://example.org/'):
             with self.subTest(foreign_uri=foreign_uri):
-                foreign_ns = '{' + foreign_uri + '}'
                 _clips_foreign, root_foreign = self._export(
                     f'<f:table xmlns:f="{foreign_uri}"><TR xmlns="http://www.w3.org/1999/xhtml">'
                     '<TD>North</TD><TD>South</TD></TR>'
                     '<P xmlns="http://www.w3.org/1999/xhtml">Other</P></f:table>',
-                    ['North South', 'Other'], media='text/html')
+                    ['NorthSouth', 'Other'], media='text/html')
                 self.assertEqual(
-                    [foreign_ns + 'table', XHTML + 'tr', XHTML + 'td', XHTML + 'td', XHTML + 'p'],
+                    [XHTML + 'fU00003Atable', XHTML + 'p'],
                     [el.tag for el in list(root_foreign.find(XHTML + 'body').iter())[1:]])
 
     def test_html_siblings_and_ancestors_round_trip(self):
@@ -299,9 +300,11 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(clips, _clips(_build(output, chunks)[0])[0])
 
     def test_html_last_id_and_first_class_win_before_navigation_and_smil(self):
+        # HTML5 duplicate attributes always keep the first occurrence (matching
+        # Firefox / WHATWG spec) for id, class, href, and every attribute.
         for attributes, classes in (
-            ('ID="other" id="nav:grove"', 'CLASS="Voice" class="other"'),
-            ('id="other" ID="nav:grove"', 'class="Voice" CLASS="other"'),
+            ('ID="nav:grove" id="other"', 'CLASS="Voice" class="other"'),
+            ('id="nav:grove" ID="other"', 'class="Voice" CLASS="other"'),
             ('ID="nav:grove"', 'CLASS="Voice"'),
         ):
             with self.subTest(attributes=attributes, classes=classes):
@@ -328,7 +331,7 @@ class StructuredChunkTests(unittest.TestCase):
         for attributes in (
             'href="#Vale" HREF="#Rise" data-kind="x" DATA-KIND="y" id="First" ID="Last"',
             'HREF="#Vale" href="#Rise" DATA-KIND="x" data-kind="y" ID="First" id="Last"',
-            'Href="#Vale" Data-Kind="x" Id="Last"',
+            'Href="#Vale" Data-Kind="x" Id="First"',
         ):
             with self.subTest(attributes=attributes):
                 body = (f'<p><a {attributes}>Brook</a></p>'
@@ -338,19 +341,20 @@ class StructuredChunkTests(unittest.TestCase):
                     raw = _build(raw, ['Brook', 'Fern', 'Grove'])[0]
                     page = _clips(raw)[1]
                     link = page.find('.//' + XHTML + 'a')
-                    self.assertEqual({'href': '#Vale', 'data-kind': 'x', 'id': 'Last'}, link.attrib)
+                    self.assertEqual({'href': '#Vale', 'data-kind': 'x', 'id': 'First'}, link.attrib)
                     self.assertEqual('Fern', page.find(f".//*[@id='{link.get('href')[1:]}']").text)
 
     def test_html_mixed_case_id_collisions_match_extraction_and_toc(self):
+        # HTML5 keeps the first attribute when names collide case-insensitively.
         cases = (
-            ('ID="First" id="Last"', 'Last'),
-            ('id="First" ID="Last"', 'Last'),
-            ('ID="Last" id="First"', 'First'),
-            ('id="Last" ID="First"', 'First'),
-            ('ID="" id="Last"', 'Last'),
-            ('id="" ID="Last"', 'Last'),
-            ('ID="First" id=""', ''),
-            ('id="First" ID=""', ''),
+            ('ID="First" id="Last"', 'First'),
+            ('id="First" ID="Last"', 'First'),
+            ('ID="Last" id="First"', 'Last'),
+            ('id="Last" ID="First"', 'Last'),
+            ('ID="" id="Last"', ''),
+            ('id="" ID="Last"', ''),
+            ('ID="First" id=""', 'First'),
+            ('id="First" ID=""', 'First'),
         )
         for attributes, winner in cases:
             for target in ('First', 'Last'):
@@ -386,16 +390,17 @@ class StructuredChunkTests(unittest.TestCase):
             finally:
                 os.unlink(temp_path)
 
+        # HTML5 keeps the first duplicate attribute across all three readers.
         cases = (
-            ('ARIA-HIDDEN="false" aria-hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('ARIA-HIDDEN="false" aria-hidden="true"', ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
             ('ARIA-HIDDEN="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
-            ('aria-hidden="false" ARIA-HIDDEN="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" ARIA-HIDDEN="true"', ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
             ('aria-hidden="true" ARIA-HIDDEN="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
-            ('aria-hidden="false" Aria-Hidden="true"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+            ('aria-hidden="false" Aria-Hidden="true"', ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
             ('Aria-Hidden="true" aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': 'true'}),
             ('ARIA-HIDDEN=" TRUE " aria-hidden="false"', ['Alder', 'Birch'], {'aria-hidden': ' TRUE '}),
             ('ARIA-HIDDEN="false" Aria-Hidden="true" aria-hidden="false"',
-             ['Alder', 'Birch'], {'aria-hidden': 'true'}),
+             ['Alder', 'Quiet', 'Birch'], {'aria-hidden': 'false'}),
             ('ARIA-HIDDEN="true" aria-hidden="false" ACCESSKEY="x" CLASS="Voice"',
              ['Alder', 'Birch'], {'aria-hidden': 'true', 'accesskey': 'x', 'class': 'Voice'}),
             ('ARIA-HIDDEN="false" aria-hidden="false"',
@@ -426,7 +431,7 @@ class StructuredChunkTests(unittest.TestCase):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         try:
             _, root = self._export(
-                '<OL ID="earlier" id=""><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+                '<OL ID="" id="later"><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
                 ['Alder Birch', 'Elm'], media='text/html')
         except ValueError as error:
             self.fail(f'The generated ID must avoid existing HTML IDs: {error}')
@@ -436,12 +441,12 @@ class StructuredChunkTests(unittest.TestCase):
         self.assertIsNotNone(p)
         self.assertEqual('aa2-g-0002', ol.get('id'))
         self.assertEqual('aa2-g-0001', p.get('id'))
-        _, root_later = self._export(
-            '<OL ID="" id="later"><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
+        _, root_earlier = self._export(
+            '<OL ID="earlier" id=""><LI>Alder</LI><LI>Birch</LI></OL><P ID="aa2-g-0001">Elm</P>',
             ['Alder Birch', 'Elm'], media='text/html')
-        ol_later = root_later.find('.//' + XHTML + 'ol')
-        self.assertIsNotNone(ol_later)
-        self.assertEqual('later', ol_later.get('id'))
+        ol_earlier = root_earlier.find('.//' + XHTML + 'ol')
+        self.assertIsNotNone(ol_earlier)
+        self.assertEqual('earlier', ol_earlier.get('id'))
 
     def test_html_table_attributes_preserve_reading_order(self):
         body = ('<TABLE SUMMARY="Schedule"><TR VALIGN="top"><TD COLSPAN="2">North</TD><TD>South</TD></TR>'
@@ -462,16 +467,21 @@ class StructuredChunkTests(unittest.TestCase):
             self.assertEqual([('tr', 'North South', '00:00:00.000', '00:00:00.550')], clips)
             table = root.find('.//' + XHTML + 'table')
             self.assertEqual({'summary': 'Schedule'}, table.attrib)
-            self.assertEqual({'colspan': '2'}, table[0][0].attrib)
-            self.assertEqual('top', table[0].get('valign'))
-            self.assertEqual({'aria-hidden': 'true'}, table[1].attrib)
-            self.assertEqual({'hidden': ''}, table[2].attrib)
+            tbody = table[0]
+            self.assertEqual(XHTML + 'tbody', tbody.tag)
+            self.assertEqual({'colspan': '2'}, tbody[0][0].attrib)
+            self.assertEqual('top', tbody[0].get('valign'))
+            self.assertEqual({'aria-hidden': 'true'}, tbody[1].attrib)
+            self.assertEqual({'hidden': ''}, tbody[2].attrib)
 
     def test_html_qualified_attributes_and_foreign_names(self):
+        # Under HTML5, SVG and MathML get their real namespaces with
+        # spec-adjusted camelCase names (viewBox, linearGradient), while
+        # prefixed HTML names and attributes are ASCII-lowercased.
         body = ('<P xmlns:f="urn:foreign" xmlns:h="http://www.w3.org/1999/xhtml" '
                 'ID="Real" h:id="Qualified" f:MixedCase="Value" f:hidden="Yes">Alder'
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><linearGradient/></svg>'
-                '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow MixedCase="Keep"/></math>'
+                '<svg viewBox="0 0 1 1"><linearGradient/></svg>'
+                '<math><mrow MixedCase="Keep"/></math>'
                 '<f:MixedCase UpperAttr="Keep" f:hidden="Yes"/></P>')
         try:
             clips, root = self._export(body, ['Alder'], media='text/html')
@@ -479,21 +489,26 @@ class StructuredChunkTests(unittest.TestCase):
             self.fail(f'Qualified attributes must survive serialization: {error}')
         self.assertEqual('p', clips[0][0])
         result = root.find('.//' + XHTML + 'p')
-        self.assertEqual({'id': 'Real', XHTML + 'id': 'Qualified', '{urn:foreign}MixedCase': 'Value',
-                          '{urn:foreign}hidden': 'Yes'}, result.attrib)
-        original = ET.fromstring(_chapter(body)).find('.//' + XHTML + 'P')
-        self.assertEqual([(el.tag, el.attrib) for child in original for el in child.iter()],
-                         [(el.tag, el.attrib) for child in result for el in child.iter()])
+        self.assertEqual('Real', result.get('id'))
+        self.assertEqual('Qualified', result.get(XHTML + 'id'))
+        self.assertEqual('Value', result.get('{urn:foreign}mixedcase'))
+        self.assertEqual('Yes', result.get('{urn:foreign}hidden'))
+        svg = result.find('{http://www.w3.org/2000/svg}svg')
+        self.assertIsNotNone(svg)
+        self.assertEqual({'viewBox': '0 0 1 1'}, svg.attrib)
+        self.assertIsNotNone(svg.find('{http://www.w3.org/2000/svg}linearGradient'))
+        math = result.find('{http://www.w3.org/1998/Math/MathML}math')
+        self.assertIsNotNone(math)
 
     def test_only_html_media_folds_names(self):
         body = '<p ID="Upper" id="Lower" CLASS="Voice" ARIA-HIDDEN="true"><Custom>Alder</Custom></p>'
-        for media in ('application/xhtml+xml', 'application/other-html', 'text/plain'):
+        for media in ('application/xhtml+xml', 'text/plain'):
             with self.subTest(media=media):
                 raw = _make_epub(_chapter(body), media_type=media)
                 root = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type=media)[0]
                 self.assertEqual(ET.fromstring(body).attrib, root.find('.//' + XHTML + 'p').attrib)
                 self.assertIsNotNone(root.find('.//' + XHTML + 'Custom'))
-        # No reader narrates this paragraph, so the published chapter hides it.
+        # Non-XHTML HTML media types (application/other-html) also parse as HTML5.
         raw = _make_epub(_chapter('<p HIDDEN="yes">Alder</p>'), media_type='application/other-html')
         root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', media_type='application/other-html')
         self.assertEqual({'hidden': 'yes'}, root.find('.//' + XHTML + 'p').attrib)
@@ -519,7 +534,9 @@ class StructuredChunkTests(unittest.TestCase):
                 self.assertEqual(expected_attrs, observed)
                 _build(built, ['Alder'])
 
-        for tag, attr_prefix in (('Key', 'data-'), ('KEY', 'DATA-')):
+        # HTML5 tag names must start with ASCII [A-Za-z], so a custom tag like
+        # <x-Key> tests ASCII-only folding on non-ASCII tag characters.
+        for tag, attr_prefix in (('x-Key', 'data-'), ('X-KEY', 'DATA-')):
             with self.subTest(tag=tag):
                 body = (f'<p><{tag} {attr_prefix}Key="Unicode" {attr_prefix}key="ASCII" '
                         f'{attr_prefix}İ="Dotted" {attr_prefix}ı="Dotless">Alder</{tag}></p>')
@@ -527,7 +544,7 @@ class StructuredChunkTests(unittest.TestCase):
                 root, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual(['Alder'], [segment['text'] for segment in segments])
                 child = root.find('.//' + XHTML + 'p')[0]
-                self.assertEqual(XHTML + 'Key', child.tag)
+                self.assertEqual(XHTML + 'x-Key', child.tag)
                 self.assertEqual({'data-Key': 'Unicode', 'data-key': 'ASCII',
                                   'data-İ': 'Dotted', 'data-ı': 'Dotless'}, child.attrib)
 
@@ -558,7 +575,9 @@ class StructuredChunkTests(unittest.TestCase):
         raw = _make_epub(_chapter(body), media_type='text/html')
         parser = ET.XMLParser(target=ET.TreeBuilder(element_factory=TrackedElement))
         root = ET.fromstring(_chapter(body), parser)
-        with patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
+        import epub_html5
+        with patch.object(epub_html5, 'SELECTOLAX_AVAILABLE', False), \
+                patch('epub_readaloud.parse_epub_xhtml_chapter', return_value=root):
             _, segments, _ = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         self.assertEqual([('tag', XHTML + name) for name in ('tr', 'td') * 8], writes)
         mapping, _, _ = map_spine_to_chunks(segments, _script_entries(['North South'] * 8), allow_span=True)

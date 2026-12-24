@@ -215,15 +215,13 @@ def _is_title_element(tag, excluded):
     return _namespace(tag) == XHTML_NS and _flow_name(tag, excluded) == 'title'
 
 
-def _next_in_svg(tag, in_svg):
-    ns = _namespace(tag)
-    if ns == SVG_NS:
-        return True
-    if in_svg is True and ns == XHTML_NS:
+_SVG_INTEGRATION_LOCAL = frozenset({'foreignObject', 'desc', 'title'})
+
+
+def _child_in_svg(element, in_svg, excluded):
+    if _namespace(element.tag) == SVG_NS and _local(element.tag) in _SVG_INTEGRATION_LOCAL:
         return False
-    if _local(tag).lower() == 'svg':
-        return 'legacy'
-    return in_svg
+    return in_svg or _flow_name(element.tag, excluded) == 'svg'
 
 
 def _is_skipped_title(tag, excluded, *, skip_titles, in_svg):
@@ -238,7 +236,10 @@ def _is_excluded_tag(tag, excluded_tags):
     if excluded_tags is _XHTML_EXCLUDE or excluded_tags is _XHTML_BODY_EXCLUDE:
         return is_xhtml_skipped_tag(
             _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE)
-    return tag in excluded_tags or _flow_name(tag, excluded_tags) in excluded_tags
+    name = _flow_name(tag, excluded_tags)
+    if name == 'template' and _namespace(tag) != XHTML_NS:
+        return False
+    return tag in excluded_tags or name in excluded_tags
 
 
 # --- URI <-> archive-path boundary -------------------------------------
@@ -524,6 +525,8 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
 
 def _is_xhtml_break(tag, excluded_tags, *, legacy_joined=False):
     if excluded_tags is _EXCLUDE_METADATA:
+        if _namespace(tag) != XHTML_NS:
+            return False
         name = _flow_name(tag, excluded_tags)
         return name == 'br' or (not legacy_joined and name == 'hr')
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
@@ -547,15 +550,16 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
         excluded = _get_flow_exclusions(element, excluded)
         if excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA:
             labels.start_element(depth, _namespace(element.tag), _local(element.tag))
-        in_svg = _next_in_svg(element.tag, in_svg)
+        in_svg = _child_in_svg(element, in_svg, excluded)
         yield from pieces(element.text)
         for child in element:
             if not (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                     or _is_excluded_tag(child.tag, excluded)
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
-                block = tag in flow_blocks
-                option_sep = not legacy_joined and tag == 'option'
+                is_xhtml_el = _namespace(child.tag) == XHTML_NS
+                block = is_xhtml_el and tag in flow_blocks
+                option_sep = not legacy_joined and is_xhtml_el and tag == 'option'
                 if block or option_sep or _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined):
                     yield " "
                 if tag == RUBY_TAG:
@@ -705,7 +709,7 @@ def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=Fals
                 or _is_excluded_tag(node.tag, excluded_tags)
                 or _is_hidden_element(node, excluded_tags)):
             return
-        in_svg = in_svg or tag == 'svg'
+        in_svg = _child_in_svg(node, in_svg, excluded_tags)
         if node is not ruby:
             collector.start_tag(tag)
         if node.text:
@@ -784,7 +788,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
     tag = _flow_name(node.tag, excluded_tags)
     if not is_root and tag in flow_blocks:
         return ""
-    in_svg = _next_in_svg(node.tag, in_svg)
+    in_svg = _child_in_svg(node, in_svg, excluded_tags)
     out = []
     if node.text:
         out.append(node.text)
@@ -953,7 +957,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         if (_is_excluded_tag(el.tag, policy)
                 or _is_skipped_title(el.tag, policy, skip_titles=el_skip_titles, in_svg=in_svg)):
             return
-        in_svg = _next_in_svg(el.tag, in_svg)
+        in_svg = _child_in_svg(el, in_svg, policy)
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
@@ -1300,7 +1304,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 continue
             in_head = in_head or is_head
             el_tag = _flow_name(el.tag, policy)
-            in_svg = _next_in_svg(el.tag, in_svg)
+            in_svg = _child_in_svg(el, in_svg, policy)
             skip_titles = skip_titles or (
                 policy is _EXCLUDE_METADATA
                 and in_head
@@ -2771,7 +2775,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
         labels.end_element(depth)
 
     def walk(node, depth, in_ruby=False, in_svg=False):
-        in_svg = _next_in_svg(node.tag, in_svg)
+        in_svg = _child_in_svg(node, in_svg, excluded)
         if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
             labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         if node.text:

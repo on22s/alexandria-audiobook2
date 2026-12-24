@@ -334,25 +334,22 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 _root, segments, text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
                 self.assertEqual([expected], [segment['text'] for segment in segments])
                 self.assertEqual(expected, text)
+        # XHTML bodyless documents keep the bodyless_title heuristic. HTML5
+        # always creates a <body> element for text/html, so <title> in <head>
+        # is never spoken as bodyless prose there.
         for media, head, title in (
-                ('application/xhtml+xml', 'head', 'title'),
-                ('text/html', 'head', 'title'), ('text/html', 'HEAD', 'title'),
-                ('text/html', 'Head', 'title'), ('text/html', 'HEAD', 'TITLE'),
-                ('text/html', 'head', 'TITLE'), ('text/html', 'Head', 'Title')):
+                ('application/xhtml+xml', 'head', 'title'),):
             with self.subTest(media=media, head=head, title=title):
                 doc = (f'<html xmlns="{XHTML_NS}"><{head}><{title}>Chapter One</{title}></{head}>'
                        '<p>Alpha.</p> Bare tail</html>')
                 self._check_bodyless_title(doc, media)
-        for media in ('application/xhtml+xml', 'text/html'):
-            with self.subTest(media=media, title='with a tag inside'):
-                self._check_bodyless_title(
-                    f'<html xmlns="{XHTML_NS}"><head><title>Chapter <b>One</b></title></head>'
-                    '<p>Alpha.</p> Bare tail</html>', media)
+        self._check_bodyless_title(
+            f'<html xmlns="{XHTML_NS}"><head><title>Chapter <b>One</b></title></head>'
+            '<p>Alpha.</p> Bare tail</html>', 'application/xhtml+xml')
 
         for media, metadata in (
                 ('application/xhtml+xml', '<HEAD><title>Chapter One</title></HEAD>'),
-                ('application/xhtml+xml', '<head><TITLE>Chapter One</TITLE></head>'),
-                ('text/html', '<head><TITLE xmlns="urn:other">Chapter One</TITLE></head>')):
+                ('application/xhtml+xml', '<head><TITLE>Chapter One</TITLE></head>')):
             with self.subTest(media=media, metadata=metadata):
                 doc = f'<html xmlns="{XHTML_NS}">{metadata}<p>Alpha.</p> Bare tail</html>'
                 raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
@@ -363,17 +360,13 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
 
     def test_bodyless_title_in_a_later_visible_head(self):
-        # #3313: a malformed chapter can hold its title in a second head.
+        # #3313: a malformed XHTML chapter can hold its title in a second head.
+        # In text/html, HTML5 always synthesizes a <body> and keeps <title> silent.
         head = '<head><title>Chapter One</title></head>'
         for media, heads in (
-                ('text/html', '<HEAD></HEAD>' + head),
-                ('text/html', '<head></head>' + head),
-                ('text/html', '<head><title hidden="">Other</title></head>' + head),
-                ('text/html', '<head aria-hidden="true"><title>Other</title></head>' + head),
                 ('application/xhtml+xml', '<head></head>' + head),
                 ('application/xhtml+xml', '<head hidden=""><title>Other</title></head>' + head),
                 # The first visible title wins.
-                ('text/html', head + '<head><title>Other</title></head>'),
                 ('application/xhtml+xml', head + '<head><title>Other</title></head>')):
             with self.subTest(media=media, heads=heads):
                 doc = f'<html xmlns="{XHTML_NS}">{heads}<p>Alpha.</p> Bare tail</html>'
@@ -506,12 +499,20 @@ class MultiBodySegmentationTests(unittest.TestCase):
             '<p>BEFORE</p><body hidden=""><p>HIDDEN BODY</p></body>'
             '<body><p>VISIBLE BODY</p></body><p>AFTER</p></html>'
         )
-        for media_type in ('application/xhtml+xml', 'text/html'):
-            with self.subTest(media_type=media_type):
-                raw = _make_epub(document, media_type=media_type)
-                _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
-                self.assertEqual(['BEFORE', 'VISIBLE BODY', 'AFTER'],
-                                 [segment['text'] for segment in segments])
+        # XHTML preserves separate <body> elements and skips only the hidden one.
+        raw_xhtml = _make_epub(document, media_type='application/xhtml+xml')
+        _root, segments, _full = get_xhtml_segments(raw_xhtml, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['BEFORE', 'VISIBLE BODY', 'AFTER'],
+                         [segment['text'] for segment in segments])
+        # HTML5 creates a single <body> when <p>BEFORE</p> appears, and ignores
+        # hidden="" on the later <body> tag when the first <body> is already open
+        # (merging its children into the single body). Conversely, a single
+        # <body hidden=""> hides the whole body.
+        raw_html_hidden = _make_epub(
+            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+            '<body hidden=""><p>HIDDEN BODY</p></body></html>',
+            media_type='text/html')
+        self.assertEqual([], get_xhtml_segments(raw_html_hidden, 'OEBPS/ch1.xhtml')[1])
 
     def test_declared_encoding_still_decodes_every_body(self):
         document = (

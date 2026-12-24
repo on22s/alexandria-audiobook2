@@ -196,7 +196,7 @@ def warn_html5_fallback(
     if review_startup is not None:
         try:
             log_key = str(review_startup.get_failure_log_path())
-        except Exception:
+        except (OSError, RuntimeError, ValueError, TypeError):
             log_key = ""
     dedup_key = (reason, log_key) if reason == "missing_selectolax" else None
     if dedup_key is not None:
@@ -230,8 +230,11 @@ def warn_html5_fallback(
                 resource=resource,
                 level=logging.WARNING,
             )
-        except Exception:
-            pass
+        except (OSError, RuntimeError, ValueError, TypeError):
+            logging.getLogger("AlexandriaUI").debug(
+                "Could not write epub_html5 fallback diagnostic entry",
+                exc_info=True,
+            )
 
 
 def _ensure_namespaces_registered() -> None:
@@ -500,12 +503,14 @@ def _count_source_ids(markup: str) -> dict[str, int]:
             self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + tuple(al.HTML_RCDATA_TAGS)
 
         def handle_starttag(self, tag, attrs):
-            seen_on_el: set[str] = set()
+            seen_attr_names: set[str] = set()
             for name, val in attrs:
                 low = name.lower()
-                if low in ("id", "xml:id") and val:
-                    if val not in seen_on_el:
-                        seen_on_el.add(val)
+                if low in ("id", "xml:id"):
+                    if low in seen_attr_names:
+                        continue
+                    seen_attr_names.add(low)
+                    if val:
                         counts[val] = counts.get(val, 0) + 1
 
         def handle_data(self, data):
@@ -656,7 +661,7 @@ def feed_html5_to_extractor(
         next_in_svg = in_svg or elem_ns == SVG_NS
         next_in_ruby = in_ruby or (elem_ns == XHTML_NS and raw_tag == "ruby")
 
-        if raw_tag == _UNCLOSED_TEMPLATE_TAG or (elem_ns == SVG_NS and raw_tag == "title"):
+        if raw_tag == _UNCLOSED_TEMPLATE_TAG or (elem_ns != XHTML_NS and raw_tag not in ("svg", "math")):
             out_tag = "aa2-foreign"
         else:
             out_tag = raw_tag

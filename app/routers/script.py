@@ -658,12 +658,21 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._pending_newline = 2
         if self._ruby is not None:
             self._ruby.start_tag(tag)
-        elif tag == RUBY_TAG and not self._skip_stack:
+            if self._anchor_ids:
+                attributes = dict(attrs)
+                anchor_id = (attributes.get('id') or attributes.get('xml:id')
+                             or (attributes.get('name') if tag == 'a' else None))
+                if anchor_id in self._anchor_ids:
+                    self.anchor_counts[anchor_id] = self.anchor_counts.get(anchor_id, 0) + 1
+                    self.parts.append(('anchor', anchor_id))
+            return
+        if tag == RUBY_TAG and not self._skip_stack:
             self._ruby = RubyCollector()
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
         page = self._is_page_marker(attrs)
-        if tag not in HTML_VOID_TAGS and (page or self._page_stack):
+        if tag not in HTML_VOID_TAGS and (
+                (page and tag in self.BLOCK_TAGS) or self._page_stack):
             self._page_stack.append(tag)
         if self._is_explicit_divider(attrs):
             self._at_divider = True
@@ -708,6 +717,10 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if tag in self.SKIP_TAGS:
                 self._skip_stack.pop()
             return
+        if self._ruby is not None:
+            if self._ruby.end_tag(tag):
+                self._flush_ruby()
+            return
         # Malformed XHTML can close a marker's container before the marker.
         # A self-closing void tag has no corresponding entry to unwind.
         if tag not in HTML_VOID_TAGS:
@@ -732,8 +745,6 @@ class _HTMLTextExtractor(HtmlFlowParser):
             if self._scene_break_text_seen:
                 # The block that followed the rule has ended.
                 self._resolve_pending_scene_break()
-        if self._ruby is not None and self._ruby.end_tag(tag):
-            self._flush_ruby()
 
     def on_hidden_start(self, tag, attrs):
         anchor_id = _get_anchor_id(tag, attrs) if self._anchor_ids else None
@@ -975,7 +986,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         # close() intentionally will not flush it while cdata_elem is set.
         # Finalise ONLY readable textarea/xmp buffers, through handle_data so
         # textarea entities are decoded once and xmp stays literal (#3953).
-        if self.cdata_elem in ('textarea', 'xmp'):
+        if self.cdata_elem == 'textarea' or (self.cdata_elem == 'xmp' and not self._xhtml):
             pending = self._consume_pending_rawdata()
             if pending:
                 self.handle_data(pending)

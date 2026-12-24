@@ -1260,6 +1260,7 @@ def _get_ruby_collector():
 
 
 _SVG_NS = 'http://www.w3.org/2000/svg'
+_MATH_NS = 'http://www.w3.org/1998/Math/MathML'
 
 
 def get_foreign_tag_name(name, *, html):
@@ -1287,7 +1288,11 @@ class ForeignLabelSpacing:
         name = get_foreign_tag_name(name, html=self._html)
         if self._html:
             # HTML enters SVG at the element even without an xmlns attribute.
-            if name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
+            # When namespaces are already resolved (HTML5), keep MathML
+            # elements like <math><svg> out of SVG so they match Lexbor.
+            if namespace == _MATH_NS:
+                namespace = ''
+            elif name == 'svg' or self._foreign.get(depth - 1) == _SVG_NS:
                 namespace = _SVG_NS
             else:
                 namespace = ''
