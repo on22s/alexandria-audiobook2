@@ -16286,7 +16286,8 @@
     , "tests.test_property_retired_recovery.RetiredRecoveryRuleTests.test_uses_the_shared_profile"
   ]
   , "test_property_review_keeps_audio": [
-    "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
+    "tests.test_property_review_keeps_audio.JoinAgreesWithDispatchTests.test_al_gives_his_voice_exactly_if_the_dispatch_speaks_all_his_lines"
+    , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
   ]
   , "test_property_shared_voice": [
     "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
@@ -18880,6 +18881,7 @@
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_the_running_render_of_a_line_that_the_join_does_not_reach_goes_on"
     , "tests.test_review_keeps_audio.LinkedVoiceTests.test_the_whisper_recording_of_the_joined_name_is_not_lost"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_a_voice_that_cannot_speak_here_does_not_replace_a_finished_line"
+    , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_a_whole_review_waits_once_for_a_busy_adapter_list"
     , "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk"
     , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_al_different_voice_never_keeps_old_audio_and_never_hijacks_alice"
     , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_chain_partial_mismatch_ensemble_timeline_and_narrator_settings"
@@ -26110,6 +26112,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_cannot_speak_does_not_replace_one_that_does"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_leads_back_to_alice_is_not_taken"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_whose_files_are_only_half_there_does_not_take_over"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_damaged_cards_and_names_without_a_card_change_nothing_else"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_groups_and_links_of_other_characters_follow_the_join"

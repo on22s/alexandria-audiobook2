@@ -5,6 +5,7 @@ what each line asks the voice engine for, before and after the review. All text 
 """
 import contextlib
 import copy
+from functools import partial
 import hashlib
 import io
 import json
@@ -18,7 +19,8 @@ from hypothesis import event, example, given, strategies as st
 import numpy as np
 import torch
 
-from lora_evidence import get_tts_model_settings
+from adapter_checkpoint_transaction import ensure_adapter_generation_snapshot
+from lora_evidence import GENERATION_FILES, get_tts_model_settings
 from project import ProjectManager
 from pronunciation import ensure_occurrence_pronunciation_context, get_occurrence_pronunciation_candidates
 import review_script
@@ -30,6 +32,7 @@ from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI 
 from tests.test_generation_model_binding import config as gen_config
 from timeline_anchors import resolve_timeline_anchors
 import tts
+from voice_manifest import get_adapter_asset_snapshot
 
 REFUSED = "refused"
 SEPARATOR = "NarratorSep"  # speaks between the lines, so that each one is a chunk of its own
@@ -322,6 +325,78 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
                 chosen = [old_voices[source] for source in sources if cards[source] not in NEVER_SET and old_voices[source] != REFUSED
                           and not in_join & (get_reached_names(cards, source) - {source})]
                 self.assertIn(new, chosen[:1] or [old, *(old_voices[source] for source in sources)], f"{name} does not get a chosen voice")
+
+
+class FileReadingEngine(RecordingEngine):
+    """The dispatch with the real readers of the recording, the adapter folder and the TTS mode. Nothing is heard or sent."""
+    def __init__(self, mode):
+        super().__init__()
+        self._mode = mode
+
+    def _get_clone_prompt(self, speaker, voices):
+        card = voices[speaker]
+        path, recording = get_adapter_asset_snapshot(tts._resolve_asset_path(card["ref_audio"] or ""))
+        if not card["ref_text"] or not recording:
+            raise ValueError("no reference")
+        return path, card["ref_text"]
+
+    def _ensure_local_lora_generation(self, path, generation=None):
+        with ensure_adapter_generation_snapshot(path):
+            return super()._ensure_local_lora_generation(path, generation)
+
+    def _external_single(self, generate, output_path):
+        return generate(output_path, None)
+
+    def _external_generate_custom(self, *args, **options):
+        return True
+
+    def _external_generate_clone(self, text, speaker, voices, *args, **options):
+        return bool(self._get_clone_prompt(speaker, voices))
+
+    def speaks(self, cards, name, line):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(tts, "publish_audio_output", return_value=True), patch.object(tts, "mix_to_unison", return_value=True):
+            try:
+                speaker, effective, _ = tts.get_chunk_render_voice_selection(cards, name, {}, line)
+                return bool(self.generate_voice("It rained.", "", speaker, effective, str(Path(folder, "line.wav"))))
+            except (OSError, RuntimeError, ValueError):
+                return False
+
+
+class JoinAgreesWithDispatchTests(unittest.TestCase):
+    """The join has its own list of what a voice needs. The dispatch decides whether that list is right."""
+    def test_al_gives_his_voice_exactly_if_the_dispatch_speaks_all_his_lines(self):
+        clone = {**CLONE, "ref_audio": "designed_voices/a.wav"}
+        lora = {"type": "lora", "adapter_id": "a", "adapter_path": "lora_models/a", "seed": 3}
+        design = {"type": "design", "description": "Low.", "seed": 3}
+        voices = {
+            "preset": SERENA, "clone": clone, "clone without text": {**clone, "ref_text": ""}, "clone without recording": {**clone, "ref_audio": ""},
+            "recording gone": {**clone, "ref_audio": "designed_voices/gone.wav"}, "recording empty": {**clone, "ref_audio": "designed_voices/empty.wav"},
+            "recording is a folder": {**clone, "ref_audio": "designed_voices"}, "recording in a renamed adapter": {**clone, "ref_audio": "lora_models/before/ref_sample.wav"},
+            "path outside the book": {**clone, "ref_audio": "../a.wav"}, "adapter": lora, "adapter renamed": {**lora, "adapter_path": "lora_models/before"},
+            "adapter gone": {**lora, "adapter_path": "lora_models/gone"}, "adapter half there": {**lora, "adapter_path": "lora_models/half"},
+            "adapter not picked": {**lora, "adapter_path": ""}, "design": design}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": folder}):
+            for name in ("designed_voices", "lora_models/a", "lora_models/half"):
+                Path(folder, name).mkdir(parents=True)
+            for name in ("designed_voices/a.wav", "lora_models/half/adapter_config.json", *(f"lora_models/a/{name}" for name in GENERATION_FILES)):
+                Path(folder, name).write_bytes(b"RIFF")
+            Path(folder, "designed_voices/empty.wav").write_bytes(b"")
+            Path(folder, "lora_models/manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}]), encoding="utf-8")
+            seen = set()
+            for mode in ("local", "external"):
+                engine, is_usable = FileReadingEngine(mode), partial(review_script._is_voice_usable, config={"tts": {"mode": mode}})
+                for label, voice in voices.items():
+                    change = {"versions": {"v": voice}, "version_timeline": [{"from_index": 2, "version_id": "v"}]}
+                    for shape, al in (("card", voice), ("link", {"alias_of": "Dora"}), ("group", {"type": "ensemble", "members": ["Bob", "Dora"]}),
+                                      ("change", {**SERENA, **change}), ("change of the target", {"alias_of": "Eve"})):
+                        cards = {"Alice": UNSET, "Al": al, "Bob": RYAN, "Dora": voice, "Eve": {**SERENA, **change}}
+                        with self.subTest(label, shape=shape, mode=mode):
+                            speaks = all(engine.speaks(cards, "Al", line) for line in (0, 2))
+                            joined = review_script._remapped_voice_config(copy.deepcopy(cards), {"Al": "Alice"}, is_usable=is_usable)[0]["Alice"]
+                            self.assertEqual(speaks, any(joined.get(field) != UNSET.get(field) for field in ("type", "voice", "alias_of", "members", "versions")))
+                            seen.add(speaks)
+            self.assertEqual({True, False}, seen)
 
 
 if __name__ == "__main__":

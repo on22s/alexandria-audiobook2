@@ -882,6 +882,17 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
 
 
 class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
+    def test_a_whole_review_waits_once_for_a_busy_adapter_list(self):
+        before = [{"speaker": "Alice", "text": "The old mill stands by the river."}, {"speaker": "Bob", "text": "A brief pause."},
+                  {"speaker": "Al", "text": "The train arrived on time."}]
+        adapters = {name: {"type": "lora", "adapter_id": name, "adapter_path": f"lora_models/{name}", "seed": 3} for name in ("Carol", "Dora")}
+        book = self.seed_book(before, {"Alice": {"type": "custom", "voice": "Aiden", "seed": "-1"}, "Bob": dict(SERENA),
+                                       "Al": {"type": "ensemble", "members": ["Carol", "Dora"], "seed": 3}, **adapters})
+        with patch("voice_manifest.get_resolved_adapter_path", side_effect=TimeoutError) as wait:
+            self.review_through_route(book, before)
+        self.assertEqual(1, wait.call_count)
+        self.assertEqual("ensemble", json.loads(book.voices_path.read_text(encoding="utf-8"))["Alice"]["type"])
+
     def review_through_route(self, book, before):
         """Drive the real POST /api/review_script route into review_script.main() with a stand-in LLM."""
         aliases_path = book.root / "character_aliases.json"

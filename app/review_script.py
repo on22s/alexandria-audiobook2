@@ -1893,9 +1893,9 @@ def _has_own_voice(name, card):
 
 
 def _is_voice_finished(card):
-    """Whether the recording, the adapter or the description of the kind of voice that was picked is there."""
+    """Whether the recording, the adapter, the description or the group of the kind of voice that was picked is there."""
     from tts import voice_category
-    needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",)}
+    needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",), "ensemble": ("members",)}
     return all(card.get(field) for field in needed.get(voice_category(card), ()))
 
 
@@ -1916,6 +1916,7 @@ def _is_voice_usable(card, config, busy_folders=None):
     """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there.
 
     `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
+    from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
     from voice_manifest import get_adapter_asset_snapshot, get_resolved_adapter_path
@@ -1927,12 +1928,17 @@ def _is_voice_usable(card, config, busy_folders=None):
         if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
-        if kind == "clone":  # a recording in the folder of a renamed adapter is found by the reader of the renderer
-            return os.path.isfile(path) or bool(get_adapter_asset_snapshot(path))
-        if os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
+        if kind == "clone" and os.path.isfile(path):
+            return os.path.getsize(path) > 0
+        if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
-        folder = os.path.dirname(path)
-        return folder in busy or os.path.isdir(get_resolved_adapter_path(path))
+        folder = os.path.dirname(path if kind == "lora" else os.path.dirname(path))
+        if folder in busy:
+            return True
+        if kind == "clone":  # a recording in the folder of a renamed adapter is found by the reader of the renderer
+            return bool(get_adapter_asset_snapshot(path)[1])
+        adapter = get_resolved_adapter_path(path)
+        return all(os.path.isfile(os.path.join(adapter, name)) for name in GENERATION_FILES)
     except TimeoutError:  # another program holds the adapter list, so nothing is known against this voice
         busy.add(folder)
         return True

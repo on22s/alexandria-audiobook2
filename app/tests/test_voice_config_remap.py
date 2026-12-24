@@ -12,6 +12,7 @@ import types
 import unittest
 import unittest.mock
 
+from lora_evidence import GENERATION_FILES
 from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
 
@@ -105,6 +106,11 @@ class ChosenVoiceTests(unittest.TestCase):
 
     def join(self, cards, mapping=None, **options):
         return review._remapped_voice_config(cards, mapping or {"Al": "Alice"}, **options)[0]
+
+    def save_adapter(self, folder):
+        folder.mkdir(parents=True)
+        for name in GENERATION_FILES:
+            Path(folder, name).write_bytes(b"RIFF")
 
     def test_a_voice_that_nobody_chose_gives_way_to_a_chosen_one(self):
         for label, alice in {"as the page saves it": self.UNSET, "a note": {"description": "Kind."}, "a type": {"type": "custom"},
@@ -207,6 +213,7 @@ class ChosenVoiceTests(unittest.TestCase):
                 ("a group with a member that changes to an unfinished one", group, {**self.CLONE, **late}, False),
                 ("a group with an empty member that a finished one replaces", group, {**empty, **early}, True),
                 ("an empty voice that a finished one replaces", {**empty, **early}, self.SERENA, True),
+                ("an empty voice that a finished one replaces only later", {**empty, **early, "version_timeline": late["version_timeline"]}, self.SERENA, False),
                 ("a change to a link to an unfinished voice", {**self.SERENA, **late, "versions": {"v": {"alias_of": "Dora"}}}, empty, False),
                 ("a change to a group with an unknown member", {**self.SERENA, **late, "versions": {"v": {"type": "ensemble", "members": ["Zed"]}}}, self.SERENA, False)):
             with self.subTest(label):
@@ -220,6 +227,8 @@ class ChosenVoiceTests(unittest.TestCase):
                 ("the local model speaks a design voice without a description", design, "local", True), ("an external server does not", design, "external", False),
                 ("a finished voice from line 5 on", {**empty, **change}, "local", True), ("a link from line 5 on", {**empty, **change, "versions": {"v": {"alias_of": "Bob"}}}, "local", True),
                 ("nothing finished", {**empty, **change, "versions": {"v": dict(empty)}}, "local", False),
+                ("a group without members", {**empty, "type": "ensemble", "members": []}, "local", False),
+                ("a finished clone under an unfinished change", {**self.CLONE, "versions": {"v": {**empty, "ref_audio": ""}}, "version_timeline": [{"from_index": 0, "version_id": "v"}]}, "local", True),
                 ("an unfinished clone from the first line on", {**design, "versions": {"v": dict(empty)}, "version_timeline": [{"from_index": 0, "version_id": "v"}]}, "local", False),
                 ("a damaged voice change", {**design, "version_timeline": [{"from_index": "x", "version_id": "v"}]}, "local", True)):
             with self.subTest(label):
@@ -230,8 +239,7 @@ class ChosenVoiceTests(unittest.TestCase):
     def test_a_busy_adapter_list_costs_one_wait_and_a_renamed_adapter_keeps_its_recording(self):
         with tempfile.TemporaryDirectory() as folder:
             for name in ("a", "b"):
-                Path(folder, name).mkdir()
-            Path(folder, "a", "ref_sample.wav").write_bytes(b"RIFF")
+                self.save_adapter(Path(folder, name))
             Path(folder, "manifest.json").write_text(json.dumps([{"id": "a", "previous_ids": ["before"]}, {"id": "b"}]), encoding="utf-8")
             for path, usable in (("before/ref_sample.wav", True), ("a/ref_sample.wav", True), ("a", False), ("before/gone.wav", False)):
                 with self.subTest(path):
@@ -245,12 +253,28 @@ class ChosenVoiceTests(unittest.TestCase):
                 for name in ("a", "b"):
                     self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, name))}, {}, busy))
             self.assertEqual(({folder}, 1), (busy, wait.call_count))
+            busy = set()
+            with unittest.mock.patch("voice_manifest.get_adapter_asset_snapshot", side_effect=TimeoutError) as wait:
+                for name in ("old_a", "old_b"):
+                    self.assertTrue(review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, name, "ref_sample.wav"))}, {}, busy))
+            self.assertEqual(({folder}, 1), (busy, wait.call_count))
+
+    def test_a_voice_whose_files_are_only_half_there_does_not_take_over(self):
+        """Generation refuses an adapter without one of its files and a recording without a byte."""
+        with tempfile.TemporaryDirectory() as folder:
+            adapter, wav = Path(folder, "lora_models", "a"), Path(folder, "a.wav")
+            self.save_adapter(adapter)
+            wav.write_bytes(b"")
+            Path(adapter, "training_meta.json").unlink()
+            for voice in ({**self.CLONE, "ref_audio": str(wav)}, {"type": "lora", "adapter_id": "a", "adapter_path": str(adapter), "seed": 1}):
+                with self.subTest(voice["type"]):
+                    self.assertEqual(self.UNSET, self.join({"Alice": dict(self.UNSET), "Al": voice}, is_usable=partial(review._is_voice_usable, config={}))["Alice"])
 
     def test_a_voice_without_its_file_or_its_tts_mode_does_not_take_over(self):
         with tempfile.TemporaryDirectory() as folder:
             wav, adapter = Path(folder, "a.wav"), Path(folder, "lora_models", "a")
             wav.write_bytes(b"RIFF")
-            adapter.mkdir(parents=True)
+            self.save_adapter(adapter)
             clone, lora = {**self.CLONE, "ref_audio": str(wav)}, {"type": "lora", "adapter_id": "a", "adapter_path": str(adapter), "seed": 1}
             for label, voice, mode, usable in (
                     ("clone", clone, "local", True), ("clone, external", clone, "external", True), ("clone, no file", {**clone, "ref_audio": folder + "/b.wav"}, "local", False),
