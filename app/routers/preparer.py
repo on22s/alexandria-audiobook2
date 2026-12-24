@@ -2,6 +2,7 @@ import json
 import asyncio
 import logging
 import os
+import re
 import signal
 import uuid
 from typing import List, Optional, Literal
@@ -360,6 +361,19 @@ def _has_unfinished_work(audio_path: str) -> bool:
     return any(work.is_from(identity) for work in works)
 
 
+def _is_output_name_used(name: str, files: set) -> bool:
+    """Say whether a new dataset must not take this name. files has the comparison key of every name in the folder.
+
+    A dataset of several volumes has no file with its own name, only "book_vol01.zip" and so on. The Preparer would
+    replace them, or refuse the name at the end of its work (see apply_zip_volume_set).
+    """
+    key = _get_preparer_name_key(name)
+    prefix = os.path.splitext(key)[0] + "_"
+    volume = r"\.zip$" if key + ".volumes.json" in files else r"_vol\d+\.zip$"
+    return key in files or any(
+        other.startswith(prefix) and re.search(volume, other, re.IGNORECASE) for other in files)
+
+
 def _get_unfinished_work_hint() -> str:
     """Tell a user without disk space how much of it unfinished work uses. Full paths stay out of the reply."""
     size_mb = sum(work.get_size_mb() for work in _list_unfinished_work())
@@ -699,12 +713,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
         state["tasks"] = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]
         state["current_task_idx"] = -1
 
-        existing_outputs = set()
-        if os.path.exists(PREPARER_OUTPUT_DIR):
-            existing_outputs = {
-                _get_preparer_name_key(e.name)
-                for e in os.scandir(PREPARER_OUTPUT_DIR) if e.is_file()
-            }
+        chosen_outputs = set()
 
         for i, task in enumerate(request.tasks):
             if state["cancel"]:
@@ -751,10 +760,14 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 continue
 
             # Ensure unique filename across directory and current batch
+            existing_outputs = set(chosen_outputs)
+            if os.path.exists(PREPARER_OUTPUT_DIR):
+                existing_outputs.update(
+                    _get_preparer_name_key(e.name) for e in os.scandir(PREPARER_OUTPUT_DIR) if e.is_file())
             base, ext = os.path.splitext(safe_output)
             candidate = safe_output
             counter = 1
-            while _get_preparer_name_key(candidate) in existing_outputs:
+            while _is_output_name_used(candidate, existing_outputs):
                 if counter > 1000:
                     state["logs"].append(
                         f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
@@ -765,7 +778,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 counter += 1
             if candidate is None:
                 continue
-            existing_outputs.add(_get_preparer_name_key(candidate))
+            chosen_outputs.add(_get_preparer_name_key(candidate))
             # Keep the original spelling for the actual output path; only the
             # uniqueness bookkeeping is case-folded.
             safe_output = candidate

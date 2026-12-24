@@ -13,9 +13,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import alexandria_zip_publication as publication
 import core
 from routers import preparer
-from tests.test_preparer_batch_uploads import PreparerBatchUploadTests
+from tests import test_preparer_batch_uploads as batch_uploads
 from tests.test_preparer_kept_work import KeptWorkCase
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -39,7 +40,8 @@ class RouteCase(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        self.client, self.uploads, _, self.state, self.claim, _ = PreparerBatchUploadTests().setup_api(self.root, stack)
+        api = batch_uploads.PreparerBatchUploadTests().setup_api(self.root, stack)
+        self.client, self.uploads, _, self.state, self.claim, _ = api
         self.state["preparer"] = {"running": False, "cancel": False, "logs": []}
         self.runs, self.exit_codes = [], {}
         for name, value in (("BASE_DIR", str(self.root / "app")), ("ROOT_DIR", str(self.root)),
@@ -135,6 +137,50 @@ class PreparerBatchRouteTests(RouteCase):
         runs = self.get_runs(["one.wav", "two.wav", "three.wav"], SETTINGS, batch=True)
         self.assertEqual(["done", "failed", "done"], [task["status"] for task in self.state["batch_preparer"]["tasks"]])
         self.assertEqual(1, len({tuple(command[4:]) for command, _, _ in runs}))
+        self.assertIn("--model", runs[-1][0])
+
+    def test_a_new_batch_does_not_replace_a_dataset_of_several_volumes(self):
+        """The volumes have other names than the dataset. Every page batch before #3963 failed, so nobody saw this."""
+        outputs, parts = self.root / "outputs", ["vol01", "vol02"]
+
+        def run(command, *arguments, **options):
+            output = command[command.index("--output") + 1]
+            names = [os.path.basename(output).replace(".zip", f"_{part}.zip") for part in parts]
+            with publication.apply_zip_volume_set(output, names) as stage:
+                for name in names:
+                    (stage / name).write_bytes(name.encode())
+            return self.run_book(command, *arguments, **options)
+
+        def get_names(*books):
+            return [command[3] for command, _, _ in self.get_runs(books, SETTINGS, batch=True)]
+
+        self.stack.enter_context(patch.object(preparer, "_stream_subprocess_to_logs", run))
+        # The Preparer refuses "one" at the end of its work if the volumes of "one_2" are there without a list for "one".
+        self.assertEqual(["one_2.zip", "one_1.zip"], get_names("one_2.wav", "one.wav"))
+        self.assertEqual(["two.zip"], get_names("two.wav"))
+        parts[:] = ["Alice", "Bob"]
+        self.assertEqual(["two_1.zip", "three.zip"], get_names("two.wav", "three.wav"))
+        self.assertEqual(["three_1.zip"], get_names("three.wav"))
+        self.assertEqual(12, len(list(outputs.glob("*.zip"))), "a finished dataset is gone")
+        # The user takes a dataset away. Its name is free again.
+        for path in [*outputs.glob("three_Alice.zip"), *outputs.glob("three_Bob.zip"), *outputs.glob("three_1*")]:
+            path.unlink()
+        self.assertEqual(["three.zip"], get_names("three.wav"))
+
+    def test_a_second_tab_cannot_change_a_running_batch(self):
+        second = []
+        run_book = self.run_book
+
+        def run(*arguments, **options):
+            if not second:   # the first book runs
+                second.extend([self.post_batch(["two.wav"], {**SETTINGS, "force": True}),
+                               self.post_batch(["two.wav"], {}), self.post_single("two.wav", SETTINGS)])
+            return run_book(*arguments, **options)
+
+        self.stack.enter_context(patch.object(preparer, "_stream_subprocess_to_logs", run))
+        runs = self.get_runs(["one.wav", "two.wav"], {**SETTINGS, "chunk_size": 7.5}, batch=True)
+        self.assertEqual([400, 400, 400], [answer.status_code for answer in second], [a.text for a in second])
+        self.assertEqual([(True, False)] * 2, [("7.5" in command, "--force" in command) for command, _, _ in runs])
 
     def test_a_model_that_is_gone_stops_the_batch_before_the_next_book(self):
         checked = []
@@ -172,7 +218,7 @@ class PreparerBatchResumeTests(KeptWorkCase):
         self.stop_book(self.one, "clip of one", folder=app)
         self.stop_book(self.three, "clip of three", folder=self.project)
         with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
-            client, uploads, captures, state, _, _ = PreparerBatchUploadTests().setup_api(Path(folder), stack)
+            client, uploads, captures, state, _, _ = batch_uploads.PreparerBatchUploadTests().setup_api(Path(folder), stack)
             stack.enter_context(patch.multiple(preparer, BASE_DIR=str(app), ROOT_DIR=str(self.project)))
             books = [self.one, self.two, self.three]
             for book in books:

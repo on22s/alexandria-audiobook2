@@ -15252,14 +15252,13 @@
     , "tests.test_preparer_batch_settings.PreparerBatchResumeTests.test_only_books_with_unfinished_work_get_resume"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_batch_refuses_the_settings_that_a_single_start_refuses"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_model_that_is_gone_stops_the_batch_before_the_next_book"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_new_batch_does_not_replace_a_dataset_of_several_volumes"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_new_setting_of_a_single_start_must_also_reach_a_batch"
+    , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_a_second_tab_cannot_change_a_running_batch"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_every_book_gets_the_complete_command"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_file_names_with_spaces_quotes_and_other_alphabets"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_one_bad_book_does_not_stop_the_others_or_change_their_settings"
     , "tests.test_preparer_batch_settings.PreparerBatchRouteTests.test_without_a_model_nothing_is_uploaded_or_started"
-    , "tests.test_preparer_batch_uploads.PreparerBatchUploadTests.test_http_uploads_actual_selected_bytes_before_sequential_dispatch"
-    , "tests.test_preparer_batch_uploads.PreparerBatchUploadTests.test_mismatch_duplicate_and_invalid_config_reject_before_upload_or_claim"
-    , "tests.test_preparer_batch_uploads.PreparerBatchUploadTests.test_upload_claim_or_scheduling_failure_preserves_old_bytes_and_cleans_staging"
   ]
   , "test_preparer_batch_uploads": [
     "tests.test_preparer_batch_uploads.PreparerBatchUploadTests.test_http_uploads_actual_selected_bytes_before_sequential_dispatch"
