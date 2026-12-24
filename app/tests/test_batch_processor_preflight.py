@@ -23,6 +23,9 @@ class BatchProcessorPreflightTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        # The batch puts its ZIP and the lock file beside it into the current folder.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
         self.model = self.root / "model.gguf"
         self.model.touch()
         # These child/source fixtures use empty audio; pin duration so the
