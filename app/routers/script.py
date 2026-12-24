@@ -3760,6 +3760,13 @@ def _validate_saved_script_prompts(config, *, step1_uses_model=None):
         ) from error
 
 
+def _validate_saved_script_prompts_for_format_error(config, exc):
+    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
+    from experimental_prompts import is_active_step1_format_error
+    if is_active_step1_format_error(config, exc):
+        _validate_saved_script_prompts(config, step1_uses_model=True)
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3806,11 +3813,13 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except (KeyError, IndexError):
-                _validate_saved_script_prompts(config, step1_uses_model=True)
+            except (KeyError, IndexError) as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
                 raise
-            except (OSError, ValueError) as exc:
-                _validate_saved_script_prompts(config, step1_uses_model=True)
+            except OSError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except ValueError as exc:
+                _validate_saved_script_prompts_for_format_error(config, exc)
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Size a resumed run only after obtaining its saved plan: Auto can
@@ -8302,11 +8311,13 @@ def get_prepared_batch_script_jobs(request):
             prepared.append({**job, "prepared_source": cached})
         refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
                                      config=config, settings=settings, admission=(context, None))
-    except (KeyError, IndexError):
-        _validate_saved_script_prompts(config, step1_uses_model=True)
+    except (KeyError, IndexError) as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
         raise
-    except (OSError, ValueError) as exc:
-        _validate_saved_script_prompts(config, step1_uses_model=True)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        _validate_saved_script_prompts_for_format_error(config, exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)

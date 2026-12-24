@@ -1511,7 +1511,7 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
         variant, texts, _ = resolve_attribution_preset(normalized_config.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    problem = validate_preset_texts(variant, texts)
+    problem = validate_preset_texts(variant, texts, check_braces=False)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
     generation = normalized_config.generation or GenerationConfig()

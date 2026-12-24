@@ -162,7 +162,7 @@ class PromptBraceValidationTests(unittest.TestCase):
             {"name": "mine", "variant": "default", "system_prompt": "S", "user_prompt": "{roster}\n{batch}"},
             {"name": "words", "variant": "michel2_full", "system_prompt": "S", "user_prompt": 'Return {"n", "speaker"}.'},
         ]
-        stored = _config_payload({"pass1_prompt_presets": broken}, prompt_presets=mine)
+        stored = _config_payload({"pass1_prompt_presets": [dict(item) for item in broken]}, prompt_presets=list(mine))
         repaired = {**broken[0], "user_prompt": 'Give {{"n": 1}}\n{chunk}'}
         cases = {
             "change unrelated setting": ({"pass1_prompt_presets": broken}, mine, {"chunk_size": 4000, "max_tokens": 5000}),
@@ -175,6 +175,19 @@ class PromptBraceValidationTests(unittest.TestCase):
             "delete own Step 2 passage preset": (
                 {"attribution_preset": "michel2_full", "user_prompt": mine[1]["user_prompt"]}, mine[:1], None),
         }
+        broken2 = {"name": "old 3", "variant": "aliases", "system_prompt": "S", "user_prompt": '{"a": 1}\n{roster}\n{batch}'}
+        box2 = {"attribution_preset": "old 3", "user_prompt": broken2["user_prompt"]}
+        cases |= {
+            "old broken Step 2 preset is selected": (box2, [*mine, broken2], {"max_tokens": 5000}),
+            "add a good Step 1 preset beside it": (
+                {**box2, "pass1_prompt_presets": [*broken, {**repaired, "name": "new"}]}, [*mine, broken2], None),
+            "passage text typed in the box, preset deleted": (
+                {"attribution_preset": "michel2_full", "user_prompt": mine[1]["user_prompt"] + " Be brief."}, mine[:1], None),
+        }
+        stored["prompt_presets"].append(broken2)
+        # config.json can hold CRLF; a browser text box always gives LF back.
+        for preset in stored["prompts"]["pass1_prompt_presets"]:
+            preset["user_prompt"] = preset["user_prompt"].replace("\n", "\r\n")
         for label, (prompts, presets, gen) in cases.items():
             with self.subTest(case=label):
                 self.path.write_text(json.dumps(stored), encoding="utf-8")
@@ -310,6 +323,23 @@ class PromptBraceValidationTests(unittest.TestCase):
                      patch.object(script_router, "get_three_pass_admission_context", lambda c, s: (32768, None)):
                     return script_router.get_prepared_batch_script_jobs(req)
 
+            # An unrelated problem keeps its own message in both quotes and auto modes,
+            # even when the unused Step 1 preset itself raises ValueError in str.format().
+            bad1_fmt_val = {"name": "old1v", "system_prompt": "S", "user_prompt": "Give {chunk:d}"}
+            with patch.object(script_router, "three_pass_refusal", side_effect=ValueError("no such narrator")):
+                for preset in (bad1, bad1_fmt_val):
+                    for seg_mode in ("quotes", "auto"):
+                        for run in (run_single, run_batch):
+                            with self.assertRaises(HTTPException) as raised:
+                                result = run(seg_mode, clear_file, {"pass1_preset": preset["name"], "pass1_prompt_presets": [preset]})
+                                raise result
+                            self.assertEqual("no such narrator", raised.exception.detail)
+            with patch.object(script_router, "get_batch_script_source_identity", side_effect=ValueError("not a file")):
+                for seg_mode in ("quotes", "auto"):
+                    with self.assertRaises(HTTPException) as raised:
+                        run_batch(seg_mode, clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})
+                    self.assertEqual("not a file", raised.exception.detail)
+
             self.assertEqual(1, len(run_batch("auto", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})))
             self.assertEqual(1, len(run_batch("quotes", clear_file, {"pass1_preset": "old1", "pass1_prompt_presets": [bad1]})))
             for label, seg, src, p_extra, p_presets, step_name, early in (
@@ -362,7 +392,51 @@ class PromptBraceValidationTests(unittest.TestCase):
             raised.exception.message_values,
         )
 
+    def test_single_pass_edit_on_default_passage_and_step2_missing_placeholders_and_passage_to_template(self):
+        # 1. Editing #user-prompt from default michel2_full into a broken single-pass template -> 422.
+        broken_single = 'Give {"b": 2}\n{context}\n{chunk}'
+        resp = self.client.post("/api/config", json=_config_payload(
+            {"attribution_preset": "michel2_full (edited)", "user_prompt": broken_single},
+            prompt_presets=[{
+                "name": "michel2_full (edited)", "variant": "michel2_full",
+                "system_prompt": "S", "user_prompt": broken_single,
+            }],
+        ))
+        self.assertEqual(422, resp.status_code, resp.text)
+        self.assertEqual("Single-pass", resp.json()["message_values"]["step"])
+
+        # 2. Step 2 template missing {roster}/{batch} keeps main's 400 placeholder error, not 422 Single-pass.
+        resp_missing = self.client.post("/api/config", json=_config_payload(
+            {"attribution_preset": "default (edited)", "user_prompt": 'Return {"n": 1} with no placeholders.'},
+            prompt_presets=[{
+                "name": "default (edited)", "variant": "default",
+                "system_prompt": "S", "user_prompt": 'Return {"n": 1} with no placeholders.',
+            }],
+        ))
+        self.assertEqual(400, resp_missing.status_code, resp_missing.text)
+        self.assertIn("{roster}", resp_missing.json()["detail"])
+
+        # 3. Saved passage preset text copied into a new template-shaped Step 2 preset -> 422.
+        tpl_bad = 'ROSTER {roster}\nLINES {batch}\nReturn {"n": 1}'
+        self.path.write_text(json.dumps(_config_payload(
+            {},
+            prompt_presets=[{
+                "name": "old_passage", "variant": "michel2_full",
+                "system_prompt": "S", "user_prompt": tpl_bad,
+            }],
+        )), encoding="utf-8")
+        resp_promoted = self.client.post("/api/config", json=_config_payload(
+            {"attribution_preset": "promoted", "user_prompt": tpl_bad},
+            prompt_presets=[{
+                "name": "promoted", "variant": "default",
+                "system_prompt": "S", "user_prompt": tpl_bad,
+            }],
+        ))
+        self.assertEqual(422, resp_promoted.status_code, resp_promoted.text)
+        self.assertEqual("Step 2", resp_promoted.json()["message_values"]["step"])
+
     def test_all_four_languages_define_both_prompt_brace_error_keys(self):
+        import subprocess
         for locale in ("en", "es-419", "ja", "zh-CN"):
             catalog = json.loads((I18N_DIR / f"ui.{locale}.json").read_text(encoding="utf-8"))
             for key in ("error.prompts.unescaped_braces", "error.prompts.saved_unescaped_braces"):
@@ -370,13 +444,66 @@ class PromptBraceValidationTests(unittest.TestCase):
                     self.assertIn(key, catalog)
                     for placeholder in ("{step}", "{preset}", "{allowed}", "{{", "}}"):
                         self.assertIn(placeholder, catalog[key])
+            for step_key in ("step1", "step2", "step3", "single_pass"):
+                self.assertIn(f"error.prompts.step.{step_key}", catalog)
             if locale == "ja":
                 self.assertIn("対応しているプレースホルダー", catalog["error.prompts.unescaped_braces"])
                 self.assertNotIn("対応していない", catalog["error.prompts.unescaped_braces"])
                 self.assertIn("セットアップを開き", catalog["error.prompts.saved_unescaped_braces"])
+                self.assertIn("プロンプトプリセット", catalog["error.prompts.unescaped_braces"])
+                self.assertIn("プロンプトプリセット", catalog["error.prompts.saved_unescaped_braces"])
+                self.assertNotIn("カスタムプロンプト", catalog["error.prompts.unescaped_braces"])
+                self.assertNotIn("カスタムプロンプト", catalog["error.prompts.saved_unescaped_braces"])
             if locale == "es-419":
                 self.assertIn("prompt", catalog["error.prompts.unescaped_braces"])
                 self.assertNotIn("instrucción", catalog["error.prompts.unescaped_braces"])
+
+        # Verify describeApiError localizes {step} into the page's own words in all four locales.
+        js_root = I18N_DIR.parent / "js"
+        script = r"""
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const [jsRoot, i18nDir] = process.argv.slice(1);
+const ctx = {console, document: {documentElement: {setAttribute(){}}, getElementById(){return null;}, querySelectorAll(){return [];}}, window: {}};
+vm.createContext(ctx);
+const run = c => vm.runInContext(c, ctx);
+run(fs.readFileSync(path.join(jsRoot, 'app-i18n.js'), 'utf8'));
+const core = fs.readFileSync(path.join(jsRoot, 'app-core.js'), 'utf8');
+run(core.slice(core.indexOf('function formatServerValues('), core.indexOf('function setFieldFeedback(')));
+for (const loc of ['es-419', 'ja', 'zh-CN']) {
+  const raw = JSON.parse(fs.readFileSync(path.join(i18nDir, `ui.${loc}.json`), 'utf8'));
+  const messages = {};
+  for (const [k, v] of Object.entries(raw)) if (k !== '_meta') messages[k] = v;
+  ctx._loc = loc; ctx._cat = {meta: raw._meta, messages};
+  run('uiCatalogs.set(_loc, _cat);');
+}
+const out = {};
+for (const loc of ['en', 'es-419', 'ja', 'zh-CN']) {
+  run(`uiLocale = ${JSON.stringify(loc)};`);
+  out[loc] = {};
+  for (const [step, allowed] of [['Step 1', '{chunk}'], ['Step 2', '{roster}, {batch}'], ['Step 3', '{batch}'], ['Single-pass', '{context}, {chunk}']]) {
+    out[loc][step] = ctx.describeApiError({
+      message: `${step} prompt preset "old" has single curly braces ({ and }) that are not a supported placeholder (${allowed}).`,
+      messageKey: 'error.prompts.unescaped_braces',
+      messageValues: {step, preset: 'old', allowed},
+    });
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+        proc = subprocess.run(["node", "-e", script, str(js_root), str(I18N_DIR)],
+                              capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        rendered = json.loads(proc.stdout)
+        self.assertIn("paso 1", rendered["es-419"]["Step 1"])
+        self.assertIn("una sola pasada", rendered["es-419"]["Single-pass"])
+        self.assertNotIn("Step 1", rendered["es-419"]["Step 1"])
+        self.assertIn("ステップ 1", rendered["ja"]["Step 1"])
+        self.assertIn("プロンプトプリセット", rendered["ja"]["Step 1"])
+        self.assertIn("シングルパス", rendered["ja"]["Single-pass"])
+        self.assertNotIn("Step 1", rendered["ja"]["Step 1"])
+        self.assertIn("步骤 1", rendered["zh-CN"]["Step 1"])
+        self.assertIn("单遍", rendered["zh-CN"]["Single-pass"])
+        self.assertNotIn("Step 1", rendered["zh-CN"]["Step 1"])
 
 
 class PromptBracePropertyTests(unittest.TestCase):

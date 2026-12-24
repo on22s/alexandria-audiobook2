@@ -87,13 +87,20 @@ def _get_field(item, key, default=None):
     return item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
 
 
+def _has_single_pass_placeholder(text):
+    return "{context" in text or "{chunk" in text
+
+
 def _is_passage_shaped_instruction(user_prompt, attribution_preset, prompt_presets=None):
     """True when prompts.user_prompt mirrors a passage-shaped Step 2 instruction.
 
     Setup shares one #user-prompt box with Step 2 presets; passage-shaped
     variants never call str.format() on that text and legitimately mention
-    literal {"n", "speaker"} JSON shapes.
+    literal {"n", "speaker"} JSON shapes. Text with single-pass placeholders
+    ({context} or {chunk}) is still formatted in single-pass mode.
     """
+    if _has_single_pass_placeholder(user_prompt):
+        return False
     if isinstance(prompt_presets, list):
         for preset in prompt_presets:
             name = _get_field(preset, "name")
@@ -120,26 +127,36 @@ def _get_effective_attribution_variant(attribution_preset, prompt_presets=None):
     return attribution_preset
 
 
+def _get_comparable_text(text):
+    """A browser text box turns every line end into LF; config.json may hold CRLF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _get_saved_prompt_texts_by_scope(saved_config):
     """-> {scope: set[str]} of prompt texts already stored in config.json."""
     if not isinstance(saved_config, dict):
         return {"user_box": frozenset(), "pass1": frozenset(), "pass3": frozenset(), "step2": frozenset()}
     prompts = saved_config.get("prompts")
     prompts = prompts if isinstance(prompts, dict) else {}
-    step2 = {
-        text for preset in (saved_config.get("prompt_presets") or [])
+    all_presets = {
+        _get_comparable_text(text) for preset in (saved_config.get("prompt_presets") or [])
         if isinstance(text := _get_field(preset, "user_prompt"), str) and text
     }
-    user_box = set(step2)
+    step2 = {
+        _get_comparable_text(text) for preset in (saved_config.get("prompt_presets") or [])
+        if (_get_field(preset, "variant") or "default") in _TEMPLATE_ATTRIBUTION_VARIANTS
+        and isinstance(text := _get_field(preset, "user_prompt"), str) and text
+    }
+    user_box = set(all_presets)
     saved_user = prompts.get("user_prompt")
     if isinstance(saved_user, str) and saved_user:
-        user_box.add(saved_user)
+        user_box.add(_get_comparable_text(saved_user))
     pass1 = {
-        text for preset in (prompts.get("pass1_prompt_presets") or [])
+        _get_comparable_text(text) for preset in (prompts.get("pass1_prompt_presets") or [])
         if isinstance(text := _get_field(preset, "user_prompt"), str) and text
     }
     pass3 = {
-        text for preset in (prompts.get("pass3_prompt_presets") or [])
+        _get_comparable_text(text) for preset in (prompts.get("pass3_prompt_presets") or [])
         if isinstance(text := _get_field(preset, "user_prompt"), str) and text
     }
     return {"user_box": frozenset(user_box), "pass1": frozenset(pass1),
@@ -186,17 +203,23 @@ def get_prompt_templates_to_check(
     if mode == "save":
         saved = _get_saved_prompt_texts_by_scope(saved_config)
         user_prompt = prompts.get("user_prompt")
-        if isinstance(user_prompt, str) and user_prompt and user_prompt not in saved["user_box"]:
-            attribution_preset = prompts.get("attribution_preset") or "michel2_full"
+        attribution_preset = prompts.get("attribution_preset") or "michel2_full"
+        if isinstance(user_prompt, str) and user_prompt and _get_comparable_text(user_prompt) not in saved["user_box"]:
             if not _is_passage_shaped_instruction(user_prompt, attribution_preset, presets_list):
                 effective_variant = _get_effective_attribution_variant(attribution_preset, presets_list)
-                if (effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS
-                        and ("{roster}" in user_prompt or "{batch}" in user_prompt)):
-                    checks.append(PromptTemplateCheck(
-                        step="Step 2", preset=str(attribution_preset),
-                        text=user_prompt, allowed_fields=("roster", "batch"),
-                    ))
-                else:
+                if effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS:
+                    if "{roster}" in user_prompt and "{batch}" in user_prompt:
+                        checks.append(PromptTemplateCheck(
+                            step="Step 2", preset=str(attribution_preset),
+                            text=user_prompt, allowed_fields=("roster", "batch"),
+                        ))
+                    elif _has_single_pass_placeholder(user_prompt):
+                        checks.append(PromptTemplateCheck(
+                            step="Single-pass", preset="User Prompt",
+                            text=user_prompt, allowed_fields=("context", "chunk"),
+                        ))
+                elif (effective_variant not in _PASSAGE_ATTRIBUTION_VARIANTS
+                        or any(field in user_prompt for field in ("{context", "{chunk", "{roster", "{batch"))):
                     checks.append(PromptTemplateCheck(
                         step="Single-pass", preset="User Prompt",
                         text=user_prompt, allowed_fields=("context", "chunk"),
@@ -210,7 +233,7 @@ def get_prompt_templates_to_check(
                 continue
             for preset in presets:
                 text = _get_field(preset, "user_prompt")
-                if isinstance(text, str) and text and text not in saved[scope]:
+                if isinstance(text, str) and text and _get_comparable_text(text) not in saved[scope]:
                     name = _get_field(preset, "name") or "default"
                     checks.append(PromptTemplateCheck(
                         step=step_label, preset=str(name),
@@ -223,8 +246,12 @@ def get_prompt_templates_to_check(
             if variant not in _TEMPLATE_ATTRIBUTION_VARIANTS:
                 continue
             text = _get_field(preset, "user_prompt")
-            if isinstance(text, str) and text and text not in saved["step2"]:
+            if isinstance(text, str) and text and _get_comparable_text(text) not in saved["step2"]:
                 name = _get_field(preset, "name") or variant
+                # When the active Step 2 template lost {roster} or {batch}, let
+                # validate_preset_texts return its missing-placeholder 400.
+                if name == attribution_preset and ("{roster}" not in text or "{batch}" not in text):
+                    continue
                 checks.append(PromptTemplateCheck(
                     step="Step 2", preset=str(name),
                     text=text, allowed_fields=("roster", "batch"),
@@ -281,6 +308,34 @@ def validate_user_prompt_templates(prompts, *, prompt_presets=None, saved_config
         validate_prompt_template_braces(
             check.text, check.allowed_fields, step=check.step, preset=check.preset
         )
+
+
+def is_active_step1_format_error(config, exc) -> bool:
+    """True when exc matches what str.format() raises on the active saved Step 1 prompt."""
+    if not isinstance(exc, (KeyError, IndexError, ValueError)):
+        return False
+    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
+        if check.step != "Step 1":
+            continue
+        try:
+            parsed = list(Formatter().parse(check.text))
+        except ValueError as probe_error:
+            if isinstance(exc, ValueError) and str(probe_error) == str(exc):
+                return True
+            continue
+        if any(
+            spec and any(int(match.group(0)) > _MAX_FORMAT_WIDTH for match in _SPEC_NUMBER.finditer(spec))
+            for _, name, spec, _ in parsed if name is not None
+        ):
+            continue
+        try:
+            check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
+        except type(exc) as probe_error:
+            if isinstance(exc, (KeyError, IndexError)) or str(probe_error) == str(exc):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def validate_active_saved_script_prompts(config, *, step1_uses_model: bool | None = None):
