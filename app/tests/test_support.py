@@ -809,6 +809,14 @@ requires_linux_queue_tools = unittest.skipIf(
     "needs the GPU queue's Linux tooling; missing " + ', '.join(_MISSING_LINUX_QUEUE_TOOLS))
 
 
+def get_speechbrain_fetching_modules():
+    """The part of speechbrain that names a fixed model revision, for a stand-in of the package."""
+    from types import ModuleType, SimpleNamespace
+
+    return {'speechbrain.utils': ModuleType('speechbrain.utils'),
+            'speechbrain.utils.fetching': SimpleNamespace(FetchConfig=SimpleNamespace)}
+
+
 @contextmanager
 def apply_test_module_providers(providers):
     """Restore only replaced provider keys, retaining unrelated lazy imports."""

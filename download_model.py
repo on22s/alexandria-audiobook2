@@ -14,6 +14,17 @@ from windows_file_identity import ensure_windows_file_identity
 
 ensure_windows_file_identity()  # The recovery receipt keeps a folder's identity.
 
+WHISPER_BASE_REPO_ID = "openai/whisper-base"
+_MODEL_REVISIONS_PATH = Path(__file__).resolve().parent / "app" / "model_revisions.json"
+
+
+def get_whisper_base_revision():
+    """Read the pinned commit SHA for openai/whisper-base from app/model_revisions.json."""
+    if _MODEL_REVISIONS_PATH.is_file():
+        return json.loads(_MODEL_REVISIONS_PATH.read_text(encoding="utf-8"))[WHISPER_BASE_REPO_ID]
+    from model_revisions import get_model_revision
+    return get_model_revision(WHISPER_BASE_REPO_ID)
+
 # Try to import with proper error handling
 try:
     from transformers import AutoProcessor
@@ -96,10 +107,11 @@ def download_model():
 
         # Stream the weight file to disk without constructing a model object.
         print("Downloading model and processor files...")
-        # offline dev downloader; staged, size-checked, no request input.
+        # revision pinned via app/model_revisions.json.
         snapshot_download(  # nosec B615
-            repo_id="openai/whisper-base", local_dir=staged_path,
+            repo_id=WHISPER_BASE_REPO_ID, local_dir=staged_path,
             allow_patterns=["*.json", "*.txt", "model.safetensors"],
+            revision=get_whisper_base_revision(),
         )
         for name in ("config.json", "model.safetensors"):
             path = os.path.join(staged_path, name)

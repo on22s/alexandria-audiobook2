@@ -23,6 +23,8 @@ import numpy as np
 import soundfile as sf
 
 import device_utils
+import model_revisions
+import qwen_tts_compat
 from review_startup import get_exception_evidence, get_safe_file_name
 from tts_diagnostics import (capture_tts_operation, measure_tts_stage, record_tts_audio,
                              record_tts_cache, record_tts_failure, measure_tts_stage_time,
@@ -1947,10 +1949,17 @@ class TTSEngine:
         Returns the local path string if cached, or None if not cached.
         """
         from huggingface_hub import try_to_load_from_cache
-        result = try_to_load_from_cache(model_id, "config.json")
+        revision = model_revisions.get_model_revision(model_id)
+        kwargs = {"revision": revision} if revision else {}
+        result = try_to_load_from_cache(model_id, "config.json", **kwargs)
         if isinstance(result, str):
             # result is the full path to config.json inside the snapshot dir
             return os.path.dirname(result)
+        if revision:
+            # A download from before the revision was fixed has the same weights.
+            result = try_to_load_from_cache(model_id, "config.json")
+            if isinstance(result, str):
+                return os.path.dirname(result)
         return None
 
     @staticmethod
@@ -2003,7 +2012,9 @@ class TTSEngine:
                 proposal = None
                 print(f"  Warning: Failed to load from local cache: {get_exception_evidence(e)}")
                 print(f"  Retrying with model ID (may download missing files)...")
-                model = model_cls.from_pretrained(model_id, **load_kwargs)
+                download_source = (model_revisions.download_model_snapshot(model_id)
+                                   if model_revisions.get_model_revision(model_id) else model_id)
+                model = model_cls.from_pretrained(download_source, **load_kwargs)
             if proposal is not None:
                 try:
                     complete_native_recovery_load(model, proposal)
@@ -2011,7 +2022,9 @@ class TTSEngine:
                     print(f"  Recovery loaded model is unproven: {type(error).__name__}")
         else:
             print(f"  Model not cached locally, downloading {get_safe_file_name(model_id)}...")
-            model = model_cls.from_pretrained(model_id, **load_kwargs)
+            download_source = (model_revisions.download_model_snapshot(model_id)
+                               if model_revisions.get_model_revision(model_id) else model_id)
+            model = model_cls.from_pretrained(download_source, **load_kwargs)
         codec = getattr(getattr(model, "model", None), "speech_tokenizer", None)
         codec_model = getattr(codec, "model", None)
         if getattr(getattr(codec_model, "config", None), "model_type", None) == "qwen3_tts_tokenizer_12hz":
@@ -2195,6 +2208,7 @@ class TTSEngine:
             self._enable_rocm_optimizations()
 
             import torch
+            qwen_tts_compat.ensure_qwen_tts_compat()
             from qwen_tts import Qwen3TTSModel
 
             device = self._resolve_device()
@@ -2233,6 +2247,7 @@ class TTSEngine:
             self._enable_rocm_optimizations()
 
             import torch
+            qwen_tts_compat.ensure_qwen_tts_compat()
             from qwen_tts import Qwen3TTSModel
 
             device = self._resolve_device()
@@ -2268,6 +2283,7 @@ class TTSEngine:
             self._enable_rocm_optimizations()
 
             import torch
+            qwen_tts_compat.ensure_qwen_tts_compat()
             from qwen_tts import Qwen3TTSModel
 
             device = self._resolve_device()
@@ -2323,6 +2339,7 @@ class TTSEngine:
             self._enable_rocm_optimizations()
 
             import torch
+            qwen_tts_compat.ensure_qwen_tts_compat()
             from qwen_tts import Qwen3TTSModel
             from peft import PeftModel
 
