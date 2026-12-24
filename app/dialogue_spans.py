@@ -2677,6 +2677,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # can close (`"好吧，"——他`, `"倒了』"[4]向导`) or open
                         # (`他走了。"……好`, `他看。"4月"`).
                         return _SHAPE_NEUTRAL
+                    if after_ch in "。！？!?" and _UNSPACED_BEFORE.search(text, max(0, position - 10), position):
+                        after = position + 1
+                        while after < len(text) and text[after] in "。！？!?…":
+                            after += 1
+                        if text.startswith(opener, after):
+                            # `他喊："？！"她笑了。`: a reply that holds only signs.
+                            return _SHAPE_OPEN if before_ch in ":：" else _SHAPE_NEUTRAL
                     if _UNSPACED.match(before_ch):
                         if after_ch in HORIZONTAL_SPACE + "\n" and _UNSPACED.match(text, position + 2):
                             # A slip (`指着" 甲"字`) or a hard wrap (`寫著是"⏎賈氏宗祠`).

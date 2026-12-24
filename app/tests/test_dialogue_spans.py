@@ -9783,6 +9783,22 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
         for word in ("家", "OK"):
             self.assert_speeches(f"He wrote <{word}> on the wall.\n" + "\n".join([english] * 3))
 
+    def test_any_mark_of_a_line_can_show_that_it_is_chinese_or_japanese(self):
+        self.assert_speeches(
+            # Only the first mark of a line has a Chinese sign behind it.
+            '船长指着海面说，\n<灯塔上的人昨晚没有点灯，\n>修女轻声回答。\n大家叫它<好人>，\n也有人叫它<月亮湾>。',
+            # The last line of a text counts too.
+            '守塔人问，<那封电报是谁拍的，\n>阿梅问。\n牌子上写着<老地方>和<七号码头>。',
+        )
+
+    def test_a_reply_that_holds_only_signs_is_a_speech(self):
+        for signs in ("？", "！？", "？？？", "?!", "？……"):
+            self.assert_speeches(
+                f'他喊：<{signs}>她笑了。\n她喊：<{signs}>\n<好。>他说。',
+                f'他喊：<{signs}>她喊：<{signs}>他们都笑了。\n<好。>他说。',
+                f'<行こう>と彼は言った。<{signs}>\n彼女は笑った。<はい>',
+            )
+
     def test_a_speech_of_several_chinese_or_japanese_paragraphs_runs_on(self):
         self.assert_speeches(
             # Each paragraph opens with a mark of its own, behind an ideographic space.
