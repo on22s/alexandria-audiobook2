@@ -632,7 +632,9 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                  patch.object(editor, 'project_manager', manager):
                 writer.start()
                 try:
-                    writer.join(HANG_SECONDS)
+                    # lstat() gives up first and so frees the book, and both requests end. A test
+                    # client that closes while a thread waits for an answer can hang for good.
+                    writer.join(2 * HANG_SECONDS)
                 finally:
                     released.set()
             self.assertFalse(writer.is_alive(), 'the merge did not finish')
@@ -868,7 +870,10 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                  patch.object(ExportSourceSnapshot, '_require_publication_current', held):
                 worker = threading.Thread(target=publish)
                 worker.start()
-                worker.join(HANG_SECONDS)
+                # held() gives up first and so frees the book. Then the cancel must end here too.
+                worker.join(2 * HANG_SECONDS)
+                if canceller.ident is not None:
+                    canceller.join(HANG_SECONDS)
             self.assertFalse(worker.is_alive(), 'the merge did not finish')
             self.assertEqual([], errors)
             self.assertTrue(answered.is_set(), 'the merge never reached its final source check')

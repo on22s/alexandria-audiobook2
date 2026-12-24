@@ -109,7 +109,9 @@ _LOOPS = {
 def _watch_loops():
     for name in _LOOPS.keys() & sys.modules.keys():
         owner, function, get_name_and_limit = _LOOPS[name]
-        _watch(getattr(sys.modules[name], owner) if owner else sys.modules[name], function, get_name_and_limit)
+        owner = getattr(sys.modules[name], owner, None) if owner else sys.modules[name]
+        if hasattr(owner, function):   # a test may put an empty module in its place
+            _watch(owner, function, get_name_and_limit)
 
 
 def _take_notes():
@@ -168,9 +170,14 @@ def _watch_tests():
         # After the test and all its cleanups. A cleanup would not do: some tests call doCleanups themselves.
         notes = _take_notes()
         if notes and result is not None:
-            result.addFailure(self, (AssertionError, AssertionError('\n'.join(
-                [f'The app gave up on the lock {note}' for note in notes]
-                + ['If this test wants that, it says so with tests.lock_watch.expect_give_up.'])), None))
+            # `unittest -b` lets a result report only while it captures the output, so capture it again.
+            getattr(result, '_setupStdout', lambda: None)()
+            try:
+                result.addFailure(self, (AssertionError, AssertionError('\n'.join(
+                    [f'The app gave up on the lock {note}' for note in notes]
+                    + ['If this test wants that, it says so with tests.lock_watch.expect_give_up.'])), None))
+            finally:
+                getattr(result, '_restoreStdout', lambda: None)()
         return result
     unittest.TestCase.run = run
 

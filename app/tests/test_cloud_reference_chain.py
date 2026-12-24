@@ -34,13 +34,12 @@ class CloudReferenceChainTests(unittest.TestCase):
                                  [(c['stage'], c['arm']) for c in calls])
 
     def test_arm0_is_checked_before_any_expensive_worker(self):
-        for value in (
-                'missing', '{', '[]', '{}',
-                '{"summary":{"clone":{"ecapa":null,"n":2}}}',
-                '{"summary":{"clone":{"ecapa":NaN,"n":2}}}',
-                '{"summary":{"clone":{"ecapa":1.1,"n":2}}}',
-                '{"summary":{"clone":{"ecapa":true,"n":2}}}',
-                '{"summary":{"clone":{"ecapa":0.7,"n":0}}}'):
+        for value in ('missing', '{', '[]', '{}',
+                      '{"summary":{"clone":{"ecapa":null,"n":2}}}',
+                      '{"summary":{"clone":{"ecapa":NaN,"n":2}}}',
+                      '{"summary":{"clone":{"ecapa":1.1,"n":2}}}',
+                      '{"summary":{"clone":{"ecapa":true,"n":2}}}',
+                      '{"summary":{"clone":{"ecapa":0.7,"n":0}}}'):
             with self.subTest(arm0=value):
                 result, calls, prior, remaining, compared = self._run(arm0=value)
                 self.assertNotEqual(0, result.returncode)

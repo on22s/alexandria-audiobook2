@@ -268,7 +268,7 @@ class LlmProfileAdmissionTests(unittest.TestCase):
         # Under a loaded native shard they can take well over 10s without hanging;
         # a 10s faulthandler deadline fired as a false failure. Keep the hang
         # guard, but bound it far enough above the measured worst case.
-        code = ('import faulthandler; faulthandler.dump_traceback_later(45, exit=True); '
+        code = (f'import faulthandler; faulthandler.dump_traceback_later({HANG_SECONDS - 10}, exit=True); '
                 'from tests.test_llm_profile_admission import LlmProfileAdmissionTests; '
                 'LlmProfileAdmissionTests()._run_manual_workflows()')
         env = get_workflow_environment(sys.path)

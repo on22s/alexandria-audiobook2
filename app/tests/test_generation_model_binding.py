@@ -229,6 +229,7 @@ import contextlib,json,os,runpy,sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import tests  # so that a lock it gives up on fails this test
 import lmstudio_settings, llm_provider, attribution_adapter, generate_script
 root=Path(os.environ['ALEXANDRIA_DATA_DIR'])
 text=(root/'book.txt').read_text()

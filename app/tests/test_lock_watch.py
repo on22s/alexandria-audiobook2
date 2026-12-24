@@ -11,7 +11,7 @@ import time
 import unittest
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import task_ownership
@@ -212,6 +212,51 @@ class LockWatchTests(unittest.TestCase):
             with self.subTest(name):
                 failure, = self.run_test(body)
                 self.assertIn(f'gave up on the lock {name!r} after ', failure)
+
+    def test_a_run_that_captures_the_output_goes_on_after_a_give_up(self):
+        def body(case):
+            with utils.file_lock(self.book):
+                give_up(self.book, .25)
+        cases = [type('Inner', (unittest.TestCase,), {'test_inner': test})('test_inner')
+                 for test in (body, lambda case: None)]
+        result, output = unittest.TestResult(), (sys.stdout, sys.stderr)
+        result.buffer = True   # as `unittest -b` does
+        unittest.TestSuite(cases).run(result)
+        self.assertEqual((2, 1, []), (result.testsRun, len(result.failures), result.errors))
+        self.assertIn("gave up on the lock 'book.json'", result.failures[0][1])
+        self.assertEqual(output, (sys.stdout, sys.stderr))
+
+    def test_the_error_of_the_test_itself_stays(self):
+        def body(case):
+            with utils.file_lock(self.book):
+                give_up(self.book, .25)
+            case.fail('a wrong chapter')
+        own, noted = self.run_test(body)
+        self.assertIn('a wrong chapter', own)
+        self.assertIn("gave up on the lock 'book.json'", noted)
+
+    def test_a_test_run_inside_a_test_answers_only_for_its_own_waits(self):
+        script = 'import unittest, tests\nclass Healthy(unittest.TestCase):\n    def test_it(self): pass\nunittest.main()'
+
+        def body(case):
+            with utils.file_lock(self.book):
+                give_up(self.book, .25)   # so the shared file has a note before the other run starts
+            done = subprocess.run([sys.executable, '-c', script], cwd=APP, capture_output=True, text=True, timeout=HANG_SECONDS)
+            case.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(1, len(self.run_test(body)))
+
+    def test_a_test_process_leaves_no_file_behind(self):
+        env = {name: value for name, value in os.environ.items() if name != lock_watch.RECORD}
+        done = subprocess.run([sys.executable, '-c', 'import tests; print(tests.lock_watch._record)'], cwd=APP, env=env,
+                              capture_output=True, text=True, timeout=HANG_SECONDS)
+        self.assertRegex(done.stdout, 'aa2-test-lock-watch-', done.stderr)
+        self.assertFalse(os.path.exists(done.stdout.strip()))
+
+    def test_an_empty_module_in_the_place_of_a_watched_one_stops_no_test(self):
+        for name in lock_watch._LOOPS:
+            for stub in (ModuleType(name), None):
+                with self.subTest(name, stub=stub), patch.dict(sys.modules, {name: stub}):
+                    self.assertEqual([], self.run_test(lambda case: None))
 
     def test_a_long_wait_for_task_resources_counts(self):
         def body(case, seconds):
