@@ -3254,7 +3254,7 @@
   "safety.home.export_record.damaged": "您可以阅读和收听，但这本书及其导出暂时无法更改。Alexandria 在生成导出时被中断，无法根据自己的记录（{files}）完成或撤销该导出。没有删除任何内容。请关闭 Alexandria，把整个 Alexandria 文件夹复制到安全的位置（在 Pinokio 中：先点 Files，再点 Open in File Explorer）。然后把 {files} 移出 Alexandria 文件夹，重新启动 Alexandria，并重新导出。所有步骤见 Alexandria 文件夹中的 docs/guides/BOOK_SWITCH_RECOVERY_CN.md。",
   "safety.home.export_record.folder": "您可以阅读和收听，但这本书及其导出暂时无法更改。Alexandria 无法读取一次中断的导出的记录（{files}）。没有更改任何内容。请关闭正在使用 Alexandria 文件夹的其他程序（例如备份、同步或杀毒软件），然后重新启动 Alexandria。如果仍未解决，请参阅 Alexandria 文件夹中的 docs/guides/BOOK_SWITCH_RECOVERY_CN.md。",
   "safety.home.export_record.newer": "您可以阅读和收听，但这本书及其导出暂时无法更改。较新版本的 Alexandria 在生成导出时被中断，当前版本无法读取该导出的记录（{files}）。没有删除任何内容。请在 Pinokio 中点击 Update（或在 Alexandria 文件夹中运行 git pull），然后重新启动 Alexandria。如果仍未解决，请参阅 Alexandria 文件夹中的 docs/guides/BOOK_SWITCH_RECOVERY_CN.md。",
-  "safety.home.export_record.waiting": "您可以阅读、收听和编辑文本，但 Alexandria 在生成导出时被中断，目前还无法完成或撤销该导出（{files}）。在此之前，您无法生成新的导出，也可能无法打开另一本书。没有删除任何内容。请关闭正在使用 Alexandria 文件夹的其他程序（例如备份、同步或杀毒软件），然后重新启动 Alexandria。如果此消息仍然显示，请按照 Alexandria 文件夹中 docs/guides/BOOK_SWITCH_RECOVERY_CN.md 的步骤操作。",
+  "safety.home.export_record.waiting": "您可以阅读、收听和编辑行，但 Alexandria 在生成导出时被中断，目前还无法完成或撤销该导出（{files}）。在此之前，您无法生成新的导出，也可能无法打开另一本书。没有删除任何内容。请关闭正在使用 Alexandria 文件夹的其他程序（例如备份、同步或杀毒软件），然后重新启动 Alexandria。如果此消息仍然显示，请按照 Alexandria 文件夹中 docs/guides/BOOK_SWITCH_RECOVERY_CN.md 的步骤操作。",
   "safety.home.script.recovery": "中断的脚本运行已保存恢复证据。请在脚本中检查；继续前必须重新检查源和设置的资格。",
   "safety.home.status.incomplete": "书籍状态不完整。继续不可用；请刷新后再继续。",
   "safety.home.status.unavailable": "无法刷新书籍状态。显示的任何信息都来自较早的读取。刷新成功前继续不可用。",
