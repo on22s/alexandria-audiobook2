@@ -4499,6 +4499,8 @@
   "script.translated-edition.refresh": "Refresh installed pairs",
   "script.translated-edition.title": "Preview a translated edition (proposal only)",
   "script.upload.ambiguous-navigation": "The EPUB table of contents can be read in two encodings. Check the chapter titles before recording.",
+  "script.upload.html-older-reader": "The app reads some HTML chapters with its older reader, because the newer one cannot read them correctly. The log names the reason for each chapter. Chapters: {count}. First: {resource}",
+  "script.upload.html-package-missing": "The package selectolax is missing or does not load, so the app reads HTML chapters with its older reader. The log names the reason. With Pinokio, stop the app and click Update. With your own Python environment, run this command in it, then restart the app: {command}",
   "script.upload.label": "Select Book/Novel (Text, Markdown, EPUB, or DOCX)",
   "script.upload.loading": "Loading file...",
   "script.upload.missing-nav-target": "Read-along export will skip table of contents links to missing files, including {href}.",

@@ -88,6 +88,11 @@ class WindowsJobBoundaryTests(unittest.TestCase):
         job.close()
         self.assertEqual(1, sum(call[0] == 'close' for call in self.api.calls))
 
+    def test_a_memory_limit_holds_for_each_process_and_a_crash_shows_no_window(self):
+        # KILL_ON_JOB_CLOSE, PROCESS_MEMORY and DIE_ON_UNHANDLED_EXCEPTION
+        jobs.WindowsSubprocessJob(memory_limit=400_000_000)
+        self.assertEqual((0x2000 | 0x100 | 0x400, 400_000_000, 0), self.api.calls[1][4:])
+
     def test_close_waits_for_inflight_termination_and_rejects_late_termination(self):
         job = jobs.WindowsSubprocessJob()
         entered = threading.Event()
