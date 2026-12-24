@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import gc
 import json
 import os
 from pathlib import Path
@@ -33,13 +34,19 @@ from link_check import is_link_or_junction
 from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
+from voicelab_language import (
+    PROBES_BY_LANGUAGE,
+    get_evaluation_probes,
+    get_evaluation_synthesis_settings,
+    get_score_comparability,
+    get_tts_engine_language,
+    normalize_language_code,
+    resolve_adapter_language,
+)
 
 
 EVALUATION_VERSION = EVALUATION_EVIDENCE_VERSION
-PROBES = (
-    ("narration", "The ancient library stood quietly beneath a sky filled with stars."),
-    ("dialogue", "I understand the danger, but we cannot abandon them now."),
-)
+PROBES = PROBES_BY_LANGUAGE["english"]
 EVALUATION_SEED = 20260717
 
 
@@ -167,14 +174,90 @@ def get_speaker_similarity(model, reference_path: str, probe_path: str,
         return float(torch.nn.functional.cosine_similarity(reference, probe, dim=0).cpu())
 
 
+def get_adapter_evaluation_plan(entry: dict, adapter_dir: str,
+                                base_config: dict | None = None) -> dict:
+    """Resolve probes and synthesis settings for one adapter through one helper."""
+    resolution = resolve_adapter_language(adapter_dir, manifest_entry=entry)
+    dataset_language = resolution.dataset_language
+    training_language = resolution.training_language
+    unsupported_hint = bool(
+        resolution.reason
+        and ("not one of the 10" in resolution.reason or "non-Russian" in resolution.reason)
+    )
+    if not resolution.is_resolved and not unsupported_hint:
+        # Legacy adapters with no recorded language and short/ambiguous ref_sample_text
+        # inherit the configured TTS language (default English).
+        fallback_lang = normalize_language_code(
+            get_tts_model_settings(base_config or {}).get("language")
+        )
+        dataset_language = fallback_lang
+        training_language = fallback_lang
+
+    probes = get_evaluation_probes(dataset_language, training_language)
+    effective_lang = dataset_language or training_language
+    synthesis_settings = get_evaluation_synthesis_settings(base_config or {}, effective_lang)
+    return {
+        "dataset_language": dataset_language,
+        "training_language": training_language,
+        "language": effective_lang or "unknown",
+        "language_source": resolution.source,
+        "probes": probes,
+        "synthesis_settings": synthesis_settings,
+        "tts_language": get_tts_engine_language(effective_lang) or synthesis_settings.get("language"),
+        "reason": resolution.reason,
+    }
+
+
+def build_not_tested_evaluation(adapter_dir: str, language: str, reason: str,
+                                synthesis_settings: dict) -> dict:
+    """Record a clean not_tested evaluation when no probes exist for a language."""
+    with ensure_adapter_generation_snapshot(adapter_dir, validate=True) as (snapshot, generation):
+        reference_path = os.path.join(snapshot, "ref_sample.wav")
+        return {
+            "version": EVALUATION_VERSION,
+            "evidence": {
+                "checkpoint_sha256": get_checkpoint_sha256(snapshot),
+                "reference_audio_sha256": get_file_sha256(reference_path),
+                "adapter_generation_sha256": generation,
+                "evaluator": "evaluate_lora.py",
+            },
+            "status": "not_tested",
+            "reason": reason,
+            "language": language,
+            "warning_only": True,
+            "warnings": [],
+            "thresholds": THRESHOLDS,
+            "synthesis_settings": synthesis_settings,
+            "score_comparability": get_score_comparability(language, None, tested=False),
+            "evaluated_at": time.time(),
+            "probes": [],
+        }
+
+
 def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=None,
-                           expected_serving_identity=None) -> bool:
+                           expected_serving_identity=None, *,
+                           probes=PROBES, expected_language: str | None = None) -> bool:
     if not isinstance(result, dict):
         return False
-    probes = result.get("probes")
-    if not isinstance(probes, list):
+    if probes is None:
+        if result.get("status") != "not_tested":
+            return False
+        evidence = result.get("evidence")
+        if not isinstance(evidence, dict):
+            return False
+        try:
+            current_gen = get_adapter_generation_sha256(adapter_dir)
+        except OSError:
+            return False
+        return (
+            result.get("version") == EVALUATION_VERSION
+            and evidence.get("adapter_generation_sha256") == current_gen
+            and (expected_language is None or result.get("language") == expected_language)
+        )
+    result_probes = result.get("probes")
+    if not isinstance(result_probes, list):
         return False
-    for probe in probes:
+    for probe in result_probes:
         if not isinstance(probe, dict):
             return False
         if "metrics" in probe:
@@ -202,18 +285,20 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
                 candidate_dir = get_evaluation_directory(os.path.join(adapter_dir, "candidates"), recommended)
                 with open(os.path.join(candidate_dir, "evaluation.json"), encoding="utf-8") as handle:
                     candidate_result = json.load(handle)
-                if not is_complete_evaluation(candidate_result, candidate_dir, settings, expected_serving_identity):
+                if not is_complete_evaluation(
+                        candidate_result, candidate_dir, settings, expected_serving_identity,
+                        probes=probes, expected_language=expected_language):
                     return False
         return (
             get_evidence_error(
                 result, adapter_dir,
-                get_evaluation_spec_sha256(PROBES, EVALUATION_SEED, THRESHOLDS, settings,
+                get_evaluation_spec_sha256(probes, EVALUATION_SEED, THRESHOLDS, settings,
                                            serving_identity=expected_serving_identity),
                 expected_synthesis_settings=settings,
                 expected_serving_identity=expected_serving_identity,
                 require_current_serving=True) is None
             and [item.get("id") for item in result.get("probes", [])]
-            == [probe_id for probe_id, _text in PROBES]
+            == [probe_id for probe_id, _text in probes]
         )
     except (OSError, ValueError):
         return False
@@ -255,7 +340,8 @@ def remove_unpublished_probe_audio(result, adapter_dir):
 def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
                      embedding_model, device: str, adapter_dir_override: str | None = None,
                      *, synthesis_settings=None, expected_generation=None,
-                     allow_historical_replacement=False) -> dict:
+                     allow_historical_replacement=False, probes=None,
+                     evaluation_language: str | None = None) -> dict:
     adapter_id = entry["id"]
     production_dir = get_evaluation_directory(models_dir, adapter_id)
     adapter_dir = os.path.realpath(adapter_dir_override) if adapter_dir_override else production_dir
@@ -269,6 +355,12 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
             raise ValueError("Evaluation requires declared synthesis settings")
         synthesis_settings = settings_reader()
     settings = get_tts_model_settings({"tts": synthesis_settings})
+    active_probes = PROBES if probes is None else tuple(probes)
+    active_language = (
+        normalize_language_code(evaluation_language)
+        or normalize_language_code(settings.get("language"))
+        or "english"
+    )
     with ensure_adapter_generation_snapshot(adapter_dir, validate=True) as (snapshot, generation), \
             contextlib.ExitStack() as probe_cleanup:
         if expected_generation is not None and generation != expected_generation:
@@ -276,7 +368,7 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
         reference_path = os.path.join(snapshot, "ref_sample.wav")
         serving_identity = None
         probe_results = []
-        for probe_index, (probe_id, text) in enumerate(PROBES):
+        for probe_index, (probe_id, text) in enumerate(active_probes):
             if get_adapter_generation_sha256(snapshot) != generation:
                 raise ValueError("Captured evaluation inputs changed during generation")
             if callable(settings_reader) and settings_reader() != settings:
@@ -332,11 +424,13 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
                 "reference_audio_sha256": get_file_sha256(reference_path),
                 "adapter_generation_sha256": generation,
                 "evaluation_spec_sha256": get_evaluation_spec_sha256(
-                    PROBES, EVALUATION_SEED, THRESHOLDS, settings,
+                    active_probes, EVALUATION_SEED, THRESHOLDS, settings,
                     serving_identity=serving_identity),
                 "evaluator": "evaluate_lora.py",
             },
             "status": "warning" if warnings else "pass",
+            "language": active_language,
+            "score_comparability": get_score_comparability(active_language, active_language, tested=True),
             "warning_only": True,
             "warnings": warnings,
             "thresholds": THRESHOLDS,
@@ -430,8 +524,21 @@ def main() -> int:
     )
     embedding_model.eval()
     config = load_app_config(args.config)
-    synthesis_settings = get_tts_model_settings(config)
+    default_synthesis_settings = get_tts_model_settings(config)
     engine = TTSEngine(config)
+    current_engine_language = default_synthesis_settings["language"]
+
+    def _ensure_engine_for_language(target_language: str):
+        nonlocal engine, current_engine_language
+        if target_language == current_engine_language and engine is not None:
+            return engine
+        engine = None
+        gc.collect()
+        lang_config = dict(config)
+        lang_config["tts"] = {**dict(config.get("tts") or {}), "language": target_language}
+        engine = TTSEngine(lang_config)
+        current_engine_language = target_language
+        return engine
 
     failures = 0
     manifest_needs_save = not manifest
@@ -443,18 +550,28 @@ def main() -> int:
         result_path = os.path.join(adapter_dir, "evaluation.json")
         if not os.path.isdir(adapter_dir):
             continue
+        plan = get_adapter_evaluation_plan(entry, adapter_dir, config)
+        adapter_probes = plan["probes"]
+        synthesis_settings = plan["synthesis_settings"]
+        adapter_language = plan["language"]
         existing = {}
         try:
             with open(result_path, encoding="utf-8") as handle:
                 existing = json.load(handle)
         except (OSError, json.JSONDecodeError):
             pass
+        expected_identity = get_engine_lora_serving_identity(engine) if adapter_probes is not None else None
         if not args.overwrite and is_complete_evaluation(
                 existing, adapter_dir, synthesis_settings,
-                expected_serving_identity=get_engine_lora_serving_identity(engine)):
+                expected_serving_identity=expected_identity,
+                probes=adapter_probes, expected_language=adapter_language):
             print(f"SKIP {adapter_id} — evaluation complete", flush=True)
             entry["evaluation"] = {key: existing.get(key) for key in
                                    ("version", "status", "warnings", "evaluated_at")}
+            if existing.get("language"):
+                entry["evaluation"]["language"] = existing["language"]
+            if existing.get("reason"):
+                entry["evaluation"]["reason"] = existing["reason"]
             recommendation = existing.get("candidate_recommendation") or {}
             if recommendation.get("recommended"):
                 entry["evaluation"]["recommended_candidate"] = recommendation["recommended"]
@@ -463,15 +580,45 @@ def main() -> int:
                     recommendation.get("skipped_candidates", []))
             manifest_needs_save = True
             continue
-        print(f"EVALUATE {adapter_id}", flush=True)
+        if adapter_probes is None:
+            reason = (
+                plan["reason"]
+                or f"No evaluation test sentences exist for language '{adapter_language}'; not scored on English."
+            )
+            print(f"NOT TESTED {adapter_id} — {reason}", flush=True)
+            try:
+                result = build_not_tested_evaluation(
+                    adapter_dir, adapter_language, reason, synthesis_settings
+                )
+                atomic_json_write(result, result_path, allow_nonatomic_fallback=False)
+                entry["evaluation"] = {
+                    "version": result["version"],
+                    "status": "not_tested",
+                    "language": adapter_language,
+                    "reason": reason,
+                    "warnings": [],
+                    "evaluated_at": result["evaluated_at"],
+                }
+            except (AdapterValidationError, OSError, ValueError, GeneratedAudioError) as error:
+                failures += 1
+                print(f"  EVALUATION FAILED — {get_safe_file_name(adapter_id)}: {get_safe_error(error)}", flush=True)
+                entry["evaluation"] = {"version": EVALUATION_VERSION, "status": "failed",
+                                       "warnings": [str(error)], "evaluated_at": time.time()}
+            atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
+            manifest_needs_save = False
+            continue
+        active_engine = _ensure_engine_for_language(plan["tts_language"])
+        print(f"EVALUATE {adapter_id} ({adapter_language})", flush=True)
         probe_attempts = []
         candidate_id = "production"
         publication_started = False
         try:
             checkpoint_identity = get_adapter_generation_file_identity(adapter_dir)
-            result = evaluate_adapter(entry, args.models_dir, engine, embedding_model, device,
+            result = evaluate_adapter(entry, args.models_dir, active_engine, embedding_model, device,
                                       synthesis_settings=synthesis_settings,
-                                      allow_historical_replacement=args.overwrite)
+                                      allow_historical_replacement=args.overwrite,
+                                      probes=adapter_probes,
+                                      evaluation_language=adapter_language)
             probe_attempts.append((result, adapter_dir, candidate_id))
             serving_identity = (result.get("evidence") or {}).get("serving_identity")
             evaluations = {"production": result}
@@ -498,10 +645,12 @@ def main() -> int:
                 admitted_generations[candidate_id] = candidate_generation
                 try:
                     candidate_result = evaluate_adapter(
-                        entry, args.models_dir, engine, embedding_model, device,
+                        entry, args.models_dir, active_engine, embedding_model, device,
                         adapter_dir_override=candidate_dir, synthesis_settings=synthesis_settings,
                         expected_generation=candidate_generation,
-                        allow_historical_replacement=args.overwrite)
+                        allow_historical_replacement=args.overwrite,
+                        probes=adapter_probes,
+                        evaluation_language=adapter_language)
                 except HistoricalEvaluationPreserved as preserved:
                     if serving_identity is not None:
                         raise
@@ -515,20 +664,21 @@ def main() -> int:
                     raise ValueError("Evaluation serving identity changed across candidates")
                 with ensure_evaluation_source(
                         candidate_result, candidate_dir, synthesis_settings,
-                        expected_serving_identity=get_engine_lora_serving_identity(engine),
+                        expected_serving_identity=get_engine_lora_serving_identity(active_engine),
                         require_current_serving=serving_identity is not None) as current:
                     publication_started = True
                     atomic_json_write(candidate_result, os.path.join(current, "evaluation.json"), allow_nonatomic_fallback=False)
                 evaluations[candidate_id] = candidate_result
             candidate_id = "production"
             if serving_identity is None:
-                if get_engine_lora_serving_identity(engine) is not None:
+                if get_engine_lora_serving_identity(active_engine) is not None:
                     raise ValueError("LoRA serving identity changed before historical publication")
                 with ensure_evaluation_source(result, adapter_dir, synthesis_settings) as current:
                     publication_started = True
                     atomic_json_write(result, os.path.join(current, "evaluation.json"), allow_nonatomic_fallback=False)
                 entry["evaluation"] = {key: result[key] for key in
                                        ("version", "status", "warnings", "evaluated_at")}
+                entry["evaluation"]["language"] = adapter_language
                 print("  HISTORICAL — serving mode unobserved; ranking, promotion and cleanup unavailable",
                       flush=True)
                 atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
@@ -543,7 +693,7 @@ def main() -> int:
                 observed_identities.add(json.dumps(identity, sort_keys=True))
             if len(observed_identities) != 1:
                 raise ValueError("Evaluation serving identity changed across candidates")
-            if get_engine_lora_serving_identity(engine) != result["evidence"]["serving_identity"]:
+            if get_engine_lora_serving_identity(active_engine) != result["evidence"]["serving_identity"]:
                 raise ValueError("LoRA serving identity changed before candidate selection")
             recommendation = get_candidate_recommendation(evaluations)
             keep = (recommendation["recommended"]
@@ -574,7 +724,7 @@ def main() -> int:
             # resumed without silently losing the selection evidence.
             with ensure_evaluation_source(
                     result, adapter_dir, synthesis_settings,
-                    expected_serving_identity=get_engine_lora_serving_identity(engine),
+                    expected_serving_identity=get_engine_lora_serving_identity(active_engine),
                     require_current_serving=True) as current:
                 for candidate_id, generation in admitted_generations.items():
                     candidate_dir = get_evaluation_directory(os.path.join(current, "candidates"), candidate_id)
@@ -591,6 +741,7 @@ def main() -> int:
                 atomic_json_write(result, current_result_path, allow_nonatomic_fallback=False)
             entry["evaluation"] = {key: result[key] for key in
                                    ("version", "status", "warnings", "evaluated_at")}
+            entry["evaluation"]["language"] = adapter_language
             entry["evaluation"]["recommended_candidate"] = recommendation["recommended"]
             entry["evaluation_candidates"] = get_retained_candidate_records(
                 entry.get("evaluation_candidates", []), recommendation["recommended"],

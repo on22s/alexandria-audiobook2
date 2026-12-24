@@ -680,7 +680,7 @@
   "core.notify.finished-body": "Alexandria に戻って結果を確認してください。",
   "core.notify.incomplete-body-stage-neutral": "レビューの一部が未完了です。再実行して完了してください。",
   "core.notify.incomplete-title": "{task} のレビューが未完了です",
-    "core.notify.request-failed": "通知を要求できませんでした。このサイトのブラウザー権限を確認して再試行してください。",
+  "core.notify.request-failed": "通知を要求できませんでした。このサイトのブラウザー権限を確認して再試行してください。",
   "core.notify.requesting": "通知を要求中…",
   "core.notify.status-default": "任意: タスク完了時にデスクトップ通知を受け取ります。",
   "core.notify.status-denied": "通知がブロックされています。このサイトのブラウザー権限を変更して有効にしてください。",
@@ -6831,5 +6831,16 @@
   "error.voice.delivery_clip_preview_path": "プレビューファイルはデザイナーのプレビューフォルダー内にある必要があります。",
   "error.voice.delivery_clip_seed_unknown": "このデザインした声にはシードが記録されていないため、演技クリップを声に合わせられません。シードを指定したプレビューから声を保存し直してください。",
   "error.voice.delivery_version_reserved": "delivery: で始まるバージョン ID は演技クリップ用に予約されています。",
-  "error.voice.version_not_found": "声のバージョンが見つかりません。"
+  "error.voice.version_not_found": "声のバージョンが見つかりません。",
+  "help.field.vl-language.what": "Voice Lab のデータセットの学習と評価に使う言語です。各データセットの言語を自動で読み取るには「各データセットから取得」のままにし、古いデータセットで検出できない場合は言語を選んでください。",
+  "language.auto": "自動（言語トークンなし）",
+  "training.language.detected": "書き起こしから検出: {language}",
+  "training.language.recorded": "データセットの言語: {language}",
+  "training.language.uncertain": "このデータセットの言語を自動検出できませんでした。開始前に言語を確認してください。",
+  "voicelab.inspect.language-needed": "{count}件で言語指定が必要",
+  "voicelab.language.detected": "データセットの言語: {summary}",
+  "voicelab.language.from-dataset": "各データセットから取得（推奨）",
+  "voicelab.language.label": "学習言語",
+  "voicelab.language.uncertain": "{datasets} の言語を特定できませんでした。学習を実行する前に上で学習言語を選んでください。",
+  "voicelab.language.uncertain-short": "不明"
 }

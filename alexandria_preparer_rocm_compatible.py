@@ -126,6 +126,7 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
+from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
 from alexandria_zip_publication import apply_zip_volume_set
 from alexandria_run_manifest import (
@@ -2010,7 +2011,8 @@ def _annotate_batch(llm, batch_data, alignment, batch_size, timing, stats):
 
 
 def _save_chunk_metadata(item, annotated, character, narrator_style, book_title,
-                         metadata, checkpoint_file, stats, timing, segment_idx, temp_dir):
+                         metadata, checkpoint_file, stats, timing, segment_idx, temp_dir,
+                         language=None):
     """Save audio WAV and write metadata for a single chunk.
     
     Used by both per-chunk and batch annotation modes.
@@ -2073,6 +2075,9 @@ def _save_chunk_metadata(item, annotated, character, narrator_style, book_title,
             entry["narrator_style"] = enriched_style
         if book_title:
             entry["book_title"] = book_title
+        recorded_lang = normalize_language_code(language) if language else None
+        if recorded_lang:
+            entry["language"] = recorded_lang
         metadata.append(entry)
 
         checkpoint_file.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -2192,7 +2197,8 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     source_state=None, source_threshold=0.65, keep_unaligned=False,
                     min_chunk_duration=2.0, min_confidence=0.85, min_snr=15,
                     book_title=None, character=None, narrator_style=None,
-                    batch_size=1, run_identity=None, summary_output=None):
+                    batch_size=1, run_identity=None, summary_output=None,
+                    language=None):
     """Create and annotate chunks with periodic checkpointing and resume support.
 
     audio_24k_source: either a numpy array (in-memory) or a path to a 24kHz WAV file.
@@ -2385,6 +2391,7 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
             _save_chunk_metadata(
                 item, annotated, character, narrator_style, book_title,
                 metadata, checkpoint_file, stats, timing, idx, temp_dir,
+                language=language,
             )
             context.append(item["text"])
         batch_buffer.clear()
@@ -2835,6 +2842,7 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                         annotated, character, narrator_style, book_title,
                         metadata, checkpoint_file, stats, timing,
                         segment_idx, temp_dir,
+                        language=language,
                     )
 
                     chunk_times.append(time.monotonic() - chunk_t0)
@@ -3300,7 +3308,7 @@ def get_training_eligible_chunks(metadata):
     return eligible, mixed, unverifiable
 
 
-def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float = 0.10, zip_max_files: int = 200, unique_speakers: set = None):
+def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float = 0.10, zip_max_files: int = 200, unique_speakers: set = None, language: Optional[str] = None):
     """Bundle annotated chunks and metadata into segmented ZIP files (volumes),
     grouped by speaker, character, and narrator style."""
     temp_dir = "dataset_temp"
@@ -3367,6 +3375,7 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     total_val = 0
     total_vols = 0
 
+    recorded_lang = normalize_language_code(language) if language else None
     new_names = [os.path.basename(path) for _, _, path in planned]
     staged_bytes = 0
     with apply_zip_volume_set(output_path, new_names) as stage:
@@ -3399,6 +3408,8 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
 
                         zip_entry = entry.copy()
                         zip_entry["audio_filepath"] = zip_wav_path
+                        if recorded_lang and not zip_entry.get("language"):
+                            zip_entry["language"] = recorded_lang
 
                         if is_val:
                             val_meta.append(zip_entry)
@@ -4092,12 +4103,17 @@ def main():
                 batch_size=args.batch_size,
                 run_identity=run_identity,
                 summary_output=args.summary_output,
+                language=detected_lang,
             )
             logger.info(f"  Chunks annotated: {len(metadata)}")
             progress.complete()
 
             progress.start("Create output dataset")
-            _create_zip_dataset(metadata, args.output, val_split=args.val_split, zip_max_files=args.zip_max_files, unique_speakers=unique_speakers)
+            _create_zip_dataset(
+                metadata, args.output, val_split=args.val_split,
+                zip_max_files=args.zip_max_files, unique_speakers=unique_speakers,
+                language=detected_lang,
+            )
             progress.complete()
 
             logger.info("✓ Annotation Phase completed successfully.")

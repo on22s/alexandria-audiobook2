@@ -25,6 +25,8 @@ def get_dataset_metadata(path):
                         raise ValueError("text must be a string")
                     if entry.get("ref_audio") is not None and not isinstance(entry["ref_audio"], str):
                         raise ValueError("ref_audio must be a string when supplied")
+                    if entry.get("language") is not None and not isinstance(entry["language"], str):
+                        raise ValueError("language must be a string when supplied")
                 except ValueError as error:
                     raise ValueError(f"metadata.jsonl line {line_number}: {error}") from error
                 entries.append(entry)

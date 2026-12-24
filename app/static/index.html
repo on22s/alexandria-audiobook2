@@ -3937,6 +3937,24 @@
                             <div class="form-check"><input class="form-check-input vl-stage" type="checkbox" id="vl-stage-name" value="name" checked><label class="form-check-label small" for="vl-stage-name"><strong data-i18n="voicelab.stage.name">Name</strong> <span data-i18n="voicelab.stage.name.help">— descriptive slug + rename adapters</span></label></div>
                         </div>
                         <div class="col-md-7">
+                            <div class="mb-2">
+                                <label class="form-label small mb-0" for="vl-language" data-i18n="voicelab.language.label">Training language</label>
+                                <select class="form-select form-select-sm" id="vl-language">
+                                    <option value="" selected data-i18n="voicelab.language.from-dataset">From each dataset (recommended)</option>
+                                    <option value="english" data-i18n="language.english">English</option>
+                                    <option value="chinese" data-i18n="language.chinese">Chinese</option>
+                                    <option value="french" data-i18n="language.french">French</option>
+                                    <option value="german" data-i18n="language.german">German</option>
+                                    <option value="italian" data-i18n="language.italian">Italian</option>
+                                    <option value="japanese" data-i18n="language.japanese">Japanese</option>
+                                    <option value="korean" data-i18n="language.korean">Korean</option>
+                                    <option value="portuguese" data-i18n="language.portuguese">Portuguese</option>
+                                    <option value="russian" data-i18n="language.russian">Russian</option>
+                                    <option value="spanish" data-i18n="language.spanish">Spanish</option>
+                                    <option value="auto" data-i18n="language.auto">Auto (no language token)</option>
+                                </select>
+                                <div id="vl-language-hint" class="form-text small" role="status" aria-live="polite"></div>
+                            </div>
                             <details id="voicelab-tuning" class="workflow-disclosure mb-2"><summary data-i18n="voicelab.tuning.title">Training &amp; evaluation tuning</summary><p class="small mt-2" data-i18n="voicelab.tuning.intro">These values apply to the selected stages even when collapsed.</p>
                             <div class="row g-2">
                                 <div class="col-6 col-lg-3">
@@ -4072,7 +4090,9 @@
                                 <option value="korean" data-i18n="language.korean">Korean</option>
                                 <option value="french" data-i18n="language.french">French</option>
                                 <option value="russian" data-i18n="language.russian">Russian</option>
+                                <option value="auto" data-i18n="language.auto">Auto (no language token)</option>
                             </select>
+                            <div id="lora-language-hint" class="form-text small" role="status" aria-live="polite"></div>
                         </div>
                     </div>
                     <details id="training-tuning" class="workflow-disclosure mb-3">

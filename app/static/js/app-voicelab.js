@@ -117,6 +117,58 @@
         };
 
         let _voicelabInspectRequest = 0;
+
+        function voicelabLanguageLabel(code) {
+            if (!code) { return t('voicelab.language.uncertain-short', 'unknown'); }
+            if (code === 'auto') { return t('language.auto', 'Auto (no language token)'); }
+            const known = {
+                chinese: t('language.chinese', 'Chinese'),
+                english: t('language.english', 'English'),
+                french: t('language.french', 'French'),
+                german: t('language.german', 'German'),
+                italian: t('language.italian', 'Italian'),
+                japanese: t('language.japanese', 'Japanese'),
+                korean: t('language.korean', 'Korean'),
+                portuguese: t('language.portuguese', 'Portuguese'),
+                russian: t('language.russian', 'Russian'),
+                spanish: t('language.spanish', 'Spanish'),
+            };
+            return Object.hasOwn(known, code) ? known[code] : code;
+        }
+
+        function renderVoicelabLanguageSummary(info) {
+            const hint = document.getElementById('vl-language-hint');
+            if (!hint) { return ''; }
+            if (!info || !Array.isArray(info.datasets) || !info.datasets.length) {
+                hint.textContent = '';
+                hint.className = 'form-text small';
+                return '';
+            }
+            const summaryEntries = Object.entries(info.summary || {})
+                .sort((a, b) => a[0].localeCompare(b[0]))
+                .map(([lang, count]) => `${voicelabLanguageLabel(lang)} (${count})`);
+            const uncertain = Array.isArray(info.uncertain) ? info.uncertain : [];
+            if (uncertain.length) {
+                const names = uncertain.slice(0, 3).map(item => item.dataset).join(', ');
+                hint.className = 'form-text small text-warning';
+                hint.textContent = t(
+                    'voicelab.language.uncertain',
+                    'Could not determine the language for {datasets}. Choose a training language above before running Train.',
+                    {datasets: names}
+                );
+            } else if (summaryEntries.length) {
+                hint.className = 'form-text small text-muted';
+                hint.textContent = t(
+                    'voicelab.language.detected',
+                    'Dataset languages: {summary}',
+                    {summary: summaryEntries.join(', ')}
+                );
+            } else {
+                hint.textContent = '';
+                hint.className = 'form-text small';
+            }
+            return summaryEntries.join(', ');
+        }
         window.voicelabInspect = async (runDir = null) => {
             const request = ++_voicelabInspectRequest;
             const el = document.getElementById('vl-inspect');
@@ -130,6 +182,8 @@
                 if (!isCurrent()) { return; }
                 const m = r.manifest || {};
                 const q = r.quality || {};
+                const langSummary = renderVoicelabLanguageSummary(r.languages);
+                const uncertainCount = Array.isArray(r.languages?.uncertain) ? r.languages.uncertain.length : 0;
                 el.innerHTML =
                     `<span class="badge bg-secondary me-1">${escapeHtml(r.narrator_count === 1 ? t('voicelab.inspect.narrators.one', '{count} narrator folder', {count: r.narrator_count}) : t('voicelab.inspect.narrators.many', '{count} narrator folders', {count: r.narrator_count}))}</span>`
                     + (r.deduped_exists
@@ -139,7 +193,9 @@
                     + `<span class="badge bg-secondary me-1">${escapeHtml(t('voicelab.inspect.audited', '{audited} audited · {warnings} warnings', {audited: q.zip_count || 0, warnings: q.warning_clip_count || 0}))}</span>`
                     + `<span class="badge bg-info me-1">${escapeHtml(t('voicelab.inspect.evaluated', '{count} evaluated', {count: m.evaluated || 0}))}</span>`
                     + `<span class="badge bg-primary me-1">${escapeHtml(t('voicelab.inspect.profiled', '{count} profiled', {count: m.profiled || 0}))}</span>`
-                    + `<span class="badge bg-warning text-dark me-1">${escapeHtml(t('voicelab.inspect.unnamed', '{count} unnamed', {count: m.unnamed || 0}))}</span>`;
+                    + `<span class="badge bg-warning text-dark me-1">${escapeHtml(t('voicelab.inspect.unnamed', '{count} unnamed', {count: m.unnamed || 0}))}</span>`
+                    + (langSummary ? `<span class="badge bg-dark me-1">${escapeHtml(langSummary)}</span>` : '')
+                    + (uncertainCount ? `<span class="badge bg-warning text-dark me-1">${escapeHtml(t('voicelab.inspect.language-needed', '{count} need language', {count: uncertainCount}))}</span>` : '');
             } catch (e) {
                 if (!isCurrent()) { return; }
                 renderVoicelabFailureDetails('inspect', describeApiError(e));
@@ -167,10 +223,12 @@
 
         function getVoicelabRequest() {
             const stages = Array.from(document.querySelectorAll('.vl-stage:checked')).map(c => c.value);
+            const languageEl = document.getElementById('vl-language');
             return {
                 zips_dir: document.getElementById('vl-zips_dir').value.trim() || undefined,
                 stages,
                 device: document.getElementById('vl-device').value || undefined,
+                language: (languageEl && languageEl.value) ? languageEl.value : undefined,
                 target_loss: getVoicelabNumber('vl-target-loss', t('voicelab.target-loss.label', 'Target loss')),
                 max_epochs: getVoicelabNumber('vl-max-epochs', t('voicelab.max-epochs.label', 'Max epochs'), true),
                 lora_r: getVoicelabNumber('vl-lora-r', t('voicelab.lora-rank.label', 'LoRA rank'), true),
@@ -199,6 +257,7 @@
             const warnings = report.warnings || [];
             const runtime = report.runtime || {};
             const dataset = report.dataset || {};
+            const langSummary = renderVoicelabLanguageSummary(report.languages);
             el.className = `alert ${blockers.length ? 'alert-danger' : warnings.length ? 'alert-warning' : 'alert-success'} small mb-2`;
             el.style.display = 'block';
             const findings = [...blockers, ...warnings]
@@ -206,6 +265,7 @@
             el.innerHTML = `<strong>${escapeHtml(blockers.length ? t('voicelab.preflight.blocked', 'Preflight: blocked') : t('voicelab.preflight.ready', 'Preflight: ready'))}</strong>`
                 + `<div>${escapeHtml((report.stages || []).map(voicelabStageLabel).join(' → '))}</div>`
                 + `<div>${escapeHtml(t('voicelab.preflight.dataset', '{narrators} narrators · {sources} source ZIPs · {deduped} deduped ZIPs', {narrators: dataset.narrator_count || 0, sources: dataset.zip_count || 0, deduped: dataset.deduped_count || 0}))}</div>`
+                + (langSummary ? `<div>${escapeHtml(t('voicelab.language.detected', 'Dataset languages: {summary}', {summary: langSummary}))}</div>` : '')
                 + `<div>${escapeHtml(t('voicelab.preflight.runtime', '{device} · {vram} GB VRAM free · {disk} GB disk free', {device: runtime.gpu || runtime.device || t('voicelab.preflight.device-unavailable', 'device unavailable'), vram: runtime.free_vram_gb ?? t('voicelab.preflight.unknown', 'unknown'), disk: runtime.free_disk_gb ?? t('voicelab.preflight.unknown', 'unknown')}))}</div>`
                 + (findings ? `<ul class="mb-0 mt-1">${findings}</ul>` : '');
         }

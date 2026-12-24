@@ -57,6 +57,7 @@ from review_startup import (WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text
                             get_safe_error, get_safe_file_name, get_safe_load_error,
                             install_path_free_excepthook, worker_environment)
 from voice_manifest import get_voice_manifest, validate_adapter_registration_id_locked, validate_adapter_training_output, get_resolved_adapter_manifest_rows_locked
+from voicelab_language import resolve_dataset_language, validate_training_language_override
 from adapter_naming_transaction import lock_adapter_naming
 from adapter_publication import get_adapter_publication_recovery_command
 from alexandria_zip_publication import (ensure_zip_archive_readable,
@@ -339,6 +340,29 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         fail(f"reading metadata: {get_safe_error(exc)}")
         return None
 
+    # Resolve language through the single shared dispatcher (Rule 15).
+    try:
+        lang_override = getattr(args, "_resume_language_override", None)
+        if lang_override is None:
+            lang_override = args.language
+        resolution = resolve_dataset_language(dataset_dir, override=lang_override)
+    except (OSError, ValueError) as exc:
+        fail(f"resolving dataset language: {get_safe_error(exc)}")
+        return None
+    if not resolution.is_resolved:
+        reason = resolution.reason or "language could not be determined"
+        fail(
+            f"dataset language is uncertain ({reason}); "
+            "pass --language <name|auto> or record language in metadata.jsonl"
+        )
+        return None
+    training_language = resolution.training_language
+    dataset_language = resolution.dataset_language
+    if resolution.reason:
+        print(f"  Language: {training_language} ({resolution.reason})", flush=True)
+    else:
+        print(f"  Language: {training_language} (source={resolution.source})", flush=True)
+
     # Build command
     command = [
         args.python, "-u", args.train_script,
@@ -350,10 +374,12 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         "--lora_r",      str(args.lora_r),
         "--lora_alpha",  str(args.lora_alpha),
         "--gradient_accumulation_steps", str(args.grad_accum),
-        "--language",    args.language,
+        "--language",    training_language,
         "--target_loss", str(args.target_loss),
         "--candidate_checkpoints", str(getattr(args, "candidate_checkpoints", 0)),
     ]
+    if dataset_language and dataset_language != training_language:
+        command += ["--dataset_language", dataset_language]
     if getattr(args, "device", None):
         command += ["--device", args.device]
 
@@ -443,7 +469,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         shutil.rmtree(dataset_dir, ignore_errors=True)
         print(f"  Cleaned up dataset dir", flush=True)
 
-    return {
+    entry = {
         "id":           adapter_id,
         "name":         dataset_id,
         "dataset_id":   dataset_id,
@@ -458,11 +484,18 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
         "lora_r":       args.lora_r,
         "lr":           args.lr,
         "target_loss":  args.target_loss,
+        "language":     training_meta.get("language", training_language),
         "checkpoint_sha256": training_meta.get("checkpoint_sha256"),
         "evaluation_candidates": training_meta.get("evaluation_candidates", []),
         "evaluation_candidate_skips": training_meta.get("evaluation_candidate_skips", []),
         "created":      time.time(),
     }
+    recorded_dataset_lang = training_meta.get("dataset_language") or (
+        dataset_language if dataset_language != entry["language"] else None
+    )
+    if recorded_dataset_lang:
+        entry["dataset_language"] = recorded_dataset_lang
+    return entry
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -490,7 +523,8 @@ def main() -> int:
     parser.add_argument("--lora_r",      type=int,   default=64,    help="LoRA rank")
     parser.add_argument("--lora_alpha",  type=int,   default=128,   help="LoRA alpha")
     parser.add_argument("--grad_accum",  type=int,   default=4,     help="Gradient accumulation steps")
-    parser.add_argument("--language",    default="english",          help="Language")
+    parser.add_argument("--language",    default=None,
+                        help="Optional language override for every dataset (default: read from each dataset)")
     parser.add_argument("--keep_datasets", action="store_true",
                         help="Don't delete extracted datasets after training")
     parser.add_argument("--candidate_checkpoints", type=int, default=0, choices=range(0, 3),
@@ -500,6 +534,11 @@ def main() -> int:
     parser.add_argument("--dry_run",     action="store_true",
                         help="List what would be trained without running")
     args = parser.parse_args()
+    try:
+        args.language = validate_training_language_override(args.language)
+    except ValueError as error:
+        print(f"ERROR: {error}")
+        return 1
 
     # Find zips
     if not os.path.isdir(args.zips_dir):
@@ -601,14 +640,23 @@ def main() -> int:
                                 raise ValueError('Adapter publication recovery is required: ' + pending)
                             replacement_id = get_fresh_batch_adapter_id(args.models_dir, dataset_id)
                             validate_adapter_registration_id_locked(args.models_dir, replacement_id, load_manifest(args.manifest))
+                            # Pre-update intents lacked 'language' because training always used 'english'.
+                            prior_language = pending_registration['settings'].get('language', 'english')
+                            restart_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
+                            if prior_language:
+                                restart_settings["language"] = prior_language
                             restart_incomplete_batch_registration(args.models_dir, dataset_id, zip_path,
-                                replacement_id, {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss})
+                                replacement_id, restart_settings)
                         adapter_id = replacement_id
                         pending_registration = None
                         args._batch_dataset_path = tempfile.mkdtemp(prefix=dataset_id + '-', dir=args.datasets_dir)
+                        args._resume_language_override = prior_language
                         attempted += 1
                         print(f"[{i:3d}/{len(zips)}] RETRY incomplete training {os.path.basename(zip_path)} (prior artifacts preserved)", flush=True)
-                        result = train_one(zip_path, dataset_id, adapter_id, args)
+                        try:
+                            result = train_one(zip_path, dataset_id, adapter_id, args)
+                        finally:
+                            args._resume_language_override = None
                     else:
                         print(f"[{i:3d}/{len(zips)}] RECOVER registration {os.path.basename(zip_path)}", flush=True)
                 else:
@@ -621,8 +669,15 @@ def main() -> int:
                         continue
                     with lock_adapter_naming(args.models_dir, args.manifest):
                         adapter_id = get_fresh_batch_adapter_id(args.models_dir, dataset_id)
+                        intent_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
+                        try:
+                            planned_lang = resolve_dataset_language(zip_path, override=args.language)
+                            if planned_lang.training_language:
+                                intent_settings["language"] = planned_lang.training_language
+                        except (OSError, ValueError, zipfile.BadZipFile):
+                            pass
                         apply_batch_registration_intent(args.models_dir, dataset_id, adapter_id, zip_path,
-                            {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss},
+                            intent_settings,
                             ownership=BATCH_OWNERSHIP_PROTOCOL if args._batch_task_lease_fd is not None else None)
                     print(f"[{i:3d}/{len(zips)}] TRAIN {os.path.basename(zip_path)}", flush=True)
                     attempted += 1
@@ -652,17 +707,18 @@ def main() -> int:
                         raise ValueError('Adapter publication recovery is required: ' + pending)
                     result = save_batch_registration_entry(args.models_dir, dataset_id, result)
                     get_batch_registration_entry(args.models_dir, dataset_id, zip_path)
+                    expected_row = json.loads(json.dumps(result, ensure_ascii=False))
                     manifest = load_manifest(args.manifest)
                     existing_row = next((row for row in manifest if row.get('id') == result['id']), None)
                     if existing_row is not None:
-                        if any(existing_row.get(key) != value for key, value in result.items()):
+                        if any(existing_row.get(key) != value for key, value in expected_row.items()):
                             raise ValueError('Manifest conflicts with the pending registration entry')
                     else:
                         validate_adapter_registration_id_locked(args.models_dir, result['id'], manifest)
-                        manifest.append(result)
+                        manifest.append(expected_row)
                         save_manifest(args.manifest, manifest)
                     confirmed = next((row for row in load_manifest(args.manifest) if row.get('id') == result['id']), None)
-                    if confirmed is None or any(confirmed.get(key) != value for key, value in result.items()):
+                    if confirmed is None or any(confirmed.get(key) != value for key, value in expected_row.items()):
                         raise ValueError('Manifest read-back did not confirm pending registration')
                     try:
                         clear_batch_registration_intent(args.models_dir, dataset_id, adapter_id)

@@ -1,5 +1,34 @@
         let loraDatasetsRequest = 0;
         let loraModelsRequest = 0;
+        const loraDatasetCatalog = new Map();
+
+        function applyTrainingDatasetLanguage(datasetId) {
+            const langEl = document.getElementById('lora-language');
+            const hintEl = document.getElementById('lora-language-hint');
+            if (!langEl || !hintEl) { return; }
+            const meta = loraDatasetCatalog.get(datasetId);
+            if (!meta) {
+                hintEl.textContent = '';
+                hintEl.className = 'form-text small';
+                return;
+            }
+            if (meta.training_language) {
+                langEl.value = meta.training_language;
+                hintEl.className = 'form-text small text-muted';
+                hintEl.textContent = meta.language_source === 'recorded'
+                    ? t('training.language.recorded', 'Dataset language: {language}', {language: meta.language || meta.training_language})
+                    : t('training.language.detected', 'Detected from transcripts: {language}', {language: meta.language || meta.training_language});
+            } else if (meta.language_source === 'uncertain' || meta.language_source === 'conflict') {
+                hintEl.className = 'form-text small text-warning';
+                hintEl.textContent = t(
+                    'training.language.uncertain',
+                    'Could not detect this dataset’s language automatically. Confirm the language before starting.'
+                );
+            } else {
+                hintEl.textContent = '';
+                hintEl.className = 'form-text small';
+            }
+        }
         function trainingSamplesText(count) {
             return count === 1
                 ? t('training.dataset.samples.one', '{count} sample', {count})
@@ -20,10 +49,14 @@
                 const selectEl = document.getElementById('lora-dataset-select');
 
                 // Update dropdown
+                loraDatasetCatalog.clear();
+                datasets.forEach(d => { loraDatasetCatalog.set(d.dataset_id, d); });
                 const currentVal = selectEl.value;
                 selectEl.innerHTML = `<option value="">${escapeHtml(t('training.dataset.select-empty', '-- Select dataset --'))}</option>` +
                     datasets.map(d => `<option value="${escapeHtml(d.dataset_id)}">${escapeHtml(d.dataset_id)} (${escapeHtml(trainingSamplesText(d.sample_count))})</option>`).join('');
                 if (currentVal) { selectEl.value = currentVal; }
+                selectEl.onchange = () => { applyTrainingDatasetLanguage(selectEl.value); };
+                if (selectEl.value) { applyTrainingDatasetLanguage(selectEl.value); }
 
                 // Update list
                 if (!datasets.length) {
@@ -82,6 +115,7 @@
                 const datasets = await loadLoraDatasets();
                 if (Array.isArray(datasets) && datasets.some(dataset => dataset.dataset_id === result.dataset_id) && select.value === selected) {
                     select.value = result.dataset_id;
+                    applyTrainingDatasetLanguage(result.dataset_id);
                     status.textContent = t('training.dataset.upload.selected', 'Dataset "{name}" uploaded and selected for training.', {name: result.dataset_id});
                 } else {
                     status.textContent = t('training.dataset.upload.unselected', 'Dataset "{name}" uploaded. Review the dataset list and select it when you are ready to train.', {name: result.dataset_id});

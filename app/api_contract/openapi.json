@@ -7267,6 +7267,17 @@
             ],
             "title": "Device"
           },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
           "lora_r": {
             "default": 64,
             "maximum": 1024.0,

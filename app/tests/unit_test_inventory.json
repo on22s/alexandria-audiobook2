@@ -26305,6 +26305,22 @@
     "tests.test_voicelab_inspect_identity_js.VoicelabInspectIdentityJsTests.test_edit_without_new_request_suppresses_stale_result_and_explicit_run_root_is_retained"
     , "tests.test_voicelab_inspect_identity_js.VoicelabInspectIdentityJsTests.test_old_success_or_error_cannot_overwrite_new_directory_or_same_directory_request"
   ]
+  , "test_voicelab_language": [
+    "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_mixed_language_folder_trains_each_narrator_in_its_own_language"
+    , "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_pre_update_incomplete_intent_resumes_as_english"
+    , "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_uncertain_legacy_zip_refuses_silent_english_fallback_unless_overridden"
+    , "tests.test_voicelab_language.EvaluateLoraLanguageTests.test_multilingual_and_not_tested_evaluation_and_english_parity"
+    , "tests.test_voicelab_language.PreparerAndDedupLanguageTests.test_preparer_records_language_in_zip_and_dedup_preserves_it"
+    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_real_voicelab_and_training_page_js_show_and_change_language"
+    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_training_tab_routes_expose_dataset_language_and_validate_training_language"
+    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_voicelab_inspect_preflight_and_commands_enforce_language"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_normalization_and_training_language_mapping"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_probes_exist_and_are_distinct_for_all_ten_qwen_languages"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_recorded_language_always_wins_and_unsupported_never_scores_english"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_supported_languages_normalize_and_resolve_to_matching_probes"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_recorded_language_conflict_is_refused"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_transcript_detection_identifies_all_ten_languages_and_refuses_ambiguous"
+  ]
   , "test_voicelab_log_render_js": [
     "tests.test_voicelab_log_render_js.VoicelabLogRenderJsTests.test_correction_truncation_new_run_and_reattachment_replace_old_text"
     , "tests.test_voicelab_log_render_js.VoicelabLogRenderJsTests.test_long_log_appends_only_suffix_and_unchanged_ticks_do_not_write"

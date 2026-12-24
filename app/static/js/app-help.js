@@ -318,6 +318,7 @@
             'vl-stage-evaluate': {what: 'Generate fixed evaluation probes and report speaker-similarity, silence and clipping warnings.'},
             'vl-stage-profile': {what: 'Build acoustic and LLM descriptions of the voices.'},
             'vl-stage-name': {what: 'Create descriptive voice names and, when enabled below, rename the adapters.'},
+            'vl-language': {what: 'Language used when training and evaluating Voice Lab datasets. Leave on From each dataset to read each dataset’s own language, or choose a language when an older dataset cannot be detected.'},
             'vl-device': {what: 'Device requested for pipeline model work: automatic selection, CUDA or CPU.'},
             'vl-target-loss': {what: 'Stop training early when average training loss reaches this target or lower. Loss alone does not establish voice quality.'},
             'vl-max-epochs': {what: 'Maximum number of passes through each voice dataset before training stops.'},

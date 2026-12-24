@@ -36,7 +36,20 @@
       "all": "machine-draft",
       "safety": "not-reviewed"
     },
-    "reviewers": []
+    "reviewers": [],
+    "needs_separate_reader_review": [
+      "help.field.vl-language.what",
+      "language.auto",
+      "training.language.detected",
+      "training.language.recorded",
+      "training.language.uncertain",
+      "voicelab.inspect.language-needed",
+      "voicelab.language.detected",
+      "voicelab.language.from-dataset",
+      "voicelab.language.label",
+      "voicelab.language.uncertain",
+      "voicelab.language.uncertain-short"
+    ]
   },
   "abs.config.restored": "已恢复保存的服务器（{url}）。API 密钥{key}。",
   "abs.deliveries.accepted": "上传已接受；请验证投递",
@@ -680,7 +693,7 @@
   "core.notify.finished-body": "切回 Alexandria 查看结果。",
   "core.notify.incomplete-body-stage-neutral": "部分审校工作仍未完成，请重新运行以完成。",
   "core.notify.incomplete-title": "{task} 审校未完成",
-    "core.notify.request-failed": "无法请求通知。请检查此站点的浏览器权限，然后重试。",
+  "core.notify.request-failed": "无法请求通知。请检查此站点的浏览器权限，然后重试。",
   "core.notify.requesting": "正在请求通知…",
   "core.notify.status-default": "可选：在任务完成时接收桌面更新。",
   "core.notify.status-denied": "通知已被阻止。请更改此站点的浏览器权限以启用它们。",
@@ -6831,5 +6844,16 @@
   "error.voice.delivery_clip_preview_path": "预览文件必须位于设计器的预览文件夹中。",
   "error.voice.delivery_clip_seed_unknown": "此设计声音没有记录种子，因此其演绎片段无法与之匹配。请从指定种子的预览重新保存该声音。",
   "error.voice.delivery_version_reserved": "以 delivery: 开头的版本 ID 保留给演绎片段使用。",
-  "error.voice.version_not_found": "未找到声音版本。"
+  "error.voice.version_not_found": "未找到声音版本。",
+  "help.field.vl-language.what": "用于训练和评估 Voice Lab 数据集的语言。保持“按各数据集确定”以读取每个数据集自带的语言；若旧数据集无法自动识别，请在此手动选择语言。",
+  "language.auto": "自动（不使用语言标记）",
+  "training.language.detected": "根据转写文本检测到：{language}",
+  "training.language.recorded": "数据集语言：{language}",
+  "training.language.uncertain": "无法自动识别该数据集的语言。开始前请先确认语言。",
+  "voicelab.inspect.language-needed": "{count} 个需要指定语言",
+  "voicelab.language.detected": "数据集语言：{summary}",
+  "voicelab.language.from-dataset": "按各数据集确定（推荐）",
+  "voicelab.language.label": "训练语言",
+  "voicelab.language.uncertain": "无法确定 {datasets} 的语言。运行训练前，请先在上方选择训练语言。",
+  "voicelab.language.uncertain-short": "未知"
 }

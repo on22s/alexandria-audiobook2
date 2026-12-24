@@ -194,6 +194,9 @@ def get_training_checkpoint_metadata(args, samples, ref_audio_path, ref_sample_t
         **get_code_lineage(),
         **(base_metadata or {}),
     }
+    dataset_lang = getattr(args, "dataset_language", None)
+    if dataset_lang and dataset_lang != args.language:
+        meta["dataset_language"] = dataset_lang
     return meta
 
 
@@ -317,6 +320,8 @@ def parse_args():
                         help="Device: auto, cpu, cuda, cuda:N, mps, rocm, or hip")
     parser.add_argument("--language", default="english",
                         help="Language for codec prefix token (english, chinese, korean, japanese, etc.)")
+    parser.add_argument("--dataset_language", default=None,
+                        help="Recorded narrator language when different from --language (e.g. 'pl' with --language auto)")
     parser.add_argument("--max_audio_seconds", type=float, default=30.0,
                         help="Maximum audio duration in seconds (longer clips are skipped)")
     parser.add_argument("--target_loss", type=float, default=None,

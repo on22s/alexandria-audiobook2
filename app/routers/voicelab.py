@@ -9,6 +9,7 @@ import subprocess
 import sys
 import datetime
 import time
+import zipfile
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -49,6 +50,11 @@ from device_utils import get_cuda_device_index, normalize_device
 from review_startup import get_exception_evidence, get_path_free_text, get_safe_error
 from training_preflight import get_training_vram_error, get_training_disk_error
 from utils import atomic_json_write, file_lock, safe_load_json
+from voicelab_language import (
+    QWEN_TRAINING_LANGUAGES,
+    resolve_dataset_language,
+    validate_training_language_override,
+)
 from voicelab_settings import get_profiler_paths, get_voice_lab_script_path
 from run_history import list_runs, update_run
 from runtime_info import get_runtime_info
@@ -151,6 +157,7 @@ class VoiceLabRequest(BaseModel):
     zips_dir: Optional[str] = None                 # narrator-subfolder root; default from config
     stages: List[str] = Field(default=list(VOICELAB_STAGES), max_length=6)
     device: Optional[Literal["auto", "cpu", "cuda", "mps", "rocm", "hip"]] = None
+    language: Optional[str] = None                 # optional override; None = read from each dataset
     target_loss: float = Field(4.15, gt=0, le=100)
     max_epochs: int = Field(6, ge=1, le=100)
     lora_r: int = Field(64, ge=1, le=1024)
@@ -164,6 +171,11 @@ class VoiceLabRequest(BaseModel):
     @classmethod
     def normalize_requested_device(cls, value):
         return normalize_device(value) if value is not None else None
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def normalize_requested_language(cls, value):
+        return validate_training_language_override(value)
 
 
 def _probe_llama_cpp(rocm_python: str) -> tuple[bool, str | None]:
@@ -274,6 +286,50 @@ def get_voicelab_zip_files(folder: str) -> list[str]:
     """List regular dataset archives for inspection and stage admission."""
     return [name for name in os.listdir(folder)
             if name.lower().endswith(".zip") and os.path.isfile(os.path.join(folder, name))]
+
+
+def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True,
+                                override: Optional[str] = None) -> dict:
+    """Resolve dataset languages for valid ZIP archives in one Voice Lab root."""
+    targets: list[tuple[str, str]] = []
+    if zips_dir and os.path.isdir(zips_dir):
+        deduped = os.path.join(zips_dir, "_deduped")
+        deduped_zips = sorted(get_voicelab_zip_files(deduped)) if os.path.isdir(deduped) else []
+        if prefer_deduped and deduped_zips:
+            targets.extend((name, os.path.join(deduped, name)) for name in deduped_zips)
+        else:
+            for folder_name in sorted(os.listdir(zips_dir)):
+                folder = os.path.join(zips_dir, folder_name)
+                if folder_name.startswith("_") or not os.path.isdir(folder):
+                    continue
+                for name in sorted(get_voicelab_zip_files(folder)):
+                    targets.append((f"{folder_name}/{name}", os.path.join(folder, name)))
+            if not targets and deduped_zips:
+                targets.extend((name, os.path.join(deduped, name)) for name in deduped_zips)
+
+    datasets = []
+    summary: dict[str, int] = {}
+    uncertain = []
+    for label, path in targets:
+        try:
+            resolution = resolve_dataset_language(path, override=override)
+        except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            # Non-ZIP or unreadable archives are reported by archive preflight.
+            continue
+        item = {"dataset": label, **resolution.to_dict()}
+        datasets.append(item)
+        if resolution.is_resolved:
+            key = resolution.dataset_language or resolution.training_language or "auto"
+            summary[key] = summary.get(key, 0) + 1
+        else:
+            uncertain.append(item)
+    return {
+        "override": override,
+        "supported": list(QWEN_TRAINING_LANGUAGES),
+        "datasets": datasets,
+        "summary": summary,
+        "uncertain": uncertain,
+    }
 
 
 def get_voicelab_file_identity(path: str):
@@ -407,6 +463,25 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
     if request.candidate_checkpoints and request.max_epochs == 1:
         finding(warnings, "candidate_duplicate", "A one-epoch candidate will match production and be discarded.")
 
+    language_info = (
+        _inspect_voicelab_languages(
+            zips_dir,
+            prefer_deduped="dedup" not in stages,
+            override=request.language,
+        )
+        if ("train" in stages and os.path.isdir(zips_dir))
+        else {"override": request.language, "supported": list(QWEN_TRAINING_LANGUAGES),
+              "datasets": [], "summary": {}, "uncertain": []}
+    )
+    if "train" in stages and language_info["uncertain"] and not request.language:
+        names = ", ".join(item["dataset"] for item in language_info["uncertain"][:3])
+        extra = f" (+{len(language_info['uncertain']) - 3} more)" if len(language_info["uncertain"]) > 3 else ""
+        finding(
+            blockers,
+            "language_uncertain",
+            f"Could not determine language for {names}{extra}. Choose a language on the Voice Lab page before starting.",
+        )
+
     stable = {"stages": stages, "zips_dir": zips_dir, "narrators": narrator_count,
               "rocm_python": rocm if needs_rocm else None,
               "zips": zip_count, "deduped": deduped_count, "interpreter_ok": interpreter_ok,
@@ -420,12 +495,16 @@ def _build_voicelab_preflight(request: VoiceLabRequest, cfg: dict) -> dict:
               "profiler_command": (_build_profiler_command(
                   rocm, profiler_model, cfg.get("epub_dirs") or [], request.device)
                   if "profile" in stages else None),
+              "language": request.language,
+              "dataset_languages": [(item["dataset"], item["training_language"], item["source"])
+                                    for item in language_info["datasets"]],
               "settings": [requested_device, request.target_loss, request.max_epochs,
                            request.lora_r, request.candidate_checkpoints, request.name_apply,
                            request.name_overwrite]}
     preflight_id = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:20]
     return {"preflight_id": preflight_id, "ready": not blockers, "stages": stages,
             "blockers": blockers, "warnings": warnings,
+            "languages": language_info,
             "dataset": {"narrator_count": narrator_count, "zip_count": zip_count,
                         "deduped_count": deduped_count},
             "runtime": {"interpreter_configured": interpreter_ok, "python": probe.get("python"),
@@ -796,12 +875,15 @@ async def voicelab_inspect(zips_dir: Optional[str] = None):
                   if e.get("zip_source") and e.get("dataset_id") and not is_adapter_named(e))
     profiled = sum(1 for e in manifest if e.get("voice_profile"))
 
+    language_info = _inspect_voicelab_languages(root, prefer_deduped=bool(deduped_zips))
+
     return {
         "zips_dir": root,
         "narrator_count": len(narrators),
         "narrators": narrators,
         "deduped_exists": os.path.isdir(deduped_dir),
         "deduped_count": len(deduped_zips),
+        "languages": language_info,
         "quality": {"zip_count": quality_summary.get("zip_count", 0),
                     "warning_clip_count": quality_summary.get("warning_clip_count", 0)},
         "manifest": {"trained": trained, "evaluated": evaluated,
@@ -852,6 +934,8 @@ def _voicelab_build_commands(req: VoiceLabRequest, cfg: dict, zips_dir: str):
                "--max_epochs", str(req.max_epochs),
                "--lora_r", str(req.lora_r)]
         cmd += ["--candidate_checkpoints", str(req.candidate_checkpoints)]
+        if req.language:
+            cmd += ["--language", req.language]
         if req.device:
             cmd += ["--device", req.device]
         steps.append(("train", cmd, ROOT_DIR, rocm_env))

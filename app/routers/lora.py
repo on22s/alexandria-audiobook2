@@ -69,6 +69,13 @@ from lora_evidence import (get_evidence_error, get_tts_model_settings,
                            get_engine_lora_serving_identity, get_evaluation_serving_identity_error)
 from train_lora import DEFAULT_LEARNING_RATE
 from utils import atomic_json_write, file_lock, get_unique_id, is_path_inside, secure_filename
+from voicelab_language import (
+    PROBES_BY_LANGUAGE,
+    get_evaluation_synthesis_settings,
+    resolve_adapter_language,
+    resolve_dataset_language,
+    validate_training_language_override,
+)
 from voice_manifest import get_resolved_adapter_path_locked, validate_adapter_name, get_adapter_asset_snapshot, get_adapter_identity_ids_locked, get_resolved_adapter_ids, validate_adapter_registration_id_locked, get_resolved_adapter_manifest_rows_locked, get_adapter_manifest_rows, get_adapter_identity_read_recovery_command
 from runtime_info import get_runtime_info
 import evaluation_reviews
@@ -200,6 +207,12 @@ class LoraTrainingRequest(BaseModel):
     lora_alpha: int = Field(default=128, ge=1, le=4096)
     gradient_accumulation_steps: int = Field(default=8, ge=1, le=1024)
     language: str = "english"
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def validate_training_language(cls, value):
+        validated = validate_training_language_override(value)
+        return validated or "english"
 
 class LoraTestRequest(BaseModel):
     adapter_id: str
@@ -343,6 +356,9 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
         settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
         serving_identity = get_engine_lora_serving_identity(
             getattr(project_manager, "engine", None), settings)
+    adapter_lang = resolve_adapter_language(adapter_dir, entry)
+    if adapter_lang.is_resolved:
+        settings = get_evaluation_synthesis_settings({"tts": settings}, adapter_lang.dataset_language or adapter_lang.training_language)
     stored_evaluation = stored_evaluation if isinstance(stored_evaluation, dict) else {}
     serving_error = get_evaluation_serving_identity_error(
         stored_evaluation, serving_identity)
@@ -448,7 +464,13 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
         os.path.join(adapter_dir, "evaluation.json"))
     candidate_result = _load_comparison_evaluation(
         os.path.join(candidate_dir, "evaluation.json"))
-    synthesis_settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
+    base_config = load_app_config(CONFIG_PATH)
+    adapter_lang = resolve_adapter_language(adapter_dir, entry)
+    synthesis_settings = (
+        get_evaluation_synthesis_settings(base_config, adapter_lang.dataset_language or adapter_lang.training_language)
+        if adapter_lang.is_resolved
+        else get_tts_model_settings(base_config)
+    )
     for result, checkpoint_dir in ((production_result, adapter_dir),
                                    (candidate_result, candidate_dir)):
         try:
@@ -799,8 +821,13 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
             if valid_sample_count == 0:
                 raise HTTPException(status_code=400, detail="Dataset contains no usable training audio.")
 
+            lang_res = resolve_dataset_language(entries)
             return {"status": "uploaded", "dataset_id": dataset_name,
-                    "sample_count": valid_sample_count, "metadata_count": sample_count}
+                    "sample_count": valid_sample_count, "metadata_count": sample_count,
+                    "language": lang_res.dataset_language,
+                    "training_language": lang_res.training_language,
+                    "language_source": lang_res.source,
+                    "language_reason": lang_res.reason}
 
         def _publish_dataset_upload():
             try:
@@ -847,7 +874,18 @@ def get_lora_datasets():
         except FileNotFoundError:
             # No metadata yet, or it vanished mid-listing (concurrent delete).
             pass
-        datasets.append({"dataset_id": name, "sample_count": sample_count})
+        lang_info = {}
+        try:
+            lang_res = resolve_dataset_language(dataset_dir)
+            lang_info = {
+                "language": lang_res.dataset_language,
+                "training_language": lang_res.training_language,
+                "language_source": lang_res.source,
+                "language_reason": lang_res.reason,
+            }
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            pass
+        datasets.append({"dataset_id": name, "sample_count": sample_count, **lang_info})
     return datasets
 
 def get_lora_dataset_path(dataset_id):
@@ -973,7 +1011,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
                     _require_cli_publication_recovered(LORA_MODELS_DIR)
                     manifest = _load_manifest(LORA_MODELS_MANIFEST)
                     validate_adapter_registration_id_locked(LORA_MODELS_DIR, adapter_id, manifest)
-                    manifest.append({
+                    manifest_entry = {
                         "id": adapter_id,
                         "name": request.name,
                         "dataset_id": request.dataset_id,
@@ -982,12 +1020,16 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
                         "sample_count": meta.get("num_samples"),
                         "lora_r": meta.get("lora_r"),
                         "lr": meta.get("lr"),
+                        "language": meta.get("language", request.language),
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
                         "evaluation_candidates": meta.get("evaluation_candidates", []),
                         "evaluation_candidate_skips": meta.get(
                             "evaluation_candidate_skips", []),
                         "created": time.time(),
-                    })
+                    }
+                    if meta.get("dataset_language"):
+                        manifest_entry["dataset_language"] = meta["dataset_language"]
+                    manifest.append(manifest_entry)
                     _save_manifest(LORA_MODELS_MANIFEST, manifest)
                 logger.info(f"LoRA adapter registered: {adapter_id}")
                 state["status"] = "done"
@@ -1054,6 +1096,12 @@ def ensure_lora_models():
         else:
             with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
                 adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], False)
+                if not m.get("language") and os.path.isdir(adapter_dir):
+                    adapter_lang = resolve_adapter_language(adapter_dir, m)
+                    if adapter_lang.training_language:
+                        m["language"] = adapter_lang.training_language
+                    if adapter_lang.dataset_language and adapter_lang.dataset_language != m.get("language"):
+                        m["dataset_language"] = adapter_lang.dataset_language
                 preview_path = os.path.join(adapter_dir, "preview_sample.wav")
                 m["preview_audio_url"] = f"{url_prefix}/preview_sample.wav" if os.path.exists(preview_path) else None
                 journal = _get_checkpoint_swap_journal(adapter_dir)
@@ -1581,10 +1629,17 @@ def ensure_lora_preview_audio(adapter_id):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_preview_": voice_data}
+        adapter_lang = resolve_adapter_language(adapter_dir, entry)
+        preview_lang = adapter_lang.dataset_language or adapter_lang.training_language
+        preview_text = (
+            PROBES_BY_LANGUAGE[preview_lang][0][1]
+            if preview_lang and preview_lang != "english" and preview_lang in PROBES_BY_LANGUAGE
+            else LORA_PREVIEW_TEXT
+        )
         with tempfile.TemporaryDirectory(prefix=".preview_", dir=BUILTIN_LORA_DIR if is_builtin else LORA_MODELS_DIR) as staging:
             staging_path = os.path.join(staging, "preview_sample.wav")
             engine.generate_voice(
-                text=LORA_PREVIEW_TEXT,
+                text=preview_text,
                 instruct_text="",
                 speaker="_lora_preview_",
                 voice_config=voice_config,
