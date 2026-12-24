@@ -1376,7 +1376,7 @@ def is_book_state_admitted(data_dir):
                for scope in _held_books.get())
 
 
-def _has_book_transaction(root):
+def has_book_transaction(root):
     return any(_has_book_entry(root, name) for name in (JOURNAL, *_BOOK_INTENTS))
 
 
@@ -1400,7 +1400,7 @@ def reuse_book_state(data_dir, timeout=10, *, recover=True):
     """
     root, _identity = _direct_book_root(data_dir)
     if is_book_state_admitted(root):
-        if _has_book_transaction(root):
+        if has_book_transaction(root):
             raise ValueError('Book transaction must finish before reusing its state.')
         yield root
     else:
@@ -4284,7 +4284,7 @@ def recover_book_state_locked(data_dir, *, cancel_check=None,
         if root != expected_root or root_identity != tuple(expected_root_identity):
             raise ValueError('Book root changed during admission; alias scope no longer matches')
     journal = root / JOURNAL
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         _complete_interrupted_quarantines(root, root_identity)
         return False
     if _resolve_book_commit_intent(root, root_identity, cancel_check):
@@ -5114,7 +5114,7 @@ def _complete_interrupted_quarantine(root, directory, root_identity):
                 & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or [moved_info.st_dev, moved_info.st_ino] != identity):
             return
-    if _has_book_transaction(root):
+    if has_book_transaction(root):
         return
     if not _is_admitted_root_unchanged(root, root_identity):
         return
@@ -5297,7 +5297,7 @@ def quarantine_book_state_locked(root, root_identity):
     transaction is pending; ValueError when the journal or workspace cannot be
     quarantined safely (inspect reports why)."""
     root = Path(root)
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         return False
     if any(_is_book_workspace_present(root / name) for name in _BOOK_INTENTS):
         raise BookJournalPublicationUncertain(
@@ -5321,7 +5321,7 @@ def migrate_legacy_book_state_locked(root, root_identity):
     is deleted. -> False when no journal is pending; ValueError naming the
     mismatched rows otherwise."""
     root = Path(root)
-    if not _has_book_transaction(root):
+    if not has_book_transaction(root):
         return False
     if not _quarantine_book_transaction(
             root, root_identity,
@@ -5388,7 +5388,7 @@ def get_book_journal_diagnostic(root):
     root = Path(root)
     journal = root / JOURNAL
     try:
-        if not _has_book_transaction(root):
+        if not has_book_transaction(root):
             return 'absent', None
         if not _is_book_workspace_present(journal):
             _get_completed_dispatch_proof(root)
@@ -5519,7 +5519,7 @@ def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                             load_active_rows=_load_active_rows if active_token is not None else None)
                 except (OSError, ValueError, RecursionError) as error:
                     logger.warning('Retired take history recovery: %s', error)
-        elif _has_book_transaction(root):
+        elif has_book_transaction(root):
             if get_book_journal_status(root) == 'legacy':
                 raise BookJournalMigrationRequired(
                     'Legacy active-book transaction requires explicit recovery inspection')
@@ -5786,7 +5786,7 @@ def ensure_saved_book_state(data_dir, scripts_dir, timeout=10, *, recover=True, 
         root = Path(data_dir)
         child = Path(scripts_dir)
         if (os.path.normcase(os.path.realpath(child.parent)) == os.path.normcase(os.path.realpath(root))
-                and _has_book_transaction(root)):
+                and has_book_transaction(root)):
             raise ActiveBookFirstError('Active-book recovery is required before accessing saved books.')
         yield
 
@@ -5814,7 +5814,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
     if dispatch_claim is not None and on_commit is None:
         raise ValueError('A worker handoff requires a publication callback')
     root, root_identity = _book_operation_root(data_dir)
-    if _has_book_transaction(root):
+    if has_book_transaction(root):
         raise ValueError('Recover the pending book transaction first')
     operations = list(replacements.items()) + [(name, None) for name in removals]
     streams = [value for _, value in operations if isinstance(value, BookStateStream)]
@@ -6965,13 +6965,10 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                 if receipt_bytes is not None:
                     replacements[PUBLICATIONS_FILE] = receipt_bytes
                 removals = ([] if keep_companions else list(companions)) + list(chunk_removals)
-                staged_retired = None
-                if not same_bytes and retired_rows:
-                    from audio_take_history import AudioTakeHistory
-                    staged_retired = AudioTakeHistory(data_dir).stage_retired_takes(
-                        retired_rows, previous_token,
-                        book_label=previous_book_label, reason='source_change')
-                try:
+                from audio_take_history import preserve_retired_takes
+                with preserve_retired_takes(
+                        data_dir, None if same_bytes else retired_rows, previous_token,
+                        book_label=previous_book_label, reason='source_change'):
                     if before_publication is not None:
                         before_publication()
                     if replacements or removals:
@@ -6979,16 +6976,6 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                             {'state.json': state_bytes, **replacements}, removals)
                     else:
                         save_adapter_publication_bytes(str(state_path), state_bytes)
-                except BaseException:
-                    if staged_retired is not None:
-                        staged_retired.abort()
-                    raise
-                if staged_retired is not None:
-                    try:
-                        staged_retired.commit()
-                    except (OSError, ValueError):
-                        logging.getLogger(__name__).warning(
-                            'Unable to commit staged retired takes after book input selection.')
                 return get_book_operation_token(data_dir)
             if journal_exists or snapshot_exists:
                 # A standalone snapshot belongs to the source being replaced

@@ -828,7 +828,7 @@ def _load_script_sync(request: ScriptLoadRequest):
                 prior_book_label = get_book_operation_identity(DATA_DIR, state=state)[1] or ''
                 prior_retired_rows = ProjectManager(
                     DATA_DIR, create_audio_dir=False)._get_saved_chunks_locked()
-            except (OSError, ValueError, RecursionError):
+            except (FileNotFoundError, ValueError, RecursionError):
                 prior_book_token = None
                 prior_retired_rows = []
         state.update(active_book_id=book_id, input_file_path=src,
@@ -915,28 +915,12 @@ def _load_script_sync(request: ScriptLoadRequest):
             removals.append(VOICE_CONFIG_PATH)
         if len(replacements['state.json']) > 4 * 1024**2:
             _refuse_inspection('Loaded book state exceeds the readable bound; existing files were preserved.')
-        staged_retired = None
-        if prior_book_token and prior_retired_rows:
-            try:
-                from audio_take_history import AudioTakeHistory
-                staged_retired = AudioTakeHistory(DATA_DIR).stage_retired_takes(
-                    prior_retired_rows, prior_book_token,
-                    book_label=prior_book_label, reason='book_load')
-            except (OSError, ValueError, RecursionError):
-                _refuse_inspection('Unable to preserve retired takes before loading the saved book; existing files were preserved.')
-        try:
+        from audio_take_history import preserve_retired_takes
+        with preserve_retired_takes(DATA_DIR, prior_retired_rows if prior_book_token else None, prior_book_token,
+                                    book_label=prior_book_label, reason='book_load'):
             apply_book_state_locked(DATA_DIR, replacements,
                                     [os.path.relpath(path, DATA_DIR) for path in removals],
                                     restore_export_receipts=prior_state_valid and _ledger_raw is not None)
-        except BaseException:
-            if staged_retired is not None:
-                staged_retired.abort()
-            raise
-        if staged_retired is not None:
-            try:
-                staged_retired.commit()
-            except (OSError, ValueError):
-                logger.warning("Unable to commit staged retired takes after loading script '%s'.", request.name)
         if discard_another_book_proposals:
             _discard_another_book_proposals()
         # Identity seam for the loading tab (DS3074): derive the response

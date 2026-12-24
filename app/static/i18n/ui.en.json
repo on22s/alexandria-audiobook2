@@ -1767,6 +1767,8 @@
   "error.file.path_too_long": "A file that the app must write would have a path of {length} characters. This system allows {limit}. Use a shorter name, or move the app to a folder with a shorter path.",
   "error.file.path_too_long_unnamed": "A file name or folder path is too long for this system. Use a shorter name, or move the app to a folder with a shorter path.",
   "error.file.read_only": "{name} is read-only. Clear \"Read-only\" in the properties of the file, then try again.",
+  "error.file.take_copy": "Alexandria could not copy the finished recording {name}, so it stopped before it changed the book. Nothing was lost. Check the disk and its free space, then try again. If the same recording fails again, move that file out of the Alexandria folder, then try again.",
+  "error.file.takes_copy": "Alexandria could not copy the finished recordings of the open book, so it stopped before it changed the book. Nothing was lost. Check the disk and its free space, then try again.",
   "error.generation.delivery_clips_unusable": "Delivery clips cannot be used on {lines}. Fix the clip or clear these assignments, then generate again.",
   "error.generation.no_input": "No input file selected",
   "error.generation.no_recovery": "No failed or incomplete three-pass generation is available to resume.",

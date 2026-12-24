@@ -11847,6 +11847,22 @@
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_unproven_or_damaged_or_mismatched_generating_chunks_stay_pending"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_valid_audio_must_still_pass_decoder_even_when_receipt_is_present"
   ]
+  , "test_issue_3956_takes_survive_switch_error": [
+    "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_copy_that_differs_from_the_take_stops_the_switch"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_damaged_history_folder_stops_the_switch_too"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_full_disk_is_named_as_such"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_hard_linked_take_is_copied_too"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_line_list_that_cannot_be_read_stops_the_switch"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_take_that_another_windows_program_holds_is_named_as_in_use"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_a_take_that_cannot_be_read_stops_the_switch_and_is_named"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_an_error_at_any_call_keeps_every_take_when_a_saved_book_is_loaded"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_an_error_at_any_call_keeps_every_take_when_a_script_is_published"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_an_error_at_any_call_keeps_every_take_when_a_source_is_opened"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchErrorTests.test_both_routes_tell_the_user_which_take_it_was"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchStaysTheSameTests.test_a_damaged_line_list_can_still_be_left_behind"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchStaysTheSameTests.test_a_missing_or_broken_recording_does_not_stop_the_switch"
+    , "tests.test_issue_3956_takes_survive_switch_error.SwitchStaysTheSameTests.test_a_refused_switch_leaves_no_copy_behind"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

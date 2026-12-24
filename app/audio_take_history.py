@@ -18,6 +18,7 @@ import uuid
 from adapter_publication import sync_adapter_directory
 from audio_generation_owner import AudioGenerationCancelled
 from audio_validation import GeneratedAudioError, validate_wav_container
+from file_access import TakeCopyError
 from utils import file_lock
 from take_metadata_pool import compact_metadata, expand_metadata
 
@@ -106,6 +107,14 @@ class TakeAudioOutsideSnapshotBounds(ValueError):
     """Valid output may be ineligible for bounded optional take evidence."""
 
 
+class TakeFileChangedError(ValueError):
+    """A file changed while it was read, so what was read is not the take."""
+
+
+def _is_missing_file_error(error):
+    return isinstance(error, (FileNotFoundError, NotADirectoryError))
+
+
 def _encode(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True,
                       separators=(',', ':'), allow_nan=False).encode('ascii')
@@ -176,7 +185,7 @@ def _open_regular(path, root, limit, *, allow_empty=False, opener=None,
     try:
         fd = stream.fileno()
         if _version(os.fstat(fd)) != _version(before):
-            raise ValueError((file_description or 'Take') + ' file changed while opening.')
+            raise TakeFileChangedError((file_description or 'Take') + ' file changed while opening.')
         return stream, before
     except BaseException:
         stream.close()
@@ -564,7 +573,11 @@ class AudioTakeHistory:
         return None, None
 
     def stage_retired_takes(self, rows, book_token, *, book_label='', reason='book_change'):
-        """Stage a fsynced read-only retired-take bundle in .pending-<id> before commit."""
+        """Stage a fsynced read-only retired-take bundle in .pending-<id> before commit.
+
+        TakeCopyError if a take that is there could not be copied (#3956). A
+        missing file, a file without playable audio and a take above the limits
+        are left out with a warning: there is nothing to copy, or no try helps."""
         if type(book_token) is not str or not _DIGEST.fullmatch(book_token):
             raise ValueError('Invalid retired take book token.')
         candidates = []
@@ -583,12 +596,13 @@ class AudioTakeHistory:
         bundle_id = f'{int(created * 1_000_000):016x}{uuid.uuid4().hex[:16]}'
         safe_label = str(book_label or '')[:256]
         safe_reason = str(reason or 'book_change')[:64]
-        with self._retired_lock():
+        log, current = logging.getLogger(__name__), None
+        with _explain_take_copy_errors((OSError, TakeFileChangedError), lambda: current), self._retired_lock():
             staging = self.retired_directory / f'.pending-{bundle_id}'
             _ensure_plain_path(staging, self.root)
             staging.mkdir()
             try:
-                records = []
+                records, seen = [], 0
                 total_bytes = 0
                 skeleton = dict(
                     version=1, bundle_id=bundle_id, read_only=True, created=created,
@@ -599,50 +613,56 @@ class AudioTakeHistory:
                 for row in candidates:
                     if len(records) >= MAX_RECORDS:
                         break
-                    rel_audio = row['audio_path']
+                    rel_audio = current = row['audio_path']
                     suffix = Path(rel_audio).suffix.lower()
                     source_path = self.root / rel_audio
                     try:
-                        stream, info = _open_regular(source_path, self.root, MAX_AUDIO_BYTES)
-                    except (OSError, ValueError):
-                        logging.getLogger(__name__).warning(
-                            'Skipping retired take %s: audio unavailable.', row.get('uid'))
+                        # A second name for the file is no danger: it is only read here.
+                        stream, info = _open_regular(source_path, self.root, MAX_AUDIO_BYTES, allow_hardlinks=True)
+                    except TakeFileChangedError:
+                        raise
+                    except (OSError, ValueError) as error:
+                        if isinstance(error, OSError) and not _is_missing_file_error(error):
+                            raise
+                        log.warning('Skipping retired take %s: audio unavailable.', row.get('uid'))
+                        seen += 1
                         continue
                     with stream:
                         original = _version(os.fstat(stream.fileno()))
                         try:
                             digest, size = _hash(stream, MAX_AUDIO_BYTES)
-                        except (OSError, ValueError):
-                            logging.getLogger(__name__).warning(
-                                'Skipping retired take %s: audio hash failed.', row.get('uid'))
-                            continue
+                        except ValueError as error:
+                            raise TakeFileChangedError('Retired take changed during copying.') from error
                         if total_bytes + size > MAX_PAYLOAD_BYTES:
                             break
                         version = uuid.uuid4().hex
                         target = staging / (version + suffix)
                         stream.seek(0)
-                        try:
-                            with target.open('xb') as output:
-                                while True:
-                                    block = stream.read(1024**2)
-                                    if not block:
-                                        break
-                                    if output.tell() + len(block) > size:
-                                        raise ValueError('Retired take changed during copying.')
-                                    output.write(block)
-                                output.flush()
-                                os.fsync(output.fileno())
-                            if _version(os.fstat(stream.fileno())) != original:
-                                raise ValueError('Retired take changed during copying.')
-                            with _open_regular(target, self.root, MAX_AUDIO_BYTES)[0] as copied:
-                                if _hash(copied, MAX_AUDIO_BYTES) != (digest, size):
-                                    raise ValueError('Retired take copy digest mismatch.')
+                        with target.open('xb') as output:
+                            while True:
+                                block = stream.read(1024**2)
+                                if not block:
+                                    break
+                                if output.tell() + len(block) > size:
+                                    raise TakeFileChangedError('Retired take changed during copying.')
+                                output.write(block)
+                            output.flush()
+                            os.fsync(output.fileno())
+                        if _version(os.fstat(stream.fileno())) != original:
+                            raise TakeFileChangedError('Retired take changed during copying.')
+                        with _open_regular(target, self.root, MAX_AUDIO_BYTES)[0] as copied:
+                            if _hash(copied, MAX_AUDIO_BYTES) != (digest, size):
+                                raise TakeFileChangedError('Retired take copy digest mismatch.')
+                            try:
                                 shape = _decode(copied, source_path=target)
-                        except (OSError, ValueError, RuntimeError):
-                            if target.exists():
-                                target.unlink(missing_ok=True)
-                            logging.getLogger(__name__).warning(
-                                'Skipping retired take %s: audio verification failed.', row.get('uid'))
+                            except (ValueError, RuntimeError) as error:
+                                if isinstance(error.__cause__, OSError):
+                                    raise error.__cause__
+                                shape = None
+                        if shape is None:
+                            target.unlink()
+                            log.warning('Skipping retired take %s: audio verification failed.', row.get('uid'))
+                            seen += 1
                             continue
                     raw_take = row.get('take')
                     safe_take = raw_take if type(raw_take) is int and raw_take >= 0 else None
@@ -675,19 +695,22 @@ class AudioTakeHistory:
                         if len(encoded_record) > MAX_RECORD_BYTES:
                             raise ValueError('Retired take record exceeds size limit.')
                     except (TypeError, ValueError, RecursionError):
-                        if target.exists():
-                            target.unlink(missing_ok=True)
-                        logging.getLogger(__name__).warning(
-                            'Skipping retired take %s: metadata invalid or exceeds limit.', row.get('uid'))
+                        target.unlink()
+                        log.warning('Skipping retired take %s: metadata invalid or exceeds limit.', row.get('uid'))
+                        seen += 1
                         continue
                     added_manifest_bytes = len(encoded_record) + (1 if records else 0)
                     if running_manifest_bytes + added_manifest_bytes > MAX_MANIFEST_BYTES:
-                        if target.exists():
-                            target.unlink(missing_ok=True)
+                        target.unlink()
                         break
                     records.append(record)
+                    seen += 1
                     running_manifest_bytes += added_manifest_bytes
                     total_bytes += size
+                current = None
+                if seen < len(candidates):
+                    log.warning('The retired take history is full: %d of %d takes are not in it.',
+                                len(candidates) - seen, len(candidates))
                 if not records:
                     shutil.rmtree(staging, ignore_errors=True)
                     return None
@@ -1297,6 +1320,78 @@ class AudioTakeHistory:
         if retired_row is not None:
             raise ValueError('Retired take bundles are read-only and cannot be modified.')
         raise ValueError('Saved snapshot changed or no longer exists. Refresh history.')
+
+
+@contextmanager
+def _explain_take_copy_errors(kinds, get_take=lambda: None):
+    """Turn a failed copy into TakeCopyError. A lock that stays taken keeps its own answer."""
+    try:
+        yield
+    except (TakeCopyError, TimeoutError):
+        raise
+    except kinds as error:
+        take = get_take()
+        logging.getLogger(__name__).warning('Could not copy the finished recordings (%s): %s', take or 'history', error)
+        raise TakeCopyError(error, take) from error
+
+
+def _get_live_takes_proof(root):
+    """-> digests of the two files that say which takes the open book plays, or None if one can't be read."""
+    from chunk_status_journal import get_chunk_status_journal_path
+    chunks, proof = Path(root) / 'chunks.json', []
+    try:
+        for path in (chunks, Path(get_chunk_status_journal_path(chunks))):
+            try:
+                with _open_regular(path, root, sys.maxsize, allow_empty=True)[0] as stream:
+                    proof.append(_hash(stream, sys.maxsize))
+            except FileNotFoundError:
+                proof.append(None)
+    except (OSError, ValueError):
+        return None
+    return proof
+
+
+def _is_switch_undone(root, proof):
+    """True only if the old book surely still plays all its takes."""
+    from book_state_transaction import has_book_transaction
+    try:
+        return proof is not None and not has_book_transaction(root) and _get_live_takes_proof(root) == proof
+    except OSError:
+        return False
+
+
+@contextmanager
+def preserve_retired_takes(root, rows, book_token, *, book_label='', reason='book_change'):
+    """Copy the takes that a book switch retires, run the switch, then list the copy.
+
+    TakeCopyError comes before the switch. After an error in the switch the copy
+    goes away only if the old book is surely back (#3956). Otherwise it stays as
+    .pending-<id>, and `reconcile_pending_retired_bundles` lists it at the next
+    start, or removes it if the old book still plays every take."""
+    root = Path(os.path.abspath(root))
+    proof = staged = None
+    if rows:
+        proof = _get_live_takes_proof(root)
+        with _explain_take_copy_errors((OSError, ValueError, RecursionError)):
+            staged = AudioTakeHistory(root).stage_retired_takes(
+                rows, book_token, book_label=book_label, reason=reason)
+    if staged is None:
+        yield
+        return
+    try:
+        yield
+    except BaseException:
+        if _is_switch_undone(root, proof):
+            staged.abort()
+        else:
+            logging.getLogger(__name__).warning(
+                'The book change may have taken effect. The copy of the older takes stays in %s.', staged.staging.name)
+        raise
+    try:
+        staged.commit()
+    except (OSError, ValueError) as error:
+        logging.getLogger(__name__).warning(
+            'The older takes are copied but not listed yet (%s). The next start lists them.', error)
 
 
 class _StagedRetiredBundle:
