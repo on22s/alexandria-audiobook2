@@ -189,6 +189,65 @@ class SureAndOpenSpeechesTests(Step1TestCase):
         self.assert_read("The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.", ("-The Q.C.'s watched and 'pumped into' them.", *GO),
                          ("-The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.",), spells=(str,))
 
+    def test_a_turned_apostrophe_opens_no_speech_at_the_end_of_a_chunk(self):
+        # Automatic quotes turn the apostrophe of `'em` and `'89` into an opening mark. The paragraph can go on in the next chunk.
+        for text in ("Get ‘em. Now. She turned.", "Back in ‘89 it was hot.", "The snow fell on ‘em.", "He walked in, ‘twas late.",
+                     "They played rock ‘n’ roll. She turned."):
+            for later in ("The watch went on.", "The watch went on. ‘Go,’ said Mara.", "‘Go,’ said Mara."):
+                with self.subTest(text=text, later=later):
+                    self.assert_replies(text, ("-" + text,), later=(later,))
+
+    def test_a_capital_behind_a_comma_opens_a_speech(self):
+        # `‘Till` is no turned apostrophe here.
+        for word in ("Till then we wait.", "Twas a cold night.", "Round the back we wait."):
+            for lead in ("He said, ", "He turned and said, "):
+                self.assert_read(f"{lead}‘{word}\n\n‘Go,’ said Mara.", ("-" + lead.strip(), "+" + word, *GO), spells=(str,))
+                with self.subTest(word=word, lead=lead):
+                    self.assert_replies(f"{lead}‘{word}", ("-" + lead.strip(), "+" + word), later=("‘Then we go,’ said Mara.",))
+
+    def test_a_closer_that_touches_the_next_word_ends_the_speech(self):
+        for text in ("‘Wait for me,’she said. He left.", "‘Wait for me—’she said. He left.", "‘Wait for me!’she said. He left."):
+            speech, tag = text[1:].split("’")
+            self.assert_read(text, ("+" + speech, "-" + tag), (f"-{text}",))
+            self.assert_read(f"{text}\n\n‘Go,’ said Mara.", ("+" + speech, "-" + tag, *GO), (f"-{text}", *GO))
+        # Without a tag behind the dash the mark stands for a letter.
+        self.assert_read("‘Well—’e won’t come,’ said Mara.", ("+Well—’e won’t come,", "-said Mara."), ("+Well—", "-’e won’t come,’ said Mara."))
+
+    def test_a_closer_of_the_other_kind_leaves_the_end_to_the_reply(self):
+        for text in ("‘I waited there. Nobody came.' He sighed.", "'I waited there. Nobody came.’ He sighed."):
+            self.assert_read(text, ("+I waited there. Nobody came.", "-He sighed."), ("+I waited", "-there. Nobody came. He sighed."),
+                             spells=(str,))
+
+    def test_a_quoted_pause_behind_a_turned_apostrophe_is_read(self):
+        # The mark of `‘Scuse` can open a speech, so the reply decides. The pause is a quotation of its own or part of the speech.
+        text = "‘Scuse the mess. She turned. ‘…?’ He left."
+        replies = (("-‘Scuse the mess. She turned.", "+…?", "-He left."), ("+Scuse the mess.", "-She turned.", "+…?", "-He left."),
+                   ("+Scuse the mess. She turned. ‘…?’ He left.",))
+        for later in ((), ("The watch went on.",), ("The watch went on. ‘Go,’ said Mara.",)):
+            for rows in replies:
+                with self.subTest(later=later, rows=rows):
+                    self.assert_replies(text, rows, ("+Scuse the mess.", "+She turned.", "+…?", "+He left."), later=later)
+
+    def test_the_first_half_of_a_cut_pause_is_speech(self):
+        for text in ("He waited. ‘…", "They played rock ‘n’ roll. She turned. ‘…"):
+            with self.subTest(text=text):
+                self.assert_replies(text, ("-" + text[:-3], "+…"), ("-" + text,), later=("?’ He left.",))
+
+    def test_a_speech_can_reopen_with_a_number(self):
+        self.assert_read("‘Buy this:\n\n‘1 pound of salt.\n\n‘It costs 32 cents,’ said Mara.",
+                         ("+Buy this:", "+1 pound of salt.", "+It costs 32 cents,", "-said Mara."),
+                         ("+Buy this:", "-‘1 pound of salt.", "+It costs 32 cents,", "-said Mara."), spells=(str,))
+
+    def test_a_quoted_word_beside_an_open_speech_is_no_speech_mark(self):
+        for text in ("The feast was over.", "The witches’ feast was over."):
+            self.assert_read(f"‘{text}\n\nHe saw “Tern” on the bow.\n\n‘Go,’ said Mara.",
+                             ("+" + text, "-He saw “Tern” on the bow.", *GO), ("+" + text, "+He saw “Tern” on the bow.", *GO),
+                             spells=(str,))
+
+    def test_a_term_that_ends_with_a_letter_mark_does_not_settle_the_end(self):
+        self.assert_read("‘He said ‘run’ to me.’ and all,’ said Idris.", ("+He said ‘run’ to me.’ and all,", "-said Idris."),
+                         ("+He said ‘run’ to me.’ and all,", "+said Idris."))
+
     def test_a_later_end_does_not_prove_the_opener(self):
         # `boys'` makes the end of the speech sure, but it says nothing about the mark of `'phone`.
         text = "He rang on the 'phone. It was late."

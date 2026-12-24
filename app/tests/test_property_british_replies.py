@@ -7,12 +7,14 @@ Each case is a text that the test builds together with its right rows.
 - Where the marks show the speech, rows with a moved border, a lost apostrophe or a swapped role are refused or repaired.
 
 Known limits, which the texts leave out: a speech whose last word ends in an apostrophe right before the closing mark
-without punctuation (`‘It is the boys’ he said.`), and a speech without a tag, which the narrator may read by main's rule.
+without punctuation (`‘It is the boys’ he said.`), a speech without a tag, which the narrator may read by main's rule, and
+an apostrophe that automatic quotes turned right behind another one (`the boys’ ‘em`).
 
 The text is invented; no book text is used.
 """
 import contextlib
 import io
+import re
 import unittest
 from unittest.mock import patch
 
@@ -29,7 +31,7 @@ tags = st.sampled_from(("said Mara.", "asked Idris.", "said the old man, and he 
 ASIDES = ((",’ said Mara, ‘", ",", "said Mara,"), ("’—she looked at Idris—‘", "", "—she looked at Idris—"),
           ("’ — she looked up — ‘", "", "— she looked up —"), (".’ Mara looked up. ‘", ".", "Mara looked up."))
 NARRATION = ("The tide came in.", "The boys’ boat was old.", "He sat on the boys’ wall. It was late.",
-             "The _Tern_'s crew sat.", "Smith & Co.'s boat was old.", "Mr. B—'s boat sank.", "He rang on the 'phone. It was late.")
+             "He gave ’em the boat. She sat.", "The _Tern_'s crew sat.", "Smith & Co.'s boat was old.", "Mr. B—'s boat sank.", "He rang on the 'phone. It was late.")
 
 
 @st.composite
@@ -63,11 +65,9 @@ mentions = st.sampled_from(("The ‘Swallow’ was an old boat.", "It was the �
     lambda text: (text, [("NARRATOR", text)]))
 
 
-def run_step1(cases, rows, straight):
+def run_step1(cases, rows, spell=str):
     """-> the saved [(role, text)], or None where Step 1 refuses the rows"""
-    chunk = "\n\n".join(text for text, _ in cases)
-    if straight:
-        chunk, rows = straighten(chunk), [(role, straighten(text)) for role, text in rows]
+    chunk, rows = spell("\n\n".join(text for text, _ in cases)), spell_rows(rows, spell)
     sent = {}
     with patch.object(worker, "call_llm_for_entries", side_effect=lambda *args, **kwargs: sent.update(kwargs)), \
             contextlib.redirect_stdout(io.StringIO()):
@@ -81,22 +81,34 @@ def straighten(text):
     return text.replace("‘", "'").replace("’", "'")
 
 
+def turn(text):
+    """-> `text` as automatic quotes leave it, with an opening mark for the dropped letters of `’em`"""
+    return re.sub(r"(?<!’ )’em", "‘em", text)
+
+
+def spell_rows(rows, spell):
+    return [(role, spell(text)) for role, text in rows]
+
+
+spells = st.sampled_from((str, straighten, turn))
+
+
 def get_rows(cases):
     return [row for _, rows in cases for row in rows]
 
 
 class BritishReplyPropertyTests(unittest.TestCase):
-    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), continued_speeches(), narration, mentions), min_size=1, max_size=7), st.booleans())
-    def test_right_rows_pass_and_are_saved_whole(self, cases, straight):
+    @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), continued_speeches(), narration, mentions), min_size=1, max_size=7), spells)
+    def test_right_rows_pass_and_are_saved_whole(self, cases, spell):
         rows = get_rows(cases)
-        self.assertEqual([(role, straighten(text)) for role, text in rows] if straight else rows, run_step1(cases, rows, straight))
+        self.assertEqual(spell_rows(rows, spell), run_step1(cases, rows, spell))
 
-    @given(told_speeches(), st.booleans())
-    def test_kept_marks_are_taken_off_and_no_apostrophe_is(self, case, straight):
+    @given(told_speeches(), spells)
+    def test_kept_marks_are_taken_off_and_no_apostrophe_is(self, case, spell):
         text, rows = case
         kept = [(role, "‘" + part if role == "SPOKEN" else part) for role, part in rows]
         kept[-2] = "SPOKEN", kept[-2][1] + "’"
-        self.assertEqual([(role, straighten(part)) for role, part in rows] if straight else rows, run_step1([case], kept, straight), text)
+        self.assertEqual(spell_rows(rows, spell), run_step1([case], kept, spell), text)
 
     @given(st.lists(st.one_of(told_speeches(), narration), max_size=2), told_speeches(), st.data())
     def test_wrong_rows_are_never_saved_where_the_marks_show_the_speech(self, before, case, data):
@@ -116,12 +128,12 @@ class BritishReplyPropertyTests(unittest.TestCase):
             assume(marks)
             at = data.draw(st.sampled_from(marks), label="mark")
             rows[index] = role, part[:at] + part[at + 1:]
-        straight = data.draw(st.booleans(), label="straight")
+        spell = data.draw(spells, label="spell")
         cases = [*before, case]
         whole = get_rows(cases)
-        saved = run_step1(cases, get_rows(before) + rows, straight)
+        saved = run_step1(cases, get_rows(before) + rows, spell)
         if saved is not None:
-            self.assertEqual([(role, straighten(part)) for role, part in whole] if straight else whole, saved, (text, rows))
+            self.assertEqual(spell_rows(whole, spell), saved, (text, rows))
 
 
 if __name__ == "__main__":

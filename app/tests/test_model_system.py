@@ -1999,10 +1999,9 @@ class ModelSystemTests(unittest.TestCase):
              {mode: (True, True, None) for mode in ("llm", "lexical", "auto")}),
             # Single_turn row from score15 finding 1 (round 17 nit 3): with the
             # top-level empty `‘’` (34, 35) paired by main's scan, two 3-mark
-            # sets suffice instead of six 4-mark sets.
+            # sets suffice instead of six 4-mark sets. Auto refused the right reply until #3784.
             ("single_turn", 'Quest Hero… ‘“ "go— nothin’” „ 6" ‘’„o’”＂ gate',
-             [{15, 29, 40}, {15, 36, 40}],
-             {mode: (False, False, True) for mode in ("llm", "lexical", "auto")}),
+             [{15, 29, 40}, {15, 36, 40}], turn),
             # Score15 finding 1 stray-free and context-loss rows: consistent as
             # written under main's single scan, so nothing is masked.
             ("tail", "Title ‘Lord ‘’ Lady’ granted", [set()], free),
@@ -2025,7 +2024,9 @@ class ModelSystemTests(unittest.TestCase):
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock ’n’ roll“ granted", [{11, 13}, {11, 30}], tie),
             ("single_turn", "Title 「Old ＂ ‘Mill」 and „rock’n’ roll“ granted", [{11, 13}, {11, 29}], tie),
             ("inline", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
-            ("alone", "Status: Guards’ HP +10,’ ‘ 'Rock'n' Roll’ active", [{27}, {32}], free),
+            # Auto reads `‘ … ’` whole here (#3784). Its role is only a guess, so no row of the chunk is checked, as for
+            # `Status: ‘It is fine’ active`.
+            ("alone", "Status: Guards’ HP +10,’ ‘ 'Rock'n' Roll’ active", [{27}, {32}], {**free, "auto": (True, True, None)}),
             ("alone", "【Notice】 ‘ 'Rock'n'「 Roll’ for the Joneses’ party", [{11, 19}, {16, 19}], free),
             ("tail", "[Skill ‘ 'Rock'n' Roll’ acquired]", [{9}, {14}], free),
             ("alone", "[Skill ‘ 'Salt'n' Pepper’ acquired]", [{9}, {14}], free),
