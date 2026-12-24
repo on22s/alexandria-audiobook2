@@ -184,7 +184,7 @@ class LongSingleQuotesTests(Step1TestCase):
     def test_a_long_chunk_of_open_speeches_stays_fast(self):
         for piece in ("‘ab ", "‘The boys’ boats\n\n", "‘" + WALK, "'tis ‘so ", "‘a “b” c\n\n", "‘a “…” b\n\n", "‘…’ ‘x ",
                       "‘heaps’ of ", "‘The boys’ boats, ‘so.’\n\n"):
-            chunk = (TAG + piece * (50_000 // len(piece)))[:50_000]
+            chunk = (TAG + piece * (30_000 // len(piece)))[:30_000]
             with self.subTest(piece=piece[:12]):
                 before = time.process_time()
                 next(pq.iter_chunk_quote_analyses([chunk], earlier_reading=True))

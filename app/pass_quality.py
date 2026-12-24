@@ -4501,8 +4501,11 @@ _CLOSER_BEFORE_CJK = re.compile(rf"(?:’|(?<=\S)')(?={_CJK_LETTER.pattern})")
 _CLOSER_BEHIND_CJK = re.compile(
     r"(?<=[\u3001-\u30ff\u3400-\u9fff\uff01-\uff60])['’](?=[，、；：]|[^\S\n]*\n[^\S\n]*[^\s'‘’])")
 # A typed mark right behind a word opens nothing, also when italics marks, the dot of a short form or the dash of a hidden
-# name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`).
-_GLUED_APOSTROPHE = re.compile(r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])")
+# name stand between them (`_Tern_'s crew`, `Smith & Co.'s`, `Mr. B—'s`). The same goes for the Dutch words `'t` and `'s`
+# (`'t Regende.`) if no mark behind punctuation follows in the paragraph.
+_GLUED_APOSTROPHE = re.compile(
+    r"(?<=\S)[‘'](?=s\b)|(?<=[^\W_][_*])'|(?<=[^\W_][_*]{2})'|(?<=\w\.)'(?=[a-z])"
+    r"|[‘'](?=[st]\s)(?!(?:[^\n]|\n(?![^\S\n]*\n)){0,500}?[^\w\s]['’])")
 
 
 def _has_unspaced_closer(text):

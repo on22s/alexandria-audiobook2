@@ -189,6 +189,12 @@ class SureAndOpenSpeechesTests(Step1TestCase):
             for go in ("‘Go,’ said Mara.", "'Go,' said Mara."):
                 self.assert_read(f"{text}\n\n{go}", ("-" + text, *GO), spells=(str,))
             self.assert_read(text, ("-" + text,), spells=(str,))
+        # Dutch starts a sentence or a name with `'t` and `'s`. A mark behind punctuation still shows a speech.
+        for rows in (("-Mara wachtte in _'t Rode Huis_ bij de brug.",), ("-'t Was laat.", "-'t Regende nog."),
+                     ("-'s Avonds kwam hij.", "-'s Morgens ging hij."), ("-‘t Was laat.", "-‘t Regende nog.")):
+            with self.subTest(rows=rows):
+                self.assert_read("\n\n".join(row[1:] for row in rows), rows, spells=(str,))
+        self.assert_read("'t Is laat,' zei Mara. 'Ga!'", ("+t Is laat,", "-zei Mara.", "+Ga!"), spells=(str,))
         # The scan must not read `'s watched … and 'pumped` as the start of a quotation.
         self.assert_read("The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.", ("-The Q.C.'s watched and 'pumped into' them.", *GO),
                          ("-The Q.C.'s watched and 'pumped into' them. 'Go,' said Mara.",), spells=(str,))
@@ -207,6 +213,10 @@ class SureAndOpenSpeechesTests(Step1TestCase):
             with self.subTest(said=said, tail=tail):
                 self.assert_replies(f"Er stand auf. ‚{said}‘{tail}", ("-Er stand auf.", "+" + said, "-" + tail.strip()) if tail != "?"
                                     else ("-Er stand auf.", "+" + said))
+        # Its opener can stand in the chunk before.
+        for tail in (") Er ging.", "] Er ging.", "), und er ging.", ". Er ging.", "? Er ging."):
+            with self.subTest(tail=tail):
+                self.assert_replies("Wir gehen heim!‘" + tail, ("+Wir gehen heim!", "-" + tail))
         # In English this sign still opens before a pause, and also where the space before it is lost.
         self.assert_replies("‘...and the boys’ boat is gone.\n\n‘The boys’ hats too,’ said Mara.",
                             ("+...and the boys’ boat is gone.", "+The boys’ hats too,", "-said Mara."))
