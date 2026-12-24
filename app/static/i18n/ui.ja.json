@@ -6828,6 +6828,7 @@
   "editor.review.queue.delivery-orphans": "存在しない行に割り当てられた演技クリップ：{counts}。",
   "error.book.busy": "書籍を処理中です。しばらくしてから再試行してください。",
   "error.book.export_record": "Alexandria は書き出しの途中で止まり、その記録（{files}）からは書き出しを完了することも取り消すこともできません。そのため、この本と書き出したファイルは変更できません。読むことと聴くことは引き続きできます。何も削除されていません。対処方法はワークスペースに表示されます。",
+  "error.book.export_waiting": "Alexandria は書き出しの途中で止まりました。ファイルの読み取りまたは書き込みができなかったため（{files}）、その書き出しを完了することも取り消すことも、今はできませんでした。そのため、この本は開いたままで、変更されていません。もう一度お試しください。このメッセージがまた表示される場合は、ディスクを確認し、Alexandria フォルダーを使用しているほかのプログラムを閉じてください。",
   "error.voice.delivery_clip_invalid_file": "有効な音声データが入った演技クリップを選択してください。",
   "error.voice.design.external_conflict": "外部音声デザインのプレビューに失敗しました: {reason}",
   "error.voice.design.external_failed": "外部音声デザインのプレビューに失敗しました。TTS サーバーのログを確認してから再試行してください。",

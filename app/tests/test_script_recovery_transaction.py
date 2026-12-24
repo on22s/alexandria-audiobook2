@@ -1305,7 +1305,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                 status = client.get('/api/status/script').json()
                 self.assertEqual(claim, status['worker_claim_id'])
                 self.assertFalse(status['running'])
-                self.assertTrue(status['cancel'])
+                self.assertEqual((False, 'cancelled'), (status['cancel'], status['status']))  # #3943
                 if scenario == 'disputed-handoff':
                     [workspace] = list(root.glob('.book-switch-*'))
                     paths = [root / name for name in (books.JOURNAL, books.DISPATCH_INTENT, books.DISPATCH_PROOF)]
@@ -1434,7 +1434,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     if failure == 'cancel-before-launch':
                         launch.assert_not_called()
                         self.assertFalse(starts.exists())
-                        self.assertTrue(status['cancel'])
+                        self.assertEqual((False, 'cancelled'), (status['cancel'], status['status']))  # #3943
                         self.assertTrue(any('Task script cancelled.' in line for line in status['logs']))
                     elif failure == 'exec-rejected':
                         self.assertFalse(starts.exists())

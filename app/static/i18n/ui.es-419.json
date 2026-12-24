@@ -6828,6 +6828,7 @@
   "editor.review.queue.delivery-orphans": "Clips de actuación asignados a líneas que ya no existen: {counts}.",
   "error.book.busy": "El libro está ocupado. Vuelve a intentarlo en un momento.",
   "error.book.export_record": "Alexandria se detuvo mientras creaba una exportación, y no puede terminarla ni deshacerla a partir de su registro ({files}). Por eso no se pueden cambiar el libro ni sus exportaciones. Todavía puedes leer y escuchar. No se eliminó nada. El espacio de trabajo explica qué hacer.",
+  "error.book.export_waiting": "Alexandria se detuvo mientras creaba una exportación. No pudo terminarla ni deshacerla en este momento, porque no se pudo leer o escribir un archivo ({files}). Por eso este libro sigue abierto y no se cambió. Vuelve a intentarlo. Si este mensaje aparece otra vez, revisa el disco y cierra otros programas que usen la carpeta de Alexandria.",
   "error.voice.delivery_clip_invalid_file": "Elige un clip de actuación que contenga audio válido.",
   "error.voice.design.external_conflict": "Falló la vista previa de diseño de voz externa: {reason}",
   "error.voice.design.external_failed": "Falló la vista previa de diseño de voz externa. Revisa los registros del servidor TTS y vuelve a intentarlo.",

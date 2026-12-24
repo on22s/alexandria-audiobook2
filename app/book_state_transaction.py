@@ -51,6 +51,7 @@ class BookTransactionError(ValueError):
     catch it first to report it as a server-side condition."""
 
     KEY = None
+    STATUS_CODE = 500
     values = {}
     DETAIL = ('Alexandria cannot finish or undo the last change of the active book from its record '
               '(.active_book_transaction.json), so the book cannot be changed. Nothing was deleted. '
@@ -71,6 +72,11 @@ EXPORT_RECORD_DETAIL = (
     'Alexandria was stopped while it made an export, and it cannot finish or undo that export from its record '
     '({files}). So the book and its exports cannot be changed. You can still read and listen. Nothing was '
     'deleted. Workspace says what to do.')
+EXPORT_WAITING_KEY = 'error.book.export_waiting'
+EXPORT_WAITING_DETAIL = (
+    'Alexandria was stopped while it made an export. It could not finish or undo that export just now, because a '
+    'file could not be read or written ({files}). So this book stays open, and it was not changed. Try again. If '
+    'this message comes back, check the disk and close other programs that use the Alexandria folder.')
 
 
 class ExportTransactionError(BookTransactionError):
@@ -80,13 +86,19 @@ class ExportTransactionError(BookTransactionError):
     names of the records, `reason` is what Workspace explains: 'damaged' |
     'newer' (a newer version wrote it) | 'folder' (it can't be read)."""
 
-    KEY = EXPORT_RECORD_KEY
+    KEY, TEXT = EXPORT_RECORD_KEY, EXPORT_RECORD_DETAIL
 
     def __init__(self, evidence, files, reason='damaged'):
         self.evidence, self.files, self.reason = evidence, tuple(files), reason
         self.values = {'files': ', '.join(self.files)}
-        self.DETAIL = EXPORT_RECORD_DETAIL.format(**self.values)
+        self.DETAIL = self.TEXT.format(**self.values)
         super().__init__(self.DETAIL)
+
+
+class ExportUnsettledError(ExportTransactionError):
+    """The record is in order, but a file error kept the app from finishing or undoing the export. A later try can."""
+
+    KEY, TEXT, STATUS_CODE = EXPORT_WAITING_KEY, EXPORT_WAITING_DETAIL, 409
 
 
 class ActiveBookFirstError(BookTransactionError):
@@ -187,7 +199,7 @@ def get_book_fault_response(error):
     if isinstance(error, TimeoutError):
         return BookFaultResponse(409, BOOK_STATE_BUSY_DETAIL, BOOK_STATE_BUSY_KEY)
     if isinstance(error, BookTransactionError):
-        return BookFaultResponse(500, error.DETAIL, error.KEY, error.values)
+        return BookFaultResponse(error.STATUS_CODE, error.DETAIL, error.KEY, error.values)
     if isinstance(error, BookJournalMigrationRequired):
         return BookFaultResponse(409, BOOK_JOURNAL_MIGRATION_DETAIL)
     if isinstance(error, BookJournalPublicationUncertain):
@@ -5498,6 +5510,20 @@ def _ensure_export_records_settled(root, *, recover):
     return not has_export_record(root)
 
 
+def _ensure_no_export_waits(root, names):
+    """Refuse to change the receipt list or an export while the record of a stopped export waits (#3958).
+
+    The record knows both by hash and file version. One file error can keep it
+    from being settled. A new list would then make a good record useless, so
+    the next start could neither finish nor undo the export."""
+    if not has_export_record(root):
+        return
+    from project_scope_exports import EXPORTS, PUBLICATIONS_FILE
+    if any(name.split('/')[0] in (PUBLICATIONS_FILE, *EXPORTS) for name in names):
+        waiting = [name for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL) if _has_book_entry(root, name)]
+        raise ExportUnsettledError('the change would replace files that the record names', waiting, 'folder')
+
+
 @contextlib.contextmanager
 def ensure_book_state(data_dir, timeout=10, *, recover=True, cancel_check=None,
                       guard=None, pending_detail=None):
@@ -5883,6 +5909,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
     if (not operations or len(set(targets)) != len(targets) or root / JOURNAL in targets
             or not streams and any(a != b and a.is_relative_to(b) for a in targets for b in targets)):
         raise ValueError('Duplicate or invalid book artifacts')
+    _ensure_no_export_waits(root, names)
     if streams:
         if not is_book_state_admitted(root):
             raise ValueError('Book admission is required for streaming replacements')

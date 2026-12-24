@@ -6828,6 +6828,7 @@
   "editor.review.queue.delivery-orphans": "分配给已不存在的行的演绎片段：{counts}。",
   "error.book.busy": "本书正在处理中，请稍后重试。",
   "error.book.export_record": "Alexandria 在生成导出时被中断，无法根据它的记录（{files}）完成或撤销该导出。因此，这本书及其导出暂时无法更改。您仍然可以阅读和收听。没有删除任何内容。处理方法见“工作区”。",
+  "error.book.export_waiting": "Alexandria 在生成导出时被中断。由于某个文件无法读取或写入（{files}），刚才未能完成或撤销该导出。因此当前这本书保持打开，没有被更改。请重试。如果此消息再次出现，请检查磁盘，并关闭其他正在使用 Alexandria 文件夹的程序。",
   "error.voice.delivery_clip_invalid_file": "请选择包含有效音频的演绎片段。",
   "error.voice.design.external_conflict": "外部声音设计预览失败：{reason}",
   "error.voice.design.external_failed": "外部声音设计预览失败。请查看 TTS 服务器日志后重试。",

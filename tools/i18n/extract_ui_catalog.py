@@ -545,8 +545,9 @@ def harvest_server(path, messages):
                          for item in ast.parse(book.read_text(encoding="utf-8")).body
                          if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
                          and item.targets[0].id in {"BOOK_STATE_BUSY_KEY", "BOOK_STATE_BUSY_DETAIL",
-                                                    "EXPORT_RECORD_KEY", "EXPORT_RECORD_DETAIL"}}
-            for prefix in ("BOOK_STATE_BUSY", "EXPORT_RECORD"):
+                                                    "EXPORT_RECORD_KEY", "EXPORT_RECORD_DETAIL",
+                                                    "EXPORT_WAITING_KEY", "EXPORT_WAITING_DETAIL"}}
+            for prefix in ("BOOK_STATE_BUSY", "EXPORT_RECORD", "EXPORT_WAITING"):
                 _record(messages, constants[f"{prefix}_KEY"], constants[f"{prefix}_DETAIL"], book.name)
             continue
         key = _literal_string(keywords.get("key"))

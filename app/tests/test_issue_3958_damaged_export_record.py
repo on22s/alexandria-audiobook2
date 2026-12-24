@@ -140,6 +140,46 @@ class StartTests(unittest.TestCase):
                 self.assertIn(target.read_bytes(), (b"ID3 the older export", b"ID3 the newer export"))
                 self.assertFalse(exports.is_scope_export_historical(self.root, target))
 
+    def test_a_switch_waits_when_a_file_error_keeps_a_record_in_order_from_being_settled(self):
+        target = self.root / "cloned_audiobook.mp3"
+        target.write_bytes(b"ID3 the older export")
+        exports.record_export_publication(self.root, target)
+        (self.root / "made.mp3").write_bytes(b"ID3 the newer export")
+        stopped = subprocess.run([sys.executable, "-c", STOPPED_EXPORT, str(self.root), "1"], cwd=APP,
+                                 env={**os.environ, "PYTHONPATH": str(APP)}, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=120)
+        self.assertEqual(9, stopped.returncode, stopped.stderr[-2000:])
+        (self.root / "other.txt").write_text("Chapter 1. Another story.", encoding="utf-8")
+
+        def switch():
+            return books.apply_book_input_selection(str(self.root), str(self.root / "other.txt"), "other")
+        names = (exports.PUBLICATIONS_FILE, SINGLE, "state.json", "annotated_script.json")
+        before = {name: (self.root / name).read_bytes() for name in names}
+        with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
+                self.assertRaises(books.ExportUnsettledError) as refused:
+            switch()
+        self.assertEqual(before, {name: (self.root / name).read_bytes() for name in names})
+        fault = books.get_book_fault_response(refused.exception)
+        self.assertEqual((409, "error.book.export_waiting", {"files": SINGLE}),
+                         (fault.status_code, fault.key, fault.values))
+        self.assertIn("Try again", fault.detail)
+        switch()  # The advice works: the record is settled first, then the book opens.
+        self.assertFalse((self.root / SINGLE).exists())
+        self.assertEqual(b"ID3 the older export", target.read_bytes())
+        self.assertEqual("other", json.loads((self.root / "state.json").read_bytes())["active_book_id"])
+
+    def test_only_a_change_of_the_exports_waits_for_a_record_in_order(self):
+        record = self.root / SINGLE
+        record.write_bytes(b"{}")
+        with books.allow_damaged_export_records(), books.ensure_book_state(self.root):
+            for name in (exports.PUBLICATIONS_FILE, "cloned_audiobook.mp3", "audiobook.m4b"):
+                with self.subTest(name), self.assertRaises(books.ExportUnsettledError):
+                    books.apply_book_state_locked(self.root, {name: b"{}"}, [])
+                with self.subTest(removed=name), self.assertRaises(books.ExportUnsettledError):
+                    books.apply_book_state_locked(self.root, {}, [name])
+            books.apply_book_state_locked(self.root, {"voice_config.json": b"{}"}, [])
+        self.assertEqual(b"{}", record.read_bytes())
+
     def test_a_damaged_record_does_not_keep_the_other_one_from_being_finished(self):
         settled = []
         for damaged, other, name in (("recover_publication_journal", "recover_set_journal", SINGLE),

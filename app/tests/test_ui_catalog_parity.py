@@ -300,10 +300,12 @@ class CapabilityCatalogHarvestTests(unittest.TestCase):
             path.write_text('raise AppError(fault.status_code, fault.detail, key=fault.key)')
             (path.parent / 'book_state_transaction.py').write_text(
                 "BOOK_STATE_BUSY_DETAIL = 'Synthetic retry.'\nBOOK_STATE_BUSY_KEY = 'test.book.retry'\n"
-                "EXPORT_RECORD_DETAIL = 'Synthetic {files}.'\nEXPORT_RECORD_KEY = 'test.book.record'")
+                "EXPORT_RECORD_DETAIL = 'Synthetic {files}.'\nEXPORT_RECORD_KEY = 'test.book.record'\n"
+                "EXPORT_WAITING_DETAIL = 'Waiting {files}.'\nEXPORT_WAITING_KEY = 'test.book.waiting'")
             messages = {}
             self.extractor.harvest_server(path, messages)
-            self.assertEqual({'test.book.retry': 'Synthetic retry.', 'test.book.record': 'Synthetic {files}.'},
+            self.assertEqual({'test.book.retry': 'Synthetic retry.', 'test.book.record': 'Synthetic {files}.',
+                              'test.book.waiting': 'Waiting {files}.'},
                              messages)
 
     def test_changed_server_text_is_harvested_without_a_javascript_copy(self):
