@@ -155,11 +155,11 @@ class EveryTaskTests(unittest.TestCase):
             state.update(running=True)
             gate = threading.Barrier(3)
 
-            def end():
+            def end(gate=gate, claim=claim):
                 gate.wait()
                 core.release_gpu_task_claim("review", claim)
 
-            def press(flag):
+            def press(flag, gate=gate):
                 gate.wait()
                 for _ in range(5):
                     core.set_running_task_flag(state, flag)

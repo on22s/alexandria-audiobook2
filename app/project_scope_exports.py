@@ -320,6 +320,8 @@ def write_atomic(root, name, raw, before_replace=None):
 
 JOURNAL_PHASES = ('intent', 'committed')
 _EXPORT_RECORD_VERSION = 3  # The newest that this version of the app reads.
+# What code that reads a damaged record can raise: wrong JSON, wrong types, missing or refused files.
+_DAMAGE_ERRORS = (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError)
 
 
 class ExportSetChanged(ValueError):
@@ -754,7 +756,7 @@ def _get_export_record_reason(root, name, error):
     try:
         _proof, raw = capture_scope_file(root, name, limit=MAX_PUBLICATION_JOURNAL_BYTES, include_bytes=True)
         version = json.loads(raw)['version']
-    except Exception:  # noqa: BLE001 - whatever is wrong with it, it is no newer record
+    except _DAMAGE_ERRORS:
         return 'damaged'
     return 'newer' if type(version) is int and version > _EXPORT_RECORD_VERSION else 'damaged'
 
@@ -762,9 +764,9 @@ def _get_export_record_reason(root, name, error):
 def get_export_record_fault(root, *, recover):
     """Settle both records of a stopped export, or with recover=False only read them -> the error, or None.
 
-    Damage can raise anything in here, and the app must start and say which file
-    it is. A lock that stays taken is raised: that is no damage. A full disk and a
-    file that another program holds are returned as they came: they have a text."""
+    The app must start whatever the damage is, and say which file it is. A lock
+    that stays taken is raised: that is no damage. A full disk and a file that
+    another program holds are returned as they came: they have a text."""
     from book_state_transaction import ExportTransactionError, _is_disk_full_error
     from file_access import get_file_refusal
     faults = []
@@ -774,7 +776,7 @@ def get_export_record_fault(root, *, recover):
             (settle if recover else read)(root)
         except TimeoutError:
             raise
-        except Exception as error:  # noqa: BLE001
+        except _DAMAGE_ERRORS as error:
             if isinstance(error, OSError) and (_is_disk_full_error(error) or get_file_refusal(error)):
                 return error
             faults.append((name, _get_export_record_reason(root, name, error), error))
@@ -793,7 +795,7 @@ def _read_valid_export_record(read, root):
     """-> the record, or None if it is damaged. For a reader: an export counts only if its receipt matches too."""
     try:
         return read(root)
-    except Exception:  # noqa: BLE001 - see get_export_record_fault
+    except _DAMAGE_ERRORS:
         return None
 
 

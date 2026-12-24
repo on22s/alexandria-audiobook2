@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import audio_take_history
@@ -173,11 +173,9 @@ class SwitchErrorTests(unittest.TestCase):
         self.assertGreater(len(calls), 30)
         for number, name in enumerate(calls):
             with self.subTest(call=number, name=name), self._library() as library:
-                with _count_calls(number):
-                    try:
-                        self.PATHS[path](library)
-                    except Exception:  # noqa: BLE001 - only what the next start finds counts
-                        pass
+                # Only what the next start finds counts, not how the switch answered.
+                with _count_calls(number), contextlib.suppress(HTTPException, OSError, RuntimeError, ValueError):
+                    self.PATHS[path](library)
                 library.start_again()
                 self.assertEqual(TAKES, library.get_live() if library.is_old_book_open() else library.get_listed())
                 self.assertEqual([], library.get_pending())

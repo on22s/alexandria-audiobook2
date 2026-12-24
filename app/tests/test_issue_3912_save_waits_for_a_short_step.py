@@ -76,7 +76,7 @@ class SaveTests(unittest.TestCase):
         for _ in range(40):
             gate, refused = threading.Barrier(2), []
 
-            def save(name):
+            def save(name, gate=gate, refused=refused):
                 gate.wait()
                 try:
                     with core.ensure_saved_book_destination_available(self.get_book(name)):

@@ -657,7 +657,7 @@ class AudioTakeHistory:
                                 shape = _decode(copied, source_path=target)
                             except (ValueError, RuntimeError) as error:
                                 if isinstance(error.__cause__, OSError):
-                                    raise error.__cause__
+                                    raise error.__cause__ from None
                                 shape = None
                         if shape is None:
                             target.unlink()
