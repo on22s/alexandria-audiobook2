@@ -1375,17 +1375,17 @@ class SynthesisWorkspaceTests(unittest.TestCase):
         def worker():
             with workspace.ensure_synthesis_workspace(parent,2) as path:
                 paths.append(path);(path/'window-0.wav').write_bytes(b'active parent')
-                barrier.wait(timeout=5)
-                self.assertTrue(release.wait(5))
+                barrier.wait(timeout=HANG_SECONDS)
+                self.assertTrue(release.wait(HANG_SECONDS))
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures=[pool.submit(run_with_audio_generation_owner,owner,worker) for _ in range(2)]
                 try:
-                    barrier.wait(timeout=5)
+                    barrier.wait(timeout=HANG_SECONDS)
                     self.assertEqual(2,len(self.rows()));self.assertIsNone(self.cleanup_idle())
                     self.assertTrue(all(path.exists() for path in paths))
                 finally:release.set()
-                for future in futures:future.result(timeout=5)
+                for future in futures:future.result(timeout=HANG_SECONDS)
             self.assertEqual({},self.rows());self.assertTrue(all(not path.exists() for path in paths))
         finally:lease.close()
 
