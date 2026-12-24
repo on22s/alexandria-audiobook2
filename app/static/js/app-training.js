@@ -2,38 +2,84 @@
         let loraModelsRequest = 0;
         const loraDatasetCatalog = new Map();
         let loraLanguageDataset = '';
+        const TRAINING_LANGUAGES = ['english', 'chinese', 'french', 'german', 'italian', 'japanese', 'korean', 'portuguese', 'russian', 'spanish', 'auto'];
+
+        // The one name for a language on the Training and Voice Lab tabs: the server sends "german" for a
+        // language the model knows and a code such as "pl" for any other.
+        function trainingLanguageLabel(code) {
+            if (code === 'auto') { return t('language.auto', 'Auto (no language token)'); }
+            if (code === 'chinese') { return t('language.chinese', 'Chinese'); }
+            if (code === 'english') { return t('language.english', 'English'); }
+            if (code === 'french') { return t('language.french', 'French'); }
+            if (code === 'german') { return t('language.german', 'German'); }
+            if (code === 'italian') { return t('language.italian', 'Italian'); }
+            if (code === 'japanese') { return t('language.japanese', 'Japanese'); }
+            if (code === 'korean') { return t('language.korean', 'Korean'); }
+            if (code === 'portuguese') { return t('language.portuguese', 'Portuguese'); }
+            if (code === 'russian') { return t('language.russian', 'Russian'); }
+            if (code === 'spanish') { return t('language.spanish', 'Spanish'); }
+            if (!code) { return t('language.unknown', 'unknown'); }
+            try {
+                return new Intl.DisplayNames([getIntlUiLocale()], {type: 'language'}).of(code);
+            } catch (_) {
+                return code;
+            }
+        }
+
+        // Why the user is asked for a dataset's language, in the page's own words.
+        function getDatasetLanguageProblem(source, candidates) {
+            const names = (candidates || []).map(trainingLanguageLabel);
+            if (source === 'contradicted') {
+                return names.length > 1
+                    ? t('training.language.problem.reads-as', 'recorded as {recorded}, but the text reads as {detected}', {recorded: names[0], detected: names[1]})
+                    : t('training.language.problem.mismatch', 'recorded as {recorded}, but the text does not match', {recorded: names[0]});
+            }
+            if (source === 'conflict' && names.length > 1) {
+                return t('training.language.problem.mixed', 'several languages: {languages}', {languages: names.join(', ')});
+            }
+            if (source === 'unknown_name') {
+                return t('training.language.problem.unknown-name', 'recorded as “{name}”, which is not a known language', {name: (candidates || [])[0] || ''});
+            }
+            return t('training.language.problem.not-recognized', 'not recognized');
+        }
+
+        // The question to answer before the selected dataset can be trained, or ''.
+        function getTrainingLanguageQuestion() {
+            const meta = loraDatasetCatalog.get(loraLanguageDataset);
+            if (!meta || meta.training_language || document.getElementById('lora-language').value) { return ''; }
+            return t('training.language.uncertain', 'Choose this dataset’s language before starting: {problem}.', {problem: getDatasetLanguageProblem(meta.language_source, meta.language_candidates)});
+        }
+
+        function renderTrainingLanguageHint() {
+            const hintEl = document.getElementById('lora-language-hint');
+            const meta = loraDatasetCatalog.get(loraLanguageDataset);
+            const chosen = document.getElementById('lora-language').value;
+            const language = trainingLanguageLabel(meta?.language || meta?.training_language);
+            const question = getTrainingLanguageQuestion();
+            hintEl.className = `form-text small ${question ? 'text-warning' : 'text-muted'}`;
+            if (question) {
+                hintEl.textContent = question;
+            } else if (!meta?.training_language) {
+                hintEl.textContent = '';
+            } else if (chosen && chosen !== meta.training_language) {
+                hintEl.textContent = t('training.language.changed', 'Dataset language: {language}. This training uses {chosen}.', {language, chosen: trainingLanguageLabel(chosen)});
+            } else {
+                hintEl.textContent = meta.language_source === 'recorded'
+                    ? t('training.language.recorded', 'Dataset language: {language}', {language})
+                    : t('training.language.detected', 'Detected from transcripts: {language}', {language});
+            }
+        }
 
         function applyTrainingDatasetLanguage(datasetId) {
             const langEl = document.getElementById('lora-language');
-            const hintEl = document.getElementById('lora-language-hint');
-            if (!langEl || !hintEl) { return; }
-            const meta = loraDatasetCatalog.get(datasetId);
-            if (!meta) {
-                hintEl.textContent = '';
-                hintEl.className = 'form-text small';
-                return;
-            }
-            // Only a newly selected dataset sets the language; a refresh keeps the user's choice.
-            const isNewDataset = loraLanguageDataset !== datasetId;
+            if (!langEl || !document.getElementById('lora-language-hint')) { return; }
+            // A language chosen for one dataset does not count for the next one.
+            if (loraLanguageDataset && loraLanguageDataset !== datasetId) { langEl.value = ''; }
             loraLanguageDataset = datasetId;
-            if (meta.training_language) {
-                if (isNewDataset) { langEl.value = meta.training_language; }
-                hintEl.className = 'form-text small text-muted';
-                hintEl.textContent = meta.language_source === 'recorded'
-                    ? t('training.language.recorded', 'Dataset language: {language}', {language: meta.language || meta.training_language})
-                    : t('training.language.detected', 'Detected from transcripts: {language}', {language: meta.language || meta.training_language});
-            } else if (meta.language_source === 'uncertain' || meta.language_source === 'conflict') {
-                if (isNewDataset) { langEl.value = ''; }
-                hintEl.className = 'form-text small text-warning';
-                hintEl.textContent = t(
-                    'training.language.uncertain',
-                    'Could not detect this dataset’s language automatically. Confirm the language before starting.'
-                );
-            } else {
-                hintEl.textContent = '';
-                hintEl.className = 'form-text small';
-            }
+            langEl.onchange = renderTrainingLanguageHint;
+            renderTrainingLanguageHint();
         }
+
         function trainingSamplesText(count) {
             return count === 1
                 ? t('training.dataset.samples.one', '{count} sample', {count})
@@ -158,7 +204,8 @@
             const datasetId = document.getElementById('lora-dataset-select').value;
             if (!name) { showToast(t('training.train.no-name', 'Enter an adapter name.'), 'warning'); return; }
             if (!datasetId) { showToast(t('training.train.no-dataset', 'Select a dataset.'), 'warning'); return; }
-            if (!document.getElementById('lora-language').value) { showToast(t('training.language.uncertain', 'Could not detect this dataset’s language automatically. Confirm the language before starting.'), 'warning'); return; }
+            const languageQuestion = getTrainingLanguageQuestion();
+            if (languageQuestion) { showToast(languageQuestion, 'warning'); return; }
 
             const request = {
                 name: name,
@@ -169,7 +216,7 @@
                 lora_r: Number(document.getElementById('lora-rank').value),
                 lora_alpha: Number(document.getElementById('lora-alpha').value),
                 gradient_accumulation_steps: Number(document.getElementById('lora-grad-accum').value),
-                language: document.getElementById('lora-language').value || 'english'
+                language: document.getElementById('lora-language').value
             };
 
             const btn = document.getElementById('btn-lora-train');
@@ -410,13 +457,28 @@
                         : t('training.review.count.many', '{count} human reviews', {count: r.count});
                     return `<div class="text-muted small mt-1"><i class="fas fa-user me-1"></i><span class="me-2">${escapeHtml(total)}</span>${parts.map(item => `<span class="me-2">${escapeHtml(item)}</span>`).join('')}</div>`;
                 };
+                const evaluationStatusLabel = status => {
+                    if (status === 'pass') { return t('training.evaluation.pass', 'pass'); }
+                    if (status === 'warning') { return t('training.evaluation.warning', 'warning'); }
+                    if (status === 'failed') { return t('training.evaluation.failed', 'failed'); }
+                    return status || t('training.adapter.unknown', 'unknown');
+                };
+                const renderVoiceLanguage = model => {
+                    if (!model.language || model.language === 'english') { return ''; }
+                    return `<div class="text-muted small">${escapeHtml(t('training.adapter.language-note', 'Voice language: {language}. Before you use it in a book, set TTS Language in Setup to {setting}.', {
+                        language: trainingLanguageLabel(model.dataset_language || (model.language === 'auto' ? '' : model.language)),
+                        setting: model.language === 'auto' ? t('setup.tts.tts-language.option.auto', 'Auto (detect)') : trainingLanguageLabel(model.language)}))}</div>`;
+                };
                 const renderEvaluationBadge = model => {
                     const evaluation = model.evaluation;
                     if (!evaluation) { return '--'; }
-                    if (evaluation.status === 'failed') {
-                        return `<span class="badge bg-danger" title="${escapeHtml([model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; '))}">${escapeHtml(evaluation.status)}</span>`;
+                    if (evaluation.status === 'not_tested') {
+                        return `<span class="badge bg-secondary" title="${escapeHtml(t('training.evaluation.not-tested-title', 'There are no test sentences for this language: {language}', {language: trainingLanguageLabel(model.dataset_language)}))}">${escapeHtml(t('training.evaluation.not-tested', 'not tested'))}</span>`;
                     }
-                    const status = evaluation.status || t('training.adapter.unknown', 'unknown');
+                    if (evaluation.status === 'failed') {
+                        return `<span class="badge bg-danger" title="${escapeHtml([model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; '))}">${escapeHtml(evaluationStatusLabel(evaluation.status))}</span>`;
+                    }
+                    const status = evaluationStatusLabel(evaluation.status);
                     const badge = `<span class="badge bg-secondary" title="${escapeHtml([model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; '))}">${escapeHtml(t('training.adapter.historical', 'historical · {status}', {status}))}</span>`;
                     if (!evaluation.recommended_candidate || evaluation.recommended_candidate === 'production') {
                         return badge;
@@ -429,7 +491,7 @@
                         <tbody>
                             ${models.map(m => `
                                 <tr${m.builtin ? ' class="table-light"' : ''}>
-                                    <td><button class="btn btn-sm btn-link p-0 me-1 ${m.favorite ? 'text-warning' : 'text-muted'}" data-adapter-id="${escapeHtml(m.id)}" data-lora-favorite onclick="onToggleFavoriteAdapter(this.dataset.adapterId, this)" title="${escapeHtml(m.favorite ? t('training.adapter.favorite-on', 'Favorite — voice suggestions prefer it when compatible') : t('training.adapter.favorite-off', 'Mark as favorite'))}"><i class="${m.favorite ? 'fas' : 'far'} fa-star"></i></button><strong>${escapeHtml(m.name)}</strong>${m.builtin ? ` <span class="badge bg-secondary">${escapeHtml(t('training.adapter.builtin', 'built-in'))}</span>${m.downloaded === false ? ` <span class="badge bg-warning text-dark">${escapeHtml(t('training.adapter.not-downloaded', 'not downloaded'))}</span>` : ''}` : ''}</td>
+                                    <td><button class="btn btn-sm btn-link p-0 me-1 ${m.favorite ? 'text-warning' : 'text-muted'}" data-adapter-id="${escapeHtml(m.id)}" data-lora-favorite onclick="onToggleFavoriteAdapter(this.dataset.adapterId, this)" title="${escapeHtml(m.favorite ? t('training.adapter.favorite-on', 'Favorite — voice suggestions prefer it when compatible') : t('training.adapter.favorite-off', 'Mark as favorite'))}"><i class="${m.favorite ? 'fas' : 'far'} fa-star"></i></button><strong>${escapeHtml(m.name)}</strong>${m.builtin ? ` <span class="badge bg-secondary">${escapeHtml(t('training.adapter.builtin', 'built-in'))}</span>${m.downloaded === false ? ` <span class="badge bg-warning text-dark">${escapeHtml(t('training.adapter.not-downloaded', 'not downloaded'))}</span>` : ''}` : ''}${renderVoiceLanguage(m)}</td>
                                     <td>${escapeHtml(m.dataset_id || (m.builtin ? '--' : '--'))}</td>
                                     <td>${m.epochs || '--'}</td>
                                     <td>${m.final_loss != null ? m.final_loss.toFixed(4) : '--'}</td>

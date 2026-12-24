@@ -26514,19 +26514,33 @@
   ]
   , "test_voicelab_language": [
     "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_mixed_language_folder_trains_each_narrator_in_its_own_language"
-    , "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_pre_update_incomplete_intent_resumes_as_english"
     , "tests.test_voicelab_language.BatchTrainAndResumeLanguageTests.test_uncertain_legacy_zip_refuses_silent_english_fallback_unless_overridden"
     , "tests.test_voicelab_language.EvaluateLoraLanguageTests.test_multilingual_and_not_tested_evaluation_and_english_parity"
     , "tests.test_voicelab_language.PreparerAndDedupLanguageTests.test_preparer_records_language_in_zip_and_dedup_preserves_it"
-    , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_real_voicelab_and_training_page_js_show_and_change_language"
     , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_training_tab_routes_expose_dataset_language_and_validate_training_language"
     , "tests.test_voicelab_language.VoiceLabAndTrainingRouteAndPageTests.test_voicelab_inspect_preflight_and_commands_enforce_language"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_normalization_and_training_language_mapping"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_probes_exist_and_are_distinct_for_all_ten_qwen_languages"
-    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_recorded_language_always_wins_and_unsupported_never_scores_english"
-    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_supported_languages_normalize_and_resolve_to_matching_probes"
+    , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_a_recorded_language_is_trained_tested_and_previewed"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_recorded_language_conflict_is_refused"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_transcript_detection_identifies_all_ten_languages_and_refuses_ambiguous"
+  ]
+  , "test_voicelab_language_page": [
+    "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_page_shows_and_sends_the_language_of_each_dataset"
+  ]
+  , "test_voicelab_language_table": [
+    "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_a_language_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_a_language_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_auto_for_every_dataset"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_with_one_language_for_every_dataset"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_command_line_without_a_choice"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_with_a_language_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_with_auto_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_train_stage_without_a_choice_asks_and_trains_nothing"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_training_tab_and_api"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_with_a_language_for_the_unknown_ones"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_with_auto_for_single_datasets"
+    , "tests.test_voicelab_language_table.LanguageTableTests.test_whole_run_without_a_choice_asks_and_trains_nothing"
   ]
   , "test_voicelab_log_render_js": [
     "tests.test_voicelab_log_render_js.VoicelabLogRenderJsTests.test_correction_truncation_new_run_and_reattachment_replace_old_text"

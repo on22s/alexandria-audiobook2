@@ -68,10 +68,11 @@ from hf_utils import (
 from lora_evidence import (get_evidence_error, get_tts_model_settings,
                            get_engine_lora_serving_identity, get_evaluation_serving_identity_error)
 from train_lora import DEFAULT_LEARNING_RATE
-from utils import atomic_json_write, file_lock, get_unique_id, is_path_inside, secure_filename
+from utils import atomic_json_write, file_lock, get_unique_id, is_path_inside, safe_load_json, secure_filename
 from voicelab_language import (
     PROBES_BY_LANGUAGE,
-    get_evaluation_synthesis_settings,
+    get_changed_language_reason,
+    get_voice_speech_plan,
     resolve_adapter_language,
     resolve_dataset_language,
     validate_training_language_override,
@@ -206,13 +207,12 @@ class LoraTrainingRequest(BaseModel):
     lora_r: int = Field(default=32, ge=1, le=1024)
     lora_alpha: int = Field(default=128, ge=1, le=4096)
     gradient_accumulation_steps: int = Field(default=8, ge=1, le=1024)
-    language: str = "english"
+    language: Optional[str] = None  # default: the dataset's own language
 
     @field_validator("language", mode="before")
     @classmethod
     def validate_training_language(cls, value):
-        validated = validate_training_language_override(value)
-        return validated or "english"
+        return validate_training_language_override(value)
 
 class LoraTestRequest(BaseModel):
     adapter_id: str
@@ -356,16 +356,16 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
         settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
         serving_identity = get_engine_lora_serving_identity(
             getattr(project_manager, "engine", None), settings)
-    adapter_lang = resolve_adapter_language(adapter_dir, entry)
-    if adapter_lang.is_resolved:
-        settings = get_evaluation_synthesis_settings({"tts": settings}, adapter_lang.dataset_language or adapter_lang.training_language)
+    settings = get_voice_speech_plan(
+        {"tts": settings}, resolve_adapter_language(adapter_dir, entry))["synthesis_settings"]
     stored_evaluation = stored_evaluation if isinstance(stored_evaluation, dict) else {}
     serving_error = get_evaluation_serving_identity_error(
         stored_evaluation, serving_identity)
     if not stored_evaluation:
         serving_error = "evaluation evidence is unavailable"
     elif stored_evaluation.get("synthesis_settings") != settings:
-        serving_error = "evaluation synthesis settings have changed"
+        serving_error = (get_changed_language_reason(stored_evaluation, settings)
+                         or "evaluation synthesis settings have changed")
     metrics = recommendation.get("candidate_metrics") or {}
     metrics = metrics if isinstance(metrics, dict) else {}
     evaluated_candidates = [candidate_id for candidate_id, candidate_metrics in metrics.items()
@@ -465,12 +465,8 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
     candidate_result = _load_comparison_evaluation(
         os.path.join(candidate_dir, "evaluation.json"))
     base_config = load_app_config(CONFIG_PATH)
-    adapter_lang = resolve_adapter_language(adapter_dir, entry)
-    synthesis_settings = (
-        get_evaluation_synthesis_settings(base_config, adapter_lang.dataset_language or adapter_lang.training_language)
-        if adapter_lang.is_resolved
-        else get_tts_model_settings(base_config)
-    )
+    synthesis_settings = get_voice_speech_plan(
+        base_config, resolve_adapter_language(adapter_dir, entry))["synthesis_settings"]
     for result, checkpoint_dir in ((production_result, adapter_dir),
                                    (candidate_result, candidate_dir)):
         try:
@@ -823,13 +819,9 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
             if valid_sample_count == 0:
                 raise HTTPException(status_code=400, detail="Dataset contains no usable training audio.")
 
-            lang_res = resolve_dataset_language(entries)
             return {"status": "uploaded", "dataset_id": dataset_name,
                     "sample_count": valid_sample_count, "metadata_count": sample_count,
-                    "language": lang_res.dataset_language,
-                    "training_language": lang_res.training_language,
-                    "language_source": lang_res.source,
-                    "language_reason": lang_res.reason}
+                    **_get_dataset_language_fields(entries)}
 
         def _publish_dataset_upload():
             try:
@@ -876,19 +868,36 @@ def get_lora_datasets():
         except FileNotFoundError:
             # No metadata yet, or it vanished mid-listing (concurrent delete).
             pass
-        lang_info = {}
         try:
-            lang_res = resolve_dataset_language(dataset_dir)
-            lang_info = {
-                "language": lang_res.dataset_language,
-                "training_language": lang_res.training_language,
-                "language_source": lang_res.source,
-                "language_reason": lang_res.reason,
-            }
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            pass
-        datasets.append({"dataset_id": name, "sample_count": sample_count, **lang_info})
+            language_fields = _get_dataset_language_fields(dataset_dir)
+        except (OSError, ValueError):
+            language_fields = {}  # unreadable metadata; training reports the line
+        datasets.append({"dataset_id": name, "sample_count": sample_count, **language_fields})
     return datasets
+
+def _get_dataset_language_fields(source) -> dict:
+    """What the Training tab shows about a dataset's language."""
+    resolution = resolve_dataset_language(source)
+    return {"language": resolution.dataset_language, "training_language": resolution.training_language,
+            "language_source": resolution.source, "language_reason": resolution.reason,
+            "language_candidates": list(resolution.candidates)}
+
+
+def _get_training_language_arguments(request: LoraTrainingRequest, dataset_dir: str) -> list[str]:
+    """Return the trainer's language options, or refuse a dataset whose language only the user knows."""
+    dataset = request.dataset_id
+    try:
+        resolution = resolve_dataset_language(dataset_dir, override=request.language)
+        language, own = resolution.training_language, resolution.dataset_language
+    except (OSError, ValueError):
+        # The trainer names the broken line; a chosen language does not depend on it.
+        language, own = request.language, None
+    if language is None:
+        raise AppError(400, f"The language of dataset “{dataset}” is not known. "
+                       "Choose the language and start the training again.",
+                       key="error.lora.language_needed", values={"dataset": dataset})
+    return ["--language", language, *(["--dataset_language", own] if own and own != language else [])]
+
 
 def get_lora_dataset_path(dataset_id):
     """Dataset consumers cannot target private publication or lock directories."""
@@ -938,6 +947,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
     dataset_dir = get_lora_dataset_path(request.dataset_id)
     if not os.path.isdir(dataset_dir):
         raise HTTPException(status_code=400, detail=f"Dataset '{request.dataset_id}' not found")
+    language_arguments = await asyncio.to_thread(_get_training_language_arguments, request, dataset_dir)
 
     # Build output directory
     safe_name = _require_safe_filename(request.name, "Invalid adapter name")
@@ -967,7 +977,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
             f"samples={dataset_sample_count}, epochs={request.epochs}, "
             f"total_passes={total_passes}, lr={request.lr:.2e}, "
             f"r={request.lora_r}, alpha={request.lora_alpha} (scale={alpha_r:.1f}x), "
-            f"grad_accum={request.gradient_accumulation_steps}, language={request.language}"
+            f"grad_accum={request.gradient_accumulation_steps}, language={language_arguments[1]}"
         )
     except (OSError, ValueError, ZeroDivisionError):
         pass
@@ -987,15 +997,8 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         "--lora_r", str(request.lora_r),
         "--lora_alpha", str(request.lora_alpha),
         "--gradient_accumulation_steps", str(request.gradient_accumulation_steps),
-        "--language", request.language,
+        *language_arguments,
     ]
-    if request.language == "auto":
-        try:
-            ds_lang = resolve_dataset_language(dataset_dir).dataset_language
-            if ds_lang and ds_lang != "auto":
-                command.extend(["--dataset_language", ds_lang])
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            pass
 
     def on_training_complete():
         """After training subprocess finishes, update manifest if adapter was saved."""
@@ -1029,7 +1032,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
                         "sample_count": meta.get("num_samples"),
                         "lora_r": meta.get("lora_r"),
                         "lr": meta.get("lr"),
-                        "language": meta.get("language", request.language),
+                        "language": meta.get("language", language_arguments[1]),
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
                         "evaluation_candidates": meta.get("evaluation_candidates", []),
                         "evaluation_candidate_skips": meta.get(
@@ -1099,20 +1102,18 @@ def ensure_lora_models():
 
         if is_builtin:
             adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], True)
-            preview_path = os.path.join(adapter_dir, "preview_sample.wav")
-            m["preview_audio_url"] = f"{url_prefix}/preview_sample.wav" if os.path.exists(preview_path) else None
+            preview_name = _get_lora_preview_file_name(resolve_adapter_language(adapter_dir, m))
+            preview_path = os.path.join(adapter_dir, preview_name)
+            m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if os.path.exists(preview_path) else None
             m["checkpoint_swap"] = None
         else:
             with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
                 adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], False)
-                if not m.get("language") and os.path.isdir(adapter_dir):
-                    adapter_lang = resolve_adapter_language(adapter_dir, m)
-                    if adapter_lang.training_language:
-                        m["language"] = adapter_lang.training_language
-                    if adapter_lang.dataset_language and adapter_lang.dataset_language != m.get("language"):
-                        m["dataset_language"] = adapter_lang.dataset_language
-                preview_path = os.path.join(adapter_dir, "preview_sample.wav")
-                m["preview_audio_url"] = f"{url_prefix}/preview_sample.wav" if os.path.exists(preview_path) else None
+                voice = resolve_adapter_language(adapter_dir, m)
+                m["language"], m["dataset_language"] = voice.training_language, voice.dataset_language
+                preview_name = _get_lora_preview_file_name(voice)
+                preview_path = os.path.join(adapter_dir, preview_name)
+                m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if os.path.exists(preview_path) else None
                 journal = _get_checkpoint_swap_journal(adapter_dir)
                 m["checkpoint_swap"] = ({"status": "recovery_required",
                                           "operation": journal.get("operation", "unknown")}
@@ -1585,6 +1586,39 @@ async def lora_preview(adapter_id: str):
     return await asyncio.to_thread(ensure_lora_preview_audio, adapter_id)
 
 
+def _get_engine_in_language(engine, language):
+    """Return the loaded engine speaking ``language``, without a second model and without changing it.
+
+    The result shares every attribute with ``engine`` except the language, so work that runs on
+    ``engine`` at the same time keeps the language from Setup.
+    """
+    if getattr(engine, "_language", language) == language:
+        return engine
+    view_type = type("EngineInLanguage", (type(engine),), {"_language": property(lambda _self: language)})
+    view = object.__new__(view_type)
+    view.__dict__ = engine.__dict__
+    return view
+
+
+def _get_lora_preview_file_name(voice):
+    """Name a voice's saved preview.
+
+    ``preview_sample.wav`` of a voice in another language may be from before previews followed the
+    voice, and then speaks English. Such a voice gets a name of its own.
+    """
+    language = voice.training_language
+    return "preview_sample.wav" if language == "english" else f"preview_sample_{language}.wav"
+
+
+def _get_lora_preview_text(adapter_dir, probes):
+    """Return a sentence in the voice's own language: a test sentence, else what its sample recording says."""
+    if probes is not None:
+        return LORA_PREVIEW_TEXT if probes == PROBES_BY_LANGUAGE["english"] else probes[0][1]
+    meta = safe_load_json(os.path.join(adapter_dir, "training_meta.json"), default={})
+    spoken = meta.get("ref_sample_text") if isinstance(meta, dict) else None
+    return spoken.strip()[:500] if isinstance(spoken, str) and spoken.strip() else LORA_PREVIEW_TEXT
+
+
 def ensure_lora_preview_audio(adapter_id):
     """Keep cache checks and the entire claimed render inside one worker."""
     entry, adapter_dir = _get_lora_serving_entry(adapter_id)
@@ -1596,7 +1630,8 @@ def ensure_lora_preview_audio(adapter_id):
         with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
             adapter_dir, url_prefix = get_lora_adapter_location_locked(adapter_id, False)
 
-    preview_path = os.path.join(adapter_dir, "preview_sample.wav")
+    preview_name = _get_lora_preview_file_name(resolve_adapter_language(adapter_dir, entry))
+    preview_path = os.path.join(adapter_dir, preview_name)
 
     # Return cached if exists. This check intentionally runs BEFORE the lock -
     # no GPU/download work happens on a cache hit, regardless of whether the
@@ -1607,7 +1642,7 @@ def ensure_lora_preview_audio(adapter_id):
         except GeneratedAudioError as e:
             logger.warning("Rebuilding invalid LoRA preview for %s: %s", adapter_id, e)
         else:
-            return {"status": "cached", "audio_url": f"{url_prefix}/preview_sample.wav"}
+            return {"status": "cached", "audio_url": f"{url_prefix}/{preview_name}"}
 
     # Cache miss past this point. Shares the "lora_test" slot with
     # /api/lora/test since both are "try out this adapter" operations that
@@ -1638,24 +1673,21 @@ def ensure_lora_preview_audio(adapter_id):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_preview_": voice_data}
-        adapter_lang = resolve_adapter_language(adapter_dir, entry)
-        preview_lang = adapter_lang.dataset_language or adapter_lang.training_language
-        preview_text = (
-            PROBES_BY_LANGUAGE[preview_lang][0][1]
-            if preview_lang and preview_lang != "english" and preview_lang in PROBES_BY_LANGUAGE
-            else LORA_PREVIEW_TEXT
-        )
+        voice = resolve_adapter_language(adapter_dir, entry)  # a download brought its files only now
+        preview_name = _get_lora_preview_file_name(voice)
+        plan = get_voice_speech_plan(load_app_config(CONFIG_PATH), voice)
+        engine = _get_engine_in_language(engine, plan["synthesis_settings"]["language"])
         with tempfile.TemporaryDirectory(prefix=".preview_", dir=BUILTIN_LORA_DIR if is_builtin else LORA_MODELS_DIR) as staging:
-            staging_path = os.path.join(staging, "preview_sample.wav")
+            staging_path = os.path.join(staging, preview_name)
             engine.generate_voice(
-                text=preview_text,
+                text=_get_lora_preview_text(adapter_dir, plan["probes"]),
                 instruct_text="",
                 speaker="_lora_preview_",
                 voice_config=voice_config,
                 output_path=staging_path,
             )
             validate_generated_audio(staging_path, "LoRA preview")
-            audio_url = apply_lora_audio_publication(adapter_id, is_builtin, staging_path, 'preview_sample.wav')
+            audio_url = apply_lora_audio_publication(adapter_id, is_builtin, staging_path, preview_name)
         return {"status": "generated", "audio_url": audio_url}
     except HTTPException:
         raise

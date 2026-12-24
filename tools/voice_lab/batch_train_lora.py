@@ -57,7 +57,14 @@ from review_startup import (WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text
                             get_safe_error, get_safe_file_name, get_safe_load_error,
                             install_path_free_excepthook, worker_environment)
 from voice_manifest import get_voice_manifest, validate_adapter_registration_id_locked, validate_adapter_training_output, get_resolved_adapter_manifest_rows_locked
-from voicelab_language import resolve_dataset_language, validate_training_language_override
+from voicelab_language import (
+    DatasetLanguageResolution,
+    get_unknown_dataset_choices,
+    resolve_adapter_language,
+    resolve_dataset_language,
+    validate_dataset_language_choices,
+    validate_training_language_override,
+)
 from adapter_naming_transaction import lock_adapter_naming
 from adapter_publication import get_adapter_publication_recovery_command
 from alexandria_zip_publication import (ensure_zip_archive_readable,
@@ -166,6 +173,51 @@ def adapter_exists(models_dir: str, dataset_id: str, manifest: list) -> str | No
                 continue
             return candidate
         return None
+
+
+def get_trained_voice_language(models_dir: str, dataset_id: str, zip_path: str,
+                               manifest: list) -> DatasetLanguageResolution | None:
+    """Return the language of the voice this dataset already has, or None if it will be trained.
+
+    Asks in main()'s order: a finished voice that is not registered yet, then a registered one.
+    """
+    entry = None
+    if get_batch_registration_intent(models_dir, dataset_id) is not None:
+        try:
+            entry = get_batch_registration_entry(models_dir, dataset_id, zip_path)
+        except ValueError:
+            return None  # interrupted: main() trains it again or refuses it
+        adapter = os.path.join(models_dir, entry["id"])
+    else:
+        adapter = adapter_exists(models_dir, dataset_id, manifest)
+    return resolve_adapter_language(adapter, entry) if adapter else None
+
+
+def parse_language_choices(values: list[str] | None) -> dict[str, str]:
+    """Read repeated ``--language_for NAME=LANGUAGE`` options."""
+    choices = {}
+    for value in values or []:
+        name, separator, language = value.rpartition("=")
+        if not separator or not name or not language:
+            raise ValueError(f"--language_for needs NAME=LANGUAGE, got {value!r}")
+        choices[name] = language
+    return validate_dataset_language_choices(choices)
+
+
+def get_requested_language(zip_path: str, args) -> DatasetLanguageResolution:
+    """Resolve a ZIP with the choices of this run."""
+    return resolve_dataset_language(zip_path, choices=args.language_for, override=args.language,
+                                    fallback=args.fallback_language)
+
+
+def print_unused_choice(zip_path: str, trained: DatasetLanguageResolution, args) -> None:
+    """Say that a finished voice keeps its language when this run asked for another one."""
+    if not args.language_for and not args.language:
+        return
+    wanted = get_requested_language(zip_path, args)
+    if wanted.source in ("choice", "override") and wanted.training_language != trained.training_language:
+        print(f"          This voice was trained as {trained.training_language}. "
+              f"Delete it first to train it as {wanted.training_language}.", flush=True)
 
 
 def extract_zip(zip_path: str, dest_dir: str, expected=None):
@@ -343,15 +395,16 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
     # Resolve language through the single shared dispatcher (Rule 15).
     try:
         resolution = resolve_dataset_language(
-            dataset_dir, override=args.language, fallback=getattr(args, "fallback_language", None))
+            dataset_dir, name=os.path.basename(zip_path), choices=getattr(args, "language_for", None),
+            override=args.language, fallback=getattr(args, "fallback_language", None))
     except (OSError, ValueError) as exc:
         fail(f"resolving dataset language: {get_safe_error(exc)}")
         return None
     if not resolution.is_resolved:
         reason = resolution.reason or "language could not be determined"
         fail(
-            f"dataset language is uncertain ({reason}); "
-            "pass --language <name|auto> or record language in metadata.jsonl"
+            f"dataset language is uncertain ({get_path_free_text(reason)}). Choose it on the Voice Lab page, "
+            f'or pass --language_for "{get_safe_file_name(zip_path)}=<language or auto>"'
         )
         return None
     training_language = resolution.training_language
@@ -522,7 +575,10 @@ def main() -> int:
     parser.add_argument("--lora_alpha",  type=int,   default=128,   help="LoRA alpha")
     parser.add_argument("--grad_accum",  type=int,   default=4,     help="Gradient accumulation steps")
     parser.add_argument("--language",    default=None,
-                        help="Optional language override for every dataset (default: read from each dataset)")
+                        help="Language for every dataset, also those with a known one "
+                             "(default: each dataset's own language)")
+    parser.add_argument("--language_for", action="append", metavar="NAME=LANGUAGE",
+                        help="Language for one dataset, by its ZIP name or its source \"narrator/file.zip\"; repeatable")
     parser.add_argument("--fallback_language", default=None,
                         help="Language only for datasets whose own language is unknown")
     parser.add_argument("--keep_datasets", action="store_true",
@@ -537,6 +593,7 @@ def main() -> int:
     try:
         args.language = validate_training_language_override(args.language)
         args.fallback_language = validate_training_language_override(args.fallback_language)
+        args.language_for = parse_language_choices(args.language_for)
     except ValueError as error:
         print(f"ERROR: {error}")
         return 1
@@ -585,6 +642,10 @@ def main() -> int:
         for error in preflight["errors"]:
             print(f"ERROR: {get_safe_file_name(error['archive'])}: {get_path_free_text(error['error'])}")
         return 1
+    unknown_choices = get_unknown_dataset_choices(zips, args.language_for)
+    if unknown_choices:
+        print("ERROR: --language_for names no dataset in --zips_dir: " + ", ".join(unknown_choices))
+        return 1
 
     if not args.dry_run:
         os.makedirs(args.models_dir, exist_ok=True)
@@ -605,7 +666,10 @@ def main() -> int:
         adapter_id = f"{dataset_id}_{int(time.time())}"
 
         if args.dry_run:
+            planned = get_requested_language(zip_path, args)
             print(f"[{i:3d}/{len(zips)}] VALIDATED {os.path.basename(zip_path)}", flush=True)
+            print(f"          (language: {planned.training_language or 'must be chosen'}"
+                  f"{'; ' + get_path_free_text(planned.reason) if planned.reason else ''})", flush=True)
             continue
 
         try:
@@ -641,48 +705,32 @@ def main() -> int:
                                 raise ValueError('Adapter publication recovery is required: ' + pending)
                             replacement_id = get_fresh_batch_adapter_id(args.models_dir, dataset_id)
                             validate_adapter_registration_id_locked(args.models_dir, replacement_id, load_manifest(args.manifest))
-                            # Pre-update intents lacked 'language' because training always used 'english'.
-                            prior_language = pending_registration['settings'].get('language', 'english')
-                            restart_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
-                            # The retry starts at epoch 0 in a new folder: a known or chosen language wins,
-                            # and the earlier one only fills in for a dataset that cannot say.
-                            retry_fallback = args.fallback_language or prior_language
-                            planned = resolve_dataset_language(zip_path, override=args.language, fallback=retry_fallback)
-                            restart_settings["language"] = planned.training_language
                             restart_incomplete_batch_registration(args.models_dir, dataset_id, zip_path,
-                                replacement_id, restart_settings)
+                                replacement_id, {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss})
                         adapter_id = replacement_id
                         pending_registration = None
                         args._batch_dataset_path = tempfile.mkdtemp(prefix=dataset_id + '-', dir=args.datasets_dir)
-                        chosen_fallback, args.fallback_language = args.fallback_language, retry_fallback
                         attempted += 1
                         print(f"[{i:3d}/{len(zips)}] RETRY incomplete training {os.path.basename(zip_path)} (prior artifacts preserved)", flush=True)
-                        try:
-                            result = train_one(zip_path, dataset_id, adapter_id, args)
-                        finally:
-                            args.fallback_language = chosen_fallback
+                        # A retry starts at epoch 0: train_one asks the dataset and this run's choices again.
+                        result = train_one(zip_path, dataset_id, adapter_id, args)
                     else:
                         print(f"[{i:3d}/{len(zips)}] RECOVER registration {os.path.basename(zip_path)}", flush=True)
+                        print_unused_choice(zip_path, resolve_adapter_language(
+                            os.path.join(args.models_dir, result["id"]), result), args)
                 else:
                     manifest = load_manifest(args.manifest)
                     existing = adapter_exists(args.models_dir, dataset_id, manifest)
                     if existing:
                         print(f"[{i:3d}/{len(zips)}] SKIP  {os.path.basename(zip_path)}")
                         print(f"          (adapter exists: {os.path.basename(existing)})")
+                        print_unused_choice(zip_path, resolve_adapter_language(existing), args)
                         skip += 1
                         continue
                     with lock_adapter_naming(args.models_dir, args.manifest):
                         adapter_id = get_fresh_batch_adapter_id(args.models_dir, dataset_id)
-                        intent_settings = {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss}
-                        try:
-                            planned_lang = resolve_dataset_language(
-                                zip_path, override=args.language, fallback=args.fallback_language)
-                            if planned_lang.training_language:
-                                intent_settings["language"] = planned_lang.training_language
-                        except (OSError, ValueError, zipfile.BadZipFile):
-                            pass
                         apply_batch_registration_intent(args.models_dir, dataset_id, adapter_id, zip_path,
-                            intent_settings,
+                            {"lora_r": args.lora_r, "lr": args.lr, "target_loss": args.target_loss},
                             ownership=BATCH_OWNERSHIP_PROTOCOL if args._batch_task_lease_fd is not None else None)
                     print(f"[{i:3d}/{len(zips)}] TRAIN {os.path.basename(zip_path)}", flush=True)
                     attempted += 1

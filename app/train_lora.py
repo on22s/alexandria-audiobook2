@@ -45,6 +45,7 @@ from voice_manifest import validate_adapter_training_output
 from utils import is_path_inside
 from adapter_checkpoint_transaction import save_adapter_checkpoint, validate_adapter_checkpoint_generation
 from lora_evidence import get_file_sha256
+from voicelab_language import resolve_dataset_language
 
 # THE ONE PLACE THE TRAINING RATE IS DECIDED. It was four places that
 # disagreed: this CLI, the API request model, the UI input, and
@@ -318,8 +319,9 @@ def parse_args():
                         help="Gradient accumulation steps")
     parser.add_argument("--device", type=normalize_device, default="auto",
                         help="Device: auto, cpu, cuda, cuda:N, mps, rocm, or hip")
-    parser.add_argument("--language", default="english",
-                        help="Language for codec prefix token (english, chinese, korean, japanese, etc.)")
+    parser.add_argument("--language", default=None,
+                        help="Language for codec prefix token (english, chinese, korean, japanese, etc.) or auto; "
+                             "default: the dataset's own language")
     parser.add_argument("--dataset_language", default=None,
                         help="Recorded narrator language when different from --language (e.g. 'pl' with --language auto)")
     parser.add_argument("--max_audio_seconds", type=float, default=30.0,
@@ -791,6 +793,18 @@ def apply_training_accumulation_step(parameters, optimizer, configured_steps, su
     optimizer.zero_grad()
 
 
+def get_language_arguments(args, rows):
+    """Return the arguments with the dataset's own language filled in where none was given."""
+    resolution = resolve_dataset_language(rows, override=args.language)
+    if not resolution.is_resolved:
+        print(f"[ERROR] The dataset's language is not known: {resolution.reason} "
+              "Pass --language <name or auto>.", flush=True)
+        sys.exit(1)
+    return argparse.Namespace(**{
+        **vars(args), "language": resolution.training_language,
+        "dataset_language": getattr(args, "dataset_language", None) or resolution.dataset_language})
+
+
 def train(args):
     validate_adapter_training_output(args.output_dir)
     import torch
@@ -822,7 +836,8 @@ def train(args):
           f"lora_alpha={args.lora_alpha}, grad_accum={args.gradient_accumulation_steps}", flush=True)
 
     # Refuse malformed standalone datasets before loading the Base model.
-    get_training_metadata(args.data_dir)
+    rows, _used_split = get_training_metadata(args.data_dir)
+    args = get_language_arguments(args, rows)
 
     # ── Load model ──
     print("[TRAIN] Loading Base model...", flush=True)

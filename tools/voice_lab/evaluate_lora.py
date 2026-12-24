@@ -36,10 +36,8 @@ from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
 from voicelab_language import (
     PROBES_BY_LANGUAGE,
-    get_evaluation_probes,
-    get_evaluation_synthesis_settings,
     get_score_comparability,
-    get_tts_engine_language,
+    get_voice_speech_plan,
     normalize_language_code,
     resolve_adapter_language,
 )
@@ -174,38 +172,10 @@ def get_speaker_similarity(model, reference_path: str, probe_path: str,
         return float(torch.nn.functional.cosine_similarity(reference, probe, dim=0).cpu())
 
 
-def get_adapter_evaluation_plan(entry: dict, adapter_dir: str,
-                                base_config: dict | None = None) -> dict:
-    """Resolve probes and synthesis settings for one adapter through one helper."""
-    resolution = resolve_adapter_language(adapter_dir, manifest_entry=entry)
-    dataset_language = resolution.dataset_language
-    training_language = resolution.training_language
-    unsupported_hint = bool(
-        resolution.reason
-        and ("not one of the 10" in resolution.reason or "non-Russian" in resolution.reason)
-    )
-    if not resolution.is_resolved and not unsupported_hint:
-        # Legacy adapters with no recorded language and short/ambiguous ref_sample_text
-        # inherit the configured TTS language (default English).
-        fallback_lang = normalize_language_code(
-            get_tts_model_settings(base_config or {}).get("language")
-        )
-        dataset_language = fallback_lang
-        training_language = fallback_lang
-
-    probes = get_evaluation_probes(dataset_language, training_language)
-    effective_lang = dataset_language or training_language
-    synthesis_settings = get_evaluation_synthesis_settings(base_config or {}, effective_lang)
-    return {
-        "dataset_language": dataset_language,
-        "training_language": training_language,
-        "language": effective_lang or "unknown",
-        "language_source": resolution.source,
-        "probes": probes,
-        "synthesis_settings": synthesis_settings,
-        "tts_language": get_tts_engine_language(effective_lang) or synthesis_settings.get("language"),
-        "reason": resolution.reason,
-    }
+def get_adapter_evaluation_plan(entry: dict, adapter_dir: str, config: dict) -> dict:
+    """Return the sentences, engine settings and language one voice is tested with."""
+    voice = resolve_adapter_language(adapter_dir, entry)
+    return {**get_voice_speech_plan(config, voice), "language": voice.dataset_language or "unknown"}
 
 
 def build_not_tested_evaluation(adapter_dir: str, language: str, reason: str,
@@ -228,7 +198,7 @@ def build_not_tested_evaluation(adapter_dir: str, language: str, reason: str,
             "warnings": [],
             "thresholds": THRESHOLDS,
             "synthesis_settings": synthesis_settings,
-            "score_comparability": get_score_comparability(language, None, tested=False),
+            "score_comparability": get_score_comparability(language, tested=False),
             "evaluated_at": time.time(),
             "probes": [],
         }
@@ -430,7 +400,7 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
             },
             "status": "warning" if warnings else "pass",
             "language": active_language,
-            "score_comparability": get_score_comparability(active_language, active_language, tested=True),
+            "score_comparability": get_score_comparability(active_language, tested=True),
             "warning_only": True,
             "warnings": warnings,
             "thresholds": THRESHOLDS,
@@ -540,9 +510,17 @@ def main() -> int:
         current_engine_language = target_language
         return engine
 
+    def _get_other_engine_language(entry):
+        # Voices in one language follow each other: every change of language loads the model again.
+        if not entry.get("id"):
+            return ""
+        plan = get_adapter_evaluation_plan(entry, get_evaluation_directory(args.models_dir, entry["id"]), config)
+        language = plan["synthesis_settings"]["language"]
+        return "" if language == default_synthesis_settings["language"] else language
+
     failures = 0
     manifest_needs_save = not manifest
-    for entry in manifest:
+    for entry in sorted(manifest, key=_get_other_engine_language):
         adapter_id = entry.get("id", "")
         if not adapter_id:
             continue
@@ -581,10 +559,7 @@ def main() -> int:
             manifest_needs_save = True
             continue
         if adapter_probes is None:
-            reason = (
-                plan["reason"]
-                or f"No evaluation test sentences exist for language '{adapter_language}'; not scored on English."
-            )
+            reason = f"No evaluation test sentences exist for language '{adapter_language}'; not scored on English."
             print(f"NOT TESTED {adapter_id} — {reason}", flush=True)
             try:
                 result = build_not_tested_evaluation(
@@ -607,7 +582,7 @@ def main() -> int:
             atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
             manifest_needs_save = False
             continue
-        active_engine = _ensure_engine_for_language(plan["tts_language"])
+        active_engine = _ensure_engine_for_language(synthesis_settings["language"])
         print(f"EVALUATE {adapter_id} ({adapter_language})", flush=True)
         probe_attempts = []
         candidate_id = "production"

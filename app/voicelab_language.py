@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+import contextlib
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import unicodedata
 import zipfile
+
+from voicelab_settings import get_deduped_zip_name
 
 # Verified against installed qwen_tts 0.1.1 (modeling_qwen3_tts.py:1831-1834)
 # and Qwen3-TTS-12Hz-1.7B-Base/config.json talker_config.codec_language_id.
@@ -76,31 +79,119 @@ PROBES_BY_LANGUAGE: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     ),
 }
 
-_QWEN_ALIASES: dict[str, str] = {
-    "en": "english", "eng": "english", "english": "english",
-    "zh": "chinese", "zho": "chinese", "chi": "chinese", "cmn": "chinese", "chinese": "chinese",
-    "mandarin": "chinese",
-    "fr": "french", "fra": "french", "fre": "french", "french": "french",
-    "de": "german", "deu": "german", "ger": "german", "german": "german",
-    "it": "italian", "ita": "italian", "italian": "italian",
-    "ja": "japanese", "jpn": "japanese", "japanese": "japanese",
-    "ko": "korean", "kor": "korean", "korean": "korean",
-    "pt": "portuguese", "por": "portuguese", "portuguese": "portuguese",
-    "ru": "russian", "rus": "russian", "russian": "russian",
-    "es": "spanish", "spa": "spanish", "spanish": "spanish",
-    "auto": "auto",
+# Canonical key, then every other spelling a dataset may record: codes, names in English and in the
+# language itself. A word that is not here is asked about; it never becomes "auto" on its own.
+_LANGUAGE_SPELLINGS = """
+english en eng
+chinese zh zho chi cmn cn mandarin 中文 汉语 漢語 普通话 普通話 国语 國語
+french fr fra fre français francais
+german de deu ger deutsch
+italian it ita italiano
+japanese ja jpn jp 日本語
+korean ko kor kr 한국어 조선말
+portuguese pt por português portugues
+russian ru rus русский
+spanish es spa español espanol castellano castilian
+af afrikaans
+am amharic
+ar ara arabic العربية
+as assamese
+az azerbaijani
+ba bashkir
+be bel belarusian беларуская
+bg bul bulgarian български
+bn ben bengali বাংলা
+bo tibetan
+bs bosnian bosanski
+ca cat catalan català catala valencian
+cs cze ces cz czech čeština cestina
+cy welsh cymraeg
+da dan danish dansk
+el gre ell greek ελληνικά
+eo epo esperanto
+et est estonian eesti
+eu baq eus basque euskara
+fa per fas persian farsi فارسی
+fi fin finnish suomi
+fo faroese
+ga irish gaeilge
+gd scottish-gaelic
+gl glg galician galego
+gu gujarati
+ha hausa
+haw hawaiian
+he heb iw hebrew עברית
+hi hin hindi हिन्दी
+hr hrv croatian hrvatski
+ht haitian haitian-creole
+hu hun hungarian magyar
+hy armenian
+id ind indonesian bahasa-indonesia
+is ice isl icelandic íslenska
+jv jw javanese
+ka geo kat georgian ქართული
+kk kaz kazakh
+km khmer
+kn kannada
+la lat latin latina
+lb luxembourgish lëtzebuergesch
+ln lingala
+lo lao
+lt lit lithuanian lietuvių
+lv lav latvian latviešu
+mg malagasy
+mi maori
+mk mac mkd macedonian македонски
+ml malayalam
+mn mongolian
+mr marathi
+ms may msa malay bahasa-melayu
+mt maltese
+my burmese myanmar
+ne nepali
+nl dut nld dutch nederlands flemish vlaams
+no nor nb nob nn nno norwegian norsk bokmål bokmal nynorsk
+oc occitan
+pa punjabi panjabi
+pl pol polish polski
+ps pashto
+ro rum ron romanian română romana moldavian
+sa sanskrit
+sd sindhi
+si sinhala
+sk slo slk slovak slovenčina
+sl slv slovenian slovenščina
+sn shona
+so somali
+sq alb sqi albanian shqip
+sr srp serbian српски srpski
+su sundanese
+sv swe swedish svenska
+sw swa swahili kiswahili
+ta tamil தமிழ்
+te telugu తెలుగు
+tg tajik
+th tha thai ไทย
+tk turkmen
+tl fil tagalog filipino
+tr tur turkish türkçe turkce
+tt tatar
+uk ukr ua ukrainian українська
+ur urdu اردو
+uz uzbek
+vi vie vietnamese tiếng-việt
+yi yiddish
+yo yoruba
+yue cantonese zh-yue 粵語 粤语 廣東話 广东话
+auto
+"""
+_LANGUAGE_BY_SPELLING: dict[str, str] = {
+    spelling: words[0]
+    for words in (line.split() for line in _LANGUAGE_SPELLINGS.split("\n") if line)
+    for spelling in words
 }
 
-_NON_QWEN_ALIASES: dict[str, str] = {
-    "arabic": "ar", "bulgarian": "bg", "cantonese": "yue", "catalan": "ca",
-    "czech": "cs", "danish": "da", "dutch": "nl", "finnish": "fi",
-    "greek": "el", "hebrew": "he", "hindi": "hi", "hungarian": "hu",
-    "indonesian": "id", "norwegian": "no", "polish": "pl", "romanian": "ro",
-    "serbian": "sr", "slovak": "sk", "swedish": "sv", "thai": "th",
-    "turkish": "tr", "ukrainian": "uk", "vietnamese": "vi",
-}
-
-_BCP47_TAG_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$")
+_BCP47_TAG_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]{2,8})+$")
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
 # High-frequency closed-class words for conservative Latin transcript detection.
@@ -230,6 +321,33 @@ _NON_RUSSIAN_CYRILLIC = frozenset("єіїґђјљњћџўқғңүұһәө")
 _MAX_TRANSCRIPT_ROWS = 200
 _MAX_TRANSCRIPT_CHARS = 40_000
 
+# A few clips in another language are normal in a book: at most 3.5% of the clips in 114 English
+# and 44 other public-domain books read as another language. Above this share, ask.
+_OTHER_LANGUAGE_SHARE = 0.05
+
+# Which languages a guard of the detector can stand for.
+_GUARD_LANGUAGES: dict[str, frozenset[str]] = {
+    "_dutch": frozenset({"nl", "af"}),
+    "_polish": frozenset({"pl"}),
+    "_swedish": frozenset({"sv", "da", "no", "fo"}),
+    "_danish or norwegian": frozenset({"da", "no", "sv", "fo"}),
+    "_turkish": frozenset({"tr", "az"}),
+    "_czech": frozenset({"cs", "sk"}),
+}
+# Writing systems of the languages where the wrong one proves a wrong label. A language that is
+# not listed (Serbian uses two) is never contradicted by its letters.
+_EXPECTED_SCRIPTS: dict[str, frozenset[str]] = {
+    **dict.fromkeys(("japanese", "chinese", "yue"), frozenset({"CJK"})),
+    "korean": frozenset({"HANGUL", "CJK"}),
+    **dict.fromkeys(("russian", "uk", "bg", "be", "mk"), frozenset({"CYRILLIC"})),
+    **dict.fromkeys(("ar", "fa", "ur"), frozenset({"ARABIC"})),
+    **dict.fromkeys(("english", "german", "french", "spanish", "italian", "portuguese", "ca", "cs", "da", "et",
+                     "fi", "gl", "hr", "hu", "id", "is", "lt", "lv", "nl", "no", "pl", "ro", "sk", "sl", "sv",
+                     "tr", "vi"), frozenset({"LATIN"})),
+    "el": frozenset({"GREEK"}), "he": frozenset({"HEBREW"}), "th": frozenset({"THAI"}),
+    "hi": frozenset({"DEVANAGARI"}),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetLanguageResolution:
@@ -237,7 +355,9 @@ class DatasetLanguageResolution:
 
     dataset_language: str | None
     training_language: str | None
-    source: str  # "override" | "fallback" | "recorded" | "detected" | "uncertain" | "conflict"
+    # Known: "choice" | "override" | "fallback" | "recorded" | "detected" | "trained".
+    # To be asked: "uncertain" | "conflict" | "contradicted" | "unknown_name".
+    source: str
     reason: str | None = None
     candidates: tuple[str, ...] = ()
 
@@ -255,30 +375,34 @@ class DatasetLanguageResolution:
         }
 
 
-def normalize_language_code(value: str | None) -> str | None:
-    """Normalize a language name or BCP-47 code into a canonical lowercase key.
+def _build_known(language: str, source: str) -> DatasetLanguageResolution:
+    """Describe a dataset whose language is settled."""
+    training = get_training_language(language)
+    reason = None
+    if training == "auto" and language != "auto":
+        reason = (f"Language '{language}' has no dedicated Qwen3-TTS token; "
+                  "using 'auto' avoids forcing a wrong language token.")
+    return DatasetLanguageResolution(language, training, source, reason)
 
-    Returns a canonical Qwen language name for the 10 supported languages and
-    ``"auto"``, a normalized lowercase primary code for known/valid other tags
-    (such as ``"pl"`` or ``"yue"``), or ``None`` for empty or invalid values.
+
+def _build_question(reason: str, candidates: Iterable[str] = (), source: str = "uncertain") -> DatasetLanguageResolution:
+    """Describe a dataset whose language only the user can settle."""
+    return DatasetLanguageResolution(None, None, source, reason, tuple(candidates))
+
+
+def normalize_language_code(value: str | None) -> str | None:
+    """Return the canonical key of a language name or code, or None for one nobody knows.
+
+    The 10 languages Qwen3-TTS has a token for, and ``"auto"``, keep their English name;
+    any other known language is its short code (``"pl"``, ``"yue"``).
     """
     if not isinstance(value, str):
         return None
-    cleaned = value.strip().lower().replace("_", "-")
-    if not cleaned:
-        return None
-    if cleaned in _QWEN_ALIASES:
-        return _QWEN_ALIASES[cleaned]
-    if cleaned in _NON_QWEN_ALIASES:
-        return _NON_QWEN_ALIASES[cleaned]
-    primary = cleaned.split("-", 1)[0]
-    if primary in _QWEN_ALIASES and _BCP47_TAG_RE.fullmatch(cleaned):
-        return _QWEN_ALIASES[primary]
-    if primary in _NON_QWEN_ALIASES and _BCP47_TAG_RE.fullmatch(cleaned):
-        return _NON_QWEN_ALIASES[primary]
-    if _BCP47_TAG_RE.fullmatch(cleaned):
-        return primary
-    return None
+    cleaned = "-".join(re.split(r"[\s_-]+", unicodedata.normalize("NFC", value).strip().lower()))
+    known = _LANGUAGE_BY_SPELLING.get(cleaned)
+    if known is None and _BCP47_TAG_RE.fullmatch(cleaned):
+        known = _LANGUAGE_BY_SPELLING.get(cleaned.split("-", 1)[0])  # en-US, pt-BR
+    return known
 
 
 def get_training_language(value: str | None) -> str | None:
@@ -320,14 +444,6 @@ def validate_training_language_override(value: str | None) -> str | None:
     )
 
 
-def get_tts_engine_language(value: str | None) -> str | None:
-    """Return the Title-Case language name expected by TTSEngine/Qwen3-TTS."""
-    training = get_training_language(value)
-    if training is None:
-        return None
-    return training.capitalize()
-
-
 def _letter_script(ch: str) -> str | None:
     if not unicodedata.category(ch).startswith("L"):
         return None
@@ -342,192 +458,147 @@ def _letter_script(ch: str) -> str | None:
     return "OTHER"
 
 
-def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageResolution:
-    """Conservatively detect a dataset's language from transcript texts.
+def _get_transcript_sample(texts: Iterable[str]) -> str:
+    """Join up to 200 transcripts from all over the dataset, not only its first chapter."""
+    pieces = [text.strip() for text in texts if isinstance(text, str) and text.strip()]
+    if len(pieces) > _MAX_TRANSCRIPT_ROWS:
+        pieces = [pieces[index * len(pieces) // _MAX_TRANSCRIPT_ROWS] for index in range(_MAX_TRANSCRIPT_ROWS)]
+    return "\n".join(pieces)[:_MAX_TRANSCRIPT_CHARS]
 
-    Never falls back to English when evidence is short, mixed, or ambiguous:
-    returns ``source="uncertain"`` with ``training_language=None`` so the UI
-    or caller can ask the user instead of guessing.
-    """
-    chunks: list[str] = []
-    total_chars = 0
-    for index, raw in enumerate(texts):
-        if index >= _MAX_TRANSCRIPT_ROWS or total_chars >= _MAX_TRANSCRIPT_CHARS:
-            break
-        if not isinstance(raw, str):
-            continue
-        piece = raw.strip()
-        if not piece:
-            continue
-        remaining = _MAX_TRANSCRIPT_CHARS - total_chars
-        chunks.append(piece[:remaining])
-        total_chars += min(len(piece), remaining)
 
-    combined = "\n".join(chunks)
-    if not combined:
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Transcripts are empty; choose the dataset language.",
-        )
+def _count_scripts(text: str) -> Counter[str]:
+    return Counter(script for script in map(_letter_script, text) if script is not None)
 
-    scripts: Counter[str] = Counter()
-    for ch in combined:
-        script = _letter_script(ch)
-        if script is not None:
-            scripts[script] += 1
 
-    total_letters = sum(scripts.values())
-    if total_letters < 4:
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Not enough transcript text to detect the language confidently.",
-        )
+def _detect_cjk(text: str, han: int, kana: int) -> DatasetLanguageResolution:
+    """Tell Japanese, Mandarin and "cannot say" apart in text written mostly in kanji and kana."""
+    kana_share = kana / (han + kana)
+    if kana >= 2 and kana_share >= 0.10:
+        return _build_known("japanese", "detected")
+    if han >= 4 and (kana == 0 or (han >= 50 and kana_share < 0.02)):
+        cantonese = sum(1 for ch in text if ch in _CANTONESE_MARKERS)
+        is_mandarin = (any(ch in _MANDARIN_ONLY for ch in text)
+                       or len(_MANDARIN_COMMON.intersection(text)) >= 2)
+        if is_mandarin and not (cantonese >= 2 and cantonese * 50 >= han):
+            return _build_known("chinese", "detected")
+    return _build_question("Chinese characters alone could also be Japanese or Cantonese; choose the language.")
 
+
+def _detect_cyrillic(text: str, letters: int) -> DatasetLanguageResolution:
+    lowered = text.casefold()
+    non_russian = sum(1 for ch in lowered if ch in _NON_RUSSIAN_CYRILLIC)
+    if non_russian >= 2 or (non_russian >= 1 and letters < 40):
+        return _build_question("Cyrillic text contains non-Russian letters; choose 'auto' or confirm the language.")
+    # These three letters are absent from Bulgarian, Ukrainian and Macedonian.
+    if any(ch in lowered for ch in "ыэё") and any(
+            word in _RUSSIAN_STOPWORDS for word in _WORD_RE.findall(lowered)):
+        return _build_known("russian", "detected")
+    return _build_question(
+        "Cyrillic text did not match Russian strongly enough; confirm the language or choose 'auto'.")
+
+
+def _detect_latin(text: str) -> tuple[str | None, DatasetLanguageResolution]:
+    """Return the best language of Latin text, also one Qwen3-TTS has no name for, and the public answer."""
+    lowered = text.casefold()
+    words = _WORD_RE.findall(lowered)
+    if len(words) < 4:
+        return None, _build_question("Too few Latin-script words to distinguish English from other Latin languages.")
+    hits = {lang: sum(1 for word in words if word in vocab) for lang, vocab in _LATIN_STOPWORDS.items()}
+    scores = {
+        lang: count + min(3.0, 0.75 * sum(1 for ch in lowered if ch in _LATIN_STRONG_DIACRITICS.get(lang, "")))
+        for lang, count in hits.items()
+    }
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    (best, best_score), (_second, second_score) = ranked[:2]
+    named = [(lang, score) for lang, score in ranked[:3] if score > 0 and not lang.startswith("_")]
+    min_hits = 2 if (len(words) <= 15 and second_score == 0) or len(words) <= 10 else 3
+    if hits[best] < min_hits or hits[best] / len(words) < 0.10:
+        return None, _build_question("Transcripts did not match a single language with enough confidence.",
+                                     (lang for lang, _score in named))
+    if best_score < second_score * 1.8:
+        return None, _build_question("Transcripts match multiple languages closely; choose the language explicitly.",
+                                     (lang for lang, score in named if score >= best_score / 1.8))
+    if best.startswith("_"):
+        return best, _build_question(
+            f"Transcripts look like {best.lstrip('_').title()}, which is not one of the 10 named Qwen3-TTS "
+            "languages; choose 'auto' or confirm the language.")
+    return best, _build_known(best, "detected")
+
+
+def _detect_language(text: str) -> tuple[str | None, DatasetLanguageResolution]:
+    """Return ``(language the text reads as or None, public answer)`` for one transcript sample."""
+    if not text:
+        return None, _build_question("Transcripts are empty; choose the dataset language.")
+    scripts = _count_scripts(text)
+    letters = sum(scripts.values())
+    if letters < 4:
+        return None, _build_question("Not enough transcript text to detect the language confidently.")
     kana = scripts["HIRAGANA"] + scripts["KATAKANA"]
     han = scripts["CJK"]
-    hangul = scripts["HANGUL"]
-    cyrillic = scripts["CYRILLIC"]
-    latin = scripts["LATIN"]
+    answer = None
+    if (kana + han) / letters >= (0.35 if kana >= 2 else 0.50):
+        answer = _detect_cjk(text, han, kana)
+    elif scripts["HANGUL"] >= 3 and scripts["HANGUL"] / letters >= 0.50:
+        answer = _build_known("korean", "detected")
+    elif scripts["CYRILLIC"] >= 6 and scripts["CYRILLIC"] / letters >= 0.50:
+        answer = _detect_cyrillic(text, scripts["CYRILLIC"])
+    elif scripts["LATIN"] / letters >= 0.70:
+        return _detect_latin(text)
+    if answer is not None:
+        return answer.dataset_language, answer
+    dominant, count = scripts.most_common(1)[0]
+    if dominant != "LATIN" and count / letters >= 0.50:
+        return None, _build_question(
+            f"Transcripts use {dominant.title()} script, which is not one of the 10 named Qwen3-TTS "
+            "languages; choose 'auto' or confirm the language.")
+    return None, _build_question("Transcripts mix multiple writing systems; choose the language explicitly.")
 
-    if kana >= 2 and (kana + han) / total_letters >= 0.35 and kana / (kana + han) >= 0.02:
-        return DatasetLanguageResolution("japanese", "japanese", "detected")
-    if hangul >= 3 and hangul / total_letters >= 0.50:
-        return DatasetLanguageResolution("korean", "korean", "detected")
-    if han >= 4 and (han + kana) / total_letters >= 0.50 and (
-        kana == 0 or (han >= 50 and kana / (han + kana) < 0.02)
-    ):
-        cantonese = sum(1 for ch in combined if ch in _CANTONESE_MARKERS)
-        is_mandarin = (any(ch in _MANDARIN_ONLY for ch in combined)
-                       or len(_MANDARIN_COMMON.intersection(combined)) >= 2)
-        if not is_mandarin or (cantonese >= 2 and cantonese * 50 >= han):
-            return DatasetLanguageResolution(
-                dataset_language=None,
-                training_language=None,
-                source="uncertain",
-                reason="Chinese characters alone could also be Japanese or Cantonese; choose the language.",
-            )
-        return DatasetLanguageResolution("chinese", "chinese", "detected")
-    if cyrillic >= 6 and cyrillic / total_letters >= 0.50:
-        lowered = combined.casefold()
-        non_ru_chars = sum(1 for ch in lowered if ch in _NON_RUSSIAN_CYRILLIC)
-        if non_ru_chars >= 2 or (non_ru_chars >= 1 and cyrillic < 40):
-            return DatasetLanguageResolution(
-                dataset_language=None,
-                training_language=None,
-                source="uncertain",
-                reason="Cyrillic text contains non-Russian letters; choose 'auto' or confirm the language.",
-            )
-        words = _WORD_RE.findall(lowered)
-        ru_hits = sum(1 for w in words if w in _RUSSIAN_STOPWORDS)
-        has_ru_specific = any(ch in lowered for ch in "ыэё")  # absent from Bulgarian, Ukrainian, Macedonian
-        if ru_hits >= 1 and has_ru_specific:
-            return DatasetLanguageResolution("russian", "russian", "detected")
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Cyrillic text did not match Russian strongly enough; confirm the language or choose 'auto'.",
-        )
 
-    dominant_script, dominant_count = scripts.most_common(1)[0]
-    if dominant_script != "LATIN":
-        if dominant_count / total_letters >= 0.50:
-            return DatasetLanguageResolution(
-                dataset_language=None,
-                training_language=None,
-                source="uncertain",
-                reason=(
-                    f"Transcripts use {dominant_script.title()} script, which is not one of the "
-                    "10 named Qwen3-TTS languages; choose 'auto' or confirm the language."
-                ),
-            )
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Transcripts mix multiple writing systems; choose the language explicitly.",
-        )
+def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageResolution:
+    """Conservatively detect a dataset's language from its transcripts.
 
-    if latin / total_letters < 0.70:
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Transcripts mix Latin and non-Latin scripts; choose the language explicitly.",
-        )
+    Short, mixed or ambiguous text is never taken for English: the answer is then a
+    question for the user, with ``training_language=None``.
+    """
+    return _detect_language(_get_transcript_sample(texts))[1]
 
-    lowered = combined.casefold()
-    words = [w for w in _WORD_RE.findall(lowered) if any("a" <= c <= "z" or ord(c) >= 128 for c in w)]
-    if len(words) < 4:
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Too few Latin-script words to distinguish English from other Latin languages.",
-        )
 
-    scores: dict[str, float] = {}
-    stopword_hits: dict[str, int] = {}
-    for lang, vocab in _LATIN_STOPWORDS.items():
-        hits = sum(1 for w in words if w in vocab)
-        stopword_hits[lang] = hits
-        diacritics = _LATIN_STRONG_DIACRITICS.get(lang, "")
-        diacritic_bonus = 0.0
-        if diacritics:
-            diacritic_count = sum(1 for ch in lowered if ch in diacritics)
-            if diacritic_count:
-                diacritic_bonus = min(3.0, diacritic_count * 0.75)
-        scores[lang] = hits + diacritic_bonus
+def _get_contradiction(language: str, texts: Iterable[str]) -> DatasetLanguageResolution | None:
+    """Return the question to ask when the transcripts clearly are not in the recorded language.
 
-    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
-    best_lang, best_score = ranked[0]
-    second_lang, second_score = ranked[1]
-
-    if best_score > 0 and best_lang.startswith("_"):
-        pretty = best_lang.lstrip("_").title()
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason=(
-                f"Transcripts look like {pretty}, which is not one of the 10 named Qwen3-TTS "
-                "languages; choose 'auto' or confirm the language."
-            ),
-        )
-
-    best_hits = stopword_hits[best_lang]
-    min_hits = 2 if (len(words) <= 15 and second_score == 0) or len(words) <= 10 else 3
-    hit_ratio = best_hits / len(words)
-    if best_hits < min_hits or hit_ratio < 0.10:
-        candidates = tuple(
-            lang for lang, sc in ranked[:3] if sc > 0 and not lang.startswith("_")
-        )
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Transcripts did not match a single language with enough confidence.",
-            candidates=candidates,
-        )
-
-    if second_score > 0 and best_score < second_score * 1.8:
-        candidates = tuple(
-            lang for lang, sc in ranked[:3]
-            if sc > 0 and not lang.startswith("_") and sc >= best_score / 1.8
-        )
-        return DatasetLanguageResolution(
-            dataset_language=None,
-            training_language=None,
-            source="uncertain",
-            reason="Transcripts match multiple languages closely; choose the language explicitly.",
-            candidates=candidates,
-        )
-
-    return DatasetLanguageResolution(best_lang, best_lang, "detected")
+    The Preparer records its ``--lang`` value, whose default is ``en``, so a wrong label is easy
+    to make. Weak evidence never contradicts a label.
+    """
+    text = _get_transcript_sample(texts)
+    scripts = _count_scripts(text)
+    scripts["CJK"] += scripts.pop("HIRAGANA", 0) + scripts.pop("KATAKANA", 0)
+    letters = sum(scripts.values())
+    if letters < (20 if scripts["CJK"] * 2 > letters else 40):
+        return None
+    dominant, count = scripts.most_common(1)[0]
+    found, _answer = _detect_language(text)
+    expected = _EXPECTED_SCRIPTS.get(language)
+    if expected is not None and dominant not in expected and count / letters >= 0.70:
+        wrong = True
+    elif found is not None:
+        meant = _GUARD_LANGUAGES.get(found, {found})
+        known_to_detector = language in _LATIN_STOPWORDS or language in ("japanese", "chinese", "korean", "russian")
+        is_guarded = any(language in group for group in _GUARD_LANGUAGES.values())
+        # A language the detector has no words for (Catalan, Luxembourgish) reads as its neighbour;
+        # only English is never such a neighbour.
+        wrong = language not in meant and (known_to_detector or is_guarded or found == "english")
+    else:
+        # None of the detector's languages: is it at least the recorded one? Finnish recorded as "en" is not.
+        words = _WORD_RE.findall(text.casefold())
+        vocabulary = _LATIN_STOPWORDS.get(language)
+        wrong = (vocabulary is not None and len(words) >= 100
+                 and sum(1 for word in words if word in vocabulary) / len(words) < 0.02)
+    if not wrong:
+        return None
+    named = found if found in QWEN_TTS_LANGUAGES else None
+    looks = f"look like {found.lstrip('_').title()}" if found else "do not look like it"
+    return _build_question(f"Dataset is recorded as '{language}', but its transcripts {looks}; choose the language.",
+                           (language, named) if named else (language,), "contradicted")
 
 
 def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
@@ -543,256 +614,246 @@ def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
     return entries
 
 
-def _read_entries_and_manifest_language_from_zip(
-    zf: zipfile.ZipFile,
-) -> tuple[list[dict], str | None]:
-    names = set(zf.namelist())
-    manifest_lang: str | None = None
-    if "merge_manifest.json" in names:
-        try:
-            merge_manifest = json.loads(zf.read("merge_manifest.json").decode("utf-8"))
-            if isinstance(merge_manifest, dict) and isinstance(merge_manifest.get("language"), str):
-                manifest_lang = merge_manifest["language"]
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError):
-            pass
+def _read_dataset(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
+    """Return the metadata rows training will use and the merge manifest of one ZIP or folder."""
+    path = Path(source)
+    if path.is_dir():
+        names = {name for name in ("metadata.jsonl", "train/metadata.jsonl", "merge_manifest.json")
+                 if (path / name).is_file()}
+        archive = contextlib.nullcontext()
+    elif path.is_file() and path.suffix.lower() == ".zip":
+        archive = zipfile.ZipFile(path)
+        names = set(archive.namelist())
+    else:
+        raise FileNotFoundError(f"Dataset path not found: {source}")
+    with archive as opened:
+        read = (lambda name: (path / name).read_bytes()) if opened is None else opened.read
+        # The trainer accepts one wrapping folder and prefers the train/ rows.
+        roots = [""] if "metadata.jsonl" in names else ["", *sorted(
+            name.removesuffix("metadata.jsonl") for name in names if re.fullmatch(r"[^/]+/metadata\.jsonl", name))]
+        member = next((root + name for root in roots for name in ("train/metadata.jsonl", "metadata.jsonl")
+                       if root + name in names), None)
+        rows = _parse_jsonl_bytes(read(member)) if member else []
+        merge_manifest = {}
+        if "merge_manifest.json" in names:
+            try:
+                loaded = json.loads(read("merge_manifest.json"))
+            except ValueError:
+                loaded = None
+            merge_manifest = loaded if isinstance(loaded, dict) else {}
+    return rows, merge_manifest
 
-    meta_member = None
-    for candidate in ("train/metadata.jsonl", "metadata.jsonl"):
-        if candidate in names:
-            meta_member = candidate
-            break
-    if meta_member is None:
-        nested = sorted(
-            name for name in names
-            if name.endswith("/metadata.jsonl") and name.count("/") == 1
-        )
-        if nested:
-            meta_member = nested[0]
-    if meta_member is None:
-        return [], manifest_lang
-    return _parse_jsonl_bytes(zf.read(meta_member)), manifest_lang
+
+def _get_source_label(source_path: str) -> str:
+    """Return "narrator/file.zip", the name the Voice Lab page shows for a source ZIP."""
+    is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", source_path)
+    return "/".join((PureWindowsPath if is_windows else PurePosixPath)(source_path).parts[-2:])
 
 
-def _read_entries_and_manifest_language_from_dir(
-    directory: Path,
-) -> tuple[list[dict], str | None]:
-    manifest_lang: str | None = None
-    merge_path = directory / "merge_manifest.json"
-    if merge_path.is_file():
-        try:
-            merge_manifest = json.loads(merge_path.read_text(encoding="utf-8"))
-            if isinstance(merge_manifest, dict) and isinstance(merge_manifest.get("language"), str):
-                manifest_lang = merge_manifest["language"]
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
+def _get_merged_sources(merge_manifest: Mapping[str, object]) -> list[str]:
+    """List the page's names of the source ZIPs that dedup merged into one dataset."""
+    sources = merge_manifest.get("sources")
+    return [_get_source_label(row["path"]) for row in (sources if isinstance(sources, list) else [])
+            if isinstance(row, dict) and isinstance(row.get("path"), str)]
 
-    for rel in ("train/metadata.jsonl", "metadata.jsonl"):
-        meta_path = directory / rel
-        if meta_path.is_file():
-            return _parse_jsonl_bytes(meta_path.read_bytes()), manifest_lang
-    return [], manifest_lang
+
+def get_merged_source_labels(zip_path: str | os.PathLike[str]) -> list[str]:
+    """List the source ZIPs ("narrator/file.zip") of one deduplicated ZIP; empty when it is a plain copy."""
+    return _get_merged_sources(_read_dataset(zip_path)[1])
+
+
+def _get_choice(name: str, choices: Mapping[str, str], *, is_merged: bool) -> str | None:
+    """Return the language chosen for a ZIP under its own name or, for a plain copy, its source's name."""
+    if name in choices or is_merged:
+        return choices.get(name)
+    return next((language for label, language in choices.items()
+                 if "/" in label and get_deduped_zip_name(*label.split("/", 1)) == name), None)
+
+
+def get_unknown_dataset_choices(zip_paths: Iterable[str], choices: Mapping[str, str]) -> list[str]:
+    """List the chosen dataset names that none of these ZIPs has."""
+    known = set()
+    for path in zip_paths:
+        known.add(os.path.basename(path))
+        known.update(get_merged_source_labels(path))
+    return sorted(label for label in choices if label not in known
+                  and not ("/" in label and get_deduped_zip_name(*label.split("/", 1)) in known))
+
+
+def validate_dataset_language_choices(choices: Mapping[str, str] | None) -> dict[str, str]:
+    """Validate choices made for single datasets; an empty language means "no choice"."""
+    validated = {str(name): validate_training_language_override(language)
+                 for name, language in (choices or {}).items()}
+    return {name: language for name, language in validated.items() if language is not None}
+
+
+def _resolve_recorded_or_detected(rows: Sequence[Mapping[str, object]]) -> DatasetLanguageResolution:
+    """Resolve one dataset from what it says itself: its recorded language, then its transcripts."""
+    recorded: Counter[tuple[str | None, str]] = Counter()
+    for row in rows:
+        value = row.get("language")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        language = normalize_language_code(value) if isinstance(value, str) else None
+        if language != "auto":  # "auto" says that nobody knew
+            recorded[(language, language or str(value).strip()[:40])] += 1
+    texts = [row.get("text") for row in rows]
+    if not recorded:
+        return detect_language_from_transcripts(texts)
+    (language, word), count = recorded.most_common(1)[0]
+    if count < (1 - _OTHER_LANGUAGE_SHARE) * recorded.total():
+        names = [name for (_language, name), _count in recorded.most_common()]
+        return _build_question(f"Dataset contains conflicting recorded languages: {', '.join(names)}.",
+                               (known for (known, _name), _count in recorded.most_common() if known), "conflict")
+    if language is None:
+        return _build_question(f"Dataset records an unrecognized language value {word!r}; choose a language.",
+                               (word,), "unknown_name")
+    return _get_contradiction(language, texts) or _build_known(language, "recorded")
+
+
+def _resolve_rows(rows: Sequence[Mapping[str, object]], choice: str | None, override: str | None,
+                  fallback: str | None) -> DatasetLanguageResolution:
+    own = _resolve_recorded_or_detected(rows)
+    source, language = (
+        ("choice", choice) if choice is not None
+        else ("override", override) if override is not None
+        else ("fallback", fallback) if fallback is not None and not own.is_resolved
+        else (None, None)
+    )
+    if source is None:
+        return own
+    # "auto" only leaves the language token out. The voice still speaks the dataset's own language.
+    return DatasetLanguageResolution(own.dataset_language if language == "auto" else language, language, source)
+
+
+def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mapping[str, object],
+                    choices: Mapping[str, str], override: str | None, fallback: str | None) -> DatasetLanguageResolution:
+    """Resolve a voice that dedup merged, from the answers the page showed for its source ZIPs."""
+    provenance = merge_manifest.get("provenance")
+    source_of = {row.get("output_audio"): _get_source_label(row["source_zip"])
+                 for row in (provenance if isinstance(provenance, list) else [])
+                 if isinstance(row, dict) and isinstance(row.get("source_zip"), str)}
+    groups: dict[str, list] = {}
+    for row in rows:
+        groups.setdefault(source_of.get(row.get("audio_filepath"), ""), []).append(row)
+    answers = {label: _resolve_rows(group, choices.get(label), override, fallback) for label, group in groups.items()}
+    shares: Counter[tuple[str | None, str | None]] = Counter()
+    for label, answer in answers.items():
+        shares[(answer.dataset_language, answer.training_language)] += len(groups[label])
+    labels = sorted(answers, key=lambda label: (-len(groups[label]), label))
+    known = [answers[label] for label in labels if answers[label].is_resolved]
+    if len({(answer.dataset_language, answer.training_language) for answer in known}) == 1:
+        # Too little text in one volume to say anything: the other volumes of the same speaker decide.
+        silent = all(answers[label].source == "uncertain"
+                     and _detect_language(_get_transcript_sample(row.get("text") for row in groups[label]))[0] is None
+                     for label in labels if not answers[label].is_resolved)
+        if silent:
+            return known[0]
+    pair, count = shares.most_common(1)[0]
+    if pair[1] is not None and count >= (1 - _OTHER_LANGUAGE_SHARE) * len(rows):
+        return next(answer for answer in known if (answer.dataset_language, answer.training_language) == pair)
+    unsure = next((label for label in labels if not answers[label].is_resolved), None)
+    if unsure is not None:
+        question = answers[unsure]
+        return _build_question(f"{unsure}: {question.reason}" if unsure else question.reason,
+                               question.candidates, question.source)
+    details = ", ".join(f"{label or 'other clips'} ({answers[label].dataset_language or answers[label].training_language})"
+                        for label in labels)
+    return _build_question(f"The ZIPs merged into this voice are in different languages: {details}.",
+                           dict.fromkeys(answer.dataset_language or answer.training_language for answer in known),
+                           "conflict")
 
 
 def resolve_dataset_language(
-    source: str | os.PathLike[str] | zipfile.ZipFile | Sequence[Mapping[str, object]],
+    source: str | os.PathLike[str] | Sequence[Mapping[str, object]],
     *,
+    name: str | None = None,
+    choices: Mapping[str, str] | None = None,
     override: str | None = None,
     fallback: str | None = None,
 ) -> DatasetLanguageResolution:
-    """Resolve one dataset's language from override, recorded metadata, or transcripts.
+    """Resolve one dataset's language; the only place that decides it (Rule 15).
 
-    This is the single dispatch point (Rule 15) shared by Preparer consumers,
-    Voice Lab inspect/preflight, batch training, and the Training tab.
-    ``override`` replaces every dataset's language. ``fallback`` is used only for
-    a dataset whose own language is unknown or contradictory.
+    ``choices`` maps a dataset's name on the Voice Lab page to the language chosen for it alone;
+    ``name`` is that name when ``source`` is an extracted folder.
+    ``override`` is for every dataset, ``fallback`` only for those whose own language is not known.
+    Without any of them an unclear dataset stays a question.
     """
-    validated_fallback = validate_training_language_override(fallback)
-    if validated_fallback is not None:
-        resolution = resolve_dataset_language(source, override=override)
-        if resolution.is_resolved:
-            return resolution
-        return DatasetLanguageResolution(validated_fallback, validated_fallback, "fallback")
-    validated_override = validate_training_language_override(override)
-    if validated_override is not None:
-        return DatasetLanguageResolution(
-            dataset_language=validated_override,
-            training_language=validated_override,
-            source="override",
-        )
-
-    manifest_lang: str | None = None
-    if isinstance(source, zipfile.ZipFile):
-        entries, manifest_lang = _read_entries_and_manifest_language_from_zip(source)
-    elif isinstance(source, (str, os.PathLike)):
-        path = Path(source)
-        if path.is_dir():
-            entries, manifest_lang = _read_entries_and_manifest_language_from_dir(path)
-        elif path.is_file() and path.suffix.lower() == ".zip":
-            with zipfile.ZipFile(path, "r") as zf:
-                entries, manifest_lang = _read_entries_and_manifest_language_from_zip(zf)
-        else:
-            raise FileNotFoundError(f"Dataset path not found: {source}")
-    else:
-        entries = [dict(row) for row in source if isinstance(row, Mapping)]
-
-    recorded_raw: list[str] = []
-    for entry in entries:
-        val = entry.get("language")
-        if isinstance(val, str) and val.strip():
-            recorded_raw.append(val.strip())
-
-    if not recorded_raw and manifest_lang and manifest_lang.strip():
-        recorded_raw.append(manifest_lang.strip())
-
-    if recorded_raw:
-        normalized_set: set[str] = set()
-        invalid_values: list[str] = []
-        for raw_val in recorded_raw:
-            norm = normalize_language_code(raw_val)
-            if norm is None:
-                invalid_values.append(raw_val)
-            else:
-                normalized_set.add(norm)
-        if invalid_values:
-            bad = sorted(set(invalid_values))[0]
-            return DatasetLanguageResolution(
-                dataset_language=None,
-                training_language=None,
-                source="uncertain",
-                reason=f"Dataset records an unrecognized language value {bad!r}; choose a language.",
-            )
-        if len(normalized_set) > 1:
-            ordered = tuple(sorted(normalized_set))
-            return DatasetLanguageResolution(
-                dataset_language=None,
-                training_language=None,
-                source="conflict",
-                reason=f"Dataset contains conflicting recorded languages: {', '.join(ordered)}.",
-                candidates=ordered,
-            )
-        lang = next(iter(normalized_set))
-        training_lang = get_training_language(lang)
-        reason = None
-        if training_lang == "auto" and lang != "auto":
-            reason = (
-                f"Language '{lang}' has no dedicated Qwen3-TTS token; "
-                "using 'auto' avoids forcing a wrong language token."
-            )
-        return DatasetLanguageResolution(
-            dataset_language=lang,
-            training_language=training_lang,
-            source="recorded",
-            reason=reason,
-        )
-
-    return detect_language_from_transcripts(
-        entry.get("text", "") for entry in entries if isinstance(entry.get("text"), str)
-    )
+    choices = validate_dataset_language_choices(choices)
+    override = validate_training_language_override(override)
+    fallback = validate_training_language_override(fallback)
+    if not isinstance(source, (str, os.PathLike)):
+        return _resolve_rows([row for row in source if isinstance(row, Mapping)], None, override, fallback)
+    rows, merge_manifest = _read_dataset(source)
+    is_merged = bool(_get_merged_sources(merge_manifest))
+    choice = _get_choice(name or os.path.basename(source), choices, is_merged=is_merged)
+    if choice is None and is_merged and rows:
+        return _resolve_merged(rows, merge_manifest, choices, override, fallback)
+    return _resolve_rows(rows, choice, override, fallback)
 
 
 def resolve_adapter_language(
     adapter_dir: str | os.PathLike[str],
     manifest_entry: Mapping[str, object] | None = None,
 ) -> DatasetLanguageResolution:
-    """Resolve a trained adapter's language from training_meta.json or manifest."""
+    """Return the language a finished voice was trained in; this is never a question.
+
+    ``training_meta.json`` names it since April 2026. Before that the trainer always used the
+    English token, so a voice without a record was trained as English.
+    """
     meta: dict[str, object] = {}
-    meta_path = Path(adapter_dir) / "training_meta.json"
-    if meta_path.is_file():
-        try:
-            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                meta = loaded
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            meta = {}
-
+    try:
+        loaded = json.loads((Path(adapter_dir) / "training_meta.json").read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            meta = loaded
+    except (OSError, ValueError):
+        pass
     entry = manifest_entry if isinstance(manifest_entry, Mapping) else {}
-    raw_dataset_lang = meta.get("dataset_language") or entry.get("dataset_language")
-    raw_train_lang = meta.get("language") or entry.get("language")
-
-    dataset_lang = normalize_language_code(raw_dataset_lang) if isinstance(raw_dataset_lang, str) else None
-    train_lang = normalize_language_code(raw_train_lang) if isinstance(raw_train_lang, str) else None
-
-    if dataset_lang is not None or train_lang is not None:
-        effective_dataset = dataset_lang or train_lang
-        effective_train = (
-            train_lang if train_lang in QWEN_TRAINING_LANGUAGES
-            else get_training_language(effective_dataset)
-        )
-        return DatasetLanguageResolution(
-            dataset_language=effective_dataset,
-            training_language=effective_train,
-            source="recorded",
-        )
-
-    ref_text = meta.get("ref_sample_text")
-    if isinstance(ref_text, str) and ref_text.strip():
-        return detect_language_from_transcripts([ref_text])
-
-    return DatasetLanguageResolution(
-        dataset_language=None,
-        training_language=None,
-        source="uncertain",
-        reason="Adapter metadata does not record a language.",
+    dataset_language, trained_as = (
+        normalize_language_code(meta.get(key)) or normalize_language_code(entry.get(key))
+        for key in ("dataset_language", "language")
     )
+    training_language = get_training_language(trained_as or dataset_language or "english")
+    if dataset_language in (None, "auto"):
+        dataset_language = None if training_language == "auto" else training_language
+    return DatasetLanguageResolution(dataset_language, training_language, "trained")
 
 
-def get_evaluation_probes(
-    dataset_language: str | None,
-    training_language: str | None = None,
-) -> tuple[tuple[str, str], tuple[str, str]] | None:
-    """Return the two neutral evaluation probes for a language, or None if unsupported."""
-    dataset_norm = normalize_language_code(dataset_language)
-    if dataset_norm is not None:
-        return PROBES_BY_LANGUAGE.get(dataset_norm)
-    train_norm = normalize_language_code(training_language)
-    if train_norm is not None and train_norm != "auto":
-        return PROBES_BY_LANGUAGE.get(train_norm)
-    return None
+def get_voice_speech_plan(config: Mapping[str, object] | None, voice: DatasetLanguageResolution) -> dict:
+    """Return how a finished voice is tested and previewed: its sentences and the engine's settings.
 
-
-def get_evaluation_synthesis_settings(
-    config: Mapping[str, object] | None,
-    language: str | None,
-) -> dict:
-    """Return TTS synthesis settings adjusted for one adapter's evaluation language.
-
-    For English adapters (matching the default TTS language), returns the exact
-    same dict as ``lora_evidence.get_tts_model_settings(config)``.
+    ``probes`` is None for a language without test sentences. The engine speaks in the language the
+    voice was trained in. An English voice keeps TTS Language "Auto": the engine then reads the
+    English sentences as before, so earlier evaluations stay comparable.
     """
     from lora_evidence import get_tts_model_settings
 
     settings = get_tts_model_settings(config or {})
-    engine_lang = get_tts_engine_language(language)
-    if engine_lang is not None:
-        settings["language"] = engine_lang
-    return settings
+    configured = normalize_language_code(settings.get("language"))
+    if configured != voice.training_language and (configured, voice.training_language) != ("auto", "english"):
+        settings["language"] = str(voice.training_language).capitalize()
+    return {"probes": PROBES_BY_LANGUAGE.get(voice.dataset_language or ""), "synthesis_settings": settings}
 
 
-def get_score_comparability(
-    dataset_language: str | None,
-    training_language: str | None,
-    *,
-    tested: bool,
-) -> dict[str, object]:
+def get_changed_language_reason(evaluation: Mapping[str, object], settings: Mapping[str, object]) -> str | None:
+    """Say in plain words why an evaluation in another TTS language no longer counts, or return None."""
+    earlier = evaluation.get("synthesis_settings")
+    earlier = earlier.get("language") if isinstance(earlier, Mapping) else None
+    if not isinstance(earlier, str) or earlier == settings.get("language"):
+        return None
+    return (f"This voice was evaluated with TTS Language {earlier}. It is now tested in {settings.get('language')}, "
+            "the language it was trained in. Run Evaluate again to get a current result.")
+
+
+def get_score_comparability(dataset_language: str | None, *, tested: bool) -> dict[str, object]:
     """Explain whether an evaluation's scores compare with prior English runs."""
-    lang = normalize_language_code(dataset_language) or normalize_language_code(training_language) or "unknown"
+    language = dataset_language or "unknown"
     if not tested:
-        return {
-            "comparable_with_prior_english_evaluations": False,
-            "note": (
-                f"Not tested: no evaluation sentences exist for language '{lang}'. "
-                "This voice was not scored on English."
-            ),
-        }
-    if lang == "english":
-        return {
-            "comparable_with_prior_english_evaluations": True,
-            "note": "Same English probes, seed, thresholds, and TTS language as prior evaluations.",
-        }
-    return {
-        "comparable_with_prior_english_evaluations": False,
-        "note": (
-            f"Evaluated with {lang} probes and {get_tts_engine_language(lang)} TTS language; "
-            "scores are not directly comparable to prior English-probe evaluations."
-        ),
-    }
+        note = (f"Not tested: no evaluation sentences exist for language '{language}'. "
+                "This voice was not scored on English.")
+    elif language == "english":
+        note = "Same English probes, seed, thresholds, and TTS language as prior evaluations."
+    else:
+        note = (f"Evaluated with {language} probes; "
+                "scores are not directly comparable to prior English-probe evaluations.")
+    return {"comparable_with_prior_english_evaluations": tested and language == "english", "note": note}

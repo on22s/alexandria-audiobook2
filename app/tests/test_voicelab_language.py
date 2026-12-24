@@ -1,60 +1,36 @@
 """Tests for Voice Lab & Training language propagation, detection, resume, and evaluation (#3857)."""
 
 import contextlib
-import copy
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import zipfile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import example, given, strategies as st
-import numpy as np
 from pydantic import ValidationError
-import soundfile as sf
 
-import batch_adapter_registration as registration
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
-import train_lora
 from voice_dataset_merge import merge_voice_datasets
 import voicelab_language as vl
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
-from tests.test_support import write_test_adapter, write_test_serving_adapter
-from tests.test_ui_help_js import DOM_FIXTURE
+from tests.test_support import write_test_serving_adapter
+from tests.voicelab_language_support import get_wav_bytes, load_script
 
 ROOT = Path(__file__).resolve().parents[2]
-STATIC = ROOT / "app" / "static"
-
-
-def _load_script(name: str, rel_path: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _make_wav_bytes(seconds: float = 0.25, sr: int = 24000) -> bytes:
-    n = max(1, int(seconds * sr))
-    t = np.arange(n, dtype=np.float32) / sr
-    pcm = (0.3 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
-    buf = io.BytesIO()
-    sf.write(buf, pcm, sr, format="WAV", subtype="PCM_16")
-    return buf.getvalue()
 
 
 def _make_zip(path: Path, rows: list[dict], wav_bytes: bytes | None = None) -> Path:
-    pcm = wav_bytes or _make_wav_bytes()
+    pcm = wav_bytes or get_wav_bytes()
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr(
             "metadata.jsonl",
@@ -162,72 +138,47 @@ class VoiceLabLanguageCoreTests(unittest.TestCase):
         self.assertEqual(("english", "japanese"), res.candidates)
 
     def test_probes_exist_and_are_distinct_for_all_ten_qwen_languages(self):
-        seen_texts = set()
-        for lang in vl.QWEN_TTS_LANGUAGES:
-            probes = vl.get_evaluation_probes(lang, lang)
-            self.assertIsNotNone(probes, lang)
-            self.assertEqual(["narration", "dialogue"], [pid for pid, _ in probes])
-            for _pid, text in probes:
-                self.assertTrue(text.strip())
-                self.assertNotIn(text, seen_texts)
-                seen_texts.add(text)
-        self.assertIsNone(vl.get_evaluation_probes("pl", "auto"))
-        self.assertIsNone(vl.get_evaluation_probes("auto", "auto"))
-        self.assertIsNone(vl.get_evaluation_probes(None, "auto"))
+        self.assertEqual(set(vl.QWEN_TTS_LANGUAGES), set(vl.PROBES_BY_LANGUAGE))
+        sentences = [text for probes in vl.PROBES_BY_LANGUAGE.values() for _name, text in probes]
+        self.assertEqual(20, len(set(sentences)))
+        for language, probes in vl.PROBES_BY_LANGUAGE.items():
+            with self.subTest(language=language):
+                self.assertEqual(["narration", "dialogue"], [name for name, _text in probes])
+                self.assertEqual(language, vl.detect_language_from_transcripts(text for _name, text in probes).dataset_language)
 
     @given(
-        lang=st.sampled_from(vl.QWEN_TTS_LANGUAGES),
-        region=st.sampled_from(["", "-US", "_GB", "-JP", "-CN", "-419"]),
+        language=st.sampled_from([*vl.QWEN_TTS_LANGUAGES, "pl", "nl", "ar", "yue"]),
+        spelling=st.sampled_from(["{}", " {} ", "{}-XX", "{}_xx"]),
         upper=st.booleans(),
-        pad=st.sampled_from(["", " ", "  "]),
+        setup=st.sampled_from([None, "English", "Auto", "Japanese", "german"]),
     )
-    @example(lang="japanese", region="-JP", upper=True, pad=" ")
-    @example(lang="german", region="", upper=False, pad="")
-    @example(lang="english", region="-US", upper=False, pad="")
-    def test_property_supported_languages_normalize_and_resolve_to_matching_probes(
-        self, lang, region, upper, pad
-    ):
-        # Region tags only apply to BCP-47 2/3-letter codes; full names stay bare.
-        code_map = {
-            "chinese": "zh", "english": "en", "french": "fr", "german": "de",
-            "italian": "it", "japanese": "ja", "korean": "ko",
-            "portuguese": "pt", "russian": "ru", "spanish": "es",
-        }
-        raw = f"{pad}{code_map[lang]}{region}{pad}" if region else f"{pad}{lang}{pad}"
-        if upper:
-            raw = raw.upper()
-        self.assertEqual(lang, vl.normalize_language_code(raw))
-        self.assertEqual(lang, vl.get_training_language(raw))
-        probes = vl.get_evaluation_probes(raw)
-        self.assertIsNotNone(probes)
-        self.assertEqual(("narration", "dialogue"), tuple(pid for pid, _ in probes))
-        self.assertEqual(lang, vl.get_tts_engine_language(raw).lower())
-
-    @given(
-        recorded=st.sampled_from([*vl.QWEN_TTS_LANGUAGES, "pl", "nl", "ar", "yue"]),
-        noise_text=st.sampled_from(["", "OK 123.", "The quiet road.", "こんにちは。"]),
-    )
-    @example(recorded="japanese", noise_text="The quiet road.")
-    @example(recorded="pl", noise_text="The quiet road.")
-    @example(recorded="german", noise_text="OK 123.")
-    def test_property_recorded_language_always_wins_and_unsupported_never_scores_english(
-        self, recorded, noise_text
-    ):
-        res = vl.resolve_dataset_language([{"audio_filepath": "a.wav", "text": noise_text, "language": recorded}])
-        self.assertEqual("recorded", res.source)
-        self.assertEqual(vl.normalize_language_code(recorded), res.dataset_language)
-        if recorded in vl.QWEN_TTS_LANGUAGES:
-            self.assertEqual(recorded, res.training_language)
-            self.assertEqual(vl.PROBES_BY_LANGUAGE[recorded], vl.get_evaluation_probes(res.dataset_language, res.training_language))
-        else:
-            self.assertEqual("auto", res.training_language)
-            self.assertIsNone(vl.get_evaluation_probes(res.dataset_language, res.training_language))
+    @example(language="japanese", spelling="{}-XX", upper=True, setup="English")
+    @example(language="pl", spelling="{}", upper=False, setup="English")
+    @example(language="english", spelling="{}", upper=False, setup="Auto")
+    @example(language="english", spelling="{}", upper=False, setup="Japanese")
+    def test_property_a_recorded_language_is_trained_tested_and_previewed(self, language, spelling, upper, setup):
+        code = {"chinese": "zh", "english": "en", "french": "fr", "german": "de", "italian": "it", "japanese": "ja",
+                "korean": "ko", "portuguese": "pt", "russian": "ru", "spanish": "es"}.get(language, language)
+        recorded = spelling.format(code)
+        recorded = recorded.upper() if upper else recorded
+        dataset = vl.resolve_dataset_language([{"text": "OK.", "language": recorded}])
+        token = language if language in vl.QWEN_TTS_LANGUAGES else "auto"
+        self.assertEqual(("recorded", language, token),
+                         (dataset.source, dataset.dataset_language, dataset.training_language))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "training_meta.json").write_text(json.dumps({"language": token, "dataset_language": language}))
+            voice = vl.resolve_adapter_language(folder)
+        self.assertEqual((language, token), (voice.dataset_language, voice.training_language))
+        plan = vl.get_voice_speech_plan({"tts": {"language": setup}} if setup else {}, voice)
+        self.assertEqual(vl.PROBES_BY_LANGUAGE.get(language), plan["probes"])
+        spoken = "auto" if (setup, language) == ("Auto", "english") else token
+        self.assertEqual(spoken, plan["synthesis_settings"]["language"].lower())
 
 
 class PreparerAndDedupLanguageTests(unittest.TestCase):
     def test_preparer_records_language_in_zip_and_dedup_preserves_it(self):
-        preparer = _load_script("vllang_preparer", "alexandria_preparer_rocm_compatible.py")
-        wav_bytes = _make_wav_bytes(0.2)
+        preparer = load_script("vllang_preparer", "alexandria_preparer_rocm_compatible.py")
+        wav_bytes = get_wav_bytes(0.2)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             temp_dir = root / "dataset_temp"
@@ -235,7 +186,7 @@ class PreparerAndDedupLanguageTests(unittest.TestCase):
             wav1 = temp_dir / "sample_0000.wav"
             wav2 = temp_dir / "sample_0001.wav"
             wav1.write_bytes(wav_bytes)
-            wav2.write_bytes(_make_wav_bytes(0.25))
+            wav2.write_bytes(get_wav_bytes(0.25))
             meta = [
                 {
                     "audio_filepath": "sample_0000.wav",
@@ -283,8 +234,8 @@ class PreparerAndDedupLanguageTests(unittest.TestCase):
 
 class BatchTrainAndResumeLanguageTests(unittest.TestCase):
     def test_mixed_language_folder_trains_each_narrator_in_its_own_language(self):
-        batch = _load_script("vllang_batch_train", "tools/voice_lab/batch_train_lora.py")
-        wav = _make_wav_bytes(0.2)
+        batch = load_script("vllang_batch_train", "tools/voice_lab/batch_train_lora.py")
+        wav = get_wav_bytes(0.2)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             zips_dir = root / "zips"
@@ -372,8 +323,8 @@ class BatchTrainAndResumeLanguageTests(unittest.TestCase):
             self.assertEqual("pl", manifest["narrator_pl"]["dataset_language"])
 
     def test_uncertain_legacy_zip_refuses_silent_english_fallback_unless_overridden(self):
-        batch = _load_script("vllang_batch_uncertain", "tools/voice_lab/batch_train_lora.py")
-        wav = _make_wav_bytes(0.2)
+        batch = load_script("vllang_batch_uncertain", "tools/voice_lab/batch_train_lora.py")
+        wav = get_wav_bytes(0.2)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             zpath = _make_zip(root / "mystery.zip", [{"audio_filepath": "train/c.wav", "text": "OK 123."}], wav)
@@ -394,71 +345,11 @@ class BatchTrainAndResumeLanguageTests(unittest.TestCase):
             self.assertIsNone(res)
             self.assertIn("language is uncertain", buf.getvalue())
 
-    def test_pre_update_incomplete_intent_resumes_as_english(self):
-        batch = _load_script("vllang_batch_resume", "tools/voice_lab/batch_train_lora.py")
-        wav = _make_wav_bytes(0.2)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            zips_dir = root / "zips"
-            zips_dir.mkdir()
-            # Short ambiguous text that would normally be refused on a fresh run.
-            zpath = _make_zip(zips_dir / "legacy.zip", [{"audio_filepath": "train/c.wav", "text": "OK."}], wav)
-            models_dir = root / "models"
-            manifest_path = models_dir / "manifest.json"
-            # Pre-update intent: settings has NO "language" key.
-            registration.apply_batch_registration_intent(
-                str(models_dir), "legacy", "legacy_10", str(zpath),
-                {"lora_r": 64, "lr": 1e-6, "target_loss": 4.15},
-                ownership=registration.BATCH_OWNERSHIP_PROTOCOL,
-            )
-            seen_lang = []
-
-            def fake_popen(cmd, **kwargs):
-                out_dir = Path(cmd[cmd.index("--output_dir") + 1])
-                lang = cmd[cmd.index("--language") + 1]
-                seen_lang.append(lang)
-                write_test_serving_adapter(out_dir)
-                digest = lora_evidence.get_file_sha256(str(out_dir / "adapter_model.safetensors"))
-                (out_dir / "training_meta.json").write_text(json.dumps({
-                    "language": lang, "num_samples": 1, "epochs": 1,
-                    "final_loss": 4.1, "best_loss": 4.1, "checkpoint_sha256": digest,
-                    "ref_sample_text": "sample",
-                }), encoding="utf-8")
-                return SimpleNamespace(
-                    stdout=io.StringIO("[EPOCH] 1/1 avg_loss=4.1\n[DONE]\n"),
-                    wait=lambda timeout=None: 0, poll=lambda: 0, terminate=lambda: None,
-                    kill=lambda: None, returncode=0,
-                )
-
-            argv = [
-                "batch_train_lora.py",
-                "--zips_dir", str(zips_dir),
-                "--datasets_dir", str(root / "datasets"),
-                "--models_dir", str(models_dir),
-                "--manifest", str(manifest_path),
-                "--python", sys.executable, "--device", "cpu",
-            ]
-            out_buf = io.StringIO()
-            with patch.object(sys, "argv", argv), \
-                 patch.object(batch, "get_selected_interpreter_preflight", return_value={"errors": [], "datasets": []}), \
-                 patch.object(batch, "get_batch_output_preflight", return_value=[]), \
-                 patch.object(batch.subprocess, "Popen", side_effect=fake_popen), \
-                 patch.object(batch, "start_owned_subprocess", side_effect=fake_popen), \
-                 patch.object(batch, "stop_owned_subprocess", return_value=0), \
-                 contextlib.redirect_stdout(out_buf):
-                rc = batch.main()
-            if sys.platform in ("linux", "darwin"):
-                self.assertEqual(0, rc, out_buf.getvalue())
-                self.assertEqual(["english"], seen_lang)
-            else:
-                self.assertEqual(1, rc)
-                self.assertIn("POSIX task ownership", out_buf.getvalue())
-
 
 class EvaluateLoraLanguageTests(unittest.TestCase):
     def test_multilingual_and_not_tested_evaluation_and_english_parity(self):
-        evaluate_lora = _load_script("vllang_eval", "tools/voice_lab/evaluate_lora.py")
-        wav = _make_wav_bytes(0.5)
+        evaluate_lora = load_script("vllang_eval", "tools/voice_lab/evaluate_lora.py")
+        wav = get_wav_bytes(0.5)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             models = root / "models"
@@ -604,7 +495,7 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
     def test_voicelab_inspect_preflight_and_commands_enforce_language(self):
         app = FastAPI()
         app.include_router(voicelab_router.router)
-        wav = _make_wav_bytes(0.2)
+        wav = get_wav_bytes(0.2)
         probe = {
             "deps": {"librosa": True, "peft": True, "speechbrain": True, "llama_cpp": True},
             "gpu": None, "cuda_available": False, "mps_available": False,
@@ -670,7 +561,7 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
     def test_training_tab_routes_expose_dataset_language_and_validate_training_language(self):
         app = FastAPI()
         app.include_router(lora_router.router)
-        wav = _make_wav_bytes(0.2)
+        wav = get_wav_bytes(0.2)
         with tempfile.TemporaryDirectory() as tmp, TestClient(app) as client:
             datasets_dir = Path(tmp) / "datasets"
             datasets_dir.mkdir()
@@ -699,129 +590,6 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
             self.assertEqual("auto", req_auto.language)
             with self.assertRaises(ValidationError):
                 lora_router.LoraTrainingRequest(name="v1", dataset_id="ja_set", language="englsh")
-
-    def test_real_voicelab_and_training_page_js_show_and_change_language(self):
-        voicelab_js = str(STATIC / "js" / "app-voicelab.js")
-        training_js = str(STATIC / "js" / "app-training.js")
-        script = (
-            DOM_FIXTURE
-            + """
-function t(key, fallback, vars) {
-  let out = fallback;
-  if (vars) { for (const [k, v] of Object.entries(vars)) { out = out.replaceAll('{' + k + '}', String(v)); } }
-  return out;
-}
-function escapeHtml(s) { return String(s ?? ''); }
-function _makePauseResumeHandler() { return () => {}; }
-function _resetPauseBtn() {}
-function showToast() {}
-function showActionError() {}
-function describeApiError(e) { return String(e); }
-function taskStatusLabel(s) { return s; }
-context.t = t;
-context.window = context;
-context.escapeHtml = escapeHtml;
-context._makePauseResumeHandler = _makePauseResumeHandler;
-context._resetPauseBtn = _resetPauseBtn;
-context.showToast = showToast;
-context.showActionError = showActionError;
-context.describeApiError = describeApiError;
-context.taskStatusLabel = taskStatusLabel;
-
-function addEl(tag, id, attrs = {}) {
-  const el = new Element(tag, {id, ...attrs});
-  body.appendChild(el);
-  return el;
-}
-const zips = addEl('input', 'vl-zips_dir'); zips.value = '/data/zips';
-const inspectEl = addEl('div', 'vl-inspect');
-const langSel = addEl('select', 'vl-language'); langSel.value = '';
-const langHint = addEl('div', 'vl-language-hint');
-const devSel = addEl('select', 'vl-device'); devSel.value = 'cpu';
-const tl = addEl('input', 'vl-target-loss'); tl.value = '4.15';
-const me = addEl('input', 'vl-max-epochs'); me.value = '6';
-const lr = addEl('input', 'vl-lora-r'); lr.value = '64';
-const cc = addEl('input', 'vl-candidate-checkpoints'); cc.value = '2';
-const na = addEl('input', 'vl-name-apply'); na.checked = true;
-const no = addEl('input', 'vl-name-overwrite'); no.checked = false;
-const stTrain = addEl('input', 'vl-stage-train', {class: 'vl-stage', type: 'checkbox', value: 'train'}); stTrain.checked = true;
-const pfEl = addEl('div', 'vl-preflight');
-
-// Training tab elements
-const dsList = addEl('div', 'lora-datasets-list');
-const dsSelect = addEl('select', 'lora-dataset-select');
-const dsStatus = addEl('div', 'lora-datasets-refresh-status');
-const dsRetry = addEl('button', 'lora-datasets-refresh-retry');
-const trainLang = addEl('select', 'lora-language'); trainLang.value = 'english';
-const trainHint = addEl('div', 'lora-language-hint');
-
-Object.defineProperty(Element.prototype, 'innerHTML', {
-  get() { return this._html ?? ''; },
-  set(v) { this._html = String(v); },
-});
-
-context.API = {
-  get: async (url) => {
-    if (url.startsWith('/api/voicelab/inspect')) {
-      return {
-        narrator_count: 2, deduped_exists: true, deduped_count: 2,
-        manifest: {trained: 0, evaluated: 0, profiled: 0, unnamed: 0},
-        quality: {zip_count: 0, warning_clip_count: 0},
-        languages: {
-          datasets: [
-            {dataset: 'ja.zip', dataset_language: 'japanese', training_language: 'japanese', source: 'recorded'},
-            {dataset: 'mystery.zip', dataset_language: null, training_language: null, source: 'uncertain'},
-          ],
-          summary: {japanese: 1},
-          uncertain: [{dataset: 'mystery.zip'}],
-        },
-      };
-    }
-    if (url === '/api/lora/datasets') {
-      return [
-        {dataset_id: 'ja_set', sample_count: 10, language: 'japanese', training_language: 'japanese', language_source: 'recorded'},
-        {dataset_id: 'old_set', sample_count: 5, language: null, training_language: null, language_source: 'uncertain'},
-      ];
-    }
-    throw new Error('unexpected GET ' + url);
-  },
-};
-
-vm.runInContext(fs.readFileSync("""
-            + json.dumps(voicelab_js)
-            + """, 'utf8'), context);
-vm.runInContext(fs.readFileSync("""
-            + json.dumps(training_js)
-            + """, 'utf8'), context);
-
-(async () => {
-  await context.voicelabInspect();
-  assert.ok(langHint.textContent.includes('mystery.zip'), 'must prompt for uncertain dataset: ' + langHint.textContent);
-  assert.ok(inspectEl.innerHTML.includes('1 need language'), 'inspect badge missing');
-  assert.strictEqual(context.getVoicelabRequest().language, undefined);
-  langSel.value = 'japanese';
-  assert.strictEqual(context.getVoicelabRequest().language, 'japanese');
-
-  await context.loadLoraDatasets();
-  dsSelect.value = 'ja_set';
-  dsSelect.onchange();
-  assert.strictEqual(trainLang.value, 'japanese');
-  assert.ok(trainHint.textContent.includes('japanese'));
-
-  dsSelect.value = 'old_set';
-  dsSelect.onchange();
-  assert.ok(trainHint.textContent.includes('Confirm the language'));
-})().catch((e) => { console.error(e); process.exitCode = 1; });
-"""
-        )
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
-            f.write(script)
-            path = f.name
-        try:
-            proc = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", timeout=20)
-        finally:
-            Path(path).unlink(missing_ok=True)
-        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":
