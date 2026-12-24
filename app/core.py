@@ -530,7 +530,12 @@ def _load_voice_library(*, for_update=False) -> dict:
 
 def _script_line_counts(path: str = SCRIPT_PATH) -> dict:
     """Per-speaker line counts from the given annotated script (defaults to the current one)."""
-    return get_script_line_counts(safe_load_json(path))
+    try:
+        script = safe_load_json(path)
+    except RecursionError as error:
+        _warn_corrupted_json("script", path, "using empty line counts", error)
+        return {}
+    return get_script_line_counts(script)
 
 
 def get_cast_importance_order(names, line_counts):
