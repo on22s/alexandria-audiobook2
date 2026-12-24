@@ -304,6 +304,10 @@ def _get_title_signs(line):
     around, title = line[:first.start(2)] + line[last.end(2):], line[first.end(2):last.start(2)]
     if any(char.isalnum() or char in _SPEECH_MARKS for char in around):
         return ()
+    if (around.strip() and set(around.strip()) <= set("()[]{}（）［］【】")
+            and set(first[2]) <= set("○●█_") and set(last[2]) <= set("○●█_")
+            and (len(first[2]) != len(last[2]) or len(first[2]) >= 2 or not (first[3] and last[1]))):
+        return ()
     letters = [index for index, char in enumerate(line) if char.isalnum()]
     is_set_off = all(map(_ORNAMENT_RE.search, (line[:letters[0]], line[letters[-1] + 1:])))
     if not is_set_off and (first[2][-1] in "*_" and not _FRAME_START_RE.match(title)

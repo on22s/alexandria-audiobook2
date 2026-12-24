@@ -408,6 +408,23 @@ class SignContextTests(unittest.TestCase):
         self.assertEqual([("He left.", EXPLICIT_SILENCE_MS), ("She stayed.", None)],
                          get_takes("He left.\n○\nShe stayed."))
 
+    def test_bracketed_hidden_name_lines_give_no_title_pauses(self):
+        """Bracketed lines with hidden-name runs do not become framed titles (#3879)."""
+        for line in (
+            "（○○と○○）",
+            "[██████ was killed by ██]",
+            "(____ is the capital of ____)",
+            "(●´ω｀●)",
+            "【○○は○○】",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual([None], [pause for _, pause in get_takes(f"He left.\n{line}\nShe stayed.")])
+        for framed in ("【◆第三章◆】", "[◆ Chapter 3 ◆]", "(■ Chapter 3 ■)", "–_– The Gate –_–", "____[The Gate]____"):
+            with self.subTest(framed=framed):
+                pauses = [pause for _, pause in get_takes(f"He left.\n{framed}\nShe stayed.")]
+                self.assertEqual(2, pauses.count(EXPLICIT_SILENCE_MS))
+
+
 
 
 class SavedBreakLayoutTests(unittest.TestCase):
