@@ -72,8 +72,10 @@ class KeptWorkCase(unittest.TestCase):
         if phase == "asr":
             transcript = work / "asr_segments.json"
             transcript.write_text('{"detected_lang": "en", "word_segments": []}', encoding="utf-8")
-            (work / "audio_24k_scratch.wav").write_bytes(b"scratch")
+            scratch = work / "audio_24k_scratch.wav"
+            scratch.write_bytes(b"scratch")
             identity = run_manifest.get_manifest(work)["identity"]
+            run_manifest.mark_artifact_complete(work, identity, "scratch", scratch)
             run_manifest.mark_artifact_complete(work, identity, "asr", transcript)
         elif self.outcome == LATE:
             if not resume:
@@ -387,6 +389,20 @@ class KeptWorkTests(KeptWorkCase):
             self.assertIn("must not be a symlink", self.log)
             self.assertEqual(b"clip of one", (target / "sample_0000.wav").read_bytes())
 
+    def test_a_linked_kept_folder_is_left_alone(self):
+        self.stop_book(self.one, "clip of one")
+        target = (self.folder / "dataset_temp").rename(self.folder / "elsewhere")
+        link = self.get_kept(self.one)
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"symlinks are not permitted here: {error}")
+        for options in ((), ("--force",)):
+            self.assertEqual(0, self.run_alone(self.one, *options))
+            self.assertEqual("asr", self.phases[0][0])
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(b"clip of one", (target / "sample_0000.wav").read_bytes())
+
     def test_resume_without_own_work_moves_nothing(self):
         self.stop_book(self.one, "clip of one")
         self.assertEqual(2, self.run_alone(self.two, "--resume"))
@@ -403,17 +419,25 @@ class KeptWorkTests(KeptWorkCase):
             self.assertIn("--force starts from scratch", self.log)
             self.assertEqual({"clip of one"}, self.get_clips())
 
-    def test_annotation_started_alone_goes_on_with_its_clips(self):
-        self.stop_book(self.one, "clip of one")
-        self.run_alone(self.two, outcome=EARLY)
-
+    def run_annotation_alone(self, *options):
         def annotate(*_args, resume, **_options):
             self.assertTrue(resume)
             self.assertEqual({"clip of one"}, self.get_clips())
             raise SystemExit("annotated")
         with patch.object(preparer, "annotate_chunks", annotate), patch.object(preparer, "_wav_overflow_info", return_value=(True, 1, 0)), \
                 patch.object(preparer, "_ffmpeg_decode_to_wav", lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
-            self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate"))
+            self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate", *options))
+
+    def test_annotation_started_alone_goes_on_with_its_clips(self):
+        self.stop_book(self.one, "clip of one")
+        self.run_alone(self.two, outcome=EARLY)
+        self.run_annotation_alone()
+
+    def test_a_phase_of_a_run_with_force_does_not_delete_the_work_of_that_run(self):
+        self.stop_book(self.one, "clip of one")
+        lock = run_manifest.acquire_run_lock(self.folder / "dataset_temp")  # The phase below closes it.
+        with patch.dict(os.environ, {run_manifest.LOCK_ENV: str(lock)}):
+            self.run_annotation_alone("--resume", "--force")
 
     def test_leftovers_that_are_no_work_do_not_stop_a_kept_book(self):
         self.stop_book(self.one, "clip of one")
@@ -467,6 +491,17 @@ class KeptWorkTests(KeptWorkCase):
         self.run_alone(self.two)
         self.assertEqual({"sample_0000.wav", "asr_segments.json", run_manifest.MANIFEST_NAME},
                          {path.name for path in self.get_kept(self.one).iterdir()})
+
+    def test_a_finished_transcription_is_still_valid_after_a_move_but_not_under_another_name(self):
+        self.stop_book(self.one, "clip of one")
+        self.run_alone(self.two)
+        kept = self.get_kept(self.one)
+        identity = run_manifest.get_manifest(kept)["identity"]
+        self.assertTrue(run_manifest.is_verified_artifact(kept, identity, "asr", kept / "asr_segments.json"))
+        shutil.copy(kept / "asr_segments.json", kept / "copy.json")
+        self.assertFalse(run_manifest.is_verified_artifact(kept, identity, "asr", kept / "copy.json"))
+        (kept / "asr_segments.json").write_text('{"detected_lang": "en", "word_segments": [{"word": "x"}]}')
+        self.assertFalse(run_manifest.is_verified_artifact(kept, identity, "asr", kept / "asr_segments.json"))
 
     def test_batch_says_how_much_space_unfinished_work_uses(self):
         self.stop_book(self.one, "clip of one")

@@ -15276,8 +15276,11 @@
   ]
   , "test_preparer_kept_work": [
     "tests.test_preparer_kept_work.KeptWorkTableTests.test_every_state"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_a_finished_transcription_is_still_valid_after_a_move_but_not_under_another_name"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_folder_that_cannot_move_stops_the_run_and_stays"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_kept_folder_drops_only_the_file_that_can_be_made_again"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_a_linked_kept_folder_is_left_alone"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_a_phase_of_a_run_with_force_does_not_delete_the_work_of_that_run"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_pre_scan_leaves_no_kept_folders"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_real_symlink_is_refused_before_anything_is_deleted"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_renamed_or_copied_book_keeps_its_work_and_an_edited_book_starts_again"
