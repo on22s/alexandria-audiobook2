@@ -537,7 +537,7 @@ in situ.
 
 Convierte un audiolibro en pares (audio, texto) alineados para entrenar una voz.
 
-- **Selecciona el archivo de audio (WAV/MP3)**, o **Modo por lotes** para varios.
+- **Selecciona el archivo de audio (WAV/MP3)**, o **Modo por lotes** para varios. Para un audiolibro, usa un archivo WAV.
 - Texto fuente (EPUB/TXT), **Umbral del texto fuente**, **Conservar los fragmentos sin alinear**,
   **Palabra inicial del texto fuente**, **Desactivar el anclaje automático**.
 - **Tamaño de fragmento (s)**, **Duración mínima del fragmento (s)**, **Continuar desde dataset_temp/**.

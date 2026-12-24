@@ -614,10 +614,10 @@ wrapped — ffmpeg `-ignore_length 1` will be used to read the full audio.
 
 Preparer の対応：`validate_inputs` がファイルサイズとヘッダーが示すバイト数を比べ、食い違うと上の警告を出して、読み込みを ffmpeg（`-ignore_length 1`）経由にします。24 kHz の一時ファイルは直接ディスクにストリームされ、16 kHz の ASR 用バッファーは float32 の numpy 配列にパイプされます。元のレートの中間ファイルは作らないので、音声の長さにかかわらずピークの RAM は抑えられます。
 
-通常は何もする必要がありません。Preparer が折り返しを検出すれば自動で直ります。重複した ffmpeg のデコードを避け、恒久的に直したい場合は、WAV を一度 FLAC か RF64-WAV に再エンコードします。たとえば：
+通常は何もする必要がありません。Preparer が折り返しを検出すれば自動で直ります。重複した ffmpeg のデコードを避け、恒久的に直したい場合は、WAV を一度 RF64-WAV に再エンコードします。たとえば：
 
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API（プログラムからの呼び出し）

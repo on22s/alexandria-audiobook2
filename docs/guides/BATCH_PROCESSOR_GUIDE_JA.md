@@ -467,7 +467,7 @@ Error: File not found: audiobook.wav
 Warning: Unsupported format: audiobook.aac
 ```
 
-- `.wav` を使ってください。どの長さの録音でも使えます。
+- `.wav` を使ってください。10 分の制限はありません。
 - `.mp3`、`.flac`、`.ogg` が使えるのは 10 分までです。それより長いファイルでは、Preparer は「Option ignore_length not found」と表示して停止します。先に `.wav` へ変換してください：`ffmpeg -i input.mp3 output.wav`
 - `.m4a` には対応していません。Preparer は「Invalid audio file」と表示して停止します。同じ方法で `.wav` へ変換してください。
 

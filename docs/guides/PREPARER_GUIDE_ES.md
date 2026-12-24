@@ -658,9 +658,9 @@ así que la RAM máxima queda acotada sea cual sea la duración del audio.
 Qué deberías hacer: nada, normalmente; la corrección es automática cuando
 el preparer detecta el desbordamiento. Si prefieres recodificar el WAV una vez para
 arreglarlo de forma permanente (y evitar la decodificación duplicada con ffmpeg), convierte a
-FLAC o RF64-WAV, por ejemplo:
+RF64-WAV, por ejemplo:
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API (invocación programática)

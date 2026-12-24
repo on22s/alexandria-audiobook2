@@ -586,9 +586,9 @@ wrapped — ffmpeg `-ignore_length 1` will be used to read the full audio.
 
 Preparer 怎么处理：`validate_inputs` 会把文件大小与文件头隐含的字节数比较，不一致时打印上面那条警告，并让加载走 ffmpeg（`-ignore_length 1`）。24 kHz 的临时文件直接流式落盘，16 kHz 的 ASR 缓冲区通过管道进入 float32 numpy 数组。不会在原生采样率上生成中间文件，所以无论音频多长，内存峰值都是有界的。
 
-你该做什么：正常情况下什么都不用做——Preparer 检测到回绕时会自动修复。如果你想把 WAV 重新编码一次以永久解决（并避免重复的 ffmpeg 解码），可以转成 FLAC 或 RF64-WAV，例如：
+你该做什么：正常情况下什么都不用做——Preparer 检测到回绕时会自动修复。如果你想把 WAV 重新编码一次以永久解决（并避免重复的 ffmpeg 解码），可以转成 RF64-WAV，例如：
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API（以编程方式调用）

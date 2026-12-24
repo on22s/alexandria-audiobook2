@@ -656,12 +656,12 @@ disagree, and routes the load through ffmpeg (`-ignore_length 1`). The
 is piped into a float32 numpy array. No native-rate intermediate is
 materialised, so peak RAM stays bounded regardless of the audio length.
 
-What you should do: nothing, normally — the fix is automatic when the
+What you should do: nothing, normally. The fix is automatic when the
 preparer detects the wrap. If you'd rather re-encode the WAV once to
 fix it permanently (and avoid the duplicate ffmpeg decode), convert to
-FLAC or RF64-WAV, e.g.:
+RF64-WAV, e.g.:
 ```
-ffmpeg -ignore_length 1 -i input.wav -c:a flac output.flac
+ffmpeg -ignore_length 1 -i input.wav -c:a copy -rf64 always output.wav
 ```
 
 ## API (programmatic invocation)

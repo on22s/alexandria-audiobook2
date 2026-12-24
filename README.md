@@ -594,7 +594,7 @@ place.
 
 Turns an audiobook into aligned (audio, text) pairs for training a voice.
 
-- **Select Audio File**, or **Batch Mode** for several.
+- **Select Audio File**, or **Batch Mode** for several. For an audiobook, use a WAV file.
 - **Source Text** (EPUB/TXT), **Source Threshold**, **Keep unaligned chunks**,
   **Source Start Word / Text**, **Disable auto-anchor**.
 - **Chunk Size**, **Min Chunk Duration**, **Resume from dataset_temp/**.

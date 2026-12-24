@@ -451,7 +451,7 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Usa `.wav`. Funciona con grabaciones de cualquier duración.
+- Usa `.wav`. No tiene el límite de 10 minutos.
 - `.mp3`, `.flac` y `.ogg` solo funcionan hasta 10 minutos. Con un archivo más largo, el preparer se detiene con "Option ignore_length not found". Conviértelo primero a `.wav`: `ffmpeg -i input.mp3 output.wav`
 - `.m4a` no se admite. El preparer se detiene con "Invalid audio file". Conviértelo a `.wav` de la misma forma.
 
