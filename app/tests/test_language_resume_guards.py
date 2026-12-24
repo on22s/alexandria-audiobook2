@@ -24,6 +24,8 @@ from tests.test_support import requires_linux_queue_tools
 ROOT=Path(__file__).resolve().parents[2]
 
 
+# A developer's folder can hold a multilingual model. This setting makes the English one the only one.
+@patch.dict(os.environ,ALEXANDRIA_WHISPER_CPP_MODEL='/unused/Small.en')
 class EnglishASRGuardTests(unittest.TestCase):
     def test_non_english_requests_reject_before_provider_import_or_cli_or_model_work(self):
         real_import=builtins.__import__
@@ -105,10 +107,11 @@ class EnglishASRGuardTests(unittest.TestCase):
 
 
     def test_existing_english_codes_reach_whisper_cpp_with_complete_pcm_and_same_limits(self):
+        # whisper-cli knows "en" and answers "unknown language" to en-US, EN-gb and en-.
         for language in ('en','EN','en-US','EN-gb','en-'):
             with self.subTest(language=language), ExitStack() as stack:
                 def transcribe(command, **kwargs):
-                    self.assertEqual(language,command[command.index('--language')+1])
+                    self.assertEqual('en',command[command.index('--language')+1])
                     self.assertEqual('1',command[command.index('--max-len')+1])
                     self.assertIn('--split-on-word',command)
                     self.assertEqual(3600,kwargs['timeout'])

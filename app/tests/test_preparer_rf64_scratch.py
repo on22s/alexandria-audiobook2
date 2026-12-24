@@ -304,7 +304,7 @@ class LongBookPhaseTests(unittest.TestCase):
                 "ensure_preparer_logging": lambda *_a, **_k: "fixture.log", "clear_vram": lambda *_a, **_k: None,
                 "_lazy_import_torch": lambda: None, "log_torch_info": lambda *_a: None,
                 "resolve_cuda_device": lambda *_a, **_k: "cpu", "annotate_chunks": annotate,
-                "choose_and_transcribe": lambda *_a, **_k: (words, language),
+                "choose_and_transcribe": lambda *_a, **_k: (words, language), "get_missing_speech_model_message": lambda _l: None,
                 "_create_zip_dataset": lambda *_a, **settings: seen.append(settings["language"]),
                 "_scratch_wav_needs_rf64": lambda *a, **k: needs_rf64(*a, **{**k, "max_bytes": long_after * 48000}),
             }.items():

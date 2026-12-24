@@ -17,6 +17,10 @@ class ZipPublicationError(RunStateError):
     """A ZIP family is busy or requires preserved publication evidence."""
 
 
+class ZipFamilyBusyError(ZipPublicationError):
+    """Another program uses the ZIP family at this moment."""
+
+
 JOURNAL_SUFFIX = '.volumes.pending.json'
 MANIFEST_SUFFIX = '.volumes.json'
 
@@ -39,9 +43,17 @@ def _get_output(path):
     return output.resolve()
 
 
+def _is_file_name(name):
+    """A damaged record can hold text that no system call accepts."""
+    try:
+        return '\0' not in name and bool(os.fsencode(name))
+    except UnicodeEncodeError:
+        return False
+
+
 def _get_names(output, names):
     if (not isinstance(names, list) or not names or len(set(names)) != len(names)
-            or any(not isinstance(name, str) or not name or '/' in name or '\\' in name
+            or any(not isinstance(name, str) or not _is_file_name(name) or '/' in name or '\\' in name
                    or not name.endswith(output.suffix)
                    or not (name == output.name or name.startswith(output.stem + '_'))
                    for name in names)):
@@ -67,7 +79,7 @@ def _get_manifest_names(output):
     try:
         document = json.loads(manifest.read_text(encoding='utf-8'))
         return _get_names(output, document['volumes'])
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
         raise ZipPublicationError(f'Invalid ZIP volume manifest: {manifest}') from error
 
 
@@ -86,7 +98,7 @@ def _ensure_locks(output):
                 acquire_exclusive_file_lock(descriptor)
             except OSError as error:
                 os.close(descriptor)
-                raise ZipPublicationError(f'ZIP family is busy: {output.name}') from error
+                raise ZipFamilyBusyError(f'ZIP family is busy: {output.name}') from error
             handles[name] = descriptor
     try:
         acquire([output.name])
@@ -107,6 +119,18 @@ def _ensure_locks(output):
             raise failure
 
 
+def _get_record_outputs(folder, suffix):
+    """Return the output of each record of one kind in a folder."""
+    return [record.with_name(record.name[:-len(suffix)]) for record in sorted(folder.glob('*' + suffix))
+            if record.name != suffix]
+
+
+def _get_other_claims(output, names, suffix):
+    """Return the other outputs whose record of one kind can claim one of the names."""
+    return [other for other in map(_get_output, _get_record_outputs(output.parent, suffix))
+            if other != output and any(name == other.name or name.startswith(other.stem + '_') for name in names)]
+
+
 def get_zip_archive_family(path):
     """Resolve a managed/pending family; legacy unmanifested ZIPs own themselves."""
     archive = _get_output(path)
@@ -114,7 +138,7 @@ def get_zip_archive_family(path):
     for marker in archive.parent.iterdir():
         suffix = (JOURNAL_SUFFIX if marker.name.endswith(JOURNAL_SUFFIX)
                   else MANIFEST_SUFFIX if marker.name.endswith(MANIFEST_SUFFIX) else None)
-        if suffix is None:
+        if suffix is None or marker.name == suffix:
             continue
         output = _get_output(marker.with_name(marker.name[:-len(suffix)]))
         if not (archive.name == output.name or archive.stem.startswith(output.stem + '_')):
@@ -261,7 +285,7 @@ def _get_journal(output):
                    (not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value))
                    for value in values.values()):
                 raise ValueError('Invalid evidence hash')
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
         raise ZipPublicationError(f'Invalid ZIP publication journal: {journal}') from error
     return document
 
@@ -376,12 +400,62 @@ def ensure_recovered_zip_family(output_path):
 def ensure_recovered_zip_folder(folder):
     """Finish or undo every publication that a stop interrupted here. Return the errors of those that must wait."""
     errors = []
-    for journal in sorted(Path(folder).glob('*' + JOURNAL_SUFFIX)):
+    for output in _get_record_outputs(Path(folder), JOURNAL_SUFFIX):
         try:
-            ensure_recovered_zip_family(journal.with_name(journal.name[:-len(JOURNAL_SUFFIX)]))
+            ensure_recovered_zip_family(output)
         except (OSError, RunStateError) as error:
             errors.append(error)
     return errors
+
+
+def _get_move_advice(output):
+    """Say which files the user must move so that the name of the output is free again."""
+    others = set()
+    for other in _get_other_claims(output, [path.name for path in output.parent.iterdir()], MANIFEST_SUFFIX):
+        others.add(other.name)
+        try:
+            others.update(_get_manifest_names(other))
+        except ZipPublicationError:
+            pass  # Its own run names it.
+    stages = sorted(path.name for path in output.parent.glob('.*.volumes-stage-*')
+                    if path.name.startswith('.' + output.name + '.volumes-stage-'))
+    files = sorted(path.name for path in output.parent.iterdir()
+                   if path.name in (output.name, output.name + JOURNAL_SUFFIX, output.name + MANIFEST_SUFFIX)
+                   or path.name.startswith(output.stem + '_') and path.suffix == output.suffix and path.name not in others)
+    advice = f'No file was changed. Move these to another folder, then start again: {", ".join(files + stages)}'
+    if stages:
+        advice += f'\nDo not delete {" or ".join(stages)}: it can hold ZIP files of the earlier dataset.'
+    return advice
+
+
+def ensure_zip_output_ready(output_path):
+    """Before hours of work, settle or name every record that would stop the publication at the end.
+
+    A family that another program uses now is no reason to stop: it can be free when the work is done.
+    """
+    output = _get_output(output_path)
+    if not output.parent.is_dir():
+        raise ZipPublicationError(f'The folder for the dataset does not exist: {output.parent}')
+    for owner in (output, *_get_other_claims(output, [output.name], JOURNAL_SUFFIX)):
+        try:
+            ensure_recovered_zip_family(owner)
+        except ZipFamilyBusyError:
+            continue
+        except ZipPublicationError as error:
+            raise ZipPublicationError(
+                f'{error}\nAn earlier run stopped while it replaced the ZIP files of {owner.name}, and its record '
+                f'{owner.name}{JOURNAL_SUFFIX} is empty, damaged or does not fit the files.\n'
+                + _get_move_advice(owner)) from error
+    for owner in (output, *_get_other_claims(output, [output.name], MANIFEST_SUFFIX)):
+        try:
+            names = _get_manifest_names(owner)
+        except ZipPublicationError as error:
+            raise ZipPublicationError(
+                f'{error}\nThis record lists the ZIP files of the earlier dataset {owner.name}. It is empty or damaged.\n'
+                + _get_move_advice(owner)) from error
+        if owner != output and output.name in names:
+            raise ZipPublicationError(
+                f'{output.name} is one of the ZIP files of the dataset {owner.name}. Choose another output name.')
 
 
 @contextmanager
@@ -398,17 +472,11 @@ def apply_zip_volume_set(output_path, new_names):
         old_names = _get_manifest_names(output)
         acquire(old_names + new_names)
         manifest_name = output.name + MANIFEST_SUFFIX
-        for marker in output.parent.glob('*' + MANIFEST_SUFFIX):
-            other = _get_output(marker.with_name(marker.name[:-len(MANIFEST_SUFFIX)]))
-            could_claim = any(name == other.name or name.startswith(other.stem + '_')
-                              for name in old_names + new_names)
-            if other != output and could_claim and set(_get_manifest_names(other)).intersection(old_names + new_names):
+        for other in _get_other_claims(output, old_names + new_names, MANIFEST_SUFFIX):
+            if set(_get_manifest_names(other)).intersection(old_names + new_names):
                 raise ZipPublicationError('ZIP output is owned by another volume manifest')
-        for marker in output.parent.glob('*' + JOURNAL_SUFFIX):
-            other = _get_output(marker.with_name(marker.name[:-len(JOURNAL_SUFFIX)]))
-            if other != output and any(name == other.name or name.startswith(other.stem + '_')
-                                       for name in old_names + new_names):
-                raise ZipPublicationError('ZIP output has another pending volume owner')
+        if _get_other_claims(output, old_names + new_names, JOURNAL_SUFFIX):
+            raise ZipPublicationError('ZIP output has another pending volume owner')
         if not Path(str(output) + MANIFEST_SUFFIX).exists():
             for path in output.parent.iterdir():
                 if (path.stem.startswith(output.stem + '_') and path.name.endswith(output.suffix)

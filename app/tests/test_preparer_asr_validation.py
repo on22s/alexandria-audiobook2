@@ -1,15 +1,34 @@
 import math
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+from hypothesis import example, given, strategies as st
+
+import tests.hypothesis_profile  # noqa: F401 - selects the bounded profile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import alexandria_preparer_rocm_compatible as preparer
+
+
+# Times are sixteenths of a second: exact as floats, and one step is more than
+# the rounding tolerance (0.05 s) and less than the shortest cut word (0.1 s).
+_TIME = st.integers(-3, 45) | st.just(math.nan)
+# Any lists (mostly refused), and lists in order whose audio ends 0 to 8 steps
+# before the last word does.
+_AUDIO_AND_WORDS = st.tuples(
+    st.integers(1, 40),
+    st.lists(st.tuples(st.sampled_from(["w", " "]), _TIME, _TIME), max_size=6),
+) | st.tuples(
+    st.integers(0, 8),
+    st.lists(st.integers(0, 45), min_size=2, max_size=12, unique=True).map(sorted),
+).map(lambda drawn: (max(1, drawn[1][-1] - drawn[0]), [
+    ("w", *pair) for pair in zip(drawn[1][-2::-2], drawn[1][::-2], strict=False)][::-1]))
 
 
 class WordSegmentValidationTests(unittest.TestCase):
@@ -55,9 +74,87 @@ class WordSegmentValidationTests(unittest.TestCase):
                     [{"word": "bad", "start": 0.0, "end": bad}], 1.0)
 
     def test_materially_out_of_range_timestamp_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "outside the audio bounds"):
+        # Only a last word that starts inside the audio may end after it.
+        cases = {
+            "last word starts at the end": [(0.1, 0.4), (1.0, 1.2)],
+            "last word starts after the end": [(0.1, 0.4), (1.1, 1.2)],
+            "middle word ends too late": [(0.1, 0.4), (0.8, 1.2), (0.9, 1.0)],
+            "last two words end too late": [(0.1, 0.4), (0.8, 1.2), (0.9, 1.3)],
+            "starts before the audio": [(-0.2, 0.4)],
+            "covers more than the audio": [(-0.2, 1.2)],
+            "ends before the audio": [(-0.4, -0.2)],
+        }
+        for name, times in cases.items():
+            words = [{"word": "bad", "start": start, "end": end}
+                     for start, end in times]
+            with self.subTest(name), self.assertNoLogs(preparer.logger), \
+                    self.assertRaisesRegex(ValueError, "outside the audio bounds"):
+                preparer.get_validated_word_segments(words, 1.0)
+
+    def test_audio_that_stops_inside_the_last_word_is_used(self):
+        # Issue #3896: one late end refused the whole transcript.
+        source = [{"word": "first", "start": 0.1, "end": 0.4},
+                  {"word": "secret", "start": 0.7, "end": 1.58, "confidence": 0.9},
+                  {"word": " ", "start": 1.6, "end": 1.7}]
+        with self.assertLogs(preparer.logger, "WARNING") as logs:
+            validated = preparer.get_validated_word_segments(source, 1.0)
+        self.assertEqual([
+            {"word": "first", "start": 0.1, "end": 0.4},
+            {"word": "secret", "start": 0.7, "end": 1.0, "confidence": 0.9},
+        ], validated)
+        self.assertEqual(1.58, source[1]["end"])
+        self.assertEqual(1, len(logs.output))
+        self.assertIn("0.58s before the word ends", logs.output[0])
+        self.assertIn("kept up to the end of the audio", logs.output[0])
+        self.assertNotIn("secret", logs.output[0])
+
+    def test_rest_of_a_cut_word_that_is_too_short_is_left_out(self):
+        source = [{"word": "first", "start": 0.1, "end": 0.4},
+                  {"word": "cut", "start": 0.95, "end": 1.3}]
+        with self.assertLogs(preparer.logger, "WARNING") as logs:
+            validated = preparer.get_validated_word_segments(source, 1.0)
+        self.assertEqual(source[:1], validated)
+        self.assertEqual(1, len(logs.output))
+        self.assertIn("left out", logs.output[0])
+
+    def test_cut_last_word_keeps_every_other_refusal(self):
+        with self.assertRaisesRegex(ValueError, "no usable word"):
             preparer.get_validated_word_segments(
-                [{"word": "bad", "start": 0.8, "end": 1.2}], 1.0)
+                [{"word": "cut", "start": 0.95, "end": 1.3}], 1.0)
+        with self.assertRaisesRegex(ValueError, "starts before"):
+            preparer.get_validated_word_segments([
+                {"word": "first", "start": 0.97, "end": 0.99},
+                {"word": "cut", "start": 0.95, "end": 1.3}], 1.0)
+
+    @given(_AUDIO_AND_WORDS)
+    @example((16, [("w", 1, 4), ("w", 7, 25)]))
+    @example((16, [("w", 1, 4), ("w", 15, 25)]))
+    def test_kept_words_lie_inside_the_audio_and_nothing_else_changes(
+            self, case):
+        audio, rows = case
+        audio /= 16
+        source = [{"word": word, "n": n, "start": start / 16, "end": end / 16}
+                  for n, (word, start, end) in enumerate(rows)]
+        before = repr(source)
+        with patch.object(preparer.logger, "warning") as warning:
+            try:
+                validated = preparer.get_validated_word_segments(source, audio)
+            except ValueError:
+                validated = None
+        self.assertEqual(before, repr(source))
+
+        expected = [dict(row) for row in source if row["word"].strip()]
+        cut = bool(expected) and expected[-1]["end"] > audio
+        if cut:
+            expected[-1]["end"] = audio
+        starts = [row["start"] for row in expected]
+        ends = [row["end"] for row in expected]
+        accepted = starts == sorted(starts) and ends == sorted(ends) and all(
+            0 <= start < end <= audio for start, end in zip(starts, ends, strict=True))
+        if accepted and cut and audio - starts[-1] < 0.1:
+            expected.pop()
+        self.assertEqual(expected if accepted and expected else None, validated)
+        self.assertEqual(int(cut and validated is not None), warning.call_count)
 
     def test_backward_timeline_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "starts before"):
@@ -153,6 +250,7 @@ class WhisperCppTests(unittest.TestCase):
 
     def test_english_only_model_rejects_other_languages(self):
         with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
+                patch.dict(os.environ, ALEXANDRIA_WHISPER_CPP_MODEL="/models/small"), \
                 self.assertRaisesRegex(ValueError, "only supports English"):
             preparer.transcribe_with_whisper_cpp(
                 np.zeros(16000, dtype=np.float32), "fr")
