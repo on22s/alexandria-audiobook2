@@ -1232,13 +1232,13 @@ def _get_claims(rows):
     return {(get_speaker_identity_key(alias), get_speaker_identity_key(row["name"])) for row in rows for alias in row["aliases"]}
 
 
-def _get_row_links(rows):
-    """(near, claims): for each key, the keys that share a row with it, and the names of the rows that have it as an alias."""
+def _get_row_links(rows, labels):
+    """(near, claims): for each key, the keys that share a row with it, and the names of its rows: CLARA HART for HART [CLARA HART]."""
     near, claims = {}, {}
     for _, row in rows:
         for key in row:
             near.setdefault(key, set()).update(row)
-            claims.setdefault(key, set()).update(row[:1] if key != row[0] else ())
+            claims.setdefault(key, set()).update(row[:1] if key != row[0] else [other for other in row if _is_part_of(labels[key], labels[other])])
     return near, claims
 
 
@@ -1295,16 +1295,14 @@ def _get_reply_rows(reply, cast, people, near_names, text):
                      if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             full = [label for label in here if _is_part_of(own[first], label)]
             if full and there and not any(_is_form_of(one, other) for one in here for other in there):
-                its.sort(key=lambda key: own[key] != full[0])
-                described[-1].sort(key=lambda key: own[key] != full[0])
+                its, described[-1] = (sorted(keys, key=lambda key: own[key] != full[0]) for keys in (its, described[-1]))
             named.append({**row, "name": own[its[0]], "aliases": [own[key] for key in its[1:]]})
             continue
         if not leads:
             dropped.extend((label, row["name"], _SEPARATE_SPEAKER_REASON) for label in closed)
             continue
         near = near_names.get(first, set())
-        # A person with another row in this reply is not the guard. MABEL [], MABEL VANE [MABEL] and THE PORTER [MABEL] are such
-        # rows. If this row has a name of theirs too, the merge sees two claims.
+        # A person with another row in this reply is not the guard: MABEL [] or THE PORTER [MABEL]. The merge sees two claims then.
         others = row_keys[:row_number] + row_keys[row_number + 1:]
         apart = [known[key] for keys in others for key in keys if key in known and (key == keys[0] or key in names)
                  and (get_cast_name(known[key]) not in own or get_cast_name(known[key]) in keys)]
@@ -1343,7 +1341,7 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text):
     The merge never joins two rows. But FRAU KELLER from DIE WIRTIN [FRAU KELLER] never was a row of her own in a reply.
     So a later ANNA [FRAU KELLER] gets her, if ANNA shares a row with everybody else who has the name.
     """
-    (near, claims), has_answer = _get_row_links(rows), _get_answer_lookup(answers)
+    (near, claims), has_answer = _get_row_links(rows, labels), _get_answer_lookup(answers)
     first_keys = {row[0] for _, row in rows}
     kept = [(item, {*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}) for item in cast]
     for row in named:
@@ -1376,7 +1374,7 @@ def _get_people(cast, rows, answers, labels, text):
     people = [{get_speaker_identity_key(label) for label in (item["name"], *item["aliases"])} for item in cast]
     home = {key: number for number, keys in enumerate(people) for key in keys}
     owners = {key: set() for key in labels if key not in home and kind[key] not in ("name", "closed")}
-    (near, claims), has_answer = _get_row_links(rows), _get_answer_lookup(answers)
+    (near, claims), has_answer = _get_row_links(rows, labels), _get_answer_lookup(answers)
     led = {}        # A reply can have two rows for THE GUARD.
     for number, (reply, row) in enumerate(rows):
         led.setdefault(row[0], {}).setdefault(reply, []).append(number)
@@ -1447,7 +1445,7 @@ def _get_people(cast, rows, answers, labels, text):
                    key=lambda key: (kind.get(key) != "closed", since.get(key, len(led))))
         found.append({"name": spelled[name], "aliases": [spelled[key] for key in keys if key != name]})
 
-    # 4. A question can help if a label with a row of its own fits two people, or if two descriptions claim one name.
+    # 4. A question can help if a label with a row of its own fits two people, or if a name does: ANNE KELLER, ANNE OF THE HILL.
     doubts, rows_of = [], {}
     for number, (_, row) in enumerate(rows):
         for key in row:
@@ -1456,16 +1454,17 @@ def _get_people(cast, rows, answers, labels, text):
         its_rows = rows_of.get(key, ())
         if key in owners:
             numbers = owners[key] | others[key] if key in led else ()
-        elif kind[key] == "name" and any(rows[number][1][0] in owners for number in its_rows):
+        elif kind[key] == "name":
             numbers = {*itertools.chain.from_iterable(about[number] for number in its_rows)}
         else:
             continue
         numbers = sorted(numbers, key=lambda number: min((order.get(other, -1) for other in result[number] or people[number])))
         for pair in itertools.combinations(numbers, 2):
-            sides = [sorted(({*result[number]} or people[number]) - {key}, key=lambda other: (kind.get(other) != "name", order.get(other, -1)))
+            both = {key} | people[pair[0]] & people[pair[1]]
+            sides = [sorted(({*result[number]} or people[number]) - both, key=lambda other: (kind.get(other) != "name", order.get(other, -1)))
                      for number in pair]
-            if (not all(sides) or key not in owners and max(pair) < len(cast)
-                    or has_answer({*sides[0]}, {*sides[1]}, "one person", "two people", "unclear")):
+            is_part = all(any(_is_part_of(label, spelled[other]) for other in side) for side in sides)
+            if not all(sides) or key not in owners and max(pair) < len(cast) and not is_part or has_answer(*map(set, sides), "one person", "two people", "unclear"):
                 continue
             replies = [{} for _ in pair]
             for number, (reply, row) in enumerate(rows):
@@ -1477,13 +1476,13 @@ def _get_people(cast, rows, answers, labels, text):
     return found, doubts, {key: {name for number in owners[key] for name in result[number] if kind.get(name) == "name"} for key in owners}
 
 
-def _get_cast_with_joined_rows(cast, keys):
-    """``cast`` after an answer "one person": the rows with one of the ``keys`` are one row, under the first name."""
+def _get_cast_with_joined_rows(cast, keys, more=()):
+    """``cast`` after an answer "one person": the rows with one of the ``keys`` are one row, under the first name, with ``more``."""
     joined = [item for item in cast if any(get_speaker_identity_key(label) in keys for label in (item["name"], *item["aliases"]))]
     if len(joined) < 2:
         return cast
     first, *others = joined
-    first = {**first, "aliases": [*first["aliases"], *(label for item in others for label in (item["name"], *item["aliases"]))]}
+    first = {**first, "aliases": [*first["aliases"], *(label for item in others for label in (item["name"], *item["aliases"])), *more]}
     return [first if item is joined[0] else item for item in cast if item not in others]
 
 
@@ -2276,11 +2275,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                          or [*map(get_speaker_identity_key, side)] for side in sides]
                 answers.append((*map(frozenset, sides), answer))
                 if answer == "one person":
-                    rows.append((-len(rows), list(dict.fromkeys(sorted([*sides[0], *sides[1]], key=lambda key: _get_label_kind(
-                        labels[key], text) != "name") + [get_speaker_identity_key(label)]))))
-                    cast = _get_cast_with_joined_rows(cast, rows[-1][1])
-                    name, *aliases = (labels[key] for key in rows[-1][1])
-                    replies.append([{"name": name, "aliases": aliases}])
+                    shared = get_speaker_identity_key(label)
+                    keys = [*dict.fromkeys([*sorted([*sides[0], *sides[1]], key=lambda key: _get_label_kind(labels[key], text) != "name"), shared])]
+                    rows.append((-len(rows), keys))
+                    is_theirs = shared in contested and all(row[0] in keys for _, row in rows if shared in row)     # Nobody else is ANNE.
+                    cast = _get_cast_with_joined_rows(cast, keys, [label] if is_theirs else [])
+                    replies.append([{"name": labels[keys[0]], "aliases": [labels[key] for key in keys[1:]]}])
             people, doubts, near_names = _get_people(cast, rows, answers, labels, text)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)

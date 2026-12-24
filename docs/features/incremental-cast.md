@@ -59,8 +59,10 @@ the builder asks the model one short question: are the two one person? The quest
 contains short passages from the book. The builder also asks if two descriptions have the
 same name, such as "the old man [Hart]" and "the old woman [Hart]".
 
-A name does join rows. A family name alone does not, if the two rows also have different
-full names, such as Clara Hart and Toby Hart.
+A name does join rows. The exception is a name that is part of two different full names.
+Anne Keller and Anne of the Hill can be one Anne, but Clara Hart and Toby Hart are two
+people. The replies look the same, so the builder asks the model. It also asks who "the
+cook [Hart]" is, if Hart is part of the full name of a character.
 
 If the answer is one person, the two rows become one row. If the answer is two people,
 each character keeps a row, and no later part puts them into one row. The rows also stay
