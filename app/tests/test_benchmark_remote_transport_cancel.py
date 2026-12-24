@@ -68,11 +68,11 @@ class BenchmarkRemoteTransportTests(unittest.TestCase):
                 root=Path(tmp);marker=root/'pids.json';state={'cancel':False}
                 receipt=self.bind(state)
                 source=f'''import json,os,pathlib,subprocess,sys,time
-child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'],start_new_session=True)
+child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'],start_new_session=True)
 owner=os.getppid()
 supervisor=int(pathlib.Path('/proc/'+str(owner)+'/stat').read_text().rsplit(')',1)[1].split()[1])
 pathlib.Path({str(marker)!r}).write_text(json.dumps([os.getpid(),child.pid,supervisor]))
-time.sleep(30)
+time.sleep(300)
 '''
                 command,argv=self.prepare(root,source)
                 sentinel=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
@@ -88,7 +88,7 @@ time.sleep(30)
                         with self.assertRaises(execution.BenchmarkCancelled):
                             execution.run_benchmark_subprocess(command,capture_output=True,text=True,timeout=HANG_SECONDS)
                     elif action=='timeout':
-                        # The worker sleeps for 30 s. It needs time to start before the limit ends.
+                        # The worker sleeps for 300 s. It needs time to start before the limit ends.
                         with self.assertRaises(subprocess.TimeoutExpired):
                             execution.run_benchmark_subprocess(command,capture_output=True,text=True,timeout=6)
                     else:

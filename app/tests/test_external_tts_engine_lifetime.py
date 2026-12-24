@@ -268,7 +268,7 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
             "from tts import TTSEngine\n"
             f"events=Path({str(self.root / 'events.jsonl')!r})\n"
             f"output={str(self.root / 'native.wav')!r}\n"
-            "engine=TTSEngine({'tts':{'mode':'external','url':'http://fixture/ok','parallel_workers':1,'external_timeout_seconds':30}})\n"
+            "engine=TTSEngine({'tts':{'mode':'external','url':'http://fixture/ok','parallel_workers':1,'external_timeout_seconds':300}})\n"
             "threading.Thread(target=engine.generate_custom_voice,args=('hang','','A',{'A':{'voice':'Ryan'}},output),daemon=True).start()\n"
             "deadline=time.monotonic()+5\n"
             "while time.monotonic()<deadline:\n"

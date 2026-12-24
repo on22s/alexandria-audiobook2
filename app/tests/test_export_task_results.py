@@ -199,7 +199,7 @@ class ExportTaskResultTests(unittest.TestCase):
             with patch.object(editor,'project_manager',pm),patch.object(pm,'load_chunks',return_value=chunks),patch.object(pm,'_load_chunks_with_audio',side_effect=held_load):
                 worker=threading.Thread(target=request);worker.start()
                 try:
-                    self.assertTrue(entered.wait(HANG_SECONDS));self.assertEqual(200,client.post('/api/export_chapters/cancel').status_code)
+                    self.assertTrue(entered.wait(HANG_SECONDS), 'the export never started to load the chunks');self.assertEqual(200,client.post('/api/export_chapters/cancel').status_code)
                 finally:release.set();worker.join(timeout=3)
                 self.assertFalse(worker.is_alive());self.assertEqual(200,responses[0].status_code)
                 state=client.get('/api/status/chapter_export').json();self.assertEqual({'status':'cancelled','message':'Export cancelled'},state['result']);self.assertFalse(state['running']);self.assertFalse(state['cancel']);self.assertEqual(before,prior.read_bytes());self.assertEqual({prior.name},delivery_names(self,out))

@@ -344,7 +344,7 @@ except lib.HTTPException as error:print(json.dumps({'status':error.status_code})
                 worker, saver = threading.Thread(target=generate), threading.Thread(target=save)
                 worker.start()
                 try:
-                    self.assertTrue(entered.wait(HANG_SECONDS))
+                    self.assertTrue(entered.wait(HANG_SECONDS), 'the generation never started')
                     saver.start()
                     self.assertTrue(save_entered.wait(2))
                     acquired = core._gpu_lock.acquire(blocking=False)

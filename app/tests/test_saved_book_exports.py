@@ -168,12 +168,12 @@ class SavedBookExportTests(unittest.TestCase):
             exporter = threading.Thread(target=reserve, name="export-reservation")
             loader.start()
             try:
-                self.assertTrue(copying.wait(HANG_SECONDS))
+                self.assertTrue(copying.wait(HANG_SECONDS), 'the load never started to copy the book')
                 exporter.start()
                 self.assertTrue(attempted.wait(2))
                 self.assertTrue(mutex.locked(), "book switch did not hold the task mutex during publication")
                 release_copy.set()
-                self.assertTrue(fence_exiting.wait(HANG_SECONDS))
+                self.assertTrue(fence_exiting.wait(HANG_SECONDS), 'the load never finished the book switch')
                 self.assertTrue(mutex.locked(), "task mutex released before kernel admission")
             finally:
                 release_copy.set()

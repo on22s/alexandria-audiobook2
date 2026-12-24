@@ -55,7 +55,7 @@ class LlmCampaignOwnershipTests(unittest.TestCase):
 echo start >> "$FIXTURE_ROOT/started"
 bash "$FIXTURE_WRAPPER" --check-lock-owner "$ALEXANDRIA_GPU_LOCK_PID" "$ALEXANDRIA_GPU_LOCK_FD" || exit 4
 if [ "${FIXTURE_SERVER_FAIL:-0}" = 1 ]; then exit 1; fi
-python3 -c 'import os,pathlib,time;pathlib.Path(os.environ["FIXTURE_ROOT"],"server.pid").write_text(str(os.getpid()));time.sleep(60)' &
+python3 -c 'import os,pathlib,time;pathlib.Path(os.environ["FIXTURE_ROOT"],"server.pid").write_text(str(os.getpid()));time.sleep(300)' &
 for i in {1..100}; do test -s "$FIXTURE_ROOT/server.pid" && exit 0; sleep .01; done
 exit 1
 ''')

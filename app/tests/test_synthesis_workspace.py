@@ -1376,7 +1376,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
             with workspace.ensure_synthesis_workspace(parent,2) as path:
                 paths.append(path);(path/'window-0.wav').write_bytes(b'active parent')
                 barrier.wait(timeout=HANG_SECONDS)
-                self.assertTrue(release.wait(HANG_SECONDS))
+                self.assertTrue(release.wait(HANG_SECONDS), 'the test never released the worker')
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures=[pool.submit(run_with_audio_generation_owner,owner,worker) for _ in range(2)]

@@ -59,7 +59,7 @@ class DatasetBuilderAdmissionTests(unittest.TestCase):
             def claim(task, *, resources):states[task]['running']=True;threads.append(('claim',threading.get_ident()));return 'fixture'
             def finish(task,claim_id):states[task]['running']=False;threads.append(('release',threading.get_ident()))
             def render(**kwargs):
-                threads.append(('render',threading.get_ident()));entered.set();self.assertTrue(release.wait(HANG_SECONDS));return str(source),24000
+                threads.append(('render',threading.get_ident()));entered.set();self.assertTrue(release.wait(HANG_SECONDS), 'the test never released the render');return str(source),24000
             # Ends a blocked event loop, so that the checks below can fail.
             timer=threading.Timer(20,release.set);timer.start()
             async def exercise():

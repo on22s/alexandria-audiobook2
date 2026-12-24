@@ -20,7 +20,7 @@ from lora_evidence import get_file_sha256
 from utils import file_lock
 from tests.test_support import (write_test_adapter, assert_file_lock_released,
                                 start_adapter_fixture_process, can_symlink, skip_unless_symlink)
-from tests.test_support import HANG_SECONDS
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 SCRIPT=Path(__file__).resolve().parent.parent/'adapter_checkpoint_transaction.py'
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
@@ -87,12 +87,12 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
         return adapter
 
     def child(self,target,*args):
-        process=start_adapter_fixture_process(target,*args);process.join(10)
+        process=start_adapter_fixture_process(target,*args);process.join(HANG_SECONDS)
         if process.is_alive():process.terminate();process.join(5);self.fail('owned child did not finish')
         return process.exitcode
 
     def recover(self,adapter,expected=0):
-        result=subprocess.run([sys.executable,'-S',str(SCRIPT),'--recover-output',str(adapter)],capture_output=True,text=True,timeout=10)
+        result=subprocess.run([sys.executable,'-S',str(SCRIPT),'--recover-output',str(adapter)],capture_output=True,text=True,timeout=HANG_SECONDS)
         self.assertEqual(expected,result.returncode,result.stdout+result.stderr)
         if expected:
             self.assertIn('No manifest or checkpoint journal',result.stderr)
@@ -108,7 +108,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
                 journal.write_text('retained')
                 before = _files(root)
                 result = subprocess.run([sys.executable, '-S', str(SCRIPT), '--recover-output', target],
-                                        cwd=root, capture_output=True, text=True, timeout=10)
+                                        cwd=root, capture_output=True, text=True, timeout=HANG_SECONDS)
                 self.assertEqual(1, result.returncode)
                 self.assertIn('No manifest or checkpoint journal', result.stderr)
                 self.assertIn('No recovery pending', result.stderr)
@@ -179,7 +179,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
 
     def test_hard_exit_before_commit_restores_original_after_commit_keeps_new_on_fresh_cli(self):
         for existing in (True,False):
-            for point in ('journal','original','replacement','committed','partial-cleanup','cleaned'):
+            for point in iterate_until_hang(('journal','original','replacement','committed','partial-cleanup','cleaned')):
                 if not existing and point in ('original','partial-cleanup'):continue
                 with self.subTest(existing=existing,point=point),tempfile.TemporaryDirectory() as tmp:
                     adapter=self.fixture(Path(tmp),existing);before=_files(adapter) if existing else None
@@ -195,14 +195,14 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
                     self.assertFalse(get_adapter_checkpoint_journal(adapter).exists())
 
     def test_interrupted_recovery_resumes_after_each_native_restore_and_terminal_cleanup(self):
-        for point in ('rejected','restored','terminal','cleaned'):
+        for point in iterate_until_hang(('rejected','restored','terminal','cleaned')):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 adapter=self.fixture(Path(tmp));before=_files(adapter)
                 self.assertEqual(79,self.child(_crash_save,adapter,'replacement'));self.assertEqual(81,self.child(_crash_recover,adapter,point))
                 self.recover(adapter);self.recover(adapter,expected=1);self.assertEqual(before,_files(adapter));self.assertFalse(get_adapter_checkpoint_journal(adapter).exists())
 
     def test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation(self):
-        for kind in ('original','workspace','adapter','prepared'):
+        for kind in iterate_until_hang(('original','workspace','adapter','prepared')):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
                 adapter=self.fixture(Path(tmp));self.assertEqual(79,self.child(_crash_save,adapter,'original'))
                 journal=get_adapter_checkpoint_journal(adapter);data=json.loads(journal.read_text());workspace=adapter.parent/data['workspace']
@@ -389,7 +389,7 @@ class CheckpointManifestTransactionTests(unittest.TestCase):
 
     def test_hard_exit_recovers_both_artifacts_before_commit_and_keeps_both_after_commit(self):
         helper=AdapterCheckpointTransactionTests()
-        for point in ('journal','original','adapter','manifest','committed','cleaned'):
+        for point in iterate_until_hang(('journal','original','adapter','manifest','committed','cleaned')):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 adapter,manifest,old,old_manifest=self.fixture(Path(tmp))
                 self.assertEqual(83,helper.child(_crash_manifest_publish,adapter,point))
@@ -402,7 +402,7 @@ class CheckpointManifestTransactionTests(unittest.TestCase):
 
     def test_manifest_and_adapter_recovery_remain_repeatable_after_recovery_hard_exit(self):
         helper=AdapterCheckpointTransactionTests()
-        for point in ('adapter_restored','manifest_restored'):
+        for point in iterate_until_hang(('adapter_restored','manifest_restored')):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 adapter,manifest,old,old_manifest=self.fixture(Path(tmp))
                 self.assertEqual(83,helper.child(_crash_manifest_publish,adapter,'manifest'))
@@ -412,7 +412,7 @@ class CheckpointManifestTransactionTests(unittest.TestCase):
 
     def test_changed_live_manifest_or_corrupt_snapshot_refuses_recovery_before_adapter_moves(self):
         helper=AdapterCheckpointTransactionTests()
-        for target in ('live','original'):
+        for target in iterate_until_hang(('live','original')):
             with self.subTest(target=target),tempfile.TemporaryDirectory() as tmp:
                 adapter,manifest,_,_=self.fixture(Path(tmp))
                 self.assertEqual(83,helper.child(_crash_manifest_publish,adapter,'manifest'))
@@ -459,7 +459,7 @@ class CheckpointManifestTransactionTests(unittest.TestCase):
             self.assertTrue(journal.is_symlink())
             manifest.unlink()
             result = subprocess.run([sys.executable, '-S', str(SCRIPT), '--recover-output', str(adapter)],
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, text=True, timeout=HANG_SECONDS)
             self.assertEqual(1, result.returncode)
             self.assertIn('Unsafe adapter checkpoint journal', result.stderr)
             self.assertTrue(journal.is_symlink())

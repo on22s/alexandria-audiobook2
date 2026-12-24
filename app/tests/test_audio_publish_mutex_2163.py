@@ -333,7 +333,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 yield
         def worker():
             try:
-                self.assertTrue(entered.wait(HANG_SECONDS))
+                self.assertTrue(entered.wait(HANG_SECONDS), 'the export never reached output admission')
                 self.assertTrue(core.claim_gpu_task('m4b_export', cpu_only=True))
                 interrupt()
             except BaseException as exc:

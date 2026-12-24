@@ -1221,13 +1221,14 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
 class FixtureCapabilityTests(unittest.TestCase):
     def test_a_loop_ends_with_an_error_at_the_case_that_hung(self):
         from types import SimpleNamespace
-        clock = iter([0, HANG_SECONDS - 1, 500, 500 + HANG_SECONDS, 900, 900])
+        # Two slow cases take longer than the limit together, but not each.
+        clock = iter([0, HANG_SECONDS - 1, 200, 199 + HANG_SECONDS, 500, 500 + HANG_SECONDS, 900, 900])
         seen = []
         with patch(__name__ + '.time', SimpleNamespace(monotonic=lambda: next(clock))), \
                 self.assertRaisesRegex(AssertionError, "'hangs' hung"):
-            for case in iterate_until_hang(['slow', 'hangs', 'never reached']):
+            for case in iterate_until_hang(['slow', 'slow too', 'hangs', 'never reached']):
                 seen.append(case)
-        self.assertEqual(['slow', 'hangs'], seen)
+        self.assertEqual(['slow', 'slow too', 'hangs'], seen)
 
     def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
         from types import SimpleNamespace

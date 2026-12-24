@@ -53,7 +53,7 @@ class LlamaLifecycleLockTest(unittest.TestCase):
             'curl': "import json,os,pathlib,sys,time\nr=pathlib.Path(os.environ['FIXTURE_ROOT']);(r/'inspected').touch()\nif not (r/'ready').exists():time.sleep(.08);raise SystemExit(1)\nurl=sys.argv[-1]\nresponse={'model_path':os.environ['LLAMA_MODEL'],'default_generation_settings':{'n_ctx':int(os.environ.get('LLAMA_CTX','32768')),'params':{'reasoning_format':'none'}},'total_slots':1} if url.endswith('/props') else ([] if url.endswith('/lora-adapters') else {'data':[{'id':os.environ.get('LLAMA_ALIAS','qwen3-14b'),'meta':{}}]})\nprint(json.dumps(response))\n",
             'sleep': 'import time;time.sleep(.01)\n',
             'pkill': "import os,pathlib; p=pathlib.Path(os.environ['FIXTURE_ROOT'])/'stops';p.open('a').write('stop\\n')\n",
-            'llama-server': "import os,pathlib,time\nr=pathlib.Path(os.environ['FIXTURE_ROOT'])\nwith (r/'pids').open('a') as f:f.write(str(os.getpid())+'\\n')\ntry:os.fstat(8)\nexcept OSError:pass\nelse:(r/'inherited_lifecycle_fd').touch()\n(r/'ready').touch();time.sleep(30)\n",
+            'llama-server': "import os,pathlib,time\nr=pathlib.Path(os.environ['FIXTURE_ROOT'])\nwith (r/'pids').open('a') as f:f.write(str(os.getpid())+'\\n')\ntry:os.fstat(8)\nexcept OSError:pass\nelse:(r/'inherited_lifecycle_fd').touch()\n(r/'ready').touch();time.sleep(300)\n",
         }
         flock = shutil.which('flock')
         self.assertIsNotNone(flock)

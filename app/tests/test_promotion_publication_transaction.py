@@ -17,7 +17,7 @@ from routers import lora
 from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
                                 ensure_adapter_fixture_context)
 from utils import file_lock
-from tests.test_support import HANG_SECONDS
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 # An isolated saved source can reproduce the old defect without editing the tree.
 if os.environ.get("PROMOTION_BASELINE_FILE"):
@@ -171,13 +171,13 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             self.assert_no_journal(models)
 
     def test_promotion_crashes_recover_exact_old_or_durably_committed_bundle(self):
-        for point in ("original", "first", "second", "manifest", "receipt", "committed"):
+        for point in iterate_until_hang(("original", "first", "second", "manifest", "receipt", "committed")):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, source, _gates, backups = fixture
                 before = _files(models); original_source = _files(source)
                 with self.configured(fixture):
                     child = start_adapter_fixture_process(_run_crash, "promotion", point, fixture)
-                    child.join(10)
+                    child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("Crash fixture hung")
                     self.assertEqual(73, child.exitcode)
@@ -202,7 +202,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                 self.assert_no_journal(models)
 
     def test_rollback_crashes_preserve_pre_rollback_bundle_until_commit(self):
-        for point in ("original", "first", "second", "manifest", "committed"):
+        for point in iterate_until_hang(("original", "first", "second", "manifest", "committed")):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, _source, _gates, backups = fixture
                 original_manifest = (models / "manifest.json").read_bytes()
@@ -211,7 +211,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                     self.assertEqual(0, promotion.promote(["a", "b"], "stamp", False))
                     promoted = _files(models); receipt = (backups / "stamp.json").read_bytes()
                     child = start_adapter_fixture_process(_run_crash, "rollback", point, fixture)
-                    child.join(10)
+                    child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("Rollback crash fixture hung")
                     self.assertEqual(73, child.exitcode)
@@ -267,7 +267,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                 try:
                     with file_lock(str(models / "manifest.json")):
                         child = start_adapter_fixture_process(_run_observed_scores, fixture, ready, entered)
-                        self.assertTrue(ready.wait(10), "child did not reach promotion admission")
+                        self.assertTrue(ready.wait(HANG_SECONDS), "child did not reach promotion admission")
                         self.assertFalse(entered.wait(0.15))
                         self.assertTrue(child.is_alive())
                     child.join(HANG_SECONDS)
@@ -302,18 +302,18 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
 
 
     def test_interrupted_recovery_and_terminal_cleanup_are_repeatable(self):
-        for point in ("adapter", "manifest", "receipt", "terminal", "cleanup"):
+        for point in iterate_until_hang(("adapter", "manifest", "receipt", "terminal", "cleanup")):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 fixture = self.fixture(Path(tmp)); models, _source, _gates, backups = fixture
                 before = _files(models)
                 with self.configured(fixture):
                     child = start_adapter_fixture_process(_run_crash, "promotion", "receipt", fixture)
-                    child.join(10)
+                    child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("First crash fixture hung")
                     self.assertEqual(73, child.exitcode)
                     child = start_adapter_fixture_process(_run_recovery_crash, fixture, point)
-                    child.join(10)
+                    child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("Recovery crash fixture hung")
                     self.assertEqual(74, child.exitcode)
@@ -328,7 +328,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             fixture = self.fixture(Path(tmp)); models, _source, _gates, _backups = fixture
             with self.configured(fixture):
                 child = start_adapter_fixture_process(_run_crash, "promotion", "first", fixture)
-                child.join(10)
+                child.join(HANG_SECONDS)
                 if child.is_alive():
                     child.kill(); child.join(5); self.fail("Corruption crash fixture hung")
                 self.assertEqual(73, child.exitcode)
@@ -392,7 +392,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             before = _files(models)
             with self.configured(fixture):
                 child = start_adapter_fixture_process(_run_crash, "promotion", "first", fixture)
-                child.join(10)
+                child.join(HANG_SECONDS)
                 if child.is_alive():
                     child.kill(); child.join(5); self.fail("Original-loss crash fixture hung")
                 self.assertEqual(73, child.exitcode)
@@ -424,7 +424,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             before = _files(models)
             with self.configured(fixture):
                 child = start_adapter_fixture_process(_run_crash, "promotion", "receipt", fixture)
-                child.join(10)
+                child.join(HANG_SECONDS)
                 if child.is_alive():
                     child.kill(); child.join(5); self.fail("CLI restart crash fixture hung")
                 self.assertEqual(73, child.exitcode)
@@ -436,7 +436,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
             env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
             for attempt in range(2):
                 result = subprocess.run([sys.executable, str(executable), "--recover"],
-                                        cwd=root, env=env, capture_output=True, text=True, timeout=10)
+                                        cwd=root, env=env, capture_output=True, text=True, timeout=HANG_SECONDS)
                 self.assertEqual(0, result.returncode, result.stderr)
                 if attempt == 0:
                     self.assertIn("recovered", result.stdout)

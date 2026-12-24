@@ -40,7 +40,7 @@ class RunHistoryAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://fixture') as client:
                                 request = asyncio.create_task(client.get(url))
                                 try:
-                                    self.assertTrue(await asyncio.to_thread(entered.wait, HANG_SECONDS))
+                                    self.assertTrue(await asyncio.to_thread(entered.wait, HANG_SECONDS), 'the history read never started')
                                     response = await asyncio.wait_for(client.get('/fixture-ping'), .3)
                                     self.assertEqual({'ready': True}, response.json())
                                     self.assertFalse(request.done(), 'history disk read blocked the event loop')

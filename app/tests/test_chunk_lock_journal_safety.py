@@ -373,9 +373,13 @@ def observe_book_wait(module):
     """
     reached, real_book = threading.Event(), module.ensure_book_state
 
+    @contextmanager
     def observed_book(*args, **kwargs):
+        # Set this when the code enters the lock, not when it only asks for one:
+        # it may take the GPU mutex between the two.
         reached.set()
-        return real_book(*args, **{**kwargs, 'timeout': HANG_SECONDS})
+        with real_book(*args, **{**kwargs, 'timeout': HANG_SECONDS}) as state:
+            yield state
 
     with patch.object(module, 'ensure_book_state', observed_book):
         yield reached
@@ -403,6 +407,7 @@ class CancelLockOrderTests(unittest.TestCase):
             cancel.start()
             try:
                 self.assertTrue(cancel_reached_book.wait(30), 'cancel never reached the book journal')
+                cancel.join(0.1)  # It must still wait; code that doesn't wait ends here.
                 self.assertTrue(cancel.is_alive(), 'cancel finished while the book was held')
                 self.assertFalse(editor._gpu_lock.locked(),
                     'cancel held the GPU mutex while waiting for the book journal')
@@ -821,6 +826,7 @@ class FencedSettingsLockOrderTests(unittest.TestCase):
                 clearer.start()
                 try:
                     self.assertTrue(clear_reached_book.wait(30), 'cache clear never reached the book')
+                    clearer.join(0.1)  # It must still wait; code that doesn't wait ends here.
                     self.assertTrue(clearer.is_alive(), 'cache clear finished while the book was held')
                     self.assertFalse(core._gpu_lock.locked(),
                                      'cache clear held the GPU mutex while waiting for the book')

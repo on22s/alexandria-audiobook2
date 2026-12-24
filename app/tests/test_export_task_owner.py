@@ -72,7 +72,7 @@ class ExportTaskOwnerTests(unittest.TestCase):
                 worker = threading.Thread(target=lambda: responses.append(client.post('/api/merge_m4b', json={})))
                 worker.start()
                 try:
-                    self.assertTrue(entered.wait(HANG_SECONDS))
+                    self.assertTrue(entered.wait(HANG_SECONDS), 'the export never reached the media check')
                     self.assertEqual(seen[0], core._task_claims['m4b_export']['id'])
                     response = client.post('/api/merge_m4b/cancel')
                     self.assertEqual(200, response.status_code, response.text)

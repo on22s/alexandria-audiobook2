@@ -183,7 +183,7 @@ class ScriptUploadQuotaTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(script, 'file_lock', observed_lock):
                 try:
                     task = asyncio.create_task(script.upload_file(source))
-                    self.assertTrue(await asyncio.to_thread(waiting.wait, HANG_SECONDS))
+                    self.assertTrue(await asyncio.to_thread(waiting.wait, HANG_SECONDS), 'the upload never waited for the quota lock')
                     task.cancel()
                     await asyncio.sleep(.01)
                     task.cancel()
