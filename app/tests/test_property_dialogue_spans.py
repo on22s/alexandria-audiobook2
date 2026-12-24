@@ -28,6 +28,7 @@ Known limits deliberately excluded, with the shape they come from:
 
 The generated text is synthetic; no book text is used.
 """
+import itertools
 import sys
 import unittest
 from collections import namedtuple
@@ -137,6 +138,100 @@ def inch_mark_dialogue(draw, convention):
         speeches.append(speech)
         narrations.append(narration)
     return DialogueCase(opener, closer, "\n\n".join(lines), speeches, narrations)
+
+
+StraightPage = namedtuple("StraightPage", "shapes line_break picks place")
+
+# language -> three speeches, two tags, two narrations, a lead, comma, stop, question mark, space between sentences
+_STRAIGHT_WORDS = {
+    "en": ("We should leave now|The boat is ready|Nobody was hurt", "said Clara|he whispered",
+           "The wind rose|He sat down", "Tom said", ", . ? _"),
+    "de": ("Wir sollten gehen|Das Boot ist bereit|Niemand wurde verletzt", "sagte Clara|flüsterte er",
+           "Der Wind wurde stärker|Er setzte sich", "Tom sagte", ", . ? _"),
+    "fr": ("Nous devons partir|Le bateau est prêt|Personne ne parle", "dit Claire|murmura-t-il",
+           "Le vent se leva|Il s'assit", "Paul dit", ", . ? _"),
+    "es": ("Tenemos que irnos|El barco está listo|¿Nadie lo sabe", "dijo Clara|susurró él",
+           "Se levantó el viento|Se sentó", "Luis dijo", ", . ? _"),
+    "it": ("Dobbiamo andare|La barca è pronta|Nessuno lo sa", "disse Chiara|sussurrò lui",
+           "Si alzò il vento|Si sedette", "Luca disse", ", . ? _"),
+    "pt": ("Temos de ir|O barco está pronto|Ninguém sabe", "disse Clara|sussurrou ele",
+           "O vento aumentou|Ele sentou-se", "João disse", ", . ? _"),
+    "ru": ("Нам пора идти|Лодка готова|Никто не знает", "сказала Клара|прошептал он",
+           "Поднялся ветер|Он сел", "Пётр сказал", ", . ? _"),
+    "zh": ("我们该走了|船准备好了|没有人受伤", "她说|李雷低声问", "风起来了|他坐下来", "他说", "， 。 ？ "),
+    "ja": ("もう行かなければ|船の用意ができた|誰も知らない", "と彼女は言った|と彼が尋ねた",
+           "風が強くなった|彼は座った", "彼は言った", "、 。 ？ "),
+    "ko": ("이제 가야 해|배가 준비됐어|아무도 몰라", "그녀가 말했다|그가 속삭였다",
+           "바람이 불었다|그는 앉았다", "철수가 말했다", ", . ? _"),
+    "th": ("เราต้องไปแล้ว|เรือพร้อมแล้ว|ไม่มีใครบาดเจ็บ", "เธอพูด|เขากระซิบ",
+           "ลมแรงขึ้น|เขานั่งลง", "เขาพูด", "   _"),
+    "hi": ("हमें चलना चाहिए|नाव तैयार है|किसी को पता नहीं", "मीरा ने कहा|वह बोला",
+           "हवा तेज हुई|वह बैठ गया", "मोहन ने कहा", ", । ? _"),
+    "ar": ("علينا أن نرحل|القارب جاهز|لا أحد يعرف", "قالت سلمى|همس طارق",
+           "اشتدت الريح|جلس على الأرض", "قال طارق", "، . ؟ _"),
+}
+# `<` and `>` stand for the marks of a speech, `|` for the mark of its next paragraph.
+_STRAIGHT_SHAPES = {
+    "alone": "<{a}{stop}>",
+    "speech_tag": "<{a}{comma}>{gap}{tag}{stop}",
+    "tag_between": "<{a}{comma}>{gap}{tag}{comma}{gap}<{b}{stop}>",
+    "narration_between": "<{a}{ask}>{gap}{tag}{stop}{gap}{told}{stop}{gap}<{b}{stop}>",
+    "tag_first": "{lead}{comma}{gap}<{a}{stop}>{gap}{told}{stop}",
+    "dash_before": "{told}—<{a}{stop}>{gap}{told}{stop}",
+    "dash_around_tag": "<{a}{comma}>—{tag}—<{b}{stop}>",
+    "dash_around_narration": "<{a}>—{told}—<{b}{stop}>",
+    "note": "<{a}{stop}>[4]{gap}{told}{stop}{gap}<{b}{ask}>12",
+    "ellipsis": "<...{a}…>{gap}{tag}{stop}",
+    "runs_on": "<{a}{stop}{line_break}|{b}{stop}>{gap}{tag}{stop}",
+}
+
+
+@st.composite
+def straight_page(draw, line_breaks=("\n\n", "\n")):
+    """One to four paragraphs of dialogue in straight marks, and the place for a slip in the first."""
+    shapes = draw(st.lists(st.sampled_from(sorted(_STRAIGHT_SHAPES)), min_size=1, max_size=4))
+    return StraightPage(tuple(shapes), draw(st.sampled_from(line_breaks)),
+                        tuple(draw(st.permutations((0, 1, 2)))), draw(st.integers(0, 11)))
+
+
+def build_straight_page(page, lang, slip=None):
+    """-> text, a flag per character (is it spoken?) and the paragraph of each character."""
+    speeches, tags, told, lead, marks = _STRAIGHT_WORDS[lang]
+    comma, stop, ask, gap = (mark.replace("_", " ") for mark in marks.split(" "))
+    a, b = (speeches.split("|")[pick] for pick in page.picks[:2])
+    text, spoken, paragraph = [], [], []
+    for number, shape in enumerate(page.shapes):
+        part = _STRAIGHT_SHAPES[shape].format(
+            a=a, b=b, tag=tags.split("|")[(page.picks[2] + number) % 2],
+            told=told.split("|")[(page.picks[1] + number) % 2],
+            lead=lead, comma=comma, stop=stop, ask=ask, gap=gap, line_break=page.line_break)
+        at = [i for i, char in enumerate(part) if char in "<>|"]
+        if slip == "space lost":
+            at = [i for i in at if part[i] == ">" and part[i + 1:i + 2] == " " or i and part[i - 1:i + 1] == " <"]
+        slip_at = at[page.place % len(at)] if at and slip and not number else -1
+        inside = False
+        text += page.line_break if number else ""
+        spoken += [False] * (len(text) - len(spoken))
+        for i, char in enumerate(part):
+            inside = char != ">" and (inside or char == "<")
+            piece = '"' if char in "<>|" else char
+            if i == slip_at and slip != "space lost":
+                piece = {"mark lost": "", "mark doubled": '""',
+                         "space added": ' "' if char == ">" else '" '}[slip]
+            elif slip == "space lost" and i == slip_at + (1 if part[slip_at] == ">" else -1) and slip_at >= 0:
+                piece = ""
+            text += piece
+            spoken += [inside] * len(piece)
+        paragraph += [number] * (len(text) - len(paragraph))
+    return "".join(text), spoken, paragraph
+
+
+def misread_letters(text, spoken):
+    """-> the places of the letters that `spoken_spans` puts on the wrong side."""
+    found = [False] * len(text)
+    for start, end in spoken_spans(text, "paired_quotes"):
+        found[start:end] = [True] * (end - start)
+    return [at for at, char in enumerate(text) if char.isalnum() and found[at] != spoken[at]]
 
 
 def spoken_texts(text, spans):
@@ -497,147 +592,31 @@ class InvariantTests(unittest.TestCase):
 
         self.assertEqual(make_entries(curly), make_entries(straight))
 
-    @given(
-        lang=st.sampled_from((
-            "en", "de", "fr", "es", "it", "pt", "ru",
-            "zh", "ja", "ko", "th", "hi", "ar",
-        )),
-        layout=st.sampled_from(("\n\n", "\n")),
-        slip=st.sampled_from(("none", "space_lost", "mark_doubled")),
-    )
-    @example(lang="zh", layout="\n\n", slip="none")
-    @example(lang="ja", layout="\n\n", slip="none")
-    @example(lang="en", layout="\n\n", slip="space_lost")
-    @example(lang="en", layout="\n\n", slip="mark_doubled")
-    def test_multilingual_straight_quotes_and_slips_keep_spoken_letters(
-        self, lang, layout, slip
-    ):
-        # Synthetic templates across all 13 app languages with known ground-truth
-        # speeches (independent of any code version). Undamaged text, a lost space
-        # after a closer, and a doubled opening mark must keep every spoken letter
-        # and every narration letter on the right side.
-        templates = {
-            "en": {
-                "speech_tag": ('"The road is clear," said Clara.{P}"Good news," Tom replied.', ["The road is clear,", "Good news,"]),
-                "speech_tag_speech": ('"Open the gate," said Clara, "before the wind rises."', ["Open the gate,", "before the wind rises."]),
-                "two_speakers_para": ('"Did you lock it?" asked Clara. Tom nodded. "I checked twice."', ["Did you lock it?", "I checked twice."]),
-                "thought_in_marks": ('"I must not be late," she thought. The bell rang. "Faster," she thought.', ["I must not be late,", "Faster,"]),
-                "note_mark": ('"The tower fell."[4] The guide paused. "Nobody was hurt."12', ["The tower fell.", "Nobody was hurt."]),
-                "dash_around": ('He turned—"Come inside." Then he stopped. "Wait!"—she cried—"Not yet."', ["Come inside.", "Wait!", "Not yet."]),
-            },
-            "de": {
-                "speech_tag": ('"Der Weg ist frei," sagte Clara.{P}"Das ist gut," antwortete Tom.', ["Der Weg ist frei,", "Das ist gut,"]),
-                "speech_tag_speech": ('"Öffne das Tor," sagte Clara, "bevor der Wind kommt."', ["Öffne das Tor,", "bevor der Wind kommt."]),
-                "two_speakers_para": ('"Ist die Tür zu?" fragte Clara. Tom nickte. "Ich habe sie geprüft."', ["Ist die Tür zu?", "Ich habe sie geprüft."]),
-                "thought_in_marks": ('"Nicht zu spät," dachte sie. Die Glocke schlug. "Schneller," dachte sie.', ["Nicht zu spät,", "Schneller,"]),
-                "note_mark": ('"Der Turm fiel."[4] Der Führer schwieg. "Niemand wurde verletzt."12', ["Der Turm fiel.", "Niemand wurde verletzt."]),
-                "dash_around": ('Er wandte sich um—"Komm herein." Dann schwieg er. "Warte!"—rief sie—"Noch nicht."', ["Komm herein.", "Warte!", "Noch nicht."]),
-            },
-            "fr": {
-                "speech_tag": ('"La route est libre," dit Claire.{P}"Bonne nouvelle," répondit Paul.', ["La route est libre,", "Bonne nouvelle,"]),
-                "speech_tag_speech": ('"Ouvre la grille," dit Claire, "avant le vent."', ["Ouvre la grille,", "avant le vent."]),
-                "two_speakers_para": ('"Est-ce fermé ?" demanda Claire. Paul acquiesça. "Deux fois."', ["Est-ce fermé ?", "Deux fois."]),
-                "thought_in_marks": ('"Pas de retard," pensa-t-elle. La cloche sonna. "Plus vite," se dit-elle.', ["Pas de retard,", "Plus vite,"]),
-                "note_mark": ('"La tour tomba."[4] Le guide se tut. "Aucun blessé."12', ["La tour tomba.", "Aucun blessé."]),
-                "dash_around": ('Il se tourna—"Entre vite." Puis il s\'arrêta. "Attends !"—cria-t-elle—"Pas encore."', ["Entre vite.", "Attends !", "Pas encore."]),
-            },
-            "es": {
-                "speech_tag": ('"El camino está libre," dijo Clara.{P}"Buena noticia," respondió Luis.', ["El camino está libre,", "Buena noticia,"]),
-                "speech_tag_speech": ('"Abre la puerta," dijo Clara, "antes del viento."', ["Abre la puerta,", "antes del viento."]),
-                "two_speakers_para": ('"¿Cerraste?" preguntó Clara. Luis asintió. "Dos veces."', ["¿Cerraste?", "Dos veces."]),
-                "thought_in_marks": ('"No debo tardar," pensó ella. Sonó la campana. "Deprisa," se dijo.', ["No debo tardar,", "Deprisa,"]),
-                "note_mark": ('"La torre cayó."[4] El guía calló. "Nadie sufrió daño."12', ["La torre cayó.", "Nadie sufrió daño."]),
-                "dash_around": ('Se volvió—"Entra ahora." Luego paró. "¡Espera!"—gritó ella—"Todavía no."', ["Entra ahora.", "¡Espera!", "Todavía no."]),
-            },
-            "it": {
-                "speech_tag": ('"La strada è libera," disse Chiara.{P}"Ottima notizia," rispose Luca.', ["La strada è libera,", "Ottima notizia,"]),
-                "speech_tag_speech": ('"Apri il cancello," disse Chiara, "prima del vento."', ["Apri il cancello,", "prima del vento."]),
-                "two_speakers_para": ('"Hai chiuso?" chiese Chiara. Luca annuì. "Due volte."', ["Hai chiuso?", "Due volte."]),
-                "thought_in_marks": ('"Non devo tardare," pensò lei. Suonò la campana. "Presto," si disse.', ["Non devo tardare,", "Presto,"]),
-                "note_mark": ('"La torre cadde."[4] La guida tacque. "Nessun ferito."12', ["La torre cadde.", "Nessun ferito."]),
-                "dash_around": ('Si voltò—"Entra subito." Poi si fermò. "Aspetta!"—gridò lei—"Non ancora."', ["Entra subito.", "Aspetta!", "Non ancora."]),
-            },
-            "pt": {
-                "speech_tag": ('"A estrada está livre," disse Clara.{P}"Boa notícia," respondeu João.', ["A estrada está livre,", "Boa notícia,"]),
-                "speech_tag_speech": ('"Abra o portão," disse Clara, "antes do vento."', ["Abra o portão,", "antes do vento."]),
-                "two_speakers_para": ('"Você trancou?" perguntou Clara. João assentiu. "Duas vezes."', ["Você trancou?", "Duas vezes."]),
-                "thought_in_marks": ('"Não posso atrasar," pensou ela. O sino tocou. "Depressa," disse.', ["Não posso atrasar,", "Depressa,"]),
-                "note_mark": ('"A torre caiu."[4] O guia parou. "Ninguém se feriu."12', ["A torre caiu.", "Ninguém se feriu."]),
-                "dash_around": ('Ele virou—"Entre já." Depois parou. "Espere!"—gritou ela—"Ainda não."', ["Entre já.", "Espere!", "Ainda não."]),
-            },
-            "ru": {
-                "speech_tag": ('"Дорога свободна," сказала Клара.{P}"Хорошая весть," ответил Пётр.', ["Дорога свободна,", "Хорошая весть,"]),
-                "speech_tag_speech": ('"Открой ворота," сказала Клара, "пока нет ветра."', ["Открой ворота,", "пока нет ветра."]),
-                "two_speakers_para": ('"Ты запер дверь?" спросила Клара. Пётр кивнул. "Проверил дважды."', ["Ты запер дверь?", "Проверил дважды."]),
-                "thought_in_marks": ('"Нельзя опоздать," подумала она. Пробил колокол. "Скорее," подумала она.', ["Нельзя опоздать,", "Скорее,"]),
-                "note_mark": ('"Башня рухнула."[4] Проводник замолчал. "Никто не пострадал."12', ["Башня рухнула.", "Никто не пострадал."]),
-                "dash_around": ('Он обернулся—"Войди же." Потом замолчал. "Подожди!"—крикнула она—"Рано."', ["Войди же.", "Подожди!", "Рано."]),
-            },
-            "zh": {
-                "speech_tag": ('"前路通畅，"她说。{P}"好消息，"他答道。', ["前路通畅，", "好消息，"]),
-                "speech_tag_speech": ('"把门打开，"她说，"趁风还没起来。"', ["把门打开，", "趁风还没起来。"]),
-                "two_speakers_para": ('"棚子锁好了吗？"她问道。他慢慢点头。"我查了两遍。"', ["棚子锁好了吗？", "我查了两遍。"]),
-                "thought_in_marks": ('"可不能错过渡船，"她心里想着。钟响了。"快走，"她暗暗催自己。', ["可不能错过渡船，", "快走，"]),
-                "note_mark": ('"高塔在春天倒了。"[4]向导停下脚步。"没有人受伤。"12', ["高塔在春天倒了。", "没有人受伤。"]),
-                "dash_around": ('他转身——"快进来。"然后停住。"等等！"——她喊道——"先别走。"', ["快进来。", "等等！", "先别走。"]),
-            },
-            "ja": {
-                "speech_tag": ('"道は空いている、"と彼女は言った。{P}"よかった、"と彼は答えた。', ["道は空いている、", "よかった、"]),
-                "speech_tag_speech": ('"門を開けて、"と彼女は言った。"風が強くなる前に。"', ["門を開けて、", "風が強くなる前に。"]),
-                "two_speakers_para": ('"鍵はかけた？"と彼女が尋ねた。彼はうなずいた。"二度確かめたよ。"', ["鍵はかけた？", "二度確かめたよ。"]),
-                "thought_in_marks": ('"遅れてはいけない、"と彼女は思った。鐘が鳴った。"急ごう、"と決めた。', ["遅れてはいけない、", "急ごう、"]),
-                "note_mark": ('"塔は春に崩れた。"[4]案内人は黙った。"けが人はいなかった。"12', ["塔は春に崩れた。", "けが人はいなかった。"]),
-                "dash_around": ('彼は振り向いた――"中に入れ。"そして止まった。"待って！"――彼女が叫んだ――"まだ早い。"', ["中に入れ。", "待って！", "まだ早い。"]),
-            },
-            "ko": {
-                "speech_tag": ('"길이 열렸어," 그녀가 말했다.{P}"다행이네," 그가 대답했다.', ["길이 열렸어,", "다행이네,"]),
-                "speech_tag_speech": ('"문을 열어," 그녀가 말했다. "바람이 세지기 전에."', ["문을 열어,", "바람이 세지기 전에."]),
-                "two_speakers_para": ('"창고 문 잠갔어?" 그녀가 물었다. 그는 고개를 끄덕였다. "두 번 확인했어."', ["창고 문 잠갔어?", "두 번 확인했어."]),
-                "thought_in_marks": ('"배를 놓치면 안 돼," 그녀는 생각했다. 종이 울렸다. "서두르자," 다짐했다.', ["배를 놓치면 안 돼,", "서두르자,"]),
-                "note_mark": ('"탑은 봄에 무너졌다."[4] 안내인이 멈췄다. "다친 사람은 없었다."12', ["탑은 봄에 무너졌다.", "다친 사람은 없었다."]),
-                "dash_around": ('그가 돌아섰다—"어서 들어와." 그리고 멈췄다. "잠깐!"—그녀가 외쳤다—"아직이야."', ["어서 들어와.", "잠깐!", "아직이야."]),
-            },
-            "th": {
-                "speech_tag": ('"ถนนโล่งแล้ว" เธอพูด{P}"ข่าวดีมาก" เขาตอบ', ["ถนนโล่งแล้ว", "ข่าวดีมาก"]),
-                "speech_tag_speech": ('"เปิดประตูเถอะ" เธอพูด "ก่อนที่ลมจะแรงขึ้น"', ["เปิดประตูเถอะ", "ก่อนที่ลมจะแรงขึ้น"]),
-                "two_speakers_para": ('"ล็อกประตูแล้วหรือ" เธอถาม เขาพยักหน้า "ตรวจสองรอบแล้ว"', ["ล็อกประตูแล้วหรือ", "ตรวจสองรอบแล้ว"]),
-                "thought_in_marks": ('"ต้องไม่พลาดเรือ" เธอคิด ระฆังดังขึ้น "เดินเร็วเข้า" เธอบอกตัวเอง', ["ต้องไม่พลาดเรือ", "เดินเร็วเข้า"]),
-                "note_mark": ('"หอคอยพังลง"[4] ผู้นำทางหยุดพูด "ไม่มีใครบาดเจ็บ"12', ["หอคอยพังลง", "ไม่มีใครบาดเจ็บ"]),
-                "dash_around": ('เขาหันมา—"เข้ามาเดี๋ยวนี้" แล้วหยุด "เดี๋ยวก่อน!"—เธอร้อง—"ยังไม่ถึงเวลา"', ["เข้ามาเดี๋ยวนี้", "เดี๋ยวก่อน!", "ยังไม่ถึงเวลา"]),
-            },
-            "hi": {
-                "speech_tag": ('"रास्ता साफ है," मीरा ने कहा।{P}"अच्छी बात है," मोहन ने कहा।', ["रास्ता साफ है,", "अच्छी बात है,"]),
-                "speech_tag_speech": ('"फाटक खोल दो," मीरा ने कहा, "हवा तेज होने से पहले।"', ["फाटक खोल दो,", "हवा तेज होने से पहले।"]),
-                "two_speakers_para": ('"क्या कोठरी बंद की?" मीरा ने पूछा। मोहन ने सिर हिलाया। "दो बार देखा।"', ["क्या कोठरी बंद की?", "दो बार देखा।"]),
-                "thought_in_marks": ('"नाव न छूट जाए," उसने सोचा। घंटी बजी। "जल्दी चलो," उसने कहा।', ["नाव न छूट जाए,", "जल्दी चलो,"]),
-                "note_mark": ('"मीनार गिर गई।"[4] गाइड रुक गया। "किसी को चोट नहीं आई।"12', ["मीनार गिर गई।", "किसी को चोट नहीं आई।"]),
-                "dash_around": ('वह मुड़ा—"अंदर आ जाओ।" फिर रुका। "रुको!"—वह चिल्लाई—"अभी नहीं।"', ["अंदर आ जाओ।", "रुको!", "अभी नहीं।"]),
-            },
-            "ar": {
-                "speech_tag": ('"الطريق مفتوح،" قالت سلمى.{P}"خبر سار،" أجاب طارق.', ["الطريق مفتوح،", "خبر سار،"]),
-                "speech_tag_speech": ('"افتح البوابة،" قالت سلمى، "قبل أن تشتد الريح."', ["افتح البوابة،", "قبل أن تشتد الريح."]),
-                "two_speakers_para": ('"هل أغلقت المخزن؟" سألت سلمى. أومأ طارق. "تفقدته مرتين."', ["هل أغلقت المخزن؟", "تفقدته مرتين."]),
-                "thought_in_marks": ('"لا يجب أن أتأخر،" فكرت. دق الجرس. "أسرعي،" قالت لنفسها.', ["لا يجب أن أتأخر،", "أسرعي،"]),
-                "note_mark": ('"سقط البرج في الربيع."[4] صمت الدليل. "لم يصب أحد بأذى."12', ["سقط البرج في الربيع.", "لم يصب أحد بأذى."]),
-                "dash_around": ('التفت—"ادخل الآن." ثم توقف. "انتظر!"—صاحت—"ليس بعد."', ["ادخل الآن.", "انتظر!", "ليس بعد."]),
-            },
-        }
-        for shape, (raw_text, expected) in templates[lang].items():
-            text = raw_text.replace("{P}", layout)
-            if slip == "space_lost":
-                # Take out the first space right after a closing quote mark.
-                quotes = [idx for idx, ch in enumerate(text) if ch == '"']
-                for close_idx in quotes[1::2]:
-                    if close_idx + 1 < len(text) and text[close_idx + 1] == " ":
-                        text = text[:close_idx + 1] + text[close_idx + 2:]
-                        break
-            elif slip == "mark_doubled":
-                # Double the first opening quote mark.
-                first_open = text.index('"')
-                text = text[:first_open] + '""' + text[first_open + 1:]
+    @given(page=straight_page())
+    @example(page=StraightPage(("speech_tag", "tag_between", "note"), "\n\n", (0, 1, 2), 0))
+    def test_undamaged_straight_quotes_keep_every_letter_in_all_app_languages(self, page):
+        for lang in _STRAIGHT_WORDS:
+            text, spoken, _paragraph = build_straight_page(page, lang)
+            self.assertEqual([], misread_letters(text, spoken), f"{lang}: {text!r}")
 
-            got = [text[a:b].strip('"') for a, b in spoken_spans(text, "paired_quotes")]
-            self.assertEqual(expected, got, f"{lang}/{shape}/{slip}: {text!r}")
+    # Where every paragraph is one line, a slip can also change the next line.
+    @given(page=straight_page(line_breaks=("\n\n",)))
+    @example(page=StraightPage(("speech_tag", "alone"), "\n\n", (0, 1, 2), 1))
+    def test_one_slip_beside_a_straight_quote_costs_no_letter(self, page):
+        for lang, slip in itertools.product(_STRAIGHT_WORDS, ("space lost", "space added", "mark doubled")):
+            if slip == "mark doubled" and page.shapes[0] == "runs_on":
+                # A known limit: two marks at the start of the second paragraph
+                # can also open a quotation inside the speech.
+                continue
+            text, spoken, _paragraph = build_straight_page(page, lang, slip)
+            self.assertEqual([], misread_letters(text, spoken), f"{lang}/{slip}: {text!r}")
+
+    @given(page=straight_page(line_breaks=("\n\n",)))
+    def test_a_lost_straight_quote_costs_no_letter_in_another_paragraph(self, page):
+        for lang in _STRAIGHT_WORDS:
+            text, spoken, paragraph = build_straight_page(page, lang, "mark lost")
+            misread = [at for at in misread_letters(text, spoken) if paragraph[at]]
+            self.assertEqual([], misread, f"{lang}: {text!r}")
 
     @given(
         subject=st.sampled_from(("他", "她", "罗莎", "妈妈", "马威", "老张")),
@@ -681,7 +660,9 @@ class ProfileTests(unittest.TestCase):
             "InvariantTests.test_hard_wrapped_spaced_cjk_straight_quotes_never_swap_speech_and_narration",
             "InvariantTests.test_nested_straight_quote_at_end_and_missing_closer_keep_later_speech",
             "InvariantTests.test_curly_to_straight_keeps_same_speaker_per_letter_with_nested_quotes_wraps_and_tags",
-            "InvariantTests.test_multilingual_straight_quotes_and_slips_keep_spoken_letters",
+            "InvariantTests.test_undamaged_straight_quotes_keep_every_letter_in_all_app_languages",
+            "InvariantTests.test_one_slip_beside_a_straight_quote_costs_no_letter",
+            "InvariantTests.test_a_lost_straight_quote_costs_no_letter_in_another_paragraph",
             "InvariantTests.test_chinese_subject_plus_reporting_verb_is_tag_while_modal_adverb_is_not",
             "InvariantTests.test_japanese_quotative_subject_tag_accepts_third_person_and_rejects_first_person",
             "WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken",
