@@ -11779,6 +11779,7 @@
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_right_reply_with_the_text_of_the_book_is_saved_as_it_is"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_row_of_its_own_for_a_quotation_is_saved_with_its_marks"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_sign_behind_the_closing_mark_belongs_to_no_speech"
+    , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_typed_closer_behind_a_double_mark"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_a_typed_closer_without_a_space_behind_it"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_an_apostrophe_may_be_typed_the_other_way"
     , "tests.test_issue_3784_silent_marks.SilentMarksTests.test_dashes_and_dots_may_be_typed_another_way"

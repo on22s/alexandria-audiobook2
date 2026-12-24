@@ -131,6 +131,10 @@ class SilentMarksTests(Step1TestCase):
         # It stays with a term that the narrator reads. The point of a number is no such sign.
         self.assert_book_text("The boys’ dog was a ‘Queen’, ‘Go home!’ said Mara.", ("-The boys’ dog was a ‘Queen’,", "+Go home!", TAG),
                               ("-The boys' dog was a 'Queen',", "+Go home!", TAG))
+        self.assert_book_text("The boys’ dog was a ‘Queen’, ‘Go home!’ said Mara.", ("-The boys’ dog was a Queen,", "+Go home!", TAG),
+                              ("-The boys' dog was a Queen,", "+Go home!", TAG))
+        # A quotation inside the speech has such a sign too, and that one is a part of the speech.
+        self.assert_book_text("‘What he said was “run”,’ said Mara.", ("+What he said was “run”,", TAG), ('+What he said was "run,"', TAG))
         self.assert_refused("The boys’ price was ‘ten’ .5 he said. ‘Go.’", ("-The boys’ price was", "+ten", "-5 he said.", "+Go."))
 
     def test_a_right_reply_with_the_text_of_the_book_is_saved_as_it_is(self):
@@ -207,6 +211,16 @@ class SilentMarksTests(Step1TestCase):
         self.assert_refused("'Run' Tom said,'Mara, wait!'", ("+Run' Tom said,'Mara, wait!",), ("-'Run' Tom said,'Mara, wait!'",))
         # Without a speech that is open, the same mark opens one.
         self.assert_book_text("Tom said,'Go home.' He nodded.", ("-Tom said,", "+Go home.", "-He nodded."))
+
+    def test_a_typed_closer_behind_a_double_mark(self):
+        """`'He said "run"', said Mara.`: the mark can't open anything before a comma, so it closes the speech."""
+        for sign, told in ((",", "said the lad."), (";", "he sat down."), (".", "He sat down."), ("?", "She sat down."), ("!", "She sat down."), (")", "said the lad.")):
+            chunk = f"'He called me a \"friend\"'{sign} {told}"
+            self.assert_book_text(chunk, ('+He called me a "friend"', f"-{sign} {told}"))
+            self.assert_refused(chunk, ("+He called me a", f'-"friend"\'{sign} {told}'), (f'+He called me a "friend"\'{sign} {told}',))
+        # Dots or the point of a number can begin a speech.
+        for first in ("...and so he left,", ".303 it was,"):
+            self.assert_book_text(f"The boys' aunt ('{first}' said Mara) sat.", ("-The boys' aunt (", "+" + first, "-said Mara) sat."))
 
 
 class LongRunTests(GrowthCase):

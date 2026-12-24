@@ -4472,6 +4472,8 @@ _FOOTNOTE_LEAD = _SENTENCE_END | {","}
 # A thin space can keep an opener apart from a mark or a dash (`‘ “Go,” he said …’`, `‘ ’Tis late.’`, `‘ —Very young?’`).
 _PADDED_SINGLE_OPENER = re.compile(r"(?<!\S)[‘']\s[“\"‘’'—](?=\w)")
 _TAG_LEAD_PUNCTUATION = re.compile(r"[,.!?…](?=\s)")
+# These signs show that the mark before them closes (`'He said "run"', said Mara.`). Dots can begin a speech.
+_NOT_BEHIND_OPENER = re.compile(r"[,;:!?)\]]|\.(?![.…\d])")
 # A mark that no opener of its kind asks for can still be the closer of a speech (`‘We left.' He nodded.`).
 _WRONG_CLOSER = re.compile(r"(?<=[^\w\s‘'])['’′‛](?!\w)")
 # Automatic quote conversion turns the apostrophe of a dropped letter the wrong way (`and ‘twas good`).
@@ -4520,7 +4522,7 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
                                          or before.isspace() and source[at - 2:at - 1] == "”"))
         if opens and closes:
             # A straight mark between punctuation marks opens only where a quotation can start, or right before italics (`—'_Go_`).
-            opens = (before.isspace() or before in "([{«»“”„\""
+            opens = ((before.isspace() or before in "([{«»“”„\"") and _NOT_BEHIND_OPENER.match(source, at + 1) is None
                      or padded and re.match(r"[_*]{1,2}[^\W_]", source[at + 1:at + 4]) is not None)
         if opens:
             lead = at
