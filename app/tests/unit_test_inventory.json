@@ -4534,6 +4534,10 @@
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_failing_tests_subtests_and_first_error_line_are_found"
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_text_after_a_block_never_becomes_a_failure_s_cause"
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_timestamp_and_job_prefix_are_removed_before_matching"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_a_skipped_job_is_no_open_check_and_a_missing_required_check_is"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_a_workflow_that_failed_before_its_first_job_is_read_too"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_an_unreadable_answer_is_an_error_without_credentials"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_only_the_newest_run_of_each_check_counts"
   ]
   , "test_cjk_chunk_limit": [
     "tests.test_cjk_chunk_limit.GetChunkCharLimitTests.test_chinese_text_reduces_limit"
@@ -15660,6 +15664,11 @@
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_api_errors_and_malformed_pages_are_not_success"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_real_gh_pagination_reads_later_failed_check_and_latest_legacy_statuses"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_unreadable_runs_are_not_success"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_a_skipped_job_is_fine_unless_main_requires_it"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_a_skipped_workflow_run_does_not_hide_an_older_red_run"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_an_unreadable_list_of_required_checks_refuses"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_ready_exactly_when_all_required_checks_passed_and_no_other_check_is_open"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_the_refusal_says_what_happened_to_a_required_check"
   ]
   , "test_pr_readiness_worktree": [
     "tests.test_pr_readiness_worktree.PrReadinessWorktreeTests.test_clean_and_ignored_runtime_trees_reach_verifier"
