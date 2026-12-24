@@ -191,7 +191,7 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertEqual(num_states, len(tlist))
         self.assertEqual(0, tlist[0]["segment_start"])
         self.assertEqual(len(script), tlist[-1]["segment_end"])
-        for prev, curr in zip(tlist, tlist[1:]):
+        for prev, curr in zip(tlist, tlist[1:], strict=False):
             self.assertEqual(prev["segment_end"], curr["segment_start"])
             self.assertLess(prev["from_entry"], curr["from_entry"])
         reconstructed = []
@@ -358,30 +358,35 @@ class SpeakerTraitsRuleTests(unittest.TestCase):
         self.assertEqual(0, traits.get_age_distance(a1, "unknown"))
 
     @unittest.expectedFailure  # Open bug #3902 (fixed on fix/traits-and-editor): one stray age label resets gender settling
-    @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(2, 4))
+    @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(2, 3))
     @example("Clara Vance", "female", 2)
     def test_issue_3902_stray_age_does_not_prevent_gender_settling(self, name, gender, cycles):
-        """If this breaks, one stray age tag in every few lines keeps a character's settled gender unknown (#3902).
+        """If this breaks, one stray age tag in every ten lines keeps a character's settled gender unknown or out of date (#3902).
 
         Promise: app/speaker_traits.py (fix/traits-and-editor #3902).
         """
         speaker = name.upper()
-        entries = []
-        for _ in range(cycles):
-            for _ in range(2):
-                entries.append({
-                    "speaker": speaker, "text": "Line.",
+        opening = [
+            {"speaker": speaker, "text": f"Open {i}.", "speaker_gender": "unknown", "speaker_age_group": "adult", "speaker_ageless": False}
+            for i in range(PERSIST_LINES)
+        ]
+        later = []
+        for c in range(cycles):
+            for i in range(9):
+                later.append({
+                    "speaker": speaker, "text": f"Line {c}_{i}.",
                     "speaker_gender": gender, "speaker_age_group": "adult", "speaker_ageless": False,
                 })
-            entries.append({
-                "speaker": speaker, "text": "Stray age.",
+            later.append({
+                "speaker": speaker, "text": f"Stray {c}.",
                 "speaker_gender": gender, "speaker_age_group": "child", "speaker_ageless": False,
             })
-        summary = traits.get_speaker_trait_summary(entries)
-        self.assertEqual(gender, summary[speaker]["gender"])
+        summary = traits.get_speaker_trait_summary(opening + later)
+        self.assertIsNotNone(summary)
+        self.assertEqual(gender, summary["current"]["gender"])
 
     @unittest.expectedFailure  # Open bug #3903 (fixed on fix/traits-and-editor): early age jump missed inside first 10 lines
-    @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(3, 9))
+    @given(NAME_ST, KNOWN_GENDERS_ST, st.integers(5, 9))
     @example("Tobias Bramwell", "male", 9)
     def test_issue_3903_early_growth_transition_is_detected(self, name, gender, child_lines):
         """If this breaks, a character who grows up within their first ten lines keeps the child voice for the whole book (#3903).

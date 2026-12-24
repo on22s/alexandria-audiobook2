@@ -25,7 +25,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -610,7 +609,12 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 journal.save_compacted([{"uid": "u1", "text": "one", "status": "done"}])
 
             trace_csj = _record_fs_ops_and_flushes(root, work)
-            self.assertEqual([], _find_unflushed_dir_pairs(trace_csj["ops"]))
+            if sys.platform != "win32":
+                self.assertEqual([], _find_unflushed_dir_pairs(trace_csj["ops"]))
+            else:
+                # Windows has no POSIX dir-fd fsync; verify file fsync precedes replace.
+                self.assertTrue(any(op["kind"] == "fsync_file" for op in trace_ajw["ops"]))
+                self.assertTrue(any(op["kind"] == "fsync_file" for op in trace_csj["ops"]))
 
     @unittest.expectedFailure  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
     @given(word=st.sampled_from(WORDS))
@@ -673,7 +677,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                             data = json.loads(target.read_text(encoding="utf-8"))
                             data["count"] += 1
                             utils.atomic_json_write(data, str(target), allow_nonatomic_fallback=False)
-                except BaseException as exc:
+                except (OSError, ValueError, AssertionError, RuntimeError) as exc:
                     errors.append(exc)
 
             t1 = threading.Thread(target=bump)
@@ -697,7 +701,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                         snap = load_generation_delta_checkpoint(cp_path)
                         if not isinstance(snap, dict) or "stage" not in snap:
                             raise AssertionError(f"Torn checkpoint read: {snap!r}")
-                except BaseException as exc:
+                except (OSError, ValueError, AssertionError, RuntimeError) as exc:
                     errors.append(exc)
 
             rt = threading.Thread(target=reader)

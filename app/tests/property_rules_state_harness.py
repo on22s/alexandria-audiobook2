@@ -233,7 +233,7 @@ class IsolatedAppSession:
         self.manager = project.ProjectManager(str(self.data_dir))
         for mod in _app_modules(app_dir):
             if vars(mod).get("project_manager") is old_mgr:
-                setattr(mod, "project_manager", self.manager)
+                mod.project_manager = self.manager
         core.project_manager = self.manager
         self.editor.project_manager = self.manager
         self.app_module._recover_startup_state()
