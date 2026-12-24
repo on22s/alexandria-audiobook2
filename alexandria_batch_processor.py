@@ -27,6 +27,7 @@ from alexandria_zip_publication import (ensure_zip_output_ready, ensure_zip_fami
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
+from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR, validate_preparer_numeric_settings
 from review_startup import WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text, worker_environment
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 
@@ -417,10 +418,11 @@ class BatchProcessor:
     def __init__(self, model_path, chunk_size=10.0, language="en", force=False,
                  fallback_model=None, source_folder=None, source_path=None,
                  source_threshold=0.65, keep_unaligned=False, allow_no_source=False,
-                 skip_disk_check=False):
+                 skip_disk_check=False, min_snr=None):
         self.model_path = model_path
         self.fallback_model = fallback_model
         self.chunk_size = chunk_size
+        self.min_snr = min_snr  # None: the Preparer decides, because unfinished work goes on with its own limit.
         self.language = language
         self.force = force  # If True, reprocess even if output exists
         # Source-guided mode is per-file: each audio file looks up a matching
@@ -686,6 +688,8 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
+        if self.min_snr is not None:
+            cmd.extend(["--min-snr", str(self.min_snr)])
         # The Preparer goes on with this book's unfinished work, and moves other work aside (#3901).
         if self.force:
             cmd.append("--force")
@@ -1073,6 +1077,13 @@ def main():
         help="Target chunk size in seconds (default: 10.0)"
     )
     parser.add_argument(
+        "--min-snr",
+        type=int,
+        help="Minimum signal-to-noise ratio in dB for a chunk to be kept "
+             f"(default: {DEFAULT_MIN_SNR}; unfinished work that began with {OLD_DEFAULT_MIN_SNR}, "
+             "the default before, goes on with it)"
+    )
+    parser.add_argument(
         "--lang",
         default="en",
         help="Language code (default: en)"
@@ -1156,6 +1167,10 @@ def main():
         parser.error("--chunk-size must be a finite positive number")
     if not math.isfinite(args.source_threshold) or not 0 <= args.source_threshold <= 1:
         parser.error("--source-threshold must be a finite number between 0 and 1")
+    try:
+        validate_preparer_numeric_settings({"min_snr": args.min_snr})
+    except ValueError as error:
+        parser.error(str(error))
 
     processor = BatchProcessor(
         model_path=args.model,
@@ -1169,6 +1184,7 @@ def main():
         keep_unaligned=args.keep_unaligned,
         allow_no_source=args.allow_no_source,
         skip_disk_check=args.skip_disk_check,
+        min_snr=args.min_snr,
     )
 
     try:

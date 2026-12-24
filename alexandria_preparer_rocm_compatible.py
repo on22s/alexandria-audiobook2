@@ -126,6 +126,7 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
+from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR, validate_preparer_numeric_settings
 from preparer_speaker_packages import get_missing_speaker_packages
 from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
@@ -133,7 +134,7 @@ from alexandria_zip_publication import apply_zip_volume_set, ensure_zip_output_r
 from alexandria_run_manifest import (
     LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
-    get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
+    get_run_identity, get_sample_path, get_saved_work, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
 )
 import zipfile
@@ -2470,7 +2471,7 @@ def get_average_word_confidence(word_segments):
 def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     resume=False, audio_source_path=None, fallback_model_path=None,
                     source_state=None, source_threshold=0.65, keep_unaligned=False,
-                    min_chunk_duration=2.0, min_confidence=0.85, min_snr=15,
+                    min_chunk_duration=2.0, min_confidence=0.85, min_snr=DEFAULT_MIN_SNR,
                     book_title=None, character=None, narrator_style=None,
                     batch_size=1, run_identity=None, summary_output=None,
                     language=None):
@@ -3769,7 +3770,10 @@ def main():
     parser.add_argument("--chunk-size", type=float, default=10.0)
     parser.add_argument("--min-chunk-duration", type=float, default=2.0, help="Minimum duration for an audio chunk to be kept (default: 2.0s)")
     parser.add_argument("--min-confidence", type=float, default=0.85, help="Minimum average word confidence for a chunk to be kept (default: 0.85)")
-    parser.add_argument("--min-snr", type=int, default=15, help="Minimum Signal-to-Noise Ratio (SNR) in dB for a chunk to be kept (default: 15)")
+    parser.add_argument("--min-snr", type=int,
+                        help="Minimum Signal-to-Noise Ratio (SNR) in dB for a chunk to be kept "
+                             f"(default: {DEFAULT_MIN_SNR}; unfinished work that began with {OLD_DEFAULT_MIN_SNR}, "
+                             "the default before, goes on with it)")
     parser.add_argument("--batch-size", type=int, default=1,
                         help="Number of chunks to annotate per LLM call (default: 1). "
                              "Higher values (3-5) reduce LLM overhead by ~30-50%% but "
@@ -3844,6 +3848,9 @@ def main():
     parser.add_argument("--enrich-emotional-tone", action="store_true", help="Instruct LLM to extract emotional tone.")
 
     args = parser.parse_args()
+    uses_default_snr = args.min_snr is None  # Not in args: every option there is part of the run's record.
+    if uses_default_snr:
+        args.min_snr = DEFAULT_MIN_SNR
     log_file = ensure_preparer_logging()
     logger.info("=== Alexandria Master Preparer Started ===")
     logger.info(f"Log file: {log_file}")
@@ -3851,8 +3858,6 @@ def main():
     WAV2VEC2_MODEL_REVISION = args.asr_model_revision
 
     # The API validates the same values before staging large uploads.
-    sys.path.append(os.path.join(script_dir, "app"))
-    from preparer_numeric_settings import validate_preparer_numeric_settings
     try:
         validate_preparer_numeric_settings(vars(args))
     except ValueError as exc:
@@ -3949,10 +3954,28 @@ def main():
                 # This phase always transcribes everything, so --resume has nothing to go on with. With it,
                 # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
                 needs_work = args.resume = False
-            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
-                                                   again=again)
+            found_work = False
+            if uses_default_snr and not (again or args.force):
+                # Unfinished work goes on with the limit that it began with: the work in the run folder first.
+                old_identity = {**run_identity, 'options': {**run_identity['options'], 'min_snr': OLD_DEFAULT_MIN_SNR}}
+                here = get_saved_work('dataset_temp')
+                identities = [run_identity, old_identity]
+                if here is not None and here.is_same_run(old_identity):
+                    identities.reverse()
+                for identity in identities:
+                    found_work, messages = ensure_own_work('dataset_temp', identity, resume=True)
+                    if found_work:
+                        run_identity, args.min_snr = identity, identity['options']['min_snr']
+                        break
+            if not found_work:
+                found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work,
+                                                       force=args.force, again=again)
             for message in messages:
                 logger.warning(f"⚠ {message}")
+            if args.min_snr == OLD_DEFAULT_MIN_SNR and uses_default_snr:
+                logger.warning(f"⚠ This work began with a noise limit of {OLD_DEFAULT_MIN_SNR} dB, the default before, "
+                               f"so the run goes on with --min-snr {OLD_DEFAULT_MIN_SNR}. For a new dataset with the "
+                               f"new default, stop, then use --min-snr {DEFAULT_MIN_SNR}. The old work then waits.")
             args.resume = args.resume or found_work
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
@@ -3961,6 +3984,9 @@ def main():
 
     def run_phase(command):
         return run_phase_with_lock(command, run_lock_fd)
+
+    # The phases don't look for work, so they get the limit that this process chose.
+    phase_options = sys.argv[1:] + (['--min-snr', str(args.min_snr)] if uses_default_snr else [])
 
     # ── Phase Orchestration ──────────────────────────────────────────────────
     # ROCm HIP contexts from PyTorch (Wav2Vec2) and llama-cpp often conflict
@@ -3980,7 +4006,7 @@ def main():
 
         if should_run_asr:
             ensure_transcription_can_run()
-            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
+            asr_cmd = build_phase_command('asr', phase_options, output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
             res = run_phase(asr_cmd)
@@ -4003,7 +4029,7 @@ def main():
 
             ensure_annotation_model_exists()
             # Run enrichment as a subprocess to reuse the same chunking logic
-            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
+            enrich_cmd = build_phase_command('enrich', phase_options, output=args.output, resume=args.resume)
 
             logger.info("▶ Launching LLM Enrichment Phase...")
             res = run_phase(enrich_cmd)
@@ -4012,7 +4038,7 @@ def main():
                 sys.exit(res.returncode)
 
         # 3. Run Annotation Phase
-        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output, resume=args.resume)
+        ann_cmd = build_phase_command('annotate', phase_options, output=args.output, resume=args.resume)
 
         logger.info("▶ Launching Annotation Phase...")
         res = run_phase(ann_cmd)
