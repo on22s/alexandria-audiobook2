@@ -151,6 +151,13 @@ _HTML_FOREIGN_NAMES = {name.translate(_ASCII_LOWER): name for name in """
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
 _FLOW_BLOCKS = _BLOCK | _CONTAINER
+# Elements whose boundaries #3702 newly separates; kept only as a fallback
+# when exporting a script saved by an older version of the app.
+_LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing'})
+_LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search'})
+_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option'}
+_LEGACY_BLOCK = _BLOCK - _LEGACY_JOINED_BLOCKS
+_LEGACY_FLOW_BLOCKS = _FLOW_BLOCKS - (_LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS)
 _EXCLUDE = HTML_SKIPPED_TAGS - {"title"}
 _XHTML_HEAD = f"{{{XHTML_NS}}}head"
 _EXCLUDE_METADATA = _EXCLUDE | {_XHTML_HEAD}
@@ -499,9 +506,11 @@ def _is_xhtml_break(tag, excluded_tags):
             and is_xhtml_break(_local(tag), _namespace(tag)))
 
 
-def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
+def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
+                    legacy_joined=False):
     """Yield visible text-node strings of a subtree in order."""
     labels = ForeignLabelSpacing(html=excluded_tags is _EXCLUDE_METADATA)
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
 
     def pieces(text):
         if text:
@@ -520,8 +529,9 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                     or _is_excluded_tag(child.tag, excluded)
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
-                block = tag in _FLOW_BLOCKS
-                if block or tag == 'option' or _is_xhtml_break(child.tag, excluded):
+                block = tag in flow_blocks
+                option_sep = not legacy_joined and tag == 'option'
+                if block or option_sep or _is_xhtml_break(child.tag, excluded):
                     yield " "
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
@@ -533,7 +543,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                         yield spoken
                 else:
                     yield from walk(child, excluded, depth + 1, in_svg)
-                if block or tag == 'option':
+                if block or option_sep:
                     yield " "
             yield from pieces(child.tail)
         labels.end_element(depth)
@@ -683,10 +693,12 @@ def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=Fals
     return collector
 
 
-def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
+def _visible_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
+                  legacy_joined=False):
     return " ".join(get_epub_word_text(
         "".join(_visible_pieces(
-            node, excluded_tags, skip_titles=skip_titles, in_svg=in_svg))).split())
+            node, excluded_tags, skip_titles=skip_titles, in_svg=in_svg,
+            legacy_joined=legacy_joined))).split())
 
 
 def _get_visible_label_text(segment, media_type):
@@ -738,11 +750,12 @@ def _get_fallback_chapter_label(segments, media_type, chapter_title):
 
 
 def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=False,
-                   in_svg=False):
+                   in_svg=False, legacy_joined=False):
     """Text outside BLOCK/CONTAINER descendants (tails of blocks included)."""
     excluded_tags = _get_flow_exclusions(node, excluded_tags)
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
     tag = _flow_name(node.tag, excluded_tags)
-    if not is_root and tag in _FLOW_BLOCKS:
+    if not is_root and tag in flow_blocks:
         return ""
     in_svg = in_svg or tag == 'svg'
     out = []
@@ -755,34 +768,38 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
             if child.tail:
                 out.append(child.tail)
             continue
-        if _flow_name(child.tag, excluded_tags) in _FLOW_BLOCKS:
+        if _flow_name(child.tag, excluded_tags) in flow_blocks:
             if child.tail:
                 out.append(child.tail)
             continue
         out.append(_direct_pieces(child, is_root=False, excluded_tags=excluded_tags,
-                                  skip_titles=skip_titles, in_svg=in_svg))
+                                  skip_titles=skip_titles, in_svg=in_svg,
+                                  legacy_joined=legacy_joined))
         if child.tail:
             out.append(child.tail)
     return "".join(out)
 
 
-def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False):
+def _has_direct_text(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=False,
+                     legacy_joined=False):
     return bool(" ".join(_direct_pieces(
-        node, excluded_tags=excluded_tags, skip_titles=skip_titles, in_svg=in_svg).split()))
+        node, excluded_tags=excluded_tags, skip_titles=skip_titles, in_svg=in_svg,
+        legacy_joined=legacy_joined).split()))
 
 
-def _has_block_descendant(node, excluded=_XHTML_EXCLUDE):
+def _has_block_descendant(node, excluded=_XHTML_EXCLUDE, *, legacy_joined=False):
     # origin/main counted any block descendant, including one inside
     # script/style (those subtrees are only skipped when narrating, not when
     # deciding whether a block is a segment root). Metadata, hidden, and
     # skipped <template> subtrees are outside the visible flow.
+    blocks = _LEGACY_BLOCK if legacy_joined else _BLOCK
     for child in node:
         tag = _flow_name(child.tag, excluded)
         if (_is_head_element(child.tag, excluded)
                 or _is_hidden_element(child, excluded)
                 or (tag == 'template' and _is_excluded_tag(child.tag, excluded))):
             continue
-        if tag in _BLOCK or _has_block_descendant(child, excluded):
+        if tag in blocks or _has_block_descendant(child, excluded, legacy_joined=legacy_joined):
             return True
     return False
 
@@ -866,12 +883,16 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
     return saw_body, None, False
 
 
-def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *, skip_titles=False):
+def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *, skip_titles=False,
+                       legacy_joined=False):
     """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
     segments = []
+    blocks = _LEGACY_BLOCK if legacy_joined else _BLOCK
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
 
     def _emit(el, policy, *, el_skip_titles=False, el_in_svg=False):
-        text = _visible_text(el, policy, skip_titles=el_skip_titles, in_svg=el_in_svg)
+        text = _visible_text(el, policy, skip_titles=el_skip_titles, in_svg=el_in_svg,
+                             legacy_joined=legacy_joined)
         if not text:
             return
         segment = {"fragment": el.get('id') or None, "text": text, "element": el}
@@ -910,7 +931,8 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
             # Chunk timing can use the legacy root fragment when head text
             # alone selected it. Keep metadata out of the fragment text.
             direct = _EXCLUDE if legacy_bodyless_root else policy
-            if el is root and not saw_body and _has_direct_text(el, direct, skip_titles=el_skip_titles):
+            if el is root and not saw_body and _has_direct_text(
+                    el, direct, skip_titles=el_skip_titles, legacy_joined=legacy_joined):
                 _emit(el, policy, el_skip_titles=el_skip_titles)
                 # A malformed chapter can hold its title in a later head (#3313).
                 title = next((
@@ -920,16 +942,19 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
                     and _flow_name(child.tag, policy) == 'title'
                     and not _is_hidden_element(child, policy)), None)
                 if segments and title is not None:
-                    segments[-1]["bodyless_title"] = _visible_text(title, policy)
+                    segments[-1]["bodyless_title"] = _visible_text(
+                        title, policy, legacy_joined=legacy_joined)
                 return
             for child in el:
                 _process(child, policy, el_skip_titles=el_skip_titles, in_svg=in_svg)
             return
-        if tag in _FLOW_BLOCKS:
-            if _has_direct_text(el, policy, skip_titles=el_skip_titles, in_svg=in_svg):
+        if tag in flow_blocks:
+            if _has_direct_text(el, policy, skip_titles=el_skip_titles, in_svg=in_svg,
+                                legacy_joined=legacy_joined):
                 _emit(el, policy, el_skip_titles=el_skip_titles, el_in_svg=in_svg)
                 return
-            if tag in _BLOCK and not _has_block_descendant(el, policy):
+            if tag in blocks and not _has_block_descendant(
+                    el, policy, legacy_joined=legacy_joined):
                 _emit(el, policy, el_skip_titles=el_skip_titles, el_in_svg=in_svg)
                 return
             for child in el:
@@ -942,18 +967,24 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
     return segments
 
 
-def _has_mixed_flow(element, excluded, *, skip_titles=False, in_svg=False):
+def _has_mixed_flow(element, excluded, *, skip_titles=False, in_svg=False, legacy_joined=False):
     """Only split direct runs beside blocks in containers that accept prose."""
+    wrap_parents = ((_SPAN_WRAP_PARENT_TAGS - _LEGACY_JOINED_CONTAINERS)
+                    if legacy_joined else _SPAN_WRAP_PARENT_TAGS)
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
     if (_namespace(element.tag) != XHTML_NS
-            or _flow_name(element.tag, excluded) not in _SPAN_WRAP_PARENT_TAGS):
+            or _flow_name(element.tag, excluded) not in wrap_parents):
         return False
-    return (any(_flow_name(child.tag, excluded) in _FLOW_BLOCKS
+    return (any(_flow_name(child.tag, excluded) in flow_blocks
                 for child in element)
-            and _has_direct_text(element, excluded, skip_titles=skip_titles, in_svg=in_svg))
+            and _has_direct_text(element, excluded, skip_titles=skip_titles, in_svg=in_svg,
+                                 legacy_joined=legacy_joined))
 
 
-def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False):
+def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False,
+                         legacy_joined=False):
     """Give each inline run beside a body one target, even for bare text."""
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
     projected = ET.Element(root.tag, root.attrib)
     projected.tail = root.tail
     run = None
@@ -965,7 +996,7 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in
     root_tag = _flow_name(root.tag, excluded)
     for child in root:
         tag = _flow_name(child.tag, excluded)
-        if (tag in _FLOW_BLOCKS or _has_block_descendant(child, excluded)
+        if (tag in flow_blocks or _has_block_descendant(child, excluded, legacy_joined=legacy_joined)
                 or _is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                 or (root_tag == 'html' and
                     (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
@@ -985,7 +1016,8 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in
     return projected
 
 
-def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCLUDE):
+def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCLUDE, *,
+                          legacy_joined=False):
     """Return read-aloud's segments for ``root`` and whether a head body supplied them.
 
     This is the one head-body decision (Rule 15): text extraction asks
@@ -993,12 +1025,14 @@ def _get_chapter_segments(root, legacy_bodyless_root=False, excluded=_XHTML_EXCL
     same chapter text (#2561).
     """
     saw_body, body, body_in_head = _first_visible_body(root, excluded)
-    segments = _get_flow_segments(root, root, saw_body, legacy_bodyless_root, excluded)
+    segments = _get_flow_segments(root, root, saw_body, legacy_bodyless_root, excluded,
+                                  legacy_joined=legacy_joined)
     if (excluded is not _EXCLUDE_METADATA and body_in_head
             and not any(get_spoken_words(segment["text"]) for segment in segments)):
         # Older books can place their only body inside a head element.
         # Ornaments outside it carry no timing and do not replace it.
-        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root, excluded), True
+        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root, excluded,
+                                  legacy_joined=legacy_joined), True
     return segments, False
 
 
@@ -1041,7 +1075,7 @@ def get_head_body_chapter_decision(content, href=None, *, get_fallback_text):
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
                        *, media_type=None, declared_paths=None, package_path=None,
-                       legacy_bodyless_root=False):
+                       legacy_bodyless_root=False, legacy_joined=False):
     """Return (root_element, segments[{fragment, text}]) for one spine file.
 
     The walk starts at the parsed document root, so every visible ``<body>``
@@ -1178,7 +1212,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     if _is_hidden_element(root, excluded):
         return root, [], ""
     try:
-        if _flow_name(root.tag, excluded) == 'html' and _has_direct_text(root, excluded):
+        if _flow_name(root.tag, excluded) == 'html' and _has_direct_text(
+                root, excluded, legacy_joined=legacy_joined):
             saw_body, _, in_head = _first_visible_body(root, excluded)
             if saw_body and (not in_head or excluded is _EXCLUDE_METADATA):
                 # A chunk can span loose text and the body. Their only
@@ -1187,10 +1222,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 # needs separate targets for each inline run.
                 if (legacy_bodyless_root and not in_head
                         and sum(_flow_name(el.tag, excluded) == 'body' for el in root.iter()) == 1):
-                    text = _visible_text(root, excluded)
+                    text = _visible_text(root, excluded, legacy_joined=legacy_joined)
                     return root, [{"fragment": root.get('id') or None,
                                    "text": text, "element": root}], text
-                root = _get_loose_flow_root(root, excluded)
+                root = _get_loose_flow_root(root, excluded, legacy_joined=legacy_joined)
         # Give loose prose beside blocks its own target before assigning ids.
         pending = [(root, excluded, False, False, False)]
         while pending:
@@ -1208,12 +1243,15 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 and in_head
                 and el_tag == 'body')
             if ((policy is _XHTML_BODY_EXCLUDE or policy is _EXCLUDE_METADATA)
-                    and _has_mixed_flow(el, policy, skip_titles=skip_titles, in_svg=in_svg)):
+                    and _has_mixed_flow(el, policy, skip_titles=skip_titles, in_svg=in_svg,
+                                        legacy_joined=legacy_joined)):
                 projected = _get_loose_flow_root(
-                    el, policy, skip_titles=skip_titles, in_svg=in_svg)
+                    el, policy, skip_titles=skip_titles, in_svg=in_svg,
+                    legacy_joined=legacy_joined)
                 el.text, el[:] = projected.text, projected[:]
             pending.extend((child, policy, in_head, skip_titles, in_svg) for child in el)
-        segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root, excluded)
+        segments, _head_body = _get_chapter_segments(
+            root, legacy_bodyless_root, excluded, legacy_joined=legacy_joined)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
     full_text = "\n".join(segment["text"] for segment in segments)
@@ -1322,10 +1360,14 @@ def _get_hidden_runs(read_chapter, path, media_type):
         element, policy = pending.pop()
         policy = _get_flow_exclusions(element, policy)
         started = order.get(id(element), started)
-        if _is_hidden_element(element, policy):
+        is_template = (_flow_name(element.tag, policy) == 'template'
+                       and _is_excluded_tag(element.tag, policy))
+        if _is_hidden_element(element, policy) or is_template:
             for node in element.iter():
                 for key in [key for key in node.attrib if key.lower() in ('hidden', 'aria-hidden')]:
                     del node.attrib[key]
+                if is_template and _flow_name(node.tag, policy) == 'template':
+                    node.tag = f'{{{XHTML_NS}}}div'
             tail, element.tail = element.tail, None
             parent = ET.Element(f'{{{XHTML_NS}}}div')
             parent.append(element)
@@ -1657,6 +1699,17 @@ def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segmen
     return found
 
 
+def _describe_joined_words(segment_words, segment_index, spoken):
+    """Say so when the script has the EPUB's letters but other word breaks (#3702)."""
+    book = ''.join(word for words in segment_words[segment_index:segment_index + 20]
+                   for word in words)
+    said = ''.join(spoken)
+    if not said or not (book.startswith(said) or said.startswith(book)):
+        return ''
+    return (" The script has the same letters with other word breaks. If an older version of the app "
+            "imported this book, import it again and generate a new script.")
+
+
 _TABLE_PARTS = {'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption'}
 _LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
 _GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS | {'details', 'fieldset'}
@@ -1943,7 +1996,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 f"(no exact contiguous normalized coverage; partial hint {hint:.2f}; "
                 f"{_describe_first_difference(source_words, probe)}, "
                 f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}"
-                f"{_get_note(segment_index, cursor)}")
+                f"{_get_note(segment_index, cursor)}"
+                f"{_describe_joined_words(segment_words, segment_index, script_words[cursor])}")
         chunk_indexes = list(range(cursor, end_candidate))
         row = {"fragment": segment["fragment"], "text": segment["text"],
                "segment_index": segment_index,
@@ -2565,7 +2619,8 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
             raise ValueError("EPUB archive member disagrees with its declared size: %s" % name)
 
 
-def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False):
+def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_svg=False,
+                   legacy_joined=False):
     """Flatten one segment element into text/open/close/atom events.
 
     Block or container descendants make the structure ambiguous for
@@ -2583,6 +2638,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
     """
     events = []
     labels = ForeignLabelSpacing(html=excluded is _EXCLUDE_METADATA)
+    flow_blocks = _LEGACY_FLOW_BLOCKS if legacy_joined else _FLOW_BLOCKS
 
     def add_text(value, in_ruby):
         # Soft spaces count in sentence offsets but have no source to clone.
@@ -2622,7 +2678,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
                 # the span output matches origin/main on the tree with the
                 # hidden subtrees physically removed (only the tail stays).
                 pass
-            elif tag in _FLOW_BLOCKS:
+            elif tag in flow_blocks:
                 raise ValueError(
                     "Sentence spans are unsupported inside a coarsened "
                     "container with nested blocks; refusing to guess.")
@@ -2641,12 +2697,12 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
                             child, excluded, skip_titles=skip_titles, in_svg=in_svg))
                     if space:
                         events.append(("space", None))
-                if tag == 'option':
+                if not legacy_joined and tag == 'option':
                     events.append(("space", None))
                 events.append(("open", child))
                 walk(child, depth + 1, in_ruby or ruby, in_svg)
                 events.append(("close", child))
-                if tag == 'option':
+                if not legacy_joined and tag == 'option':
                     events.append(("space", None))
             if child.tail:
                 add_text(child.tail, in_ruby)
@@ -3070,7 +3126,8 @@ def _merge_svg_sentence_spans(spans_out, indexed, excluded=_XHTML_EXCLUDE):
 
 def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
                                sample_rate, next_id, emitted_ids,
-                               cancel_check=None, clone_budget=None, excluded=_XHTML_EXCLUDE):
+                               cancel_check=None, clone_budget=None, excluded=_XHTML_EXCLUDE,
+                               legacy_joined=False):
     """Split one segment into sentence rows using actual aligned tokens."""
     element = segment["element"]
     if row.get("wordless"):
@@ -3081,7 +3138,8 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         events = _inline_events(
             element, excluded,
             skip_titles=bool(segment.get("skip_titles")),
-            in_svg=bool(segment.get("in_svg")))
+            in_svg=bool(segment.get("in_svg")),
+            legacy_joined=legacy_joined)
         flat = "".join(value if kind == "text" else " "
                        for kind, value in events if kind in ("text", "break", "space"))
     except ValueError:
@@ -4570,20 +4628,128 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
             continue
-        mapping, cursor, consumed_normalizations = map_spine_to_chunks(
-            segments, script_entries, start=cursor, allow_span=True,
-            optional_titles=_get_optional_titles(root, segments, meta.get("toc") or [],
-                                                 spine_item["path"], _get_excluded_tags(mtype)),
-            carry=carry, allow_open_end=True,
-            source_normalizations=source_normalizations,
-            initial_consumed_normalizations=consumed_normalizations,
-            allow_joined_title=aligned_rows is None,
-            get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
-                                         spine_item["path"], mtype, root, segments, get_targets)
-                                 if meta["toc"] else None),
-            get_hidden_note=get_hidden_note)
-        if not mapping:
+
+        def _sync_chapter(ch_root, ch_segments, *, legacy_joined):
+            ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
+                ch_segments, script_entries, start=cursor, allow_span=True,
+                optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
+                                                     spine_item["path"], _get_excluded_tags(mtype)),
+                carry=carry, allow_open_end=True,
+                source_normalizations=source_normalizations,
+                initial_consumed_normalizations=consumed_normalizations,
+                allow_joined_title=aligned_rows is None,
+                get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
+                                             spine_item["path"], mtype, ch_root, ch_segments, get_targets)
+                                     if meta["toc"] else None),
+                get_hidden_note=get_hidden_note)
+            if not ch_mapping:
+                return None
+            ch_carry = get_open_group_carry(ch_mapping)
+            if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
+                raise ValueError(
+                    f"A script chunk continues from one EPUB file into the next (a chapter split "
+                    f"across files, at {spine_item['path']!r}). Chunk-timed mode has no timing "
+                    f"inside a chunk to split its audio between the files; build in Qwen mode, "
+                    f"which times each file from aligned words."
+                    f"{get_hidden_note(None, ch_carry['group'], ch_carry['matched_words'])}")
+            xml_local = '{http://www.w3.org/XML/1998/namespace}id'
+            ch_existing_ids = set()
+            for el in ch_root.iter():
+                if el.get('id'):
+                    ch_existing_ids.add(el.get('id'))
+                if el.get(xml_local):
+                    ch_existing_ids.add(el.get(xml_local))
+            assigned = set(ch_existing_ids)
+            if aligned_rows is not None:
+                if len(aligned_rows) != len(script_entries):
+                    raise ValueError("Qwen alignment does not cover every script entry.")
+                counter = [0]
+
+                def next_id():
+                    counter[0] += 1
+                    while True:
+                        _ensure_not_cancelled(cancel_check)
+                        cand = f"aa2-p-{counter[0]:04d}"
+                        if cand not in assigned:
+                            assigned.add(cand)
+                            return cand
+                        counter[0] += 1
+
+                # `assigned` is reserved for collision avoidance only; original
+                # ids are NOT considered emitted, so inline clones preserve
+                # them exactly once (#1844 P7). Emitted ids track what the
+                # reconstruction actually wrote.
+                emitted_ids = set()
+                expanded = []
+                clone_bytes = 0
+                for row in ch_mapping:
+                    _ensure_not_cancelled(cancel_check)
+                    segment = ch_segments[row["segment_index"]]
+                    sentence_rows, used_bytes = _sentence_rows_for_segment(
+                        segment, row, script_entries, aligned_rows, sample_rate,
+                        next_id, emitted_ids, cancel_check=cancel_check,
+                        excluded=(_XHTML_BODY_EXCLUDE if segment.get("in_body")
+                                  else _get_excluded_tags(mtype)),
+                        clone_budget=MAX_SENTENCE_CLONE_BYTES - clone_bytes,
+                        legacy_joined=legacy_joined)
+                    clone_bytes += used_bytes
+                    expanded.extend(sentence_rows)
+                ch_mapping = expanded
+                for row in ch_mapping:
+                    _ensure_not_cancelled(cancel_check)
+                    if row["fragment"] is None:
+                        segment = ch_segments[row["segment_index"]]
+                        existing_frag = segment["fragment"]
+                        if existing_frag is not None:
+                            row["fragment"] = existing_frag
+                            continue
+                        cand = next_id()
+                        segment["element"].set('id', cand)
+                        row["fragment"] = cand
+            else:
+                ch_mapping = _apply_span_group_wrappers(
+                    ch_root, ch_segments, ch_mapping, assigned, _get_excluded_tags(mtype))
+                for position, row in enumerate(ch_mapping, 1):
+                    if row.get("fragment") is not None and row.get("span_group") is not None:
+                        continue
+                    segment = ch_segments[row["segment_index"]]
+                    frag = segment["fragment"]
+                    if frag is None:
+                        n = position
+                        while True:
+                            cand = f"aa2-p-{n:04d}"
+                            if cand not in assigned:
+                                frag = cand
+                                break
+                            n += 1
+                        segment["element"].set('id', frag)
+                    assigned.add(frag)
+                    row["fragment"] = frag
+            return ch_mapping, ch_cursor, ch_carry, ch_consumed, ch_existing_ids
+
+        try:
+            synced = _sync_chapter(root, segments, legacy_joined=False)
+        except ValueError as primary_error:
+            # #3702: a script saved by an older version may lack spaces at
+            # newly separated block/option boundaries. Retry that exact old
+            # boundary rule for this chapter only; every other mismatch still
+            # refuses with the primary error.
+            excluded_tags = _get_excluded_tags(mtype)
+            if not any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS
+                       for el in root.iter()):
+                raise
+            legacy_root, legacy_segments, _ = read_chapter(
+                spine_item["path"], media_type=mtype, legacy_joined=True)
+            if not legacy_segments:
+                raise
+            try:
+                synced = _sync_chapter(legacy_root, legacy_segments, legacy_joined=True)
+            except ValueError:
+                raise primary_error from None
+            root, segments = legacy_root, legacy_segments
+        if synced is None:
             continue
+        mapping, cursor, carry, consumed_normalizations, existing_ids = synced
         del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
@@ -4593,85 +4759,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             chapter_titles[spine_item['path']] = heading
         fallback_label = _get_fallback_chapter_label(
             segments, mtype, chapter_titles.get(spine_item['path']))
-        carry = get_open_group_carry(mapping)
-        if aligned_rows is None and any(row.get("crosses_document") for row in mapping):
-            raise ValueError(
-                f"A script chunk continues from one EPUB file into the next (a chapter split "
-                f"across files, at {spine_item['path']!r}). Chunk-timed mode has no timing "
-                f"inside a chunk to split its audio between the files; build in Qwen mode, "
-                f"which times each file from aligned words."
-                f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
-        xml_local = '{http://www.w3.org/XML/1998/namespace}id'
-        existing_ids = set()
-        for el in root.iter():
-            if el.get('id'):
-                existing_ids.add(el.get('id'))
-            if el.get(xml_local):
-                existing_ids.add(el.get(xml_local))
-        assigned = set(existing_ids)
-        if aligned_rows is not None:
-            if len(aligned_rows) != len(script_entries):
-                raise ValueError("Qwen alignment does not cover every script entry.")
-            counter = [0]
-
-            def next_id():
-                counter[0] += 1
-                while True:
-                    _ensure_not_cancelled(cancel_check)
-                    cand = f"aa2-p-{counter[0]:04d}"
-                    if cand not in assigned:
-                        assigned.add(cand)
-                        return cand
-                    counter[0] += 1
-
-            # `assigned` is reserved for collision avoidance only; original
-            # ids are NOT considered emitted, so inline clones preserve
-            # them exactly once (#1844 P7). Emitted ids track what the
-            # reconstruction actually wrote.
-            emitted_ids = set()
-            expanded = []
-            clone_bytes = 0
-            for index, row in enumerate(mapping):
-                _ensure_not_cancelled(cancel_check)
-                segment = segments[row["segment_index"]]
-                sentence_rows, used_bytes = _sentence_rows_for_segment(
-                    segment, row, script_entries, aligned_rows, sample_rate,
-                    next_id, emitted_ids, cancel_check=cancel_check,
-                    excluded=(_XHTML_BODY_EXCLUDE if segment.get("in_body")
-                              else _get_excluded_tags(mtype)),
-                    clone_budget=MAX_SENTENCE_CLONE_BYTES - clone_bytes)
-                clone_bytes += used_bytes
-                expanded.extend(sentence_rows)
-            mapping = expanded
-            for row in mapping:
-                _ensure_not_cancelled(cancel_check)
-                if row["fragment"] is None:
-                    segment = segments[row["segment_index"]]
-                    existing_frag = segment["fragment"]
-                    if existing_frag is not None:
-                        row["fragment"] = existing_frag
-                        continue
-                    cand = next_id()
-                    segment["element"].set('id', cand)
-                    row["fragment"] = cand
-        else:
-            mapping = _apply_span_group_wrappers(root, segments, mapping, assigned, _get_excluded_tags(mtype))
-            for position, row in enumerate(mapping, 1):
-                if row.get("fragment") is not None and row.get("span_group") is not None:
-                    continue
-                segment = segments[row["segment_index"]]
-                frag = segment["fragment"]
-                if frag is None:
-                    n = position
-                    while True:
-                        cand = f"aa2-p-{n:04d}"
-                        if cand not in assigned:
-                            frag = cand
-                            break
-                        n += 1
-                    segment["element"].set('id', frag)
-                assigned.add(frag)
-                row["fragment"] = frag
         # ElementTree drops the default namespace prefix on attributes
         # too. A qualified h:id would then collide with the SMIL target id.
         for el in root.iter():

@@ -477,6 +477,69 @@ class ReaderAgreementTests(unittest.TestCase):
                     rows, _ = _clips(_build(raw, texts)[0])
                     self.assertEqual(texts, [row[1] for row in rows])
 
+    def test_saved_script_with_legacy_joined_blocks_exports_as_on_main(self):
+        cases = (
+            ('<center>Chapter One</center><center>Down</center><p>Alice.</p>',
+             ['Chapter OneDown', 'Alice.']),
+            ('<details><summary>Head</summary>Body.</details>', ['HeadBody.']),
+            ('<p><select><option>One</option></select><b>tail</b></p>', ['Onetail']),
+            ('<fieldset><legend>One</legend> two <p>Three.</p></fieldset>', ['One two', 'Three.']),
+        )
+        for body, texts in cases:
+            for media in (HTML, XHTML):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                for qwen in (False, True):
+                    with self.subTest(body=body, media=media, qwen=qwen):
+                        out, _ = _build(raw, texts, qwen=qwen)
+                        rows, _ = _clips(out)
+                        self.assertTrue(rows)
+
+    def test_saved_script_refuses_non_boundary_joins_and_word_edits(self):
+        negatives = (
+            ('<p>now here</p>', ['nowhere']),
+            ('<p>now <b>here</b></p>', ['nowhere']),
+            ('<center>now here</center>', ['nowhere']),
+            ('<center>One</center> <center>Two</center>', ['OneTwo']),
+            ('<p>One</p><p>Two</p>', ['OneTwo']),
+            ('<center>Chapter One</center><center>Down</center><p>Alice.</p>', ['Chapter OneUp', 'Alice.']),
+            ('<center>Chapter One</center><center>Down</center><p>Alice.</p>', ['Chapter One', 'Alice.']),
+            ('<center>One</center><center>Two</center>', ['Two One']),
+            ('<center>One</center><center>Two</center>', ['TwoOne']),
+            ('<center>One</center><center>Two</center>', ['One Two three']),
+        )
+        for body, texts in negatives:
+            for media in (HTML, XHTML):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                for qwen in (False, True):
+                    with self.subTest(body=body, media=media, texts=texts, qwen=qwen):
+                        with self.assertRaises(ValueError):
+                            _build(raw, texts, qwen=qwen)
+        # Word-break refusal still gets the re-import note; word-change refusal does not.
+        raw = make_epub('<center>One</center> <center>two</center><p>three</p>', media_type=HTML,
+                        toc_links=[('ch1.xhtml', 'Zz')])
+        with self.assertRaisesRegex(ValueError, 'import it again and generate a new script'):
+            _build(raw, ['Onetwo', 'three'])
+        with self.assertRaises(ValueError) as refusal:
+            _build(raw, ['One other', 'three'])
+        self.assertNotIn('import it again', str(refusal.exception))
+
+    def test_saved_template_script_refuses_with_hidden_and_reimport_note(self):
+        cases = (
+            ('<p>One.</p><template><p>two</p></template><p>Three.</p>', ['One.', 'two', 'Three.']),
+            ('<p>One.</p><template><p>two</p></template><p>Three.</p>', ['One. two Three.']),
+            ('<p>One <template>two</template> three.</p>', ['One two three.']),
+        )
+        for body, texts in cases:
+            for media in (HTML, XHTML):
+                raw = make_epub(body, media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                for qwen in (False, True):
+                    with self.subTest(body=body, media=media, texts=texts, qwen=qwen):
+                        with self.assertRaises(ValueError) as refusal:
+                            _build(raw, texts, qwen=qwen)
+                        msg = str(refusal.exception)
+                        self.assertIn('The EPUB hides', msg)
+                        self.assertIn('import it again and generate a new script', msg)
+
 
 class ScanEdgeTests(unittest.TestCase):
     """Edges of the three #3926 scans that a planted mistake passed."""
