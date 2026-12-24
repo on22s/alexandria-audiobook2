@@ -822,6 +822,7 @@
     "f'Signal failed: {e}'",
     "f'The external TTS server does not accept the voice design language {language}. Choose one of: {choices}.'",
     "f'The external TTS server needs a voice design language. Choose one of: {choices}.'",
+    "f'The language of dataset “{dataset}” is not known. Choose the language and start the training again.'",
     "f'The saved cast \"{cast_name}\" is damaged. Delete it on the Voices tab, then create it again.'",
     "f'The saved script {file} is damaged or cannot be read. Restore it from a backup, then try again.'",
     "f'The saved voice \"{display_name}\" is damaged, so nothing was saved. Remove it from the cast on the Voices tab, then save it again.'",
