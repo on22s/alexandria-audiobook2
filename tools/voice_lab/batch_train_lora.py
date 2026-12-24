@@ -403,7 +403,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
     if not resolution.is_resolved:
         reason = resolution.reason or "language could not be determined"
         fail(
-            f"dataset language is uncertain ({get_path_free_text(reason)}). Choose it on the Voice Lab page, "
+            f"dataset language is uncertain ({reason}). Choose it on the Voice Lab page, "
             f'or pass --language_for "{get_safe_file_name(zip_path)}=<language or auto>"'
         )
         return None
@@ -669,7 +669,7 @@ def main() -> int:
             planned = get_requested_language(zip_path, args)
             print(f"[{i:3d}/{len(zips)}] VALIDATED {os.path.basename(zip_path)}", flush=True)
             print(f"          (language: {planned.training_language or 'must be chosen'}"
-                  f"{'; ' + get_path_free_text(planned.reason) if planned.reason else ''})", flush=True)
+                  f"{'; ' + planned.reason if planned.reason else ''})", flush=True)
             continue
 
         try:

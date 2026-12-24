@@ -6879,5 +6879,6 @@
   "voicelab.language.trained": "Voz ya entrenada: {language}. Elimínala para entrenarla de nuevo.",
   "voicelab.language.own": "Según el conjunto de datos: {language}",
   "voicelab.language.open": "Elige: {problem}",
+  "voicelab.language.with-detail": "{label} ({count})",
   "voicelab.language.for-dataset": "Idioma de {dataset}"
 }

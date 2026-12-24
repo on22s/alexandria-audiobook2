@@ -883,20 +883,19 @@ def _get_dataset_language_fields(source) -> dict:
             "language_candidates": list(resolution.candidates)}
 
 
-def _get_training_language_arguments(request: LoraTrainingRequest, dataset_dir: str) -> list[str]:
-    """Return the trainer's language options, or refuse a dataset whose language only the user knows."""
+def _get_training_language(request: LoraTrainingRequest, dataset_dir: str) -> str:
+    """Return the trainer's --language, or refuse a dataset whose language only the user knows."""
     dataset = request.dataset_id
     try:
-        resolution = resolve_dataset_language(dataset_dir, override=request.language)
-        language, own = resolution.training_language, resolution.dataset_language
+        language = resolve_dataset_language(dataset_dir, override=request.language).training_language
     except (OSError, ValueError):
         # The trainer names the broken line; a chosen language does not depend on it.
-        language, own = request.language, None
+        language = request.language
     if language is None:
         raise AppError(400, f"The language of dataset “{dataset}” is not known. "
                        "Choose the language and start the training again.",
                        key="error.lora.language_needed", values={"dataset": dataset})
-    return ["--language", language, *(["--dataset_language", own] if own and own != language else [])]
+    return language
 
 
 def get_lora_dataset_path(dataset_id):
@@ -947,7 +946,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
     dataset_dir = get_lora_dataset_path(request.dataset_id)
     if not os.path.isdir(dataset_dir):
         raise HTTPException(status_code=400, detail=f"Dataset '{request.dataset_id}' not found")
-    language_arguments = await asyncio.to_thread(_get_training_language_arguments, request, dataset_dir)
+    training_language = await asyncio.to_thread(_get_training_language, request, dataset_dir)
 
     # Build output directory
     safe_name = _require_safe_filename(request.name, "Invalid adapter name")
@@ -977,7 +976,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
             f"samples={dataset_sample_count}, epochs={request.epochs}, "
             f"total_passes={total_passes}, lr={request.lr:.2e}, "
             f"r={request.lora_r}, alpha={request.lora_alpha} (scale={alpha_r:.1f}x), "
-            f"grad_accum={request.gradient_accumulation_steps}, language={language_arguments[1]}"
+            f"grad_accum={request.gradient_accumulation_steps}, language={training_language}"
         )
     except (OSError, ValueError, ZeroDivisionError):
         pass
@@ -997,7 +996,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         "--lora_r", str(request.lora_r),
         "--lora_alpha", str(request.lora_alpha),
         "--gradient_accumulation_steps", str(request.gradient_accumulation_steps),
-        *language_arguments,
+        "--language", training_language,
     ]
 
     def on_training_complete():
@@ -1032,7 +1031,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
                         "sample_count": meta.get("num_samples"),
                         "lora_r": meta.get("lora_r"),
                         "lr": meta.get("lr"),
-                        "language": meta.get("language", language_arguments[1]),
+                        "language": meta.get("language", training_language),
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
                         "evaluation_candidates": meta.get("evaluation_candidates", []),
                         "evaluation_candidate_skips": meta.get(

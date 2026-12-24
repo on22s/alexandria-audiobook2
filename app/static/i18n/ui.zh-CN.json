@@ -69,7 +69,8 @@
       "voicelab.language.list",
       "voicelab.language.open",
       "voicelab.language.own",
-      "voicelab.language.trained"
+      "voicelab.language.trained",
+      "voicelab.language.with-detail"
     ]
   },
   "abs.config.restored": "已恢复保存的服务器（{url}）。API 密钥{key}。",
@@ -6913,5 +6914,6 @@
   "voicelab.language.trained": "声音已训练：{language}。若要重新训练，请先删除该声音。",
   "voicelab.language.own": "来自数据集：{language}",
   "voicelab.language.open": "请选择：{problem}",
+  "voicelab.language.with-detail": "{label}（{count}）",
   "voicelab.language.for-dataset": "{dataset} 的语言"
 }

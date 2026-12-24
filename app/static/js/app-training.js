@@ -26,7 +26,7 @@
             }
         }
 
-        // Why the user is asked for a dataset's language, in the page's own words.
+        // Why the user is asked for the language of a dataset, in the words of the page.
         function getDatasetLanguageProblem(source, candidates) {
             const names = (candidates || []).map(trainingLanguageLabel);
             if (source === 'contradicted') {
@@ -56,7 +56,7 @@
             const chosen = document.getElementById('lora-language').value;
             const language = trainingLanguageLabel(meta?.language || meta?.training_language);
             const question = getTrainingLanguageQuestion();
-            hintEl.className = `form-text small ${question ? 'text-warning' : 'text-muted'}`;
+            hintEl.className = question ? 'form-text small text-warning' : 'form-text small text-muted';
             if (question) {
                 hintEl.textContent = question;
             } else if (!meta?.training_language) {
@@ -463,23 +463,24 @@
                     if (status === 'failed') { return t('training.evaluation.failed', 'failed'); }
                     return status || t('training.adapter.unknown', 'unknown');
                 };
-                const renderVoiceLanguage = model => {
+                const voiceLanguageNote = model => {
                     if (!model.language || model.language === 'english') { return ''; }
-                    return `<div class="text-muted small">${escapeHtml(t('training.adapter.language-note', 'Voice language: {language}. Before you use it in a book, set TTS Language in Setup to {setting}.', {
+                    return t('training.adapter.language-note', 'Voice language: {language}. Before you use it in a book, set TTS Language in Setup to {setting}.', {
                         language: trainingLanguageLabel(model.dataset_language || (model.language === 'auto' ? '' : model.language)),
-                        setting: model.language === 'auto' ? t('setup.tts.tts-language.option.auto', 'Auto (detect)') : trainingLanguageLabel(model.language)}))}</div>`;
+                        setting: model.language === 'auto' ? t('setup.tts.tts-language.option.auto', 'Auto (detect)') : trainingLanguageLabel(model.language)});
                 };
                 const renderEvaluationBadge = model => {
                     const evaluation = model.evaluation;
                     if (!evaluation) { return '--'; }
-                    if (evaluation.status === 'not_tested') {
-                        return `<span class="badge bg-secondary" title="${escapeHtml(t('training.evaluation.not-tested-title', 'There are no test sentences for this language: {language}', {language: trainingLanguageLabel(model.dataset_language)}))}">${escapeHtml(t('training.evaluation.not-tested', 'not tested'))}</span>`;
-                    }
                     if (evaluation.status === 'failed') {
                         return `<span class="badge bg-danger" title="${escapeHtml([model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; '))}">${escapeHtml(evaluationStatusLabel(evaluation.status))}</span>`;
                     }
-                    const status = evaluationStatusLabel(evaluation.status);
-                    const badge = `<span class="badge bg-secondary" title="${escapeHtml([model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; '))}">${escapeHtml(t('training.adapter.historical', 'historical · {status}', {status}))}</span>`;
+                    const [label, reason] = evaluation.status === 'not_tested'
+                        ? [t('training.evaluation.not-tested', 'not tested'),
+                           t('training.evaluation.not-tested-title', 'There are no test sentences for this language: {language}', {language: trainingLanguageLabel(model.dataset_language)})]
+                        : [t('training.adapter.historical', 'historical · {status}', {status: evaluationStatusLabel(evaluation.status)}),
+                           [model.candidate_summary?.evidence_reason, ...(evaluation.warnings || [])].filter(Boolean).join('; ')];
+                    const badge = `<span class="badge bg-secondary" title="${escapeHtml(reason)}">${escapeHtml(label)}</span>`;
                     if (!evaluation.recommended_candidate || evaluation.recommended_candidate === 'production') {
                         return badge;
                     }
@@ -491,7 +492,7 @@
                         <tbody>
                             ${models.map(m => `
                                 <tr${m.builtin ? ' class="table-light"' : ''}>
-                                    <td><button class="btn btn-sm btn-link p-0 me-1 ${m.favorite ? 'text-warning' : 'text-muted'}" data-adapter-id="${escapeHtml(m.id)}" data-lora-favorite onclick="onToggleFavoriteAdapter(this.dataset.adapterId, this)" title="${escapeHtml(m.favorite ? t('training.adapter.favorite-on', 'Favorite — voice suggestions prefer it when compatible') : t('training.adapter.favorite-off', 'Mark as favorite'))}"><i class="${m.favorite ? 'fas' : 'far'} fa-star"></i></button><strong>${escapeHtml(m.name)}</strong>${m.builtin ? ` <span class="badge bg-secondary">${escapeHtml(t('training.adapter.builtin', 'built-in'))}</span>${m.downloaded === false ? ` <span class="badge bg-warning text-dark">${escapeHtml(t('training.adapter.not-downloaded', 'not downloaded'))}</span>` : ''}` : ''}${renderVoiceLanguage(m)}</td>
+                                    <td><button class="btn btn-sm btn-link p-0 me-1 ${m.favorite ? 'text-warning' : 'text-muted'}" data-adapter-id="${escapeHtml(m.id)}" data-lora-favorite onclick="onToggleFavoriteAdapter(this.dataset.adapterId, this)" title="${escapeHtml(m.favorite ? t('training.adapter.favorite-on', 'Favorite — voice suggestions prefer it when compatible') : t('training.adapter.favorite-off', 'Mark as favorite'))}"><i class="${m.favorite ? 'fas' : 'far'} fa-star"></i></button><strong>${escapeHtml(m.name)}</strong>${m.builtin ? ` <span class="badge bg-secondary">${escapeHtml(t('training.adapter.builtin', 'built-in'))}</span>${m.downloaded === false ? ` <span class="badge bg-warning text-dark">${escapeHtml(t('training.adapter.not-downloaded', 'not downloaded'))}</span>` : ''}` : ''}<div class="text-muted small">${escapeHtml(voiceLanguageNote(m))}</div></td>
                                     <td>${escapeHtml(m.dataset_id || (m.builtin ? '--' : '--'))}</td>
                                     <td>${m.epochs || '--'}</td>
                                     <td>${m.final_loss != null ? m.final_loss.toFixed(4) : '--'}</td>

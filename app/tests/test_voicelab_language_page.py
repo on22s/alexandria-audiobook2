@@ -32,6 +32,7 @@ Object.assign(context, {
 });
 Object.defineProperty(Element.prototype, 'innerHTML', {get() { return this._html ?? ''; }, set(html) { this._html = String(html); }});
 Object.defineProperty(Element.prototype, 'checked', {get() { return this.attrs.checked !== undefined; }, set(on) { if (on) { this.attrs.checked = ''; } else { delete this.attrs.checked; } }});
+Element.prototype.replaceChildren = function(...nodes) { [...this.children].forEach(node => node.remove()); nodes.forEach(node => this.appendChild(node)); };
 const nativeQuery = document.querySelectorAll;
 document.querySelectorAll = selector => selector === '.vl-stage:checked' ? nativeQuery('.vl-stage').filter(box => box.checked) : nativeQuery(selector);
 const add = (tag, id, value = '', attrs = {}) => {
@@ -69,9 +70,12 @@ context.pollLoraTraining = () => {};
 for (const file of input.scripts) { vm.runInContext(fs.readFileSync(file, 'utf8'), context); }
 context.pollLoraTraining = () => {};
 
-const rowOf = name => list.innerHTML.split('</li>').find(row => text(row).startsWith(name));
+const words = node => node.textContent + node.children.map(child => ' ' + words(child)).join('');
+const rowOf = name => list.children.find(row => row.children[0].textContent === `${name}/book.zip`);
+const selectOf = name => rowOf(name).children.find(node => node.tagName === 'SELECT');
 const label = code => vm.runInContext(`trainingLanguageLabel(${JSON.stringify(code)})`, context);
 const RAW = /\b(english|german|japanese|pl|not_tested|uncertain|contradicted|unknown_name|conflict)\b/;
+const counted = (code, count) => context.t('voicelab.language.with-detail', '{label} ({count})', {label: label(code), count});
 const plain = value => JSON.parse(JSON.stringify(value ?? null));
 
 (async () => {
@@ -85,37 +89,41 @@ const plain = value => JSON.parse(JSON.stringify(value ?? null));
     await context.voicelabInspect();
     assert.strictEqual(requests.at(-1), '/api/voicelab/inspect?zips_dir=%2Fdata%2Fzips&dedup=true');
     assert.strictEqual(details.hidden, false); assert.strictEqual(details.open, true);
-    assert.ok(text(rowOf('german')).includes(label('german')) && rowOf('german').includes('<select'));
-    assert.ok(text(rowOf('polish')).includes(label('pl')), rowOf('polish'));
-    assert.ok(text(rowOf('trained')).includes(label('english')) && !rowOf('trained').includes('<select'), 'a finished voice cannot be changed');
+    assert.ok(selectOf('german').children[0].textContent.includes(label('german')));
+    assert.strictEqual(selectOf('german').children.length, 12, 'the ten languages, Auto and the dataset itself');
+    assert.ok(selectOf('german').getAttribute('aria-label').includes('german/book.zip'));
+    assert.ok(selectOf('polish').children[0].textContent.includes(label('pl')), words(rowOf('polish')));
+    assert.ok(words(rowOf('trained')).includes(label('english')) && !selectOf('trained'), 'a finished voice cannot be changed');
     for (const name of ['different', 'labelled', 'unknown']) { assert.ok(hint.textContent.includes(`${name}/book.zip`), hint.textContent); }
     assert.ok(hint.textContent.includes(label('german')) && hint.textContent.includes(label('english')), 'why it asks: ' + hint.textContent);
     assert.ok(hint.className.includes('warning'));
-    assert.ok(!RAW.test(hint.textContent), hint.textContent); assert.ok(!RAW.test(text(rowOf('polish'))), text(rowOf('polish')));
+    assert.ok(!RAW.test(hint.textContent), hint.textContent); assert.ok(!RAW.test(words(selectOf('polish'))), words(selectOf('polish')));
     if (locale === 'en') { assert.ok(hint.textContent.includes('1 more'), hint.textContent); }
     assert.deepStrictEqual(plain(context.getVoicelabRequest().dataset_languages), null);
 
     // One dataset at a time: the choice is sent for that one only, and its question goes away.
-    context.onVoicelabDatasetLanguage('labelled/book.zip', 'japanese');
+    const choose = (name, value) => { selectOf(name).value = value; selectOf(name).onchange(); };
+    choose('labelled', 'japanese');
     assert.ok(!hint.textContent.includes('labelled/book.zip') && hint.textContent.includes('unsure/book.zip'), hint.textContent);
-    context.onVoicelabDatasetLanguage('german/book.zip', 'auto');
+    choose('german', 'auto');
     assert.deepStrictEqual(plain(context.getVoicelabRequest().dataset_languages), {'labelled/book.zip': 'japanese', 'german/book.zip': 'auto'});
     await context.voicelabInspect();
-    assert.ok(/value="japanese" selected/.test(rowOf('labelled')) && !/value="japanese" selected/.test(rowOf('german')), 'the list keeps the choices');
+    assert.deepStrictEqual(['labelled', 'german', 'polish'].map(name => selectOf(name).value), ['japanese', 'auto', ''], 'the list keeps the choices');
 
     // The upper choice is for the open ones only, and says so.
     fallback.value = 'german'; context.onVoicelabLanguage();
     assert.ok(hint.className.includes('muted'));
     assert.ok(hint.textContent.includes('unsure/book.zip') && !hint.textContent.includes('labelled/book.zip') && !hint.textContent.includes('polish'));
     assert.strictEqual(context.getVoicelabRequest().language, 'german');
-    for (const name of ['unsure', 'different', 'unknown']) { context.onVoicelabDatasetLanguage(`${name}/book.zip`, 'english'); }
-    assert.ok(hint.textContent.includes(`${label('english')} (5)`) && hint.textContent.includes(label('pl')) && !RAW.test(hint.textContent), hint.textContent);
+    for (const name of ['unsure', 'different', 'unknown']) { choose(name, 'english'); }
+    assert.ok(hint.textContent.includes(counted('english', 5)) && hint.textContent.includes(label('pl')) && !RAW.test(hint.textContent), hint.textContent);
 
     // The check answers in the same words. The list then belongs to the folder that was checked.
     const before = requests.length;
     await context.startVoicelab();
     const box = document.getElementById('vl-preflight').innerHTML;
     assert.ok(text(box).includes('labelled/book.zip') && !RAW.test(text(box)), text(box));
+    assert.ok(text(box).includes(counted('pl', 1)), 'the check names the languages: ' + text(box));
     assert.ok(requests.length > before, 'open questions are listed again');
     await new Promise(resolve => setImmediate(resolve));
 
@@ -128,16 +136,17 @@ const plain = value => JSON.parse(JSON.stringify(value ?? null));
 
     // A choice belongs to its folder, even when another folder has a ZIP of the same name.
     await context.voicelabInspect();
-    context.onVoicelabDatasetLanguage('unsure/book.zip', 'japanese');
+    choose('unsure', 'japanese');
     folder.value = '/other';
     assert.strictEqual(context.getVoicelabRequest().dataset_languages, undefined);
     await context.voicelabInspect();
     assert.strictEqual(context.getVoicelabRequest().dataset_languages, undefined);
-    assert.ok(!/value="japanese" selected/.test(rowOf('unsure')));
+    assert.strictEqual(selectOf('unsure').value, '');
 
     // Training tab: the language comes from the dataset, a choice counts for that dataset only.
-    dataset.value = ''; language.value = '';
+    dataset.value = 'polish'; language.value = ''; trainHint.textContent = '';
     await context.loadLoraDatasets();
+    assert.ok(trainHint.textContent.includes(label('pl')), 'a dataset that was selected before the list came');
     const pick = name => { dataset.value = name; dataset.onchange(); };
     pick('polish');
     assert.ok(trainHint.textContent.includes(label('pl')) && !RAW.test(trainHint.textContent));

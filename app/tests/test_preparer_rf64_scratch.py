@@ -1,12 +1,17 @@
 """Tests for >24h 51m (>4 GiB) 24 kHz scratch WAV RF64 handling (#3945)."""
 
+import contextlib
 import hashlib
 import importlib.util
+import json
+import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 import librosa
@@ -210,6 +215,141 @@ class PreparerRF64ScratchTests(unittest.TestCase):
             before_sha = hashlib.sha256(normal.read_bytes()).hexdigest()
             self.assertFalse(p.ensure_readable_scratch_wav(str(normal), max_bytes=200000))
             self.assertEqual(before_sha, hashlib.sha256(normal.read_bytes()).hexdigest())
+
+    def test_only_a_header_that_hides_audio_is_repaired(self):
+        p = self.preparer
+        pcm = (_make_distinct_pcm() * 32767).astype("<i2").tobytes()
+        full = len(pcm)
+        tag = b"LIST" + struct.pack("<I", 26) + b"INFOISFT" + struct.pack("<I", 14) + b"Lavf61.1.100\0\0"
+
+        def write(path, claimed, riff_size, tail=b""):
+            path.write_bytes(b"RIFF" + struct.pack("<I", riff_size & 0xFFFFFFFF) + b"WAVEfmt "
+                             + struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16)
+                             + b"data" + struct.pack("<I", claimed & 0xFFFFFFFF) + pcm + tail)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scratch.wav"
+            for name, claimed, riff_size, tail, is_cut in (
+                ("good", full, full + 36, b"", False),
+                ("good with ffmpeg's tag", full, full + 36 + len(tag), tag, False),
+                ("ffmpeg could not write the size", -1, -1, b"", False),
+                ("stopped while writing", 2 * full, 2 * full + 36, b"", False),
+                ("wrapped at 4 GiB", full // 4, full // 4 + 36, b"", True),
+                ("size never written", 0, 36, b"", True),
+            ):
+                with self.subTest(name):
+                    write(path, claimed, riff_size, tail)
+                    before = path.read_bytes()
+                    self.assertEqual(is_cut, p.is_scratch_wav_cut(path))
+                    self.assertEqual(is_cut, p.ensure_readable_scratch_wav(str(path)))
+                    self.assertEqual(not is_cut, before == path.read_bytes())
+                    self.assertEqual(48000, sf.info(str(path)).frames)
+
+            # The disk is full while the header is repaired: the old file stays, and no half file is left.
+            write(path, full // 4, full // 4 + 36)
+            before = path.read_bytes()
+
+            def stop_half_way(command, **_options):
+                Path(command[-1]).write_bytes(b"half")
+                raise subprocess.CalledProcessError(1, command)
+
+            with patch.object(p.subprocess, "run", side_effect=stop_half_way), \
+                 self.assertRaises(subprocess.CalledProcessError):
+                p.ensure_readable_scratch_wav(str(path))
+            self.assertEqual((before, ["scratch.wav"]), (path.read_bytes(), os.listdir(tmp)))
+
+    def test_a_decoder_that_wrapped_the_size_is_repaired_right_away(self):
+        """The source's header can lie about its length, so RF64 is not always chosen before decoding."""
+        p = self.preparer
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "src.wav")
+            sf.write(str(source), _make_distinct_pcm(), 24000, subtype="PCM_16")
+            scratch = Path(tmp, "scratch.wav")
+            audio_16k = p.decode_audio_to_asr_streams(str(source), str(scratch), str(Path(tmp, "asr.f32")),
+                                                      max_riff_bytes=32000)
+            audio_16k._mmap.close()
+            self.assertEqual(("RF64", 48000), (sf.info(str(scratch)).format, sf.info(str(scratch)).frames))
+            p._ffmpeg_decode_to_wav(str(source), str(scratch), 24000, max_riff_bytes=32000)
+            self.assertEqual(("RF64", 48000), (sf.info(str(scratch)).format, sf.info(str(scratch)).frames))
+
+
+class LongBookPhaseTests(unittest.TestCase):
+    """Run the Preparer's two phases on a short file. The size limit is lowered to one second."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.preparer = _load_script("rf64_phase_preparer", "alexandria_preparer_rocm_compatible.py")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        self.scratch = Path("dataset_temp", "audio_24k_scratch.wav")
+
+    def run_phase(self, phase, audio, *options, long_after=1.0, language="ja"):
+        """Return the scratch files annotation got and the languages it and the ZIP writer were told."""
+        p = self.preparer
+        needs_rf64 = p._scratch_wav_needs_rf64
+        seen = []
+
+        def annotate(_words, _model, _chunk, scratch, **settings):
+            seen.append((sf.info(str(scratch)).format, sf.info(str(scratch)).frames, settings["language"]))
+            return []
+
+        words = [{"word": "はい", "start": 0.0, "end": 0.5, "confidence": 1.0}]
+        with contextlib.ExitStack() as patches:
+            for name, value in {
+                "LLAMA_CPP_AVAILABLE": True, "acquire_run_lock": lambda *_a, **_k: 1,
+                "ensure_preparer_logging": lambda *_a, **_k: "fixture.log", "clear_vram": lambda *_a, **_k: None,
+                "_lazy_import_torch": lambda: None, "log_torch_info": lambda *_a: None,
+                "resolve_cuda_device": lambda *_a, **_k: "cpu", "annotate_chunks": annotate,
+                "choose_and_transcribe": lambda *_a, **_k: (words, language),
+                "_create_zip_dataset": lambda *_a, **settings: seen.append(settings["language"]),
+                "_scratch_wav_needs_rf64": lambda *a, **k: needs_rf64(*a, **{**k, "max_bytes": long_after * 48000}),
+            }.items():
+                patches.enter_context(patch.object(p, name, value))
+            Path("model.gguf").write_bytes(b"fixture")
+            patches.enter_context(patch.object(sys, "argv", [
+                "preparer", "--audio", str(audio), "--model", "model.gguf", "--output", "out.zip", "--phase", phase, *options]))
+            self.assertEqual(0, p.main())
+        return seen
+
+    def write_audio(self, name):
+        sf.write("plain.wav", _make_distinct_pcm(), 24000, subtype="PCM_16")
+        if name != "plain.wav":
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "plain.wav", name], check=True)
+        return Path(name)
+
+    def test_both_phases_keep_the_end_of_a_long_book_and_pass_its_language_on(self):
+        for name in ("plain.wav", "book.m4a"):  # read by librosa, and by ffmpeg
+            for long_after, expected in ((1.0, "RF64"), (10.0, "WAV")):
+                for scratch_is_lost in (False, True):
+                    with self.subTest(name, expected=expected, scratch_is_lost=scratch_is_lost):
+                        audio = self.write_audio(name)
+                        self.run_phase("asr", audio, "--force", long_after=long_after)
+                        self.assertEqual(expected, sf.info(str(self.scratch)).format)
+                        if scratch_is_lost:
+                            self.scratch.unlink()
+                        (container, frames, language), zip_language = self.run_phase(
+                            "annotate", audio, "--resume", long_after=long_after)
+                        self.assertEqual((expected, "ja", "ja"), (container, language, zip_language))
+                        self.assertGreaterEqual(frames, 47000)
+
+    def test_a_run_from_before_the_update_decodes_its_cut_scratch_file_again(self):
+        audio = self.write_audio("book.m4a")
+        self.run_phase("asr", audio, "--force")
+        # What main left behind for a book over 24 h 51 min: a wrapped size, recorded as complete.
+        _write_wrong_size_riff_wav(self.scratch, _make_distinct_pcm())
+        manifest_path = Path("dataset_temp", ".run_manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.preparer.mark_artifact_complete("dataset_temp", manifest["identity"], "scratch", str(self.scratch))
+        self.assertEqual(6000, sf.info(str(self.scratch)).frames)
+        with self.assertLogs("alexandria", "WARNING") as logs:
+            (container, frames, _language), _zip = self.run_phase("annotate", audio, "--resume")
+        self.assertIn("loses its end; decoding it again", "\n".join(logs.output))
+        self.assertEqual("RF64", container)
+        self.assertGreaterEqual(frames, 47000)
 
 
 if __name__ == "__main__":

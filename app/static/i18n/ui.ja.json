@@ -6879,5 +6879,6 @@
   "voicelab.language.trained": "音声は学習済みです: {language}。もう一度学習するには、この音声を削除してください。",
   "voicelab.language.own": "データセットの言語: {language}",
   "voicelab.language.open": "選択してください: {problem}",
+  "voicelab.language.with-detail": "{label}（{count}）",
   "voicelab.language.for-dataset": "{dataset} の言語"
 }

@@ -6486,6 +6486,7 @@
   "voicelab.language.open": "Choose: {problem}",
   "voicelab.language.own": "From the dataset: {language}",
   "voicelab.language.trained": "Voice already trained: {language}. Delete the voice to train it again.",
+  "voicelab.language.with-detail": "{label} ({count})",
   "voicelab.logs.full": "Full log",
   "voicelab.logs.full.title": "Download the complete Voice Lab log",
   "voicelab.logs.title": "Voice Lab Logs",
