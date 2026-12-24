@@ -43,7 +43,10 @@ class LoraWorkerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(tick.is_set(),'list scan starved heartbeat')
                 await pulse
                 self.assertTrue(result)
-                if route==lora.lora_list_datasets:self.assertEqual([{'dataset_id':'book','sample_count':2}],result)
+                if route==lora.lora_list_datasets:
+                    self.assertEqual([{'dataset_id':'book','sample_count':2}],
+                                     [{'dataset_id':row['dataset_id'],'sample_count':row['sample_count']} for row in result])
+                    self.assertEqual('uncertain',result[0]['language_source'])
                 else:self.assertEqual(('voice',True),(result[0]['id'],result[0]['favorite']))
             self.assertTrue(observed);self.assertNotIn(main_thread,observed)
 
