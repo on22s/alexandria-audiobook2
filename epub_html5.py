@@ -35,9 +35,10 @@ XHTML_NS = "http://www.w3.org/1999/xhtml"
 SVG_NS = "http://www.w3.org/2000/svg"
 MATH_NS = "http://www.w3.org/1998/Math/MathML"
 
+INSTALL_SELECTOLAX_COMMAND = "pip install selectolax==1.0.2"
 INSTALL_SELECTOLAX_HINT = (
     "Install selectolax==1.0.2 "
-    "(uv pip install -r app/requirements.txt or pip install selectolax==1.0.2)."
+    f"(uv pip install -r app/requirements.txt or {INSTALL_SELECTOLAX_COMMAND})."
 )
 
 # HTML5 opens these again in every later paragraph until their end tag comes.
@@ -93,7 +94,7 @@ class _OldReading(al.HtmlFlowParser):
         self.ids = Counter()
         self.xhtml = b""
         self._self_closed = []  # (end offset, tag)
-        self._unclosed = self._reopened = 0
+        self._unclosed = self._reopened = self._moved = self._copied = 0
 
     def parse_starttag(self, i):
         end = super().parse_starttag(i)
@@ -129,7 +130,14 @@ class _OldReading(al.HtmlFlowParser):
     def on_text(self, data):
         super().on_text(data)
         if self.cdata_elem not in al.HTML_SKIPPED_TAGS:
-            self.shown.append(data)
+            self.shown.append(_get_xml_text(data))
+
+    def handle_data(self, data):
+        # The library moves text out of a table, and copies all of it again for each new piece.
+        if self._open and self._open[-1] in self._TABLE_PARTS and data.strip("\t\n\f\r "):
+            self._moved += len(data)
+            self._copied += self._moved
+        super().handle_data(data)
 
     def close(self):
         # Python 3.10.11 reads a tag that the end of the file cuts as text.
@@ -142,6 +150,8 @@ class _OldReading(al.HtmlFlowParser):
             raise ValueError(f"<{self.cdata_elem}> has no end tag")
         if self._reopened > 100_000 + len(markup):
             raise ValueError("too many unclosed formatting tags")
+        if self._copied > 100_000_000:
+            raise ValueError("a table has too much text outside its cells")
         # HTML5 ignores the slash of <script src="x"/>, and the rest of the
         # chapter would be a script. A book that writes this means an empty tag.
         parts, start = [], 0
@@ -209,7 +219,8 @@ def _get_xhtml(root, ids, get_stylesheet):
         declared = f' xmlns="{namespace}"' if namespace != scope else ""
         if scope is None:
             declared += _XML_PREFIXES
-        pause = _PAUSE if foreign or tag in _PAUSE_TAGS else ""
+        # Nobody hears a pause in a hidden element. Labels of a graphic get a space.
+        pause = "" if silent else _PAUSE if tag in _PAUSE_TAGS else " " if foreign else ""
         shown.append(pause)
         parts.append(f"<{name}{declared}" + "".join(
             f' {key}="{escape(_get_xml_text(value))}"' for key, value in attributes.items()))

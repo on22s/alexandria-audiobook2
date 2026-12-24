@@ -142,8 +142,12 @@ class OlderReaderTests(unittest.TestCase):
                 self.assertEqual(1, len(lines), lines)
                 self.assertEqual(lines[0] + " (3 chapters)", notice["readaloud_warning"])
                 self.assertIn(self.HINT, notice["readaloud_warning"])
-                # The page shows its own text for a key that it knows.
                 self.assertNotIn("readaloud_warning_key", notice)
+                # The page writes the sentence in the language of the app.
+                reader = notice["html_reader_warning"]
+                self.assertEqual((3, "OEBPS/ch1.xhtml"), (reader["count"], reader["resource"]))
+                self.assertIn(reader["command"], self.HINT)
+                self.assertTrue(reader["command"])
 
     def test_the_import_result_keeps_the_other_warnings(self):
         nav = ('<?xml version="1.0" encoding="GBK"?><html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc">'
@@ -155,7 +159,11 @@ class OlderReaderTests(unittest.TestCase):
         with patch.object(epub_html5, "SELECTOLAX_AVAILABLE", False), _fresh_warnings() as lines:
             after = extract_epub_text("t.epub", **options)[1]
         self.assertEqual(f"{before['readaloud_warning']} {lines[0]}", after["readaloud_warning"])
-        self.assertFalse({"readaloud_warning_key", "ambiguous_navigation_encoding"} & set(after))
+        self.assertEqual(before["readaloud_warning_key"], after["readaloud_warning_key"])
+        raw = make_epub("", raw_document="<html><body><td>One.</td><td>Two.</td></body></html>", media_type=HTML)
+        with _fresh_warnings():
+            notice = extract_epub_text("t.epub", archive_bytes=raw, include_navigation_only=True)[1]
+        self.assertEqual({"count": 1, "resource": "OEBPS/ch1.xhtml", "command": ""}, notice["html_reader_warning"])
 
     def test_a_package_that_does_not_load_names_the_reason(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -167,8 +175,12 @@ class OlderReaderTests(unittest.TestCase):
             paths = os.pathsep.join([folder, str(Path(epub_html5.__file__).parent)])
             result = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
                                     capture_output=True, text=True, check=True, timeout=60)
+            package.joinpath("lexbor.py").unlink()
+            missing = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": paths},
+                                     capture_output=True, text=True, check=True, timeout=60)
         self.assertIn("selectolax does not load (DLL load failed);", result.stdout)
         self.assertIn(self.HINT, result.stdout)
+        self.assertIn("selectolax is not installed;", missing.stdout)
 
     def test_a_fault_in_the_first_build_is_logged_and_the_book_still_exports(self):
         raw = make_epub("<p title='a\x01b'>One.</p>", media_type=HTML)
@@ -178,6 +190,8 @@ class OlderReaderTests(unittest.TestCase):
             tries.side_effect = lambda **options: build(**options) if tries.call_count > 1 else {}["fault"]
             _build(raw, ["One."])
         self.assertIn("KeyError: 'fault'", logs.output[0])
+        with self.assertNoLogs("AlexandriaUI", "WARNING"), self.assertRaises(ValueError):
+            _build(raw, ["Two."])  # a script that does not fit is no fault
 
     def test_a_refused_export_names_the_package(self):
         raw = make_epub("", raw_document="<html><body><p>One.<p>Two.", media_type=HTML)
@@ -283,13 +297,29 @@ class OldScriptAndDamagedPageTests(unittest.TestCase):
                 ("<table><tr><td><h1>Part</h1></td></tr>", "Part"),
                 ("<table><tr><td>A</td></tr></table><tr><td>Name</td><td>Age</td></tr>", "A Name Age"),
                 ("<tr><td>One.</td><td>Two.</td></tr>", "One. Two."),
-                ("<td>Cell</td>Tail.", "Cell Tail.")):
+                ("<td>Cell</td>Tail.", "Cell Tail."),
+                ("<td><b>Name</b></td><td><b>Age</b></td>", "Name Age"),
+                ("<div><tr>One.</tr><tr>Two.</tr></div>", "One. Two."),
+                ("<select><option>One<br>Two</option></select><td>Name</td><td>Age</td>", "One Two Name Age"),
+                # The readers skip the pause of a hidden element, and an empty graphic has none.
+                ("Name<div hidden>No</div><td>Age</td>", "Name Age"),
+                ("Name<math></math><td>Age</td>", "Name Age"),
+                ("Name<svg></svg><td>Age</td>", "Name Age")):
             with self.subTest(middle), _fresh_warnings() as lines:
                 page = self._page(middle=middle)
                 raw = make_epub("", raw_document=page, media_type=HTML)
                 self.assertEqual(f"Chapter One One fine day. {words} Two came home.", _norm(_import(raw)))
                 self.assertEqual(f"One fine day. {words} Two came home.", _norm(_load_bytes(raw)))
                 self.assertIn("leaves out, joins or moves some of its words", lines[0])
+
+    def test_a_good_page_is_not_taken_for_a_damaged_one(self):
+        for page in ("<html><body><td>Only.</td></body></html>", "<svg><text>One</text><text>Two</text></svg>",
+                     "<p>Up\x01down.</p>", "<p>One\ufffe.</p>", "<select><option>One<option>Two</select>",
+                     "<p>One<hr>Two", "<p hidden>No<p>One", "<table><tr><td>One<td>Two<tr><td>Three</table>",
+                     "<p>\u4f60\u597d\uff0c<ruby>\u6f22<rt>\u304b\u3093<rt>\u3058</ruby>co&shy;op cafe\u0301</p>"):
+            with self.subTest(page):
+                chapter = epub_html5.get_html5_chapter(page.encode(), HTML, "ch1", on_warning=self.fail)
+                self.assertIsNotNone(chapter)
 
     def test_a_script_of_the_old_reading_order_still_exports(self):
         page = self._page(middle="<table><tr><td>Cell.</td></tr>Tail words.</table>")
@@ -701,6 +731,8 @@ class GrowthTests(unittest.TestCase):
         for name, body in (
                 ("unclosed ids", "".join(f'<p><b id="b{i}">w{i}' for i in range(3000))),
                 ("unclosed fonts", "".join(f"<p><font size={i}>w{i}" for i in range(3000))),
+                # Its memory grew with the square of the rows: 1.1 MB took 2 GB.
+                ("rows", "<table>" + "".join(f"<tr>{'word ' * 12}<td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
                 ("attributes", "<p " + " ".join(f'a{i}="1"' for i in range(40000)) + ">w2999"),
                 ("open tags", "<p " * 20000 + ">w2999")):
             raw = make_epub("", raw_document=f"<html><body>{body}</body></html>", media_type=HTML)
@@ -709,7 +741,7 @@ class GrowthTests(unittest.TestCase):
                 self.assertIn("w2999", _import(raw))
                 self.assertIn("w2999", _load_bytes(raw))
                 parse.assert_not_called()
-                self.assertRegex(lines[0], "too many (unclosed formatting tags|attributes)$")
+                self.assertRegex(lines[0], "too (many (unclosed formatting tags|attributes)|much text outside its cells)$")
 
     def test_a_long_book_of_ordinary_pages_goes_to_the_parser(self):
         body = "".join(f'<p class="c" id="p{i}"><b>Word</b> <i>number</i> w{i}.</p>' for i in range(3000))

@@ -155,6 +155,7 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
+import epub_html5
 from epub_html5 import get_html5_chapter
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubNavigationEvidence, _normalize_toc_label, _TITLE_PRESENT_RATIO,
@@ -1583,7 +1584,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
-        reader_warnings = []
+        reader_warnings = {}  # by chapter
         processed_paths = set()
         skipped_paths = {}
         # Text documents declared in the spine, and how many of those are
@@ -1713,7 +1714,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
-            html5 = get_html5_chapter(html_bytes, media_type, href, on_warning=reader_warnings.append)
+            html5 = get_html5_chapter(html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
             try:
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
                     *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
@@ -1860,15 +1861,16 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                  readaloud_warning_key='script.upload.ambiguous-navigation',
                                  readaloud_warning_values={})
     if reader_warnings and (include_navigation_only or include_report):
-        warning = reader_warnings[0]
+        resource, warning = next(iter(reader_warnings.items()))
         if len(reader_warnings) > 1:
             warning += f' ({len(reader_warnings)} chapters)'
         if extracted is None:
             extracted = {}
         extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
-        # Without a key, the page shows this text itself.
-        for key in ('readaloud_warning_key', 'readaloud_warning_values', 'ambiguous_navigation_encoding'):
-            extracted.pop(key, None)
+        # The page writes this sentence in its own language, after any other.
+        extracted['html_reader_warning'] = {
+            'count': len(reader_warnings), 'resource': resource[:480],
+            'command': '' if epub_html5.SELECTOLAX_AVAILABLE else epub_html5.INSTALL_SELECTOLAX_COMMAND}
     if include_navigation_only:
         return text, extracted, navigation_only
     if extracted is not None:
@@ -2994,7 +2996,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "publication_warnings": publication['warnings'] if publication is not None else [],
                 **{key: extraction_report[key] for key in (
                     'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
-                    'ambiguous_navigation_encoding')
+                    'ambiguous_navigation_encoding', 'html_reader_warning')
                     if extraction_report and key in extraction_report},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:

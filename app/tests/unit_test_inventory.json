@@ -7665,6 +7665,7 @@
     , "tests.test_epub_html5_parser.Html5ThreeReaderPropertyTests.test_three_readers_agree_on_spoken_words_for_generated_text_html"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_chapters_own_prefix_neither_refuses_nor_reaches_the_next_book"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_deeply_nested_page_still_exports"
+    , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_good_page_is_not_taken_for_a_damaged_one"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_script_of_the_old_reading_order_still_exports"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_a_self_closed_tag_is_empty_for_every_reader"
     , "tests.test_epub_html5_parser.OldScriptAndDamagedPageTests.test_an_old_script_exports_if_it_stops_fitting_in_a_later_chapter"

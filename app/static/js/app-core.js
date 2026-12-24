@@ -3238,6 +3238,18 @@
             panel.open = false;
         }
         function getReadaloudWarning(upload) {
+            const reader = upload.html_reader_warning;
+            if (!reader) {
+                return getNavigationWarning(upload);
+            }
+            const notice = reader.command
+                ? t('script.upload.html-package-missing', 'The package selectolax is missing or does not load, so the app reads HTML chapters with its older reader. The log names the reason. To install the package, run: {command}', reader)
+                : t('script.upload.html-older-reader', 'The app reads some HTML chapters with its older reader, because the newer one does not keep their words as they are. Chapters: {count}. First: {resource}', reader);
+            // Without another warning, readaloud_warning holds only this sentence in English.
+            const other = upload.readaloud_warning_key || upload.ambiguous_navigation_encoding;
+            return joinUiSentences([other ? getNavigationWarning(upload) : '', notice]);
+        }
+        function getNavigationWarning(upload) {
             if (upload.readaloud_warning_key === 'script.upload.ambiguous-navigation' || upload.ambiguous_navigation_encoding) {
                 const notice = t('script.upload.ambiguous-navigation', 'The EPUB table of contents can be read in two encodings. Check the chapter titles before recording.');
                 if (upload.ambiguous_navigation_encoding) {
