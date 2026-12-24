@@ -3903,7 +3903,7 @@ def main():
                          ("--fallback-model", args.fallback_model),
                          ("--llm-model-path", args.llm_model_path if args.enrich_with_llm else None)):
         if path and not os.path.isfile(path):
-            parser.error(f"{option}: this file does not exist: {path}")
+            refuse(f"{option}: this file does not exist: {path}")
 
     # Auto-derive --output filename from --source metadata when the caller left
     # the default (or another generic placeholder). Pinned names pass through.
