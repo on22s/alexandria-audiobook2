@@ -516,6 +516,16 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
             speaker_mapping={"Alice": "Bob", "Bob": "Alice"},
         )
         self.assertIsNone(planned)
+        # A lasso leading into a cycle (X -> Alice -> Bob -> Alice) is also dropped completely.
+        self.assertEqual({}, publication_chunks._resolve_speaker_mapping(
+            {"X": "Alice", "Alice": "Bob", "Bob": "Alice"},
+        ))
+        # A stub canonical card without a voice must never gain a self-alias cycle from a variant.
+        stub_remapped, _ = review_script._remapped_voice_config(
+            {"Alice": {"speed": 1.2}, "Al": {"alias_of": "Alice", "seed": -1}},
+            {"Al": "Alice"},
+        )
+        self.assertNotIn("alias_of", stub_remapped["Alice"])
 
         # Adjacent Alice + Al coalesce into one chunk -> must reset
         adj_before = [{"speaker": "Alice", "text": "First."}, {"speaker": "Al", "text": "Second."}]
