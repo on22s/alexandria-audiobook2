@@ -130,7 +130,11 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(lora,'LORA_DATASETS_DIR',str(root)), \
                  patch.object(lora.json,'loads',side_effect=paused_loads):
                 result = await self._upload_while_paused(lora.router,'/api/lora/upload_dataset','dataset.zip',document,attempted,release,worker_ids)
-            self.assertEqual({'status':'uploaded','dataset_id':'dataset','sample_count':10,'metadata_count':10},result)
+            self.assertEqual(
+                {'status':'uploaded','dataset_id':'dataset','sample_count':10,'metadata_count':10},
+                {key: result[key] for key in ('status','dataset_id','sample_count','metadata_count')},
+            )
+            self.assertEqual('uncertain', result['language_source'])
             dataset = root/'dataset'
             self.assertEqual(audio,(dataset/'sample.wav').read_bytes())
             self.assertEqual((row+'\n')*10,(dataset/'metadata.jsonl').read_text())

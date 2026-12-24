@@ -12,7 +12,9 @@ import epub_readaloud
 from epub_readaloud import build_epub_readaloud
 from tests.test_epub_readaloud_title_prefix import (
     XHTML_NS, _aligned_rows, _build, _chapter, _make_epub, _script_entries)
+from tests.test_support import keep_html5_helper
 
+setUpModule = keep_html5_helper  # hundreds of books
 MEDIA_TYPES = ('application/xhtml+xml', 'text/html')
 NEW_SCRIPT = ('If an older version of the app imported this book, '
               'you can also import it again and generate a new script.')
@@ -285,7 +287,8 @@ class HiddenTextRefusalTests(unittest.TestCase):
                                wraps=epub_readaloud.get_xhtml_segments) as read:
             refusal = _get_refusal(raw, ['One.', 'Two.', 'Three.', 'Secret.', 'Four.'], qwen=True)
         self.assertEqual(_whole(4), _split_note(refusal)[1])
-        self.assertEqual([1, 2, 3, 4, 5, 3, 4, 5], [int(re.search(r'ch(\d)', call.args[1])[1]) for call in read.mock_calls])
+        # The book as a browser reads it, then the same book as the older code reads it.
+        self.assertEqual([1, 2, 3, 4, 5, 3, 4, 5] * 2, [int(re.search(r'ch(\d)', call.args[1])[1]) for call in read.mock_calls])
 
     def test_the_note_quotes_both_ends_of_a_long_text(self):
         words = [f'word{letter}' for letter in 'abcdefghijklm']

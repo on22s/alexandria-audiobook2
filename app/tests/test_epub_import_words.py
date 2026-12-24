@@ -16,7 +16,9 @@ from routers.script import extract_epub_text
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import (
     _aligned_rows, _build, _chapter, _clips, _make_epub, _script_entries)
+from tests.test_support import keep_html5_helper
 
+setUpModule = keep_html5_helper  # hundreds of books
 XHTML = 'application/xhtml+xml'
 HTML = 'text/html'
 

@@ -117,6 +117,7 @@ app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close fail
 app/epub_readaloud.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a871 884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719 4893c2885d8ffbe8	Retain the existing loop unpacking.
 app/epub_readaloud.py	B023	17ef71a1af150b48 935054e34e03be59 1f6cefea3892a173 8d42c96e1c01a553 9d8e11539a8572fd	next_id uses counter and assigned only during synchronous sentence and fragment allocation for the current chapter.
 app/epub_readaloud.py	B905	e2a77637f409908e 823717b656b86007 4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
+app/epub_readaloud.py	BLE001	c36b585d56a13400	build_epub_readaloud - Any failure on the converted book falls back to the original book. Cancel passes through.
 app/evaluation_reviews.py	B904	dea1ed892e1c8f48	Preserve exception chains and existing error reporting.
 app/experiments/_ecapa_batch.py	BLE001	1b927228b8847326 c2fbd13e0b2178d7	main - Boundary reports failure or records an unavailable result.
 app/experiments/adapter_listening.py	B905	fd3bdc6ee3b2bf97	Preserve zip truncation until input lengths are checked.
@@ -724,7 +725,7 @@ app/tests/test_editor_speech_verification.py	B023	eb080d038258a3c4 d1bea9b2ad205
 app/tests/test_editor_take_restoration.py	B023	d054f10fe645a340 32c4647d19c7533c	Keep loop closure binding pending a lifetime review.
 app/tests/test_editor_worker_io.py	B023	82b90ec792d468f0 bbe519349065d75c 91d86ad49869c7f4 1bbb30b73151a0c9 92120982bc74f5a1 d12c7a920b09d006 e78c9f346b625795 d4980d28f331bbb6 604ab01c78fb519b ac3764ebb5c86038 2e74172ea1902cb0 cd353681dec1866e 90e8b29562590156 9a0b07db33a403e2 c2487bcad7cbf992 9c87062ebe84136d e4223900c0c4b749	Keep loop closure binding pending a lifetime review.
 app/tests/test_empty_arm_is_not_zero.py	B017	2ab4959f1723f0c3	Keep existing assertion breadth pending fixture review.
-app/tests/test_enricher_cpu_admission.py	B023	f8303d2104802e16 f297d0459c0bfc78	Keep loop closure binding pending a lifetime review.
+app/tests/test_enricher_cpu_admission.py	B023	f297d0459c0bfc78	Keep loop closure binding pending a lifetime review.
 app/tests/test_enricher_gpu_ownership.py	B023	11f1a47bc668a484	Keep loop closure binding pending a lifetime review.
 app/tests/test_epub_extraction_report.py	B007	d90e23f1052cae4d	Retain the existing loop unpacking.
 app/tests/test_epub_hidden_attribute.py	B023	7aa89f8d6f4b90bb 5eb1cba97f6c7b3d 5e571fd50fb6a787 17a1e4e30c7d3169 ff407951647a164d d0d5fa69122d63f2	Keep loop closure binding pending a lifetime review.
@@ -1202,6 +1203,8 @@ app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - 
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.
 app/windows_subprocess_owner.py	B904	252ac8d79cdd7fb0	Preserve exception chains and existing error reporting.
 download_model.py	BLE001	65ad9f5229e37a3e	download_model - Boundary reports failure or records an unavailable result.
+epub_html5.py	BLE001	aa6f50dea909048f	get_chapter - Any failure falls back to the older HTML reader, with a message to the user.
+epub_html5_helper.py	BLE001	67d6c94df6e05aae bed21728f6064ba5	_get_answer and main - The app gets the text of any failure, and reads the page with the older HTML reader.
 fork-adoption-evidence/1710/rocm-20261105/reduce-numeric.py	B905	c063d0db3d764b4a 6c7180546d24d1ad	Preserve zip truncation until input lengths are checked.
 gpu_stats.py	BLE001	83614f8f2289c092	nvidia_smi_utilization - Boundary reports failure or records an unavailable result.
 gpu_stats.py	BLE001	d8c541189ba2a4a7	run_rocm_smi_json - Boundary reports failure or records an unavailable result.

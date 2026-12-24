@@ -846,7 +846,7 @@ def get_chunk_quotations(text, limit):
     def read(text):
         ranges = []
         for start, end in (*spoken_spans(text, "paired_quotes", strip_edges=False),
-                           *get_other_speech_spans(text, "paired_quotes")):
+                           *get_other_speech_spans(text, "paired_quotes", by_shape=False)):
             start -= 1  # the opening mark, or the space after a dash
             while start > 0 and text[start] in HORIZONTAL_SPACE:
                 start -= 1

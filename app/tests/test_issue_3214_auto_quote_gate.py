@@ -1304,16 +1304,30 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_pause_reply(chunk, rows, False, system=system)
 
     def test_attached_narration_after_a_guillemet_pause_still_resumes(self):
-        # #3348: both saved-prefix paths accept a narrated pause that the live gate refuses.
+        # #3908: a standalone forward «…?» pause is now read as spoken speech,
+        # not flipped to reverse guillemets, so the live gate accepts it. A run
+        # saved before that may hold it as narration, and it still resumes (#3348).
         self.params.model_system = False
-        chunks = ["«…?»— Mara", "shut the", "door.", "Rain fell."]
+        fwd_chunks = ["«…?»— Mara", "shut the", "door.", "Rain fell."]
         for kind in ("NARRATOR", "SPOKEN"):
             rows = [{"type": kind, "text": "…?"}, *narrated("— Mara shut the door.")]
-            with self.subTest(kind=kind):
-                self.assert_resume(chunks[:3], None, rows, True)
-        analysis = list(pq.iter_chunk_quote_analyses(chunks))[0]
-        spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
-        self.assertFalse(worker.validate_segment_for_params(chunks[0], spoken, self.params, analysis)["passed"])
+            with self.subTest(case="forward", kind=kind):
+                self.assert_resume(fwd_chunks[:3], None, rows, True)
+        fwd_analysis = list(pq.iter_chunk_quote_analyses(fwd_chunks))[0]
+        fwd_spoken = [{"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
+        self.assertTrue(worker.validate_segment_for_params(fwd_chunks[0], fwd_spoken, self.params, fwd_analysis)["passed"])
+        # #3348: when the chunk really uses reverse guillemets so «…?» is
+        # unverified, both saved-prefix paths still accept a narrated pause
+        # that the live gate refuses.
+        rev_chunks = ["»Ja«, sagte er. «…?»— Mara", "shut the", "door.", "Rain fell."]
+        for kind in ("NARRATOR", "SPOKEN"):
+            rows = [spoken("Ja"), *narrated(", sagte er."), {"type": kind, "text": "…?"},
+                    *narrated("— Mara shut the door.")]
+            with self.subTest(case="reverse_unverified", kind=kind):
+                self.assert_resume(rev_chunks[:3], None, rows, True)
+        rev_analysis = list(pq.iter_chunk_quote_analyses(rev_chunks))[0]
+        rev_spoken = [spoken("Ja"), *narrated(", sagte er."), {"type": "SPOKEN", "text": "…?"}, *narrated("— Mara")]
+        self.assertFalse(worker.validate_segment_for_params(rev_chunks[0], rev_spoken, self.params, rev_analysis)["passed"])
 
     def test_changed_worded_tail_cannot_supply_the_next_pause(self):
         # #3342. Even when the changed mark now matches the pause, it

@@ -101,7 +101,7 @@ def get_batch_registration_entry(models_dir, dataset_id, source):
     if (not isinstance(loss, (int, float))
             or isinstance(loss, bool) or not math.isfinite(loss)):
         raise ValueError('Completed pending adapter lacks recoverable training evidence')
-    return {'id': record['adapter_id'], 'name': dataset_id, 'dataset_id': dataset_id,
+    recovered = {'id': record['adapter_id'], 'name': dataset_id, 'dataset_id': dataset_id,
             'zip_source': record['zip_source'], 'checkpoint_sha256': weights_sha,
             'sample_count': count, 'best_loss': loss, 'final_loss': metadata.get('final_loss'),
             'epochs_run': metadata.get('epochs'), 'epoch_losses': {},
@@ -109,6 +109,11 @@ def get_batch_registration_entry(models_dir, dataset_id, source):
             'target_loss': record['settings'].get('target_loss'), 'created': record['created'],
             'evaluation_candidates': metadata.get('evaluation_candidates', []),
             'evaluation_candidate_skips': metadata.get('evaluation_candidate_skips', [])}
+    if isinstance(metadata.get('language'), str) and metadata['language'].strip():
+        recovered['language'] = metadata['language'].strip()
+    if isinstance(metadata.get('dataset_language'), str) and metadata['dataset_language'].strip():
+        recovered['dataset_language'] = metadata['dataset_language'].strip()
+    return recovered
 
 
 def save_batch_registration_entry(models_dir, dataset_id, entry):

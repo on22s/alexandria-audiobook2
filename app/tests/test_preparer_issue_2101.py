@@ -35,7 +35,7 @@ def run_batch(tasks, outputs, uploads, normcase):
         written.append(cmd[cmd.index("--output") + 1])
         return 0, []
 
-    request = preparer.BatchPreparerRequest(tasks=[
+    request = preparer.BatchPreparerRequest(model="model.gguf", tasks=[
         {"audio_filename": audio, "output_filename": output} for audio, output in tasks
     ])
     with patch.object(preparer, "PREPARER_OUTPUT_DIR", str(outputs)), \

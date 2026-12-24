@@ -46,7 +46,7 @@ class LoraAdapterDirLeak2110Tests(unittest.TestCase):
 
     def _start(self):
         return asyncio.run(lora.lora_start_training(
-            lora.LoraTrainingRequest(name='Voice', dataset_id='book'),
+            lora.LoraTrainingRequest(name='Voice', dataset_id='book', language='english'),
             BackgroundTasks()))
 
     def test_claim_failure_400_removes_reserved_adapter_dir(self):
