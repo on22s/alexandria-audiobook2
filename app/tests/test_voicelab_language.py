@@ -552,9 +552,20 @@ class EvaluateLoraLanguageTests(unittest.TestCase):
             self.assertEqual("pass", en_eval["status"])
             self.assertEqual("english", en_eval["language"])
             self.assertTrue(en_eval["score_comparability"]["comparable_with_prior_english_evaluations"])
-            # Exact English spec hash parity!
+            # Exact literal English probe and spec hash parity with pre-change main!
+            legacy_en_probes = (
+                ("narration", "The ancient library stood quietly beneath a sky filled with stars."),
+                ("dialogue", "I understand the danger, but we cannot abandon them now."),
+            )
+            self.assertEqual(legacy_en_probes, tuple(evaluate_lora.PROBES))
+            self.assertEqual(
+                "5024272c71d667a433ae1b395e5c0d897c0897bd49657de80e2f6b1384a0b3a0",
+                lora_evidence.get_evaluation_spec_sha256(
+                    evaluate_lora.PROBES, evaluate_lora.EVALUATION_SEED, evaluate_lora.THRESHOLDS,
+                ),
+            )
             expected_en_spec = lora_evidence.get_evaluation_spec_sha256(
-                evaluate_lora.PROBES, evaluate_lora.EVALUATION_SEED, evaluate_lora.THRESHOLDS,
+                legacy_en_probes, evaluate_lora.EVALUATION_SEED, evaluate_lora.THRESHOLDS,
                 lora_evidence.get_tts_model_settings({}),
                 serving_identity={"device": "cpu", "dtype": "float32", "merge_mode": "merged", "policy_version": 1},
             )
