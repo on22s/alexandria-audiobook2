@@ -16144,7 +16144,7 @@
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
   ]
   , "test_property_review_keeps_audio": [
-    "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_line_keeps_audio_iff_unique_origin_and_same_sound_text_and_settings"
+    "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
   ]
   , "test_property_shared_voice": [
     "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"

@@ -266,6 +266,15 @@ class DamagedBookTests(LibraryCase):
         self.assertEqual([], answer["current_characters"])
         self.assertEqual(1, len(answer["casts"]))
 
+    def test_half_a_character_in_a_name_of_the_open_book_does_not_stop_the_voices(self):
+        self.write_book({}, ["ANNA"])
+        (self.root / "annotated_script.json").write_bytes(
+            b'[{"speaker": "ANNA", "text": "Hello."}, {"speaker": "Al\\ud800", "text": "Hello."}, {"speaker": "B\\ud83d\\ude00", "text": "Hello."}]')
+        with self.assertLogs("AlexandriaUI", "WARNING") as logs:
+            answer = self.get_answer("GET", "/api/voice_library")
+        self.assertEqual({"ANNA", "B\U0001f600"}, {row["name"] for row in answer["current_characters"]})
+        self.assertIn("Leaving out 1 speaker name(s)", logs.output[0])
+
     def test_valid_surrogate_pair_emoji_speaker_matches_in_bulk(self):
         (self.books / "two.json").write_bytes(b'[{"speaker": "ANNA \\ud83d\\ude00", "text": "Hello."}]')
         answer = self.match("one", "two")
