@@ -16182,6 +16182,14 @@
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
+  , "test_property_spoken_signs": [
+    "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_adding_a_divider_between_paragraphs_preserves_spoken_words_and_pauses"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_no_letter_or_digit_is_lost_or_added"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_no_quadratic_time_on_long_runs"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_ornament_row_alone_gives_only_a_pause"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_same_text_twice_gives_same_result"
+    , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_uses_shared_hypothesis_profile"
+  ]
   , "test_prune_chain": [
     "tests.test_prune_chain.PruneChainTests.test_cached_report_without_metadata_fails_package_and_blocks_training"
     , "tests.test_prune_chain.PruneChainTests.test_control_copy_failure_blocks_training_even_when_pruned_package_succeeds"
