@@ -7,10 +7,10 @@ from pathlib import Path
 from audio_take_history import MAX_AUDIO_BYTES, _open_regular
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import get_tts_model_settings
-from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_generation_inputs,
+from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
-from pronunciation import validate_occurrence_pronunciation_rules
+from pronunciation import OccurrenceAnchorConflict, validate_occurrence_pronunciation_rules
 from speech_text import get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
@@ -52,13 +52,17 @@ def _matches_publication(manager, row, index, voices, proof):
             break
     else:
         return False
-    preparation = get_occurrence_speech_projection(row, index, voices, settings)
-    preparation.pop('context')
     policy = settings.get('synthesis_windows')
-    plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
-    return (plan is not None and plan.text_sha256 == proof['speech_sha256']
-            and get_recovery_digest(preparation) == deps['pronunciation_sha256']
-            and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256'])
+    # A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
+    for contextual_breaks in (True, SIGNS_OF_3768):
+        preparation = get_occurrence_speech_projection(row, index, voices, settings, contextual_breaks)
+        preparation.pop('context')
+        plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
+        if (plan is not None and plan.text_sha256 == proof['speech_sha256']
+                and get_recovery_digest(preparation) == deps['pronunciation_sha256']
+                and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256']):
+            return True
+    return False
 
 
 def _can_keep_row(manager, row, token):
@@ -71,8 +75,15 @@ def _can_keep_row(manager, row, token):
             if 'input_digest' in receipt and receipt['input_digest'] != get_speech_verification_chunk_digest(row):
                 return False
     if row.get('pronunciation_rules') is not None:
-        prepared = get_prelexicon_speech_normalization(row['text'])['text']
-        validate_occurrence_pronunciation_rules(row['pronunciation_rules'], row['uid'], row['text'], prepared)
+        inputs = row['pronunciation_rules'], row['uid'], row['text']
+        try:
+            validate_occurrence_pronunciation_rules(*inputs, get_prelexicon_speech_normalization(row['text'])['text'])
+        except OccurrenceAnchorConflict:
+            if not row.get('audio_path'):
+                raise
+            # A take from before #3831 has its rules on the words of that time.
+            validate_occurrence_pronunciation_rules(
+                *inputs, get_prelexicon_speech_normalization(row['text'], SIGNS_OF_3768)['text'])
     proof = row.get('take_publication')
     if row.get('audio_path') or row.get('status') == 'done' or proof:
         path = Path(manager.root_dir) / row['audio_path']

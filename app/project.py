@@ -28,8 +28,8 @@ from speech_text import get_speech_normalization
 from script_repair import EXPLICIT_SILENCE_MS
 from speech_policy import (get_spoken_symbol, get_spoken_word_text,
                            get_spoken_text_spacing, get_inline_sign_text, get_divider_text,
-                           has_scene_break, has_former_scene_break, is_sentence_terminated,
-                           STOP_MARKS, get_marks_end)
+                           has_scene_break, has_former_scene_break, is_read_as_in_3768, is_sentence_terminated,
+                           STOP_MARKS, SIGNS_OF_3768, get_marks_end)
 from verbalization import (SET_APART_HINT, classify,
                            extract_delivery_cues, is_pictographic_kana,
                            split_bracketed_spans)
@@ -239,11 +239,11 @@ def get_chunk_generation_inputs(chunk):
     return inputs
 
 
-def get_occurrence_speech_projection(chunk, index, voices, model_settings):
+def get_occurrence_speech_projection(chunk, index, voices, model_settings, contextual_breaks=True):
     """Read canonical words and decisions without changing source or loading models."""
     context = get_pronunciation_render_context(voices, chunk, index, model_settings)
     with ensure_occurrence_pronunciation_context(chunk, context):
-        preparation = get_speech_normalization(chunk.get("text", ""))
+        preparation = get_speech_normalization(chunk.get("text", ""), contextual_breaks)
     return {**preparation, "context": context}
 
 
@@ -543,7 +543,8 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
     ``previous_part``, an already prepared copy owned by the caller. The source
     entry is never mutated. Saved chunk matching can opt into the old break
     behavior to keep the stored boundaries and audio: contextual_breaks=False
-    reads every sign as a break, as before #3768.
+    reads every sign as a break, as before #3768, and SIGNS_OF_3768 leaves out
+    the rules that came after it.
     """
     # A run of repeated emoji is a section divider, the same role as a row of
     # box-drawing characters, so it is folded to a scene-break glyph before
@@ -553,7 +554,7 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
     if not coalesce_scene_breaks:
         previous_part = None
     elif contextual_breaks:
-        original_text = get_inline_sign_text(original_text)
+        original_text = get_inline_sign_text(original_text, contextual_breaks)
     if str(get_speaker(entry)).upper() == "NARRATOR" and entry.get("spoken") is True:
         # Annotation can return a chapter heading as the first paragraph of a
         # narrator entry it marked spoken because later paragraphs quote speech
@@ -1082,16 +1083,27 @@ def get_saved_chunk_layouts(script_entries):
     """Grouping parameters for the layouts that a saved book often has, today's first.
 
     Publication and the Editor look for the layout of the saved rows among
-    these: today's, the one before a sign was read in its sentence (#3768), and
-    the one before quotations were kept together (#2491). Every grouping takes
-    seconds for a long novel, so a layout that cannot differ is left out, and
-    older layouts are not tried.
+    these: those of get_sign_readings, today's first, and the one before
+    quotations were kept together (#2491). Every grouping takes seconds for a
+    long novel, so a layout that cannot differ is left out, and older layouts
+    are not tried.
     """
-    former = {"contextual_breaks": False}
-    yield {}
-    if any(has_former_scene_break(str(entry.get("text") or "")) for entry in script_entries):
-        yield former
-    yield {**former, "keep_together": False}
+    yield from get_sign_readings([str(entry.get("text") or "") for entry in script_entries])
+    yield {"contextual_breaks": False, "keep_together": False}
+
+
+def get_sign_readings(texts):
+    """Grouping parameters for each way to read the signs in ``texts``, today's first.
+
+    The others are the one of #3768, before #3831 and the issues after it, and
+    the one before #3768. One that cannot differ from the next is left out.
+    """
+    readings = [{}]
+    if not all(map(is_read_as_in_3768, texts)):
+        readings.append({"contextual_breaks": SIGNS_OF_3768})
+    if any(map(has_former_scene_break, texts)):
+        readings.append({"contextual_breaks": False})
+    return readings
 
 
 def get_chunk_content_key(rows):
@@ -1123,18 +1135,15 @@ def find_stored_chunk_grouping(script_entries, chunks, matches):
     Returns ``(profile, groups)`` or ``(None, None)``.
     """
     texts = [str(entry.get("text") or "") for entry in script_entries]
-    has_former_breaks = any(map(has_former_scene_break, texts))
-    policies = [{}]
-    if has_former_breaks:
-        policies.append({"contextual_breaks": False})
+    policies = readings = get_sign_readings(texts)
     if any(map(has_scene_break, texts)):
-        policies.append({"coalesce_scene_breaks": False})
+        policies = [*readings, {"coalesce_scene_breaks": False}]
     for policy in policies:
         # The content key is invariant across chunk cuts for each scene-break
         # policy. An older policy may leave standalone glyphs in the text.
         for index, profile in enumerate(get_chunk_grouping_profiles(script_entries)):
-            if index and has_former_breaks and not policy:
-                break  # No book has older cuts together with the breaks of #3768.
+            if index and policy in readings[:-1]:
+                break  # No book has older cuts together with a newer reading.
             profile = {**profile, **policy}
             groups = group_into_chunks(script_entries, include_source_indices=True,
                                        **profile)
@@ -1183,8 +1192,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     quotations and after `Bros.` saved before #2491 and #2685, and the chunks
     that start with a leftover stop or hold no letter. contextual_breaks=False
     reproduces the breaks at a drawn dash, a closing italic mark and a sign
-    before a stop saved before #3768. Rebuilds keep the current defaults (see
-    get_chunk_grouping_profiles for the recognition order).
+    before a stop saved before #3768, and SIGNS_OF_3768 those saved before
+    #3831. Rebuilds keep the current defaults (see get_chunk_grouping_profiles
+    for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
