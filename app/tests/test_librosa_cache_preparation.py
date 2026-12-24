@@ -12,9 +12,25 @@ import tempfile
 import unittest
 from unittest import mock
 
+import librosa
+from packaging.version import Version
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import prepare_librosa_cache as preparation
+
+# librosa 1.1.0 replaced pitch._pi_wrapper with NumPy/SciPy and renamed
+# utils.__peak_pick to utils.__peak_pick_greedy, cutting compiled cache files
+# from >60 to 29 while still caching the remaining numba functions used by the app.
+_IS_LIBROSA_V1 = Version(librosa.__version__) >= Version("1.0")
+MIN_CACHE_FILES = 25 if _IS_LIBROSA_V1 else 60
+CHECKED_FUNCTIONS = (
+    ("filters.__window_ss_fill", "utils.__peak_pick_greedy", "utils._cabs2",
+     "utils._localmin", "spectrum.__overlap_add")
+    if _IS_LIBROSA_V1 else
+    ("pitch._pi_wrapper", "utils.__peak_pick", "utils._cabs2", "spectrum.__overlap_add")
+)
+PRIMARY_FUNCTION = "utils.__peak_pick_greedy" if _IS_LIBROSA_V1 else "pitch._pi_wrapper"
 
 # The calls in voice_acoustics.py, voice_analysis.py and tts.mix_to_unison, for both number types.
 APP_WORK = """
@@ -66,7 +82,10 @@ class LibrosaCachePreparationTests(unittest.TestCase):
 
     @staticmethod
     def run_python(cache, *arguments):
-        environment = dict(os.environ, NUMBA_CACHE_DIR=str(cache), PYTHONPATH=str(ROOT / "app"))
+        app_path = str(ROOT / "app")
+        existing = os.environ.get("PYTHONPATH", "")
+        pythonpath = f"{existing}{os.pathsep}{app_path}" if existing else app_path
+        environment = dict(os.environ, NUMBA_CACHE_DIR=str(cache), PYTHONPATH=pythonpath)
         result = subprocess.run([sys.executable, *arguments], env=environment, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, timeout=600)
         return result.returncode, result.stdout
@@ -80,13 +99,13 @@ class LibrosaCachePreparationTests(unittest.TestCase):
         self.assertTrue(self.output[1].endswith("librosa is ready.\n"), self.output[1])
         self.assertNotIn("again", self.output[1])
         before = get_file_contents(self.healthy)
-        self.assertGreater(len(before), 60)
+        self.assertGreater(len(before), MIN_CACHE_FILES)
         code, output = self.run_python(self.healthy, "-c", APP_WORK)
         self.assertEqual(0, code, output)
         self.assertEqual(before, get_file_contents(self.healthy))
 
     def test_every_broken_function_is_noticed(self):
-        for name in ("pitch._pi_wrapper", "utils.__peak_pick", "utils._cabs2", "spectrum.__overlap_add"):
+        for name in CHECKED_FUNCTIONS:
             with self.subTest(name=name):
                 cache = self.get_copy(name)
                 break_function(cache, name)
@@ -95,7 +114,7 @@ class LibrosaCachePreparationTests(unittest.TestCase):
 
     def test_a_broken_cache_is_made_again(self):
         cache = self.get_copy("broken")
-        break_function(cache, "pitch._pi_wrapper")
+        break_function(cache, PRIMARY_FUNCTION)
         self.assertNotEqual(0, self.run_python(cache, "-c", APP_WORK)[0])
         code, output = self.run_python(cache, str(ROOT / "tools" / "prepare_librosa_cache.py"))
         self.assertEqual(0, code, output)
@@ -121,7 +140,7 @@ class LibrosaCachePreparationTests(unittest.TestCase):
 
     def test_an_index_that_cannot_be_read_is_made_again(self):
         cache = self.get_copy("unreadable")
-        next(cache.rglob("pitch._pi_wrapper-*.nbi")).write_bytes(b"")
+        next(cache.rglob(f"{PRIMARY_FUNCTION}-*.nbi")).write_bytes(b"")
         self.assertNotEqual(0, self.run_python(cache, "-c", APP_WORK)[0])
         code, output = self.run_python(cache, str(ROOT / "tools" / "prepare_librosa_cache.py"))
         self.assertEqual(0, code, output)

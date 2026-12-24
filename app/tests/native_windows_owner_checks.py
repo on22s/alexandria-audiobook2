@@ -388,7 +388,7 @@ os._exit(7)
             handles = []
             try:
                 deadline = time.monotonic() + 10
-                while not ready.exists():
+                while not ready.exists() or not ready.stat().st_size:  # The file exists before its text does.
                     if time.monotonic() > deadline:
                         self.fail('controller did not admit its worker')
                     time.sleep(.01)
