@@ -255,6 +255,17 @@ def _main_chain(mapping, start):
         chain.append(current)
 
 
+def _reaches_alias_loop(voices, speaker):
+    """Walk the saved cards by hand, so that a wrong refusal can't prove itself."""
+    name, seen = tts.get_voice_config_key(speaker, voices), set()
+    while name not in seen:
+        seen.add(name)
+        name = voices.get(name, {}).get("alias_of")
+        if name is None:
+            return False
+    return True
+
+
 def _extra_hops_are_fold_only(mapping, start, head_chain, main_chain):
     """True when each head-only hop starts at a spelling main's key cannot find."""
     if main_chain != head_chain[:len(main_chain)] or len(head_chain) <= len(main_chain):
@@ -356,10 +367,30 @@ class DifferentialResolutionTests(unittest.TestCase):
 
 class DifferentialPersonaAndRepairTests(unittest.TestCase):
     @example(config=(
+        {"Jose": {"alias_of": "JOSE", "seed": -1},
+         "JOSE": {"alias_of": "Jose", "seed": -1}},
+        ("Jose",),
+    ))
+    @example(config=(
+        {"AL": {"alias_of": "Jose", "seed": -1},
+         "Jose": {"alias_of": "JOSE", "seed": -1},
+         "JOSE": {"alias_of": "Jose", "seed": -1}},
+        ("Al",),
+    ))
+    @example(config=(
+        {"AL": {"alias_of": "Jose", "seed": -1},
+         "Jose": {"type": "custom", "voice": "Ryan", "seed": -1}},
+        ("Al",),
+    ))
+    @example(config=(
         {"JOSE": {"type": "custom", "voice": "Ryan", "seed": -1},
          "ИВАН\u0301": {"alias_of": "JOSE", "seed": -1},
          "JOSÉ": {"type": "custom", "voice": "Ryan", "seed": -1}},
         ("ИВАН",),
+    ))
+    @example(config=(
+        {"JOSE": {"type": "custom", "voice": "Ryan", "seed": -1}},
+        ("Jos\u00c9",),
     ))
     @given(config=voice_configs())
     def test_persona_selection_gives_every_speaker_a_voice(self, config):
@@ -377,7 +408,13 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
         # that resolves to one (#3414, owner decision 2026-12-17). This is the
         # B3 invariant: a proposal the human-key guard drops must be designed.
         for speaker in speakers:
-            render_target = tts.get_resolved_speaker(speaker, head_config)
+            try:
+                render_target = tts.get_resolved_speaker(speaker, head_config)
+            except tts.VoiceAliasResolutionError:
+                # A pre-existing alias cycle in `voices` is correctly refused at
+                # render time (#3917); persona selection must not introduce one.
+                self.assertTrue(_reaches_alias_loop(voices, speaker), (voices, speakers, speaker))
+                continue
             self.assertTrue(
                 speaker in head_resolved or speaker in head_unique
                 or speaker in voices
@@ -401,6 +438,22 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             self.assertIn(speaker, head_resolved,
                           (voices, speakers, main["unique"], head_unique))
 
+    @example(config=(
+        {"Jose": {"alias_of": "JOSE", "seed": -1},
+         "JOSE": {"alias_of": "Jose", "seed": -1}},
+        ("Jose",),
+    ))
+    @example(config=(
+        {"AL": {"alias_of": "Jose", "seed": -1},
+         "Jose": {"alias_of": "JOSE", "seed": -1},
+         "JOSE": {"alias_of": "Jose", "seed": -1}},
+        ("Al",),
+    ))
+    @example(config=(
+        {"AL": {"alias_of": "Jose", "seed": -1},
+         "Jose": {"type": "custom", "voice": "Ryan", "seed": -1}},
+        ("Al",),
+    ))
     @example(config=(
         {"Jose": {"type": "custom", "voice": "Ryan", "seed": -1},
          "JOSE": {"type": "custom", "voice": "Eric", "seed": -1}},
@@ -433,9 +486,23 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
                                     "alias_of": target}
             head_config[speaker].setdefault("seed", -1)
         for speaker in speakers:
-            head_voice = tts.get_resolved_speaker(speaker, head_config)
+            try:
+                head_voice = tts.get_resolved_speaker(speaker, head_config)
+            except tts.VoiceAliasResolutionError:
+                head_voice = "RAISE VoiceAliasResolutionError"
             main_voice = main_ref.main_tts_resolved(speaker, main["config"])
             if head_voice == main_voice:
+                continue
+            if head_voice == "RAISE VoiceAliasResolutionError":
+                # A folded spelling may reach a pre-existing alias cycle in
+                # `voices` that main's exact lookup never entered (#3917).
+                self.assertTrue(_reaches_alias_loop(voices, speaker), (voices, speakers, speaker))
+                stored = tts.get_voice_config_key(speaker, voices)
+                self.assertNotEqual(speaker, stored, (voices, speakers, speaker))
+                self.assertEqual(get_speaker_identity_key(stored),
+                                 get_speaker_identity_key(speaker),
+                                 (voices, speakers, speaker, stored))
+                self.assertEqual(speaker, main_voice, (voices, speakers, speaker))
                 continue
             if (get_person_key(head_voice) == get_person_key(main_voice)
                     and is_split_person(voices, head_voice)):
