@@ -65,8 +65,8 @@ def get_newest_checks(check_runs, workflow_runs):
     checks = []
     for runs in repeats.values():
         # The job of an older workflow run can start last. The job of the newest workflow run counts too.
-        newest = {"", max(started for _, started, _ in runs), max(run[:2] for run in runs)[1]}
-        checks.extend(check for _, started, check in runs if started in newest)
+        last, newest = max(started for _, started, _ in runs), max(run[:2] for run in runs)
+        checks.extend(check for number, started, check in runs if started in ("", last) or (number, started) == newest)
     # A waiting workflow run has no check runs yet, so it has to count itself. GitHub also requires the newest
     # run of a workflow. A cancelled one has no result and counts only if there is no other.
     latest = {}

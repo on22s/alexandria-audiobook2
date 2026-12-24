@@ -125,6 +125,9 @@ class NewestRunTests(unittest.TestCase):
                              ('neither has a suite', [{**green, 'check_suite': None}, {**red, 'check_suite': None}])):
             with self.subTest(case=case):
                 self.assert_refusals({'t'}, checks, workflow_runs)
+        # Both jobs started in the same second. The red one was run again and is green now.
+        self.assert_refusals(None, [green, {**red, 'started_at': green['started_at']}, make_check('t', 'success', '10:20:00', 1)],
+                             [make_workflow_run(2, 2), make_workflow_run(1, 1)])
 
     def test_the_newest_workflow_run_counts_without_a_newer_check_run(self):
         checks = [make_check('t', 'success', '10:09:00', 1)]
