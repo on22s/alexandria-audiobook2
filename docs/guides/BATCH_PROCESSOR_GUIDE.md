@@ -144,12 +144,12 @@ Quote the folder path if it contains spaces.
 - `audio_files`: one or more audio files to process (space-separated; optional if `--folder` is given).
 
 ### Optional Arguments
-- `--folder DIR`: scan a folder for audio files, sorted alphabetically; can be combined with individually listed files. Use `.wav` files. See [Unsupported Format](#unsupported-format)
+- `--folder DIR`: scan a folder for audio files, sorted alphabetically; can be combined with individually listed files. See [Unsupported Format](#unsupported-format) for the file types
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
 - `--lang CODE` - Language code for transcription (default: en)
-- `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip)
+- `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip), and delete the unfinished work of these files
 - `--skip-disk-check`: bypass batch disk-space admission checks without verifying capacity.
 
 ### Source-Guided Mode (Optional)
@@ -206,9 +206,11 @@ The batch processor supports **two layers of resume**:
 
 **1. File-level skip.** Files whose output zip (`alexandria_dataset_<name>_<id>.zip`) already exists are skipped on subsequent runs.
 
-**2. Mid-file resume** — If a file was interrupted mid-annotation (by Ctrl+C or a crash), the batch processor passes `--resume` to the preparer automatically. The preparer reads its checkpoint and continues from the last completed segment.
+**2. Mid-file resume.** If a file was interrupted mid-annotation (by Ctrl+C or a crash), rerun the same command. The preparer finds its checkpoint and continues from the last completed segment.
 
-The preparer's `.source` marker in `dataset_temp/` ensures we never accidentally resume into a different file's partial work — if the marker doesn't match the current audio file, `dataset_temp/` is wiped and processing starts fresh.
+If a different audio file runs next, the preparer moves the unfinished work to `dataset_temp_kept_...` beside `dataset_temp/`, and the batch goes on. The work continues when the first file runs again with the same settings.
+
+A kept folder uses disk space until its file runs again with the same settings, or until you delete the folder. The batch summary lists each folder with its size. You can delete the folders that you don't need. Only `--force` deletes unfinished work, and only the work of the files in that batch. See [Preparer guide](PREPARER_GUIDE.md#unfinished-work-of-this-book-and-of-other-books).
 
 ```bash
 # First run - processes all 3 files
@@ -450,9 +452,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Use `.wav`. It doesn't have the 10-minute limit.
-- `.mp3`, `.flac`, and `.ogg` work only up to 10 minutes. On a longer file, the preparer stops with "Option ignore_length not found". Convert the file to `.wav` first: `ffmpeg -i input.mp3 output.wav`
-- `.m4a` is not supported. The preparer stops with "Invalid audio file". Convert it to `.wav` in the same way.
+- Use `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac`, or `.ogg`.
+- Convert any other file to `.wav` first: `ffmpeg -i input.aac output.wav`
 
 ### Model Not Found
 ```
@@ -495,7 +496,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Files are picked up alphabetically. The scan picks up `.wav .mp3 .m4a .flac .ogg` files, but only `.wav` works for audiobooks. Convert other files to `.wav` first (for example, `ffmpeg -i input.mp3 output.wav`) and move the originals out of the folder.
+Files are picked up alphabetically. The scan picks up `.wav .mp3 .m4a .m4b .flac .ogg` files.
 
 You can also mix a folder with individually listed files:
 ```bash

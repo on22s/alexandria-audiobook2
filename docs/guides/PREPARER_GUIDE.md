@@ -36,7 +36,7 @@ The output is a `.zip` file that you can feed into Alexandria's LoRA Training ta
 Before running the Preparer, make sure:
 
 1. **You have Pinokio installed** and Alexandria is installed in Pinokio
-2. **You have an audiobook WAV file** — if you have an MP3, convert it to WAV first (you can use an online converter or Audacity)
+2. **You have an audiobook file**: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac`, or `.ogg`
 3. **You have the original book file** (.epub or .txt) — this is optional but highly recommended for better results
 
 ### Step 1: Open a Terminal
@@ -175,8 +175,9 @@ okay — just use the listener-AI's best guess and keep the clip anyway."
 
 ### "I lost track of where it was — start over"
 
-Just don't use `--resume`. Every run starts fresh by default. If the previous
-attempt left junk behind, it gets cleaned up automatically.
+Pass `--force`. It deletes this book's unfinished work and starts from scratch. Without `--force`, the Preparer goes on with the work that it finds.
+
+On the web page, tick **Start over** before you start. It counts for one start.
 
 ### "It crashed three hours in — please pick up where you stopped"
 
@@ -190,6 +191,8 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 Same command, just add `--resume` at the end. It'll skip clips it already
 made and continue from where it left off. (If you used `--source` originally,
 add it here too — must match the original run.)
+
+The Preparer also finds this work without `--resume`. With `--resume`, it stops if this book has no unfinished work.
 
 ## How long does it take?
 
@@ -255,7 +258,7 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ## Command Line Options
 
 ### Required
-- `--audio PATH`: input audio file. Use `.wav`. `.mp3`, `.flac`, and `.ogg` work only up to 10 minutes, and `.m4a` is not supported
+- `--audio PATH`: input audio file: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac`, or `.ogg`. `.m4a` and `.m4b` need `ffprobe`, which comes with ffmpeg
 - `--model PATH` — Primary GGUF model path (required)
 
 ### Optional
@@ -263,7 +266,8 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 - `--chunk-size SECONDS` — Target duration per chunk in seconds (default: `10.0`)
 - `--lang CODE` — Language code for transcription (default: `en`)
 - `--output PATH` — Output ZIP path (default: `alexandria_dataset.zip`)
-- `--resume` — Resume from existing `dataset_temp/` instead of starting over
+- `--resume`: go on with this book's unfinished work, and stop if there is none. Without `--resume`, the run goes on with unfinished work that it finds, or starts from scratch
+- `--force`: delete this book's unfinished work and start from scratch
 - `--skip-annotation` — Reserved; currently rejected because transcription-only export is not implemented
 
 ### LLM Pre-Processing (Enrichment)
@@ -523,13 +527,20 @@ On `--resume`:
 
 **On success**: `dataset_temp/` is deleted after the zip is created.
 
-### Source-file safety check
+### Unfinished work of this book and of other books
 
-A `.source` marker is written into `dataset_temp/` containing the absolute path of the audio file being processed. On `--resume`:
-- If the marker matches the current `--audio` → resume safely.
-- If the marker is missing or points to a different file → **wipe `dataset_temp/` and start fresh** (logged as a warning).
+The file `dataset_temp/.run_manifest.json` records the contents of the audio and source files, and the settings of the run. Each start compares them with the unfinished work on the disk:
+- **Same contents and settings.** The run goes on with that work, also if you renamed or moved the audio file, or changed `--output`, `--summary-output`, `--val-split`, or `--zip-max-files`.
+- **Another book, or other settings.** The Preparer moves the work to `dataset_temp_kept_<id>` beside `dataset_temp/`, and then starts. The work goes on when that book runs again with the same settings.
+- **Files without a readable record.** The Preparer moves them to `dataset_temp_kept_unknown`. It can't go on with them.
 
-This prevents accidental corruption when reusing the working directory for different audiobooks. The batch processor relies on this guarantee to safely pass `--resume` on every retry.
+Only `--force`, or **Start over** on the web page, deletes unfinished work, and only the work of the book that you start.
+
+The web page keeps its work in `app/`. The commands in this guide keep it in the project folder. Each start looks in both places.
+
+A kept folder uses disk space until its book runs again with the same settings, or until you delete the folder. The log shows how much. You can delete the folders of books that you don't need.
+
+The Preparer can't move `dataset_temp/` if it is a link or a drive of its own, or if another program uses it. The run then stops and names the folder.
 
 ## GPU Monitoring
 
@@ -624,13 +635,13 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - Informational warning from PyTorch — AMD ROCm doesn't support that memory optimization. PyTorch falls back to standard allocation. No action needed.
 
-### Resume picked the wrong file
-- The preparer tracks the source via `dataset_temp/.source` marker. Mismatched markers cause `dataset_temp/` to be wiped automatically (with a warning) before fresh processing.
-- If you want to force a fresh start regardless, delete `dataset_temp/` manually or omit `--resume`.
+### The run starts over, or goes on with old work
+- If a run starts over, the log names the folder with the old work and what changed, for example `(min_snr)`. To go on with the old work, use the old settings.
+- To start from scratch, pass `--force`.
 
 ### Out of disk space
-- Check `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav`.
-- Free up space, then rerun with `--resume`.
+- Run `du -sh dataset_temp* app/dataset_temp*`. Delete the `dataset_temp_kept_...` folders of books that you don't need.
+- Free up space, then rerun the same command.
 
 ### Oversized WAV (>4 GiB) — header reports a tiny duration
 Symptom: a multi-GB audiobook WAV reports a duration of a few minutes instead

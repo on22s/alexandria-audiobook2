@@ -36,7 +36,7 @@ La salida es un archivo `.zip` que puedes alimentar a la pestaña LoRA Training 
 Antes de ejecutar el Preparer, asegúrate de que:
 
 1. **Tienes Pinokio instalado** y Alexandria está instalado en Pinokio
-2. **Tienes un archivo WAV de audiolibro**: si tienes un MP3, conviértelo primero a WAV (puedes usar un conversor en línea o Audacity)
+2. **Tienes un archivo de audiolibro**: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`
 3. **Tienes el archivo del libro original** (.epub o .txt): es opcional pero muy recomendable para obtener mejores resultados
 
 ### Paso 1: abre una terminal
@@ -175,8 +175,9 @@ nada: usa la mejor conjetura de la IA que escucha y conserva el clip de todos mo
 
 ### "He perdido la cuenta de por dónde iba: empieza de nuevo"
 
-Simplemente no uses `--resume`. Cada ejecución empieza de cero por defecto. Si el intento
-anterior dejó basura, se limpia automáticamente.
+Pasa `--force`. Borra el trabajo sin terminar de este libro y empieza de cero. Sin `--force`, el Preparer continúa el trabajo que encuentra.
+
+En la página web, marca **Empezar de cero** antes de iniciar. Vale para un solo inicio.
 
 ### "Falló a las tres horas: continúa donde lo dejé"
 
@@ -190,6 +191,8 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 El mismo comando, solo añade `--resume` al final. Se saltará los clips que ya
 creó y continuará donde lo dejó. (Si usaste `--source` originalmente,
 añádelo aquí también: debe coincidir con la ejecución original.)
+
+El Preparer también encuentra este trabajo sin `--resume`. Con `--resume`, se detiene si este libro no tiene trabajo sin terminar.
 
 ## ¿Cuánto tarda?
 
@@ -255,7 +258,7 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 ## Opciones de línea de comandos
 
 ### Obligatorias
-- `--audio PATH`: archivo de audio de entrada. Usa `.wav`. `.mp3`, `.flac` y `.ogg` solo funcionan hasta 10 minutos, y `.m4a` no se admite
+- `--audio PATH`: archivo de audio de entrada: `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`. `.m4a` y `.m4b` necesitan `ffprobe`, que viene con ffmpeg
 - `--model PATH`: ruta al modelo GGUF principal (obligatorio)
 
 ### Opcionales
@@ -263,7 +266,8 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 - `--chunk-size SECONDS`: duración objetivo por fragmento en segundos (por defecto: `10.0`)
 - `--lang CODE`: código de idioma para la transcripción (por defecto: `en`)
 - `--output PATH`: ruta del ZIP de salida (por defecto: `alexandria_dataset.zip`)
-- `--resume`: reanuda desde el `dataset_temp/` existente en lugar de empezar de cero
+- `--resume`: continúa el trabajo sin terminar de este libro y se detiene si no hay ninguno. Sin `--resume`, la ejecución continúa el trabajo sin terminar que encuentra o empieza de cero
+- `--force`: borra el trabajo sin terminar de este libro y empieza de cero
 - `--skip-annotation`: reservado; actualmente se rechaza porque la exportación solo de transcripción no está implementada
 
 ### Preprocesamiento con LLM (Enrichment)
@@ -522,13 +526,20 @@ Con `--resume`:
 
 **Si tiene éxito**: `dataset_temp/` se borra después de crear el zip.
 
-### Comprobación de seguridad del archivo fuente
+### Trabajo sin terminar de este libro y de otros libros
 
-Se escribe un marcador `.source` en `dataset_temp/` que contiene la ruta absoluta del archivo de audio que se está procesando. Con `--resume`:
-- Si el marcador coincide con el `--audio` actual → reanudar con seguridad.
-- Si el marcador falta o apunta a otro archivo → **borrar `dataset_temp/` y empezar de cero** (registrado como advertencia).
+El archivo `dataset_temp/.run_manifest.json` registra el contenido de los archivos de audio y de texto fuente, y la configuración de la ejecución. Cada inicio los compara con el trabajo sin terminar que hay en el disco:
+- **El mismo contenido y la misma configuración.** La ejecución continúa ese trabajo, también si cambiaste el nombre o la ubicación del archivo de audio, o si cambiaste `--output`, `--summary-output`, `--val-split` o `--zip-max-files`.
+- **Otro libro u otra configuración.** El Preparer mueve el trabajo a `dataset_temp_kept_<id>`, junto a `dataset_temp/`, y después empieza. Ese trabajo continúa cuando vuelves a procesar ese libro con la misma configuración.
+- **Archivos sin un registro legible.** El Preparer los mueve a `dataset_temp_kept_unknown`. No puede continuarlos.
 
-Esto evita corrupciones accidentales al reutilizar el directorio de trabajo para audiolibros distintos. El procesador por lotes depende de esta garantía para pasar `--resume` con seguridad en cada reintento.
+Solo `--force`, o **Empezar de cero** en la página web, borra trabajo sin terminar, y solo el del libro que inicias.
+
+La página web guarda su trabajo en `app/`. Los comandos de esta guía lo guardan en la carpeta del proyecto. Cada inicio busca en los dos lugares.
+
+Una carpeta guardada ocupa espacio en disco hasta que vuelves a procesar su libro con la misma configuración o hasta que la borras. El log muestra cuánto. Puedes borrar las carpetas de los libros que no necesites.
+
+El Preparer no puede mover `dataset_temp/` si es un enlace o una unidad propia, o si otro programa la está usando. En ese caso, la ejecución se detiene e indica la carpeta.
 
 ## Monitoreo de la GPU
 
@@ -623,13 +634,13 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - Aviso informativo de PyTorch: AMD ROCm no admite esa optimización de memoria. PyTorch recurre a la asignación estándar. No hace falta hacer nada.
 
-### La reanudación eligió el archivo equivocado
-- El preparer sigue la fuente mediante el marcador `dataset_temp/.source`. Los marcadores que no coinciden hacen que `dataset_temp/` se borre automáticamente (con una advertencia) antes de procesar de cero.
-- Si quieres forzar un inicio limpio de todos modos, borra `dataset_temp/` a mano u omite `--resume`.
+### La ejecución empieza de cero o continúa un trabajo antiguo
+- Si una ejecución empieza de cero, el log indica la carpeta con el trabajo antiguo y lo que cambió, por ejemplo `(min_snr)`. Para continuar el trabajo antiguo, usa la configuración antigua.
+- Para empezar de cero, pasa `--force`.
 
 ### Sin espacio en disco
-- Comprueba con `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav`.
-- Libera espacio y vuelve a ejecutar con `--resume`.
+- Ejecuta `du -sh dataset_temp* app/dataset_temp*`. Borra las carpetas `dataset_temp_kept_...` de los libros que no necesites.
+- Libera espacio y vuelve a ejecutar el mismo comando.
 
 ### WAV sobredimensionado (>4 GiB): la cabecera informa de una duración minúscula
 Síntoma: un WAV de audiolibro de varios GB informa de una duración de unos minutos en lugar

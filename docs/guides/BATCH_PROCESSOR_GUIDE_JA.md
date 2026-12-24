@@ -156,12 +156,12 @@ python alexandria_batch_processor.py \
 
 ### 任意の引数
 
-- `--folder DIR` - フォルダーから音声ファイルを走査し、名前順に並べる。個別に並べたファイルと組み合わせられる。`.wav` ファイルを使う（[非対応の形式](#非対応の形式)を参照）
+- `--folder DIR` - フォルダーから音声ファイルを走査し、名前順に並べる。個別に並べたファイルと組み合わせられる。使えるファイルの種類は[非対応の形式](#非対応の形式)を参照
 - `--model PATH` - 主経路の GGUF モデルファイルのパス（必須、推奨：`Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - `--model` の読み込みに失敗したときの予備の GGUF モデル（例：`Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - チャンクごとの目標の長さ（秒、既定：10.0）
 - `--lang CODE` - 文字起こしの言語コード（既定：en）
-- `--force` - `alexandria_dataset_<name>_<id>.zip` がすでにあってもファイルを再処理する（既定：スキップ）
+- `--force` - `alexandria_dataset_<name>_<id>.zip` がすでにあってもファイルを再処理し（既定：スキップ）、これらのファイルの未完了の作業を削除する
 - `--skip-disk-check` - バッチの空きディスク容量チェックをスキップする（容量は検証しない）
 
 ### ソースに導かれたモード（任意）
@@ -206,9 +206,11 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 **1. ファイル単位のスキップ** — 出力の zip（`alexandria_dataset_<name>_<id>.zip`）がすでにあるファイルは、次の実行でスキップされます。
 
-**2. ファイル内の再開** — ファイルが注釈の途中で中断された（Ctrl+C かクラッシュ）場合、バッチプロセッサーは自動で Preparer に `--resume` を渡します。Preparer はチェックポイントを読み、最後に完了したセグメントから続けます。
+**2. ファイル内の再開** — ファイルが注釈の途中で中断された（Ctrl+C かクラッシュ）場合、同じコマンドを再実行します。Preparer はチェックポイントを見つけ、最後に完了したセグメントから続けます。
 
-Preparer の `dataset_temp/` の `.source` マーカーが、別のファイルの途中の作業に誤って再開しないことを保証します。マーカーが現在の音声ファイルと一致しなければ、`dataset_temp/` は消され、処理は最初から始まります。
+次に別の音声ファイルを処理するとき、Preparer は未完了の作業を `dataset_temp/` の隣の `dataset_temp_kept_...` へ移し、バッチは続きます。元のファイルを同じ設定でもう一度実行すると、作業の続きから始まります。
+
+残したフォルダーは、そのファイルを同じ設定でもう一度実行するか、フォルダーを削除するまで、ディスク容量を使います。バッチのサマリーには、各フォルダーとそのサイズが表示されます。不要なフォルダーは削除できます。未完了の作業を削除するのは `--force` だけです。削除するのは、そのバッチのファイルの作業だけです。[Preparer ガイド](PREPARER_GUIDE_JA.md#この本とほかの本の未完了の作業)を参照してください。
 
 ```bash
 # First run - processes all 3 files
@@ -467,9 +469,8 @@ Error: File not found: audiobook.wav
 Warning: Unsupported format: audiobook.aac
 ```
 
-- `.wav` を使ってください。10 分の制限はありません。
-- `.mp3`、`.flac`、`.ogg` が使えるのは 10 分までです。それより長いファイルでは、Preparer は「Option ignore_length not found」と表示して停止します。先に `.wav` へ変換してください：`ffmpeg -i input.mp3 output.wav`
-- `.m4a` には対応していません。Preparer は「Invalid audio file」と表示して停止します。同じ方法で `.wav` へ変換してください。
+- `.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac`、`.ogg` を使ってください。
+- ほかのファイルは先に `.wav` へ変換してください：`ffmpeg -i input.aac output.wav`
 
 ### モデルが見つからない
 
@@ -514,7 +515,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-ファイルは名前順に取り込まれます。走査の対象は `.wav .mp3 .m4a .flac .ogg` ですが、オーディオブックに使えるのは `.wav` だけです。ほかのファイルは先に `.wav` へ変換し（例：`ffmpeg -i input.mp3 output.wav`）、元のファイルをフォルダーの外へ移してください。
+ファイルは名前順に取り込まれます。走査の対象は `.wav .mp3 .m4a .m4b .flac .ogg` です。
 
 フォルダーと個別に並べたファイルを混ぜることもできます。
 

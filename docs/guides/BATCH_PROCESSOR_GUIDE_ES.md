@@ -144,12 +144,12 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 - `audio_files` - Uno o más archivos de audio a procesar (separados por espacios; opcional si se indica `--folder`)
 
 ### Argumentos opcionales
-- `--folder DIR` - Escanea una carpeta en busca de archivos de audio, ordenados alfabéticamente; se puede combinar con archivos listados individualmente. Usa archivos `.wav`. Consulta [Formato no compatible](#formato-no-compatible)
+- `--folder DIR` - Escanea una carpeta en busca de archivos de audio, ordenados alfabéticamente; se puede combinar con archivos listados individualmente. Consulta los tipos de archivo en [Formato no compatible](#formato-no-compatible)
 - `--model PATH` - Ruta al archivo de modelo GGUF principal (obligatorio, recomendado: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Modelo GGUF de respaldo opcional si `--model` no carga (por ejemplo, `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
 - `--lang CODE` - Código de idioma para la transcripción (por defecto: en)
-- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>_<id>.zip` (por defecto: saltar)
+- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>_<id>.zip` (por defecto: saltar) y borra el trabajo sin terminar de estos archivos
 - `--skip-disk-check` - Omite las comprobaciones de espacio en disco del lote sin verificar la capacidad
 
 ### Modo guiado por la fuente (opcional)
@@ -207,9 +207,11 @@ El procesador por lotes admite **dos capas de reanudación**:
 
 **1. Omisión a nivel de archivo** — Los archivos cuyo zip de salida (`alexandria_dataset_<name>_<id>.zip`) ya existe se saltan en ejecuciones posteriores.
 
-**2. Reanudación a mitad de archivo** — Si un archivo se interrumpió a mitad de anotación (por Ctrl+C o un fallo), el procesador por lotes pasa `--resume` al preparer automáticamente. El preparer lee su punto de control y continúa desde el último segmento completado.
+**2. Reanudación a mitad de archivo** — Si un archivo se interrumpió a mitad de anotación (por Ctrl+C o un fallo), vuelve a ejecutar el mismo comando. El preparer encuentra su punto de control y continúa desde el último segmento completado.
 
-El marcador `.source` del preparer en `dataset_temp/` asegura que nunca reanudemos por error el trabajo parcial de otro archivo: si el marcador no coincide con el archivo de audio actual, se borra `dataset_temp/` y el procesamiento empieza desde cero.
+Si después se procesa otro archivo de audio, el preparer mueve el trabajo sin terminar a `dataset_temp_kept_...`, junto a `dataset_temp/`, y el lote continúa. Ese trabajo continúa cuando vuelves a procesar el primer archivo con la misma configuración.
+
+Una carpeta guardada ocupa espacio en disco hasta que vuelves a procesar su archivo con la misma configuración o hasta que la borras. El resumen del lote muestra cada carpeta con su tamaño. Puedes borrar las carpetas que no necesites. Solo `--force` borra trabajo sin terminar, y solo el de los archivos de ese lote. Consulta la [guía del Preparer](PREPARER_GUIDE_ES.md#trabajo-sin-terminar-de-este-libro-y-de-otros-libros).
 
 ```bash
 # First run - processes all 3 files
@@ -451,9 +453,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Usa `.wav`. No tiene el límite de 10 minutos.
-- `.mp3`, `.flac` y `.ogg` solo funcionan hasta 10 minutos. Con un archivo más largo, el preparer se detiene con "Option ignore_length not found". Conviértelo primero a `.wav`: `ffmpeg -i input.mp3 output.wav`
-- `.m4a` no se admite. El preparer se detiene con "Invalid audio file". Conviértelo a `.wav` de la misma forma.
+- Usa `.wav`, `.mp3`, `.m4a`, `.m4b`, `.flac` u `.ogg`.
+- Convierte primero cualquier otro archivo a `.wav`: `ffmpeg -i input.aac output.wav`
 
 ### Modelo no encontrado
 ```
@@ -496,7 +497,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Los archivos se toman por orden alfabético. El escaneo recoge archivos `.wav .mp3 .m4a .flac .ogg`, pero para audiolibros solo funciona `.wav`. Convierte primero los demás archivos a `.wav` (por ejemplo, `ffmpeg -i input.mp3 output.wav`) y saca los originales de la carpeta.
+Los archivos se toman por orden alfabético. El escaneo recoge archivos `.wav .mp3 .m4a .m4b .flac .ogg`.
 
 También puedes mezclar una carpeta con archivos listados individualmente:
 ```bash

@@ -36,7 +36,7 @@ Preparer 把一本有声书（音频文件）转换成 Alexandria TTS 引擎的�
 运行 Preparer 之前，请确认：
 
 1. **你装了 Pinokio**，并且 Alexandria 是装在 Pinokio 里的
-2. **你有一个有声书 WAV 文件**——如果手上是 MP3，先转成 WAV（可以用在线转换器或 Audacity）
+2. **你有一个有声书文件**——`.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`
 3. **你有原始的书文件**（.epub 或 .txt）——这是可选的，但强烈推荐，效果会好很多
 
 ### 第 1 步：打开终端
@@ -167,7 +167,9 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 
 ### "我搞不清它跑到哪了——重来"
 
-别用 `--resume` 就行。默认每次运行都是从头开始。如果上一次尝试留下了垃圾，会自动清理掉。
+传入 `--force`。它会删除这本书未完成的工作，并从头开始。不加 `--force` 时，Preparer 会继续它找到的工作。
+
+在网页上，请在启动前勾选“重新开始”。它只对这一次启动有效。
 
 ### "它跑了三小时崩了——请从停下的地方接着跑"
 
@@ -179,6 +181,8 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 ```
 
 同样的命令，只是末尾加上 `--resume`。它会跳过已经做好的片段，从停下的地方继续。（如果你当初用了 `--source`，这里也要加上——必须和最初那次运行一致。）
+
+不加 `--resume` 时，Preparer 也会找到这些工作。加上 `--resume` 后，如果这本书没有未完成的工作，它会停止。
 
 ## 要跑多久？
 
@@ -240,7 +244,7 @@ python alexandria_preparer_rocm_compatible.py \
 ## 命令行选项
 
 ### 必填
-- `--audio PATH` —— 输入音频文件。请使用 `.wav`。`.mp3`、`.flac` 和 `.ogg` 只适用于 10 分钟以内的录音，不支持 `.m4a`
+- `--audio PATH` —— 输入音频文件：`.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`。`.m4a` 和 `.m4b` 需要 `ffprobe`（随 ffmpeg 一起安装）
 - `--model PATH` —— 主 GGUF 模型路径（必填）
 
 ### 可选
@@ -248,7 +252,8 @@ python alexandria_preparer_rocm_compatible.py \
 - `--chunk-size SECONDS` —— 每个分块的目标时长，单位秒（默认 `10.0`）
 - `--lang CODE` —— 转写用的语言代码（默认 `en`）
 - `--output PATH` —— 输出 ZIP 路径（默认 `alexandria_dataset.zip`）
-- `--resume` —— 从已有的 `dataset_temp/` 续跑，而不是从头开始
+- `--resume` —— 继续这本书未完成的工作；如果没有，则停止。不加 `--resume` 时，会继续找到的未完成工作，没有时才从头开始
+- `--force` —— 删除这本书未完成的工作，并从头开始
 - `--skip-annotation` —— 保留项；目前会被拒绝，因为只做转写的导出还没实现
 
 ### LLM 预处理（富化）
@@ -465,13 +470,20 @@ Preparer 在处理完一个片段后**立刻**把它的元数据写入 `dataset_
 
 **成功时**：zip 创建完成后删除 `dataset_temp/`。
 
-### 源文件安全检查
+### 这本书和其他书未完成的工作
 
-`dataset_temp/` 里会写入一个 `.source` 标记文件，内容是正在处理的音频文件的绝对路径。`--resume` 时：
-- 标记与当前的 `--audio` 一致 → 安全续跑。
-- 标记缺失或指向另一个文件 → **清空 `dataset_temp/` 并从零开始**（会记一条警告日志）。
+`dataset_temp/.run_manifest.json` 记录音频文件和源文件的内容，以及本次运行的设置。每次启动时，都会把它们与磁盘上未完成的工作进行比较：
+- **内容和设置都相同。** 继续这些工作。即使你重命名或移动了音频文件，或更改了 `--output`、`--summary-output`、`--val-split` 或 `--zip-max-files`，也是如此。
+- **另一本书，或设置不同。** Preparer 把这些工作移到 `dataset_temp/` 旁边的 `dataset_temp_kept_<id>`，然后开始。用相同的设置再次运行那本书时，会继续这些工作。
+- **没有可读记录的文件。** Preparer 把它们移到 `dataset_temp_kept_unknown`，无法继续这些工作。
 
-这能在把同一个工作目录用于不同有声书时防止意外污染。批处理器正是依赖这项保证，才敢在每次重试时安全地传 `--resume`。
+只有 `--force` 或网页上的“重新开始”会删除未完成的工作，而且只删除你启动的那本书的工作。
+
+网页把工作保存在 `app/` 里，本指南中的命令把工作保存在项目文件夹里。每次启动时，两处都会查找。
+
+保留的文件夹会占用磁盘空间，直到那本书用相同的设置再次运行，或你删除该文件夹。日志会显示占用了多少。你可以删除不需要的书的文件夹。
+
+如果 `dataset_temp/` 是链接或单独的驱动器，或者有其他程序正在使用它，Preparer 就无法移动它。这时运行会停止，并指出是哪个文件夹。
 
 ## GPU 监控
 
@@ -566,13 +578,13 @@ Error: Model file not found: ...
 ### `expandable_segments not supported`
 - 来自 PyTorch 的提示性警告——AMD ROCm 不支持那个内存优化。PyTorch 会退回标准分配。不需要处理。
 
-### 续跑选错了文件
-- Preparer 通过 `dataset_temp/.source` 标记跟踪源文件。标记对不上时，会在重新处理之前自动清空 `dataset_temp/`（并给出警告）。
-- 如果你无论如何都想强制从头开始，手动删掉 `dataset_temp/`，或者不加 `--resume`。
+### 运行从头开始，或继续了旧的工作
+- 如果运行从头开始，日志会指出旧工作所在的文件夹以及哪些内容变了，例如 `(min_snr)`。要继续旧的工作，请使用原来的设置。
+- 要从头开始，请传入 `--force`。
 
 ### 磁盘空间不足
-- 用 `du -sh dataset_temp/ dataset_temp/audio_24k_scratch.wav` 检查。
-- 腾出空间，然后用 `--resume` 重跑。
+- 运行 `du -sh dataset_temp* app/dataset_temp*`，并删除不需要的书的 `dataset_temp_kept_...` 文件夹。
+- 腾出空间，然后重新运行同一条命令。
 
 ### 超大 WAV（>4 GiB）——文件头报出的时长很小
 症状：一个几 GB 的有声书 WAV 报出的时长只有几分钟，而不是几小时。启动日志示例：

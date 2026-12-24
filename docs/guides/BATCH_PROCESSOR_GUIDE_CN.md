@@ -144,12 +144,12 @@ python alexandria_batch_processor.py \
 - `audio_files` - 一个或多个要处理的音频文件（空格分隔；如果给了 `--folder` 则可选）
 
 ### 可选参数
-- `--folder DIR` - 扫描文件夹里的音频文件，按字母排序；可以和逐个列出的文件混用。请使用 `.wav` 文件，见[不支持的格式](#不支持的格式)
+- `--folder DIR` - 扫描文件夹里的音频文件，按字母排序；可以和逐个列出的文件混用。可用的文件类型见[不支持的格式](#不支持的格式)
 - `--model PATH` - 主 GGUF 模型文件路径（必填，推荐 `Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - 可选的备用 GGUF 模型，在 `--model` 加载失败时使用（例如 `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - 每个分块的目标时长，单位秒（默认 10.0）
 - `--lang CODE` - 转写用的语言代码（默认 en）
-- `--force` - 即使 `alexandria_dataset_<name>_<id>.zip` 已存在也重新处理（默认跳过）
+- `--force` - 即使 `alexandria_dataset_<name>_<id>.zip` 已存在也重新处理（默认跳过），并删除这些文件未完成的工作
 - `--skip-disk-check` - 跳过批处理磁盘空间准入检查（不校验剩余容量）
 
 ### 源文引导模式（可选）
@@ -193,9 +193,11 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 **1. 文件级跳过**——输出 zip（`alexandria_dataset_<name>_<id>.zip`）已存在的文件，在后续运行中会被跳过。
 
-**2. 文件内续跑**——如果某个文件在标注中途被中断（Ctrl+C 或崩溃），批处理器会自动给 Preparer 传 `--resume`。Preparer 读取自己的检查点，从最后一个完成的片段继续。
+**2. 文件内续跑**——如果某个文件在标注中途被中断（Ctrl+C 或崩溃），请重新运行同一条命令。Preparer 会找到自己的检查点，从最后一个完成的片段继续。
 
-Preparer 在 `dataset_temp/` 里的 `.source` 标记保证我们绝不会误续到另一个文件的部分工作上——如果标记与当前音频文件不符，`dataset_temp/` 会被清空并从头处理。
+如果接下来处理的是另一个音频文件，Preparer 会把未完成的工作移到 `dataset_temp/` 旁边的 `dataset_temp_kept_...`，批处理继续进行。用相同的设置再次运行原来的文件时，会继续这些工作。
+
+保留的文件夹会占用磁盘空间，直到那个文件用相同的设置再次运行，或你删除该文件夹。批处理摘要会列出每个文件夹及其大小。你可以删除不需要的文件夹。只有 `--force` 会删除未完成的工作，而且只删除该批次中的文件的工作。参见 [Preparer 指南](PREPARER_GUIDE_CN.md#这本书和其他书未完成的工作)。
 
 ```bash
 # First run - processes all 3 files
@@ -434,9 +436,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- 请使用 `.wav`：没有 10 分钟的限制。
-- `.mp3`、`.flac` 和 `.ogg` 只适用于 10 分钟以内的录音。文件更长时，Preparer 会报“Option ignore_length not found”并停止。先转成 `.wav`：`ffmpeg -i input.mp3 output.wav`
-- 不支持 `.m4a`：Preparer 会报“Invalid audio file”并停止。用同样的方法转成 `.wav`。
+- 请使用 `.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`。
+- 其他文件先转成 `.wav`：`ffmpeg -i input.aac output.wav`
 
 ### 找不到模型
 ```
@@ -473,7 +474,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-文件按字母顺序取。扫描会选中 `.wav .mp3 .m4a .flac .ogg` 文件，但有声书只能用 `.wav`。其他文件请先转成 `.wav`（例如 `ffmpeg -i input.mp3 output.wav`），并把原文件移出该文件夹。
+文件按字母顺序取。扫描会选中 `.wav .mp3 .m4a .m4b .flac .ogg` 文件。
 
 你也可以把文件夹和逐个列出的文件混用：
 ```bash
