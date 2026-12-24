@@ -318,8 +318,8 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertNotIn('private-host', output.getvalue())
                 self.assertIn(message, output.getvalue())
 
-    def test_refused_model_labels_and_finish_metadata_stay_private(self):
-        name = 'PRIVATE-LABEL'
+    def test_finish_metadata_stays_private_and_only_one_line_names_a_refused_label(self):
+        name = 'PRIVATE-LABEL'      # If the cast is empty, the owner of the book must see who was refused and why (#3974).
         unattested = [{'name': name, 'aliases': ['NARRATOR']}]
         for mode, replies, reason in (
                 ('--incremental', [('[]', 'interrupted:' + name)], 'did not complete'),
@@ -336,7 +336,9 @@ class IncrementalCastTests(unittest.TestCase):
                     self.assertEqual(1, self.run_main(source, out, client, mode, '--source-chars', '4', output=output))
                 self.assertEqual(len(replies), len(client.requests))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
-                self.assertNotIn(name, output.getvalue())
+                lines = [line for line in output.getvalue().splitlines() if name in line]
+                self.assertEqual([f'Left out {name}: the text that the model read does not have this name.'] if reason == 'cast is empty' else [], lines)
+                self.assertNotIn('NARRATOR', output.getvalue())
                 self.assertIn(reason, output.getvalue())
                 self.assertIn(name, private.read_text(encoding='utf8'))
 

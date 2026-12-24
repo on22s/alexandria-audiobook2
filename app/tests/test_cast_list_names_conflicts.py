@@ -76,9 +76,9 @@ class CastAttestationTests(unittest.TestCase):
             dropped)
         self.assertEqual(
             [("ANN", "not attested in source text"),
-             ("AL", "not attested in source text"),
-             ("HE", "not attested in source text"),
-             ("MAIN", "not attested in source text")],
+             ("AL", "only a word with a small letter in source text"),
+             ("HE", "only a word with a small letter in source text"),
+             ("MAIN", "only a word with a small letter in source text")],
             refused)
         # Reuses Pass 2's get_name_attestation_verdict (Russian inflection attested via Pass 2).
         cyrillic_source = "С Александрой поговорили. С Александрой согласились. С Александрой ушли."
@@ -152,19 +152,17 @@ class CastAttestationTests(unittest.TestCase):
         self.assertEqual([("MRS. BROWNE", "not attested in source text")], refused)
 
     def test_unattested_canonical_never_promotes_alias_belonging_to_another_row(self):
-        # Braddocks shape: unattested MRS. BRADDLOCKS must NOT promote BRADDOCKS and merge spouses.
+        # Braddocks shape: unattested MRS. BRADDLOCKS must NOT promote BRADDOCKS and merge spouses. No other row has
+        # ELIZABETH, so she keeps a row of her own (#3974).
         source_text = "Mrs. Braddocks spoke to Henry Braddocks. Elizabeth laughed. Henry laughed. Braddocks nodded."
         reply = [
             {"name": "MRS. BRADDLOCKS", "aliases": ["BRADDOCKS", "ELIZABETH"]},
             {"name": "BRADDOCKS", "aliases": ["HENRY"]},
         ]
         kept, dropped, refused = cast_list.get_cast_attested_in_source(reply, source_text)
-        self.assertEqual([{"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
+        self.assertEqual([{"name": "ELIZABETH", "aliases": []}, {"name": "BRADDOCKS", "aliases": ["HENRY"]}], kept)
         self.assertEqual([("MRS. BRADDLOCKS", "not attested in source text")], refused)
-        self.assertEqual(
-            [("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested"),
-             ("ELIZABETH", "MRS. BRADDLOCKS", "its character's name is not attested")],
-            dropped)
+        self.assertEqual([("BRADDOCKS", "MRS. BRADDLOCKS", "its character's name is not attested")], dropped)
         # Also refuses promotion when the attested alias belongs to an earlier window (prior_keys).
         kept_inc, dropped_inc, refused_inc = cast_list.get_cast_attested_in_source(
             [{"name": "MRS. BRADDLOCKS", "aliases": ["BRADDOCKS"]}],
