@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -54,6 +55,38 @@ def iterate_until_hang(cases):
         yield case
         if time.monotonic() - started >= HANG_SECONDS:
             raise AssertionError(f'{case!r} hung, so the cases after it did not run')
+
+
+def keep_html5_helper():
+    """Read all books of a test module with one HTML helper process. Call it in setUpModule.
+
+    The app starts one for each book, which takes about 0.1 seconds. The tests of
+    the helper itself (test_epub_html5_helper) do not use this.
+    """
+    import epub_html5
+
+    start, kept, lock = epub_html5._Helper, [], threading.Lock()
+
+    class KeptHelper:
+        def __init__(self):
+            if not kept:
+                kept.append(start())
+
+        def get_answer(self, *args):
+            with lock:
+                try:
+                    return kept[0].get_answer(*args)
+                except Exception:
+                    kept.pop().close()
+                    raise
+
+        def close(self):
+            """Keep the process for the next book."""
+
+    patcher = patch.object(epub_html5, '_Helper', KeptHelper)
+    patcher.start()
+    unittest.addModuleCleanup(lambda: [helper.close() for helper in kept])
+    unittest.addModuleCleanup(patcher.stop)
 
 
 @contextmanager

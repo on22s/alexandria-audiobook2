@@ -3998,6 +3998,8 @@
   "script.translated-edition.refresh": "刷新已安装的语言对",
   "script.translated-edition.title": "预览翻译版本（仅为提案）",
   "script.upload.ambiguous-navigation": "EPUB 目录可用两种字符编码读取。请在录音前核对章节标题。",
+  "script.upload.html-older-reader": "部分 HTML 章节使用旧的读取方式读取，因为新的读取方式无法正确读取这些章节。每个章节的原因见日志。章节数：{count}。第一个：{resource}",
+  "script.upload.html-package-missing": "缺少 selectolax 软件包或无法加载，因此应用使用旧的读取方式读取 HTML 章节。原因见日志。如果使用 Pinokio，请先停止应用，再点击 Update。如果使用自己创建的 Python 环境，请在该环境中运行以下命令，然后重新启动应用：{command}",
   "script.upload.label": "选择书籍／小说（文本、Markdown、EPUB 或 DOCX）",
   "setup.audio.batch-group-by-type.help": "按声音类型分组以提高 GPU 效率（禁用顺序执行）",
   "setup.audio.batch-group-by-type.label": "优化批处理顺序",

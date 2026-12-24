@@ -45,6 +45,7 @@ from html import unescape
 import io
 from itertools import pairwise, zip_longest
 import json
+import logging
 import posixpath
 import re
 import zipfile
@@ -77,6 +78,8 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
+from epub_html5 import Html5Reader
+from epub_html5_helper import get_xhtml_stylesheet
 from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
                           UnsafeEpubMember, EpubNavigationEvidence,
                           get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
@@ -152,11 +155,11 @@ _HTML_FOREIGN_NAMES = {name.translate(_ASCII_LOWER): name for name in """
 _BLOCK = HTML_BLOCKS
 _CONTAINER = HTML_CONTAINERS | {"body"}
 _FLOW_BLOCKS = _BLOCK | _CONTAINER
-# Elements whose boundaries #3702 newly separates; kept only as a fallback
-# when exporting a script saved by an older version of the app.
-_LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing'})
-_LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search'})
-_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option'}
+# Elements whose boundaries #3702 and #3951 newly separate; kept only as a
+# fallback when exporting a script saved by an older version of the app.
+_LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing', 'xmp'})
+_LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search', 'dialog', 'optgroup'})
+_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option', 'hr'}
 _LEGACY_BLOCK = _BLOCK - _LEGACY_JOINED_BLOCKS
 _LEGACY_FLOW_BLOCKS = _FLOW_BLOCKS - (_LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS)
 _EXCLUDE = HTML_SKIPPED_TAGS - {"title"}
@@ -500,7 +503,9 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                  "source_version": major, "omitted_navigation": omitted_navigation})
 
 
-def _is_xhtml_break(tag, excluded_tags):
+def _is_xhtml_break(tag, excluded_tags, *, legacy_joined=False):
+    if not legacy_joined and _namespace(tag) == XHTML_NS and _flow_name(tag, excluded_tags) == 'hr':
+        return True
     if excluded_tags is _EXCLUDE_METADATA:
         return _flow_name(tag, excluded_tags) == 'br'
     return (excluded_tags in (_XHTML_EXCLUDE, _XHTML_BODY_EXCLUDE)
@@ -532,7 +537,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                 tag = _flow_name(child.tag, excluded)
                 block = tag in flow_blocks
                 option_sep = not legacy_joined and tag == 'option'
-                if block or option_sep or _is_xhtml_break(child.tag, excluded):
+                if block or option_sep or _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined):
                     yield " "
                 if tag == RUBY_TAG:
                     space, spoken = labels.consume_ruby(
@@ -2735,7 +2740,8 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
             elif _is_textless_element(child):
                 if not in_ruby and (excluded is _XHTML_BODY_EXCLUDE or excluded is _EXCLUDE_METADATA):
                     mark_empty_boundaries(child, depth + 1)
-                kind = "break" if _is_xhtml_break(child.tag, excluded) else "atom"
+                kind = ("break" if _is_xhtml_break(child.tag, excluded, legacy_joined=legacy_joined)
+                        else "atom")
                 events.append((kind, child))
             else:
                 # Keep every source character for cloning, but let only
@@ -2953,7 +2959,7 @@ _SPAN_SPLIT_TAGS = {'div', 'section', 'article', 'main', 'aside', 'blockquote'}
 # Containers whose content model accepts a <div> wrapper.
 _SPAN_WRAP_PARENT_TAGS = {'body', 'div', 'section', 'article', 'main', 'header', 'footer',
                           'aside', 'blockquote', 'figure', 'nav', 'fieldset',
-                          'center', 'details', 'form', 'search'}
+                          'center', 'details', 'form', 'search', 'dialog'}
 
 
 def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTML_EXCLUDE):
@@ -4547,11 +4553,112 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
                     refuse(f"{path} references {resolved}")
 
 
-def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
-                         cancel_check=None, aligned_rows=None, source_normalizations=None):
+def _get_clearer_refusal(refusal, older):
+    """Return the refusal of the new or of the older reading that helps the user more."""
+    # Where only the old word breaks stop the new reading, the old
+    # reading goes on to the place that really differs.
+    # Only the old reading can match hidden words that are glued too.
+    if (_JOINED_WORDS_NOTE in str(refusal)
+            or _HIDDEN_WORDS_NOTE in str(older) and _HIDDEN_WORDS_NOTE not in str(refusal)):
+        return older
+    return refusal
+
+
+def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
+    """Return the book with its HTML chapters as XHTML, or None if it has none."""
+    opf_path, package, namespace, _manifest, spine, _meta = get_spine_documents(archive_bytes)
+    items = {item.get('id'): item for item in package.iter(namespace + 'item')}
+    buffer = io.BytesIO(archive_bytes)
+    written, stylesheets = {}, {}
+    with zipfile.ZipFile(buffer, 'a') as archive, Html5Reader() as html5_reader:
+        member_index = _get_archive_member_index(archive.infolist())
+        read = partial(_read_archive_member_bounded, archive, member_index=member_index)
+
+        def get_stylesheet(chapter_dir, href):
+            # A name in capitals selects nothing in XHTML. Other chapters may
+            # use the stylesheet as it is, so link to a copy (#3651).
+            try:
+                parsed = split_epub_href(href.strip())
+                if parsed is None:
+                    return href
+                path = _resolve_uri_path(parsed.path, chapter_dir, 'stylesheet link')
+                if path not in stylesheets:
+                    css = read(path, _get_retained_xml_limit()).decode('utf-8-sig')
+                    copy = get_xhtml_stylesheet(css)
+                    stylesheets[path] = path
+                    if copy != css:
+                        stylesheets[path] = _stepped_path(path, {*member_index, *written})
+                        written[stylesheets[path]] = copy.encode('utf-8')
+                        item_id = _fresh_id(items, 'aa2-css')
+                        items[item_id] = ET.SubElement(package.find(namespace + 'manifest'), namespace + 'item', {
+                            'id': item_id, 'media-type': 'text/css',
+                            'href': _relative_to_opf(stylesheets[path], _opf_dir(opf_path))})
+            except (KeyError, ValueError):
+                return href
+            return href if stylesheets[path] == path else _encode_uri_path(
+                posixpath.relpath(stylesheets[path], chapter_dir or '.'))
+
+        for item in spine:
+            _ensure_not_cancelled(cancel_check)
+            path = item['path']
+            if item['linear'] is False:
+                continue
+            chapter = html5_reader.get_chapter(
+                read(path, MAX_EPUB_READALOUD_XML_BYTES), item['media_type'], path, on_warning=on_warning,
+                get_stylesheet=partial(get_stylesheet, posixpath.dirname(path)))
+            if chapter is not None:
+                written[path] = chapter.xhtml
+                items[item['idref']].set('media-type', XHTML_MEDIA_TYPE)
+        if not written:
+            return None
+        written[opf_path] = ET.tostring(package, encoding='utf-8', xml_declaration=True)
+        for path, data in written.items():
+            if path in member_index:
+                archive.filelist.remove(archive.NameToInfo.pop(path))
+            archive.writestr(path, data)
+    return buffer.getvalue()
+
+
+def build_epub_readaloud(*, retained_epub_bytes, cancel_check=None, **options):
     """Build a source-preserving EPUB 3 read-aloud archive.
 
     retained_epub_bytes: exact bytes from the upload retention.
+    The other arguments and the result: see :func:`_build_epub_readaloud`.
+
+    ``text/html`` chapters are read as a browser reads them. An older script,
+    or one made without the HTML parser, can have the words of the older
+    reading, so a book that does not fit is read again as it is.
+    """
+    build = partial(_build_epub_readaloud, cancel_check=cancel_check, **options)
+    book, refusal, warnings = None, None, []
+    try:
+        book = _get_xhtml_book(retained_epub_bytes, cancel_check, warnings.append)
+        if book is not None:
+            epub_bytes, report = build(retained_epub_bytes=book)
+            report['source_sha256'] = hashlib.sha256(retained_epub_bytes).hexdigest()
+            return epub_bytes, report
+    except _ExportCancelledError:
+        raise
+    except Exception as error:
+        refusal = error
+        if not isinstance(error, ValueError):  # a fault of the app, and not a book that does not fit
+            logging.getLogger("AlexandriaUI").warning("The export reads the HTML chapters as they are.", exc_info=error)
+    try:
+        return build(retained_epub_bytes=retained_epub_bytes)
+    except _ExportCancelledError:
+        raise
+    except ValueError as error:
+        if isinstance(refusal, ValueError) and book is not None:
+            error = _get_clearer_refusal(refusal, error)
+        if warnings:
+            error.args = (f'{error} ({warnings[0]})',)
+        raise error from None
+
+
+def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
+                          cancel_check=None, aligned_rows=None, source_normalizations=None):
+    """Build the archive from the chapters as they are.
+
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
     script_entries: [{index, prepared_text, start_frame, end_frame}]
     aligned_rows: optional (Qwen mode) list parallel to script_entries;
@@ -4817,14 +4924,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 raise
             except ValueError as legacy_error:
                 _ensure_not_cancelled(cancel_check)
-                # Where only the old word breaks stop the new reading, the old
-                # reading goes on to the place that really differs.
-                # Only the old reading can match hidden words that are glued too.
-                if (_JOINED_WORDS_NOTE in str(primary_error)
-                        or _HIDDEN_WORDS_NOTE in str(legacy_error)
-                        and _HIDDEN_WORDS_NOTE not in str(primary_error)):
-                    raise legacy_error from None
-                raise primary_error from None
+                raise _get_clearer_refusal(primary_error, legacy_error) from None
             root, segments = legacy_root, legacy_segments
         if synced is None:
             continue

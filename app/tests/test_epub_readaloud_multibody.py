@@ -21,8 +21,10 @@ from epub_readaloud import (
     validate_epub_readaloud,
 )
 from routers.script import extract_epub_text
+from tests.test_support import keep_html5_helper
 
 
+setUpModule = keep_html5_helper  # hundreds of books
 XHTML_NS = 'http://www.w3.org/1999/xhtml'
 MULTI_BODY_IDS = ['flow-before', 'first-p', 'flow-between', 'second-p', 'flow-after']
 MULTI_BODY_TEXTS = ['FLOW BEFORE', 'FIRST BODY', 'FLOW BETWEEN', 'SECOND BODY', 'FLOW AFTER']
@@ -351,8 +353,7 @@ class MultiBodySegmentationTests(unittest.TestCase):
 
         for media, metadata in (
                 ('application/xhtml+xml', '<HEAD><title>Chapter One</title></HEAD>'),
-                ('application/xhtml+xml', '<head><TITLE>Chapter One</TITLE></head>'),
-                ('text/html', '<head><TITLE xmlns="urn:other">Chapter One</TITLE></head>')):
+                ('application/xhtml+xml', '<head><TITLE>Chapter One</TITLE></head>')):
             with self.subTest(media=media, metadata=metadata):
                 doc = f'<html xmlns="{XHTML_NS}">{metadata}<p>Alpha.</p> Bare tail</html>'
                 raw = _make_epub(doc, media_type=media, toc_label='Chapter One')
@@ -361,6 +362,11 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
                         audio_filename='audiobook.mp3',
                         script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
+
+        # HTML has no namespaces, so this is the title of the page.
+        self._check_bodyless_title(
+            f'<html xmlns="{XHTML_NS}"><head><TITLE xmlns="urn:other">Chapter One</TITLE></head>'
+            '<p>Alpha.</p> Bare tail</html>', 'text/html')
 
     def test_bodyless_title_in_a_later_visible_head(self):
         # #3313: a malformed chapter can hold its title in a second head.
@@ -398,11 +404,13 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 validate_epub_readaloud(exported)
                 with zipfile.ZipFile(io.BytesIO(exported)) as archive:
                     smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
-                audio, = smil.findall(f'.//{{{SMIL_NS}}}audio')
-                self.assertEqual(clip_begin, audio.get('clipBegin'))
+                # An HTML page always has a body, so its paragraph and its tail can have a clip each.
+                clips = smil.findall(f'.//{{{SMIL_NS}}}audio')
+                self.assertLessEqual(len(clips), 1 if media == 'application/xhtml+xml' else len(texts))
+                self.assertEqual(clip_begin, clips[0].get('clipBegin'))
                 duration_ms = entries[-1]['end_frame'] // 24
                 self.assertEqual(f'00:00:{duration_ms // 1000:02d}.{duration_ms % 1000:03d}',
-                                 audio.get('clipEnd'))
+                                 clips[-1].get('clipEnd'))
         unconfirmed = _make_epub(doc, media_type=media, toc_label='Different title')
         for source, texts in (
                 (unconfirmed, ['Chapter One Alpha.', 'Bare tail']),
@@ -410,7 +418,8 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 (raw, ['Chapter One Alpha.', 'Bare tail EXTRA']),
                 (raw, ['Chapter One Alpha.'])):
             with self.subTest(texts=texts):
-                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization' + (
+                        '|continues from one EPUB file into the next' if media == 'text/html' else '')):
                     build_epub_readaloud(
                         retained_epub_bytes=source, audio_bytes=b'\xff\xfbmp3',
                         audio_filename='audiobook.mp3', script_entries=_script_entries(texts))

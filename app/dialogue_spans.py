@@ -24,7 +24,7 @@ that does not mark dialogue".
 """
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
-from itertools import pairwise
+from itertools import accumulate, pairwise
 import logging
 import math
 import re
@@ -902,10 +902,10 @@ def _has_break_between(breaks, start, end):
     return index < len(breaks) and breaks[index] < end
 
 
-def _get_breaks_before(text, position):
+def _get_breaks_before(text, position, spaces=" \t\r\n"):
     """-> (offset where the whitespace before `position` starts, its line breaks)."""
     start = position
-    while start > 0 and text[start - 1] in " \t\r\n":
+    while start > 0 and text[start - 1] in spaces:
         start -= 1
     return start, _LINE_BREAK_RE.findall(text, start, position)
 
@@ -1530,13 +1530,24 @@ def _count_guillemet_shapes(text, opener, closer):
     A padded pair votes together. A lone mid-line breadcrumb ("Menu »
     Next") casts no vote. Closing punctuation cannot start a speech.
     """
-    # An ellipsis introducing a word belongs to the opening speech.
+    # An ellipsis introducing a word (with optional space) or a lone ellipsis /
+    # exclamation / question reply belongs to the opening speech (#3908). Keep
+    # `closing_punct` strict for `closed` so a trailing ellipsis after a closer
+    # (`» Oui «… Il`) still casts a closing vote.
     closing_punct = r"(?!…\w|\.\.\.\w)[.,;:!?…]"
+    opening_block = (
+        rf"(?!(?:…|\.\.\.)(?:[{HORIZONTAL_SPACE}]*(?:\w|[!?]+{closer})|{closer})"
+        rf"|[!?]+{closer})[.,;:!?…]"
+    )
     opened = re.findall(
         rf"(?m)(?:^[{HORIZONTAL_SPACE}]*{opener}|(?<!\S){opener}(?=\S))"
-        rf"(?![{HORIZONTAL_SPACE}]*{closing_punct})"
-        rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+[^\s{opener}{closer}.,;:!?…]"
-        rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))", text)
+        rf"(?![{HORIZONTAL_SPACE}]*{opening_block})"
+        rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+(?:"
+        rf"(?:(?:…|\.\.\.)[{HORIZONTAL_SPACE}]*)?(?:[^\s{opener}{closer}.,;:!?…]|[!?]+(?=[{HORIZONTAL_SPACE}]+{closer}))"
+        rf"|(?:…|\.\.\.)(?=[{HORIZONTAL_SPACE}]+{closer}))"
+        rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))",
+        text,
+    )
     closed = re.findall(
         rf"(?m)(?<=\S){closer}(?={_CLOSE_FOLLOW}|$)"
         rf"|{closer}(?={closing_punct}|[{HORIZONTAL_SPACE}]*$)", text)
@@ -1590,18 +1601,48 @@ def is_opener_shaped(text, position):
 
 # A reply begins with a word. Marks may stand before it, but no stop or closing
 # bracket, except an ellipsis. A reply can also be an ellipsis alone.
-_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_)*(?:[^\W_]|(?<=[.…])[\"＂])")
-_UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
+# The bound keeps a long run of marks linear: each mark looks 40 signs ahead.
+_REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
+_UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
+# A full-width sign is as good as a letter: `"OK！"Tom说` has no word spaces either.
+_UNSPACED_BEFORE = re.compile(
+    rf"(?:[\u3040-\u30ff\u3400-\u9fff]|[，。、；！？～）〉》」』】]|——|……)(?:[^\w\s]|_){{0,8}}[{HORIZONTAL_SPACE}]?\Z")
+_INDENT = re.compile(r"[^\S\r\n]*")
+_PARAGRAPH_BEGIN = re.compile(r"[\r\n]|\s\s")  # an empty or an indented line
+_STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
+_LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+_UNSPACED_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_UNSPACED_TERM = re.compile(r"[^\W_](?:[^\n。！？!?；;：:]{0,18}[^\s。！？!?；;：:，,、])?")
+_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
+_FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
+_SHAPE_OPEN = 1
+_SHAPE_CLOSE = 2
+_SHAPE_NEUTRAL = 0
+_DEPTH_SKIP_COST = 2
+_DEPTH_CONTRA_COST = 3
+
+
+def _is_word_char(char):
+    """Is `char` a letter, a digit or a vowel sign that ends a Hindi or Thai word?"""
+    return char.isalnum() or unicodedata.category(char).startswith("M")
+
+
+def _is_inner_space(char):
+    """Is `char` horizontal whitespace that can pad the inside of straight quotes?"""
+    return char.isspace() and char not in _LINE_BREAK_CHARS
 
 
 def _get_quote_spacing(text, positions):
     """-> how many more straight quotes have a space inside than have none.
 
     Only a mark at the edge of a line counts: it opens at the start and closes
-    at the end, in every language. 0 when the edges don't tell.
+    at the end, in every language. Count spaced and unspaced edges apart so a
+    hard-wrapped spaced-quote text only reads as unspaced when unspaced edges
+    outnumber spaced ones by more than four to one (#3871). 0 when the edges
+    don't tell.
     """
-    spaced = 0
+    spaced = unspaced = 0
     for at in positions:
         before, after = at, at + 1
         while before and text[before - 1].isspace() and text[before - 1] not in "\r\n":
@@ -1611,8 +1652,13 @@ def _get_quote_spacing(text, positions):
         starts = not before or text[before - 1] in "\r\n"
         ends = after == len(text) or text[after] in "\r\n"
         if starts != ends:
-            spaced += 1 if (after > at + 1 if starts else before < at) else -1
-    return spaced
+            if after > at + 1 if starts else before < at:
+                spaced += 1
+            else:
+                unspaced += 1
+    if unspaced > 4 * spaced:
+        return -(unspaced - spaced)
+    return max(0, spaced - unspaced)
 
 
 def _is_glued_opener_shaped(text, position):
@@ -2419,7 +2465,48 @@ def _is_mixed_reprise_close(text, pairs, index, marks, paragraph_starts,
             and _is_independent_quote_turn(text, pairs, index + 1, corroborated_names))
 
 
+def _join_fixed_width_lines(text):
+    """-> (`text` without its fixed-width line breaks, the offset of each character kept).
+
+    A Chinese or Japanese file with lines of one width breaks them anywhere,
+    also between a speech and its closing mark. Such a break says nothing about
+    the mark behind it. The full lines of such a file end inside a sentence, on
+    a letter; paragraphs that happen to be equally long do not. Every other text
+    comes back whole.
+    """
+    breaks = [found.span() for found in _LINE_BREAK_RE.finditer(text)]
+    starts = [0, *(after for _at, after in breaks)]
+    # Editors count signs or columns; a straight mark or a Latin letter is half as wide as a sign.
+    narrow = [0, *accumulate(char.isascii() for char in text)]
+    lines, count = [], 0
+    for half in (0, 1):
+        widths = [at - start - half * ((narrow[at] - narrow[start]) // 2)
+                  for (at, _after), start in zip(breaks, starts, strict=False)]
+        inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
+                         if width >= 8 and _UNSPACED.match(text[at - 1]))
+        full = max(inside, key=inside.get, default=0)
+        found = sum(inside[full + step] for step in (-1, 0, 1))
+        if found > count:
+            # To keep a stop or a mark off a line start, a line runs up to two signs over or short.
+            lines, count = [abs(width - full) <= 2 for width in widths], found
+    kept, start = [], 0
+    if count >= 2 and 4 * count > sum(lines):
+        for (at, after), is_full in zip(breaks, lines, strict=True):
+            # A footnote mark ends a paragraph (`"走吧。"[4]⏎"好。"`).
+            if is_full and text[at - 1] not in "0123456789]*†‡" and not _PARAGRAPH_BEGIN.match(text, after):
+                kept.append(range(start, at))
+                start = after
+    kept.append(range(start, len(text)))
+    return ("".join(text[part.start:part.stop] for part in kept),
+            [offset for part in kept for offset in part])
+
+
 def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True):
+    if by_shape and _STRAIGHT_BESIDE_UNSPACED.search(text):
+        joined, offsets = _join_fixed_width_lines(text)
+        if len(joined) < len(text):
+            return [(offsets[start - 1] + 1, offsets[end]) for start, end in _paired_spans(
+                joined, release_mixed=release_mixed, speaker_names=speaker_names)]
     corroborated_names = _get_corroborated_names(speaker_names) if release_mixed else frozenset()
     spans = []
     split_pairs = {}
@@ -2503,6 +2590,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             runs = narration_breaks(opener)
 
             spacing = _get_quote_spacing(text, positions)
+            lines = [0, *(found.end() for found in _LINE_BREAK_RE.finditer(text))]
+            unspaced = _STRAIGHT_BESIDE_UNSPACED.search(text) is not None
 
             def can_be_stray(position, *, spacing=spacing, blank_lines=blank_lines, positions=positions):
                 # A mark with a reply right behind it opens. With a space inside
@@ -2528,13 +2617,436 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # A mark before a stop or a closing bracket ends a speech, also after a space.
                 return is_opener_shaped(text, position) and _REPLY_START.match(text, position + 1)
 
-            def has_inner_spaces(start, end):
+            def has_inner_spaces(start, end, opener=opener):
                 # Chinese and Japanese put no space between words, so a space
                 # after one mark and before the next lies inside the marks.
-                return (text[start + 1] in _INNER_SPACE and text[end - 1] in _INNER_SPACE
-                        and _UNSPACED.match(text, end + 1))
+                # A hard wrap may place a single line break right beside either
+                # mark or its inner space (#3871).
+                left = start + 1
+                if left < end and text[left] in "\r\n":
+                    left += 2 if text.startswith("\r\n", left) else 1
+                right = end - 1
+                if right > left and text[right] in "\r\n":
+                    right -= 2 if right >= 1 and text[right - 1:right + 1] == "\r\n" else 1
+                if left >= right or not (_is_inner_space(text[left]) and _is_inner_space(text[right])):
+                    return False
+                after = end + 1
+                if after < len(text) and text[after] in "\r\n":
+                    after += 2 if text.startswith("\r\n", after) else 1
+                if after < len(text) and _UNSPACED.match(text, after):
+                    return True
+                prev = start - 1
+                min_prev = max(0, start - 4)
+                while prev >= min_prev and text[prev] != opener and (
+                        text[prev] in "\r\n" or (not text[prev].isalnum() and not text[prev].isspace())):
+                    prev -= 1
+                if prev >= 0 and _UNSPACED.match(text[prev]):
+                    pos = left
+                    while pos < right and (_is_inner_space(text[pos]) or text[pos] in "\r\n"):
+                        pos += 1
+                    return pos <= right and bool(_UNSPACED.match(text, pos))
+                return False
 
-            def pair(positions, reopens, stops, narration):
+            def is_spaced_punct_pair(start, end):
+                # Spaced non-CJK quote such as `He said," Come here ".` or `Il dit :" Oui ".`
+                if end - start <= 2 or not (_is_inner_space(text[start + 1]) and _is_inner_space(text[end - 1])):
+                    return False
+                left_ok = start == 0 or text[start - 1] in ":([{,*：（［｛" or text[start - 1].isspace()
+                right_ok = (end + 1 == len(text) or text[end + 1] in _CLOSING_STOPS
+                            or text[end + 1] in "—–*_[")
+                return left_ok and right_ok
+
+            def mark_shape(position, opener=opener):
+                # Disjoint opener / closer / neutral shape for the depth solver.
+                if position > 0 and position + 1 < len(text):
+                    before_ch, after_ch = text[position - 1], text[position + 1]
+                    if _UNSPACED.match(after_ch):
+                        # Unspaced CJK has no word spaces around marks. A stop
+                        # or a comma proves nothing: `"好吧，"李雷說` closes and
+                        # `他走了。"你好` opens. A space after text can be a slip
+                        # (`"走吧。 "他說`). Only a line start, a colon or a
+                        # bracket proves an opener (`："那`).
+                        if before_ch in HORIZONTAL_SPACE and position >= 2 and not text[position - 2].isspace():
+                            return _SHAPE_NEUTRAL
+                        if before_ch.isspace() or before_ch in ":([{：（［｛":
+                            return _SHAPE_OPEN
+                        return _SHAPE_NEUTRAL
+                    if (not after_ch.isspace() and after_ch not in _CLOSING_STOPS
+                            and _UNSPACED_BEFORE.search(text, max(0, position - 10), position)):
+                        # In unspaced CJK, a mark glued between two signs or words
+                        # can close (`"好吧，"——他`, `"倒了』"[4]向导`) or open
+                        # (`他走了。"……好`, `他看。"4月"`).
+                        return _SHAPE_NEUTRAL
+                    if after_ch in "。！？!?" and _UNSPACED_BEFORE.search(text, max(0, position - 10), position):
+                        after = position + 1
+                        while after < len(text) and text[after] in "。！？!?…":
+                            after += 1
+                        if text.startswith(opener, after):
+                            # `他喊："？！"她笑了。`: a reply that holds only signs.
+                            return _SHAPE_OPEN if before_ch in ":：" else _SHAPE_NEUTRAL
+                    if _UNSPACED.match(before_ch):
+                        if after_ch in HORIZONTAL_SPACE + "\n" and _UNSPACED.match(text, position + 2):
+                            # A slip (`指着" 甲"字`) or a hard wrap (`寫著是"⏎賈氏宗祠`).
+                            return _SHAPE_NEUTRAL
+                        after = position + 1
+                        while after < len(text) and text[after] in _CLOSING_STOPS:
+                            after += 1
+                        if text.startswith(opener, after):
+                            # `畫上了一個"？"，`: the marks hold only a sign.
+                            return _SHAPE_NEUTRAL
+                    if before_ch in "\r\n" and after_ch in HORIZONTAL_SPACE:
+                        after = _skip_spaces(text, position + 1)
+                        if _REPLY_START.match(text, after) and not text[after].islower():
+                            # A slip (`" Never!"`), not a wrapped closer (`"Wait.⏎" she said.`).
+                            return _SHAPE_OPEN
+                    if before_ch in "\r\n" and after_ch in "—–-":
+                        # `"—never"` and the wrapped closer in `"Wait.⏎"—she said.`
+                        # look the same.
+                        return _SHAPE_NEUTRAL
+                    note = _FOOTNOTE_MARK.match(text, position + 1)
+                    if not before_ch.isspace():
+                        # Trailing ellipsis after closer (`"order"… That's`, `"good."… I`) unless
+                        # glued to a reply word (`he said"...no`, `:"…fine"`).
+                        if after_ch == "…" or text.startswith("...", position + 1):
+                            after_ell = position + (2 if after_ch == "…" else 4)
+                            if (after_ell >= len(text) or text[after_ell].isspace()
+                                    or text[after_ell] in _CLOSING_STOPS
+                                    or text[after_ell] in "—–-"):
+                                return _SHAPE_CLOSE
+                        # A dash or a footnote mark glued after a closing sign
+                        # (`."—he`, `?"—"No"`, `""—`, `."30`, `)"[4]`, `."*`).
+                        if (not before_ch.isalnum() and before_ch not in ":([{"
+                                and (after_ch in "—–-" or note)):
+                            return _SHAPE_CLOSE
+                    elif (before_ch in HORIZONTAL_SPACE and note
+                            and (not after_ch.isdigit() or text[note.end():note.end() + 1] in "\r\n")):
+                        # A slip (`hurt? "[4]`). A number with words behind it opens (`"12 men`).
+                        return _SHAPE_NEUTRAL
+                    glued = position - 1 if before_ch == opener else position
+                    if glued and text[glued - 1] in ".,?!" and after_ch.isalpha():
+                        # `"Go home,"he said.` lost a space where the mark closes and
+                        # `he said,"Go home."` where it opens. Both look the same.
+                        return _SHAPE_NEUTRAL
+                if _REPLY_START.match(text, position + 1) and (
+                        is_opener_shaped(text, position)
+                        or not _is_word_char(text[position - 1]) and text[position + 1] != opener):
+                    return _SHAPE_OPEN
+                if ends_speech(position):
+                    return _SHAPE_CLOSE
+                if position + 1 < len(text) and text[position + 1] in _CLOSING_STOPS:
+                    after = position + 1
+                    while after < len(text) and text[after] in ".?!？！":
+                        after += 1
+                    if after > position + 1 and is_opener_shaped(text, position) and (
+                            text[after:after + 1].isalnum() or text.startswith(opener, after)):
+                        # `a ".45 calibre"` or `a "?"`: a sign can begin the words.
+                        return _SHAPE_OPEN
+                    return _SHAPE_CLOSE
+                return _SHAPE_NEUTRAL
+
+            def ends_paragraph(position, opener=opener):
+                after = _skip_spaces(text, position + 1)
+                if after >= len(text):
+                    return True
+                if text[after] not in "\r\n":
+                    return False
+                rest = after
+                while rest < len(text) and text[rest].isspace():
+                    rest += 1
+                return (rest >= len(text) or text[rest] == opener
+                        or _paragraph_end(text, position) <= after)
+
+            def is_introduced(position):
+                # `he cried, "Come back!"`: the text before a quotation inside
+                # a speech does not end a sentence.
+                before = position - 1
+                while before >= 0 and text[before].isspace():
+                    before -= 1
+                return before >= 0 and (text[before].isalnum() or text[before] in ",;:")
+
+            def is_soft_wrapped(position, line_starts, paragraph_starts, blank_line_paras):
+                # A single line break inside a paragraph wraps a nested quote
+                # when the line above ends mid-sentence, or when this text
+                # separates paragraphs by blank lines rather than single newlines.
+                if not line_starts.get(position) or position in paragraph_starts:
+                    return False
+                return blank_line_paras or is_introduced(position)
+
+            def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
+                                      continued_starts, line_reopens, blank_line_paras=False,
+                                      spacing=spacing, blank_lines=blank_lines, opener=opener,
+                                      unspaced=unspaced, keep_whole_lines=False):
+                """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
+
+                #3868 (missing closer) and #3870 (nested closer `""`) share one
+                rule: track depth 0 (narration), 1 (outer speech) and 2 (nested
+                quotation inside speech), starting and ending at depth 0, and
+                pick the reading of minimum penalty. Skipping a stray/unclosed
+                mark is allowed only at depth 0 (never inside open speech, so
+                narration between speeches is not swallowed).
+                """
+                def continues_line_above(mark, speech_start):
+                    # Where every paragraph is one line, a speech runs on only from
+                    # a line that holds its first mark or opens with a mark itself.
+                    # A stray mark (`起来" 她坐下。`) must not swallow the next line.
+                    above = line_reopens.get(mark)
+                    return above is not None and (speech_start in opening or not text[speech_start + 1].isspace()) and (
+                        above <= speech_start or text[_INDENT.match(text, above).end()] == opener)
+
+                def opens_term(i):
+                    # `他說的"自由"，你信嗎`: no space or colon shows where a term inside
+                    # a Chinese or Japanese speech opens, but words stand on both sides
+                    # of its first mark. A comma before its second mark ends a tag, and
+                    # so does a stop with no other sign behind that mark (not
+                    # `他說"走吧！"，我說"好。"，`).
+                    p = seg[i]
+                    if i + 1 == len(seg) or not p or not _UNSPACED_WORD.match(text[p - 1]):
+                        return False
+                    end = seg[i + 1]
+                    stop = text[end - 1] in "。！？!?" and text[end + 1:end + 2] in _CLOSING_STOPS
+                    return bool(_UNSPACED_TERM.fullmatch(text, p + 1, end - stop))
+
+                n = len(seg)
+                if n < 2:
+                    return []
+                if (spacing == 0 and n % 2 == 0
+                        and all(
+                            _is_inner_space(text[seg[k] + 1]) and _is_inner_space(text[seg[k + 1] - 1])
+                            and (is_spaced_punct_pair(seg[k], seg[k + 1])
+                                 or (seg[k] > 0 and seg[k + 1] + 1 < len(text)
+                                     and not (text[seg[k] - 1].isascii() and text[seg[k + 1] + 1].isascii())))
+                            for k in range(0, n, 2)
+                        )):
+                    # Spaced-quote segment with no edge signal (e.g. Thai/CJK/French).
+                    out = []
+                    for k in range(0, n, 2):
+                        a, b = seg[k], seg[k + 1]
+                        if b - a > 1 and (is_opener_shaped(text, a) or _is_unbroken(stops, a, b)):
+                            out.append((a + 1, b))
+                    return out
+
+                shapes = [mark_shape(p) for p in seg]
+                # Marks at a line start, also the second one of a text that begins with two.
+                begins_line = {p for p in seg if not p or line_starts.get(p) or p == 1 and text[0] == opener}
+                # A speech runs on for free only from a mark that surely opens.
+                opening = begins_line | {p for p, shape in zip(seg, shapes, strict=True) if shape == _SHAPE_OPEN}
+
+                # Precompute boundary crossings between adjacent marks in O(n).
+                crossed_stop = [False] * n
+                crossed_blank = [False] * n
+                crossed_nl = [False] * n
+                si = bisect_right(stops, seg[0])
+                bi = bisect_right(blank_lines, seg[0])
+                n_stops, n_blanks = len(stops), len(blank_lines)
+                for idx in range(1, n):
+                    prev_p, cur_p = seg[idx - 1], seg[idx]
+                    while si < n_stops and stops[si] <= prev_p:
+                        si += 1
+                    if si < n_stops and stops[si] < cur_p:
+                        crossed_stop[idx] = True
+                    while bi < n_blanks and blank_lines[bi] <= prev_p:
+                        bi += 1
+                    if bi < n_blanks and blank_lines[bi] < cur_p:
+                        crossed_blank[idx] = True
+                    if _LINE_BREAK_RE.search(text, prev_p + 1, cur_p):
+                        crossed_nl[idx] = True
+
+                # A Chinese or Japanese line with an even count of marks holds whole
+                # speeches. A speech from the lines above that runs into it costs as
+                # much as a dropped mark. Otherwise one slip could swap the roles in
+                # all the lines below.
+                enters_whole_line = [False] * n
+                first = 0
+                for idx in range(1, n + 1) if keep_whole_lines else ():
+                    if idx == n or crossed_nl[idx]:
+                        enters_whole_line[first] = (idx - first) % 2 == 0 and bool(
+                            _STRAIGHT_BESIDE_UNSPACED.search(text, seg[first], seg[idx - 1] + 2))
+                        first = idx
+
+                # States:
+                # 0=out
+                # 1=d1(opener-shaped, clean), 2=d1(plain, clean)
+                # 3=d2(opener-shaped), 4=d2(plain)
+                # 5=d1(opener-shaped, nested), 6=d1(plain, nested)
+                # 7=d1(opened by closer-shaped mark; cannot nest or cross stops)
+                inf = 1 << 60
+                # The small costs of all marks together stay below one stride.
+                stride = 8 * n + 8
+                costs = [[inf] * 8 for _ in range(n + 1)]
+                opens = [[-1] * 8 for _ in range(n + 1)]
+                back = [[None] * 8 for _ in range(n + 1)]
+                costs[0][0] = 0
+
+                def relax(dst_i, dst_s, cand_cost, open_pos, prev_i, prev_s, span):
+                    if cand_cost < costs[dst_i][dst_s]:
+                        costs[dst_i][dst_s] = cand_cost
+                        opens[dst_i][dst_s] = open_pos
+                        back[dst_i][dst_s] = (prev_i, prev_s, span)
+
+                for i in range(n):
+                    cur = costs[i]
+                    cur_open = opens[i]
+                    p = seg[i]
+                    shape = shapes[i]
+                    is_reopen = p in reopens
+                    opener_ok = is_opener_shaped(text, p)
+
+                    # Invalidate depth states that cannot cross the boundary before seg[i].
+                    stop_cut = bool(i and crossed_stop[i])
+                    blank_cut = bool(i and crossed_blank[i])
+                    c0 = cur[0]
+                    enter_cost = _DEPTH_SKIP_COST * stride if enters_whole_line[i] else 0
+                    c1 = cur[1] + enter_cost
+                    c2 = inf if stop_cut else cur[2] + enter_cost
+                    c3 = inf if blank_cut else cur[3] + enter_cost
+                    c4 = cur[4] + enter_cost
+                    c5 = cur[5] + enter_cost
+                    c6 = inf if stop_cut else cur[6] + enter_cost
+                    c7 = inf if stop_cut else cur[7] + enter_cost
+
+                    if c0 < inf:
+                        # 1. Open outer speech (0 -> d1), tried before skip to break ties
+                        # left-to-right. An unsure opener loses a tie against a sure one.
+                        if shape == _SHAPE_CLOSE:
+                            relax(i + 1, 7, c0 + _DEPTH_CONTRA_COST * stride, p, i, 0, None)
+                        else:
+                            dst = 1 if opener_ok or p in begins_line else 2
+                            relax(i + 1, dst, c0 + (2 if shape == _SHAPE_NEUTRAL else 0), p, i, 0, None)
+                            if shape == _SHAPE_OPEN and not opener_ok:
+                                # `he cried—"put it down.` may run on into the next
+                                # paragraph, but `"Go home,"he said.` only lost a
+                                # space. With this cost, a stray mark before it
+                                # is dearer than reading that mark as a closer.
+                                relax(i + 1, 1, c0 + 5 * stride // 4, p, i, 0, None)
+                        # 2. Inner-spaced CJK pair (i -> i + 2 at depth 0, cost 0).
+                        if i + 1 < n and seg[i + 1] - p > 1 and has_inner_spaces(p, seg[i + 1]):
+                            relax(i + 2, 0, c0, -1, i, 0, (p + 1, seg[i + 1]))
+                        # 3. Skip stray / unclosed mark at depth 0. A doubled mark is one
+                        # slip: where neither a space nor a word shows which of the two
+                        # is right (`走吧。""他說`), dropping one costs half, and a little
+                        # more than a speech that runs on (`"好。""走吧。⏎"快點。"`).
+                        doubled = (shape == _SHAPE_NEUTRAL and i > 0 and p - seg[i - 1] == 1
+                                   or i + 1 < n and seg[i + 1] - p == 1 and shapes[i + 1] == _SHAPE_NEUTRAL)
+                        relax(i + 1, 0, c0 + (stride + 4 if doubled else _DEPTH_SKIP_COST * stride + 1), -1, i, 0, None)
+
+                    for state, c_val, d2_state, nested_outer in (
+                        (1, c1, 3, False),
+                        (2, c2, 4, False),
+                        (5, c5, 3, True),
+                        (6, c6, 4, True),
+                    ):
+                        if c_val >= inf:
+                            continue
+                        op = cur_open[state]
+                        soft_wrap = is_soft_wrapped(p, line_starts, paragraph_starts, blank_line_paras)
+                        # 1. Reopen outer speech across paragraph / verse / CRLF line break.
+                        # After a nested quote already closed inside this speech, only
+                        # outer text before the break lets it run on, not a paragraph
+                        # that ended on a closing quote (#3868). At a single line break
+                        # a new speech is likelier, so there it costs half a skipped mark,
+                        # and a hard wrap is no paragraph at all. A mark that reopens the
+                        # speech explains why it runs into a whole line.
+                        if shape != _SHAPE_CLOSE and (is_reopen or p in line_reopens) and (
+                                not nested_outer or text[seg[i - 1] + 1:p].strip()):
+                            if p in continued_starts or is_reopen and not nested_outer and op in opening:
+                                relax(i + 1, state, c_val - enter_cost, op, i, state, None)
+                            elif (is_reopen or not soft_wrap) and continues_line_above(p, op):
+                                line_cost = 0 if is_reopen and op in opening else stride
+                                relax(i + 1, state, c_val - enter_cost + line_cost, op, i, state, None)
+                        # 2. Open nested quotation inside speech (d1 -> d2). A line-start
+                        # opener can nest only when both its closer and the outer closer
+                        # sit on the same line (not when a line break intervenes, which is
+                        # a continuation or a new speaker turn, #3868).
+                        if shape == _SHAPE_NEUTRAL and opens_term(i):
+                            # Only a tie-breaker, dearer than one more plain pair. A cost
+                            # in strides adds up over a page with many such terms, until
+                            # it is cheaper to swap speech and narration from the first
+                            # mark to the last one.
+                            relax(i + 1, d2_state, c_val + 8, op, i, state, None)
+                        if shape == _SHAPE_OPEN and (not is_reopen or soft_wrap):
+                            line_nest_ok = (
+                                not line_starts.get(p)
+                                or (not nested_outer and i + 2 < n
+                                    and not _LINE_BREAK_RE.search(text, p, seg[i + 2]))
+                            )
+                            if line_nest_ok and not is_reopen:
+                                # Immediately adjacent `""Word` is usually a doubled
+                                # opening mark rather than a nested quote starting on
+                                # the first character; still cheaper than dropping both
+                                # marks of a real `""Never!" he cried."` speech.
+                                adj_cost = 5 * stride // 2 if p - op == 1 else 0
+                                relax(i + 1, d2_state, c_val + adj_cost, op, i, state, None)
+                            elif soft_wrap:
+                                # A line that breaks inside a sentence is a hard
+                                # wrap, so its first mark can open a quotation.
+                                # Only the first one costs: two would cost more
+                                # than dropping both marks of the outer speech.
+                                wrap_cost = 0 if nested_outer else _DEPTH_CONTRA_COST * stride
+                                relax(i + 1, d2_state, c_val + wrap_cost, op, i, state, None)
+                        # 3. Close outer speech (d1 -> 0) when non-empty. A mark in `reopens`
+                        # reopens a continued speech and can never close it; a speech that
+                        # already nested depth 2 must close on a real closer.
+                        if not is_reopen and p - op > 1:
+                            if nested_outer:
+                                if shape == _SHAPE_CLOSE:
+                                    relax(i + 1, 0, c_val, -1, i, state, (op + 1, p))
+                                elif shape == _SHAPE_NEUTRAL:
+                                    # `"他说："走吧。"我就走了。"她说`: only when the
+                                    # flat reading contradicts a mark's shape.
+                                    relax(i + 1, 0, c_val + stride, -1, i, state, (op + 1, p))
+                            else:
+                                close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
+                                tie_pen = (1 if shape == _SHAPE_NEUTRAL else 0) + (3 if crossed_nl[i] else 0)
+                                relax(i + 1, 0, c_val + close_pen * stride + tie_pen, -1, i, state, (op + 1, p))
+
+                    if c7 < inf:
+                        op = cur_open[7]
+                        if not is_reopen and p - op > 1:
+                            close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
+                            tie_pen = (1 if shape == _SHAPE_NEUTRAL else 0) + (3 if crossed_nl[i] else 0)
+                            relax(i + 1, 0, c7 + close_pen * stride + tie_pen, -1, i, 7, (op + 1, p))
+
+                    for state, c_val, d1_state in ((3, c3, 5), (4, c4, 6)):
+                        if c_val >= inf:
+                            continue
+                        # Close nested quotation (d2 -> d1_nested); never close depth 2 on an opener.
+                        if shape != _SHAPE_OPEN:
+                            relax(i + 1, d1_state, c_val, cur_open[state], i, state, None)
+                        # One mark can close both quotations at the end of a
+                        # paragraph (`he cried, "Come back!"`), also after a full
+                        # stop when the next paragraph opens with a mark.
+                        if (shape == _SHAPE_CLOSE and ends_paragraph(p)
+                                and (is_introduced(seg[i - 1])
+                                     or (i + 1 < n and (seg[i + 1] in paragraph_starts
+                                                        or continues_line_above(seg[i + 1], cur_open[state]))))):
+                            # Dearer than half a skip pair, so a normal pair before
+                            # `,"--narration` stays cheaper; cheaper than a lost opener.
+                            relax(i + 1, 0, c_val + 3 * stride // 2, -1, i, state,
+                                  (cur_open[state] + 1, p))
+
+                if unspaced and not keep_whole_lines and costs[n][0] >= stride:
+                    # Only a text with a slip needs that cost. Where every mark fits, a
+                    # speech may close and another one open in a line (`走。⏎好，"他說，"你⏎留下。"`).
+                    # There the cost would add up until it is cheaper to swap the whole page.
+                    return pair_segment_by_depth(
+                        seg, reopens, stops, paragraph_starts, line_starts, continued_starts,
+                        line_reopens, blank_line_paras, keep_whole_lines=True)
+
+                out = []
+                idx, st_now = n, 0
+                while idx > 0:
+                    step = back[idx][st_now]
+                    if step is None:
+                        break
+                    prev_i, prev_s, span = step
+                    if span is not None:
+                        out.append(span)
+                    idx, st_now = prev_i, prev_s
+                out.reverse()
+                return out
+
+            def pair(positions, reopens, stops, narration, paragraph_starts, line_starts,
+                     continued_starts, line_reopens, spacing=spacing, blank_lines=blank_lines):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
@@ -2542,6 +3054,31 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 non-reopening mark once; the old inner scan restarted at every
                 opener and was quadratic on a straight-quote reprise chain.
                 """
+                if by_shape and spacing <= 0 and positions:
+                    blank_line_paras = (bool(blank_lines)
+                                        and len(blank_lines) >= sum(
+                                            1 for pos, br in line_starts.items()
+                                            if br and pos not in paragraph_starts))
+                    pairs = []
+                    seg_start = 0
+                    ni = bisect_right(narration, positions[0])
+                    n_narr = len(narration)
+                    for idx in range(1, len(positions)):
+                        prev_p, cur_p = positions[idx - 1], positions[idx]
+                        while ni < n_narr and narration[ni] <= prev_p:
+                            ni += 1
+                        if ni < n_narr and narration[ni] < cur_p:
+                            pairs.extend(pair_segment_by_depth(
+                                positions[seg_start:idx], reopens, stops,
+                                paragraph_starts, line_starts, continued_starts, line_reopens,
+                                blank_line_paras))
+                            seg_start = idx
+                    pairs.extend(pair_segment_by_depth(
+                        positions[seg_start:], reopens, stops,
+                        paragraph_starts, line_starts, continued_starts, line_reopens,
+                        blank_line_paras))
+                    return pairs
+
                 next_plain = [len(positions)] * len(positions)
                 last = len(positions)
                 for candidate_index in range(len(positions) - 1, -1, -1):
@@ -2596,12 +3133,17 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             claimed = {position for position in positions if curly and _is_claimed_by_curly(
                 text, position, get_marks(), curly, closes)}
 
-            def count_failures(pairs, positions, unit, owned=claimed):
+            # Chinese and Japanese paragraphs begin with ideographic spaces.
+            indents = " \t\r\n\u3000" if by_shape else " \t\r\n"
+            line_starts = {at: _get_breaks_before(text, at, indents)[1] for at in positions}
+
+            def count_failures(pairs, positions, unit, owned=claimed, line_starts=line_starts):
                 """-> {unit: its marks the pairs fail}.
 
                 A mark fails when no pair covers it, unless an unpaired curly
                 mark owns it: dropping it is the repair. An owned mark fails
-                when a pair covers it.
+                when a pair covers it. A pair also fails when it closes on a mark
+                that begins a reply at the start of a line.
                 """
                 opens = [start for start, _end in pairs]
                 failed = Counter()
@@ -2610,6 +3152,9 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     covered = covering >= 0 and pairs[covering][1] >= position
                     if covered == (position in owned):
                         failed[unit(position)] += 1
+                for _start, end in pairs:
+                    if by_shape and line_starts.get(end) and mark_shape(end) == _SHAPE_OPEN:
+                        failed[unit(end)] += 1
                 return failed
 
             def get_unit(*readings, blank_lines=blank_lines):
@@ -2649,10 +3194,10 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                                      and is_opener_shaped(text, positions[index + 3])
                                      and not _LINE_BREAK_RE.search(text, outer, positions[index + 3]))
 
-            line_starts = {at: _get_breaks_before(text, at)[1] for at in positions}
             paragraphs, paragraph_starts = prepare()
             reopens = paragraph_starts.copy()
-            line_reopens = set()
+            # Each later mark at the start of a line -> where the line above starts.
+            line_reopens = {}
             verse = []
             for index, at in enumerate(positions):
                 if line_starts[at] and at not in paragraph_starts:
@@ -2660,7 +3205,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if is_nested_line_term(index, crlf_wrap):
                         verse.clear()
                         continue
-                    line_reopens.add(at)
+                    line_reopens[at] = lines[bisect_right(lines, _get_breaks_before(text, at, indents)[0]) - 1]
                     if crlf_wrap:
                         reopens.add(at)
                     if is_opener_shaped(text, at):
@@ -2669,15 +3214,22 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # Consecutive line openers after an opener and before a
                 # mid-line closer keep the middle lines spoken (#2947).
                 first = index - len(verse) - 1
-                if (len(verse) >= 2 and first >= 0 and is_opener_shaped(text, positions[first])
-                        and _is_closer_shaped(text, at)):
+                if (len(verse) >= 2 and first >= 0 and _is_closer_shaped(text, at)
+                        and (is_opener_shaped(text, positions[first])
+                             or (by_shape and first >= 2 and is_opener_shaped(text, positions[first - 2])
+                                 and not _LINE_BREAK_RE.search(text, positions[first - 2], positions[first])
+                                 and bool(text[positions[first] + 1:verse[0]].strip())
+                                 and not _LINE_BREAK_RE.search(
+                                     text, positions[first] + 1,
+                                     verse[0] - len(line_starts.get(verse[0], "")))))):
                     reopens.update(verse)
                 verse.clear()
             crlf = [found.start() for found in re.finditer("\r\n", text)]
             reopened = re.compile("[ \t\r\n]*" + re.escape(opener))
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
-                         sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
+                         sorted(runs + [at for at in crlf if not reopened.match(text, at)]),
+                         paragraph_starts, line_starts, reopens, line_reopens)
             if release_mixed and claimed:
                 for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
@@ -2694,7 +3246,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # paragraphs where it leaves fewer marks failing, and never
                 # where it re-reads a mark of paragraphs main pairs fully.
                 kept = [position for position in positions if position not in claimed]
-                again = reopens | line_reopens
+                again = reopens | line_reopens.keys()
                 # A mismatched continuation still ends at its own closer
                 # even without a nested term before the speech (#2945).
                 if claimed:
@@ -2723,7 +3275,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if extra_closers:
                         kept = sorted(kept + list(extra_closers))
                         runs = [at for at in runs if at not in continued]
-                repaired = pair(kept, again, stops, runs)
+                repaired = pair(kept, again, stops, runs, paragraph_starts, line_starts, reopens, line_reopens)
                 unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
                 failing = count_failures(pairs, positions, unit)
                 left = count_failures(repaired, kept, unit, owned=())
@@ -3105,12 +3657,146 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
 
 
-def is_quote_reporting_tag(tail, *, allow_bare=False):
-    """Check a clause beside a quote with the dash reader's verb and subject rules."""
-    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—")
+_ZH_THIRD_PERSON_SUBJECTS = frozenset((
+    "他", "她", "他们", "她们", "他們", "她們",
+    "那人", "众人", "眾人",
+))
+_ZH_FORBIDDEN_SUBJECT_CHARS = frozenset("我你您咱它他她对對向给給")
+_ZH_FORBIDDEN_SUBJECT_WORDS = frozenset((
+    "大家", "大伙", "大众", "有人", "无人", "無人", "没人", "沒人", "人人",
+    "别人", "別人", "人家", "各位", "诸位", "諸位",
+    "明天", "今天", "昨天", "当时", "當時", "那时", "那時", "现在", "現在",
+    "以后", "以後", "以前", "刚才", "剛才", "后来", "後來", "回头", "回頭",
+    "最好", "可以", "应该", "應該", "必须", "必須", "需要", "能够", "能夠",
+    "坐下", "站起", "过来", "過來", "回去", "回家", "往下", "差不多",
+    "其实", "其實", "当然", "當然",
+    "确实", "確實", "真的", "本来", "本來", "原来", "原來", "实在", "實在",
+    "总算", "總算", "终于", "終於", "结果", "結果", "不过", "不過", "但是",
+    "可是", "虽然", "雖然", "因为", "因為", "所以", "如果", "要是", "只要",
+    "只有", "除非", "不管", "无论", "無論", "既然", "而且", "并且", "或者",
+    "还是", "還是", "甚至", "尤其", "特别", "特別", "非常", "十分", "稍微",
+    "有点", "一点", "一起", "一块", "一样", "一直", "一定", "一般", "一下",
+    "一边", "一面", "一时", "一会", "一再", "一共", "一切", "所有", "全部",
+    "任何", "多少", "怎么", "怎麼", "什么", "什麼", "哪里", "哪儿", "这里",
+    "这儿", "那里", "那儿", "这么", "那么", "这样", "那样", "彼此", "互相",
+    "自己", "亲自", "直接", "顺便", "随便", "隨便", "故意", "特意", "特地", "专门",
+    "只好", "只能", "只得", "不必", "不用", "不能", "不要", "不得", "不敢",
+    "不肯", "不想", "不会", "不是", "没有", "沒有", "从未", "从来", "从不",
+    "永远", "始终", "仍然", "依然", "依旧", "刚刚", "正好", "刚好", "恰好",
+    "幸好", "还好", "几乎", "差点", "大概", "大约", "也许", "或许", "可能",
+    "肯定", "必然", "必定", "居然", "竟然", "果然", "难道", "究竟", "到底",
+    "干脆", "索性", "简直", "根本", "完全", "绝对", "的确", "实话", "老实", "老實",
+    "坦白", "简单", "簡單", "按理", "照理", "按说", "据说", "听说", "常言", "俗话",
+    "古人", "何况", "况且", "否则", "不然", "于是", "因此", "因而", "从而",
+    "进而", "反而", "宁可", "与其", "不如", "就算", "哪怕", "即使", "纵然",
+    "尽管", "儘管", "说话", "讲话", "废话", "实情", "真相", "道理", "原因", "事情",
+    "问题", "声音", "的话", "接着", "继续", "大声", "小声", "轻声", "低声",
+    "高声",
+    "曾经", "曾經", "比如", "慢慢", "好好", "详细", "詳細", "仔细", "仔細",
+    "认真", "認真", "立刻", "快点", "快點", "慢点", "慢點", "正确", "正確",
+    "标准", "標準", "重新", "照实", "照實", "严格", "嚴格", "具体", "具體",
+    "准确", "準確", "坦率", "平心", "明白", "进来", "進來", "出去", "路上",
+    "电话", "電話", "书上", "書上", "报纸", "報紙", "上级", "上級", "中文",
+    "英语", "英語", "一问", "一問", "提问", "提問", "传说", "傳說", "学问",
+    "學問", "顾问", "顧問", "报道", "報道", "人行", "下水", "武士", "空手",
+    "跆拳", "公路", "黄泉", "黃泉", "公道", "街道", "天下公", "黑龙江",
+    "黑龍江",
+))
+_ZH_FORBIDDEN_LEAD_CHARS = frozenset(
+    "不没沒别別莫勿非无無未可能应應必须須要会會得敢肯想愿願请請让讓"
+    "被把给給向对對跟和与與为為以从從在到去来來再又也都就才还還只很"
+    "太最更越怎谁誰何啥哪这這那每各全凡自己某有当當如若虽雖但而且或"
+    "既因所于於其此彼却卻竟总總已将將刚剛"
+)
+_ZH_FORBIDDEN_TAIL_CHARS = frozenset(
+    "的地得着著了过過不也都就才还還只又再能会會要声聲话話"
+)
+# Longest reporting verbs first so manner+verb phrases split cleanly from the subject.
+_ZH_REPORTING_TAG_RE = re.compile(
+    r"^([\u4e00-\u9fffA-Za-z·]{1,5}?)"
+    r"(?:(?:[对對向](?:他们|她们|他們|她們|他|她))|又)?"
+    r"(低声答道|低聲答道|轻声答道|輕聲答道|淡淡地说|淡淡地說|冷冷地说|冷冷地說"
+    r"|轻轻地说|輕輕地說|慢慢地说|慢慢地說|低声地说|低聲地說|轻声地说|輕聲地說"
+    r"|大声地说|大聲地說|小声地说|小聲地說|笑着答道|笑著答道"
+    r"|低声说|低聲說|轻声说|輕聲說|小声说|小聲說|大声说|大聲說"
+    r"|低声道|低聲道|轻声道|輕聲道|小声道|小聲道|低声问|低聲問|轻声问|輕聲問"
+    r"|笑着说|笑著說|笑着问|笑著問|笑着答|笑著答"
+    r"|冷笑道|冷笑说|冷笑說|微笑道|苦笑道|大笑道|轻笑道|輕笑道"
+    r"|回答道|回答说|回答說"
+    r"|说道|說道|问道|問道|答道|回答|回道|笑道|喊道|叫道|叹道|嘆道|歎道"
+    r"|嚷道|怒道|喝道|骂道|罵道|劝道|勸道|催道|应道|應道|接道|补道"
+    r"|说|說|问|問|答|道)$"
+)
+_JA_FORBIDDEN_SUBJECT_PREFIXES = (
+    "私", "僕", "俺", "自分", "我", "吾", "貴方", "貴様", "お前", "君",
+    "皆", "誰", "何", "一人", "誰か", "誰も", "何か", "何も",
+)
+_JA_REPORTING_TAG_RE = re.compile(
+    r"^と([おご]?[\u4e00-\u9fff\u30a0-\u30ff々ー・]{1,8}"
+    r"(?:さん|くん|ちゃん|さま|様|君|氏|先生|殿|たち|達|ら)?)"
+    r"[はがも]"
+    r"(言いました|答えました|尋ねました|聞きました|叫びました|云いました"
+    r"|言った|言う|言います|云った|云う|答えた|答える|尋ねた|尋ねる"
+    r"|聞いた|訊いた|訊ねた|問うた|問う|叫んだ|囁いた|ささやいた"
+    r"|呟いた|つぶやいた|笑った|怒鳴った|続けた|繰り返した|付け加えた|反論した)$"
+)
+
+
+def _is_cjk_reporting_tag(clause):
+    """Is `clause` a Chinese or Japanese reporting tag with a pronoun or name subject?
+
+    Requires an explicit third-person pronoun or name/role subject (#3869, #3202)
+    so ordinary Chinese/Japanese speech clauses (`明天继续说。`, `有人小声说。`,
+    `とりあえずは答えた。`, `と私たちは答えた。`, `と花子はそうは言った。`)
+    return False.
+    """
+    end, _ = _dash_tag_clause_end(clause, 0, len(clause), quote=True)
+    first = clause[:end].strip().rstrip("。！？，、；：.!?…")
+    if not first or not any("\u3040" <= ch <= "\u9fff" for ch in first):
+        return False
+    ja_match = _JA_REPORTING_TAG_RE.match(first)
+    if ja_match:
+        subject = ja_match.group(1)
+        return not any(subject.startswith(prefix) for prefix in _JA_FORBIDDEN_SUBJECT_PREFIXES)
+    zh_match = _ZH_REPORTING_TAG_RE.match(first)
+    if not zh_match:
+        return False
+    subject, verb = zh_match.group(1), zh_match.group(2)
+    if subject in _ZH_THIRD_PERSON_SUBJECTS:
+        return True
+    if len(subject) < 2 or not any("\u4e00" <= ch <= "\u9fff" for ch in subject):
+        return False
+    if verb == "道" and subject[-1] in "知之":
+        return False
+    if verb == "道" and subject[-1] in "街隧频頻铁鐵报報":
+        return False
+    if verb in ("说", "說") and subject[-1] in "小下传傳":
+        return False
+    if verb in ("问", "問") and subject[-1] in "学學顾顧提":
+        return False
+    if (subject in _ZH_FORBIDDEN_SUBJECT_WORDS
+            or subject[0] in _ZH_FORBIDDEN_LEAD_CHARS
+            or subject[-1] in _ZH_FORBIDDEN_TAIL_CHARS
+            or any(ch in _ZH_FORBIDDEN_SUBJECT_CHARS for ch in subject)
+            or any(subject.startswith(word) or subject.endswith(word)
+                   for word in _ZH_FORBIDDEN_SUBJECT_WORDS)):
+        return False
+    return True
+
+
+def is_quote_reporting_tag(tail, *, allow_bare=False, inside_speech=False):
+    """Check a clause beside a quote with the dash reader's verb and subject rules.
+
+    Set `inside_speech` for a clause from the words of a speech. Chinese and
+    Japanese tags have no word spaces, so `慢慢说。` ("speak slowly") looks like
+    a name and a verb there. Only the place after a closing mark proves a tag.
+    """
+    clause = tail.lstrip(HORIZONTAL_SPACE + ",;:–—、，；：")
     if allow_bare and _DASH_VERB.fullmatch(clause.rstrip(".!?…")):
         # Polish can omit the subject. A bare verb adds doubt about a
         # missing closer, but cannot prove a digit-ended German close.
+        return True
+    if not inside_speech and _is_cjk_reporting_tag(clause):
         return True
     return _dash_tag_evidence(clause, 0, len(clause), ",")
 
@@ -3933,7 +4619,7 @@ def _has_reporting_clause(text):
             titled = False
             start = end
             continue
-        if is_quote_reporting_tag(clause):
+        if is_quote_reporting_tag(clause, inside_speech=True):
             return True
         # For a prepositional complement, check the predicate on its own
         # too. The shared reader distinguishes "ha dicho con firmeza"
@@ -4171,7 +4857,7 @@ def _get_continuation_rows(text, marked, candidates, normalized_source, raw_offs
             yield from range(located[first][2], located[stop - 1][2] + 1)
 
 
-def _other_speech_spans(text, convention, weak_dash=None):
+def _other_speech_spans(text, convention, weak_dash=None, *, by_shape=True):
     """Return other speech, empty openers and optional row-dependent candidates.
 
     `spans` is what get_other_speech_spans returns. `no_body_opener_spans` are
@@ -4182,8 +4868,9 @@ def _other_speech_spans(text, convention, weak_dash=None):
     """
     if convention is None:
         return [], [], []
-    pairs = sorted(_paired_spans(text) if convention == "paired_quotes"
-                   else _paired_spans(text, release_mixed=False))
+    raw = {} if by_shape else {"by_shape": False}
+    pairs = sorted(_paired_spans(text, **raw) if convention == "paired_quotes"
+                   else _paired_spans(text, release_mixed=False, **raw))
     merged = _merge_sorted_ranges(pairs)
     starts = [begin for begin, _stop in merged]
 
@@ -4238,15 +4925,17 @@ def _other_speech_spans(text, convention, weak_dash=None):
     return spans, no_body, candidates
 
 
-def get_other_speech_spans(text, convention):
+def get_other_speech_spans(text, convention, *, by_shape=True):
     """-> (start, end) offsets of speech marked other than by `convention`.
 
     Only used to stop calling such a line narration; it is never marked spoken
     from this, because which convention carries a book's dialogue is counted
     by detect_convention, not guessed here. Spans do not cross a blank line,
     and an unclosed opener with no paragraph body yields no span.
+    ``by_shape=False`` gives the raw bounds, as ``strip_edges=False`` does in
+    spoken_spans: the cuts of a saved book must stay reproducible.
     """
-    return _other_speech_spans(text, convention)[0]
+    return _other_speech_spans(text, convention, by_shape=by_shape)[0]
 
 
 def get_interior_dash_ambiguities(text, convention):
@@ -4584,14 +5273,20 @@ _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
 _LABEL_BASE_CHARS = r"\w.\'’" + _SILENT_IN_WORD + "\u200c\u200d" + r"-"
 _LABEL_COMB_RE = r"[" + _LABEL_COMBINING_MARKS + r"]*"
 _LABEL_TOKEN_RE = (
-    r"[^\W\d_]" + _LABEL_COMB_RE
+    r"(?:['’][^\W\d_]" + _LABEL_COMB_RE
     + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){1,20}"
+    + r"|[^\W\d_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){0,20})"
+)
+_LABEL_TAIL_TOKEN_RE = (
+    r"['’]?[^\W_]" + _LABEL_COMB_RE
+    + r"(?:[" + _LABEL_BASE_CHARS + r"]" + _LABEL_COMB_RE + r"){0,20}"
 )
 LABEL_BEFORE_QUOTE = re.compile(
     # A label may begin with an invisible character (#2316) and include Unicode
     # combining marks (NFD Latin, Indic/Malayalam ZWJ chillu, Persian ZWNJ); fold below.
     r'(?:^|\n)[ \t' + _SILENT_IN_WORD + r']*(' + _LABEL_TOKEN_RE
-    + r'(?:[ \t]+' + _LABEL_TOKEN_RE + r'){0,2})'
+    + r'(?:[ \t]+' + _LABEL_TAIL_TOKEN_RE + r'){0,5})'
     r'[ \t]+(?=[' + QUOTE_OPENERS + '])')
 
 
