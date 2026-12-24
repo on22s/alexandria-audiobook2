@@ -16231,6 +16231,10 @@
     , "tests.test_property_speech_punctuation.DecimalPointTests.test_the_dots_of_an_ellipsis_go"
     , "tests.test_property_speech_punctuation.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
+  , "test_property_voice_workflow": [
+    "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_no_step_changes_a_voice_that_it_does_not_name"
+    , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_the_shared_profile_is_in_force"
+  ]
   , "test_property_voices_page_unedited_save": [
     "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_loading_and_saving_without_edits_returns_exact_same_file"
     , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_the_file_holds_what_the_card_shows_after_any_saved_edits"

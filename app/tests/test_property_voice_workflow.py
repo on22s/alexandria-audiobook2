@@ -1,0 +1,386 @@
+"""Random books and random steps of a user, with one rule for the voices (#3699, #3728, #3729, #3752, #3772, #3841, #3846).
+
+The steps go through the real routes, the real save of the Voices tab and the real persona run. After each step:
+
+* Reading writes nothing.
+* A voice, a link, a version, a timeline, a Ready tick and finished audio stay as they are, except for the character that
+  the step names. A run for "all characters" names each character without a link, because its label says "regenerate".
+* An edit of a detail (Ready, presentation, approval, a recovered draft) changes no voice, also not that of its character.
+* A line loses its finished audio only if it sounds different, and it always does then.
+* The start of the audio finds one voice for each person, and a run makes at most one voice for a person.
+
+What the user decided stays a decision. Then a name can get two voices, or none, and the test does not count that:
+
+* The step gives one spelling another voice or link.
+* The saved links of two spellings lead to different people.
+* A saved link leads to a name without a card. It starts to speak when that name gets one.
+
+The renderer reads the near names ANN ABELL and ANNA BELL as one name if one of them has no card. So these three points
+hold for both of them together.
+
+Three smaller things are not counted either: finished audio of the character whose voice, link, seed, style or draft the step
+edits, two voices after a cancelled run, and old audio after a run that says that it could not check the finished lines.
+
+Synthetic names only. `python -m tests.test_property_voice_workflow SEED BOOKS STEPS` runs more books.
+"""
+from __future__ import annotations
+
+import collections
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
+
+import core
+from core import AppError, handle_app_error
+import generate_personas as gp
+from project import ProjectManager
+from replaced_voice_lines import get_speaking_name
+from routers import voice_library as vl, voices as rv
+from speaker_identity import get_speaker_identity_key
+from speaker_traits import get_persona_state_targets
+from tests import hypothesis_profile
+from tests.test_persona_run_voice_rule import get_sound
+from tests.test_voice_design_text_range import FakeEngine, run_main
+import tts
+from voice_collisions import get_person_key, get_split_people, get_timed_voices
+
+# A card has the fields that the Voices tab saves. The Editor takes a missing style for another voice than an empty one.
+FIELDS = {"voice": "Ryan", "character_style": "", "default_style": ""}
+TENOR = {**FIELDS, "type": "lora", "adapter_id": "warm_tenor", "adapter_path": "lora_models/warm_tenor", "seed": 7}
+ALTO = {**FIELDS, "type": "lora", "adapter_id": "dark_alto", "adapter_path": "lora_models/dark_alto", "seed": 11}
+CLONE = {**FIELDS, "type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": "Bring the second lantern.",
+         "description": "Warm natural voice.", "seed": 7}
+PRESET = {**FIELDS, "type": "custom", "voice": "Aiden", "seed": "-1"}  # what the Voices tab saves for a name without a voice
+VOICES = (
+    TENOR, ALTO, CLONE, PRESET, PRESET,
+    {**PRESET, "voice": "Serena", "seed": 7},
+    {**FIELDS, "type": "design", "description": "Bright clear voice.", "seed": 7},
+    {**TENOR, "seed": None},
+    {**TENOR, "ready": True, "voice_presentation": "male"},
+    {**TENOR, "style_timeline": [{"from_index": 0, "character_style": "Hushed"}]},
+    {**TENOR, "versions": {"storm": ALTO}, "version_timeline": [{"from_index": 2, "version_id": "storm"}]},
+    {**CLONE, "candidates": [{**CLONE, "candidate_id": "c1"}, {**ALTO, "candidate_id": "c2"}], "active_candidate": "c1"},
+)
+PEOPLE = (("Jose", "JOSE", "JOSÉ", "José", "Jose\u0301"), ("Maria", "MARIA", "María"), ("Narrator", "NARRATOR", "narrator"),
+          ("Pip", "PIP"), ("ANNA BELL", "Anna Bell"), ("ANN ABELL",), ("TOM",), ("BOB",))
+RUNS = {"all": [], "unset": ["--new-only"], "one": ["--speaker"], "advanced": ["--advanced"], "advanced_unset": ["--advanced", "--new-only"]}
+EDITS = ("presentation", "ready", "approve", "seed", "voice", "link", "style", "recover")
+DETAILS = ("open", "echo", "cast", "presentation", "ready", "approve", "recover")
+STEPS = ("open", "autosave", "echo", "cast", *EDITS, *RUNS, "cancelled run", "failed run")
+KEPT = ("versions", "version_timeline", "style_timeline", "candidates", "alias", "alias_of", "ready", "narrator_strategy", "voice_presentation")
+PAGE_FIELDS = ("type", "voice", "adapter_id", "adapter_path", "ref_audio", "ref_text", "description", "character_style", "default_style",
+               "voice_presentation", "ready", "seed", "members", "style_timeline", "version_timeline")
+
+
+def make_book(rng: random.Random) -> tuple[list[str], dict]:
+    """Up to four people with up to three spellings each. A person mostly has the same voice on each card."""
+    people = rng.sample(PEOPLE, rng.randint(1, 4))
+    names = [name for person in people for name in person]
+    speakers = [name for person in people for name in rng.sample(person, rng.randint(1, min(3, len(person))))]
+    cards = {}
+    for person in people:
+        voice = rng.choice(VOICES)
+        for name in rng.sample(person, min(rng.choice((0, 1, 1, 2, 3)), len(person))):
+            kinds = [voice] * 11 + [rng.choice(VOICES)] * 2 + [PRESET] * 3 + [{"alias_of": rng.choice(names)}] * 2 + [{"alias": rng.choice(names)}] * 2
+            kinds += [{**FIELDS, "type": "ensemble", "members": [rng.choice(names)], "seed": 7}, {"voice_status": "approved"}]
+            if name not in speakers:
+                kinds.append(rng.choice(("broken", None, 7)))  # a damaged card of a spelling without lines
+            cards[name] = copy.deepcopy(rng.choice(kinds))
+    if rng.random() < .25:
+        cards["GUARD"] = {"alias_of": rng.choice(names)}  # the user linked somebody else to a spelling
+    if rng.random() < .3:
+        speakers.append("GUARD")
+    rng.shuffle(speakers)
+    return speakers, cards
+
+
+def get_linked(cards: dict, name: str) -> list[str]:
+    """The names whose card this card speaks with: a link, or the members of an ensemble."""
+    card = cards.get(name)
+    if not isinstance(card, dict):
+        return []
+    link = tts.get_voice_alias(card)
+    return [link] if link else list(tts.get_ensemble_member_names(card)) if tts.voice_category(card) == "ensemble" else []
+
+
+def get_reach(cards: dict, name: str) -> set[str]:
+    """All names whose card has a say in the voice of the name."""
+    reach, todo = set(), [name]
+    while todo:
+        for found in {current := todo.pop(), tts.get_voice_config_key(current, cards)} - reach:
+            reach.add(found)
+            todo += get_linked(cards, found)
+            if tts.is_narrator_name(found):
+                todo += ["NARRATOR", "Narrator"]  # a link of one of them also speaks for the others
+    return reach
+
+
+def get_names_with_two_decisions(cards: dict, speakers: list[str]) -> set[str]:
+    """The names (`get_speaker_identity_key`) whose spellings the user linked to different people, or to a name without a card."""
+    decided = {get_person_key(name) for name in cards
+               if (link := tts.get_voice_alias(cards[name] if isinstance(cards[name], dict) else {}))
+               and any(not isinstance(cards.get(end), dict) for end in get_reach(cards, link) if end not in ("NARRATOR", "Narrator") or end == link)}
+    decided |= {get_person_key(name) for name in cards if get_linked(cards, name) and get_sound(cards, {"speaker": name, "text": "A line."}, 0) is None}
+    ends = collections.defaultdict(set)
+    for name in speakers:
+        try:
+            ends[get_person_key(name)].add(get_person_key(get_speaking_name(name, cards) or tts.get_resolved_speaker(name, cards)))
+        except ValueError:  # the links form a circle
+            decided.add(get_person_key(name))
+    return {get_speaker_identity_key("".join(person)) for person in decided | {person for person, found in ends.items() if len(found) > 1}}
+
+
+class Book:
+    """One book on disk with the routes of the Voices tab and the Editor."""
+
+    def __init__(self, folder: str, speakers: list[str], cards: dict):
+        self.root, self.speakers = Path(folder), speakers
+        self.script = [{"speaker": name, "text": f"This is {age} line number {number} here.",
+                        **({"speaker_gender": "male", "speaker_age_group": age} if index == 0 else {})}  # the first one grows up
+                       for index, name in enumerate(speakers) for age in ("teen", "adult") for number in range(2 if index else 11)]
+        self.finished = [{"id": index, "uid": f"u{index}", **row, "status": "done", "audio_path": f"voicelines/{index}.mp3"}
+                         for index, row in enumerate(self.script)]
+        self.states = get_persona_state_targets(self.script)
+        for name, data in (("annotated_script", self.script), ("voice_config", cards), ("config", {}),
+                           ("state", {"active_book_id": "book", "book_generation": "one"}),
+                           ("voice_library", {"favorites": [], "casts": {"series": {"members": {}}}, "shared": {}})):
+            self.write(name, data)
+        app = FastAPI()
+        app.add_exception_handler(AppError, handle_app_error)
+        app.include_router(rv.router)
+        app.include_router(vl.router)
+        self.client = TestClient(app)
+
+    @contextlib.contextmanager
+    def patched(self):
+        paths = {"SCRIPT_PATH": "annotated_script", "VOICE_CONFIG_PATH": "voice_config", "VOICE_LIBRARY_PATH": "voice_library"}
+        with contextlib.ExitStack() as stack:
+            for module, names in ((rv, paths), (vl, paths), (core, ["VOICE_LIBRARY_PATH"])):
+                for name in names:
+                    stack.enter_context(patch.object(module, name, str(self.root / f"{paths[name]}.json")))
+            stack.enter_context(patch.object(rv, "project_manager", ProjectManager(str(self.root))))
+            stack.enter_context(self.client)
+            yield self
+
+    def write(self, name, data):
+        (self.root / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def read(self, name="voice_config"):
+        data = json.loads((self.root / f"{name}.json").read_text(encoding="utf-8"))
+        return data.get("chunks", data) if name == "chunks" and isinstance(data, dict) else data
+
+    def open_page(self) -> dict:
+        page = self.client.get("/api/voice_config/snapshot").raise_for_status().json()
+        return {**page, "rows": {row["name"]: row for row in page["voices"]}}
+
+    def save(self, page: dict, items: dict) -> None:
+        """A refused save is fine if it leaves everything as it is."""
+        with contextlib.suppress(AppError, ValueError):
+            rv._apply_voice_save({name: rv.VoiceConfigItem.model_validate(item) for name, item in items.items()}, page["revision"], page["book_token"])
+
+    def run_personas(self, arguments: list[str], *, cancel=0, fail=0) -> tuple[list[str], str]:
+        """-> the names with a new persona, and how the run ended"""
+        engine, previews, designed = FakeEngine(str(self.root)), [], []
+        make_preview = engine.generate_voice_design
+
+        def preview(description, sample_text):
+            previews.append(sample_text)
+            if len(previews) == cancel:
+                raise KeyboardInterrupt
+            if len(previews) == fail:
+                raise RuntimeError("no preview")
+            return make_preview(description, sample_text)
+
+        def reply(_client, _model, _system, _build_prompt, _evidence, _params, label):
+            designed.append(label.removeprefix("PERSONA ").split("/")[0].split(" (")[0])
+            return {"description": "Bright clear voice.", "ref_text": "This is teen line number 1 here."}
+
+        engine.generate_voice_design = preview
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_main(str(self.root), arguments, engine=engine, reply=reply)
+        except (SystemExit, RuntimeError, ValueError, KeyboardInterrupt) as stopped:
+            return designed, f"{type(stopped).__name__}: {stopped}"
+        return designed, ""
+
+
+def take_step(book: Book, page: dict, before: dict, step: str, name: str, rng: random.Random) -> tuple[set[str], list[str], str]:
+    """-> the names that the step names, the names with a new persona, and how a run ended"""
+    match step:
+        case "open":
+            return set(), [], ""
+        case "autosave":  # the page saves its preset for every empty row
+            empty = {found: PRESET for found, row in page["rows"].items() if not row["config"]}
+            if empty:
+                book.save(page, empty)
+            return set(empty), [], ""
+        case "echo":  # the page sends back what it shows
+            items = {}
+            for found, row in page["rows"].items():
+                if card := row["config"]:
+                    items[found] = {field: card[field] for field in PAGE_FIELDS if card.get(field) is not None}
+                    items[found].update(alias_of=tts.get_voice_alias(card), ready=bool(card.get("ready")), voice_presentation=card.get("voice_presentation") or "")
+                    if found not in before:
+                        items[found].setdefault("seed", "-1")
+            if items:
+                book.save(page, items)
+            return set(), [], ""
+        case "cast":
+            if name != "GUARD":
+                vl._save_voice_library_sync(vl.LibrarySaveRequest(cast="series", characters=[name], cast_specific=[]))
+            return set(), [], ""
+        case "presentation":
+            book.save(page, {name: {"voice_presentation": rng.choice(("male", "female"))}})
+        case "ready":
+            book.save(page, {name: {"ready": rng.random() < .5}})
+        case "seed":
+            book.save(page, {name: {"seed": rng.choice((9, 13))}})
+        case "voice":
+            book.save(page, {name: {"type": "custom", "voice": rng.choice(("Ryan", "Serena"))}})
+        case "link":
+            book.save(page, {name: {"alias_of": rng.choice((None, *book.speakers))}})
+        case "approve":
+            book.client.post(f"/api/voices/{name}/approval", json={"voice_status": "approved"})
+        case "style":
+            line = rng.choice([row for row in book.finished if row["speaker"] == name])
+            book.client.post(f"/api/voices/{name}/style_timeline", json={"from_index": line["id"], "from_uid": line["uid"], "character_style": "Hushed"})
+        case "recover":
+            if name in book.states:
+                draft = {"description": "Warm adult voice.", "ref_text": "This is adult line number 1 here."}
+                book.client.post("/api/persona/recover", json={"speaker": name, "state_version": book.states[name][-1]["version_id"],
+                                                               "book_token": page["book_token"], "persona_json": json.dumps(draft), "resume": False})
+        case _:
+            arguments = list(RUNS.get(step) or (rng.choice(([], ["--new-only"], ["--advanced"])) if step.endswith(" run") else []))
+            designed, end = book.run_personas(arguments + [name] * (step == "one"), cancel=rng.randint(1, 2) * (step == "cancelled run"),
+                                              fail=rng.randint(1, 2) * (step == "failed run"))
+            if step == "one":
+                return {name}, designed, end
+            if "--new-only" not in arguments:
+                return {found for found in book.speakers if not tts.get_voice_alias(before.get(found) or {})}, designed, end
+            named = {found for found, row in page["rows"].items() if row["persona_pending"]}
+            if "--advanced" in arguments:
+                named |= {found for found in book.speakers
+                          if gp.get_pending_state_targets(book.script, found, page["rows"][found]["config"], True)}
+            return named, designed, end
+    return {name}, [], ""
+
+
+def has_kept(field: str, old, new) -> bool:
+    """A card may get more versions and saved voices. It never loses one."""
+    match field:
+        case "versions":
+            return isinstance(new, dict) and old.items() <= new.items()
+        case "candidates":
+            return {found.get("candidate_id") for found in old} <= {found.get("candidate_id") for found in new or []}
+        case "style_timeline" | "version_timeline":  # a save adds the lasting ID of the line
+            return [{**found, "from_uid": None} for found in old] == [{**found, "from_uid": None} for found in new or []]
+    return old == new
+
+
+def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], designed: list[str], end: str) -> list[tuple]:
+    after, rows, faults = book.read(), book.read("chunks"), []
+    is_run = step in RUNS or step.endswith(" run")
+    may_change = {"style": {"style_timeline"}, "recover": {"versions"}, "link": {"alias", "alias_of"}, "one": {"alias"}}.get(step, {step})
+    sounds = [(row["speaker"], get_sound(before, row, index), get_sound(after, row, index)) for index, row in enumerate(book.finished)]
+    silent = {found for found in {*book.speakers, *before} if get_sound(before, {"speaker": found, "text": "A line."}, 0) is None}
+    decided = get_names_with_two_decisions(before, book.speakers)
+    edited = {get_speaker_identity_key(name)} if step in (*EDITS, "one") else set()  # near names too: the renderer reads them as one name
+
+    for found, card in before.items():
+        new = after.get(found)
+        if not isinstance(card, dict) or found in named:
+            if found in named and isinstance(card, dict) and found not in silent:
+                faults += [(f"the card that the step names lost {field}", found) for field in KEPT
+                           if card.get(field) and field not in may_change and not (field == "voice_presentation" and step == "presentation")
+                           and not has_kept(field, card[field], (new or {}).get(field))]
+        elif found not in after or new != card and not (is_run and found in silent):
+            fields = {field for field in {*card, *(new or {})} if card.get(field) != (new or {}).get(field)}
+            # The unedited page may write the default of an empty field and the lasting IDs of the lines.
+            # It writes an old `alias` as `alias_of`.
+            if step != "echo" or tts.get_voice_alias(card) != tts.get_voice_alias(new) or any(
+                    card.get(field) and not has_kept(field, card[field], (new or {}).get(field)) for field in fields - {"alias"}):
+                faults.append(("a card that the step does not name changed", found, sorted(fields)))
+    faults += [("a card that nobody asked for", found) for found in after.keys() - before.keys() - named if not is_run]
+
+    could_check = all(new is not None for _name, _old, new in sounds)  # else the run says that it cannot check the finished lines
+    for index, (speaker, old, new) in enumerate(sounds):
+        if old is None:
+            continue
+        is_decided, reach, is_reset = get_speaker_identity_key(speaker) in decided, get_reach(before, speaker), rows[index]["status"] != "done"
+        is_named = speaker in named or bool(reach & named) or bool(edited & {*map(get_speaker_identity_key, reach | get_reach(after, speaker))})
+        if new is None:
+            if not (is_named and step in ("voice", "link")) and not is_decided:
+                faults.append(("the voice is gone", speaker, index))
+        elif new != old:
+            if (step in DETAILS or not is_named) and not is_decided:
+                faults.append(("another voice, and nobody chose it", speaker, index, old, new))
+            if not is_reset and could_check:
+                faults.append(("the finished audio has the old voice", speaker, index))
+        elif is_reset and not (is_named and step in EDITS and step not in ("presentation", "ready", "approve")):
+            faults.append(("finished audio is gone, and the voice is the same", speaker, index))
+
+    def get_split(cards):
+        return {get_person_key(found) for found in book.speakers if get_split_people(get_timed_voices(cards, str(book.root)), book.speakers, [found])}
+
+    was_split = get_split(before)
+    faults += [("two voices for one person", person) for person in get_split(after) - was_split
+               if step != "cancelled run" and get_speaker_identity_key("".join(person)) not in decided | edited]
+    if is_run and not end:
+        counts = collections.Counter(get_person_key(found) for found in set(designed))
+        faults += [("one person designed twice", person) for person, count in counts.items() if count > 1 and person not in was_split and get_speaker_identity_key("".join(person)) not in decided]
+    return faults
+
+
+def run_book(rng: random.Random, speakers: list[str], cards: dict, plan: list[tuple[str, int]]) -> list[tuple]:
+    """Take all steps, and return the faults of the first step that has one."""
+    with tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, Book(folder, speakers, cards).patched() as book:
+        for step, number in plan:
+            name, before = speakers[number % len(speakers)], book.read()
+            book.write("chunks", book.finished)
+            page = book.open_page()
+            if book.read() != before or book.read("chunks") != book.finished:
+                return [("reading wrote something", step)]
+            faults = get_faults(book, step, name, before, *take_step(book, page, before, step, name, rng))
+            if faults:
+                return [(fault, step, name, speakers, before, book.read()) for fault in faults]
+    return []
+
+
+def run_random_book(seed: int, step_count: int) -> list[tuple]:
+    rng = random.Random(seed)
+    speakers, cards = make_book(rng)
+    return run_book(rng, speakers, cards, [(rng.choice(STEPS), rng.randrange(20)) for _ in range(step_count)])
+
+
+class VoiceWorkflowPropertyTests(unittest.TestCase):
+    @example(seed=1, step_count=8)
+    @given(seed=st.integers(min_value=0, max_value=1_000_000), step_count=st.integers(min_value=1, max_value=6))
+    def test_no_step_changes_a_voice_that_it_does_not_name(self, seed, step_count):
+        self.assertEqual([], run_random_book(seed, step_count)[:1])
+
+    def test_the_shared_profile_is_in_force(self):
+        for name, active in hypothesis_profile.given_test_settings(sys.modules[__name__]).items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+
+if __name__ == "__main__":
+    first, books, step_count = map(int, sys.argv[1:4])
+    found = collections.defaultdict(list)
+    for seed in range(first, first + books):
+        for fault in run_random_book(seed, step_count):
+            found[fault[1], fault[0][0]].append((seed, *fault))
+    print(f"{books} books with {step_count} steps, {sum(map(len, found.values()))} faults")
+    for kind, faults in sorted(found.items(), key=lambda item: -len(item[1])):
+        print(len(faults), *kind, json.dumps(min(faults, key=lambda fault: len(str(fault))), ensure_ascii=False, default=str)[:1500], sep=" | ")
+    sys.exit(bool(found))
