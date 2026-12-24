@@ -22,10 +22,11 @@ const defaults={cast:{whole_book_prompt:'',incremental_prompt:''},pass1:{system_
 const presets={pass1:[],pass3:[],cast:[],review:[]},active={pass1:'default',pass3:'default',cast:'default',review:'default'},elements={};
 const ctx={window:{},document:{getElementById(id){return elements[id]??={value:'',checked:false,replaceChildren(){},appendChild(){}};},createElement(){return {}; }},llmProfiles:{local:{base_url:'http://localhost:1234/v1',api_key:'local',model_name:'fixture'},remote:null},currentLlmMode:'local',legacyChunkSize:3000,promptPresetPayload:()=>({active:'default',own:[]}),selectedPromptPreset:()=>null,passPromptPresets:presets,activePassPromptPreset:active,passPromptDefaults:defaults};
 for(const [id,value] of Object.entries({'tts-mode':'local','tts-device':'auto','tts-language':'English'})){ctx.document.getElementById(id).value=value;}
+const placeholders={pass1:'{chunk}',pass3:'{batch}',review:'{context} {batch}'};
 for(const pass of ['pass1','pass3','review']){
  if(input.custom){active[pass]='mine '+pass;presets[pass]=[{name:active[pass],description:'keep description',system_prompt:'stored system',user_prompt:pass==='review'?'stored review {context} {batch}':'stored user'}];}
  const base=input.custom?presets[pass][0]:defaults[pass];
- ctx.document.getElementById(pass+'-system-prompt').value=input.edited?' edited '+pass+' system\n"é"':base.system_prompt;ctx.document.getElementById(pass+'-user-prompt').value=input.edited?'edited '+pass+' user {context} {batch}':base.user_prompt;
+ ctx.document.getElementById(pass+'-system-prompt').value=input.edited?' edited '+pass+' system\n"é"':base.system_prompt;ctx.document.getElementById(pass+'-user-prompt').value=input.edited?'edited '+pass+' user '+placeholders[pass]:base.user_prompt;
 }
 const before=JSON.stringify({presets,active});vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),ctx.formatUiSafetyText=ctx.formatUiSafetyText||((key,english,values=Object())=>ctx.t(key,english,values)),ctx.tSafety=ctx.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',ctx.t(key,english,values)],['secondary',null]]));
 vm.runInContext(source.slice(source.indexOf('function getNumFieldValue('),source.indexOf('// --- Desktop notifications ---')),ctx);
@@ -39,11 +40,12 @@ console.log(JSON.stringify({payload,reloaded:{pass1:[elements['pass1-system-prom
         self.assertEqual(0,result.returncode,result.stderr);return json.loads(result.stdout)
 
     def test_default_edits_become_presets_custom_edits_preserve_metadata_and_reload(self):
+        placeholders={'pass1':'{chunk}','pass3':'{batch}','review':'{context} {batch}'}
         for custom in [False,True]:
             with self.subTest(custom=custom):
                 output=self.build(custom=custom)
                 for name in ['pass1','pass3','review']:
-                    expected=[' edited '+name+' system\n"é"','edited '+name+' user {context} {batch}']
+                    expected=[' edited '+name+' system\n"é"','edited '+name+' user '+placeholders[name]]
                     self.assertEqual(expected,output['reloaded'][name]);self.assertEqual(tuple(expected),resolve_three_pass_prompt(output['payload'],name))
                     preset=output['payload']['prompts'][name+'_prompt_presets'][0]
                     self.assertEqual('mine '+name if custom else 'default (edited)',preset['name'])

@@ -631,14 +631,13 @@ class ManualThreePassTests(unittest.TestCase):
     def test_a_three_pass_run_completes_with_a_person_answering_every_request(self):
         """Run the native file-reply fixture in an owned, bounded CPU child."""
         code = (
-            "import faulthandler; faulthandler.dump_traceback_later(8, exit=True); "
             "from tests.test_manual_llm import ManualThreePassTests; "
             "ManualThreePassTests()._run_manual_three_pass_fixture()"
         )
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(os.path.abspath(path) for path in sys.path)}
         try:
             result = subprocess.run([sys.executable, "-c", code], env=env,
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired as error:
             self.fail(f"Manual three-pass fixture timed out: {error.stdout!r} {error.stderr!r}")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -647,6 +646,8 @@ class ManualThreePassTests(unittest.TestCase):
         """No HTTP: each request lands in the data dir, a stand-in user replies,
         the pipeline validates and moves on. Same three answers as the fake
         client fixtures elsewhere, delivered through the files."""
+        import contextlib
+        import faulthandler
         import three_pass_generate as tp
         from generate_script import LLMGenParams
         from utils import atomic_json_write, file_lock, safe_load_json
@@ -659,7 +660,17 @@ class ManualThreePassTests(unittest.TestCase):
             json.dumps([{"n": 0, "head": "Elena entered the", "instruct": "Cold, still narration."},
                         {"n": 1, "head": "Tell me the", "instruct": "Firm, quiet demand."}]),
         ]
-        with tempfile.TemporaryDirectory() as tmp:
+        # Arm the hang timer after heavy imports finish so slow startup does not
+        # fail the fixture before the three-pass run begins (#3724).
+        @contextlib.contextmanager
+        def armed_hang_timer(seconds):
+            faulthandler.dump_traceback_later(seconds, exit=True)
+            try:
+                yield
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+
+        with armed_hang_timer(15), tempfile.TemporaryDirectory() as tmp:
             client = ManualClient(tmp)
             client.POLL_SECONDS = .01
             sequences = []
