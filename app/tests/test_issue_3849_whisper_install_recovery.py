@@ -252,6 +252,14 @@ class WhisperInstallRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no checked-out commit"):
             VERIFIER.verify_whisper_assets(self.root)
 
+        # Broken or foreign symlink is refused without deleting it.
+        shutil.rmtree(self.root / "whisper.cpp")
+        if os.name != "nt":
+            (self.root / "whisper.cpp").symlink_to(self.base / "missing-target")
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                VERIFIER.prepare_whisper_assets(self.root)
+            self.assertTrue((self.root / "whisper.cpp").is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

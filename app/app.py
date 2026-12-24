@@ -40,7 +40,9 @@ from core import (
 from utils import check_basic_auth
 from run_history import mark_interrupted_runs
 import evaluation_reviews
-from book_state_transaction import (JOURNAL, ensure_book_state, ensure_saved_book_state,
+from book_state_transaction import (BookExchangeDiverged, BookJournalMigrationRequired,
+                                    BookJournalPublicationUncertain, BookTransactionError,
+                                    JOURNAL, ensure_book_state, ensure_saved_book_state,
                                     get_book_journal_status)
 from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
@@ -168,7 +170,8 @@ def _recover_startup_state():
                 logger.warning('Export staging recovery: %s', error)
             reset_stuck_chunks()
     except (TimeoutError, BookSwitchPlaceholderError, OSError, ValueError) as error:
-        if isinstance(error, ValueError):
+        if isinstance(error, (BookTransactionError, BookJournalMigrationRequired,
+                              BookJournalPublicationUncertain, BookExchangeDiverged)):
             logger.warning(
                 'Active book journal %s could not be recovered and was preserved untouched; '
                 'changes to the active book are refused until recovery. '

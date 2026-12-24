@@ -53,6 +53,11 @@ def prepare_whisper_source(root):
     repo = assets["source_repo"]
     commit = assets["source_commit"]
 
+    if source.is_symlink():
+        raise ValueError(
+            "Whisper source path whisper.cpp is a symbolic link; remove or move it and rerun Install."
+        )
+
     if not source.exists():
         _run_git(["init", str(source)])
         _fetch_and_checkout(source, repo, commit, add_remote=True)
@@ -116,6 +121,10 @@ def prepare_whisper_model(root):
     root = Path(root)
     assets = _load_assets(root)
     model = root / "models" / "whisper.cpp" / assets["model_filename"]
+    if model.is_symlink():
+        raise ValueError(
+            "Whisper model path is a symbolic link; remove or move it and rerun Install."
+        )
     if model.is_file():
         if _sha256_file(model) == assets['model_sha256']:
             return 'ready'
@@ -137,6 +146,10 @@ def verify_whisper_assets(root):
     root = Path(root)
     assets = _load_assets(root)
     source = root / "whisper.cpp"
+    if source.is_symlink():
+        raise ValueError(
+            "Whisper source path whisper.cpp is a symbolic link; remove or move it and rerun Install."
+        )
     if not source.exists():
         raise ValueError("Whisper source folder whisper.cpp is missing; rerun Install.")
     if not source.is_dir() or not (source / ".git").exists():
