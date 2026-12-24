@@ -339,7 +339,7 @@ for(const id of Object.keys(controls)){
 return answer;''')
         for name in names:
             with self.subTest(control=name):
-                single, batch = (changed != plain for changed, plain in zip(found[name], found["plain"]))
+                single, batch = (changed != plain for changed, plain in zip(found[name], found["plain"], strict=True))
                 self.assertTrue(single, "A single start ignores this control")
                 self.assertEqual(not self.controls[name]["one_book"], batch,
                                  "In batch mode, show the controls that count and only those")

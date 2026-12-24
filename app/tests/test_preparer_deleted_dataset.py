@@ -208,8 +208,8 @@ class DeletedDatasetTests(DeletedDatasetCase):
                 self.run_batch(self.two)
                 volumes = self.get_zips(self.two)
                 next(self.root.glob("*.complete.json")).unlink()   # not proved complete, so the batch takes the book
-                self.before_child = lambda audio: [path.unlink(missing_ok=True) for path in volumes[:gone]
-                                                   if audio == str(self.one)]
+                self.before_child = lambda audio, paths=volumes[:gone]: [
+                    path.unlink(missing_ok=True) for path in paths if audio == str(self.one)]
                 self.assertEqual(len(started) == 2, self.run_batch(self.one, self.two, force=force), self.log)
                 self.assertEqual(started, [name for name, _ in self.started])
                 self.assertIn(volumes[0].name, self.log)

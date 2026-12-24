@@ -69,7 +69,7 @@ class EnricherCpuAdmissionTests(unittest.TestCase):
         fixture.setUp(); self.addCleanup(fixture.doCleanups)
         for allowed in (False, True):
             with self.subTest(allowed=allowed), patch.object(preparer, '_stream_subprocess_to_logs', return_value=(0, [])) as stream:
-                async def start():
+                async def start(allowed=allowed):
                     tasks = BackgroundTasks()
                     await preparer.preparer_start(tasks, json.dumps({'model':'model.gguf', 'audio_filename':'book.wav', 'enrich_with_llm':True, 'llm_model_path':'fixture.gguf', 'enrich_emotional_tone':True, 'allow_cpu_fallback':allowed}), UploadFile(filename='book.wav', file=io.BytesIO(b'audio')), None)
                     await tasks()

@@ -724,7 +724,6 @@ app/tests/test_editor_speech_verification.py	B023	eb080d038258a3c4 d1bea9b2ad205
 app/tests/test_editor_take_restoration.py	B023	d054f10fe645a340 32c4647d19c7533c	Keep loop closure binding pending a lifetime review.
 app/tests/test_editor_worker_io.py	B023	82b90ec792d468f0 bbe519349065d75c 91d86ad49869c7f4 1bbb30b73151a0c9 92120982bc74f5a1 d12c7a920b09d006 e78c9f346b625795 d4980d28f331bbb6 604ab01c78fb519b ac3764ebb5c86038 2e74172ea1902cb0 cd353681dec1866e 90e8b29562590156 9a0b07db33a403e2 c2487bcad7cbf992 9c87062ebe84136d e4223900c0c4b749	Keep loop closure binding pending a lifetime review.
 app/tests/test_empty_arm_is_not_zero.py	B017	2ab4959f1723f0c3	Keep existing assertion breadth pending fixture review.
-app/tests/test_enricher_cpu_admission.py	B023	f8303d2104802e16 f297d0459c0bfc78	Keep loop closure binding pending a lifetime review.
 app/tests/test_enricher_gpu_ownership.py	B023	11f1a47bc668a484	Keep loop closure binding pending a lifetime review.
 app/tests/test_epub_extraction_report.py	B007	d90e23f1052cae4d	Retain the existing loop unpacking.
 app/tests/test_epub_hidden_attribute.py	B023	7aa89f8d6f4b90bb 5eb1cba97f6c7b3d 5e571fd50fb6a787 17a1e4e30c7d3169 ff407951647a164d d0d5fa69122d63f2	Keep loop closure binding pending a lifetime review.
