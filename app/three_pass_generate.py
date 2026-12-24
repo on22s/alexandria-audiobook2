@@ -807,7 +807,7 @@ def apply_gap_pauses(entries):
     authoritative. A materialized suggestion also stays unchanged on later runs.
     """
     result = [dict(entry) if isinstance(entry, dict) else entry for entry in entries]
-    for previous, current in zip(result, result[1:]):
+    for previous, current in itertools.pairwise(result):
         if not isinstance(previous, dict) or not isinstance(current, dict):
             continue
         pause = GAP_PAUSE_MS.get((current.get("direction") or {}).get("gap"))
@@ -1087,12 +1087,20 @@ def get_cast_speaker(speaker, cast=None):
     return speaker
 
 
+def _pair_answers(rows, answers, step, advice="The finished part of the book is saved. Start the run again to continue from there."):
+    """-> (row, answer) pairs. A missing answer stops here, before a line can disappear (#3807)."""
+    try:
+        return list(zip(rows, answers, strict=True))
+    except ValueError:
+        raise RuntimeError(f"{step} returned {len(answers)} answers for {len(rows)} lines. {advice}") from None
+
+
 def get_named_from_answer(frozen_batch, ordered, cast=None, speaker_traits=False):
     """The accepted answer as named entries - the one conversion for a passed
     batch and a kept one: frozen text, the model's speaker, a cast alias folded
     to its name ("GRIFFIN" -> THE STRANGER, one voice per character)."""
     out = []
-    for f, item in zip(frozen_batch, ordered):
+    for f, item in _pair_answers(frozen_batch, ordered, "The speaker step"):
         speaker = strip_roster_alias_echo(item.get("speaker"))
         speaker = get_cast_speaker(speaker, cast)
         named = {**{k: v for k, v in f.items() if k != "type"}, "speaker": speaker}
@@ -1520,7 +1528,8 @@ def retry_delivery_instructions(client, model_name, entries, params,
             if (exhausted and attempts and all(
                     attempt.get("outcome") == "api_error" for attempt in attempts)):
                 raise RuntimeError("instruct LLM unavailable; refusing fallback output")
-            for (index, _), entry in zip(current, updated):
+            for (index, _), entry in _pair_answers(
+                    current, updated, "The delivery step", "The script was not changed. Start the retry again."):
                 result[index] = entry
     if getattr(params, "delivery_direction", "off") != "off":
         result = apply_gap_pauses(result)
@@ -5745,7 +5754,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     elif api_only:
                         raise PassExhausted(f"attribution failed for a {len(current)}-entry batch")
                 for position, ((index, _), entry) in enumerate(
-                        zip(current, new_named)):
+                        _pair_answers(current, new_named, "The speaker step")):
                     if attribution_votes > 1 and position < len(vote_confidences):
                         # Only present when voting, so a default run's output
                         # shape is unchanged.
@@ -5909,7 +5918,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 index, entry = current[0]
                 diagnostic_failures.append(build_failure_record(
                     "instruct", index, entry["text"], last_attempt_for(index)))
-            for (index, _), entry in zip(current, new_annotated):
+            for (index, _), entry in _pair_answers(current, new_annotated, "The delivery step"):
                 annotated[index] = entry
             elapsed_s["instruct"] = inst_base + time.time() - inst_start
             save("instruct")

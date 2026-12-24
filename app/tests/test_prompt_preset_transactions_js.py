@@ -222,7 +222,7 @@ await context.window.savePassPromptPreset('pass3');assert.strictEqual(run('activ
     def test_successful_attribution_save_and_delete_publish_exact_payload_and_selection(self):
         payload=self.run_case(r'''
 seed();mode='success';element('system-prompt').value='new S';element('user-prompt').value='new U';await context.window.savePromptPreset();assert.strictEqual(run('activePromptPreset'),'new');assert.strictEqual(persisted.prompts.attribution_preset,'new');assert.strictEqual(persisted.prompt_presets.find(p=>p.name==='new').system_prompt,'new S');assert(!persisted.prompt_presets.some(p=>p.builtin));
-await context.window.deletePromptPreset();assert.strictEqual(run('activePromptPreset'),'michel2_full');assert(!run('promptPresets.some(p=>p.name==="new")'));assert.strictEqual(persisted.prompts.attribution_preset,'michel2_full');assert(!persisted.prompt_presets.some(p=>p.name==='new'));console.log(JSON.stringify(persisted));
+await context.window.deletePromptPreset();assert.strictEqual(run('activePromptPreset'),'michel2_full');assert(!run('promptPresets.some(p=>p.name==="new")'));assert.strictEqual(persisted.prompts.attribution_preset,'michel2_full');assert(!persisted.prompt_presets.some(p=>p.name==='new'));const shown=run("promptPresets.find(p=>p.name==='michel2_full')");assert.strictEqual(persisted.prompts.user_prompt,shown.user_prompt||'');assert.strictEqual(persisted.prompts.system_prompt,shown.system_prompt||'');console.log(JSON.stringify(persisted));
 ''')
         self.assertEqual('michel2_full',payload['prompts']['attribution_preset'])
 

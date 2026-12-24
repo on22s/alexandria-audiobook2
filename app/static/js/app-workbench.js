@@ -2266,6 +2266,7 @@
                 chunk_size:      getNumFieldValue('prep-chunk-size', 10),
                 min_chunk_duration: getNumFieldValue('prep-min-chunk-duration', 2),
                 resume:          document.getElementById('prep-resume').checked,
+                force:           document.getElementById('prep-force').checked,
                 skip_annotation: false,
                 source_start:    document.getElementById('prep-source-start').value ? getNumFieldValue('prep-source-start', 0, true) : null,
                 source_start_text: document.getElementById('prep-source-start-text').value || null,
@@ -2292,7 +2293,11 @@
                 if (sourceFile) { fd.append('source_file', sourceFile); }
 
                 return fd;
-            }, () => picker?.consumeStage?.(channelSelection.token));
+            }, () => {
+                picker?.consumeStage?.(channelSelection.token);
+                // It counts for one start. Left ticked, the next start would delete this run's work.
+                document.getElementById('prep-force').checked = false;
+            });
         };
 
         window.cancelPreparer = () => {

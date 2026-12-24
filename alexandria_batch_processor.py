@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import sync_run_directory
+from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
 from alexandria_zip_publication import ensure_zip_family_readable, ensure_zip_archive_readable, ZipPublicationError
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -392,7 +392,7 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
         return []
 
 class BatchProcessor:
-    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.flac', '.ogg'}
+    SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.m4b', '.flac', '.ogg'}
 
     def __init__(self, model_path, chunk_size=10.0, language="en", force=False,
                  fallback_model=None, source_folder=None, source_path=None,
@@ -559,6 +559,8 @@ class BatchProcessor:
                 return True
         except OSError as error:
             logger.error("Cannot probe scratch/output filesystem: %s", error)
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
         self.disk_refused = True
         self.results["failed"].append({
             "file": audio_file, "reason": f"Disk space admission refused at {directory}"})
@@ -652,10 +654,9 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
-        # Pass --resume unless --force was set; the preparer's source-marker check
-        # ensures we won't accidentally resume into a different file's partial work.
-        if not self.force:
-            cmd.append("--resume")
+        # The Preparer goes on with this book's unfinished work, and moves other work aside (#3901).
+        if self.force:
+            cmd.append("--force")
 
         # ── Source-guided mode: per-file source lookup ────────────────────────
         # `--source` takes precedence (single source applied to every file).
@@ -985,6 +986,9 @@ class BatchProcessor:
                 logger.info(f"  │  └─ Reason: {item['reason']}")
             logger.info("")
 
+        for line in get_unfinished_work_lines("dataset_temp"):
+            logger.warning(line)
+
         # Save results to JSON
         results_file = f"batch_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         save_batch_receipt(results_file, {
@@ -1010,7 +1014,7 @@ def main():
     parser.add_argument(
         "--folder",
         metavar="DIR",
-        help="Folder to scan for audio files (.wav .mp3 .m4a .flac .ogg); "
+        help="Folder to scan for audio files (.wav .mp3 .m4a .m4b .flac .ogg); "
              "combined with any individually listed files"
     )
     parser.add_argument(
