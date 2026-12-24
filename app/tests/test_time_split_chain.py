@@ -1,5 +1,5 @@
 """Copied time-split driver, PCM/PEFT caches and CPU producers under private Git."""
-from tests.test_support import HANG_SECONDS, copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
+from tests.test_support import HANG_SECONDS, iterate_until_hang, copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
 from tests.test_support import get_isolated_git_environment
 from tests.test_support import requires_linux_queue_tools
 import importlib.util
@@ -65,7 +65,7 @@ p=pathlib.Path(sys.argv[sys.argv.index('--out')+1]);p.write_text('{}')
         marker=self.root/'calls';return result,marker.read_text().splitlines() if marker.exists() else []
 
     def test_bad_explicit_environment_refuses_before_any_worker(self):
-        for env in ({'PYTHON':str(self.root/'missing-python')},{'PYTHON':''},{'CONFIG':str(self.root/'missing-config')},{'CONFIG':''}):
+        for env in iterate_until_hang(({'PYTHON':str(self.root/'missing-python')},{'PYTHON':''},{'CONFIG':str(self.root/'missing-config')},{'CONFIG':''})):
             with self.subTest(env=env):
                 result,calls=self.run_chain(**env)
                 self.assertEqual(1,result.returncode,result.stdout+result.stderr);self.assertEqual([],calls)
@@ -90,7 +90,7 @@ p=pathlib.Path(sys.argv[sys.argv.index('--out')+1]);p.write_text('{}')
     def test_partial_nonempty_caches_and_zero_exit_incomplete_outputs_do_not_reach_later_work(self):
         cases=((self.work/'adapter/adapter_model.safetensors',b'broken weights','train_lora.py'),(self.build,b'{}','library_eval_build.py'),(self.gate,b'{"passed":false}','verify_adapter_stops.py'),(self.generated,b'{}','ljspeech_generate.py'))
         for path,damage,worker in cases:
-            for rc in ('7','0'):
+            for rc in iterate_until_hang(('7','0')):
                 with self.subTest(stage=worker,rc=rc):
                     before=path.read_bytes();marker=self.root/'calls'
                     if marker.exists():marker.unlink()

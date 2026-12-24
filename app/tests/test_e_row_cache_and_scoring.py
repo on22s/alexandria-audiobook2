@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from tests.test_support import HANG_SECONDS, skip_unless_symlink
+from tests.test_support import HANG_SECONDS, iterate_until_hang, skip_unless_symlink
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -80,7 +80,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_MODE')=='score_fail' else 0)
 
     @skip_unless_symlink
     def test_failed_or_incomplete_generation_never_scores_but_attempts_other_blocks(self):
-        for mode in ('fail_full','partial','timeout','noop'):
+        for mode in iterate_until_hang(('fail_full','partial','timeout','noop')):
             with self.subTest(mode=mode):
                 for p in self.artifacts.glob('*.json'):p.unlink()
                 for marker in ('jobs','scores'):

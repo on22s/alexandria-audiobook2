@@ -14,7 +14,7 @@ from routers import lora
 import adapter_naming_transaction as transaction
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, get_adapter_publication_recovery_command
 from tests.test_adapter_deletion_transaction import tree_bytes
-from tests.test_support import HANG_SECONDS, write_test_adapter, start_adapter_fixture_process, skip_unless_symlink
+from tests.test_support import HANG_SECONDS, iterate_until_hang, write_test_adapter, start_adapter_fixture_process, skip_unless_symlink
 
 
 def crash_delete(root, point):
@@ -90,7 +90,7 @@ class RollbackBackupDeletionTests(unittest.TestCase):
         self.assertEqual({'id':'other'},manifest[1])
 
     def test_crashes_restore_precommit_and_finish_committed_partial_cleanup_idempotently(self):
-        for point in ('staged','manifest','committed','partial-cleanup'):
+        for point in iterate_until_hang(('staged','manifest','committed','partial-cleanup')):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp)
                 import shutil

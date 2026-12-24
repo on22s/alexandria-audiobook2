@@ -18,7 +18,7 @@ import adapter_naming_transaction as transaction
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, get_adapter_publication_recovery_command
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
                                 skip_unless_symlink, start_adapter_fixture_process)
-from tests.test_support import HANG_SECONDS
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 
 def tree_bytes(root):
@@ -161,7 +161,7 @@ class AdapterDeletionTransactionTests(unittest.TestCase):
         self.assertEqual({'weights': b'external assets'}, tree_bytes(external))
 
     def test_crash_before_commit_recovers_and_after_commit_finishes_cleanup(self):
-        for point in ('staged', 'manifest', 'committed', 'partial-cleanup'):
+        for point in iterate_until_hang(('staged', 'manifest', 'committed', 'partial-cleanup')):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 # Each crash has independently saved bundle/metadata bytes.

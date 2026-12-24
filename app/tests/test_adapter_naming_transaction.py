@@ -19,7 +19,7 @@ from adapter_naming_transaction import _apply_adapter_changes_locked, apply_adap
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
                                 can_symlink, get_fixture_process_context,
                                 start_adapter_fixture_process)
-from tests.test_support import HANG_SECONDS
+from tests.test_support import HANG_SECONDS, iterate_until_hang
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -214,7 +214,7 @@ class NamingTransactionTests(unittest.TestCase):
             self.assert_clean(models)
 
     def test_crash_each_apply_phase_then_fresh_cli_recover(self):
-        for point in ('collect', 'publish', 'first', 'second', 'manifest', 'committed'):
+        for point in iterate_until_hang(('collect', 'publish', 'first', 'second', 'manifest', 'committed')):
             with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
                 models, rows = self.fixture(Path(tmp)); before = _files(models)
                 bundles = {r['id']:_files(models/r['id']) for r in rows}
@@ -322,7 +322,7 @@ class NamingTransactionTests(unittest.TestCase):
             self.assertEqual({**before,'manifest.json.lock':b''},_files(models));self.assert_clean(models)
 
     def test_recovery_survives_more_hard_exits_in_gather_restore_metadata_and_cleanup(self):
-        for point in ('gather','restore','manifest','terminal','cleanup'):
+        for point in iterate_until_hang(('gather','restore','manifest','terminal','cleanup')):
             with self.subTest(point=point),tempfile.TemporaryDirectory() as tmp:
                 models,_rows=self.fixture(Path(tmp));before=_files(models)
                 self.child_crash(models,'second')

@@ -11,7 +11,7 @@ import unittest
 
 from tests.test_identity_gate_completion import make_inputs, measured_document
 from tests.test_gpu_lock_owner import run_owned_cpu_chain
-from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, iterate_until_hang, requires_linux_queue_tools
 
 REPO = Path(__file__).resolve().parents[2]
 BASELINES = ('husky_baritone_40s_m_2', 'husky_baritone_40s_m_scifi',
@@ -141,7 +141,7 @@ out.write_text(json.dumps(doc))
     def test_forged_partial_or_stale_gate_is_regenerated_by_actual_validator(self):
         name = RANKS[0]
         original = json.loads(self.gate(name).read_text())
-        for change in ('substring', 'scores', 'inputs', 'generation'):
+        for change in iterate_until_hang(('substring', 'scores', 'inputs', 'generation')):
             with self.subTest(change=change):
                 document = copy.deepcopy(original)
                 if change == 'substring': document = {'passed': True}
