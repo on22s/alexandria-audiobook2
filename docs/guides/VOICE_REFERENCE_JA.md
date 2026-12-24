@@ -12,10 +12,10 @@
 
 声の響きを描写するための専門用語の辞書です。次の場面で使います。
 
-1. **新しい声を設計する**（Voice Designer タブ） — **セクション I：質感、音色、品質**から言葉を選びます。
+1. **新しい声を設計する**（**詳細** → **デザイナー**） — **セクション I：質感、音色、品質**から言葉を選びます。
    - 例：「a nice old man voice」ではなく「male baritone, warm chest resonance, hint of gravelly texture」と書きます。
 
-2. **登場人物の演技を指示する**（Editor タブ、`instruct` 欄） — **セクション II〜IV：感情、演技、類型**から言葉を選びます。
+2. **登場人物の演技を指示する**（**4. エディター**、**演技**列、JSON の `instruct` 欄） — **セクション II〜IV：感情、演技、類型**から言葉を選びます。
    - 例：「say it sadly」ではなく「mournful, breathy, slow pace, trembling」と書きます。
 
 ### パート 2：VoiceDesign の知見 — 実際にうまくいくもの
@@ -37,7 +37,7 @@
 **悪い：**「An energetic young woman who's always excited」
 - 行動的で、音響的ではありません。
 
-**良い：**「Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhyth delivery」
+**良い：**「Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhythmic delivery」
 - 具体的な声域（メゾソプラノ mezzo-soprano）
 - 物理的な性質（明るい、息混じり）
 - 話し方のスタイル（陽気でリズミカル）
@@ -216,7 +216,7 @@ VoiceDesign のモデルが声の説明のプロンプトをどう解釈する�
 - 声の説明の効果を切り分けるため、`instruct` 欄は空にする
 - `seed: -1`（ランダム）で自然な一貫性を試す
 - 評価の観点：行をまたいだ声の一貫性、説明への従い方、品質
-- テストの台本は `scripts/voice_design_strategies*.json` に保存
+- ローカルのテスト台本（`scripts/voice_design_strategies*.json`、リポジトリ未収録）
 
 ## ラウンド 1：方針の比較
 

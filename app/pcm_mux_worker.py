@@ -24,37 +24,69 @@ from project_scope_files import capture_scope_file
 from export_staging import get_encoder_staging_source_root
 
 
-def iter_mux_packets(native, output_format):
+_SUMMED_DISCARD_LAVF = (63, 5, 101)
+
+
+def _update_packet_discard(packet, discard):
+    side = packet.get_sidedata('skip_samples')
+    data = bytearray(side)
+    data[4:8] = discard.to_bytes(4, 'little')
+    side.update(data)
+    packet.set_sidedata(side, move=True)
+
+
+def _get_packet_discard(packet):
+    if packet.size and packet.has_sidedata('skip_samples'):
+        return int.from_bytes(bytes(packet.get_sidedata('skip_samples'))[4:8], 'little')
+    return 0
+
+
+def iter_mux_packets(native, output_format, *, muxer_lavf=None):
     packets = native.demux(audio=0)
     if output_format != 'mp3':
         yield from packets
         return
 
     # FFmpeg 23fccd65 (Lavf 63.5.101, released in 9.1) sums consecutive
-    # trailing discard counts. The pinned PyAV muxer (Lavf 62.3.100) writes
-    # just the last count into Xing, as do native releases through 9.0.
+    # trailing discard counts into Xing. Earlier Lavf releases (through 9.0,
+    # including PyAV 17.0.0's Lavf 62.3.100) write only the last packet's
+    # count. Align the two sides when native FFmpeg and PyAV straddle 63.5.101.
     writer = re.fullmatch(r'Lavf(\d+)\.(\d+)\.(\d+)', native.metadata.get('encoder', ''))
     if not writer:
         raise ValueError('Missing native MP3 transport writer version')
-    if tuple(map(int, writer.groups())) < (63, 5, 101):
+    writer_sums = tuple(map(int, writer.groups())) >= _SUMMED_DISCARD_LAVF
+    muxer_sums = muxer_lavf is not None and tuple(muxer_lavf) >= _SUMMED_DISCARD_LAVF
+    if writer_sums == muxer_sums:
         yield from packets
         return
 
-    trailing_discard = 0
+    if writer_sums:
+        # Native >= 9.1 expects summed trailing discards; PyAV < 9.1 keeps only the last.
+        trailing_discard = 0
+        for packet in packets:
+            discard = _get_packet_discard(packet)
+            if discard:
+                if trailing_discard:
+                    discard += trailing_discard
+                    _update_packet_discard(packet, discard)
+                trailing_discard = discard
+            else:
+                trailing_discard = 0
+            yield packet
+        return
+
+    # Native < 9.1 wrote only the last trailing discard; PyAV >= 9.1 would sum
+    # consecutive discard counts. Zero an earlier discard whenever the next
+    # packet also carries one so the Xing total stays equal to native FFmpeg.
+    pending = None
     for packet in packets:
-        if packet.size and packet.has_sidedata('skip_samples'):
-            side = packet.get_sidedata('skip_samples')
-            data = bytearray(side)
-            discard = int.from_bytes(data[4:8], 'little')
-            if trailing_discard and discard:
-                discard += trailing_discard
-                data[4:8] = discard.to_bytes(4, 'little')
-                side.update(data)
-                packet.set_sidedata(side, move=True)
-            trailing_discard = discard
-        else:
-            trailing_discard = 0
-        yield packet
+        if pending is not None:
+            if _get_packet_discard(pending) and _get_packet_discard(packet):
+                _update_packet_discard(pending, 0)
+            yield pending
+        pending = packet
+    if pending is not None:
+        yield pending
 
 
 def run_pcm_mux_worker(directory):
@@ -123,7 +155,8 @@ def run_pcm_mux_worker(directory):
                         or len(native.streams.audio[0].codec_context.layout.channels) != request.output_channels):
                     raise ValueError('Unexpected native PCM encoder streams')
                 audio = mux.add_stream_from_template(native.streams.audio[0])
-                for packet in iter_mux_packets(native, request.format):
+                for packet in iter_mux_packets(
+                        native, request.format, muxer_lavf=av.library_versions['libavformat']):
                     if packet.size:
                         if packet.pts is None or packet.dts is None:
                             raise ValueError('Native PCM packet is missing its source clock')

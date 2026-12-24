@@ -4,17 +4,20 @@
 
 Cómo renderiza la app muchas líneas a la vez y cómo ajustarlo.
 
+Si generas guiones para varios libros a la vez con el **Modo por lotes** de la pestaña **Guion**, ten en cuenta que un lote acepta archivos `.txt`, `.md` y `.epub` y no admite `.docx` (sube los archivos `.docx` de uno en uno).
+
 ## Qué ruta toma tu renderizado
 
-| Modo TTS (Setup) | qué hacen **Render Pending** / **Regenerate All** |
+| Modo TTS (Configuración) | qué hacen **Renderizar pendientes** / **Regenerar todo** |
 |---|---|
-| `local` (el motor integrado) | renderizado **por lotes**: muchas líneas por llamada a Qwen3-TTS, agrupadas por tipo de voz |
-| `external` (un servidor Gradio o un pool de servidores) | una llamada por línea, enviadas en paralelo |
+| **Modelo local (integrado)** (`local`) | renderizado **por lotes**: muchas líneas por llamada a Qwen3-TTS, agrupadas por tipo de voz |
+| **Servidor externo** (`external`) | una llamada por línea, enviadas en paralelo al servidor Gradio o al pool de servidores |
+| **Apple MLX (en pruebas, Apple Silicon)** (`mlx`) | motor MLX local en Apple Silicon (`mlx_env`); admite voces personalizadas, clonadas, diseñadas y LoRA (los conjuntos necesitan modo local) |
 
 El renderizado por lotes es la ruta rápida: unas 3-6× el tiempo real en una tarjeta de gama media. Usa una
-semilla por llamada nativa al modelo. Con **Batch Seed** vacío o `-1`, cada llamada respeta la semilla de voz
+semilla por llamada nativa al modelo. Con **Semilla del lote** vacío o `-1`, cada llamada respeta la semilla de voz
 efectiva guardada/seleccionada por la versión; una semilla de voz negativa deja esa llamada sin semilla. Una
-**Batch Seed** no negativa anula todas las semillas de voz guardadas y vuelve a sembrar cada sublote
+**Semilla del lote** no negativa anula todas las semillas de voz guardadas y vuelve a sembrar cada sublote
 existente, como antes. La ruta por línea también usa las semillas de voz guardadas y funciona con todos los
 tipos de voz, pero es más lenta.
 
@@ -28,22 +31,22 @@ que renderizar cada línea individualmente, ni una identidad de voz audible a lo
 
 ## El orden en que se renderizan los tipos de voz
 
-1. **Voces Custom** — por lotes de forma nativa (lo más rápido).
-2. **Voces Clone** — por lotes por hablante.
+1. **Voces personalizadas** — por lotes de forma nativa (lo más rápido).
+2. **Voces clonadas** — por lotes por hablante.
 3. **Voces LoRA** — por lotes por adaptador.
-4. **Voice Design** — una línea a la vez, porque cada línea puede tener una descripción distinta.
+4. **Diseño de voz** — una línea a la vez, porque cada línea puede tener una descripción distinta.
 
 Los tipos con más líneas suelen ir primero, así que la mayor parte del libro termina pronto.
 
 ## Cómo se agrupa cada tipo
 
-- **Custom** — se recogen todas las líneas Custom, se ordenan por longitud y se dividen
+- **Voz personalizada** — se recogen todas las líneas personalizadas, se ordenan por longitud y se dividen
   en sublotes. Cada sublote es una llamada con una lista de textos.
-- **Clone** — las líneas se agrupan por **hablante**, ya que cada hablante tiene su propio audio de referencia.
+- **Voz clonada** — las líneas se agrupan por **hablante**, ya que cada hablante tiene su propio audio de referencia.
   El prompt de voz se construye una vez por hablante y se guarda en caché.
 - **LoRA** — las líneas se agrupan por **adaptador**, ya que cada adaptador tiene sus propios pesos. La instrucción
   y el estilo de personaje de cada línea viajan con ella.
-- **Voice Design** — se renderiza una a una después de que terminen todos los tipos por lotes.
+- **Diseño de voz** — se renderiza una a una después de que terminen todos los tipos por lotes.
 
 ## Sublotes
 
@@ -61,31 +64,31 @@ Cómo funciona:
 
 Desactivar la división por ratio de longitud sigue respetando los topes de memoria/manuales de elementos y los límites de semilla.
 
-| ajuste (Setup) | por defecto | significado |
+| ajuste (Configuración) | por defecto | significado |
 |---|---|---|
-| Sub-batching | activado | divide los lotes por longitud |
-| Min Sub-batch Size | 4 | mínimo antes de una división por ratio de longitud; los topes y las semillas pueden dividir grupos más pequeños |
-| Length Ratio | 5 | el ratio máximo permitido entre el más largo y el más corto |
+| Subdivisión de lotes | activado | divide los lotes por longitud |
+| Tamaño mínimo del sublote | 4 | mínimo antes de una división por ratio de longitud; los topes y las semillas pueden dividir grupos más pequeños |
+| Relación de longitud | 5 | el ratio máximo permitido entre el más largo y el más corto |
 
 **Ejemplo:** con ratio 5, textos de 10, 15, 20, 50, 55 y 200 caracteres se dividen en [10, 15,
 20], [50, 55] y [200], porque 200 es más de 5 × 10.
 
 ## Ajuste
 
-**Haz clic primero en Auto-Configure.** Lee la memoria de tu GPU y fija los ajustes de lote a partir de
+**Haz clic primero en Configuración automática.** Lee la memoria de tu GPU y fija los ajustes de lote a partir de
 mediciones en una RX 9070 XT (el modelo por sí solo ocupa unos 4.2 GB; los lotes de 4, 8 y 16 líneas
 llegan a unos 7.3, 9.6 y 11.8 GB).
 
 | ajuste | qué hace |
 |---|---|
-| TTS Mode | `local` es necesario para el renderizado por lotes |
-| Parallel Workers | el tamaño de lote para el renderizado local; Auto-Configure fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
-| Max Items/Batch | un tope de líneas por lote |
-| Compile Codec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |
-| Sub-batching | activado: reduce el desperdicio por relleno |
+| Modo de TTS | `local` es necesario para el renderizado por lotes |
+| Trabajadores en paralelo | el tamaño de lote para el renderizado local; Configuración automática fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
+| Máx. de elementos por lote | un tope de líneas por lote |
+| Compilar el códec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |
+| Subdivisión de lotes | activado: reduce el desperdicio por relleno |
 
 Alexandria upstream midió recuentos de workers mayores (20-60) en una RX 7900 XTX de 24 GB. Esos
-números no se volvieron a medir en este fork; empieza por Auto-Configure y sube el valor solo
+números no se volvieron a medir en este fork; empieza por Configuración automática y sube el valor solo
 si la memoria lo permite.
 
 ### Benchmarks de upstream (RX 7900 XTX, 24 GB, ROCm 6.3)
@@ -108,13 +111,13 @@ compilación de códec.
 - Antes de que empiece un lote, una comprobación de margen de memoria rechaza un lote que no cabría.
 - Los tipos de voz se renderizan por separado, así que la memoria máxima es la del grupo más grande,
   no la suma.
-- Si te quedas sin memoria, baja **Parallel Workers** y **Max Items/Batch**.
+- Si te quedas sin memoria, baja **Trabajadores en paralelo** y **Máx. de elementos por lote**.
 - Un modelo de lenguaje en la misma tarjeta quita memoria al TTS. Si el tuyo está alojado en otro sitio,
-  abre **Provider request options** y pon **Runs on this machine's GPU?** en **No** en Setup.
+  en **1. Configuración**, abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No**.
 
 ## Compilación del códec
 
-Con **Compile Codec** activado, `torch.compile` optimiza el decodificador del códec la primera vez que se
+Con **Compilar el códec** activado, `torch.compile` optimiza el decodificador del códec la primera vez que se
 usa. Eso añade 30-60 segundos una vez, y luego la decodificación es 3-4× más rápida durante el resto de la sesión.
 No recompila en cada lote: solo tras reiniciar la app.
 

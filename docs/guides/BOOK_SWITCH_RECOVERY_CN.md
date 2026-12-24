@@ -6,13 +6,13 @@
 
 ## 自动完成的处理
 
-在每次读取或修改这本书的操作之前，应用会查找被中断的切换：数据文件夹里名为 `.active_book_transaction.json` 的事务日志，以及旁边的工作文件夹 `.book-switch-<id>/`。（Home 页的状态读取是例外：它不执行恢复，所以可能显示一个 `finish` 仍能完成的切换。）
+在每次读取或修改这本书的操作之前，应用会查找被中断的切换：数据文件夹里名为 `.active_book_transaction.json` 的事务日志，以及旁边的工作文件夹 `.book-switch-<id>/`。（**工作区**的状态读取是例外：它不执行恢复，所以可能显示一个 `finish` 仍能完成的切换。）
 
 - **恢复会完成或回滚切换**，前提是每个文件都在事务日志记录的位置，且字节与记录一致。这是常见情况，你什么也看不到。
 - **自动隔离**适用于每个书籍文件仍与事务日志一致、但工作文件夹不一致的情况：暂存文件被改动、出现了未知文件，或清理中途停止。工作文件夹和事务日志会被移入 `.book-switch-quarantine-<journal hash>-<nonce>/`，书照常打开。不会删除任何内容。
 - **其他情况会拒绝切换**，书不会打开。这发生在书籍文件本身被改动、文件夹被替换，或事务日志损坏时。应用不会猜测哪个版本是对的。
 
-当书因为这个原因无法打开时，Home 页会按尝试顺序列出下面的命令：`inspect`，然后 `finish`，只有在 `finish` 拒绝时才用 `quarantine --accept-current-files`。
+当书因为这个原因无法打开时，**工作区**会按尝试顺序列出下面的命令：`inspect`，然后 `finish`，只有在 `finish` 拒绝时才用 `quarantine --accept-current-files`。
 
 ## 崩溃留下的残留
 
@@ -39,7 +39,7 @@
 
 **在事务日志存在之前（第 1 或第 2 步期间）。**
 - 磁盘上：一个 `.book-switch-<id>/` 文件夹，可能还有一个写了一半的 `.active_book_transaction.json.new-<id>`。所有书籍文件都未被改动。
-- 下次打开：没有需要撤销的东西，书按原样打开。`inspect` 把该文件夹列在 `orphaned_staging` 下，把写了一半的文件列在 `journal_temporaries` 下；Home 页显示它们的数量和大小。不会替你删除任何东西。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
+- 下次打开：没有需要撤销的东西，书按原样打开。`inspect` 把该文件夹列在 `orphaned_staging` 下，把写了一半的文件列在 `journal_temporaries` 下；**工作区**显示它们的数量和大小。不会替你删除任何东西。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - 需要你做的：确认没有切换在运行后，如果想收回空间，就手动删除它们。
 
 **事务日志存在之后、尚未换入任何文件之前。**
@@ -64,7 +64,7 @@
 
 **隔离期间（其 `receipt.json` 仍写着 `prepared`）。**
 - 磁盘上：隔离文件夹，暂存文件夹和事务日志已被移入其中，或仍在书籍根目录。
-- 下次打开：如果事务日志仍在根目录，隔离会被完成，但只有一切仍与回执记录一致才行；否则恢复会拒绝并保留一切。如果事务日志已经移走，书会打开，并在再次核对已移动事务日志的大小和哈希、以及已移动暂存文件夹的身份之后，把回执标记为 `completed`。未通过该核对回执会保持 `prepared`，什么也不会移动。[`_quarantine_book_transaction`, `_complete_interrupted_quarantines`]
+- 下次打开：如果事务日志仍在根目录，隔离会被完成，但只有一切仍与回执记录一致才行；否则恢复会拒绝并保留一切。如果事务日志已经移走，书会打开，并在再次核对已移动事务日志的大小和哈希、以及已移动暂存文件夹的身份之后，把回执标记为 `completed`。未通过该核对的回执会保持 `prepared`，什么也不会移动。[`_quarantine_book_transaction`, `_complete_interrupted_quarantines`]
 - 需要你做的：通常无需操作。回执停留在 `prepared` 说明有东西变了；`inspect` 会显示它。
 
 **另一个程序在切换运行期间修改了书籍文件。**
@@ -101,7 +101,7 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | 即使书籍文件与事务日志不一致，也按它们当前的样子保留。工作文件夹和事务日志被移走，不删除任何内容，书会打开。在 `inspect` 显示当前文件正是你想要的文件之后使用。 |
 | `migrate-legacy --trust-journal-hashes` | 用于旧版本应用的事务日志（v1），它记录每个文件的哈希但不记录身份。加上该标志后，持有其阶段所记录哈希的文件会被信任。当每个文件都匹配时，工作文件夹和旧日志会被移入 `.book-switch-migration-<hash>-<nonce>/`，书会打开。发布中途被中断的保存两种状态都不匹配：每个不匹配的文件都会被列出，什么也不会移动。 |
 
-常用选项：`--json` 打印一个 JSON 对象，`--data-dir DIR` 指定数据文件夹（默认是应用自己的：`ALEXANDRIA_DATA_DIR`，否则是 Alexandria 文件夹），`--wait SECONDS` 等待另一个书籍操作结束。不加 `--wait` 时，忙碌的应用会立即被报告，而不是挂起。
+常用选项要写在命令之前，例如 `python app/book_state_recovery.py --json inspect`。`--json` 打印一个 JSON 对象，`--data-dir DIR` 指定数据文件夹（默认是应用自己的：`ALEXANDRIA_DATA_DIR`，否则是 Alexandria 文件夹），`--wait SECONDS` 等待另一个书籍操作结束。不加 `--wait` 时，忙碌的应用会立即被报告，而不是挂起。
 
 | 退出码 | 含义 |
 |---|---|

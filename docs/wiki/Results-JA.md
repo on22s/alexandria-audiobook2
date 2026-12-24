@@ -67,7 +67,7 @@
 |---|---|---|---|---|---|---|---:|---:|---:|---|
 | Muse-Glimmer-30B | UD-Q3_K_XL | なし | `michel2_full` | temp 0; low / 1,024; batch 25; schema | PDNC の 9 小説 | 2,655 | **93.33%** | 95.21% (1,869/1,963) | [生の結果](../../ab_test_runtime/experiments/lora_serving_eval__muse-q3-michel2_full-tnr1-pdnc9lite-low-schema-20260917.json) |
 | Muse-Glimmer-30B | Q4 K-quant | なし | `michel2_full` | temp 0; low / 1,024; batch 25; schema | PDNC の 9 小説 | 2,655 | **94.61%** | 95.42% (1,873/1,963) | [生の結果](../../ab_test_runtime/experiments/lora_serving_eval__muse-q4-kquant17-michel2_full-tnr4-pdnc9lite-low-schema-20260921.json) |
-| Qwen3.8-27B | Q4_K_M | なし | `michel2_full` | temp 0; reasoning off; batch 25; schema | PDNC の 9 小説 | 2,655 | 93.5% | — | 下のペアの行を参照 |
+| Qwen3.8-27B | Q4_K_M | なし | `michel2_full` | temp 0; reasoning off; batch 25; schema | PDNC の 9 小説 | 2,655 | 93.5% | — | 上のペアの行を参照 |
 | Qwen3.6-35B-A3B | UD-Q4_K_XL | なし | `michel2_full` | temp 0.6; low / 1,024; batch 25; schema | 4 冊の製品フィクスチャ | 768 | **89.6%** | 89.6% | 量子化ラダーは [RECIPES.md](../../RECIPES.md) |
 | Qwen3.6-35B-A3B | UD-IQ3_XXS | なし | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 4 冊の製品フィクスチャ | 768 | 88.0% | 88.0% | 量子化ラダーは [RECIPES.md](../../RECIPES.md) |
 | Qwen3.8-27B | UD-Q4_K_M | なし | `michel2_full` | temp 0; low / 1,024; batch 25; schema | 4 冊の製品フィクスチャ | 768 | 89.8% | 89.8% | 量子化ラダーは [RECIPES.md](../../RECIPES.md) |

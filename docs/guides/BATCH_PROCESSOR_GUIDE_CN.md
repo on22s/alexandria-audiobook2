@@ -29,7 +29,7 @@
 
 把所有要处理的有声书 WAV 文件放进一个文件夹。例如：
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -46,7 +46,7 @@
 复制粘贴这条命令（把文件夹路径换成你实际的路径）：
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -54,11 +54,11 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 ### 第 4 步：等着
 
-每 5 小时音频大约要 1 小时。如果你有 3 本各 5 小时的有声书，总共大约 3 小时。
+每 1 小时音频大约要处理 1 小时。如果你有 3 本各 5 小时的有声书，总共大约 15 小时。见[时间估计](#时间估计)。
 
 ### 第 5 步：查看结果
 
-做完后，每本有声书都会有自己独立的输出文件夹，里面是一个 `.zip` 数据集文件。
+做完后，你运行命令的那个文件夹里，每本有声书都会有一个 `.zip` 数据集文件。
 
 ---
 
@@ -141,24 +141,26 @@ python alexandria_batch_processor.py \
 ## 命令行选项
 
 ### 位置参数
-- `audio_files` - 一个或多个要处理的音频文件（必填，空格分隔）
+- `audio_files` - 一个或多个要处理的音频文件（空格分隔；如果给了 `--folder` 则可选）
 
 ### 可选参数
-- `--folder DIR` - 扫描文件夹里所有受支持的音频文件（`.wav .flac .ogg`），按字母排序；可以和逐个列出的文件混用
+- `--folder DIR` - 扫描文件夹里的音频文件，按字母排序；可以和逐个列出的文件混用。可用的文件类型见[不支持的格式](#不支持的格式)
 - `--model PATH` - 主 GGUF 模型文件路径（必填，推荐 `Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - 可选的备用 GGUF 模型，在 `--model` 加载失败时使用（例如 `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - 每个分块的目标时长，单位秒（默认 10.0）
 - `--lang CODE` - 转写用的语言代码（默认 en）
-- `--force` - 即使 `alexandria_dataset_<name>.zip` 已存在也重新处理（默认跳过）
+- `--force` - 即使 `alexandria_dataset_<name>_<id>.zip` 已存在也重新处理（默认跳过），并删除这些文件未完成的工作
+- `--skip-disk-check` - 跳过批处理磁盘空间准入检查（不校验剩余容量）
 
 ### 源文引导模式（可选）
 
 启用后，批处理器会把源文引导切分的参数转发给每个 Preparer 子进程。该模式具体做什么见 `PREPARER_GUIDE_CN.md`；批处理层面的概括是：角色名会按 EPUB 正确拼写，纯音频的段落（制作名单、章节开场）会被自动丢掉。
 
-- `--source-folder DIR` - 存放源文 `.epub` 或 `.txt` 文件的文件夹。每个音频文件按 basename 匹配源文件：`audio/Book1.wav` 会去找 `<source-folder>/Book1.epub`（优先）或 `<source-folder>/Book1.txt`。没有匹配源文的音频文件会退回旧的仅 ASR 模式，并给出警告。与 `--source` 互斥。
+- `--source-folder DIR` - 存放源文 `.epub` 或 `.txt` 文件的文件夹。每个音频文件按 basename 匹配源文件：`audio/Book1.wav` 会去找 `<source-folder>/Book1.epub`（优先）或 `<source-folder>/Book1.txt`。没有匹配源文的音频文件需要 `--allow-no-source` 或交互确认才能以仅 ASR 模式运行。与 `--source` 互斥。
 - `--source PATH` - 一个源文件，应用到批处理里的**每一个**音频文件。当你处理同一本书的多个录音（例如不同朗读者）时很有用。与 `--source-folder` 互斥。
 - `--source-threshold N` - 保留一个分块所需的最低对齐比例（默认 0.65）。转发给 Preparer 的 `--source-threshold`。
 - `--keep-unaligned` - 不丢弃低置信度的分块，改用 ASR 文本。转发给 Preparer 的 `--keep-unaligned`。
+- `--allow-no-source` - 允许 `--source-folder` 中未匹配到源文的文件以仅 ASR 模式运行，不再交互询问。
 
 批处理开始时，处理器会打印哪些文件匹配上了、多少个没匹配上，这样你可以在它啃掉 60 小时音频之前就发现重命名问题：
 
@@ -189,11 +191,13 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 批处理器支持**两层续跑**：
 
-**1. 文件级跳过**——输出 zip（`alexandria_dataset_<name>.zip`）已存在的文件，在后续运行中会被跳过。
+**1. 文件级跳过**——输出 zip（`alexandria_dataset_<name>_<id>.zip`）已存在的文件，在后续运行中会被跳过。
 
-**2. 文件内续跑**——如果某个文件在标注中途被中断（Ctrl+C 或崩溃），批处理器会自动给 Preparer 传 `--resume`。Preparer 读取自己的检查点，从最后一个完成的片段继续。
+**2. 文件内续跑**——如果某个文件在标注中途被中断（Ctrl+C 或崩溃），请重新运行同一条命令。Preparer 会找到自己的检查点，从最后一个完成的片段继续。
 
-Preparer 在 `dataset_temp/` 里的 `.source` 标记保证我们绝不会误续到另一个文件的部分工作上——如果标记与当前音频文件不符，`dataset_temp/` 会被清空并从头处理。
+如果接下来处理的是另一个音频文件，Preparer 会把未完成的工作移到 `dataset_temp/` 旁边的 `dataset_temp_kept_...`，批处理继续进行。用相同的设置再次运行原来的文件时，会继续这些工作。
+
+保留的文件夹会占用磁盘空间，直到那个文件用相同的设置再次运行，或你删除该文件夹。批处理摘要会列出每个文件夹及其大小。你可以删除不需要的文件夹。只有 `--force` 会删除未完成的工作，而且只删除该批次中的文件的工作。参见 [Preparer 指南](PREPARER_GUIDE_CN.md#这本书和其他书未完成的工作)。
 
 ```bash
 # First run - processes all 3 files
@@ -248,15 +252,13 @@ python alexandria_batch_processor.py \
 
 ### 源文引导：每本有声书配一个 EPUB 的批处理
 
-每个音频文件按 basename 与同级源文件配对。所以
-`audio/MyHappyMarriage.wav` 会配 `books/MyHappyMarriage.epub`，
-以此类推。没有匹配源文的音频文件仍会处理——只是走旧的
-仅 ASR 模式（启动时会有警告）。
+每个音频文件按 basename 与同级源文件配对。例如
+`audio/Book1.wav` 会配 `books/Book1.epub`。没有匹配源文的音频文件需要 `--allow-no-source` 或交互确认才能以仅 ASR 模式运行。
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -267,7 +269,7 @@ app/env/bin/python alexandria_batch_processor.py \
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -292,16 +294,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## 输出文件
 
 对每个输入文件，批处理器会创建：
-- `alexandria_dataset_<filename>.zip` - 标注好的数据集
-- 从 `alexandria_dataset.zip` 自动重命名而来，以避免冲突
+- `alexandria_dataset_<name>_<id>.zip` - 标注好的数据集
+- 从 `alexandria_dataset.zip` 自动重命名而来，以避免冲突。`<id>` 是根据音频文件完整路径算出的 12 个字符。如果你移动或重命名音频文件，批处理器会把它当作新文件。
 
 示例：
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## 日志
@@ -330,7 +332,7 @@ Output: alexandria_dataset_audiobook2.zip
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -434,8 +436,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- 支持的格式：`.wav`、`.flac`、`.ogg`（通过 soundfile/libsndfile 原生支持）
-- `.mp3` 和 `.m4a` 不可靠地支持——先转成 `.wav`：`ffmpeg -i input.mp3 output.wav`
+- 请使用 `.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac` 或 `.ogg`。
+- 其他文件先转成 `.wav`：`ffmpeg -i input.aac output.wav`
 
 ### 找不到模型
 ```
@@ -472,7 +474,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-文件按字母顺序取。支持的格式：`.wav .flac .ogg`——这些由 soundfile/libsndfile 原生支持。`.mp3` 或 `.m4a` 文件请先转成 `.wav`（例如 `ffmpeg -i input.mp3 output.wav`）。
+文件按字母顺序取。扫描会选中 `.wav .mp3 .m4a .m4b .flac .ogg` 文件。
 
 你也可以把文件夹和逐个列出的文件混用：
 ```bash
