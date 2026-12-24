@@ -430,5 +430,59 @@ class SameMatchTests(unittest.TestCase):
                 self.assertIsNone(getattr(pq, name).search('it rained ' + words), name)
 
 
+class KeptResultTests(unittest.TestCase):
+    """Short texts with the answers that the checks gave before they were made faster."""
+
+    def test_a_walk_over_a_few_marks(self):
+        # text, places of marks that belong to the words -> pairs, stretches without a pair
+        for text, content, pairs, unpaired in (
+                ('"', {0}, [], []),
+                ('„““', {1}, [], [(0, 1), (2, 3)]),
+                ('„„”', (), [(1, 2)], [(0, 1)]),
+                ('“„»""«', (), [(2, 5)], [(0, 1), (1, 2)]),
+                ('\n\n“\n\n"\n\n"«»', (), [], [(2, 5), (5, 11)]),
+                ('“\n\n“a\n\n\n\n\n\n“', (), [], [(0, 3), (3, 11), (11, 12)]),
+                ('\n\n\n\n"\n\n"', (), [], [(4, 8)])):
+            with self.subTest(text=text):
+                found = []
+                self.assertEqual(pairs, pq._paired_quote_intervals(
+                    text, 0, len(text), [], found, keep_open_turn=True, content_marks=content))
+                self.assertEqual(unpaired, found)
+
+    def test_inches_inside_a_quote(self):
+        for text, parts in (('“6"”', [('quote', '6"', '“”')]),
+                            ('““6"”', [('plain', '“'), ('quote', '6"', '“”')]),
+                            ('„„6"“', [('plain', '„'), ('quote', '6"', '“”')])):
+            self.assertEqual(parts, pq._split_nested_quote_segments(text), text)
+
+    def test_an_english_quote_inside_german_speech(self):
+        text = '„Er rief “Hi” laut“'
+        self.assertEqual([True, False], [pq._is_nested_english_opener(text, at) for at, char in enumerate(text) if char == '“'])
+
+    def test_a_straight_quote_right_after_a_blank_line(self):
+        for text, nested in (('„a\u2029"b"', True), ('„a "b"', True), ('„a "b\u2029c"', False)):
+            self.assertIs(nested, pq._is_nested_straight_term(text, text.index('"'), '„'), text)
+
+    def test_a_stray_closer_after_a_verb(self):
+        for text, tag in (('said a”', 'said'), ('He said Go away.”', 'He said')):
+            regions = pq.analyze_outer_quote_regions(text, auto_quote_roles=False)['regions']
+            self.assertEqual([('NARRATOR', tag), ('SPOKEN', text[len(tag) + 1:-1])], [(row['type'], row['text']) for row in regions])
+
+    def test_an_opener_without_a_closer_is_no_term(self):
+        for text, role in (('called "a', None), ('called "a"', 'LEXICAL_QUOTE')):
+            regions = pq.classify_lexical_quote_regions(text, {'regions': [{'type': 'SPOKEN', 'text': 'a'}]})['regions']
+            self.assertEqual([role], [row.get('quote_role') for row in regions], text)
+
+    def test_a_clause_ends_at_its_first_mark(self):
+        radio = {'det': 'the', 'tokens': ('radio',)}
+        for check, text, answer in (
+                (pq._extract_clause_subject_np, 'The radio in the hall. It stopped', radio),
+                (pq._extract_clause_subject_np, 'The radio stopped, and the tape played', radio),
+                (pq._extract_governing_np, 'the radio, a gift', radio),
+                (pq._extract_postposed_appositive_np, 'the radio, which played', radio),
+                (pq._classify_explicit_quote_source_arg, 'the radio; the old man', {'kind': 'media', 'np': radio})):
+            self.assertEqual(answer, check(text, ''), text)
+
+
 if __name__ == '__main__':
     unittest.main()
