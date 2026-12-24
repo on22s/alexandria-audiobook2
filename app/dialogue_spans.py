@@ -2642,8 +2642,46 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         return _SHAPE_CLOSE
                 return _SHAPE_NEUTRAL
 
+            def is_padded_outer_close(position, opener=opener):
+                # `"She said "go." "`: a space parts the two closers.
+                before = position - 1
+                while before >= 0 and _is_inner_space(text[before]):
+                    before -= 1
+                return (before >= 0 and before < position - 1 and text[before] == opener
+                        and (position + 1 >= len(text) or text[position + 1].isspace()))
+
+            def ends_paragraph(position, opener=opener):
+                after = _skip_spaces(text, position + 1)
+                if after >= len(text):
+                    return True
+                if text[after] not in "\r\n":
+                    return False
+                rest = after
+                while rest < len(text) and text[rest].isspace():
+                    rest += 1
+                return (rest >= len(text) or text[rest] == opener
+                        or _paragraph_end(text, position) <= after)
+
+            def is_introduced(position):
+                # `he cried, "Come back!"`: the text before a quotation inside
+                # a speech does not end a sentence.
+                before = position - 1
+                while before >= 0 and text[before].isspace():
+                    before -= 1
+                return before >= 0 and (text[before].isalnum() or text[before] in ",;:")
+
+            def is_soft_wrapped(position, line_starts, paragraph_starts):
+                # The line above ends inside a sentence: with a letter, a
+                # digit or a comma, colon or semicolon.
+                if not line_starts.get(position) or position in paragraph_starts:
+                    return False
+                before = position - 1
+                while before >= 0 and text[before].isspace():
+                    before -= 1
+                return before >= 0 and (text[before].isalnum() or text[before] in ",;:")
+
             def pair_segment_by_depth(seg, reopens, stops, paragraph_starts, line_starts,
-                                      spacing=spacing, blank_lines=blank_lines):
+                                      continued_starts, spacing=spacing, blank_lines=blank_lines):
                 """Solve straight-quote nesting depth (0/1/2) on one unbroken segment.
 
                 #3868 (missing closer) and #3870 (nested closer `""`) share one
@@ -2785,27 +2823,32 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # on a closing quote or a single-newline speaker turn (#3868).
                         if is_reopen and shape != _SHAPE_CLOSE:
                             if not nested_outer or (
-                                    p in paragraph_starts and i > 0
+                                    p in continued_starts and i > 0
                                     and bool(text[seg[i - 1] + 1:p].strip())):
                                 relax(i + 1, state, c_val, op, i, state, None)
                         # 2. Open nested quotation inside speech (d1 -> d2). A line-start
                         # opener can nest only when both its closer and the outer closer
                         # sit on the same line (not when a line break intervenes, which is
                         # a continuation or a new speaker turn, #3868).
-                        if shape == _SHAPE_OPEN and not is_reopen:
+                        soft_wrap = is_soft_wrapped(p, line_starts, paragraph_starts)
+                        if shape == _SHAPE_OPEN and (not is_reopen or soft_wrap):
                             line_nest_ok = (
                                 not line_starts.get(p)
                                 or (not nested_outer and i + 2 < n
                                     and not _LINE_BREAK_RE.search(text, p, seg[i + 2]))
                             )
-                            if line_nest_ok:
+                            if line_nest_ok and not is_reopen:
                                 relax(i + 1, d2_state, c_val, op, i, state, None)
+                            elif soft_wrap:
+                                # A line that breaks inside a sentence is a hard
+                                # wrap, so its first mark can open a quotation.
+                                relax(i + 1, d2_state, c_val + _DEPTH_CONTRA_COST * stride, op, i, state, None)
                         # 3. Close outer speech (d1 -> 0) when non-empty. A mark in `reopens`
                         # reopens a continued speech and can never close it; a speech that
                         # already nested depth 2 must close on a real closer.
                         if not is_reopen and p - op > 1:
                             if nested_outer:
-                                if shape == _SHAPE_CLOSE:
+                                if shape == _SHAPE_CLOSE or (shape == _SHAPE_NEUTRAL and is_padded_outer_close(p)):
                                     relax(i + 1, 0, c_val, -1, i, state, (op + 1, p))
                             else:
                                 close_pen = _DEPTH_CONTRA_COST if shape == _SHAPE_OPEN else 0
@@ -2825,6 +2868,14 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # Close nested quotation (d2 -> d1_nested); never close depth 2 on an opener.
                         if shape != _SHAPE_OPEN:
                             relax(i + 1, d1_state, c_val, cur_open[state], i, state, None)
+                        # One mark can close both quotations at the end of a
+                        # paragraph (`he cried, "Come back!"`).
+                        if (shape == _SHAPE_CLOSE and ends_paragraph(p)
+                                and is_introduced(seg[i - 1])):
+                            # Dearer than half a skip pair, so a normal pair before
+                            # `,"--narration` stays cheaper; cheaper than a lost opener.
+                            relax(i + 1, 0, c_val + 3 * stride // 2, -1, i, state,
+                                  (cur_open[state] + 1, p))
 
                 out = []
                 idx, st_now = n, 0
@@ -2840,7 +2891,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 return out
 
             def pair(positions, reopens, stops, narration, paragraph_starts, line_starts,
-                     spacing=spacing):
+                     continued_starts=None, spacing=spacing):
                 """-> straight pairs, reading each mark in `reopens` as a reopening.
 
                 Only an opener-shaped mark may pair across a break in `stops`,
@@ -2848,6 +2899,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 non-reopening mark once; the old inner scan restarted at every
                 opener and was quadratic on a straight-quote reprise chain.
                 """
+                if continued_starts is None:
+                    continued_starts = paragraph_starts
                 if by_shape and spacing <= 0 and positions:
                     pairs = []
                     seg_start = 0
@@ -2859,10 +2912,12 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             ni += 1
                         if ni < n_narr and narration[ni] < cur_p:
                             pairs.extend(pair_segment_by_depth(
-                                positions[seg_start:idx], reopens, stops, paragraph_starts, line_starts))
+                                positions[seg_start:idx], reopens, stops,
+                                paragraph_starts, line_starts, continued_starts))
                             seg_start = idx
                     pairs.extend(pair_segment_by_depth(
-                        positions[seg_start:], reopens, stops, paragraph_starts, line_starts))
+                        positions[seg_start:], reopens, stops,
+                        paragraph_starts, line_starts, continued_starts))
                     return pairs
 
                 next_plain = [len(positions)] * len(positions)
@@ -2992,8 +3047,14 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # Consecutive line openers after an opener and before a
                 # mid-line closer keep the middle lines spoken (#2947).
                 first = index - len(verse) - 1
-                if (len(verse) >= 2 and first >= 0 and is_opener_shaped(text, positions[first])
-                        and _is_closer_shaped(text, at)):
+                if (len(verse) >= 2 and first >= 0 and _is_closer_shaped(text, at)
+                        and (is_opener_shaped(text, positions[first])
+                             or (first >= 2 and is_opener_shaped(text, positions[first - 2])
+                                 and not _LINE_BREAK_RE.search(text, positions[first - 2], positions[first])
+                                 and bool(text[positions[first] + 1:verse[0]].strip())
+                                 and not _LINE_BREAK_RE.search(
+                                     text, positions[first] + 1,
+                                     verse[0] - len(line_starts.get(verse[0], "")))))):
                     reopens.update(verse)
                 verse.clear()
             crlf = [found.start() for found in re.finditer("\r\n", text)]
@@ -3001,7 +3062,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             stops = sorted(blank_lines + crlf)
             pairs = pair(positions, reopens, stops,
                          sorted(runs + [at for at in crlf if not reopened.match(text, at)]),
-                         paragraph_starts, line_starts)
+                         paragraph_starts, line_starts, reopens)
             if release_mixed and claimed:
                 for index, (start, end) in enumerate(pairs):
                     if end in claimed and _is_mixed_reprise_close(
@@ -3047,7 +3108,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if extra_closers:
                         kept = sorted(kept + list(extra_closers))
                         runs = [at for at in runs if at not in continued]
-                repaired = pair(kept, again, stops, runs, paragraph_starts, line_starts)
+                repaired = pair(kept, again, stops, runs, paragraph_starts, line_starts, reopens)
                 unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
                 failing = count_failures(pairs, positions, unit)
                 left = count_failures(repaired, kept, unit, owned=())
