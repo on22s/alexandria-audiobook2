@@ -99,7 +99,7 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             self.assertIn('No recovery pending',result.stderr)
 
     def test_recovery_refuses_unknown_output_before_creating_a_lock(self):
-        for target in ('voice', 'missing/voice', 'models/voice', 'invalid/voice'):
+        for target in iterate_until_hang(('voice', 'missing/voice', 'models/voice', 'invalid/voice')):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root/'models').mkdir()

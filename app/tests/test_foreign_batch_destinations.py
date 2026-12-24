@@ -22,6 +22,10 @@ from routers import scripts_library as library
 from utils import file_lock
 # The imports are done: a save that hangs from here on prints where it hangs.
 faulthandler.dump_traceback_later(60,exit=True)
+# A save waits up to 10 s for another save, but a review must refuse it at once. Without
+# that limit, a save that waits for the review hangs here instead of refusing late.
+available=core.ensure_task_resources_available
+core.ensure_task_resources_available=lambda *args,**kwargs:available(*args,**{**kwargs,'mutation_timeout':1000})
 root=Path(sys.argv[1]);name=sys.argv[2]
 for module in (core,library):
  module.DATA_DIR=str(root);module.SCRIPTS_DIR=str(root/'scripts')
