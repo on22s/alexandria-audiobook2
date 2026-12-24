@@ -284,7 +284,7 @@ def get_interrupted_chunk_statuses(manager, chunks):
         for index in lines:
             statuses[index] = get_interrupted_chunk_status(
                 manager, chunks, index, voices=voices, book_token=book_token)
-    except Exception as error:  # noqa: BLE001 - main starts whatever the voice settings hold
+    except (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning(
             'Interrupted lines could not be compared with their recordings (%s); they are pending again.',
             type(error).__name__)

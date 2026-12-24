@@ -280,37 +280,39 @@ class WhisperInstallRecoveryTests(unittest.TestCase):
                 VERIFIER.prepare_whisper_assets(self.root)
             self.assertTrue((self.root / "whisper.cpp").is_symlink())
 
+    def _stop_and_install_again(self, stop_at, leave_locks):
+        shutil.rmtree(self.root / "whisper.cpp", ignore_errors=True)
+        real_step, real_rename, done = VERIFIER._run_git_step, os.rename, []
+
+        def stop(*_args):
+            raise KeyboardInterrupt
+
+        def step(name, *args):
+            if len(done) == stop_at:
+                stop()
+            done.append(name)
+            real_step(name, *args)
+
+        with patch.object(VERIFIER, "_run_git_step", step), \
+             patch.object(VERIFIER.os, "rename", stop if stop_at == 4 else real_rename), \
+             self.assertRaises(KeyboardInterrupt):
+            VERIFIER.prepare_whisper_assets(self.root)
+        self.assertFalse(os.path.lexists(self.root / "whisper.cpp"))
+        unfinished = self.root / VERIFIER.UNFINISHED_SOURCE
+        if leave_locks and unfinished.exists():
+            for name in ("shallow.lock", "config.lock", "index.lock", "HEAD.lock"):
+                (unfinished / ".git" / name).write_bytes(b"")
+        status = VERIFIER.prepare_whisper_assets(self.root)
+        self.assertEqual("cloned", status["source_status"])
+        self.assertFalse(unfinished.exists())
+        VERIFIER.verify_whisper_assets(self.root)
+
     def test_a_stop_at_any_git_step_is_finished_by_the_next_install(self):
         self._write_complete_model()
-        real_step, real_rename = VERIFIER._run_git_step, os.rename
         for stop_at in range(5):
             for leave_locks in (False, True):
                 with self.subTest(stop_at=stop_at, leave_locks=leave_locks):
-                    shutil.rmtree(self.root / "whisper.cpp", ignore_errors=True)
-                    done = []
-
-                    def stop(*_args):
-                        raise KeyboardInterrupt
-
-                    def step(name, *args):
-                        if len(done) == stop_at:
-                            stop()
-                        done.append(name)
-                        real_step(name, *args)
-
-                    with patch.object(VERIFIER, "_run_git_step", step), \
-                         patch.object(VERIFIER.os, "rename", stop if stop_at == 4 else real_rename), \
-                         self.assertRaises(KeyboardInterrupt):
-                        VERIFIER.prepare_whisper_assets(self.root)
-                    self.assertFalse(os.path.lexists(self.root / "whisper.cpp"))
-                    unfinished = self.root / VERIFIER.UNFINISHED_SOURCE
-                    if leave_locks and unfinished.exists():
-                        for name in ("shallow.lock", "config.lock", "index.lock", "HEAD.lock"):
-                            (unfinished / ".git" / name).write_bytes(b"")
-                    status = VERIFIER.prepare_whisper_assets(self.root)
-                    self.assertEqual("cloned", status["source_status"])
-                    self.assertFalse(unfinished.exists())
-                    VERIFIER.verify_whisper_assets(self.root)
+                    self._stop_and_install_again(stop_at, leave_locks)
 
     def test_locks_left_by_an_older_install_do_not_block(self):
         self._write_complete_model()

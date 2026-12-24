@@ -220,6 +220,30 @@ class WindowsNestedExportStagingTests(unittest.TestCase):
                 self.assertEqual(before_nested, (nested / "progress.txt").read_bytes())
                 self.assertEqual(before_outer, (stage / "output.wav").read_bytes())
 
+    def _check_changed_metadata_is_kept(self, name, change, message):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = _create_outer_stage(Path(tmp))
+            nested = _create_nested_stage(stage)
+
+            class ChangingHandle(FakeWindowsHandle):
+                is_link = False
+
+                def __init__(self, api, path, **options):
+                    super().__init__(api, path, **options)
+                    if self.delete_mode and self.path == nested / name:
+                        change(self)
+
+                def information(self):
+                    info = super().information()
+                    info.attributes |= 0x400 if self.is_link else 0
+                    return info
+
+            with patch(f"{__name__}.FakeWindowsHandle", ChangingHandle), \
+                 self.assertRaisesRegex(StageDirectoryChanged, message):
+                _run_remove_contents(stage)
+            self.assertTrue((nested / name).exists())
+            self.assertTrue((stage / "output.wav").exists())
+
     def test_metadata_that_changed_before_its_removal_is_kept(self):
         def replace_owner(handle):
             handle.path.unlink()
@@ -231,27 +255,8 @@ class WindowsNestedExportStagingTests(unittest.TestCase):
         for name, change, message in (
                 (OWNER_LOCK + ".lock", replace_owner, "Staging metadata was replaced"),
                 (MARKER, link_marker, "Staging metadata is a directory")):
-            class ChangingHandle(FakeWindowsHandle):
-                is_link = False
-
-                def __init__(self, api, path, **options):
-                    super().__init__(api, path, **options)
-                    if self.delete_mode and self.path.name == name and self.path.parent != stage:
-                        change(self)
-
-                def information(self):
-                    info = super().information()
-                    info.attributes |= 0x400 if self.is_link else 0
-                    return info
-
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                stage = _create_outer_stage(Path(tmp))
-                nested = _create_nested_stage(stage)
-                with patch(f"{__name__}.FakeWindowsHandle", ChangingHandle), \
-                     self.assertRaisesRegex(StageDirectoryChanged, message):
-                    _run_remove_contents(stage)
-                self.assertTrue((nested / name).exists())
-                self.assertTrue((stage / "output.wav").exists())
+            with self.subTest(name):
+                self._check_changed_metadata_is_kept(name, change, message)
 
     def test_admitted_children_still_refuses_nested_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
