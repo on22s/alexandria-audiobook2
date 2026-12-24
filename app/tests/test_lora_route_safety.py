@@ -53,7 +53,7 @@ class LoraRouteSafetyTests(unittest.TestCase):
                 stack.enter_context(patch.object(lora, 'run_process', side_effect=train))
                 background = BackgroundTasks()
                 response = asyncio.run(lora.lora_start_training(
-                    lora.LoraTrainingRequest(name='Voice', dataset_id='dataset'), background))
+                    lora.LoraTrainingRequest(name='Voice', dataset_id='dataset', language='english'), background))
                 self.assertEqual('fixture', response['adapter_id'])
                 asyncio.run(background())
                 self.assertTrue((models / 'fixture/training_meta.json').is_file())
