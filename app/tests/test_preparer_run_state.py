@@ -47,6 +47,8 @@ class PreparerRunStateTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.work = self.root / 'dataset_temp'
         self.work.mkdir()
+        for model in ('model.gguf', 'llm.gguf'):
+            (self.root / model).write_bytes(b'model')
 
     def write_sample(self, name='sample_0000.wav'):
         path = self.work / name
@@ -223,7 +225,7 @@ class PreparerRunStateTests(unittest.TestCase):
 
     def test_diarize_without_token_fails_before_starting_phases(self):
         with patch.object(sys, 'argv', ['preparer', '--audio', 'book.wav',
-                                        '--model', 'model.gguf', '--diarize']), \
+                                        '--model', str(self.root / 'model.gguf'), '--diarize']), \
              patch.dict(os.environ, {'HF_TOKEN': ''}), \
              patch.object(preparer.subprocess, 'run') as run:
             with self.assertRaises(SystemExit) as result:
@@ -352,6 +354,7 @@ finally:
              patch.object(preparer, 'log_torch_info'), \
              patch.object(preparer, 'mark_artifact_complete'), \
              patch.object(preparer, 'clear_vram'), \
+             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer, 'choose_and_transcribe', side_effect=transcribe):
             self.assertEqual(0, preparer.main())
         self.assertEqual(1, len(mapped_paths))
@@ -516,6 +519,7 @@ finally:os.close(fd)
         with patch.object(sys, 'argv', ['preparer', '--audio', str(audio),
                                         '--model', 'model.gguf']), \
              patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
+             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer.subprocess, 'run', side_effect=phase_child), \
              patch.object(preparer, 'run_phase_with_lock', side_effect=transport):
             with self.assertRaises(SystemExit) as result:

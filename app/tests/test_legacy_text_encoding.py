@@ -509,6 +509,7 @@ class PreparerTests(TextFolderCase):
         self.assertEqual('whisper.cpp exited with code 2: ' + reason + ' \ufffd', str(raised.exception))
 
     def test_the_preparer_reads_its_speaker_file(self):
+        (self.root / 'model.gguf').write_bytes(b'model')
         folder = self.root / 'dataset_temp'
         folder.mkdir()
         sf.write(folder / 'audio_24k_scratch.wav', np.full(28800, .1, dtype=np.float32), 24000)

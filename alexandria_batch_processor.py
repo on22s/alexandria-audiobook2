@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
-from alexandria_zip_publication import (ensure_recovered_zip_family, ensure_zip_family_readable, ensure_zip_archive_readable,
+from alexandria_zip_publication import (ensure_zip_output_ready, ensure_zip_family_readable, ensure_zip_archive_readable,
                                         ZipPublicationError)
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -492,7 +492,7 @@ class BatchProcessor:
 
                 # Check if output already exists (resume capability)
                 expected_output = get_output_name(audio_file)
-                ensure_recovered_zip_family(expected_output)  # A stop can interrupt the exchange of the ZIP files.
+                ensure_zip_output_ready(expected_output)  # A stop can interrupt the exchange of the ZIP files.
                 completed_volumes = get_completed_volumes(
                     audio_file, expected_output, self.get_matched_source(audio_file)) if not self.force else []
                 if completed_volumes:
