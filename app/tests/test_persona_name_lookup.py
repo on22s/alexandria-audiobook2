@@ -728,13 +728,52 @@ class Finding8AndSurvivingMutantTests(unittest.TestCase):
             self.assertEqual(initial, saved)
 
     def test_old_link_to_preset_target_is_also_preserved_until_named(self):
+        for target_card in (RYAN, {"voice": "Serena"}):
+            with self.subTest(target_card=target_card), tempfile.TemporaryDirectory() as td:
+                saved, calls = _run_main_with_fake_llm(
+                    Path(td), {"TOM": target_card, "PIP": {"alias": "TOM"}}, ["TOM", "PIP"], ["--new-only"]
+                )
+                self.assertEqual(1, len(calls))
+                self.assertEqual({"alias": "TOM"}, saved["PIP"])
+                self.assertEqual("TOM", tts.get_resolved_speaker("PIP", saved))
+
+    def test_property_found_narrator_new_only_unused_spelling_and_legacy_loop_group(self):
+        # Found by 20k-step property test: --new-only must not design Narrator when NARRATOR already has a voice.
         with tempfile.TemporaryDirectory() as td:
             saved, calls = _run_main_with_fake_llm(
-                Path(td), {"TOM": RYAN, "PIP": {"alias": "TOM"}}, ["TOM", "PIP"], ["--new-only"]
+                Path(td), {"NARRATOR": LORA_OAK}, ["Narrator", "NARRATOR", "TOM"], ["--new-only"]
+            )
+            self.assertEqual(["PERSONA TOM"], calls)
+            self.assertEqual("NARRATOR", tts.get_resolved_speaker("Narrator", saved))
+            require_one_voice_per_person(saved, ["Narrator", "NARRATOR", "TOM"], ["Narrator", "NARRATOR", "TOM"])
+
+        # Found by Hypothesis: when Jose is being designed beside unused JOSÉ, José must join Jose (not old JOSÉ).
+        with tempfile.TemporaryDirectory() as td:
+            saved, calls = _run_main_with_fake_llm(
+                Path(td), {"Jose": RYAN, "JOSÉ": RYAN}, ["Jose", "José"], []
             )
             self.assertEqual(1, len(calls))
-            self.assertEqual({"alias": "TOM"}, saved["PIP"])
-            self.assertEqual("TOM", tts.get_resolved_speaker("PIP", saved))
+            require_one_voice_per_person(saved, ["Jose", "José"], ["Jose", "José"])
+
+        # Found by Hypothesis: a mutual legacy alias loop between two spellings of one person gets 1 voice, not 2.
+        with tempfile.TemporaryDirectory() as td:
+            saved, calls = _run_main_with_fake_llm(
+                Path(td), {"TOM": LORA_OAK, "JOSÉ": {"alias": "Jose"}, "Jose": {"alias": "JOSÉ"}},
+                ["Jose", "JOSÉ", "TOM"], [],
+            )
+            designed_jose = [c for c in calls if "TOM" not in c]
+            self.assertEqual(1, len(designed_jose))
+            require_one_voice_per_person(saved, ["Jose", "JOSÉ", "TOM"], ["Jose", "JOSÉ", "TOM"])
+
+        # Found by 20k-step workflow: another spelling linking to a configured human root (José -> Jose)
+        # must follow that root under --new-only instead of designing a second voice and raising 409.
+        with tempfile.TemporaryDirectory() as td:
+            initial = {"Jose": {"type": "custom", "voice": "Aiden", "seed": "-1"}, "Jose\u0301": {"alias_of": "Jose", "seed": -1}}
+            speakers = ["Jose\u0301", "JOSE", "JOSÉ"]
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, speakers, ["--new-only"])
+            self.assertEqual([], calls)
+            self.assertEqual("Jose", saved["JOSE"]["alias_of"])
+            require_one_voice_per_person(saved, speakers, speakers)
 
     def test_surviving_mutants_legacy_alias_save_guards(self):
         # Mutant 14: newly created card from generated dict strips legacy `alias`.

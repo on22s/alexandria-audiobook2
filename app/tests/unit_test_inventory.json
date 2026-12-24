@@ -14965,6 +14965,7 @@
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_failed_preview_keeps_existing_voice_or_names_all_voiceless_spellings"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_item5_one_person_rule_and_user_rejected_link_or_hand_set_voices"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_old_link_to_preset_target_is_also_preserved_until_named"
+    , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_property_found_narrator_new_only_unused_spelling_and_legacy_loop_group"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_surviving_mutants_grouping_representative_and_alias_of_target"
     , "tests.test_persona_name_lookup.Finding8AndSurvivingMutantTests.test_surviving_mutants_legacy_alias_save_guards"
     , "tests.test_persona_name_lookup.HeldOutSpellingAndAliasTests.test_cyrillic_and_greek_accented_spellings_share_one_voice_in_rows_and_main"
@@ -16173,6 +16174,7 @@
     "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_alias_chains_end_at_a_card_or_are_refused"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_opening_page_or_recovering_state_preserves_saved_voice"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_persona_run_gives_at_most_one_new_voice_per_person"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_stateful_book_workflow_keeps_voices_links_and_audio"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_the_shared_profile_is_in_force"
   ]
   , "test_property_quote_seams": [
