@@ -1,0 +1,1055 @@
+"""Hypothesis rules for saving, crash recovery, write order, resume, and damaged files.
+
+Covers the saving and resuming rules from ``probe_rules_saving/`` in a
+cross-platform form (no POSIX-only skips):
+- Stop after save/recovery steps (`BookSaveRecoveryMachine`, `ChunkStatusJournal`,
+  `utils.atomic_json_write`, and `#3937` `utils.atomic_json_write_pair`).
+- Unflushed write-reordering power-cut checks (`atomic_json_write`,
+  `ChunkStatusJournal`, and `#3937` checkpoint mkdir reordering).
+- Concurrent writers and readers never corrupt saved JSON or checkpoints.
+- Three-pass and single-pass resume produce the exact same book without paying
+  for finished parts twice (counted via an external call log).
+- Empty, truncated, 1-byte-flipped, and older-version files recover cleanly or
+  refuse with a message while preserving evidence (`#3937`, `#3927`).
+
+Bounded and deterministic in CI via ``tests.hypothesis_profile``.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from hypothesis import example, given, settings as hyp_settings, strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, precondition, rule
+
+import book_state_recovery as bsr
+import book_state_transaction as bst
+from chunk_status_journal import ChunkStatusJournal
+import find_nicknames
+import generate_script as gs
+from generate_script import LLMGenParams
+from generation_checkpoint_deltas import (
+    GenerationCheckpointDeltas,
+    load_generation_delta_checkpoint,
+)
+from generation_checkpoint_shards import (
+    GenerationCheckpointShards,
+    load_generation_shard_checkpoint,
+)
+from pass_quality import split_outer_quote_regions
+import three_pass_generate as tp
+import utils
+from tests import hypothesis_profile
+from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS
+
+MARKERS = (bst.JOURNAL, bst.COMMIT_INTENT, bst.DISPATCH_INTENT, bst.DISPATCH_PROOF)
+BOOK_NAMES = ("state.json", "chunks.json", "cast.json", "sub/a.json")
+SPEAKERS_POOL = tuple(n.upper() for n in FIRST_NAMES[:8])
+LINES_POOL = (
+    "Stay close to the lantern.",
+    "The gate locks at dusk.",
+    "Check the ledger before dawn.",
+    "Leave the satchel on the bench.",
+    "Watch the ridge for smoke.",
+    "Keep your voice down here.",
+    "Bring the brass key tonight.",
+    "Wait beside the stone arch.",
+)
+
+
+class _SimulatedAppStop(BaseException):
+    """Stops an in-flight call immediately without entering ``except Exception`` handlers."""
+
+
+def _stateful_settings(ci_examples: int, step_count: int):
+    """Keep CI bounded while letting thorough and nightly fresh profiles scale up."""
+    active = hyp_settings.default
+    if active.derandomize and active.max_examples <= hypothesis_profile.DEFAULT_MAX_EXAMPLES:
+        return hyp_settings(active, max_examples=ci_examples, stateful_step_count=step_count)
+    return hyp_settings(active, stateful_step_count=step_count)
+
+
+def _write_book_files(root: Path, files: dict[str, bytes]) -> None:
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+
+def _read_book_files(root: Path) -> tuple[dict[str, bytes], list[str]]:
+    files: dict[str, bytes] = {}
+    markers: list[str] = []
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if rel.endswith(".lock"):
+            continue
+        top = rel.split("/")[0]
+        if rel in MARKERS:
+            markers.append(rel)
+            continue
+        if (
+            bst._JOURNAL_TEMPORARY_NAME.fullmatch(top)
+            or bst._STAGING_LEFTOVER_NAME.fullmatch(top)
+            or top.startswith(".book-switch-quarantine-")
+            or top.startswith(".book-switch-migration-")
+        ):
+            continue
+        if path.is_file():
+            files[rel] = path.read_bytes()
+    return files, markers
+
+
+def _snapshot_tree(root: Path) -> dict[str, bytes | None]:
+    snap: dict[str, bytes | None] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if rel.endswith(".lock"):
+            continue
+        if path.is_dir():
+            snap[rel + "/"] = None
+        elif path.is_file():
+            snap[rel] = path.read_bytes()
+    return snap
+
+
+def _restore_tree(root: Path, snap: dict[str, bytes | None]) -> None:
+    for child in list(root.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink(missing_ok=True)
+    for rel, data in sorted(snap.items()):
+        if data is None:
+            (root / rel.rstrip("/")).mkdir(parents=True, exist_ok=True)
+        else:
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
+def _rel_if_inside(root: Path, raw_path) -> str | None:
+    if isinstance(raw_path, int):
+        return None
+    try:
+        resolved = Path(os.fspath(raw_path)).resolve()
+        return resolved.relative_to(root).as_posix()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _record_fs_ops_and_flushes(root: Path, work_fn):
+    """Record every replace, rename, mkdir, unlink, rmdir, and fsync inside ``root``."""
+    root = root.resolve()
+    orig_replace = os.replace
+    orig_rename = os.rename
+    orig_unlink = os.unlink
+    orig_mkdir = os.mkdir
+    orig_path_mkdir = Path.mkdir
+    orig_rmdir = os.rmdir
+    orig_fsync = os.fsync
+    orig_open = os.open
+
+    fd_paths: dict[int, str] = {}
+    ops: list[dict] = []
+    step_snaps: list[dict[str, bytes | None]] = []
+    initial_snap = _snapshot_tree(root)
+
+    def _record(kind: str, rel: str, extra: dict | None = None):
+        op = {"index": len(ops) + 1, "kind": kind, "path": rel, **(extra or {})}
+        ops.append(op)
+        step_snaps.append(_snapshot_tree(root))
+
+    def hooked_open(path, flags, mode=0o777, *args, **kwargs):
+        fd = orig_open(path, flags, mode, *args, **kwargs)
+        rel = _rel_if_inside(root, path)
+        if rel is not None:
+            fd_paths[fd] = rel
+        return fd
+
+    def hooked_replace(src, dst, *args, **kwargs):
+        res = orig_replace(src, dst, *args, **kwargs)
+        rel = _rel_if_inside(root, dst)
+        if rel is not None:
+            _record("replace", rel, {"src": _rel_if_inside(root, src)})
+        return res
+
+    def hooked_rename(src, dst, *args, **kwargs):
+        res = orig_rename(src, dst, *args, **kwargs)
+        rel = _rel_if_inside(root, dst)
+        if rel is not None:
+            _record("rename", rel, {"src": _rel_if_inside(root, src)})
+        return res
+
+    def hooked_unlink(path, *args, **kwargs):
+        rel = _rel_if_inside(root, path)
+        res = orig_unlink(path, *args, **kwargs)
+        if rel is not None:
+            _record("unlink", rel)
+        return res
+
+    def hooked_mkdir(path, *args, **kwargs):
+        res = orig_mkdir(path, *args, **kwargs)
+        rel = _rel_if_inside(root, path)
+        if rel is not None:
+            _record("mkdir", rel)
+        return res
+
+    def hooked_path_mkdir(self_path, *args, **kwargs):
+        res = orig_path_mkdir(self_path, *args, **kwargs)
+        rel = _rel_if_inside(root, self_path)
+        if rel is not None:
+            _record("mkdir", rel)
+        return res
+
+    def hooked_rmdir(path, *args, **kwargs):
+        rel = _rel_if_inside(root, path)
+        res = orig_rmdir(path, *args, **kwargs)
+        if rel is not None:
+            _record("rmdir", rel)
+        return res
+
+    def hooked_fsync(fd):
+        res = orig_fsync(fd)
+        rel = fd_paths.get(fd)
+        if rel is not None:
+            full = root / rel if rel != "." else root
+            kind = "fsync_dir" if full.is_dir() else "fsync_file"
+            _record(kind, rel)
+        return res
+
+    with (
+        patch("os.open", side_effect=hooked_open),
+        patch("os.replace", side_effect=hooked_replace),
+        patch("os.rename", side_effect=hooked_rename),
+        patch("os.unlink", side_effect=hooked_unlink),
+        patch("os.mkdir", side_effect=hooked_mkdir),
+        patch.object(Path, "mkdir", hooked_path_mkdir),
+        patch("os.rmdir", side_effect=hooked_rmdir),
+        patch("os.fsync", side_effect=hooked_fsync),
+    ):
+        work_fn()
+
+    return {"initial_snap": initial_snap, "ops": ops, "step_snaps": step_snaps}
+
+
+def _find_unflushed_dir_pairs(ops: list[dict]) -> list[tuple[dict, dict]]:
+    """Find (earlier_dir_op, later_dir_op) in the same parent dir with no intervening fsync_dir."""
+    dir_mut_kinds = {"mkdir", "replace", "rename", "unlink", "rmdir"}
+    unflushed: list[dict] = []
+    pairs: list[tuple[dict, dict]] = []
+    for op in ops:
+        kind = op["kind"]
+        rel = op["path"]
+        parent = Path(rel).parent.as_posix()
+        if kind == "fsync_dir":
+            unflushed = [u for u in unflushed if Path(u["path"]).parent.as_posix() != rel]
+        elif kind in dir_mut_kinds:
+            for prev in unflushed:
+                if Path(prev["path"]).parent.as_posix() == parent:
+                    pairs.append((prev, op))
+            unflushed.append(op)
+    return pairs
+
+
+def _flip_one_byte(raw: bytes, pos_frac: float, xor_val: int) -> bytes:
+    idx = min(len(raw) - 1, int(pos_frac * len(raw)))
+    out = bytearray(raw)
+    out[idx] ^= xor_val
+    return bytes(out)
+
+
+def _truncate(raw: bytes, pos_frac: float) -> bytes:
+    cut = max(1, min(len(raw) - 1, int(pos_frac * len(raw))))
+    return raw[:cut]
+
+
+def _build_synthetic_book(paragraphs: list[tuple[str, str, str]]) -> str:
+    parts = []
+    for idx, (speaker, verb, line) in enumerate(paragraphs):
+        parts.append(f'{speaker.title()} paused near pillar {idx + 1}. "{line}" {verb} {speaker.title()}.')
+    return "\n\n".join(parts)
+
+
+def _make_external_fake_client(call_log_path: Path, *, stop_after_calls: int | None = None):
+    def _record_external(pass_kind: str, key: str):
+        rec = json.dumps({"pass": pass_kind, "key": key}) + "\n"
+        with call_log_path.open("a", encoding="utf-8") as fh:
+            fh.write(rec)
+            fh.flush()
+
+    def _external_count() -> int:
+        if not call_log_path.exists():
+            return 0
+        return len(call_log_path.read_text(encoding="utf-8").splitlines())
+
+    def _infer_speaker(text: str, prompt_text: str) -> str:
+        for sp in SPEAKERS_POOL:
+            if sp.title() in text or sp in text:
+                return sp
+        idx = prompt_text.find(text)
+        if idx >= 0:
+            window = prompt_text[max(0, idx - 120): idx + len(text) + 120]
+            for sp in SPEAKERS_POOL:
+                if sp.title() in window or sp in window:
+                    return sp
+        return SPEAKERS_POOL[0]
+
+    def create(**kwargs):
+        messages = kwargs.get("messages", [])
+        user = messages[-1]["content"] if messages else ""
+        batch_match = re.search(r'\[\{"n":', user)
+        if batch_match:
+            rows = json.JSONDecoder().raw_decode(user[batch_match.start():])[0]
+            is_attribute = "type" in rows[0]
+            pass_kind = "attribute" if is_attribute else "instruct"
+            part_key = hashlib.sha256(
+                json.dumps([(r.get("n"), r.get("text")) for r in rows], sort_keys=True).encode()
+            ).hexdigest()[:16]
+            if is_attribute:
+                payload = [
+                    {
+                        "n": row["n"],
+                        "head": " ".join(row["text"].split()[:3]),
+                        "speaker": "NARRATOR" if row["type"] != "SPOKEN" else _infer_speaker(row["text"], user),
+                    }
+                    for row in rows
+                ]
+            else:
+                payload = [
+                    {
+                        "n": row["n"],
+                        "head": " ".join(row["text"].split()[:3]),
+                        "instruct": f"Steady tone for item {row['n']}.",
+                    }
+                    for row in rows
+                ]
+        else:
+            pass_kind = "segment"
+            m = re.search(r"SOURCE TEXT:\s*(.*)", user, re.DOTALL)
+            chunk = m.group(1).strip() if m else user.strip()
+            if "\n\nReturn " in chunk:
+                chunk = chunk.split("\n\nReturn ", 1)[0].strip()
+            part_key = hashlib.sha256(chunk.encode("utf-8")).hexdigest()[:16]
+            regions = [
+                {"type": row["type"], "text": row["text"]}
+                for row in split_outer_quote_regions(chunk)
+                if row.get("text", "").strip()
+            ]
+            payload = regions if regions else [{"type": "NARRATOR", "text": chunk}]
+
+        _record_external(pass_kind, part_key)
+        if stop_after_calls is not None and _external_count() >= stop_after_calls:
+            raise _SimulatedAppStop(stop_after_calls)
+
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)), finish_reason="stop")],
+            usage=None,
+        )
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+def _run_three_pass_isolated(output_path: str, source: str, call_log: Path, stop_after_calls: int | None):
+    client = _make_external_fake_client(call_log, stop_after_calls=stop_after_calls)
+    params = LLMGenParams(max_tokens=500, segmentation="llm", structured_output="off")
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            return True, tp.run_three_pass(
+                client, "fixture", source, params, 90,
+                output_path=output_path,
+                attribute_batch_size=3,
+            )
+        except _SimulatedAppStop:
+            return False, None
+
+
+def _read_external_calls(call_log: Path) -> list[dict]:
+    if not call_log.exists():
+        return []
+    return [json.loads(line) for line in call_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+class BookSaveRecoveryMachine(RuleBasedStateMachine):
+    """If this breaks, a crash during a book save or during recovery leaves mixed files from two books on disk.
+
+    Promise: app/book_state_transaction.py:4250-4254,5425,5735-5751.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.tmp = tempfile.TemporaryDirectory(prefix="aa2-rules-booksave-")
+        self.root = Path(self.tmp.name).resolve()
+        self.expected: dict[str, bytes] = {"state.json": b'{"v":0}', "sub/keep.json": b"1"}
+        _write_book_files(self.root, self.expected)
+        self.pending_old: dict[str, bytes] | None = None
+        self.pending_new: dict[str, bytes] | None = None
+
+    def teardown(self):
+        self.tmp.cleanup()
+
+    @precondition(lambda self: self.pending_old is None)
+    @rule(
+        repl_keys=st.lists(st.sampled_from(BOOK_NAMES), min_size=1, max_size=3, unique=True),
+        rem_keys=st.lists(st.sampled_from(BOOK_NAMES), max_size=2, unique=True),
+        payload=st.binary(min_size=1, max_size=32),
+        fail_step=st.none() | st.integers(min_value=1, max_value=12),
+    )
+    def save_and_maybe_crash(self, repl_keys, rem_keys, payload, fail_step):
+        removals = [k for k in rem_keys if k not in repl_keys]
+        replacements = {k: payload + k.encode() for k in repl_keys}
+        old_state = dict(self.expected)
+        new_state = {k: v for k, v in old_state.items() if k not in removals}
+        new_state.update(replacements)
+
+        orig_replace = os.replace
+        calls = 0
+
+        def crashing_replace(src, dst, *args, **kwargs):
+            nonlocal calls
+            res = orig_replace(src, dst, *args, **kwargs)
+            if _rel_if_inside(self.root, dst) is not None:
+                calls += 1
+                if fail_step is not None and calls == fail_step:
+                    raise _SimulatedAppStop(calls)
+            return res
+
+        stopped = False
+        try:
+            with patch("os.replace", side_effect=crashing_replace):
+                with bst.ensure_book_state(self.root):
+                    bst.apply_book_state_locked(self.root, replacements, removals)
+        except _SimulatedAppStop:
+            stopped = True
+
+        if not stopped:
+            actual, markers = _read_book_files(self.root)
+            assert not markers, f"Markers remained after completed save: {markers}"
+            assert actual == new_state, f"Completed save mismatched: {actual} != {new_state}"
+            self.expected = actual
+        else:
+            self.pending_old = old_state
+            self.pending_new = new_state
+
+    @precondition(lambda self: self.pending_old is not None)
+    @rule(fail_step=st.integers(min_value=1, max_value=6))
+    def crash_during_recovery(self, fail_step):
+        orig_unlink = os.unlink
+        calls = 0
+
+        def crashing_unlink(path, *args, **kwargs):
+            nonlocal calls
+            if _rel_if_inside(self.root, path) is not None:
+                calls += 1
+                if calls == fail_step:
+                    raise _SimulatedAppStop(calls)
+            return orig_unlink(path, *args, **kwargs)
+
+        try:
+            with patch("os.unlink", side_effect=crashing_unlink):
+                with bst.ensure_book_state(self.root):
+                    pass
+        except _SimulatedAppStop:
+            return
+        # Recovery completed before fail_step was reached
+        actual, markers = _read_book_files(self.root)
+        assert not markers, f"Markers left after recovery: {markers}"
+        assert actual in (self.pending_old, self.pending_new)
+        self.expected = actual
+        self.pending_old = None
+        self.pending_new = None
+
+    @precondition(lambda self: self.pending_old is not None)
+    @rule()
+    def finish_recovery(self):
+        with bst.ensure_book_state(self.root):
+            pass
+        actual, markers = _read_book_files(self.root)
+        assert not markers, f"Markers left after recovery: {markers}"
+        assert actual in (self.pending_old, self.pending_new), (
+            f"Mixed book state after crash+recovery: actual={actual}"
+        )
+        self.expected = actual
+        self.pending_old = None
+        self.pending_new = None
+
+
+class TestBookSaveRecoveryMachine(BookSaveRecoveryMachine.TestCase):
+    """Stateful Rule 1 & 2 machine exposed directly for CI and nightly discovery."""
+
+    settings = _stateful_settings(ci_examples=6, step_count=12)
+
+
+class SavingAndResumeRuleTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        """Every @given property test in this module stays on the shared CI profile."""
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertGreaterEqual(len(configured), 10)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(
+        old_val=st.integers(1, 500),
+        new_val=st.integers(501, 1000),
+        step_frac=st.floats(min_value=0.0, max_value=0.999),
+    )
+    def test_r1_atomic_json_write_every_step_is_old_or_new(self, old_val, new_val, step_frac):
+        """If this breaks, stopping mid-save leaves a torn JSON file instead of the old or new saved state.
+
+        Promise: app/utils.py:480.
+        """
+        old = {"v": old_val}
+        new = {"v": new_val}
+        with tempfile.TemporaryDirectory(prefix="aa2-r1-ajw-") as d:
+            root = Path(d).resolve()
+            (root / "target.json").write_text(json.dumps(old), encoding="utf-8")
+            trace = _record_fs_ops_and_flushes(
+                root,
+                lambda: utils.atomic_json_write(new, str(root / "target.json"), allow_nonatomic_fallback=False),
+            )
+            self.assertGreaterEqual(len(trace["step_snaps"]), 1)
+            snap_idx = min(len(trace["step_snaps"]) - 1, int(step_frac * len(trace["step_snaps"])))
+            _restore_tree(root, trace["step_snaps"][snap_idx])
+            got = json.loads((root / "target.json").read_text(encoding="utf-8"))
+            self.assertIn(got, (old, new))
+
+    @given(
+        status1=st.sampled_from(("done", "error", "generating")),
+        status2=st.sampled_from(("done", "error", "pending")),
+        step_frac=st.floats(min_value=0.0, max_value=0.999),
+    )
+    def test_r1_chunk_status_journal_every_step_recovers_cleanly(self, status1, status2, step_frac):
+        """If this breaks, stopping during a render status update or compaction corrupts chunk progress.
+
+        Promise: app/chunk_status_journal.py:1,119,217,278.
+        """
+        rows0 = [{"uid": "u1", "text": "alpha", "status": "pending"}]
+        rows1 = [{"uid": "u1", "text": "alpha", "status": status1}]
+        rows2 = [{"uid": "u1", "text": "alpha", "status": status2}]
+        book = {"active_book_id": "b1", "book_generation": "g1"}
+        with tempfile.TemporaryDirectory(prefix="aa2-r1-csj-") as d:
+            root = Path(d).resolve()
+            chunks_path = root / "chunks.json"
+            chunks_path.write_text(json.dumps(rows0), encoding="utf-8")
+
+            def work():
+                journal = ChunkStatusJournal(chunks_path, book)
+                journal.apply_update("u1", {"status": status1})
+                journal.save_compacted(rows2)
+
+            trace = _record_fs_ops_and_flushes(root, work)
+            self.assertGreaterEqual(len(trace["step_snaps"]), 1)
+            snap_idx = min(len(trace["step_snaps"]) - 1, int(step_frac * len(trace["step_snaps"])))
+            _restore_tree(root, trace["step_snaps"][snap_idx])
+            recovered = ChunkStatusJournal(chunks_path, book)
+            self.assertIn(recovered.get_rows(), (rows0, rows1, rows2))
+            recovered.ensure_writable()
+
+    @unittest.expectedFailure  # Open bug #3937: process death between the two replaces in atomic_json_write_pair leaves mixed pair
+    @given(word_a=st.sampled_from(WORDS), word_b=st.sampled_from(WORDS))
+    @example("harbor", "lantern")
+    def test_r1_atomic_json_write_pair_crash_leaves_consistent_pair_issue_3937(self, word_a, word_b):
+        """If this breaks, a crash while applying a cast saves the new voice for the book without updating the cast library (#3937).
+
+        Promise: app/utils.py:620-624.
+        """
+        old1, old2 = {"voice": f"old_{word_a}"}, {"cast": f"old_{word_b}"}
+        new1, new2 = {"voice": f"new_{word_a}"}, {"cast": f"new_{word_b}"}
+        with tempfile.TemporaryDirectory(prefix="aa2-r1-pair-") as d:
+            root = Path(d).resolve()
+            p1, p2 = root / "voice_config.json", root / "voice_library.json"
+            p1.write_text(json.dumps(old1), encoding="utf-8")
+            p2.write_text(json.dumps(old2), encoding="utf-8")
+            trace = _record_fs_ops_and_flushes(
+                root,
+                lambda: utils.atomic_json_write_pair(new1, str(p1), new2, str(p2)),
+            )
+            replace_indices = [
+                i for i, op in enumerate(trace["ops"])
+                if op["kind"] == "replace" and op["path"] in ("voice_config.json", "voice_library.json")
+            ]
+            self.assertEqual(2, len(replace_indices))
+            # Snapshot right after the first os.replace (identical to SIGKILL/os._exit there)
+            _restore_tree(root, trace["step_snaps"][replace_indices[0]])
+            g1 = json.loads(p1.read_text(encoding="utf-8"))
+            g2 = json.loads(p2.read_text(encoding="utf-8"))
+            self.assertIn((g1, g2), ((old1, old2), (new1, new2)))
+
+    def test_r3_atomic_json_write_and_chunk_status_journal_flush_in_order(self):
+        """If this breaks, a power cut can reorder unflushed directory writes and corrupt chunks or saved JSON.
+
+        Promise: app/utils.py:480; app/chunk_status_journal.py:119,278.
+        """
+        with tempfile.TemporaryDirectory(prefix="aa2-r3-clean-") as d:
+            root = Path(d).resolve()
+            (root / "f.json").write_text('{"v": 1}', encoding="utf-8")
+            trace_ajw = _record_fs_ops_and_flushes(
+                root,
+                lambda: utils.atomic_json_write({"v": 2}, str(root / "f.json"), allow_nonatomic_fallback=False),
+            )
+            self.assertEqual([], _find_unflushed_dir_pairs(trace_ajw["ops"]))
+
+            book = {"active_book_id": "b1", "book_generation": "g1"}
+            (root / "chunks.json").write_text(json.dumps([{"uid": "u1", "text": "one", "status": "pending"}]), encoding="utf-8")
+
+            def work():
+                journal = ChunkStatusJournal(root / "chunks.json", book)
+                journal.apply_update("u1", {"status": "done"})
+                journal.save_compacted([{"uid": "u1", "text": "one", "status": "done"}])
+
+            trace_csj = _record_fs_ops_and_flushes(root, work)
+            self.assertEqual([], _find_unflushed_dir_pairs(trace_csj["ops"]))
+
+    @unittest.expectedFailure  # Open bug #3937: GenerationCheckpointDeltas mkdir not fsynced before header os.replace
+    @given(word=st.sampled_from(WORDS))
+    @example("harbor")
+    def test_r3_checkpoint_deltas_syncs_parent_after_mkdir_issue_3937(self, word):
+        """If this breaks, a power cut after the first three-pass checkpoint save can lose the shard folder and brick resume (#3937).
+
+        Promise: app/generation_checkpoint_deltas.py:184.
+        """
+        s1 = {"stage": "attribute", "named": [{"speaker": "NARRATOR", "text": word}]}
+        with tempfile.TemporaryDirectory(prefix="aa2-r3-del-") as d:
+            root = Path(d).resolve()
+            trace = _record_fs_ops_and_flushes(
+                root,
+                lambda: GenerationCheckpointDeltas(root / "cp.json").save_checkpoint(s1),
+            )
+            bad = [
+                (a, b) for a, b in _find_unflushed_dir_pairs(trace["ops"])
+                if a["kind"] == "mkdir" and b["path"] == "cp.json"
+            ]
+            self.assertEqual([], bad, f"Unflushed mkdir before header replace: {bad}")
+
+    @unittest.expectedFailure  # Open bug #3937: GenerationCheckpointShards mkdir not fsynced before header os.replace
+    @given(word=st.sampled_from(WORDS))
+    @example("lantern")
+    def test_r3_checkpoint_shards_syncs_parent_after_mkdir_issue_3937(self, word):
+        """If this breaks, a power cut after the first single-pass checkpoint save can lose the shard folder and brick resume (#3937).
+
+        Promise: app/generation_checkpoint_shards.py:139.
+        """
+        fp = {"chunk_sha256": ["h0"]}
+        c0 = {"entries": [{"text": word}], "source_sha256": "h0", "quality": {"passed": True}}
+        with tempfile.TemporaryDirectory(prefix="aa2-r3-sh-") as d:
+            root = Path(d).resolve()
+            trace = _record_fs_ops_and_flushes(
+                root,
+                lambda: GenerationCheckpointShards(root / "cp.json", fp).save_chunks([c0]),
+            )
+            bad = [
+                (a, b) for a, b in _find_unflushed_dir_pairs(trace["ops"])
+                if a["kind"] == "mkdir" and b["path"] == "cp.json"
+            ]
+            self.assertEqual([], bad, f"Unflushed mkdir before header replace: {bad}")
+
+    def test_r4_concurrent_writers_and_readers_never_corrupt(self):
+        """If this breaks, two concurrent saves or a background status poll reads torn JSON or drops updates.
+
+        Promise: app/utils.py:717-730; app/chunk_status_journal.py:1; app/generation_checkpoint_deltas.py:124.
+        """
+        with tempfile.TemporaryDirectory(prefix="aa2-r4-conc-") as d:
+            root = Path(d).resolve()
+            target = root / "counter.json"
+            target.write_text(json.dumps({"count": 0}), encoding="utf-8")
+            errors: list[BaseException] = []
+
+            def bump():
+                try:
+                    for _ in range(15):
+                        with utils.file_lock(str(target)):
+                            data = json.loads(target.read_text(encoding="utf-8"))
+                            data["count"] += 1
+                            utils.atomic_json_write(data, str(target), allow_nonatomic_fallback=False)
+                except BaseException as exc:
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=bump)
+            t2 = threading.Thread(target=bump)
+            t1.start()
+            t2.start()
+            t1.join(timeout=30)
+            t2.join(timeout=30)
+            self.assertEqual([], errors)
+            self.assertEqual(30, json.loads(target.read_text(encoding="utf-8"))["count"])
+
+            # Concurrent delta checkpoint writer + reader
+            cp_path = root / "delta.json"
+            writer = GenerationCheckpointDeltas(cp_path)
+            writer.save_checkpoint({"stage": "segment", "named": [None, None]})
+            stop_reading = threading.Event()
+
+            def reader():
+                try:
+                    while not stop_reading.is_set():
+                        snap = load_generation_delta_checkpoint(cp_path)
+                        if not isinstance(snap, dict) or "stage" not in snap:
+                            raise AssertionError(f"Torn checkpoint read: {snap!r}")
+                except BaseException as exc:
+                    errors.append(exc)
+
+            rt = threading.Thread(target=reader)
+            rt.start()
+            try:
+                for step in range(1, 10):
+                    writer.save_checkpoint({"stage": "attribute", "step": step, "named": [{"speaker": "A", "step": step}]})
+            finally:
+                stop_reading.set()
+                rt.join(timeout=30)
+            self.assertEqual([], errors)
+
+    @given(
+        paras=st.lists(
+            st.tuples(
+                st.sampled_from(SPEAKERS_POOL),
+                st.sampled_from(REPORTING_VERBS),
+                st.sampled_from(LINES_POOL),
+            ),
+            min_size=3,
+            max_size=4,
+        ),
+        stop_fraction=st.floats(min_value=0.0, max_value=0.99),
+    )
+    def test_r5_three_pass_stop_and_resume_gives_same_book_and_no_double_pay(self, paras, stop_fraction):
+        """If this breaks, resuming an interrupted script generation produces a different book or pays twice for finished parts.
+
+        Promise: app/three_pass_generate.py:4932-4938.
+        """
+        source = _build_synthetic_book(paras)
+        with tempfile.TemporaryDirectory(prefix="aa2-r5-base-") as d_base:
+            out_base = str(Path(d_base) / "book.json")
+            log_base = Path(d_base) / "ext_base.jsonl"
+            ok, baseline = _run_three_pass_isolated(out_base, source, log_base, None)
+            self.assertTrue(ok)
+            base_calls = _read_external_calls(log_base)
+            self.assertEqual({"segment", "attribute", "instruct"}, {c["pass"] for c in base_calls})
+
+        stop_at = max(1, min(len(base_calls), int(stop_fraction * len(base_calls)) + 1))
+        with tempfile.TemporaryDirectory(prefix="aa2-r5-res-") as d_res:
+            out_path = str(Path(d_res) / "book.json")
+            log_path = Path(d_res) / "ext_res.jsonl"
+            ok1, _ = _run_three_pass_isolated(out_path, source, log_path, stop_at)
+            self.assertFalse(ok1)
+            ok2, resumed = _run_three_pass_isolated(out_path, source, log_path, None)
+            self.assertTrue(ok2)
+            all_calls = _read_external_calls(log_path)
+
+        self.assertEqual(baseline, resumed)
+        self.assertLessEqual(len(all_calls), len(base_calls) + 1)
+        extra_calls = Counter((c["pass"], c["key"]) for c in all_calls) - Counter(
+            (c["pass"], c["key"]) for c in base_calls
+        )
+        self.assertLessEqual(sum(extra_calls.values()), 1, extra_calls)
+
+    @given(
+        paras=st.lists(
+            st.tuples(
+                st.sampled_from(SPEAKERS_POOL),
+                st.sampled_from(REPORTING_VERBS),
+                st.sampled_from(LINES_POOL),
+            ),
+            min_size=2,
+            max_size=4,
+        ),
+        stop_fraction=st.floats(min_value=0.0, max_value=0.99),
+    )
+    def test_r5_single_pass_shard_checkpoint_resume_same_book(self, paras, stop_fraction):
+        """If this breaks, resuming a single-pass script run loses earlier chunks or pays for finished chunks twice.
+
+        Promise: app/generate_script.py:397-439,3085-3170.
+        """
+        chunks = [_build_synthetic_book([p]) for p in paras]
+        source = "\n\n".join(chunks)
+        params = LLMGenParams(max_tokens=500, structured_output="off")
+        fp = gs.get_generation_fingerprint(source, chunks, "fixture", "http://local", params, 90)
+        stop_chunk = max(1, min(len(chunks), int(stop_fraction * len(chunks)) + 1))
+
+        def run_loop(output_path: str, call_log: Path, stop_at: int | None):
+            accepted = gs.load_generation_checkpoint(output_path, fp)
+            writer = gs.GenerationCheckpointShards(gs.get_generation_checkpoint_path(output_path), fp)
+            all_entries = [e for item in accepted for e in item["entries"]]
+            for i, _chunk in enumerate(chunks, 1):
+                if i <= len(accepted):
+                    continue
+                with call_log.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"chunk": i}) + "\n")
+                if stop_at is not None and i == stop_at:
+                    return None
+                sp = paras[i - 1][0]
+                entries = [
+                    {"speaker": "NARRATOR", "text": f"{sp.title()} paused near pillar {i}.", "instruct": "Neutral."},
+                    {"speaker": sp, "text": paras[i - 1][2], "instruct": "Steady."},
+                ]
+                all_entries.extend(entries)
+                accepted.append({
+                    "chunk_number": i,
+                    "source_sha256": fp["chunk_sha256"][i - 1],
+                    "entries": entries,
+                    "quality": {"passed": True},
+                    "near_miss_accepted": False,
+                })
+                gs.save_generation_checkpoint(output_path, fp, accepted, writer=writer)
+            return all_entries
+
+        with tempfile.TemporaryDirectory(prefix="aa2-r5-sp-") as d:
+            base = run_loop(str(Path(d) / "base.json"), Path(d) / "base.jsonl", None)
+            out = str(Path(d) / "res.json")
+            log = Path(d) / "res.jsonl"
+            self.assertIsNone(run_loop(out, log, stop_chunk))
+            resumed = run_loop(out, log, None)
+            calls = _read_external_calls(log)
+        self.assertEqual(base, resumed)
+        self.assertEqual(len(chunks) + 1, len(calls))
+
+    @given(
+        mode=st.sampled_from(("empty", "truncate", "flip")),
+        pos_frac=st.floats(min_value=0.0, max_value=0.999),
+        xor_val=st.integers(min_value=1, max_value=255),
+    )
+    def test_r6_damaged_book_journal_refuses_cleanly_preserving_book(self, mode, pos_frac, xor_val):
+        """If this breaks, a damaged book-switch journal wipes the user's saved book or crashes with an unhandled error.
+
+        Promise: app/book_state_transaction.py:45-56,90; app/book_state_recovery.py:25-31.
+        """
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-bj-") as d:
+            root = Path(d).resolve()
+            (root / "state.json").write_bytes(b'{"book":"precious"}')
+            valid_journal = json.dumps({
+                "version": 4,
+                "phase": "publishing",
+                "workspace": ".book-switch-0123456789abcdef0123456789abcdef",
+                "workspace_identity": [1, 2],
+                "entries": [{
+                    "name": "state.json",
+                    "existed": True,
+                    "old_sha256": hashlib.sha256(b'{"book":"precious"}').hexdigest(),
+                    "new_sha256": hashlib.sha256(b'{"book":"new"}').hexdigest(),
+                }],
+            }).encode("utf-8")
+            if mode == "empty":
+                damaged = b""
+            elif mode == "truncate":
+                damaged = _truncate(valid_journal, pos_frac)
+            else:
+                damaged = _flip_one_byte(valid_journal, pos_frac, xor_val)
+            jpath = root / bst.JOURNAL
+            jpath.write_bytes(damaged)
+            try:
+                with bst.ensure_book_state(root):
+                    pass
+                self.assertEqual((root / "state.json").read_bytes(), b'{"book":"precious"}')
+            except (ValueError, bst.BookTransactionError, bst.BookJournalMigrationRequired) as exc:
+                self.assertTrue(str(exc))
+                self.assertEqual(jpath.read_bytes(), damaged)
+                self.assertEqual((root / "state.json").read_bytes(), b'{"book":"precious"}')
+                args = bsr._get_parser().parse_args(["--data-dir", str(root), "inspect"])
+                code, msg, _ = bsr.run(args)
+                self.assertIn(code, (bsr.EXIT_REFUSED, bsr.EXIT_MIGRATION, bsr.EXIT_OK))
+                self.assertTrue(msg)
+
+    @given(
+        target=st.sampled_from(("header", "delta")),
+        mode=st.sampled_from(("empty", "truncate", "flip")),
+        pos_frac=st.floats(min_value=0.0, max_value=0.999),
+        xor_val=st.integers(min_value=1, max_value=255),
+    )
+    def test_r6_damaged_checkpoint_deltas_never_silently_corrupts(self, target, mode, pos_frac, xor_val):
+        """If this breaks, a corrupted three-pass checkpoint silently loads garbled dialogue instead of refusing.
+
+        Promise: app/generation_checkpoint_deltas.py:88-117.
+        """
+        s0 = {"stage": "segment", "segmented": [{"type": "NARRATOR", "text": "Hello world."}], "named": [None]}
+        s1 = {
+            "stage": "attribute",
+            "segmented": [{"type": "NARRATOR", "text": "Hello world."}],
+            "named": [{"speaker": "NARRATOR", "text": "Hello world."}],
+        }
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-del-") as d:
+            p = Path(d) / "cp.json"
+            w = GenerationCheckpointDeltas(p)
+            w.save_checkpoint(s0)
+            w.save_checkpoint(s1)
+            victim = p if target == "header" else (w.directory / "00000000.json")
+            raw = victim.read_bytes()
+            if mode == "empty":
+                damaged = b""
+            elif mode == "truncate":
+                damaged = _truncate(raw, pos_frac)
+            else:
+                damaged = _flip_one_byte(raw, pos_frac, xor_val)
+            victim.write_bytes(damaged)
+            try:
+                got = load_generation_delta_checkpoint(p)
+                self.assertEqual(got, s1)
+            except ValueError as exc:
+                self.assertTrue(str(exc))
+                self.assertEqual(victim.read_bytes(), damaged)
+
+    @given(
+        mode=st.sampled_from(("empty", "truncate", "flip")),
+        pos_frac=st.floats(min_value=0.0, max_value=0.999),
+        xor_val=st.integers(min_value=1, max_value=255),
+    )
+    def test_r6_damaged_checkpoint_shard_body_never_silently_corrupts(self, mode, pos_frac, xor_val):
+        """If this breaks, a damaged single-pass shard silently loads altered script lines into the book.
+
+        Promise: app/generation_checkpoint_shards.py:55-68.
+        """
+        fp = {"chunk_sha256": ["a" * 64]}
+        c0 = {"entries": [{"speaker": "CLARA", "text": "Hello."}], "source_sha256": "a" * 64, "quality": {"passed": True}}
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-sh-") as d:
+            p = Path(d) / "cp.json"
+            w = GenerationCheckpointShards(p, fp)
+            w.save_chunks([c0])
+            victim = w.directory / "00000000.json"
+            raw = victim.read_bytes()
+            if mode == "empty":
+                damaged = b""
+            elif mode == "truncate":
+                damaged = _truncate(raw, pos_frac)
+            else:
+                damaged = _flip_one_byte(raw, pos_frac, xor_val)
+            victim.write_bytes(damaged)
+            try:
+                got = load_generation_shard_checkpoint(p)
+                self.assertEqual(got["accepted_chunks"], [c0])
+            except ValueError as exc:
+                self.assertTrue(str(exc))
+                self.assertEqual(victim.read_bytes(), damaged)
+
+    @unittest.expectedFailure  # Open bug #3937: 1-byte flip in shard header fingerprint silently drops all saved chunks
+    @given(xor_bit=st.sampled_from((1, 2, 4)))
+    @example(1)
+    def test_r6_shard_header_fingerprint_bitflip_refused_issue_3937(self, xor_bit):
+        """If this breaks, one flipped byte in a single-pass checkpoint header silently drops all finished chunks (#3937).
+
+        Promise: app/generation_checkpoint_shards.py:55-69.
+        """
+        fp = {"chunk_sha256": ["a" * 64]}
+        c0 = {"entries": [{"speaker": "CLARA", "text": "Hello."}], "source_sha256": "a" * 64, "quality": {"passed": True}}
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-shh-") as d:
+            p = Path(d) / "cp.json"
+            w = GenerationCheckpointShards(p, fp)
+            w.save_chunks([c0])
+            raw = bytearray(p.read_bytes())
+            pos = raw.index(b"aaaaaaaa")
+            raw[pos] ^= xor_bit
+            p.write_bytes(bytes(raw))
+            with self.assertRaises(ValueError):
+                load_generation_shard_checkpoint(p)
+
+    @given(
+        target=st.sampled_from(("snapshot", "journal")),
+        mode=st.sampled_from(("empty", "truncate")),
+        pos_frac=st.floats(min_value=0.0, max_value=0.999),
+    )
+    def test_r6_damaged_chunk_status_journal_preserves_committed_prefix(self, target, mode, pos_frac):
+        """If this breaks, a truncated render journal crashes or loses earlier completed lines instead of recovering cleanly.
+
+        Promise: app/chunk_status_journal.py:67-95,166-205.
+        """
+        rows0 = [{"uid": "u1", "text": "alpha", "status": "pending"}, {"uid": "u2", "text": "beta", "status": "pending"}]
+        rows1 = [{"uid": "u1", "text": "alpha", "status": "done"}, {"uid": "u2", "text": "beta", "status": "pending"}]
+        rows2 = [{"uid": "u1", "text": "alpha", "status": "done"}, {"uid": "u2", "text": "beta", "status": "error"}]
+        book = {"active_book_id": "b1", "book_generation": "g1"}
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-csj-") as d:
+            p = Path(d) / "chunks.json"
+            p.write_text(json.dumps(rows0), encoding="utf-8")
+            m = ChunkStatusJournal(p, book)
+            m.apply_update("u1", {"status": "done"})
+            m.apply_update("u2", {"status": "error"})
+            victim = p if target == "snapshot" else m.path
+            raw = victim.read_bytes()
+            damaged = b"" if mode == "empty" else _truncate(raw, pos_frac)
+            victim.write_bytes(damaged)
+            try:
+                got = ChunkStatusJournal(p, book).get_rows()
+                if target == "journal" and mode == "truncate":
+                    self.assertIn(got, (rows0, rows1, rows2))
+                else:
+                    self.assertEqual(got, rows2)
+            except ValueError as exc:
+                self.assertTrue(str(exc))
+                self.assertEqual(victim.read_bytes(), damaged)
+
+    def test_r6_older_versions_load_or_refuse_clearly(self):
+        """If this breaks, opening a book saved by an older version of the app silently drops data or crashes.
+
+        Promise: app/book_state_transaction.py:90,5295; app/generation_checkpoint_deltas.py:88; app/chunk_status_journal.py:67.
+        """
+        with tempfile.TemporaryDirectory(prefix="aa2-r6-old-") as d:
+            root = Path(d)
+            # Legacy v1 book journal requires explicit migration
+            content = b'{"book":"v1"}'
+            (root / "state.json").write_bytes(content)
+            ws = root / (".book-switch-" + "a" * 32)
+            ws.mkdir()
+            (ws / "old-0").write_bytes(b'{"book":"old"}')
+            v1 = {
+                "version": 1,
+                "phase": "committed",
+                "workspace": ws.name,
+                "entries": [{
+                    "path": "state.json",
+                    "existed": True,
+                    "old_sha256": hashlib.sha256(b'{"book":"old"}').hexdigest(),
+                    "new_sha256": hashlib.sha256(content).hexdigest(),
+                }],
+            }
+            (root / bst.JOURNAL).write_text(json.dumps(v1), encoding="utf-8")
+            with self.assertRaises(bst.BookJournalMigrationRequired):
+                with bst.ensure_book_state(root):
+                    pass
+
+            # Legacy flat checkpoints load unchanged
+            p_del = root / "del.json"
+            legacy_del = {"stage": "attribute", "named": [{"speaker": "A", "text": "hi"}]}
+            p_del.write_text(json.dumps(legacy_del), encoding="utf-8")
+            self.assertEqual(load_generation_delta_checkpoint(p_del), legacy_del)
+
+            p_sh = root / "sh.json"
+            legacy_sh = {"fingerprint": {"chunk_sha256": ["h0"]}, "accepted_chunks": [{"entries": []}]}
+            p_sh.write_text(json.dumps(legacy_sh), encoding="utf-8")
+            self.assertEqual(load_generation_shard_checkpoint(p_sh), legacy_sh)
+
+            # Unknown chunk status journal versions refuse clearly
+            p_ch = root / "chunks.json"
+            rows = [{"uid": "u1", "text": "x", "status": "pending"}]
+            p_ch.write_text(json.dumps(rows), encoding="utf-8")
+            sha = hashlib.sha256(p_ch.read_bytes()).hexdigest()
+            book = {"active_book_id": "b1", "book_generation": "g1"}
+            for ver in (0, 2):
+                jpath = Path(str(p_ch) + ".status.jsonl")
+                jpath.write_text(json.dumps({"version": ver, "book_identity": book, "snapshot_sha256": sha}) + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    ChunkStatusJournal(p_ch, book).get_rows()
+
+    @unittest.expectedFailure  # Open bug #3927: non-string speaker/text in damaged JSON raises AttributeError
+    @given(bad_value=st.one_of(st.integers(1, 999), st.lists(st.sampled_from(WORDS), min_size=1, max_size=2)))
+    @example(42)
+    def test_r6_find_nicknames_non_string_fields_do_not_crash_issue_3927(self, bad_value):
+        """If this breaks, Find Nicknames crashes with AttributeError when a damaged script JSON has a number instead of text (#3927).
+
+        Promise: app/find_nicknames.py (`_entry_speaker`, `_entry_text`).
+        """
+        sp = find_nicknames._entry_speaker({"speaker": bad_value, "text": "Hello."})
+        tx = find_nicknames._entry_text({"speaker": "CLARA", "text": bad_value})
+        self.assertIsInstance(sp, str)
+        self.assertIsInstance(tx, str)
+
+
+if __name__ == "__main__":
+    unittest.main()

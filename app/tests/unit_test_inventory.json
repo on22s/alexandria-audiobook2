@@ -16177,6 +16177,26 @@
     , "tests.test_property_rules_quotes_spans.QuotesAndSpansRuleTests.test_r23_german_high_marks_and_other_speech_drawn"
     , "tests.test_property_rules_quotes_spans.QuotesAndSpansRuleTests.test_uses_shared_hypothesis_profile"
   ]
+  , "test_property_rules_saving_resume": [
+    "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r1_atomic_json_write_every_step_is_old_or_new"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r1_atomic_json_write_pair_crash_leaves_consistent_pair_issue_3937"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r1_chunk_status_journal_every_step_recovers_cleanly"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r3_atomic_json_write_and_chunk_status_journal_flush_in_order"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r3_checkpoint_deltas_syncs_parent_after_mkdir_issue_3937"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r3_checkpoint_shards_syncs_parent_after_mkdir_issue_3937"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r4_concurrent_writers_and_readers_never_corrupt"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r5_single_pass_shard_checkpoint_resume_same_book"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r5_three_pass_stop_and_resume_gives_same_book_and_no_double_pay"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_damaged_book_journal_refuses_cleanly_preserving_book"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_damaged_checkpoint_deltas_never_silently_corrupts"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_damaged_checkpoint_shard_body_never_silently_corrupts"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_damaged_chunk_status_journal_preserves_committed_prefix"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_find_nicknames_non_string_fields_do_not_crash_issue_3927"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_older_versions_load_or_refuse_clearly"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_r6_shard_header_fingerprint_bitflip_refused_issue_3937"
+    , "tests.test_property_rules_saving_resume.SavingAndResumeRuleTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_property_rules_saving_resume.TestBookSaveRecoveryMachine.runTest"
+  ]
   , "test_property_rules_speaker_traits": [
     "tests.test_property_rules_speaker_traits.SpeakerTraitsRuleTests.test_issue_3902_stray_age_does_not_prevent_gender_settling"
     , "tests.test_property_rules_speaker_traits.SpeakerTraitsRuleTests.test_issue_3903_early_growth_transition_is_detected"
@@ -16201,6 +16221,13 @@
     , "tests.test_property_rules_speech_and_text.SpeechPolicyAndTextRuleTests.test_t2_spoken_words_of_cut_takes_equal_whole_line"
     , "tests.test_property_rules_speech_and_text.SpeechPolicyAndTextRuleTests.test_t3_different_lines_never_get_same_saved_take_key"
     , "tests.test_property_rules_speech_and_text.SpeechPolicyAndTextRuleTests.test_uses_shared_hypothesis_profile"
+  ]
+  , "test_property_rules_state_machines": [
+    "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_editor_undo_deleted_failed_line_with_path_error_issue_3940"
+    , "tests.test_property_rules_state_machines.EditorUndoPathErrorTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_property_rules_state_machines.TestCharactersVoicesStateMachine.runTest"
+    , "tests.test_property_rules_state_machines.TestEditorStateMachine.runTest"
+    , "tests.test_property_rules_state_machines.TestSavedBooksStateMachine.runTest"
   ]
   , "test_property_shared_voice": [
     "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
