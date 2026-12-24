@@ -185,6 +185,11 @@ _LATIN_STOPWORDS: dict[str, frozenset[str]] = {
         "har", "från", "eller", "men", "han", "hon", "dem", "deras", "också",
         "efter", "under", "mellan", "utan", "bara", "när", "där", "här", "skulle",
     }),
+    "_danish or norwegian": frozenset({
+        "og", "ikke", "jeg", "det", "hun", "han", "hvor", "der", "den", "var", "ved",
+        "til", "af", "av", "på", "et", "som", "ned", "blive", "bli", "gik", "gikk",
+        "sagde", "kom", "fra", "vi", "nu", "men", "havde", "hadde", "efter", "etter",
+    }),
     "_turkish": frozenset({
         "bir", "ve", "bu", "için", "ile", "ama", "çok", "daha", "gibi", "olan",
         "olarak", "kadar", "sonra", "önce", "değil", "ancak", "çünkü", "şimdi",
@@ -215,6 +220,11 @@ _RUSSIAN_STOPWORDS: frozenset[str] = frozenset({
     "ещё", "еще", "очень", "меня", "тебя", "здесь", "сейчас", "потом",
     "можем", "может", "можно", "понимаю", "через", "после", "перед",
 })
+# Characters of written Mandarin that Japanese kanji text does not use, common ones
+# that prove it only together, and characters only Cantonese uses.
+_MANDARIN_ONLY = frozenset("你她這这們们很么麼没沒吗嗎呢吧我說说过为个时对还从让给问见开关门间长东车马风远")
+_MANDARIN_COMMON = frozenset("的了不他在就是也那")
+_CANTONESE_MARKERS = frozenset("佢喺嘅唔冇咗啲哋嚟")
 _NON_RUSSIAN_CYRILLIC = frozenset("єіїґђјљњћџўқғңүұһәө")
 
 _MAX_TRANSCRIPT_ROWS = 200
@@ -390,6 +400,16 @@ def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageRes
     if han >= 4 and (han + kana) / total_letters >= 0.50 and (
         kana == 0 or (han >= 50 and kana / (han + kana) < 0.02)
     ):
+        cantonese = sum(1 for ch in combined if ch in _CANTONESE_MARKERS)
+        is_mandarin = (any(ch in _MANDARIN_ONLY for ch in combined)
+                       or len(_MANDARIN_COMMON.intersection(combined)) >= 2)
+        if not is_mandarin or (cantonese >= 2 and cantonese * 50 >= han):
+            return DatasetLanguageResolution(
+                dataset_language=None,
+                training_language=None,
+                source="uncertain",
+                reason="Chinese characters alone could also be Japanese or Cantonese; choose the language.",
+            )
         return DatasetLanguageResolution("chinese", "chinese", "detected")
     if cyrillic >= 6 and cyrillic / total_letters >= 0.50:
         lowered = combined.casefold()
@@ -403,8 +423,8 @@ def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageRes
             )
         words = _WORD_RE.findall(lowered)
         ru_hits = sum(1 for w in words if w in _RUSSIAN_STOPWORDS)
-        has_ru_specific = any(ch in lowered for ch in "ыэёъ")
-        if ru_hits >= 2 or (ru_hits >= 1 and has_ru_specific):
+        has_ru_specific = any(ch in lowered for ch in "ыэё")  # absent from Bulgarian, Ukrainian, Macedonian
+        if ru_hits >= 1 and has_ru_specific:
             return DatasetLanguageResolution("russian", "russian", "detected")
         return DatasetLanguageResolution(
             dataset_language=None,
