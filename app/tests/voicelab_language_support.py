@@ -59,6 +59,23 @@ def get_wav_bytes(seconds=0.25, level=0.3):
 WAV = get_wav_bytes()
 
 
+def get_speaker_model_modules():
+    """Return a stand-in for speechbrain in which every take sounds like the same speaker."""
+    def encode(_samples):
+        import torch
+        return torch.ones((1, 1, 8), dtype=torch.float32)
+
+    model = SimpleNamespace(eval=lambda: model, encode_batch=encode)
+    speaker = SimpleNamespace(EncoderClassifier=SimpleNamespace(from_hparams=lambda **_options: model))
+    inference = SimpleNamespace(speaker=speaker)
+    # Newer code names a fixed model revision with FetchConfig.
+    fetching = SimpleNamespace(FetchConfig=SimpleNamespace)
+    utils = SimpleNamespace(fetching=fetching)
+    return {"speechbrain": SimpleNamespace(inference=inference, utils=utils),
+            "speechbrain.inference": inference, "speechbrain.inference.speaker": speaker,
+            "speechbrain.utils": utils, "speechbrain.utils.fetching": fetching}
+
+
 def get_rows(*lines):
     """Turn (text, recorded language or None) pairs into metadata rows with one clip each."""
     return [{"audio_filepath": f"train/clip_{index}.wav", "text": text, **({"language": language} if language else {})}
@@ -257,17 +274,11 @@ class LanguageLab:
         """Run evaluate_lora.py's main(); return each voice's result with what was spoken for it."""
         self.spoken.clear()
         self.engines.clear()
-        embedding = SimpleNamespace(eval=lambda: embedding, encode_batch=lambda _tensor: self._get_embedding())
-        speaker = SimpleNamespace(EncoderClassifier=SimpleNamespace(from_hparams=lambda **_kwargs: embedding))
-        inference = SimpleNamespace(speaker=speaker)
-        package = SimpleNamespace(inference=inference)
         argv = ["evaluate_lora.py", "--manifest", str(self.manifest), "--models-dir", str(self.models),
                 "--config", str(self.config), "--device", "cpu"]
         output = io.StringIO()
         with patch.object(sys, "argv", argv), patch.object(self.evaluation, "TTSEngine", self._build_engine), \
-             patch.dict(sys.modules, {"speechbrain": package, "speechbrain.inference": inference,
-                                      "speechbrain.inference.speaker": speaker}), \
-             contextlib.redirect_stdout(output):
+             patch.dict(sys.modules, get_speaker_model_modules()), contextlib.redirect_stdout(output):
             code = self.evaluation.main()
         self.output = output.getvalue()
         assert code == 0, self.output
@@ -276,11 +287,6 @@ class LanguageLab:
             spoken = [(language, text) for voice, language, text in self.spoken if voice == path.parent.name]
             results[path.parent.name] = {**json.loads(path.read_text(encoding="utf-8")), "spoken": spoken}
         return results
-
-    @staticmethod
-    def _get_embedding():
-        import torch
-        return torch.ones((1, 1, 8), dtype=torch.float32)
 
     def preview(self, adapter_id):
         """Return (engine language, sentence) of a new preview."""

@@ -24,7 +24,7 @@ from voice_dataset_merge import merge_voice_datasets
 import voicelab_language as vl
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
 from tests.test_support import write_test_serving_adapter
-from tests.voicelab_language_support import get_wav_bytes, load_script
+from tests.voicelab_language_support import get_speaker_model_modules, get_wav_bytes, load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -395,21 +395,6 @@ class EvaluateLoraLanguageTests(unittest.TestCase):
                     Path(output_path).write_bytes(wav)
                     return True
 
-            class FakeEmbedding:
-                def eval(self):
-                    return self
-
-                def encode_batch(self, tensor):
-                    import torch
-                    return torch.ones((1, 1, 8), dtype=torch.float32)
-
-            fake_sb = SimpleNamespace(
-                inference=SimpleNamespace(
-                    speaker=SimpleNamespace(
-                        EncoderClassifier=SimpleNamespace(from_hparams=lambda **kw: FakeEmbedding())
-                    )
-                )
-            )
             argv = [
                 "evaluate_lora.py",
                 "--manifest", str(manifest_path),
@@ -419,11 +404,7 @@ class EvaluateLoraLanguageTests(unittest.TestCase):
             ]
             with patch.object(sys, "argv", argv), \
                  patch.object(evaluate_lora, "TTSEngine", FakeEngine), \
-                 patch.dict(sys.modules, {
-                     "speechbrain": fake_sb,
-                     "speechbrain.inference": fake_sb.inference,
-                     "speechbrain.inference.speaker": fake_sb.inference.speaker,
-                 }), \
+                 patch.dict(sys.modules, get_speaker_model_modules()), \
                  contextlib.redirect_stdout(io.StringIO()):
                 rc = evaluate_lora.main()
 
@@ -480,11 +461,7 @@ class EvaluateLoraLanguageTests(unittest.TestCase):
             engine_calls.clear()
             with patch.object(sys, "argv", argv), \
                  patch.object(evaluate_lora, "TTSEngine", FakeEngine), \
-                 patch.dict(sys.modules, {
-                     "speechbrain": fake_sb,
-                     "speechbrain.inference": fake_sb.inference,
-                     "speechbrain.inference.speaker": fake_sb.inference.speaker,
-                 }), \
+                 patch.dict(sys.modules, get_speaker_model_modules()), \
                  contextlib.redirect_stdout(io.StringIO()):
                 rc2 = evaluate_lora.main()
             self.assertEqual(0, rc2)
