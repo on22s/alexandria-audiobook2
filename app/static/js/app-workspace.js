@@ -385,18 +385,18 @@ async function refreshBookWorkspace() {
         collectionOverviewLimit = data.collection_overview_limit;
     }
     renderBookWorkspace(data);
-    if (!renderExportRecordHint(data.export_record)) {
-        document.getElementById('workspace-feedback').textContent = t('home.workspace.status.updated', 'Book status updated at {time}.', {time: new Date().toLocaleTimeString(getIntlUiLocale())});
+    const feedback = document.getElementById('workspace-feedback');
+    if (!renderExportRecordHint(feedback, data.export_record)) {
+        feedback.textContent = t('home.workspace.status.updated', 'Book status updated at {time}.', {time: new Date().toLocaleTimeString(getIntlUiLocale())});
     }
     return data;
 }
 
 // The book opens, but its last export was stopped and the record of it is
 // damaged (#3958). Say which file it is and what to do. -> whether it was shown.
-function renderExportRecordHint(record) {
+function renderExportRecordHint(target, record) {
     if (!record || !Array.isArray(record.files) || !record.files.length
         || !record.files.every(name => typeof name === 'string')) { return false; }
-    const target = document.getElementById('workspace-feedback');
     const values = {files: record.files.join(', ')};
     if (record.reason === 'newer') {
         renderUiSafety(target, 'safety.home.export_record.newer', 'You can read and listen, but the book and its exports can\'t be changed yet. A newer version of Alexandria was stopped while it made an export, and this version can\'t read its record of that export ({files}). Nothing was deleted. Click Update in Pinokio (or run git pull in the Alexandria folder), then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.', values);

@@ -979,7 +979,7 @@ def guard_script_worker_launch(save_launch):
         _script_launch_guard.reset(token)
 
 _SCRIPT_RESERVATION_FIELDS = ('start_time', 'cancel', 'cpu_only', '_script_published_cleanup_stop',
-                              'worker_claim_id')
+                              'worker_claim_id', 'stopped_by_cancel')
 
 
 def is_script_worker_pending(state):
@@ -1086,9 +1086,11 @@ def _apply_stopped_task_flags(state):
 
     The caller has set running=False already; see set_running_task_flag. A job
     that reports no end of its own keeps the fact that it was cancelled, which
-    only the flag told before. Status readers hold this same dict.
+    only the flag told before. Status readers hold this same dict. A stop after
+    the script was published ends a finished job, not a cancelled one.
     """
-    if state.get('cancel') and state.get('status') in (None, 'idle', 'running'):
+    if (state.get('cancel') and not state.get('_script_published_cleanup_stop')
+            and state.get('status') in (None, 'idle', 'running')):
         state['stopped_by_cancel'] = True
     for flag in ('paused', 'cancel'):
         if flag in state:
@@ -1292,7 +1294,8 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                 return False
             if state.pop('_windows_cleanup_failed', False):
                 state.update(process=None, pid=None, processes=[])
-            if task_name == 'script' and is_script_worker_pending(state):
+            never_started = task_name == 'script' and is_script_worker_pending(state)
+            if never_started:
                 for field in _SCRIPT_RESERVATION_FIELDS:
                     state.pop(field, None)
                 state.update(owner['prior_script_status'])
@@ -1310,7 +1313,8 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                             state[key] = prior[key]
                         else:
                             state.pop(key, None)
-            _apply_stopped_task_flags(state)
+            if not never_started:  # else its flags are those of the job before it again
+                _apply_stopped_task_flags(state)
         _task_claims.pop(task_name, None)
         handle = _gpu_leases.pop(task_name, None)
         try:

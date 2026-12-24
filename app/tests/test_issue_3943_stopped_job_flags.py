@@ -129,6 +129,27 @@ class EveryTaskTests(unittest.TestCase):
                 core.release_gpu_task_claim(name, claim)
                 self.assertNotEqual("cancelled", core.get_task_lifecycle(name)["status"])
 
+    def test_a_stop_after_the_script_was_published_is_not_a_cancelled_job(self):
+        state, claim = core.process_state["script"], core.claim_gpu_task("script")
+        state["start_time"] = 1.0
+        state.update(cancel=True, _script_published_cleanup_stop=True)
+        core.release_gpu_task_claim("script", claim)
+        self.assertEqual({}, self.jobs.get_wrong(["script"]))
+        self.assertNotEqual("cancelled", core.get_task_lifecycle("script")["status"])
+
+    def test_a_refused_start_gives_back_the_status_of_the_job_before_it(self):
+        state, claim = core.process_state["script"], core.claim_gpu_task("script")
+        state.update(start_time=1.0, cancel=True)
+        core.release_gpu_task_claim("script", claim)
+        before = dict(state)
+        self.assertEqual("cancelled", core.get_task_lifecycle("script")["status"])
+        refused = core.claim_gpu_task("script", defer_process_state=True)  # as the script routes do
+        core.activate_background_task_claim("script", refused)
+        self.assertEqual("starting", core.get_task_lifecycle("script")["status"])
+        self.assertTrue(core.set_running_task_flag(state, "cancel"))
+        core.release_gpu_task_claim("script", refused)
+        self.assertEqual(before, state)
+
     def test_an_end_that_the_job_reported_itself_is_kept(self):
         for status in ("done", "failed", "partial"):
             claim = core.reserve_background_task("audio", cpu_only=True)
