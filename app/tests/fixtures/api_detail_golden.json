@@ -262,6 +262,7 @@
     "'Editor row changed; reload before saving'",
     "'Enter a spelling to audition.'",
     "'Enter an API key for the changed endpoint, or clear the key field.'",
+    "'Enter the path of the primary GGUF model under Advanced. The Preparer needs it for every book.'",
     "'Evaluation evidence is incomplete'",
     "'Evaluation evidence is unavailable'",
     "'Evaluation is historical; generate a LoRA test line in this app and refresh the model list. Re-evaluate only if the observed mode or settings differ from the report: ' + comparison['evidence_reason']",
