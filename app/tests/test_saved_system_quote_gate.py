@@ -13,8 +13,9 @@ class SavedSystemQuoteGateTests(unittest.TestCase):
         self.params = LLMGenParams(segmentation="auto", model_system=False,
                                    quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
         self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.AUTO_QUOTE_CUT_PLAN)
+        # The exclamation mark keeps the guess. A full stop leaves the quote to the model (#2928).
         self.before = "Players could pick the ‘Extreme’ mode. He copied the old motto"
-        self.first = self.before + " “We never close.” in blue.\n\n" + TAG
+        self.first = self.before + " “We never close!” in blue.\n\n" + TAG
 
     def saved_rows(self, message):
         reply = narrated(self.before) + [{"type": "SYSTEM", "text": message}]
@@ -22,7 +23,7 @@ class SavedSystemQuoteGateTests(unittest.TestCase):
 
     def test_live_gate_requires_marks_on_saved_speech_guess(self):
         analysis = worker.get_segment_analysis(self.first, self.params)
-        for message, accepted in (("We never close.", False), ("“We never close.”", True)):
+        for message, accepted in (("We never close!", False), ("“We never close!”", True)):
             with self.subTest(message=message):
                 result = worker.validate_segment_for_params(
                     self.first, self.saved_rows(message), self.params, analysis)
@@ -37,8 +38,8 @@ class SavedSystemQuoteGateTests(unittest.TestCase):
                   "and stepped onto the wet cobblestones.")
         chunks = [self.first, second]
         decisions = worker.get_step1_quote_decisions(chunks, self.params)
-        self.assertIn({"type": "SPOKEN", "text": "We never close."}, decisions[0][0])
-        for message, accepted in (("We never close.", False), ("“We never close.”", True)):
+        self.assertIn({"type": "SPOKEN", "text": "We never close!"}, decisions[0][0])
+        for message, accepted in (("We never close!", False), ("“We never close!”", True)):
             first_rows = self.saved_rows(message)
             rows = first_rows + narrated(second.replace("harbor,", "harbor"))
             for counts in (None, [len(first_rows), 1]):
