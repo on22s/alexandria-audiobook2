@@ -48,7 +48,8 @@ class BookTransactionError(ValueError):
     that classify every validation refusal as ValueError keep working; routes
     catch it first to report it as a server-side condition."""
 
-    DETAIL = 'The book transaction journal is damaged; the log has the details.'
+    DETAIL = ('The record of the active book (.active_book_transaction.json) is damaged, so the book cannot be '
+              'changed. Nothing was deleted. The Home page says what to do.')
 
 
 BOOK_STATE_BUSY_KEY = 'error.book.busy'

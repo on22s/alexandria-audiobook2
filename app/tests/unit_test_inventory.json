@@ -11813,6 +11813,9 @@
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_property_repeated_restarts_preserve_any_damaged_journal"
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_unreadable_permission_journal_allows_startup_and_refuses_mutations"
   ]
+  , "test_issue_3942_editor_idle_cancel": [
+    "tests.test_issue_3942_editor_idle_cancel.EditorIdleCancelRestoreTests.test_idle_cancel_keeps_only_a_take_that_would_be_made_again"
+  ]
   , "test_issue_3942_stuck_chunk_restore": [
     "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_line_is_done_only_if_a_render_would_make_the_same_take_today"
     , "tests.test_issue_3942_stuck_chunk_restore.InterruptedRerenderRestoreTests.test_a_proof_without_a_seed_is_never_done"
