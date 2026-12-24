@@ -82,11 +82,19 @@ def _prompt_char_budget(context_length, max_tokens, system_chars):
 
 
 def _entry_speaker(e):
-    return (e.get("speaker") or e.get("type") or "").strip()
+    if not isinstance(e, dict):
+        return ""
+    speaker = e.get("speaker")
+    if speaker is None or speaker == "":
+        speaker = e.get("type")
+    return speaker.strip() if isinstance(speaker, str) else ""
 
 
 def _entry_text(e):
-    return (e.get("text") or "").strip()
+    if not isinstance(e, dict):
+        return ""
+    text = e.get("text")
+    return text.strip() if isinstance(text, str) else ""
 
 
 def _fold_name_words(text):

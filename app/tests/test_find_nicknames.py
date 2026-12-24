@@ -176,5 +176,38 @@ class ConcurrentAliasPublicationTests(unittest.TestCase):
             self.assertEqual(original_inputs, (manual_input, discovered))
 
 
+class DamagedScriptEntryTests(unittest.TestCase):
+    def test_non_text_speaker_type_or_text_rows_are_skipped_without_attribute_error(self):
+        damaged_entries = [
+            {"speaker": 123, "text": "Number speaker."},
+            {"speaker": ["Al"], "text": "List speaker."},
+            {"speaker": 0, "type": "Alice", "text": "Zero speaker must not fall back to type."},
+            {"speaker": None, "type": 456, "text": "Number legacy type."},
+            {"speaker": "Alice", "text": 789},
+            {"speaker": "Alice", "text": ["List text."]},
+            "not-a-dict",
+            None,
+            {"speaker": "Alice", "text": "Bob waited beside the gate."},
+            {"type": "Bob", "text": "Alice waved back to Bob."},
+            {"speaker": "NARRATOR", "text": "Alice and Bob walked down the road."},
+        ]
+        speakers, samples, cooccur = find_nicknames.collect_context(damaged_entries)
+        self.assertEqual(["Alice", "Bob", "NARRATOR"], speakers)
+        self.assertEqual({"Alice": ["Bob waited beside the gate."],
+                          "Bob": ["Alice waved back to Bob."],
+                          "NARRATOR": ["Alice and Bob walked down the road."]}, samples)
+        self.assertEqual(["Alice waved back to Bob.", "Alice and Bob walked down the road."], cooccur)
+
+    def test_entry_helpers_preserve_valid_speaker_and_legacy_type_fallback(self):
+        self.assertEqual("Alice", find_nicknames._entry_speaker({"speaker": " Alice "}))
+        self.assertEqual("Alice", find_nicknames._entry_speaker({"speaker": "", "type": " Alice "}))
+        self.assertEqual("Alice", find_nicknames._entry_speaker({"speaker": None, "type": "Alice"}))
+        self.assertEqual("Hello", find_nicknames._entry_text({"text": " Hello "}))
+        self.assertEqual("", find_nicknames._entry_speaker({"speaker": 5}))
+        self.assertEqual("", find_nicknames._entry_speaker({"speaker": ["Al"]}))
+        self.assertEqual("", find_nicknames._entry_text({"text": 5}))
+        self.assertEqual("", find_nicknames._entry_text({"text": ["Hi"]}))
+
+
 if __name__ == "__main__":
     unittest.main()
