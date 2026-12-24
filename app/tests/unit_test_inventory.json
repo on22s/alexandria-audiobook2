@@ -3292,6 +3292,9 @@
     , "tests.test_cast_apply_keeps_voices.NarratorTests.test_the_notes_use_the_words_of_the_page"
     , "tests.test_cast_apply_keeps_voices.NarratorTests.test_use_brings_the_version_of_the_narrator_selection_back"
     , "tests.test_cast_apply_keeps_voices.NarratorTests.test_use_tells_two_seeds_of_one_voice_apart"
+    , "tests.test_cast_apply_keeps_voices.OtherSpellingTests.test_a_link_stays_on_the_card_that_has_it"
+    , "tests.test_cast_apply_keeps_voices.OtherSpellingTests.test_somebody_with_a_near_name_gives_nothing"
+    , "tests.test_cast_apply_keeps_voices.OtherSpellingTests.test_the_new_card_keeps_the_same_details_as_under_the_name_of_the_script"
     , "tests.test_cast_apply_keeps_voices.SavedVoiceTests.test_a_card_without_a_voice_to_save_gets_the_cast_voice_alone"
     , "tests.test_cast_apply_keeps_voices.SavedVoiceTests.test_a_large_cast_gets_one_note_that_names_everybody"
     , "tests.test_cast_apply_keeps_voices.SavedVoiceTests.test_a_preset_takes_the_marker_away"
@@ -8601,6 +8604,9 @@
     , "tests.test_exact_index_schema.ExactIndexSchemaTests.test_speaker_length_is_capped"
     , "tests.test_exact_index_schema.ExactIndexSchemaTests.test_three_entry_window_fixes_count_and_indexes"
     , "tests.test_exact_index_schema.ExactIndexSchemaTests.test_traits_schema_is_narrowed_too"
+  ]
+  , "test_exact_name_tripwire": [
+    "tests.test_exact_name_tripwire.ExactNameTripwireTests.test_no_place_forgets_the_card_of_another_spelling"
   ]
   , "test_exhausted_window_scoring": [
     "tests.test_exhausted_window_scoring.BindLastAttemptTests.test_answered_lines_are_kept_and_the_rejected_one_stays_unanswered"
@@ -16672,6 +16678,8 @@
   ]
   , "test_property_voice_workflow": [
     "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_a_failed_preview_names_each_spelling_without_a_voice"
+    , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_a_new_card_goes_on_with_the_details_of_another_spelling"
+    , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_an_empty_or_damaged_card_keeps_nobody_else_silent"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_books_that_once_broke_the_rule"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_no_step_changes_a_voice_that_it_does_not_name"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_the_shared_profile_is_in_force"

@@ -138,6 +138,17 @@ def get_voice_card_entry(
     return None, None
 
 
+def get_card_for_new_voice(voices, speaker):
+    """The saved card that a new voice of `speaker` goes on. A name without a card goes on with the versions, timelines and
+    saved voices of another spelling of the person. A link stays on the card that has it."""
+    found, card = get_voice_card_entry(voices, speaker)
+    if found in (None, speaker):
+        return card
+    if get_person_key(found) != get_person_key(speaker):
+        return None
+    return {field: value for field, value in card.items() if field not in ("alias", "alias_of")}
+
+
 def get_speaking_name(name, voices):
     """The name whose card the renderer speaks a name with: its own, another spelling's or a linked one. None: no voice."""
     try:

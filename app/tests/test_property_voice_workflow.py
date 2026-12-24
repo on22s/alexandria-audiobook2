@@ -101,7 +101,7 @@ def make_book(rng: random.Random) -> tuple[list[str], dict]:
         for name in rng.sample(person, min(rng.choice((0, 1, 1, 2, 3)), len(person))):
             kinds = [voice] * 11 + [rng.choice(VOICES)] * 2 + [PRESET] * 3 + [{"alias_of": rng.choice(names)}] * 2 + [{"alias": rng.choice(names)}] * 2
             kinds += [{**voice, "alias": rng.choice(names)}, {**PRESET, "alias_of": rng.choice(names)}]  # a voice or a preset under a link
-            kinds += [{**FIELDS, "type": "ensemble", "members": [rng.choice(names)], "seed": 7}, {"voice_status": "approved"}]
+            kinds += [{**FIELDS, "type": "ensemble", "members": [rng.choice([other for other in names if other != name] or ["GUARD"])], "seed": 7}, {"voice_status": "approved"}]
             if name not in speakers:
                 kinds.append(rng.choice(("broken", None, 7)))  # a damaged card of a spelling without lines
             cards[name] = copy.deepcopy(rng.choice(kinds))
@@ -398,7 +398,9 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
         is_decided, reach, is_reset = get_speaker_identity_key(speaker) in decided, get_reach(before, speaker), rows[index]["status"] != "done"
         is_named = speaker in named or bool(reach & named) or bool(edited & {*map(get_speaker_identity_key, reach | get_reach(after, speaker))})
         if new is None:
-            if not (is_named and step in ("voice", "link")) and not is_decided:
+            # A near name is linked to the character with the new voice, so the two near names have two voices now.
+            is_near = any(name in get_reach(before, near) for near in before if get_speaker_identity_key(near) == get_speaker_identity_key(speaker))
+            if not (is_named and step in ("voice", "link") or is_near and step in ("voice", "link", "one")) and not is_decided:
                 faults.append(("the voice is gone", speaker, index))
         elif new != old:
             if (step in DETAILS or not is_named) and not is_decided and not reach & remade:
@@ -406,7 +408,7 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
             if not is_reset and could_check:
                 faults.append(("the finished audio has the old voice", speaker, index))
         elif is_reset and not (is_named and step in EDITS and step not in ("presentation", "ready", "approve")) and not any(
-                get_linked(before, link) and get_speaking_name(link, before) is None and get_speaking_name(link, after) for link in reach):
+                get_linked(before, link) and get_speaking_name(link, before) is None and get_speaking_name(link, after) for link in reach | get_reach(after, speaker)):
             faults.append(("finished audio is gone, and the voice is the same", speaker, index))
 
     def get_split(cards):
@@ -417,11 +419,13 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
         if not may_links_stop_a_run(before):
             faults.append(("the run stopped", end))
     others = [found for found in book.speakers if found != name and get_person_key(found) == get_person_key(name)]
-    if step == "one" and not any(tts.voice_is_set(card := get_speaking_card(found, before)) or card.get("version_timeline") or get_linked(before, found) and get_person_key(
-            get_speaking_name(found, before) or "") != get_person_key(name) for found in others):
+    first = {"speaker": name, "text": "A line."}  # a version of the user can speak all later lines
+    if step == "one" and (all(old == new for speaker, old, new in [*sounds, (name, get_sound(before, first, 0), get_sound(after, first, 0))] if speaker == name) or not any(
+            tts.voice_is_set(card := get_speaking_card(found, before)) or card.get("version_timeline") or get_linked(before, tts.get_voice_config_key(found, before))
+            and get_person_key(get_speaking_name(found, before) or "") != get_person_key(name) for found in others)):
         edited = set()  # the run had to give the whole person one voice
     chosen = decided | edited | get_names_with_two_decisions(before, [*book.speakers, *before])  # the start also asks about cards without lines
-    follows = {found for found in book.speakers if step in (*EDITS, "one") and name in get_reach(before, found)}  # the user linked them to the name
+    follows = {found for found in {*book.speakers, *before} if step in (*EDITS, "one") and name in get_reach(before, found)}  # the user linked them to the name
     chosen |= {get_speaker_identity_key(found) for found in follows if edited or get_person_key(found) != get_person_key(name)}
     chosen |= get_names_with_a_dead_end(before, book.speakers) if is_run else set()
     # The start also counts a card without lines if a spelling has no card. Nothing sounds wrong if one card speaks for all of them.
@@ -575,7 +579,9 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                  {"BOB": TENOR, "Narrator": {"alias_of": "BOB"}, "TOM": {"alias_of": "NARRATOR"}}),
                 *((f"a saved link starts to work, and the other narrators had a voice all along: {step}", step, ["Maria", "NARRATOR", "narrator", "Narrator"],
                    {"Narrator": CLONE, "MARIA": {"alias_of": "Narrator"}, "narrator": {**PRESET, "alias_of": "Maria"}})
-                  for step in ("style", "presentation", "ready"))):
+                  for step in ("style", "presentation", "ready")),
+                *((f"a narrator has a preset, and an old link of the other one leads to an empty card: {step}", step, ["Narrator", "NARRATOR"],
+                   {"NARRATOR": {"alias": "narrator"}, "narrator": {"voice_status": "approved"}, "Narrator": PRESET}) for step in ("all", "unset", "failed run"))):
             with self.subTest(label):
                 self.assertEqual([], [fault[:2] for fault in run_book(random.Random(1), speakers, copy.deepcopy(cards), [(step, 0)])])
 
@@ -630,12 +636,51 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
                 ("a saved link leads nowhere, and the other spelling gets a voice", ["--speaker", maria], [maria, "Maria"], {maria: linked("MARIA")}, ["Maria"], [None, "Maria"], {"Maria": None}),
                 ("a saved link rules out a link between two other spellings", [], ["JOS\u00c9", jose_nfd, jose], {"Jose": PRESET, jose_nfd: linked("Jose")},
                  [jose], ["JOS\u00c9", "Jose", jose], {jose: None, "JOS\u00c9": None}),
-                ("the narrator speaks with the card of another spelling", [], ["Narrator", "narrator"], {"narrator": TENOR}, ["narrator"], ["narrator"] * 2, {})):
+                ("the saved link of another spelling speaks for the named one", ["--speaker", "JOSE"], ["JOSE", jose, "JOS\u00c9", "Maria"],
+                 {"Jose": linked("Maria"), "Maria": PRESET}, [], ["Maria"] * 4, {}),
+                ("the narrator speaks with the card of another spelling", [], ["Narrator", "narrator"], {"narrator": TENOR}, ["narrator"], ["narrator"] * 2, {}),
+                ("two spellings have two voices, and the nearer one speaks for the third", ["--new-only"], ["Mara"], {"M\u00c1RA": ALTO, "MARA": TENOR}, [], ["MARA"], {}),
+                ("one first name and two last names are three people", [], ["JOSE", "JOS\u00c9 LARA", "JOS\u00c9 LEMOS"], {},
+                 ["JOSE", "JOS\u00c9 LARA", "JOS\u00c9 LEMOS"], ["JOSE", "JOS\u00c9 LARA", "JOS\u00c9 LEMOS"], {"JOSE": None, "JOS\u00c9 LARA": None, "JOS\u00c9 LEMOS": None})):
             with self.subTest(label), tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, Book(folder, speakers, copy.deepcopy(cards)).patched() as book:
                 found, end = book.run_personas(arguments)
                 saved = book.read()
                 self.assertEqual((designed, spoken, added, ""), (list(dict.fromkeys(found)), [get_speaking_name(name, saved) for name in speakers],
                                                                  {name: card.get("alias_of") for name, card in saved.items() if name not in cards}, end))
+
+    def test_a_new_card_goes_on_with_the_details_of_another_spelling(self):
+        """The new card is the same as if the old card had the name of the script."""
+        details = {"ready": True, "versions": {"old": ALTO}, "version_timeline": [{"from_index": 2, "version_id": "old"}],
+                   "style_timeline": [{"from_index": 1, "character_style": "Hushed"}], "candidates": [{**ALTO, "candidate_id": "mine"}]}
+        for voice, arguments in ((PRESET, []), (PRESET, ["--new-only"]), (PRESET, ["--advanced"]), (PRESET, ["--speaker", "ZO\u00cb"]), (TENOR, ["--speaker", "ZO\u00cb"])):
+            cards = {}
+            for name in ("ZO\u00cb", "Zoe"):
+                with tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, \
+                        Book(folder, ["ZO\u00cb", "BEN"], {name: copy.deepcopy({**voice, **details})}).patched() as book:
+                    self.assertEqual("", book.run_personas(arguments)[1])
+                    # Each run has other dates, folders and IDs.
+                    cards[name] = json.loads(re.sub(r'"(saved_at|ref_audio|persona_ref|candidate_id|active_candidate)": "(?!mine)[^"]*"', r'"\1": ""', json.dumps(book.read()["ZO\u00cb"])))
+            with self.subTest(arguments=arguments, voice=voice["type"]):
+                self.assertEqual(cards["ZO\u00cb"], cards["Zoe"])
+                self.assertEqual({**details, "versions": ALTO, "candidates": "mine"}, {
+                    **{field: cards["Zoe"].get(field) for field in details}, "versions": cards["Zoe"]["versions"]["old"], "candidates": cards["Zoe"]["candidates"][0]["candidate_id"]})
+
+    def test_an_empty_or_damaged_card_keeps_nobody_else_silent(self):
+        """null stands for a name without a card. A damaged card stays in the file, and the run names it if it has lines."""
+        for own in ({"Anna Bell": {**TENOR, "alias": "JOSE"}}, {"Anna Bell": PRESET}, {}):
+            for other, speakers, spoken, error in (
+                    (None, ["Anna Bell", "TOM"], ["Anna Bell", "TOM"], ""), (7, ["Anna Bell", "TOM"], ["Anna Bell", "TOM"], ""), ({}, ["Anna Bell", "TOM"], ["Anna Bell", "TOM"], ""),
+                    (None, ["Anna Bell", "ANNA BELL", "TOM"], ["Anna Bell", "Anna Bell", "TOM"], ""),
+                    (7, ["Anna Bell", "ANNA BELL", "TOM"], ["Anna Bell", None, "TOM"], "RuntimeError: Persona generation failed for: ANNA BELL")):
+                cards = copy.deepcopy({**own, "ANNA BELL": other})
+                with self.subTest(own=own, other=other, speakers=speakers), \
+                        tempfile.TemporaryDirectory(prefix="voice-workflow-") as folder, Book(folder, speakers, cards).patched() as book:
+                    self.assertEqual(error, book.run_personas([])[1])
+                    saved = book.read()
+                    self.assertEqual(spoken, [get_speaking_name(name, saved) for name in speakers])
+                    self.assertTrue(all(tts.voice_is_set(saved[name]) for name in spoken if name))
+                    if other == 7 or "ANNA BELL" not in speakers:
+                        self.assertEqual(other, saved["ANNA BELL"])
 
     def test_a_failed_preview_names_each_spelling_without_a_voice(self):
         jose, jose_nfd = "Jos\u00e9", "Jose\u0301"
