@@ -430,7 +430,7 @@ _EXTRACT_SITES = {
 }
 _LOAD_SITES = {
     _ALIGNMENT: _MARKUP_SITES | {
-        "validate_epub_archive", "validate_epub_manifest_ids", "load_epub"},
+        "validate_epub_archive", "validate_epub_manifest_ids", "_load_epub"},
 }
 
 

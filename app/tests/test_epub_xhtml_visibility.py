@@ -17,6 +17,9 @@ from tests.test_epub_navigation_document import navigation_epub
 from tests.test_epub_head_metadata import _make_epub_to, _report_rows
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
 from tests.test_epub_readaloud_title_prefix import XHTML_NS, _build, _clips, _make_epub
+from tests.test_support import keep_html5_helper
+
+setUpModule = keep_html5_helper  # hundreds of books
 
 
 class XhtmlVisibilityTests(unittest.TestCase):

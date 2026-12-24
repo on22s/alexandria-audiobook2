@@ -20,6 +20,8 @@ class PreparerMetadataReadTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        for model in ('model.gguf', 'llm.gguf'):
+            Path(self.temp.name, model).write_bytes(b'never loaded')
         old = Path.cwd()
         os.chdir(self.temp.name)
         self.addCleanup(os.chdir, old)
@@ -27,6 +29,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         logging.start()
         self.addCleanup(logging.stop)
         Path('book.wav').write_bytes(b'fixture audio identity only')
+        Path('folder').mkdir()  # The Preparer refuses an output folder that does not exist.
         epub = p.alignment.epub
         book = epub.EpubBook()
         book.set_identifier('metadata-read-fixture')
@@ -59,7 +62,7 @@ class PreparerMetadataReadTests(unittest.TestCase):
         argv = ['preparer', '--audio', 'book.wav', '--source', 'book.epub',
                 '--model', 'model.gguf', '--enrich-with-llm', '--llm-model-path', 'llm.gguf',
                 '--enrich-narration-style', *extra]
-        with patch.object(p, 'LLAMA_CPP_AVAILABLE', True), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_run_manifest', side_effect=admit), patch.object(p, 'cleanup_run_artifacts'), patch.object(p, 'run_phase_with_lock', side_effect=child), patch.object(p.subprocess, 'run', side_effect=AssertionError('metadata fixture must stop before model subprocess dispatch')), patch.object(p.alignment, '_NavigationReader', wraps=p.alignment._NavigationReader) as reads, patch.object(sys, 'argv', argv):
+        with patch.object(p, 'LLAMA_CPP_AVAILABLE', True), patch.object(p, 'get_missing_speech_model_message', return_value=None), patch.object(p, 'acquire_run_lock', return_value=1), patch.object(p, 'ensure_run_manifest', side_effect=admit), patch.object(p, 'cleanup_run_artifacts'), patch.object(p, 'run_phase_with_lock', side_effect=child), patch.object(p.subprocess, 'run', side_effect=AssertionError('metadata fixture must stop before model subprocess dispatch')), patch.object(p.alignment, '_NavigationReader', wraps=p.alignment._NavigationReader) as reads, patch.object(sys, 'argv', argv):
             if orchestrate:
                 with self.assertRaises(SystemExit) as exit_code:
                     p.main()

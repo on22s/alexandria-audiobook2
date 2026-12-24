@@ -1444,12 +1444,12 @@ class Html5CommentMixin:
 HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
 HTML_BLOCKS = HTML_HEADINGS | {
     'p', 'li', 'blockquote', 'dt', 'dd', 'figcaption', 'pre', 'td', 'th', 'address',
-    'summary', 'legend', 'listing',
+    'summary', 'legend', 'listing', 'xmp',
 }
 HTML_CONTAINERS = frozenset({
     'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'figure',
     'ul', 'ol', 'dl', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'fieldset', 'nav', 'hgroup',
-    'center', 'details', 'dir', 'form', 'menu', 'search',
+    'center', 'details', 'dir', 'form', 'menu', 'search', 'dialog', 'optgroup',
 })
 HTML_VOID_TAGS = frozenset({
     'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
@@ -4941,6 +4941,13 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
 
 
 def load_epub(path: str | BinaryIO) -> str:
+    from epub_html5 import Html5Reader  # it imports this module
+
+    with Html5Reader() as html5_reader:
+        return _load_epub(path, html5_reader)
+
+
+def _load_epub(path, html5_reader):
     if not EPUB_AVAILABLE:
         sys.exit(
             "EPUB support requires:\n"
@@ -4970,6 +4977,9 @@ def load_epub(path: str | BinaryIO) -> str:
             continue
         media_type = getattr(item, 'media_type', '')
         content = getattr(item, 'content', None) or b''
+        chapter = html5_reader.get_chapter(content, media_type, item.get_name())
+        if chapter is not None:
+            content, media_type = chapter.xhtml, _XHTML_MEDIA_TYPE
         # ``ebooklib``/lxml decodes a BOM-less UTF-16 chapter as UTF-8, which
         # loses its text (``origin/main`` narrated whitespace here). The
         # shared decode reads that shape as UTF-16 and reports it on the one

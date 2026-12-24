@@ -800,7 +800,7 @@ class ReviewTests(unittest.TestCase):
         'Adds a folder of this repository to the places that Python imports from': (
             'alexandria_alignment._ensure_head_body_decision: sys.path',
             'alexandria_run_manifest._ensure_app_modules_importable: sys.path',
-            'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
+            'epub_html5._Helper.__init__: sys.path', 'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',
             'repair_voice_config.<import>: sys.path', 'repair_voice_config.main: sys.path',
             'training_preflight.<import>: sys.path', 'voice_reference.<import>: sys.path'),
         'Changes how a crash is printed': (
@@ -810,7 +810,7 @@ class ReviewTests(unittest.TestCase):
             'epub_readaloud._apply_span_group_wrappers: copy.tail', 'epub_readaloud._apply_span_group_wrappers: copy.text',
             'epub_readaloud._prepare_fallback_toc_list: ET.SubElement().text',
             'epub_readaloud._repair_recovered_nav_links: ET.SubElement().text',
-            'epub_readaloud.build_epub_readaloud: ET.SubElement().text'),
+            'epub_readaloud._build_epub_readaloud: ET.SubElement().text'),
         'Starts the web server, after every import': ('app.<import>: uvicorn.run()',),
         'Gives os.stat, os.lstat and os.fstat on Windows the volume number and creation time of Python 3.10': (
             'windows_file_identity.ensure_windows_file_identity: os.computed',),
@@ -819,7 +819,7 @@ class ReviewTests(unittest.TestCase):
     LIBRARIES = WEB_LIBRARIES | {
         'PIL', 'aiofiles', 'argostranslate', 'av', 'bs4', 'ebooklib', 'gradio_client', 'h11', 'httpcore2', 'httpx2',
         'huggingface_hub', 'keyring', 'librosa', 'llama_cpp', 'lxml', 'numpy', 'openai', 'peft', 'psutil', 'pydub',
-        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
+        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'selectolax', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
         'uvicorn', 'voice_profiler'}
 
     def test_state_that_a_render_reads_has_no_unreviewed_writer(self):

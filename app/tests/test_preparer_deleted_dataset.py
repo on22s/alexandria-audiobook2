@@ -271,8 +271,8 @@ class DeletedDatasetTests(DeletedDatasetCase):
     def test_a_stop_while_the_zips_are_exchanged_does_not_lock_the_book(self):
         """The Preparer can stop between two moves of the ZIP files: a power cut, or Cancel."""
         replace = os.replace
-        for volumes, moves in itertools.product((1, 2), range(1, 6)):
-            with self.subTest(volumes=volumes, moves=moves):
+        for volumes, moves, force in itertools.product((1, 2), range(1, 6), (False, True)):
+            with self.subTest(volumes=volumes, moves=moves, force=force):
                 self.make_project()
                 self.volumes = volumes
                 self.run_batch(self.one)
@@ -292,7 +292,7 @@ class DeletedDatasetTests(DeletedDatasetCase):
                         for name in names:
                             (stage / name).write_bytes(b"new")
                 next(self.root.glob("*.complete.json")).unlink()
-                self.assertTrue(self.run_batch(self.one, self.two), self.log)
+                self.assertTrue(self.run_batch(self.one, self.two, force=force), self.log)
                 self.assertEqual(volumes, len(self.get_zips(self.one)))
                 self.assertEqual([], list(self.root.glob("*.pending.json")) + list(self.root.glob(".*.volumes-stage-*")))
 

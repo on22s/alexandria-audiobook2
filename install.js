@@ -27,7 +27,8 @@ const environments = {
     commands: [
       // An older version of the app installed gradio, and gradio brought orjson.
       "uv pip uninstall google-genai gradio orjson",
-      "uv pip install -r requirements.txt",
+      // A selectolax that is there and does not load stays, unless uv installs it again.
+      "uv pip install --reinstall-package selectolax -r requirements.txt",
       // requirements.txt has what it needs. Without --no-deps, it brings gradio
       // back, and gradio brings an older Pillow.
       "uv pip install --no-deps qwen-tts==0.1.1"
