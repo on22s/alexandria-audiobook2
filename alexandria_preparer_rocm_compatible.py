@@ -501,6 +501,12 @@ def _get_riff_declared_end(path) -> Optional[int]:
         return None
 
 
+def is_scratch_wav_cut(wav_path) -> bool:
+    """True when a RIFF header describes less audio than the file holds."""
+    declared_end = _get_riff_declared_end(wav_path)
+    return declared_end is not None and os.path.getsize(wav_path) > declared_end + 1
+
+
 def ensure_readable_scratch_wav(wav_path, *, max_bytes: int = _WAV_RIFF_MAX_BYTES) -> bool:
     """Upgrade a wrapped or oversized RIFF scratch WAV to RF64 atomically.
 
@@ -4185,6 +4191,9 @@ def main():
 
             # Reuse only scratch owned by this exact run; recreate if absent.
             validate_scratch_path(temp_dir, run_identity, audio_24k_path)
+            if os.path.exists(audio_24k_path) and is_scratch_wav_cut(audio_24k_path):
+                logger.warning("⚠ Scratch audio from before the update loses its end; decoding it again.")
+                os.remove(audio_24k_path)
             if not os.path.exists(audio_24k_path):
                 logger.info(f"▶ Scratch audio not found at {audio_24k_path}, recreating from source...")
                 is_oversized, input_duration, _ = _wav_overflow_info(args.audio)
