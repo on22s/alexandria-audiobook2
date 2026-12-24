@@ -216,49 +216,34 @@ with patch.object(librosa, '__getattr__', side_effect=reject_decoder_resolution)
             self.assertEqual(['ref.wav', 'clip.flac'], [Path(call.args[0]).name for call in load.call_args_list])
             codec.assert_called_once()
 
-    def test_same_audioread_fallback_supplies_duration_and_bounded_pcm(self):
-        import audioread
+    def test_audio_that_soundfile_cannot_read_still_trains(self):
+        """librosa 0.11 gave M4A to audioread. librosa 1 refuses it, so ffmpeg must read it."""
         with tempfile.TemporaryDirectory() as tmp:
             root = self.dataset(Path(tmp) / 'dataset')
-            opened = []
-            class Reader:
-                samplerate = 8000
-                channels = 1
-                def __init__(self, frames):
-                    self.duration = frames / self.samplerate
-                    self.frames = frames
-                def __enter__(self):
-                    return self
-                def __exit__(self, *args):
-                    return False
-                def __iter__(self):
-                    yield np.full(self.frames, 1000, dtype='<i2').tobytes()
-            def open_reader(path):
-                opened.append(Path(path).name)
-                return Reader(800 if Path(path).name == 'ref.wav' else 2000)
-            class UnsupportedSoundFile:
-                def __init__(self, *args, **kwargs):
-                    raise sf.SoundFileRuntimeError('unsupported fixture codec')
-            mel = Mock(return_value=torch.ones(1, 128, 4))
-            with patch.object(sf, 'info', side_effect=sf.SoundFileRuntimeError('unsupported fixture codec')), \
-                    patch.object(sf, 'SoundFile', UnsupportedSoundFile), \
-                    patch.object(audioread, 'audio_open', side_effect=open_reader):
-                (samples, _), load, _, codec = self.prepare(root, mel_provider=mel)
-            self.assertEqual(['ref.wav', 'ref.wav', 'clip.wav', 'clip.wav'], opened)
-            self.assertEqual(.25, samples[0]['duration'])
-            self.assertTrue(all(call.kwargs.get('duration') == 1.25 for call in load.call_args_list))
+            for name, seconds in (('ref.m4a', .5), ('clip.m4a', .75), ('long.m4a', 4)):
+                subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+                                f'aevalsrc=0.5|0.1*sin(1000*t):s=24000:d={seconds}', str(root / name)],
+                               check=True, stdin=subprocess.DEVNULL)
+                with self.assertRaises(sf.SoundFileError):
+                    sf.info(root / name)
+            (root / 'metadata.jsonl').write_text(''.join(
+                json.dumps({'audio': name, 'text': name, 'ref_audio': 'ref.m4a'}) + '\n' for name in ('clip.m4a', 'long.m4a')))
+            mel, out = Mock(return_value=torch.ones(1, 128, 4)), io.StringIO()
+            (samples, _), _, _, codec = self.prepare(root, limit=1, mel_provider=mel, output=out)
+            self.assertEqual(['clip.m4a'], [sample['text'] for sample in samples])
+            self.assertAlmostEqual(.75, samples[0]['duration'], delta=.1)
+            self.assertIn('long.m4a (4.0s > 1s)', out.getvalue())
+            # ffmpeg must stop at the limit too, or a long file fills the memory.
+            self.assertEqual(30000, len(train_lora.load_training_audio(str(root / 'long.m4a'), 1.25)[0]))
             codec.assert_called_once()
-            self.assertEqual((2000,), codec.call_args.args[0].shape)
-            np.testing.assert_array_equal(codec.call_args.args[0], np.full(2000, 1000 / 32768, dtype=np.float32))
-            self.assertEqual(8000, codec.call_args.kwargs['sr'])
-            mel.assert_called_once()
-            reference_pcm = mel.call_args.args[0].detach().cpu().numpy()
-            expected = librosa.resample(np.full(800, 1000 / 32768, dtype=np.float32),
-                                        orig_sr=8000, target_sr=24000)
-            self.assertEqual((1, 2400), reference_pcm.shape)
-            self.assertTrue(np.all(reference_pcm > 0))
-            np.testing.assert_allclose(reference_pcm[0], expected, rtol=1e-6, atol=1e-7)
+            self.assertEqual((1, codec.call_args.kwargs['sr']), (codec.call_args.args[0].ndim, 24000))
+            middle = codec.call_args.args[0][6000:12000]
+            self.assertAlmostEqual(.25, float(np.mean(middle)), delta=.05)
             self.assertEqual(24000, mel.call_args.kwargs['sampling_rate'])
+            # A wrong duration in the file never admits more than the limit.
+            with patch.object(train_lora, 'get_training_audio_duration', return_value=.1):
+                (samples, _), _, _, _ = self.prepare(root, limit=1)
+            self.assertEqual(['clip.m4a'], [sample['text'] for sample in samples])
 
     def test_stereo_reference_publishes_matching_mono_production_and_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:

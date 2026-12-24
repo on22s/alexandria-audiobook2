@@ -2,12 +2,15 @@
 
 How the app renders many lines at once, and how to tune it.
 
+If you are generating scripts for several books at once in the **Script** tab's **Batch Mode**, note that a batch accepts `.txt`, `.md`, and `.epub` files and does not take `.docx` (upload `.docx` files one book at a time).
+
 ## Which path your render takes
 
 | TTS mode (Setup) | what **Render Pending** / **Regenerate All** do |
 |---|---|
-| `local` (the built-in engine) | **batched** rendering: many lines per call to Qwen3-TTS, grouped by voice type |
-| `external` (a Gradio server or server pool) | one call per line, sent in parallel |
+| **Local Model (built in)** (`local`) | **batched** rendering: many lines per call to Qwen3-TTS, grouped by voice type |
+| **External Server** (`external`) | one call per line, sent in parallel across the server or server pool |
+| **Apple MLX (experimental, Apple Silicon)** (`mlx`) | local Apple Silicon MLX backend (`mlx_env`); supports custom, cloned, designed, and LoRA voices (ensembles need Local) |
 
 Batched rendering is the fast path: about 3–6× real time on a mid-range card. It uses one
 seed per native model call. With **Batch Seed** blank or `-1`, each call honors the effective

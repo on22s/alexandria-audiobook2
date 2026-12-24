@@ -4,19 +4,19 @@ Integration is inside the Result/export workflow, not a disconnected CLI.
 
 ## Flow
 
-1. Editor `Merge All` publishes `cloned_audiobook.mp3` exactly as before.
+1. Editor **Batch & Tools**, **Merge to MP3** publishes `cloned_audiobook.mp3` exactly as before.
    Ordinary exports unchanged and never disclose book text.
 2. Result tab disclosures (opt-in):
    - **Read-along sidecar**: builds a bounded JSON sidecar bound to a
-     freshly encoded MP3 (see Audio authority below). No Merge All is
-     needed first — the build makes its own MP3 from current Editor
+     freshly encoded MP3 (see Audio authority below). No **Merge to MP3** is
+     needed first: the build makes its own MP3 from current Editor
      rows and current settings. User explicitly chooses "Include book
      text" (default off: timings/sections only). Download sidecar +
      matching MP3 + standalone player. Local player runs outside
      Editor with only the audio + sidecar files.
    - **EPUB 3 read-aloud**: builds a source-preserving EPUB 3 with
      SMIL Media Overlays from a fresh MP3 encode, using the retained
-     original EPUB. No Merge All is needed first. Fails closed with
+     original EPUB. No **Merge to MP3** is needed first. Fails closed with
      editor text when no synchronization can be justified.
 3. Both builds are owned background tasks (`readalong_sidecar`,
    `readaloud_epub`) in `process_state`. Sidecar and chunk timing use CPU;
@@ -469,8 +469,9 @@ semantic sentence.
   (transformers 4.57.3); nothing downloads during a build. To enable
   Qwen: create a Python 3.12 venv (`qwen-env/`), install per-platform
   torch, then `pip install -r app/requirements-qwen.txt`, then
+  `pip install --no-deps qwen-asr==0.0.6`, then
   download the model ONCE with the hf CLI:
-  `pip install -U "huggingface_hub[cli]"` +
+  `pip install -U "huggingface_hub[cli]<1"` +
   `hf download Qwen/Qwen3-ForcedAligner-0.6B --local-dir models/Qwen3-ForcedAligner-0.6B`,
   or set `ALEXANDRIA_QWEN_MODEL` to a local directory (and
   `ALEXANDRIA_QWEN_PYTHON` to an explicit interpreter). Capability comes

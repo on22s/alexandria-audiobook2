@@ -174,5 +174,48 @@ class TestServerRequirementTests(unittest.TestCase):
         self.assertEqual([] if pillow == '12.3.0' else [('gradio', 'pillow', pillow)], wrong)
 
 
+QWEN_ASR_NEEDS = {
+    'transformers': '4.57.6', 'accelerate': '1.12.0', 'nagisa': '0.2.11', 'soynlp': '0.0.493',
+    'librosa': None, 'soundfile': None, 'nvidia-ml-py': None, 'cuda-bindings': None,
+}
+QWEN_ASR_EXCLUDED = {'qwen-asr', 'gradio', 'orjson', 'pillow', 'flask', 'pytz', 'qwen-omni-utils', 'sox'}
+
+
+def get_qwen_asr_installs(text):
+    """The commands in a file that install qwen-asr."""
+    text = re.sub(r'\\\r?\n', ' ', text).replace('&&', '\n')
+    return [command for command in re.findall(r'(?m)^.*\bpip\b.*\binstall\b.*$', text) if 'qwen-asr' in command]
+
+
+class QwenAsrInstallTests(unittest.TestCase):
+    """qwen-asr 0.0.6 brings gradio, orjson and Pillow < 13 unless installed with --no-deps."""
+
+    def test_requirements_qwen_names_only_what_the_aligner_needs(self):
+        for python in ('3.10', '3.12', '3.14'):
+            found = get_requirements(APP / 'requirements-qwen.txt', python)
+            for name, version in QWEN_ASR_NEEDS.items():
+                with self.subTest(python=python, package=name):
+                    self.assertIn(name, found)
+                    if version:
+                        self.assertEqual(f'=={version}', str(found[name].specifier))
+            for excluded in QWEN_ASR_EXCLUDED:
+                with self.subTest(python=python, excluded=excluded):
+                    self.assertNotIn(excluded, found)
+
+    def test_every_qwen_asr_install_command_leaves_out_its_dependencies(self):
+        files = {'app/requirements-qwen.txt': (APP / 'requirements-qwen.txt').read_text(encoding='utf-8'),
+                 'docs/readalong.md': (ROOT / 'docs/readalong.md').read_text(encoding='utf-8')}
+        for name, text in files.items():
+            commands = get_qwen_asr_installs(text)
+            self.assertTrue(commands, f'no qwen-asr install command found in {name}')
+            for command in commands:
+                with self.subTest(file=name, command=command):
+                    self.assertRegex(command, r'(?<!\S)--no-deps(?!\S)')
+                    self.assertIn('qwen-asr==0.0.6', command)
+                    self.assertNotRegex(command, r'(?<!\S)-r(?!\S)')
+            # transformers 4.57.6 refuses huggingface_hub 1.0 and newer.
+            self.assertEqual({'"huggingface_hub[cli]<1"'}, set(re.findall(r'"huggingface_hub[^"]*"', text)), name)
+
+
 if __name__ == '__main__':
     unittest.main()

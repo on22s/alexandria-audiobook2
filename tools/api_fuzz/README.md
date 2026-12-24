@@ -2,7 +2,7 @@
 
 On demand, not part of required CI. Run it on a PR that adds or changes an HTTP
 route in `app/routers/`. It starts the app at one commit and fuzzes its safe
-routes with [Schemathesis](https://schemathesis.readthedocs.io/) 4.30.1.
+routes with [Schemathesis](https://schemathesis.readthedocs.io/) 4.36.5.
 
 ## Threat model
 

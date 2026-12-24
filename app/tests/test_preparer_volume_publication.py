@@ -413,7 +413,10 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
                         chunks.append(message.get('body', b''))
                         reached.set()
                         await release.wait()
-                pending = asyncio.create_task(response({'type': 'http', 'method': 'GET', 'headers': []}, None, send))
+                async def receive():
+                    # A connected client sends nothing. Starlette 1.11 listens for it to leave.
+                    await asyncio.Event().wait()
+                pending = asyncio.create_task(response({'type': 'http', 'method': 'GET', 'headers': []}, receive, send))
                 await asyncio.wait_for(reached.wait(), 3)
                 try:
                     with self.assertRaisesRegex(publication.ZipPublicationError, 'busy'):

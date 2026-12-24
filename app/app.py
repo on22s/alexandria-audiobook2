@@ -411,6 +411,30 @@ from routers.translated_edition import router as translated_edition_router
 app.include_router(translated_edition_router)
 
 
+def _normalize_binary_upload_schemas(node):
+    """Add OpenAPI format=binary for UploadFile schemas on FastAPI < 0.165.1."""
+    if isinstance(node, dict):
+        if node.get("contentMediaType") == "application/octet-stream" and "format" not in node:
+            node["format"] = "binary"
+        for value in node.values():
+            _normalize_binary_upload_schemas(value)
+    elif isinstance(node, list):
+        for item in node:
+            _normalize_binary_upload_schemas(item)
+
+
+_default_openapi = app.openapi
+
+
+def _openapi_with_binary_upload_format():
+    schema = _default_openapi()
+    _normalize_binary_upload_schemas(schema.get("components", {}).get("schemas"))
+    return schema
+
+
+app.openapi = _openapi_with_binary_upload_format
+
+
 if __name__ == "__main__":
     import uvicorn
     host = os.environ.get("ALEXANDRIA_HOST", "127.0.0.1")

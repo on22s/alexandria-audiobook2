@@ -26,18 +26,23 @@ OpenAPI schema at `/openapi.json` on a running app.
   `GET /api/status/<task>` until `running` is false, or `GET /api/status/eta` for the progress and
   time left of whatever is running.
 
-Task names you can poll:
+Task names you can poll (call `GET /api/status` to list all registered task names dynamically):
 
 | task | started by |
 |---|---|
-| `script` | generating a script |
+| `script` / `batch_script` | generating one script / several |
 | `review` / `batch_review` | reviewing one script / several |
-| `nicknames` | finding nicknames |
+| `nicknames` / `cast_list` | finding nicknames / building the cast list |
 | `persona` | generating personas |
 | `voices` | suggesting LoRA voices |
 | `audio` | rendering audio |
-| `audacity_export` / `chapter_export` | exports |
-| `drift_check` | Check Voices |
+| `audacity_export` / `chapter_export` / `m4b_export` | Audacity, chapter, and M4B exports |
+| `readalong_sidecar` / `readaloud_epub` | read-along sidecar / EPUB 3 read-aloud builds |
+| `drift_check` / `outlier_check` | Check Voices / acoustic outlier scan |
+| `speaker_review` / `speech_verification` | speaker-label review / speech verification |
+| `word_timing` | word timing and sentence-gap analysis |
+| `report_explanation` | Explain this report |
+| `llm_test` / `lmstudio_optimize` | Test Connection / LM Studio optimization |
 | `lora_training` / `lora_test` | training / testing a voice adapter |
 | `voice_design` | Voice Designer previews |
 | `dataset_builder` | Dataset Builder batch generation |
@@ -114,11 +119,11 @@ curl -X POST "http://127.0.0.1:4200/api/save_voice_config?revision=${REVISION:?S
 |---|---|---|
 | `type` | all | `custom`, `builtin_lora`, `clone`, `lora`, `design` or `ensemble` |
 | `voice` | custom | the built-in voice name (Aiden, Dylan, Eric, …) |
-| `character_style` | custom, lora | the identity anchor sent with every line |
-| `style_timeline` | custom, lora | change points: `{"from_index": N, "character_style": "..."}` |
+| `character_style` | custom, builtin_lora, lora | the identity anchor sent with every line |
+| `style_timeline` | custom, builtin_lora, lora | change points: `{"from_index": N, "character_style": "..."}` |
 | `seed` | all | random seed; `"-1"` for random |
 | `ref_audio`, `ref_text` | clone | the reference audio and its exact transcript |
-| `adapter_id`, `adapter_path` | lora | the adapter |
+| `adapter_id`, `adapter_path` | builtin_lora, lora | adapter ID and path (`builtin_lora/<id>` for built-in, `lora_models/<id>` for trained) |
 | `description` | design | the base voice description |
 | `members` | ensemble | the speakers who speak together |
 | `alias_of` | any | use another speaker's voice |
@@ -208,7 +213,7 @@ curl -X POST http://127.0.0.1:4200/api/scripts/load \
   -H "Content-Type: application/json" -d '{"name": "my-novel"}'
 
 # read-only: an interrupted save or switch, set-aside evidence, and the
-# recovery commands (the app shows the same summary on its Home page)
+# recovery commands (the app shows the same summary in Workspace)
 curl http://127.0.0.1:4200/api/book/recovery
 ```
 
@@ -479,7 +484,7 @@ close-owned private lease with word timing, so a busy provider reports unavailab
 
 Editor Undo uses the `undo_token` returned by `DELETE /api/chunks/{index}`.
 Send that token, the returned `deleted` object as `chunk`, and the original
-`at_index` to `POST /api/chunks/restore` within 60 seconds. A receipt can restore
+`at_index` to `POST /api/chunks/restore` within 1,800 seconds (30 minutes). A receipt can restore
 only its original deletion in the same active book generation, once; stale,
 modified or repeated requests return 409.
 
