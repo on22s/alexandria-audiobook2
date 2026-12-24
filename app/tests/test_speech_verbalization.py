@@ -116,6 +116,26 @@ class VerbalizationTest(unittest.TestCase):
                 self.assertIn(VERBALIZED_SYMBOLS[symbol],
                               normalize_for_speech(f"a {symbol} b"))
 
+    def test_heart_variation_selectors_and_emoji_zwj(self):
+        """❤ speaks 'heart'; U+FE0E/U+FE0F and emoji ZWJ never leak to TTS (#3881)."""
+        for source, expected in (
+            ("I ❤️ you!", "I heart you!"),
+            ("I ♥️ you!", "I heart you!"),
+            ("I ❤ you!", "I heart you!"),
+            ("⚔️ The Storm ⚔️", "The Storm."),
+            ("A 🧙‍♂️ walked.", "A walked."),
+            ("She saw 🏳️‍🌈 today.", "She saw today."),
+        ):
+            with self.subTest(source=source):
+                spoken = normalize_for_speech(source)
+                self.assertEqual(expected, spoken)
+                self.assertNotIn("\ufe0e", spoken)
+                self.assertNotIn("\ufe0f", spoken)
+                self.assertNotIn("\u200d", spoken)
+        # Non-emoji scripts that use U+200D inside a word keep it intact.
+        self.assertIn("\u200d", normalize_for_speech("क्\u200dष"))
+
+
 
 if __name__ == "__main__":
     unittest.main()

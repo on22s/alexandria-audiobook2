@@ -22102,6 +22102,7 @@
     , "tests.test_speech_verbalization.VerbalizationTest.test_currency_is_not_treated_as_unspeakable"
     , "tests.test_speech_verbalization.VerbalizationTest.test_drops_are_recorded_rather_than_silent"
     , "tests.test_speech_verbalization.VerbalizationTest.test_every_verbalized_symbol_actually_maps_to_words"
+    , "tests.test_speech_verbalization.VerbalizationTest.test_heart_variation_selectors_and_emoji_zwj"
     , "tests.test_speech_verbalization.VerbalizationTest.test_named_symbols_are_spoken_as_words"
     , "tests.test_speech_verbalization.VerbalizationTest.test_no_unspeakable_category_survives_a_mixed_line"
     , "tests.test_speech_verbalization.VerbalizationTest.test_replacement_character_never_survives"

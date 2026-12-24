@@ -29,6 +29,10 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
 _UNSPEAKABLE_CATEGORIES = UNSPEAKABLE_CATEGORIES
 
 _SPACE_RE = re.compile(r"[ \t]{2,}")
+# Emoji joiners (U+200D) link glyphs inside one emoji (e.g. 🧙‍♂️, 🏳️‍🌈) and
+# must not leak into TTS; non-emoji scripts keep U+200D intact (#3881).
+_EMOJI_GLYPH = r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF]"
+_EMOJI_ZWJ_RE = re.compile(rf"({_EMOJI_GLYPH}[\ufe0e\ufe0f]?)\u200d|\u200d(?={_EMOJI_GLYPH})")
 # A dot with a space before it and a digit right after it is a decimal point, as in
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
@@ -180,6 +184,8 @@ def get_prelexicon_speech_normalization(text):
     # Money with cents, rising ranges and slash dates (#1546), before symbols.
     normalized, number_transformations = verbalize_numbers(normalized, get_book_date_order())
     transformations.extend(number_transformations)
+    if "\u200d" in normalized:
+        normalized = _EMOJI_ZWJ_RE.sub(r"\1", normalized)
     normalized, symbol_transformations = verbalize_symbols(normalized)
     transformations.extend(symbol_transformations)
     normalized, count = _ORPHAN_PUNCT_RE.subn(". ", normalized)

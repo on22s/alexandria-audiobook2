@@ -26,7 +26,7 @@ SPEECH_WORDS = {
 # dropped. Goal 5.1.
 VERBALIZED_SYMBOLS = {
     "∞": "infinity", "→": "right arrow", "←": "left arrow", "≈": "approximately",
-    "↑": "up arrow", "↓": "down arrow", "★": "star", "☆": "star", "♥": "heart",
+    "↑": "up arrow", "↓": "down arrow", "★": "star", "☆": "star", "♥": "heart", "❤": "heart",
     "≠": "not equal to", "≤": "at most", "≥": "at least",
     "±": "plus or minus", "×": "times", "÷": "divided by",
     "√": "the square root of", "∑": "the sum of", "µ": "micro",
@@ -78,9 +78,12 @@ UNSPEAKABLE_CATEGORIES = frozenset({"So", "Sm", "Sk", "Co", "Cn", "Cs", "Cc"})
 REPLACEMENT_CHARACTER = "�"
 
 
+VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
+
+
 def is_unspeakable_character(char):
     """Classify unknown glyphs consistently, preserving whitespace and currency."""
-    return char == REPLACEMENT_CHARACTER or (
+    return char == REPLACEMENT_CHARACTER or char in VARIATION_SELECTORS or (
         not char.isspace() and unicodedata.category(char) in UNSPEAKABLE_CATEGORIES)
 
 
