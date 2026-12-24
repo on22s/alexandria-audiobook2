@@ -3797,7 +3797,7 @@ MAN, WOMAN, LEADER, MOTHER = (
 GROUP_MENTION_CASTS = {
     # The build counts aliases in a row with a group or plural label. A label that mentions a group must not count.
     "a group row": ([[("THE CROWD", [MAN, WOMAN])]], {"THE CROWD": []}),
-    "a group row with a name": ([[("THE TWINS", [MOTHER, "NORA"])]], {"THE TWINS": []}),
+    "a group row with a name": ([[("THE TWINS", [MOTHER, "NORA"])]], {"THE TWINS": [], "NORA": []}),
     "a plural row with a name": ([[("THE GUARDS", [MAN, "NORA"])]], {"THE GUARDS": ["NORA"]}),
     "a plural row with a plural": ([[("THE GUARDS", [MAN, "THE SOLDIERS"])]], {"THE GUARDS": ["THE SOLDIERS"]}),
     "a plural row with one man": ([[("THE GUARDS", [MAN])]], {"THE GUARDS": []}),
@@ -3835,10 +3835,10 @@ GROUP_MENTION_CASTS = {
                                   {"NORA": [], WOMAN: [], "TOM": []}),
     "an earlier row": ([[(WOMAN, [])], [("NORA", [WOMAN])]], {WOMAN: [], "NORA": []}),
     # A later window doesn't know about the alias, so the label or the name gets a row of its own.
-    # Two scenes can use one label for two people. No reply says that Clara is Nora.
-    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN]}),
-    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: ["TOM"]}),
-    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: ["TOM"]}),
+    # Two scenes can use one label for two people. No reply says that Clara is Nora. But nobody's name is lost (#3798).
+    "a later row for the label": ([[("NORA", [WOMAN])], [(WOMAN, ["CLARA"])]], {"NORA": [WOMAN], "CLARA": []}),
+    "two rows with one label": ([[(MAN, ["TOM"]), (MAN, ["IVO"])]], {MAN: ["TOM"], "IVO": []}),
+    "two windows with one label": ([[(MAN, ["TOM"])], [(MAN, ["IVO"])]], {MAN: ["TOM"], "IVO": []}),
     "two people with one label and rows": ([[("TOM", [MAN]), ("IVO", [])], [(MAN, ["IVO"])]], {"TOM": [MAN], "IVO": []}),
     "a later reply names both": ([[("NORA", [WOMAN])], [(WOMAN, ["NORA", "CLARA"])]], {"NORA": [WOMAN, "CLARA"]}),
     "a later row for the name": ([[(MOTHER, ["MRS. SMITH", "CLARA"])], [("CLARA", ["DORA"])]],

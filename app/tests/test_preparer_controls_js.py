@@ -22,7 +22,7 @@ elements['preparer-logs']={style:{},innerText:'',scrollTop:0,clientHeight:0,appe
 elements['prep-audio-file']={files:[new File(['single bytes'],'single.wav')],removeAttribute(name){delete this[name];}};
 elements['prep-source-file']={files:[]};
 elements['prep-batch-files']={files:[new File(['batch bytes'],'batch.wav')]};
-elements['prep-batch-mode']={checked:false};
+elements['prep-batch-mode']={checked:false};elements['prep-model']={value:'model.gguf'};context.setFieldFeedback=()=>{};
 const toasts=[],cancels=[],polls=[],done=[];
 context.showToast=(...args)=>toasts.push(args);
 context.cancelTask=url=>{cancels.push(url);};

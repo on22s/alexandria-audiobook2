@@ -53,7 +53,7 @@ class PreparerNulFilenameTests(unittest.TestCase):
         for field, detail in (("audio_filename", "Invalid audio filename"),
                               ("output_filename", "Invalid output filename")):
             with self.subTest(field=field):
-                config = json.dumps({"audio_filename": "a.wav", field: "bad\0name"})
+                config = json.dumps({"model": "model.gguf", "audio_filename": "a.wav", field: "bad\0name"})
                 with patches[0], patches[1], patches[2]:
                     with self.assertRaises(HTTPException) as raised:
                         asyncio.run(preparer.preparer_start(
@@ -62,7 +62,7 @@ class PreparerNulFilenameTests(unittest.TestCase):
                 self.assertEqual(detail, raised.exception.detail)
 
     def test_batch_rejects_nul_in_task_filenames_before_dispatch(self):
-        request = preparer.BatchPreparerRequest(tasks=[
+        request = preparer.BatchPreparerRequest(model="model.gguf", tasks=[
             {"audio_filename": "a.wav", "output_filename": "out\0.zip"},
         ])
         with self.assertRaises(HTTPException) as raised:

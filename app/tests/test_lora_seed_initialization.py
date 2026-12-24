@@ -39,7 +39,7 @@ class SeededLoRAInitializationTests(unittest.TestCase):
                 fake_qwen.Qwen3TTSModel = SimpleNamespace(from_pretrained=lambda *args, **kwargs:
                     SimpleNamespace(processor=object(), model=SimpleNamespace(talker=talker)))
                 argv = ['train_lora.py', '--model_name', tmp, '--data_dir', tmp, '--output_dir', tmp,
-                        '--device', 'cpu', '--epochs', '1', '--lora_r', '2']
+                        '--device', 'cpu', '--epochs', '1', '--lora_r', '2', '--language', 'english']
                 if requested_seed is not None:
                     argv += ['--seed', str(requested_seed)]
                 with patch.object(sys, 'argv', argv):
