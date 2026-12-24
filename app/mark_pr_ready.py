@@ -54,16 +54,19 @@ def get_newest_checks(check_runs, workflow_runs):
     A check is its name plus the workflow and event that made it, or plus its suite if another app made it.
     If the order is unknown (no suite, no start time, or the same start time), every run stays.
     """
-    workflows = {item.get("check_suite_id"): (item["workflow_id"], item["event"]) for item in workflow_runs}
+    workflows = {item.get("check_suite_id"): ((item["workflow_id"], item["event"]), item["run_number"])
+                 for item in workflow_runs}
     repeats = {}
     for check in check_runs:
         suite = (check.get("check_suite") or {}).get("id")
         started = check.get("started_at") if suite else None
-        repeats.setdefault((check.get("name"), workflows.get(suite, suite)), []).append((started or "", check))
+        origin, number = workflows.get(suite, (suite, 0))
+        repeats.setdefault((check.get("name"), origin), []).append((number, started or "", check))
     checks = []
     for runs in repeats.values():
-        newest = max(started for started, _ in runs)
-        checks.extend(check for started, check in runs if started in ("", newest))
+        # The job of an older workflow run can start last. The job of the newest workflow run counts too.
+        newest = {"", max(started for _, started, _ in runs), max(run[:2] for run in runs)[1]}
+        checks.extend(check for _, started, check in runs if started in newest)
     # A waiting workflow run has no check runs yet, so it has to count itself. GitHub also requires the newest
     # run of a workflow. A cancelled one has no result and counts only if there is no other.
     latest = {}

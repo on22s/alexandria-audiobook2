@@ -110,6 +110,8 @@ class NewestRunTests(unittest.TestCase):
                 ('app', [make_workflow_run(2, 1)], {'t'})):
             with self.subTest(origin=origin):
                 self.assert_refusals(expected, checks, workflow_runs)
+        # Two other apps, and no workflow run at all.
+        self.assert_refusals({'t'}, checks, [])
         # The other app repeats its own check in its own suite.
         self.assert_refusals(None, [*checks, make_check('t', 'success', '10:05:00', 1)], [make_workflow_run(2, 1)])
 
@@ -134,6 +136,9 @@ class NewestRunTests(unittest.TestCase):
                 ('failed, and the old job started later', [make_workflow_run(2, 2, 'failure'), make_workflow_run(1, 1)])):
             with self.subTest(case=case):
                 self.assert_refusals({'workflow w10'}, checks, workflow_runs)
+        # The newest run was cancelled after its job had failed, and the job of the older run started later.
+        self.assert_refusals({'t'}, [*checks, make_check('t', 'failure', '10:05:00', 2)],
+                             [make_workflow_run(2, 2, 'cancelled'), make_workflow_run(1, 1)])
         for result in ('cancelled', 'startup_failure', 'action_required'):
             with self.subTest(only_run=result):
                 self.assert_refusals({'workflow w20'}, checks, [make_workflow_run(1, 1), make_workflow_run(2, 1, result, 20)])
@@ -272,3 +277,6 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, json.dumps(pages), '')
             with self.subTest(case=case), patch.object(ready, 'run', side_effect=run):
                 with self.assertRaisesRegex(RuntimeError, 'could not compare'): ready.get_head_checks('fixture/repo', 'abc')
+        answers = iter([[{'check_runs': [check]}], [{'message': 'no list of workflow runs'}], [[]]])
+        with patch.object(ready, 'run', side_effect=lambda command: subprocess.CompletedProcess(command, 0, json.dumps(next(answers)), '')):
+            with self.assertRaisesRegex(RuntimeError, 'could not decode head workflow runs'): ready.get_head_checks('fixture/repo', 'abc')
