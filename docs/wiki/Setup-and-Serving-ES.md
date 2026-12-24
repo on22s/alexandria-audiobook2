@@ -23,12 +23,12 @@ y cualquier token de razonamiento. Los contextos más grandes también consumen 
 
 1. Empieza con un texto corto y una ranura de servidor (`--parallel 1`). En llama.cpp, prueba
    `-c 8192` para limitar el uso de memoria en esa primera ejecución, y luego revisa el presupuesto de solicitudes.
-2. En Script, ejecuta **Test this book with the LLM** antes de generar el guion completo. Hace
+2. En **2. Guion**, ejecuta **Probar este libro con el LLM** antes de generar el guion completo. Hace
    un muestreo del principio, del medio y de un fragmento con mucho diálogo; pasar es evidencia útil,
    no una garantía para cada solicitud posterior.
 3. Si una solicitud excede el contexto, inspecciona el error del servidor y los recuentos de tokens en
-   `logs/review_responses.log`. Reduce **Step 1: text per request**, **Step 2: lines per
-   request**, el texto circundante o la ventana de revisión según corresponda. Deja espacio para la salida:
+   `logs/review_responses.log`. Reduce **Paso 1: texto por solicitud (caracteres)**, **Paso 2: líneas por
+   solicitud**, el texto circundante o la ventana de revisión según corresponda. Deja espacio para la salida:
    la segmentación vuelve a emitir el texto, así que la longitud de entrada por sí sola subestima sus necesidades.
 4. Aumenta el contexto solo si el modelo lo admite y cabe en la VRAM disponible. `-c 32768`
    es un posible ajuste mayor, no una solución automática. Puede hacer falta una cuantización menor o un

@@ -54,11 +54,11 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### 第 4 步：等着
 
-每 5 小时音频大约要 1 小时。如果你有 3 本各 5 小时的有声书，总共大约 3 小时。
+每 1 小时音频大约要处理 1 小时。如果你有 3 本各 5 小时的有声书，总共大约 15 小时。见[时间估计](#时间估计)。
 
 ### 第 5 步：查看结果
 
-做完后，每本有声书都会有自己独立的输出文件夹，里面是一个 `.zip` 数据集文件。
+做完后，你运行命令的那个文件夹里，每本有声书都会有一个 `.zip` 数据集文件。
 
 ---
 
@@ -144,12 +144,12 @@ python alexandria_batch_processor.py \
 - `audio_files` - 一个或多个要处理的音频文件（空格分隔；如果给了 `--folder` 则可选）
 
 ### 可选参数
-- `--folder DIR` - 扫描文件夹里所有受支持的音频文件（`.wav .flac .ogg`），按字母排序；可以和逐个列出的文件混用
+- `--folder DIR` - 扫描文件夹里所有受支持的音频文件（`.wav .mp3 .flac .ogg`），按字母排序；可以和逐个列出的文件混用
 - `--model PATH` - 主 GGUF 模型文件路径（必填，推荐 `Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - 可选的备用 GGUF 模型，在 `--model` 加载失败时使用（例如 `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - 每个分块的目标时长，单位秒（默认 10.0）
 - `--lang CODE` - 转写用的语言代码（默认 en）
-- `--force` - 即使 `alexandria_dataset_<name>.zip` 已存在也重新处理（默认跳过）
+- `--force` - 即使 `alexandria_dataset_<name>_<id>.zip` 已存在也重新处理（默认跳过）
 - `--skip-disk-check` - 跳过批处理磁盘空间准入检查（不校验剩余容量）
 
 ### 源文引导模式（可选）
@@ -191,7 +191,7 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 批处理器支持**两层续跑**：
 
-**1. 文件级跳过**——输出 zip（`alexandria_dataset_<name>.zip`）已存在的文件，在后续运行中会被跳过。
+**1. 文件级跳过**——输出 zip（`alexandria_dataset_<name>_<id>.zip`）已存在的文件，在后续运行中会被跳过。
 
 **2. 文件内续跑**——如果某个文件在标注中途被中断（Ctrl+C 或崩溃），批处理器会自动给 Preparer 传 `--resume`。Preparer 读取自己的检查点，从最后一个完成的片段继续。
 
@@ -292,16 +292,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## 输出文件
 
 对每个输入文件，批处理器会创建：
-- `alexandria_dataset_<filename>.zip` - 标注好的数据集
-- 从 `alexandria_dataset.zip` 自动重命名而来，以避免冲突
+- `alexandria_dataset_<name>_<id>.zip` - 标注好的数据集
+- 从 `alexandria_dataset.zip` 自动重命名而来，以避免冲突。`<id>` 是根据音频文件完整路径算出的 12 个字符。如果你移动或重命名音频文件，批处理器会把它当作新文件。
 
 示例：
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## 日志
@@ -330,7 +330,7 @@ Output: alexandria_dataset_audiobook2.zip
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -434,8 +434,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- 支持的格式：`.wav`、`.flac`、`.ogg`（通过 soundfile/libsndfile 原生支持）
-- `.mp3` 和 `.m4a` 不可靠地支持——先转成 `.wav`：`ffmpeg -i input.mp3 output.wav`
+- 支持的格式：`.wav`、`.mp3`、`.flac`、`.ogg`（通过 soundfile/libsndfile 原生支持）
+- 不支持 `.m4a`：Preparer 会报“Invalid audio file”并停止。先转成 `.wav`：`ffmpeg -i input.m4a output.wav`
 
 ### 找不到模型
 ```
@@ -472,7 +472,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-文件按字母顺序取。支持的格式：`.wav .flac .ogg`——这些由 soundfile/libsndfile 原生支持。`.mp3` 或 `.m4a` 文件请先转成 `.wav`（例如 `ffmpeg -i input.mp3 output.wav`）。
+文件按字母顺序取。支持的格式：`.wav .mp3 .flac .ogg`——这些由 soundfile/libsndfile 原生支持。扫描也会选中 `.m4a` 文件，但 Preparer 会拒绝它们。请先转成 `.wav`（例如 `ffmpeg -i input.m4a output.wav`），并把 `.m4a` 文件移出该文件夹。
 
 你也可以把文件夹和逐个列出的文件混用：
 ```bash

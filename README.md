@@ -531,7 +531,7 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
 - **Style timeline** per speaker: change points from a given line, each with a new
   character style, on top of the constant identity anchor.
 - **Use one voice for the whole book** (under **Advanced: narrator, personas, suggestions and book-wide voice**): pick a speaker whose voice you already set, review the preview, and apply that single voice across the whole book.
-- **Clone reference audio cleanup** (inside the clone import dialog): adjust **Cleanup gain (1.0 = unchanged)** or check **Remove DC offset**, click **Prepare cleaned candidate**, listen to both Original and Candidate, and click **Accept cleaned candidate** to import it.
+- Cleaning up the reference audio of a clone (inside the clone import dialog): adjust **Cleanup gain (1.0 = unchanged)** or check **Remove DC offset**, click **Prepare cleaned candidate**, listen to both Original and Candidate, and click **Accept cleaned candidate** to import it.
 - **Series Cast**: **New**, **Save to cast**, **Apply cast**, **Apply to multiple books**.
 
 ### 4 · Editor

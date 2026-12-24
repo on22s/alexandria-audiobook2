@@ -54,11 +54,11 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### Paso 4: espera
 
-Cada archivo tarda aproximadamente 1 hora por cada 5 horas de audio. Si tienes 3 audiolibros de 5 horas cada uno, calcula unas 3 horas en total.
+Calcula aproximadamente 1 hora de trabajo por cada hora de audio. Si tienes 3 audiolibros de 5 horas cada uno, calcula unas 15 horas en total. Consulta [Estimaciones de tiempo](#estimaciones-de-tiempo).
 
 ### Paso 5: comprueba los resultados
 
-Al terminar, cada audiolibro tendrá su propia carpeta de salida con un archivo de conjunto de datos `.zip`.
+Al terminar, la carpeta desde la que ejecutaste el comando contiene un archivo de conjunto de datos `.zip` por cada audiolibro.
 
 ---
 
@@ -144,12 +144,12 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 - `audio_files` - Uno o más archivos de audio a procesar (separados por espacios; opcional si se indica `--folder`)
 
 ### Argumentos opcionales
-- `--folder DIR` - Escanea una carpeta en busca de todos los archivos de audio compatibles (`.wav .flac .ogg`), ordenados alfabéticamente; se puede combinar con archivos listados individualmente
+- `--folder DIR` - Escanea una carpeta en busca de todos los archivos de audio compatibles (`.wav .mp3 .flac .ogg`), ordenados alfabéticamente; se puede combinar con archivos listados individualmente
 - `--model PATH` - Ruta al archivo de modelo GGUF principal (obligatorio, recomendado: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Modelo GGUF de respaldo opcional si `--model` no carga (por ejemplo, `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
 - `--lang CODE` - Código de idioma para la transcripción (por defecto: en)
-- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>.zip` (por defecto: saltar)
+- `--force` - Reprocesa los archivos aunque ya exista `alexandria_dataset_<name>_<id>.zip` (por defecto: saltar)
 - `--skip-disk-check` - Omite las comprobaciones de espacio en disco del lote sin verificar la capacidad
 
 ### Modo guiado por la fuente (opcional)
@@ -205,7 +205,7 @@ El procesador por lotes hará lo siguiente:
 
 El procesador por lotes admite **dos capas de reanudación**:
 
-**1. Omisión a nivel de archivo** — Los archivos cuyo zip de salida (`alexandria_dataset_<name>.zip`) ya existe se saltan en ejecuciones posteriores.
+**1. Omisión a nivel de archivo** — Los archivos cuyo zip de salida (`alexandria_dataset_<name>_<id>.zip`) ya existe se saltan en ejecuciones posteriores.
 
 **2. Reanudación a mitad de archivo** — Si un archivo se interrumpió a mitad de anotación (por Ctrl+C o un fallo), el procesador por lotes pasa `--resume` al preparer automáticamente. El preparer lee su punto de control y continúa desde el último segmento completado.
 
@@ -309,16 +309,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## Archivos de salida
 
 Para cada archivo de entrada, el procesador por lotes crea:
-- `alexandria_dataset_<filename>.zip` - Conjunto de datos anotado
-- Renombrado automáticamente desde `alexandria_dataset.zip` para evitar conflictos
+- `alexandria_dataset_<name>_<id>.zip` - Conjunto de datos anotado
+- Renombrado automáticamente desde `alexandria_dataset.zip` para evitar conflictos. `<id>` son 12 caracteres calculados a partir de la ruta completa del archivo de audio. Si mueves o renombras el archivo de audio, el procesador por lotes lo trata como un archivo nuevo.
 
 Ejemplo:
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## Registro
@@ -347,7 +347,7 @@ Ejemplo:
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -451,8 +451,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Formatos admitidos: `.wav`, `.flac`, `.ogg` (de forma nativa mediante soundfile/libsndfile)
-- `.mp3` y `.m4a` no son fiables: convierte primero a `.wav`: `ffmpeg -i input.mp3 output.wav`
+- Formatos admitidos: `.wav`, `.mp3`, `.flac`, `.ogg` (de forma nativa mediante soundfile/libsndfile)
+- `.m4a` no se admite. El preparer se detiene con "Invalid audio file". Conviértelo primero a `.wav`: `ffmpeg -i input.m4a output.wav`
 
 ### Modelo no encontrado
 ```
@@ -495,7 +495,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Los archivos se toman por orden alfabético. Formatos admitidos: `.wav .flac .ogg`, que tienen soporte nativo en soundfile/libsndfile. Convierte primero los archivos `.mp3` o `.m4a` a `.wav` (por ejemplo, `ffmpeg -i input.mp3 output.wav`).
+Los archivos se toman por orden alfabético. Formatos admitidos: `.wav .mp3 .flac .ogg`, que tienen soporte nativo en soundfile/libsndfile. El escaneo también recoge los archivos `.m4a`, pero el preparer los rechaza. Conviértelos primero a `.wav` (por ejemplo, `ffmpeg -i input.m4a output.wav`) y saca los archivos `.m4a` de la carpeta.
 
 También puedes mezclar una carpeta con archivos listados individualmente:
 ```bash

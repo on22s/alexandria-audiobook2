@@ -167,7 +167,7 @@ la loss; solo escuchando, o con la comprobación de parada, se detecta.
 
 ## Entrenar
 
-1. Haz clic en **Empezar el entrenamiento** en la pestaña Entrenamiento.
+1. En la pestaña **Entrenamiento**, escribe el **Nombre del adaptador**, elige el **Conjunto de datos** y haz clic en **Empezar el entrenamiento**.
 2. La app descarga sus modelos TTS para liberar la GPU.
 3. El entrenamiento se ejecuta como un proceso separado con un log en vivo: epoch, loss, tasa de aprendizaje y tiempo
    restante.

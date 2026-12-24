@@ -56,11 +56,11 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### ステップ 4：待つ
 
-各ファイルは音声 5 時間あたり約 1 時間かかります。それぞれ 5 時間のオーディオブックが 3 冊なら、合計で約 3 時間です。
+音声 1 時間あたり約 1 時間かかると見込んでください。それぞれ 5 時間のオーディオブックが 3 冊なら、合計で約 15 時間です。[所要時間の見積もり](#所要時間の見積もり)を参照してください。
 
 ### ステップ 5：結果を確認する
 
-終わると、各オーディオブックに `.zip` のデータセットファイルを含む出力フォルダーができます。
+終わると、コマンドを実行したフォルダーに、オーディオブックごとに 1 つの `.zip` データセットファイルができます。
 
 ---
 
@@ -156,12 +156,12 @@ python alexandria_batch_processor.py \
 
 ### 任意の引数
 
-- `--folder DIR` - 対応するすべての音声ファイル（`.wav .flac .ogg`）をフォルダーから走査し、名前順に並べる。個別に並べたファイルと組み合わせられる
+- `--folder DIR` - 対応するすべての音声ファイル（`.wav .mp3 .flac .ogg`）をフォルダーから走査し、名前順に並べる。個別に並べたファイルと組み合わせられる
 - `--model PATH` - 主経路の GGUF モデルファイルのパス（必須、推奨：`Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - `--model` の読み込みに失敗したときの予備の GGUF モデル（例：`Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - チャンクごとの目標の長さ（秒、既定：10.0）
 - `--lang CODE` - 文字起こしの言語コード（既定：en）
-- `--force` - `alexandria_dataset_<name>.zip` がすでにあってもファイルを再処理する（既定：スキップ）
+- `--force` - `alexandria_dataset_<name>_<id>.zip` がすでにあってもファイルを再処理する（既定：スキップ）
 - `--skip-disk-check` - バッチの空きディスク容量チェックをスキップする（容量は検証しない）
 
 ### ソースに導かれたモード（任意）
@@ -204,7 +204,7 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 バッチプロセッサーは**2 層の再開**に対応します。
 
-**1. ファイル単位のスキップ** — 出力の zip（`alexandria_dataset_<name>.zip`）がすでにあるファイルは、次の実行でスキップされます。
+**1. ファイル単位のスキップ** — 出力の zip（`alexandria_dataset_<name>_<id>.zip`）がすでにあるファイルは、次の実行でスキップされます。
 
 **2. ファイル内の再開** — ファイルが注釈の途中で中断された（Ctrl+C かクラッシュ）場合、バッチプロセッサーは自動で Preparer に `--resume` を渡します。Preparer はチェックポイントを読み、最後に完了したセグメントから続けます。
 
@@ -309,17 +309,17 @@ app/env/bin/python alexandria_batch_processor.py \
 
 各入力ファイルについて、バッチプロセッサーは次を作ります。
 
-- `alexandria_dataset_<filename>.zip` - 注釈付きのデータセット
-- 衝突を避けるため、`alexandria_dataset.zip` から自動で名前を変える
+- `alexandria_dataset_<name>_<id>.zip` - 注釈付きのデータセット
+- 衝突を避けるため、`alexandria_dataset.zip` から自動で名前を変える。`<id>` は音声ファイルのフルパスから計算した 12 文字。音声ファイルを移動したり名前を変えたりすると、新しいファイルとして扱われる
 
 例：
 
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## ログ
@@ -352,7 +352,7 @@ Output: alexandria_dataset_audiobook2.zip
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -467,8 +467,8 @@ Error: File not found: audiobook.wav
 Warning: Unsupported format: audiobook.aac
 ```
 
-- 対応形式：`.wav`、`.flac`、`.ogg`（soundfile/libsndfile でネイティブに対応）
-- `.mp3` と `.m4a` は確実には対応していません。先に `.wav` へ変換してください：`ffmpeg -i input.mp3 output.wav`
+- 対応形式：`.wav`、`.mp3`、`.flac`、`.ogg`（soundfile/libsndfile でネイティブに対応）
+- `.m4a` には対応していません。Preparer は「Invalid audio file」と表示して停止します。先に `.wav` へ変換してください：`ffmpeg -i input.m4a output.wav`
 
 ### モデルが見つからない
 
@@ -513,7 +513,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-ファイルは名前順に取り込まれます。対応形式：`.wav .flac .ogg` — soundfile/libsndfile がネイティブに対応します。`.mp3` や `.m4a` のファイルは先に `.wav` へ変換してください（例：`ffmpeg -i input.mp3 output.wav`）。
+ファイルは名前順に取り込まれます。対応形式：`.wav .mp3 .flac .ogg` — soundfile/libsndfile がネイティブに対応します。走査では `.m4a` も対象になりますが、Preparer が拒否します。先に `.wav` へ変換し（例：`ffmpeg -i input.m4a output.wav`）、`.m4a` のファイルをフォルダーから移してください。
 
 フォルダーと個別に並べたファイルを混ぜることもできます。
 

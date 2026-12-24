@@ -54,11 +54,11 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### Step 4: Wait
 
-Each file takes about 1 hour per 5 hours of audio. If you have 3 audiobooks that are each 5 hours long, expect about 3 hours total.
+Plan about 1 hour of work for each hour of audio. If you have 3 audiobooks that are each 5 hours long, expect about 15 hours in total. See [Time Estimates](#time-estimates).
 
 ### Step 5: Check the Results
 
-When finished, each audiobook will have its own output folder with a `.zip` dataset file.
+When the batch finishes, the folder where you ran the command contains one `.zip` dataset file for each audiobook.
 
 ---
 
@@ -144,12 +144,12 @@ Quote the folder path if it contains spaces.
 - `audio_files`: one or more audio files to process (space-separated; optional if `--folder` is given).
 
 ### Optional Arguments
-- `--folder DIR` - Scan a folder for all supported audio files (`.wav .flac .ogg`), sorted alphabetically; can be combined with individually listed files
+- `--folder DIR`: scan a folder for all supported audio files (`.wav .mp3 .flac .ogg`), sorted alphabetically; can be combined with individually listed files
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
 - `--lang CODE` - Language code for transcription (default: en)
-- `--force` - Reprocess files even if `alexandria_dataset_<name>.zip` already exists (default: skip)
+- `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip)
 - `--skip-disk-check`: bypass batch disk-space admission checks without verifying capacity.
 
 ### Source-Guided Mode (Optional)
@@ -204,7 +204,7 @@ The batch processor will:
 
 The batch processor supports **two layers of resume**:
 
-**1. File-level skip** — Files whose output zip (`alexandria_dataset_<name>.zip`) already exists are skipped on subsequent runs.
+**1. File-level skip.** Files whose output zip (`alexandria_dataset_<name>_<id>.zip`) already exists are skipped on subsequent runs.
 
 **2. Mid-file resume** — If a file was interrupted mid-annotation (by Ctrl+C or a crash), the batch processor passes `--resume` to the preparer automatically. The preparer reads its checkpoint and continues from the last completed segment.
 
@@ -308,16 +308,16 @@ app/env/bin/python alexandria_batch_processor.py \
 ## Output Files
 
 For each input file, the batch processor creates:
-- `alexandria_dataset_<filename>.zip` - Annotated dataset
-- Automatically renamed from `alexandria_dataset.zip` to avoid conflicts
+- `alexandria_dataset_<name>_<id>.zip` is the annotated dataset
+- The name changes automatically from `alexandria_dataset.zip` to avoid conflicts. `<id>` is 12 characters computed from the full path of the audio file. If you move or rename the audio file, the batch processor treats it as a new file.
 
 Example:
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## Logging
@@ -346,7 +346,7 @@ Example:
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -450,8 +450,8 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Supported formats: `.wav`, `.flac`, `.ogg` (natively via soundfile/libsndfile)
-- `.mp3` and `.m4a` are not reliably supported — convert to `.wav` first: `ffmpeg -i input.mp3 output.wav`
+- Supported formats: `.wav`, `.mp3`, `.flac`, `.ogg` (natively via soundfile/libsndfile)
+- `.m4a` is not supported. The preparer stops with "Invalid audio file". Convert it to `.wav` first: `ffmpeg -i input.m4a output.wav`
 
 ### Model Not Found
 ```
@@ -494,7 +494,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Files are picked up alphabetically. Supported formats: `.wav .flac .ogg` — these are natively supported by soundfile/libsndfile. Convert `.mp3` or `.m4a` files to `.wav` first (e.g., `ffmpeg -i input.mp3 output.wav`).
+Files are picked up alphabetically. Supported formats: `.wav .mp3 .flac .ogg`. soundfile/libsndfile reads these natively. The scan also picks up `.m4a` files, but the preparer refuses them. Convert them to `.wav` first (for example, `ffmpeg -i input.m4a output.wav`) and move the `.m4a` files out of the folder.
 
 You can also mix a folder with individually listed files:
 ```bash

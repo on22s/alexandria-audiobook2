@@ -4,7 +4,7 @@
 
 Empieza por los logs. Casi siempre nombran el problema:
 
-- la **línea de actividad** bajo el botón Generate de la pestaña Script: qué espera una ejecución, el
+- la **línea de actividad** bajo el botón **Generar guion anotado** de la pestaña **2. Guion**: qué espera una ejecución, el
   intento y el tiempo restante;
 - `logs/api/<task>-latest.log`: el log completo de cada tarea en segundo plano (por ejemplo
   `logs/api/audio-latest.log`);
@@ -90,10 +90,10 @@ siempre seguro para tu VRAM. Cuenta el prompt, la respuesta y el presupuesto de 
 Lee la línea de actividad: nombra el paso, la unidad, el intento y qué está esperando (el
 modelo, un backoff por límite de tasa, un reintento).
 
-- Si no dice nada desde hace minutos, el servidor ha dejado de responder: pruébalo desde Setup.
-- Una ejecución pausada por **When retries run out → pause** espera a que hagas clic en Resume.
+- Si no dice nada desde hace minutos, el servidor ha dejado de responder: pruébalo desde **Configuración**.
+- Una ejecución pausada por **Cuando se agotan los reintentos** → **Pausar y esperar** espera a que hagas clic en **Reanudar**.
 
-### Pause está en gris
+### Pausar está en gris
 
 En Windows la app no puede suspender el proceso worker, así que Pausar está desactivado ahí. Cancelar y
 **Reanudar la ejecución fallida** siguen funcionando.
@@ -145,10 +145,10 @@ la respuesta.
 
 ### No se encuentra un adaptador LoRA
 
-- Comprueba que el entrenamiento terminó (pestaña Training).
+- Comprueba que el entrenamiento terminó (pestaña **Entrenamiento**).
 - Las rutas de adaptador son relativas a la carpeta del proyecto: comprueba que existe
   `lora_models/<adapter_id>`.
-- Refresca la lista de adaptadores en la pestaña Voices.
+- Refresca la lista de adaptadores en la pestaña **3. Voces**.
 
 ### Una voz entrenada nunca deja de hablar
 

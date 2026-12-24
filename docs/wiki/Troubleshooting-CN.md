@@ -58,8 +58,8 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 读活动行：它写明步骤、单元、第几次尝试，以及在等什么（模型、限流退避、重试）。
 
-- 如果几分钟都没有变化，服务器已停止回应——在 Setup 里测试它。
-- 被 **When retries run out → pause** 暂停的运行在等你点击 Resume。
+- 如果几分钟都没有变化，服务器已停止回应——在**设置**里测试它。
+- 被**重试用尽时** → **暂停并等待我**暂停的运行在等你点击**恢复**。
 
 ### Pause 是灰的
 

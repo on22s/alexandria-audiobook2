@@ -11,29 +11,29 @@ muestra antes de confirmarla.
 - Quieres construir un conjunto de datos en varias sesiones.
 - Quieres oír cómo cambian la voz distintas combinaciones de emoción y texto.
 
-También es lo que abre el botón **Build New Dataset** de la pestaña Training.
+También es lo que abre el botón **Crear un conjunto nuevo** de la pestaña **Entrenamiento**.
 
 ## Flujo de trabajo
 
 ### 1. Crea un proyecto
 
-Haz clic en **New Dataset** e introduce un nombre. Esto crea un espacio de trabajo en `dataset_builder/` que
+Haz clic en **Nuevo conjunto** e introduce un nombre. Esto crea un espacio de trabajo en `dataset_builder/` que
 se conserva entre sesiones.
 
 ### 2. Describe la voz
 
-- **Root Voice Description** — la identidad de la voz; por ejemplo, "A warm, deep male narrator
+- **Descripción de voz raíz** — la identidad de la voz; por ejemplo, "A warm, deep male narrator
   with a calm baritone". La [Referencia de voces](Voice-Reference-ES.md) explica qué palabras funcionan.
-- **Global Seed** — opcional, para una generación reproducible; déjalo vacío para aleatoria.
+- **Semilla global** — opcional, para una generación reproducible; déjalo vacío para aleatoria.
 
 ### 3. Añade muestras
 
-Haz clic en **Add Row** por cada muestra. Cada fila tiene:
+Haz clic en **Añadir fila** por cada muestra. Cada fila tiene:
 
 | campo | significado |
 |---|---|
-| **Text** | lo que se dice en esta muestra |
-| **Emotion** | una indicación de estilo añadida a la descripción de la voz ("cheerful", "tense whisper", "barking orders") |
+| **Texto** | lo que se dice en esta muestra |
+| **Emoción / Estilo** | una indicación de estilo añadida a la descripción de la voz ("cheerful", "tense whisper", "barking orders") |
 
 La emoción es solo un prompt para **generar** el audio con VoiceDesign; no se guarda como
 etiqueta de entrenamiento. (Si en cambio preparas grabaciones reales, consulta la
@@ -48,10 +48,10 @@ Consejos:
 
 ### 4. Genera y escucha
 
-- **Generate** en una fila: renderiza solo esa muestra.
-- **Generate Pending**: renderiza todas las muestras que aún no tienen audio.
-- **Regen All**: vuelve a renderizar todas las muestras.
-- **Cancel**: detiene un lote en ejecución; las muestras terminadas se conservan.
+- **Generar** en una fila: renderiza solo esa muestra.
+- **Generar pendientes**: renderiza todas las muestras que aún no tienen audio.
+- **Regenerar todo**: vuelve a renderizar todas las muestras.
+- **Cancelar**: detiene un lote en ejecución; las muestras terminadas se conservan.
 
 Escucha cada muestra y regenera las que no suenen bien, ajustando la emoción o la
 descripción de la voz según haga falta.
@@ -62,10 +62,10 @@ Cuando todas las muestras suenen bien:
 
 1. Elige la **muestra de referencia**. Se convierte en `ref.wav`, el embedding de hablante usado en
    el entrenamiento: elige una línea clara y representativa, normalmente un pasaje neutro largo.
-2. Haz clic en **Save as Training Dataset**. El proyecto se copia a `lora_datasets/` y aparece en
-   la pestaña Training.
+2. Haz clic en **Guardar como conjunto de entrenamiento**. El proyecto se copia a `lora_datasets/` y aparece en
+   la pestaña **Entrenamiento**.
 
-También puedes **Import / Export JSON** para mover las filas de un proyecto entre máquinas.
+También puedes usar **Importar JSON** y **Exportar JSON** para mover las filas de un proyecto entre máquinas.
 
 ## Dónde se guardan los proyectos
 

@@ -165,7 +165,7 @@ the loss; only listening, or the stop check, catches it.
 
 ## Training
 
-1. Click **Start Training** in the Training tab.
+1. In the Training tab, enter an **Adapter Name**, select your **Dataset**, and click **Start Training**.
 2. The app unloads its TTS models to free the GPU.
 3. Training runs as a separate process with a live log: epoch, loss, learning rate and time
    left.

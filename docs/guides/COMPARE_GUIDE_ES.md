@@ -126,7 +126,8 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-Luego escribe tu elección (`a`, `k`, `e`, `s` o `q`) directamente en el prompt `>`.
+Luego escribe tu elección (`a`, `m`, `k`, `e`, `s`, `u` o `q`) directamente en el prompt `>`. `m` aparece solo cuando
+se puede combinar. `u` deshace tu última elección.
 
 ## Uso
 
@@ -371,7 +372,7 @@ python alexandria_compare.py \
 
 El JSONL corregido se escribe por defecto en `metadata_corrected.jsonl` (junto al
 JSONL de entrada). Las entradas en las que elegiste `[k]` conservar o que se aprobaron automáticamente quedan
-sin cambios. Solo las entradas de `[a]` aceptar y `[e]` editar tienen un texto distinto.
+sin cambios. Solo las entradas de `[a]` aceptar, `[m]` combinar y `[e]` editar tienen un texto distinto.
 
 Puedes indicar otra ruta de salida:
 ```bash
@@ -384,7 +385,7 @@ python alexandria_compare.py \
 ## Ajuste del umbral
 
 El umbral por defecto de `0.90` significa que las entradas en las que ≥ 90 % de las palabras coinciden con el
-original se aprueban en silencio. Bájalo para ver más entradas:
+original se aprueban en silencio. Súbelo para ver más entradas:
 
 ```bash
 # See everything with less than 95% match

@@ -124,7 +124,8 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-Then type your choice (`a`, `k`, `e`, `s`, or `q`) directly at the `>` prompt.
+Then type your choice (`a`, `m`, `k`, `e`, `s`, `u`, or `q`) directly at the `>` prompt. `m` appears only when a
+merge is possible. `u` takes back your last choice.
 
 ## Usage
 
@@ -370,7 +371,7 @@ python alexandria_compare.py \
 
 The corrected JSONL is written to `metadata_corrected.jsonl` by default (next to
 the input JSONL). Entries where you chose `[k]` keep or were auto-approved are
-unchanged. Only `[a]` accept and `[e]` edit entries have different text.
+unchanged. Only `[a]` accept, `[m]` merge, and `[e]` edit entries have different text.
 
 You can specify a different output path:
 ```bash
@@ -383,7 +384,7 @@ python alexandria_compare.py \
 ## Threshold Tuning
 
 The default threshold of `0.90` means entries where ≥ 90 % of words match the
-original are silently approved. Lower it to see more entries:
+original are silently approved. Raise it to see more entries:
 
 ```bash
 # See everything with less than 95% match

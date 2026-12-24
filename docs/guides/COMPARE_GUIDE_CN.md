@@ -111,7 +111,7 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-然后在 `>` 提示符处直接输入你的选择（`a`、`k`、`e`、`s` 或 `q`）。
+然后在 `>` 提示符处直接输入你的选择（`a`、`m`、`k`、`e`、`s`、`u` 或 `q`）。只有可以合并时才会出现 `m`；`u` 撤销上一次选择。
 
 ## 用法
 
@@ -314,7 +314,7 @@ python alexandria_compare.py \
 
 ## 输出
 
-修正后的 JSONL 默认写到 `metadata_corrected.jsonl`（就在输入 JSONL 旁边）。你选了 `[k]` 保留的条目和被自动通过的条目保持不变。只有 `[a]` 接受和 `[e]` 编辑的条目文本不同。
+修正后的 JSONL 默认写到 `metadata_corrected.jsonl`（就在输入 JSONL 旁边）。你选了 `[k]` 保留的条目和被自动通过的条目保持不变。只有 `[a]` 接受、`[m]` 合并和 `[e]` 编辑的条目文本不同。
 
 你可以指定别的输出路径：
 ```bash
@@ -326,7 +326,7 @@ python alexandria_compare.py \
 
 ## 阈值调整
 
-默认阈值 `0.90` 意味着与原文有 ≥ 90% 的词匹配的条目会被静默通过。想看到更多条目就把它调低：
+默认阈值 `0.90` 意味着与原文有 ≥ 90% 的词匹配的条目会被静默通过。想看到更多条目就把它调高：
 
 ```bash
 # See everything with less than 95% match

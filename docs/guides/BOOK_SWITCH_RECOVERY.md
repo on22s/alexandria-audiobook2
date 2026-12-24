@@ -198,7 +198,8 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | Keeps the book's files exactly as they are now, even though they do not match the journal. The working folder and the journal are moved aside, nothing is deleted, and the book opens. Use it after `inspect` shows the current files are the ones you want. |
 | `migrate-legacy --trust-journal-hashes` | For a journal from an older version of the app (v1), which recorded each file's hash but not its identity. With the flag, a file holding the hash its phase recorded is trusted. When every file matches, the working folder and the old journal are moved into `.book-switch-migration-<hash>-<nonce>/` and the book opens. A save interrupted mid-publish matches neither state: each mismatched file is listed and nothing moves. |
 
-Common options: `--json` prints one JSON object, `--data-dir DIR` names the
+Common options go before the command, for example
+`python app/book_state_recovery.py --json inspect`. `--json` prints one JSON object, `--data-dir DIR` names the
 data folder (by default the app's own: `ALEXANDRIA_DATA_DIR`, else the
 Alexandria folder), and `--wait SECONDS` waits for another book operation to
 finish. Without `--wait`, a busy app is reported at once instead of hanging.

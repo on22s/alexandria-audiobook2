@@ -30,7 +30,7 @@ horas de trabajo. Los factores decisivos son la **VRAM**, **CUDA** y el **tiempo
 | **El modelo necesita > 16 GB de VRAM** | La 9070 XT te limita a ~16 GB. Los modelos más grandes o el contexto largo no cargan. | A6000 (48 GB), $0.35/h |
 | **Código solo para CUDA** | Tu tarjeta es ROCm. Cualquier cosa que asuma kernels CUDA (algunas compilaciones de `xformers`/`triton`/`sageattention`/`flash-attn`, la mayoría de los wheels ML de upstream) no se ejecutará. | A6000 / L40 |
 | **Necesitas recuperar tu escritorio** | El trabajo local con LLM ocupa la GPU; el bloqueo global de GPU bloquea cualquier otra tarea de la app. | A6000 |
-| **Generación de personas con el endpoint Gemma medido** | La A100 completó la cohorte de descubrimiento/compilación de producción 2,27× más rápido. | A100 80 GB |
+| **Generación de personas con el endpoint Gemma medido** | La A100 completó la cohorte de descubrimiento/compilación de producción 2.27× más rápido. | A100 80 GB |
 | **Una carga de trabajo que realmente se quedó sin memoria (OOM) en local** | La A100 medida fue más lenta para todas las etapas de TTS y Voice Lab probadas, incluido el entrenamiento LoRA. Úsala solo cuando el bloqueo sea la capacidad, no una velocidad supuesta. | Dimensiona para la necesidad de VRAM observada |
 
 ## 3. NO uses Thunder para

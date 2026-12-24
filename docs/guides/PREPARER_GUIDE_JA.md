@@ -237,7 +237,7 @@ python alexandria_preparer_rocm_compatible.py \
 
 ### 必須
 
-- `--audio PATH` — 入力の音声ファイル（.wav、.mp3、.m4a、.flac、.ogg）
+- `--audio PATH` — 入力の音声ファイル（.wav、.mp3、.flac、.ogg）。`.m4a` は先に `.wav` へ変換します
 - `--model PATH` — 主経路の GGUF モデルのパス（必須）
 
 ### 任意

@@ -197,7 +197,8 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | Conserva los archivos del libro exactamente como están ahora, aunque no coincidan con el diario. La carpeta de trabajo y el diario se apartan, no se borra nada y el libro se abre. Úsalo después de que `inspect` muestre que los archivos actuales son los que quieres. |
 | `migrate-legacy --trust-journal-hashes` | Para un diario de una versión anterior de la app (v1), que registraba el hash de cada archivo pero no su identidad. Con el flag, se confía en un archivo que contiene el hash registrado por su fase. Cuando todos los archivos coinciden, la carpeta de trabajo y el diario antiguo se mueven a `.book-switch-migration-<hash>-<nonce>/` y el libro se abre. Un guardado interrumpido a mitad de publicación no coincide con ninguno de los dos estados: cada archivo no coincidente se lista y no se mueve nada. |
 
-Opciones comunes: `--json` imprime un solo objeto JSON, `--data-dir DIR` nombra la
+Las opciones comunes van antes del comando, por ejemplo
+`python app/book_state_recovery.py --json inspect`. `--json` imprime un solo objeto JSON, `--data-dir DIR` nombra la
 carpeta de datos (por defecto la de la propia app: `ALEXANDRIA_DATA_DIR`, si no, la
 carpeta de Alexandria), y `--wait SECONDS` espera a que termine otra operación del libro.
 Sin `--wait`, una app ocupada se informa de inmediato en lugar de quedarse colgada.

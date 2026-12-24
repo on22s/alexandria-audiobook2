@@ -64,11 +64,11 @@ Cómo funciona:
 
 Desactivar la división por ratio de longitud sigue respetando los topes de memoria/manuales de elementos y los límites de semilla.
 
-| ajuste (Setup) | por defecto | significado |
+| ajuste (Configuración) | por defecto | significado |
 |---|---|---|
 | Subdivisión de lotes | activado | divide los lotes por longitud |
-| Min Sub-batch Size | 4 | mínimo antes de una división por ratio de longitud; los topes y las semillas pueden dividir grupos más pequeños |
-| Length Ratio | 5 | el ratio máximo permitido entre el más largo y el más corto |
+| Tamaño mínimo del sublote | 4 | mínimo antes de una división por ratio de longitud; los topes y las semillas pueden dividir grupos más pequeños |
+| Relación de longitud | 5 | el ratio máximo permitido entre el más largo y el más corto |
 
 **Ejemplo:** con ratio 5, textos de 10, 15, 20, 50, 55 y 200 caracteres se dividen en [10, 15,
 20], [50, 55] y [200], porque 200 es más de 5 × 10.
@@ -81,7 +81,7 @@ llegan a unos 7.3, 9.6 y 11.8 GB).
 
 | ajuste | qué hace |
 |---|---|
-| TTS Mode | `local` es necesario para el renderizado por lotes |
+| Modo de TTS | `local` es necesario para el renderizado por lotes |
 | Trabajadores en paralelo | el tamaño de lote para el renderizado local; Configuración automática fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
 | Máx. de elementos por lote | un tope de líneas por lote |
 | Compilar el códec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |

@@ -115,7 +115,7 @@ app/env/bin/python alexandria_compare.py \
   --source /path/to/original.txt
 ```
 
-そして `>` のプロンプトで、選んだキー（`a`、`k`、`e`、`s`、`q`）を直接入力します。
+そして `>` のプロンプトで、選んだキー（`a`、`m`、`k`、`e`、`s`、`u`、`q`）を直接入力します。`m` はマージできるときだけ表示されます。`u` は直前の選択を取り消します。
 
 ## 使い方
 
@@ -327,7 +327,7 @@ python alexandria_compare.py \
 
 ## 出力
 
-修正済みの JSONL は既定で `metadata_corrected.jsonl` に書き出されます（入力 JSONL の隣）。`[k]` で保持した項目と自動承認された項目は変更されません。テキストが変わるのは `[a]` accept と `[e]` edit の項目だけです。
+修正済みの JSONL は既定で `metadata_corrected.jsonl` に書き出されます（入力 JSONL の隣）。`[k]` で保持した項目と自動承認された項目は変更されません。テキストが変わるのは `[a]` accept、`[m]` merge、`[e]` edit の項目だけです。
 
 出力先は別に指定できます。
 
@@ -340,7 +340,7 @@ python alexandria_compare.py \
 
 ## しきい値の調整
 
-既定のしきい値 `0.90` は、単語の 90% 以上が元のテキストと一致する項目を黙って承認するという意味です。下げるとより多くの項目を確認できます。
+既定のしきい値 `0.90` は、単語の 90% 以上が元のテキストと一致する項目を黙って承認するという意味です。上げるとより多くの項目を確認できます。
 
 ```bash
 # See everything with less than 95% match

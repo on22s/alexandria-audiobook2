@@ -476,7 +476,7 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 - Línea de tiempo de estilo por hablante: puntos de cambio a partir de una línea dada, cada uno con un nuevo
   estilo de personaje, sobre el ancla de identidad constante.
 - **Usar una sola voz para todo el libro** (en **Avanzado: narrador, personalidades, sugerencias y voz para todo el libro**): elige un hablante cuya voz ya configuraste, revisa la vista previa y aplícala a todo el libro.
-- **Limpieza de audio de referencia de clonación** (en el diálogo de importación de clonación): ajusta **Ganancia de limpieza (1.0 = sin cambios)** o marca **Eliminar el desplazamiento de CC**, haz clic en **Preparar candidato limpio**, escucha **Audio original** y **Candidato** y haz clic en **Aceptar el candidato limpio** para importarlo.
+- Limpieza del audio de referencia de un clon (en el diálogo de importación de clonación): ajusta **Ganancia de limpieza (1.0 = sin cambios)** o marca **Eliminar el desplazamiento de CC**, haz clic en **Preparar candidato limpio**, escucha **Audio original** y **Candidato** y haz clic en **Aceptar el candidato limpio** para importarlo.
 - **Reparto de la serie**: **Nuevo**, **Guardar en reparto**, **Aplicar reparto**, **Aplicar a varios libros**.
 
 ### 4 · Editor

@@ -10,27 +10,27 @@ Dataset 页让你一次一个样本地构建 LoRA 训练数据集，并在定稿
 - 你想分多次会话构建数据集。
 - 你想听不同的情绪与文本组合如何改变声音。
 
-Training 页的 **Build New Dataset** 按钮打开的也是它。
+**训练**页的 **构建新数据集** 按钮打开的也是它。
 
 ## 流程
 
 ### 1. 创建项目
 
-点击 **New Dataset** 并输入名称。这会在 `dataset_builder/` 下创建一个工作区，跨会话保留。
+点击 **新建数据集** 并输入名称。这会在 `dataset_builder/` 下创建一个工作区，跨会话保留。
 
 ### 2. 描述声音
 
-- **Root Voice Description**——声音的身份，例如 "A warm, deep male narrator with a calm baritone"。哪些词有效，见[声音参考](Voice-Reference-CN.md)。
-- **Global Seed**——可选，用于可复现的生成；留空则随机。
+- **根声音描述**——声音的身份，例如 "A warm, deep male narrator with a calm baritone"。哪些词有效，见[声音参考](Voice-Reference-CN.md)。
+- **全局种子**——可选，用于可复现的生成；留空则随机。
 
 ### 3. 添加样本
 
-点击 **Add Row** 添加每个样本。每行包含：
+点击 **添加行** 添加每个样本。每行包含：
 
 | 字段 | 含义 |
 |---|---|
-| **Text** | 这个样本读出的内容 |
-| **Emotion** | 加到声音描述上的风格指示（"cheerful"、"tense whisper"、"barking orders"） |
+| **文本** | 这个样本读出的内容 |
+| **情绪 / 风格** | 加到声音描述上的风格指示（"cheerful"、"tense whisper"、"barking orders"） |
 
 Emotion 只是用 VoiceDesign **生成**音频时的提示，不会存成训练标签。（如果你准备的是真实录音，见[训练指南](Training-Guide-CN.md#方式-2-上传真实录音-zip)。）
 
@@ -43,10 +43,10 @@ Emotion 只是用 VoiceDesign **生成**音频时的提示，不会存成训练�
 
 ### 4. 生成并试听
 
-- 某行的 **Generate**——只渲染该样本。
-- **Generate Pending**——渲染所有还没有音频的样本。
-- **Regen All**——重新渲染所有样本。
-- **Cancel**——停止正在运行的批次；已完成的样本会保留。
+- 某行的 **生成**——只渲染该样本。
+- **生成待处理样本**——渲染所有还没有音频的样本。
+- **全部重新生成**——重新渲染所有样本。
+- **取消**——停止正在运行的批次；已完成的样本会保留。
 
 试听每个样本，重新生成听起来不对的样本，并按需调整情绪或声音描述。
 
@@ -55,9 +55,9 @@ Emotion 只是用 VoiceDesign **生成**音频时的提示，不会存成训练�
 当每个样本都听起来正确时：
 
 1. 选择**参考样本**。它会成为 `ref.wav`，即训练时使用的说话人嵌入——挑一句清晰、有代表性的行，通常是较长的平静段落。
-2. 点击 **Save as Training Dataset**。项目会被复制到 `lora_datasets/`，并出现在 Training 页。
+2. 点击 **保存为训练数据集**。项目会被复制到 `lora_datasets/`，并出现在**训练**页。
 
-你也可以用 **Import / Export JSON** 在机器之间迁移项目的行。
+你也可以用**导入 JSON** 和**导出 JSON** 在机器之间迁移项目的行。
 
 ## 项目保存在哪里
 

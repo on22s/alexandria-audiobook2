@@ -20,7 +20,7 @@ Los recuentos de tokens usan la estimación conservadora por caracteres que ya e
 
 ## Configuraciones existentes
 
-Nada cambia para una configuración existente hasta que se define un límite de perfil. Baseline Response Tokens sigue siendo un presupuesto inicial, no un tope: los reintentos por truncamiento aún escalan por encima de él hasta el techo propio de cada tarea (16384, o el valor base si es mayor, para tres pasadas; 32768 para review), de modo que un modelo de razonamiento no se corta en el valor base. Define un Output ceiling de perfil para limitar un modelo; la comprobación de contexto combinado sigue aplicándose.
+Nada cambia para una configuración existente hasta que se define un límite de perfil. **Tokens de respuesta de referencia** sigue siendo un presupuesto inicial, no un tope: los reintentos por truncamiento aún escalan por encima de él hasta el techo propio de cada tarea (16384, o el valor base si es mayor, para tres pasadas; 32768 para review), de modo que un modelo de razonamiento no se corta en el valor base. Define un **Techo de salida** de perfil para limitar un modelo; la comprobación de contexto combinado sigue aplicándose.
 
 No se impone ningún techo global de entrada nuevo a las configuraciones existentes: su valor ausente/vacío conserva la comprobación basada en el contexto. Un techo de entrada de perfil vacío hereda el global en tiempo de ejecución sin cambiar los ajustes guardados del perfil. El transporte manual aplica los mismos límites declarados antes de presentar una solicitud para copiarla. La conmutación por error usa los límites del perfil secundario en lugar de ampliarlos al presupuesto del modelo primario.
 

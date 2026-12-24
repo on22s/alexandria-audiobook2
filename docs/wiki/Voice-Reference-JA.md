@@ -8,7 +8,7 @@ VoiceDesign の `description` 欄は声そのものを、行の `instruct` 欄�
 
 | 入力欄 | 書く内容 | 例 |
 |---|---|---|
-| **説明** / **ルート音声説明**（`description`） | 声域、音色、質感など声そのものの固定的な特徴 | `female mezzo-soprano, silky even tone, soft rounded edges, gentle clarity` |
+| **説明** / **ルートの声の説明**（`description`） | 声域、音色、質感など声そのものの固定的な特徴 | `female mezzo-soprano, silky even tone, soft rounded edges, gentle clarity` |
 | **演技** / `instruct`（行ごと） | その行だけの感情、話し方、勢い | `Sharp whispered warning, urgent and hushed.` |
 
 英語の語句はモデルに直接渡す表現としてそのまま示しています。`description` に場面・行動・テンポまで混ぜると、声の同一性と演技がぶつかって声が安定しなくなります。
@@ -66,4 +66,4 @@ VoiceDesign モデルでの比較テスト（Round 1・Round 2・Bright Tenor �
 
 ## 完全な語彙表と実験データ
 
-[英語の Voice reference](Voice-Reference.md)には、Part 1 の全 7 セクションの語彙表（音色・感情・配信ペース・業界アーキタイプ・録音現場用語・拡張語彙・声種分類）と、Part 2 の全実験テーブル（Round 1、Round 2、Bright Tenor 検証、語別マッピング）がすべて掲載されています。
+[英語の Voice reference](Voice-Reference.md)には、Part 1 の全 7 セクションの語彙表（音色・感情・話し方とペース・業界アーキタイプ・録音現場用語・拡張語彙・声種分類）と、Part 2 の全実験テーブル（Round 1、Round 2、Bright Tenor 検証、語別マッピング）がすべて掲載されています。

@@ -101,7 +101,7 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | 本のファイルがジャーナルと一致しなくても、現在のまま保持します。作業フォルダーとジャーナルは退避され、何も削除されず、本は開きます。`inspect` で現在のファイルが望むものだと確認した後に使います。 |
 | `migrate-legacy --trust-journal-hashes` | 旧バージョンのアプリのジャーナル（v1）用です。v1 は各ファイルのハッシュを記録しますが同一性は記録しません。このフラグを付けると、そのフェーズが記録したハッシュを持つファイルが信頼されます。すべてのファイルが一致すると、作業フォルダーと旧ジャーナルは `.book-switch-migration-<hash>-<nonce>/` に移動され、本は開きます。公開の途中で中断した保存はどちらの状態にも一致せず、一致しない各ファイルが一覧表示され、何も移動しません。 |
 
-共通オプション：`--json` は 1 つの JSON オブジェクトを出力し、`--data-dir DIR` はデータフォルダーを指定し（既定はアプリ自身のフォルダー：`ALEXANDRIA_DATA_DIR`、なければ Alexandria フォルダー）、`--wait SECONDS` は別の本の操作が終わるまで待ちます。`--wait` を付けない場合、ビジーなアプリはハングせずにすぐ報告されます。
+共通オプションはコマンドの前に書きます（例：`python app/book_state_recovery.py --json inspect`）。`--json` は 1 つの JSON オブジェクトを出力し、`--data-dir DIR` はデータフォルダーを指定し（既定はアプリ自身のフォルダー：`ALEXANDRIA_DATA_DIR`、なければ Alexandria フォルダー）、`--wait SECONDS` は別の本の操作が終わるまで待ちます。`--wait` を付けない場合、ビジーなアプリはハングせずにすぐ報告されます。
 
 | 終了コード | 意味 |
 |---|---|
