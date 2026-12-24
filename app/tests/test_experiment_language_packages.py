@@ -62,6 +62,39 @@ class RequirementFilesTest(unittest.TestCase):
         self.assertEqual(PACKAGES - {"pyopenjtalk"}, asked)
         self.assertEqual(set(), asked - pins.keys())
 
+    def test_experiments_and_preparer_pins_support_python_314_and_stay_aligned(self):
+        from packaging.requirements import Requirement
+        root = APP.parent
+
+        def resolved(path, python):
+            env = {"python_version": python, "python_full_version": f"{python}.0",
+                   "sys_platform": "linux", "platform_system": "Linux",
+                   "platform_machine": "x86_64", "os_name": "posix"}
+            out = {}
+            for line in path.read_text(encoding="utf-8").splitlines():
+                text = line.partition(" #")[0].strip()
+                if not text or text.startswith(("#", "-")):
+                    continue
+                req = Requirement(text)
+                if not req.marker or req.marker.evaluate(env):
+                    out[re.sub(r"[-_.]+", "-", req.name).lower()] = str(req.specifier)
+            return out
+
+        for python, scipy_v, sklearn_v in (("3.10", "==1.15.3", "==1.7.2"),
+                                           ("3.12", "==1.15.3", "==1.7.2"),
+                                           ("3.13", "==1.15.3", "==1.7.2"),
+                                           ("3.14", "==1.18.1", "==1.10.0")):
+            with self.subTest(python=python):
+                exp = resolved(APP / "requirements-experiments.txt", python)
+                prep = resolved(root / "requirements-preparer.txt", python)
+                self.assertEqual(scipy_v, exp["scipy"])
+                self.assertEqual(sklearn_v, exp["scikit-learn"])
+                self.assertEqual("==6.3", exp["silero-vad"])
+                self.assertEqual("==6.3", prep["silero-vad"])
+                self.assertEqual("==0.14.0", prep["soundfile"])
+                self.assertEqual("==4.15.0", prep["beautifulsoup4"])
+                self.assertEqual("==3.2.1", prep["intervaltree"])
+
 
 class MissingPackageTest(unittest.TestCase):
     def assert_names_the_install(self, text, package):

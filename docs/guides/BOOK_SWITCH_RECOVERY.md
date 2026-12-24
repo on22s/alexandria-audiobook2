@@ -3,7 +3,7 @@
 # Interrupted book saves and switches
 
 Loading a saved book, or saving the active one, replaces several files at once:
-the script, the voice settings, chapter files and so on. The app does this as a
+the script, the voice settings, the chunk file and so on. The app does this as a
 journaled transaction so that a crash, power loss or full disk can never leave
 a book half-old and half-new. This guide covers what happens after such an
 interruption, and what to do when the app cannot finish the job by itself.
@@ -12,8 +12,8 @@ interruption, and what to do when the app cannot finish the job by itself.
 
 Before every book operation that reads or changes the book, the app looks for
 an interrupted switch: a journal named `.active_book_transaction.json` in the
-data folder, with its working folder `.book-switch-<id>/` beside it. (The Home
-page's status reading is the exception: it does not recover, so it can show a
+data folder, with its working folder `.book-switch-<id>/` beside it. (The **Workspace**
+status reading is the exception: it does not recover, so it can show a
 switch that `finish` would still complete.)
 
 - **Recovery finishes or rolls back the switch** when every file is where the
@@ -28,11 +28,11 @@ switch that `finish` would still complete.)
   when a book file itself changed, a folder was swapped, or the journal is
   damaged. The app will not guess which version is right.
 
-When a book cannot open for this reason, the Home page names the commands
+When a book cannot open for this reason, **Workspace** names the commands
 below, in the order to try them: `inspect`, then `finish`, and only if `finish`
 refuses, `quarantine --accept-current-files`.
 
-## When the Home page says the record is damaged
+## When Workspace says the record is damaged
 
 The journal is the app's own record of a change that was under way. When that
 file is empty, cut off or not readable as a journal, nobody can tell from it
@@ -57,7 +57,7 @@ no terminal for these steps:
    Say that the journal is damaged, and what Alexandria was doing when it
    stopped. An issue is public: do not attach your book, or the copied folder.
 
-If the Home page says instead that a **newer version** was stopped, click
+If **Workspace** says instead that a **newer version** was stopped, click
 **Update** in Pinokio, or run `git pull` in the Alexandria folder, and start
 Alexandria again. The newer version can read its own record. If it says that
 Alexandria **can't read its data folder**, close programs that use the folder,
@@ -108,7 +108,7 @@ the one that handles that case.
   `.active_book_transaction.json.new-<id>`. Every book file is untouched.
 - Next open: nothing to undo, so the book opens as it was. `inspect` lists the
   folder under `orphaned_staging` and the half-written file under
-  `journal_temporaries`; the Home page shows their count and size. Nothing is
+  `journal_temporaries`; **Workspace** shows their count and size. Nothing is
   deleted for you. [`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - You: once you are sure no switch is running, delete them by hand if you want
   the space back.
@@ -241,7 +241,8 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | Keeps the book's files exactly as they are now, even though they do not match the journal. The working folder and the journal are moved aside, nothing is deleted, and the book opens. Use it after `inspect` shows the current files are the ones you want. |
 | `migrate-legacy --trust-journal-hashes` | For a journal from an older version of the app (v1), which recorded each file's hash but not its identity. With the flag, a file holding the hash its phase recorded is trusted. When every file matches, the working folder and the old journal are moved into `.book-switch-migration-<hash>-<nonce>/` and the book opens. A save interrupted mid-publish matches neither state: each mismatched file is listed and nothing moves. |
 
-Common options: `--json` prints one JSON object, `--data-dir DIR` names the
+Common options go before the command, for example
+`python app/book_state_recovery.py --json inspect`. `--json` prints one JSON object, `--data-dir DIR` names the
 data folder (by default the app's own: `ALEXANDRIA_DATA_DIR`, else the
 Alexandria folder), and `--wait SECONDS` waits for another book operation to
 finish. Without `--wait`, a busy app is reported at once instead of hanging.

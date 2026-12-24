@@ -31,7 +31,7 @@ Click **Add Row** for each sample. Each row has:
 | field | meaning |
 |---|---|
 | **Text** | what is spoken in this sample |
-| **Emotion** | a style direction added to the voice description ("cheerful", "tense whisper", "barking orders") |
+| **Emotion / Style** | a style direction added to the voice description ("cheerful", "tense whisper", "barking orders") |
 
 The emotion is only a prompt for **generating** the audio with VoiceDesign; it is not stored as
 a training label. (If you are preparing real recordings instead, see the

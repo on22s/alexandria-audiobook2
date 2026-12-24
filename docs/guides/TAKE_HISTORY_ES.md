@@ -2,8 +2,8 @@
 
 # Historial de tomas
 
-En el Inspector del Editor, abre **Automatic take history**, elige **Refresh setting**
-y luego **Turn on**. El ajuste del proyecto está desactivado por defecto y se aplica a la
+En el Inspector del Editor, abre **Historial automático de tomas**, elige **Actualizar ajuste**
+y luego **Activar**. El ajuste del proyecto está desactivado por defecto y se aplica a la
 regeneración futura. Puedes cambiarlo sin seleccionar una línea.
 
 Con él activado, la interpretación anterior seleccionada se conserva antes de que se genere
@@ -17,11 +17,11 @@ del proyecto también incluye generaciones anteriores del libro. Escuchar no sel
 instantánea como audio actual.
 
 En hosts Linux compatibles, una instantánea con evidencia de publicación registrada para el
-libro y la línea actuales ofrece **Check & restore**. Guarda las ediciones pendientes antes de usarla.
+libro y la línea actuales ofrece **Comprobar y restaurar**. Guarda las ediciones pendientes antes de usarla.
 La tarea de audio comprueba las entradas originales, la voz y la semilla, los ajustes del
 modelo, la pronunciación, las ventanas de síntesis, las dependencias de ejecución nativas y los bytes
 guardados reales. La comprobación puede cargar el modelo de voz nativo; no sintetiza audio nuevo.
-Usa **Cancel audio task** para solicitar la cancelación y espera a que la tarea termine.
+Usa **Cancelar tarea de audio** para solicitar la cancelación y espera a que la tarea termine.
 
 Una restauración correcta selecciona los bytes codificados originales, el número de toma y la revisión
 del artefacto, conservando sus recibos de generación. Mantiene en el historial la toma que reemplaza incluso cuando el historial automático está desactivado. No reescribe las palabras, el hablante

@@ -3,7 +3,7 @@
 # Guardados y cambios de libro interrumpidos
 
 Cargar un libro guardado, o guardar el activo, reemplaza varios archivos a la vez:
-el guion, los ajustes de voz, los archivos de capítulo, etc. La app hace esto como una transacción con diario (journal) para que un fallo, un corte de energía o un disco lleno nunca dejen
+el guion, los ajustes de voz, el archivo de fragmentos, etc. La app hace esto como una transacción con diario (journal) para que un fallo, un corte de energía o un disco lleno nunca dejen
 un libro mitad viejo y mitad nuevo. Esta guía cubre qué pasa tras esa
 interrupción y qué hacer cuando la app no puede terminar el trabajo sola.
 
@@ -12,7 +12,7 @@ interrupción y qué hacer cuando la app no puede terminar el trabajo sola.
 Antes de cada operación del libro que lo lee o lo cambia, la app busca un
 cambio interrumpido: un diario llamado `.active_book_transaction.json` en la
 carpeta de datos, con su carpeta de trabajo `.book-switch-<id>/` al lado. (La lectura
-de estado de la página Home es la excepción: no recupera, así que puede mostrar un
+de estado de **Espacio de trabajo** es la excepción: no recupera, así que puede mostrar un
 cambio que `finish` todavía completaría.)
 
 - **La recuperación termina o revierte el cambio** cuando cada archivo está donde el
@@ -27,11 +27,11 @@ cambio que `finish` todavía completaría.)
   cuando cambió un archivo del libro, se intercambió una carpeta o el diario está
   dañado. La app no adivinará qué versión es la correcta.
 
-Cuando un libro no se puede abrir por este motivo, la página Home nombra los comandos
+Cuando un libro no se puede abrir por este motivo, **Espacio de trabajo** nombra los comandos
 de abajo, en el orden en que hay que probarlos: `inspect`, luego `finish`, y solo si `finish`
 se niega, `quarantine --accept-current-files`.
 
-## Cuando la página Home dice que el registro está dañado
+## Cuando Espacio de trabajo dice que el registro está dañado
 
 El diario es el registro propio de la app sobre un cambio que estaba en marcha.
 Si ese archivo está vacío, cortado o no se puede leer como diario, nadie puede
@@ -56,7 +56,7 @@ grabaciones siguen ahí. Para estos pasos no necesitas una terminal:
    Di que el diario está dañado y qué hacía Alexandria cuando se detuvo. Un
    issue es público: no adjuntes tu libro ni la carpeta copiada.
 
-Si la página Home dice en cambio que se detuvo una **versión más reciente**, haz
+Si **Espacio de trabajo** dice en cambio que se detuvo una **versión más reciente**, haz
 clic en **Update** en Pinokio, o ejecuta `git pull` en la carpeta de Alexandria,
 y vuelve a iniciar Alexandria. La versión más reciente puede leer su propio
 registro. Si dice que Alexandria **no puede leer su carpeta de datos**, cierra los
@@ -108,7 +108,7 @@ la que maneja ese caso.
   `.active_book_transaction.json.new-<id>` a medio escribir. Todos los archivos del libro están intactos.
 - Siguiente apertura: no hay nada que deshacer, así que el libro se abre tal como estaba. `inspect` lista la
   carpeta bajo `orphaned_staging` y el archivo a medio escribir bajo
-  `journal_temporaries`; la página Home muestra su recuento y tamaño. No se
+  `journal_temporaries`; **Espacio de trabajo** muestra su recuento y tamaño. No se
   borra nada por ti. [`recover_book_state_locked`, `_get_leftover_staging_entries`]
 - Tú: cuando estés seguro de que no hay ningún cambio en marcha, bórralos a mano si quieres
   recuperar el espacio.
@@ -241,7 +241,8 @@ python app/book_state_recovery.py migrate-legacy --trust-journal-hashes
 | `quarantine --accept-current-files` | Conserva los archivos del libro exactamente como están ahora, aunque no coincidan con el diario. La carpeta de trabajo y el diario se apartan, no se borra nada y el libro se abre. Úsalo después de que `inspect` muestre que los archivos actuales son los que quieres. |
 | `migrate-legacy --trust-journal-hashes` | Para un diario de una versión anterior de la app (v1), que registraba el hash de cada archivo pero no su identidad. Con el flag, se confía en un archivo que contiene el hash registrado por su fase. Cuando todos los archivos coinciden, la carpeta de trabajo y el diario antiguo se mueven a `.book-switch-migration-<hash>-<nonce>/` y el libro se abre. Un guardado interrumpido a mitad de publicación no coincide con ninguno de los dos estados: cada archivo no coincidente se lista y no se mueve nada. |
 
-Opciones comunes: `--json` imprime un solo objeto JSON, `--data-dir DIR` nombra la
+Las opciones comunes van antes del comando, por ejemplo
+`python app/book_state_recovery.py --json inspect`. `--json` imprime un solo objeto JSON, `--data-dir DIR` nombra la
 carpeta de datos (por defecto la de la propia app: `ALEXANDRIA_DATA_DIR`, si no, la
 carpeta de Alexandria), y `--wait SECONDS` espera a que termine otra operación del libro.
 Sin `--wait`, una app ocupada se informa de inmediato en lugar de quedarse colgada.
