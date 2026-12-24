@@ -2,8 +2,8 @@
 
 1. Opening Voices, saving it unedited, or recovering a state never changes the voice of a person who has
    one under any spelling; reading never writes (#3729, #3752, #3772).
-2. Every alias chain ends at a card or is refused; an old `alias` link never traps a new voice or forms an
-   undetected loop (#3841, #3846).
+2. Only links that contradict each other are refused; an old `alias` link never traps a new voice, and a run closes no
+   loop (#3841, #3846).
 3. A persona run gives at most one new voice per person (get_person_key), refuses already-split books
    without writing, and never joins separately configured space-split people (#3699, #3728).
 
@@ -32,6 +32,7 @@ from project import ProjectManager
 from replaced_voice_lines import get_speaking_card
 from routers import voices as rv
 from tests import hypothesis_profile
+from tests.test_property_voice_workflow import may_links_stop_a_run
 from tests.test_voice_design_text_range import FakeEngine, run_main
 import tts
 from voice_collisions import get_person_key, require_one_voice_per_person
@@ -173,33 +174,13 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
     @example(data=({"TOM": VOICES[0], "PIP": {"alias": "TOM"}}, "PIP"))
     @example(data=({"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}, "Jose"))
     @given(data=alias_graphs())
-    def test_alias_chains_end_at_a_card_or_are_refused(self, data):
+    def test_links_are_refused_only_if_they_contradict_each_other(self, data):
         voices, target = data
-        alias_of_only = {
-            name: {k: v for k, v in card.items() if k != "alias"}
-            for name, card in voices.items()
-        }
         try:
-            validated = gp.get_validated_voice_alias_map(voices)
+            gp.get_validated_voice_alias_map(voices)
         except ValueError:
-            # Invalid alias_of graph: verify there genuinely is a cycle, self-loop, or conflicting same-key alias.
-            has_cycle = False
-            for name in alias_of_only:
-                try:
-                    tts.get_resolved_speaker(name, alias_of_only, match_script_spelling=False)
-                except tts.VoiceAliasResolutionError:
-                    has_cycle = True
-                    break
-            same_key_conflict = len(alias_of_only) >= 2 and any(
-                "alias_of" in c for c in alias_of_only.values()
-            )
-            self.assertTrue(has_cycle or same_key_conflict, voices)
+            self.assertTrue(may_links_stop_a_run(voices), voices)
         else:
-            # Every alias_of-only chain in a validated map terminates without a cycle.
-            for name in validated:
-                resolved = tts.get_resolved_speaker(name, alias_of_only, match_script_spelling=False)
-                self.assertNotIn(resolved, validated)
-
             # Saving a newly generated voice onto `target` clears legacy `alias` so `target` uses it.
             if target in voices and tts.get_voice_alias(voices[target]) and "alias" in voices[target] and "alias_of" not in voices[target]:
                 with tempfile.TemporaryDirectory() as td:

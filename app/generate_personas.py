@@ -1795,21 +1795,9 @@ def get_validated_voice_alias_map(voice_config):
     """Return the validated alias graph from a voice configuration."""
     if not isinstance(voice_config, dict):
         raise ValueError("voice configuration must be an object")
-    aliases = {
+    return get_validated_alias_graph({
         speaker: voice["alias_of"] for speaker, voice in voice_config.items()
-        if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")
-    }
-    validated = get_validated_alias_graph(aliases)
-    for speaker in validated:
-        # Also refuse exact-key alias_of cycles between same-key spellings (e.g. Jose <-> JOSE).
-        seen: set[str] = set()
-        current: str | None = speaker
-        while current in validated:
-            if current in seen:
-                raise ValueError(f"alias registry contains a cycle reached from {speaker}")
-            seen.add(current)
-            current = validated[current]
-    return validated
+        if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
 
 
 PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref")
@@ -1938,7 +1926,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 merged[speaker] = copy.deepcopy(value)
         proposals = {}
         for speaker, canonical in alias_proposals.items():
-            if saved.get(speaker, missing) != initial.get(speaker, missing):
+            # A card that the run added and the user changed takes no other spelling that has a voice (see `voices`).
+            is_changed_target = canonical in added and canonical in saved and get_speaking_name(speaker, voices)
+            if is_changed_target or saved.get(speaker, missing) != initial.get(speaker, missing):
                 print(f"  [skip] alias proposal for '{speaker}': voice entry changed during generation")
                 continue
             proposals[speaker] = canonical

@@ -245,9 +245,7 @@ class LegacyAliasPersonaTests(unittest.TestCase):
             self.assertEqual("José", tts.get_resolved_speaker("JOSÉ", saved))
             self.assertEqual({}, gp.get_validated_voice_alias_map(saved))
 
-    def test_validated_alias_map_and_save_refuse_same_key_and_legacy_cycles(self):
-        with self.assertRaises(ValueError):
-            gp.get_validated_voice_alias_map({"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}})
+    def test_an_invisible_link_is_refused_and_the_save_closes_no_loop(self):
         with self.assertRaises(ValueError):
             gp.get_validated_voice_alias_map({"JOSÉ": {"alias_of": "\u00ad"}})
         with tempfile.TemporaryDirectory() as td:

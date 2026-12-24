@@ -444,6 +444,20 @@ class PersonaRunCaseTests(unittest.TestCase):
                         if tts.get_voice_alias(card):
                             self.assertEqual(card, result["saved"][name])
 
+    def test_links_in_a_circle_stop_the_run_for_nobody_else(self):
+        """TOM gets his voice, and the cards in the circle stay as they are. The start of the audio reports the circle."""
+        for circle in ({"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}},
+                       {"Jose": {"alias_of": "Jose"}},
+                       {"Narrator": {"alias_of": "NARRATOR"}, "NARRATOR": {"alias_of": "Narrator"}}):
+            for arguments in ([], ["--new-only"], ["--advanced"], ["--speaker", "TOM"], ["--alias-check"]):
+                for speakers in ((*circle, "TOM"), ("TOM",)):
+                    with self.subTest(circle=circle, arguments=arguments, speakers=speakers):
+                        result = run_book(make_case(circle, speakers, arguments))
+                        self.assertEqual(({"TOM"}, ""), (set(result["made"].values()), result["error"]))
+                        self.assertEqual({**circle, "TOM": "clone"}, {**result["saved"], "TOM": result["saved"]["TOM"]["type"]})
+        result = run_book(make_case({"AL": {"alias_of": "Jose"}, "Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}, ("Al", "TOM")))
+        self.assertEqual(({"Al", "TOM"}, ""), (set(result["made"].values()), result["error"]))  # Al has no card, and gets a voice of his own
+
     def test_a_link_leads_to_the_name_that_the_run_printed(self):
         """The run makes a voice for P.I.P, and links Pip to Pip. The two targets are near names."""
         for arguments in ([], ["--new-only"], ["--advanced"]):
@@ -661,6 +675,8 @@ class PersonaRunCaseTests(unittest.TestCase):
                     self.assertEqual(set(), get_faults(result))
                     for other in {"Pip", "pip", "Pip."} - {name}:
                         self.assertIn("lora_models/oak", get_text(get_sound(result["saved"], {"speaker": other, "text": "A line."}, 0)))
+        saved = run_book(make_case({}, ["Pip", "pip", "Pip."], ["--advanced"], states=True, edits=[(2, "Pip", OTHER)]))["saved"]
+        self.assertEqual("Pip", saved["pip"]["alias_of"])  # pip had no voice to keep, and without the link two cards fit its name
 
     def test_a_card_that_the_user_puts_in_place_of_a_link_of_the_run_is_never_removed(self):
         """TOM is linked to Pip, whose preview failed. The user removed the card that Pip shared, and gave Pip its own voice."""

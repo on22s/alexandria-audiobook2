@@ -8,7 +8,7 @@ The steps go through the real routes, the real save of the Voices tab and the re
 * An edit of a detail (Ready, presentation, approval, a recovered draft) changes no voice, also not that of its character.
 * A line loses its finished audio only if it sounds different, and it always does then.
 * The start of the audio finds one voice for each person, and a run makes at most one voice for a person.
-* A run comes to its end, unless a person already has two voices or the user linked names in a circle.
+* A run comes to its end, unless a person already has two voices or the links of the user contradict each other.
 
 What the user decided stays a decision. Then a name can get two voices, or none, and the test does not count that:
 
@@ -49,7 +49,7 @@ import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_name
 from routers import voice_library as vl, voices as rv
-from speaker_identity import get_speaker_identity_key
+from speaker_identity import get_main_speaker_identity_key, get_speaker_identity_key
 from speaker_traits import get_persona_state_targets
 from tests import hypothesis_profile
 from tests.test_persona_run_voice_rule import get_sound
@@ -146,6 +146,37 @@ def get_names_with_two_decisions(cards: dict, speakers: list[str]) -> set[str]:
         except ValueError:  # the links form a circle
             decided.add(get_person_key(name))
     return {get_speaker_identity_key("".join(person)) for person in decided | {person for person, found in ends.items() if len(found) > 1}}
+
+
+def may_links_stop_a_run(cards: dict) -> bool:
+    """Whether links form a circle of different names, or lead from the spellings of one name to two names.
+
+    Looked up by hand, so that a wrong refusal can't prove itself. Two spellings that differ only by case and lead to each
+    other give this person no voice, but they must not take the run from everybody else.
+    """
+    for get_key in (get_main_speaker_identity_key, get_speaker_identity_key):  # the first one keeps accents apart
+        ends = collections.defaultdict(set)
+        for name, card in cards.items():
+            if isinstance(card, dict) and (link := card.get("alias_of")) and get_key(link) != get_key(name):
+                ends[get_key(name)].add(get_key(link))
+        for key in list(ends):
+            seen = set()
+            while key in ends and key not in seen:
+                if len(ends[key]) > 1:
+                    return True
+                seen.add(key)
+                key = min(ends[key])
+            if key in seen:
+                return True
+    return False
+
+
+def is_in_circle(cards: dict, name: str) -> bool:
+    try:
+        tts.get_resolved_speaker(name, cards)
+    except tts.VoiceAliasResolutionError:
+        return True
+    return False
 
 
 class Book:
@@ -346,13 +377,14 @@ def get_faults(book: Book, step: str, name: str, before: dict, named: set[str], 
 
     was_split = get_split(before)
     if end and (step in RUNS or "alias registry" in end) and not was_split:
-        with contextlib.suppress(ValueError):  # a run refuses links of the user that form a circle, and says so
-            gp.get_validated_voice_alias_map(before)
+        if not may_links_stop_a_run(before):
             faults.append(("the run stopped", end))
     chosen = decided | edited | get_names_with_two_decisions(before, [*book.speakers, *before])  # the start also asks about cards without lines
     chosen |= {get_speaker_identity_key(found) for found in book.speakers if edited and name in get_reach(before, found)}
     faults += [("two voices for one person", person) for person in get_split(after) - was_split
                if step != "cancelled run" and get_speaker_identity_key("".join(person)) not in chosen]
+    if is_run:
+        faults += [("the run closed a circle of links", found) for found in book.speakers if is_in_circle(after, found) and not is_in_circle(before, found)]
     if is_run and not end:
         counts = collections.Counter(get_person_key(found) for found in set(designed))
         faults += [("one person designed twice", person) for person, count in counts.items() if count > 1 and person not in was_split and get_speaker_identity_key("".join(person)) not in decided]
@@ -391,6 +423,8 @@ class VoiceWorkflowPropertyTests(unittest.TestCase):
         """Found by the random books. The step is for the first speaker."""
         states = {**TENOR, "versions": {"storm": ALTO}, "version_timeline": [{"from_index": 2, "version_id": "storm"}]}
         for label, step, speakers, cards in (
+                ("two spellings lead to each other, and somebody else needs a voice", "all", ["TOM", "Jose", "JOSE"],
+                 {"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}),
                 ("a link leads over a second one", "all", ["MARIA", "Pip", "María", "Maria"],
                  {"Pip": TENOR, "MARIA": {"alias_of": "Anna Bell"}, "Anna Bell": {"alias_of": "Pip"}}),
                 ("the link of another Unicode form", "all", ["JOSÉ", "Jose\u0301", "BOB"],
