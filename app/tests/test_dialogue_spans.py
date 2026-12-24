@@ -9719,13 +9719,28 @@ class StraightQuoteShapeRuleTests(unittest.TestCase):
             '"<五月三日——>雨が降った。\n\n<ええ。>',
         )
 
+    def test_a_quoted_term_can_hold_latin_letters_a_comma_or_a_stop(self):
+        self.assert_speeches(
+            '<他寫了"OK"，我寫了"No"，誰對呢？>她問。<我也不知道。>小李說。',
+            '<這是"A計劃"，那是"New York"，懂嗎？>她問。',
+            '<有人說"你好，世界"，有人說"再見，朋友"，懂嗎？>她問。',
+            '<他說"走吧！"，我說"好。"，誰走了呢？>她問。',
+            '<這叫"天地玄黃宇宙洪荒日月盈昃辰宿"，那叫"面子"，懂嗎？>她問。',
+            '<彼は"やあ、君"、私は"OK"、と書いたのだ。>と彼女は言った。',
+            # A comma, or a stop with no sign behind the mark, ends a tag.
+            '<走吧>他说，<天晚了>她说。',
+            # Between two short speeches stands a tag, not a term.
+            '<走吧>他說<天晚了>她說<我知道>他笑<快點>。',
+            '<不，>老王喊道。<我本来要>他说。<\n我看见12个人。>',
+        )
+
     def test_a_line_of_fixed_columns_breaks_anywhere(self):
         """A straight mark or a Latin letter fills one column, a Chinese sign two."""
         page = ("他们沿着河边走了很久，天快黑了，街上一个人也没有。老人关上门点了灯，坐在窗前等孩子们回来。"
                 "风起来了，河水慢慢地涨上来，把小船推到了石桥的另一边。那天晚上谁也没有睡着，大家都在听外面的雨声。\n"
                 "　　<好。><走吧！><OK！>Tom说。<好。><谁拿了我的外衣？>她关上门。<Tom！><好。>他说：<走吧。>\n"
                 "　　<好。><没有人受伤。><走吧。>老人低声说。<好。><走吧！><我们再也没有见过他，我们再也没有见过他。>")
-        for columns in range(44, 81):
+        for columns in range(26, 81):
             lines = []
             for line in page.split("\n"):
                 cut, used = "", 0

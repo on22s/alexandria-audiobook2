@@ -8412,16 +8412,17 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     return match_from(0, 0)
 
 
-_GLUED_GUILLEMET_PAUSE = re.compile(r"[«»]\s*((?:…|\.{3})[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
+_GLUED_GUILLEMET_PAUSE = re.compile(r"[«»]\s*((?:…|\.{3}|[?!])[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
+_GUILLEMET_PAIR = re.compile("[«»]([^«»]*)[«»]")
 
 
 def _get_rows_with_spoken_glued_pauses(rows, chunks):
     """-> `rows` with the narrated pause of `«…?»— Mara` as speech, or None when there is none.
 
-    As the only guillemets of a chunk, these marks showed the versions before
-    #3908 no direction, so the model chose the role of the pause.
+    Where the guillemets of a chunk hold no words, they showed the versions
+    before #3908 no direction, so the model chose the role of the pause.
     """
-    pauses = {match[1] for chunk in chunks if len(re.findall("[«»]", chunk)) == 2
+    pauses = {match[1] for chunk in chunks if not re.search(r"\w", "".join(_GUILLEMET_PAIR.findall(chunk)))
               for match in _GLUED_GUILLEMET_PAUSE.finditer(chunk)}
     changed = [isinstance(row, dict) and row.get("type") == "NARRATOR" and isinstance(row.get("text"), str)
                and row["text"].strip("«» ") in pauses for row in rows]

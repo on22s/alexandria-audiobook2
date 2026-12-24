@@ -764,6 +764,9 @@ class RecoveryBoundaryTests(unittest.TestCase):
                     (glued, rows, True),
                     (glued, _flip(rows, 0), True),
                     (glued, _flip(rows, 1), False),
+                    (glued.replace("…?", "!"), [dict(rows[0], text="!"), rows[1]], True),
+                    (glued + " «…»— Tom left.", [
+                        *rows, dict(type="NARRATOR", text="…"), dict(type="NARRATOR", text="— Tom left.")], True),
                     ("«…?» — Mara shut the door.", rows, False),
                     ("«…?»— Mara shut the door. «Non.» Rain fell.", [
                         *rows, dict(type="SPOKEN", text="Non."), dict(type="NARRATOR", text="Rain fell.")], False),

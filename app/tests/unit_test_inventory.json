@@ -6672,6 +6672,7 @@
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_line_of_fixed_width_breaks_anywhere"
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_lost_space_costs_no_letter"
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_padded_or_doubled_mark_at_a_line_start_opens"
+    , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_quoted_term_can_hold_latin_letters_a_comma_or_a_stop"
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_space_before_a_note_or_a_dash_costs_no_letter"
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_speech_can_begin_with_a_stop_or_a_dash"
     , "tests.test_dialogue_spans.StraightQuoteShapeRuleTests.test_a_speech_runs_on_over_a_single_line_break"

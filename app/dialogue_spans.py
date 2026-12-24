@@ -1612,7 +1612,7 @@ _STRAIGHT_BESIDE_UNSPACED = re.compile(r"[\"＂][\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _UNSPACED_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
-_UNSPACED_TERM = re.compile(r"[\u3040-\u30ff\u3400-\u9fff][^\s。！？!?，,；;：:]{0,11}")
+_UNSPACED_TERM = re.compile(r"[^\W_](?:[^\n。！？!?；;：:]{0,18}[^\s。！？!?；;：:，,、])?")
 _CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
 _FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
 _SHAPE_OPEN = 1
@@ -2482,7 +2482,7 @@ def _join_fixed_width_lines(text):
         widths = [at - start - half * ((narrow[at] - narrow[start]) // 2)
                   for (at, _after), start in zip(breaks, starts, strict=False)]
         inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
-                         if width >= 20 and _UNSPACED.match(text[at - 1]))
+                         if width >= 12 and _UNSPACED.match(text[at - 1]))
         full = max(inside, key=inside.get, default=0)
         found = sum(inside[full + step] for step in (-1, 0, 1))
         if found > count:
@@ -2784,11 +2784,15 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 def opens_term(i):
                     # `他說的"自由"，你信嗎`: no space or colon shows where a term inside
                     # a Chinese or Japanese speech opens, but words stand on both sides
-                    # of its first mark, and no stop stands before its second one.
+                    # of its first mark. A comma before its second mark ends a tag, and
+                    # so does a stop with no other sign behind that mark (not
+                    # `他說"走吧！"，我說"好。"，`).
                     p = seg[i]
                     if i + 1 == len(seg) or not p or not _UNSPACED_WORD.match(text[p - 1]):
                         return False
-                    return bool(_UNSPACED_TERM.fullmatch(text, p + 1, seg[i + 1]))
+                    end = seg[i + 1]
+                    stop = text[end - 1] in "。！？!?" and text[end + 1:end + 2] in _CLOSING_STOPS
+                    return bool(_UNSPACED_TERM.fullmatch(text, p + 1, end - stop))
 
                 n = len(seg)
                 if n < 2:
