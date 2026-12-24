@@ -144,6 +144,10 @@ class VoiceLabLanguageCoreTests(unittest.TestCase):
         zh_with_stray_kana = ["清晨的微风吹过安静的街道，远处的屋顶渐渐被阳光照亮。" * 3 + "の"]
         zh_res = vl.detect_language_from_transcripts(zh_with_stray_kana)
         self.assertEqual("chinese", zh_res.dataset_language)
+        # Zero-stopword Latin text must stay uncertain without naming a phantom language.
+        neutral_latin = vl.detect_language_from_transcripts(["fixture metadata"] * 5)
+        self.assertEqual("uncertain", neutral_latin.source)
+        self.assertNotIn("Czech", neutral_latin.reason or "")
         # Single clean 11-word English sentence with no competing language detects English.
         en_single = vl.detect_language_from_transcripts([vl.PROBES_BY_LANGUAGE["english"][0][1]])
         self.assertEqual("english", en_single.dataset_language)

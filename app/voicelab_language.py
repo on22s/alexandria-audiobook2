@@ -467,7 +467,7 @@ def detect_language_from_transcripts(texts: Iterable[str]) -> DatasetLanguageRes
     best_lang, best_score = ranked[0]
     second_lang, second_score = ranked[1]
 
-    if best_lang.startswith("_"):
+    if best_score > 0 and best_lang.startswith("_"):
         pretty = best_lang.lstrip("_").title()
         return DatasetLanguageResolution(
             dataset_language=None,
