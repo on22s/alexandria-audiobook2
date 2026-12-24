@@ -11,7 +11,9 @@ import copy
 import logging
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -1100,6 +1102,31 @@ class IsolatedAppSessionTests(unittest.TestCase):
             finally:
                 session.close()
         self.assertEqual(real, module.LEDGER)
+
+    def test_only_a_write_of_this_process_to_a_real_path_is_reported(self):
+        """A second test run or the running app may use the same checkout, and must not turn a rule red."""
+        import core
+        with tempfile.TemporaryDirectory() as folder, patch.object(core, "DATA_DIR", folder), \
+                patch.object(core, "SCRIPTS_DIR", os.path.join(folder, "scripts")):
+            os.mkdir(core.SCRIPTS_DIR)
+            book = Path(core.SCRIPTS_DIR, "book.json")
+            for change, reported in (
+                (lambda: subprocess.run([sys.executable, "-c", f"open({str(book)!r}, 'w').write('x')"], check=True), False),
+                (book.read_bytes, False),
+                (lambda: os.makedirs(book.parent, exist_ok=True), False),
+                (lambda: (book.parent / "gone.json").unlink(missing_ok=True), False),
+                (lambda: book.write_text("y", encoding="utf-8"), True),
+                (lambda: os.replace(book, book.with_suffix(".bak")), True),
+                (lambda: (book.parent / "new").mkdir(), True),
+                (book.with_suffix(".bak").unlink, True),
+            ):
+                session = IsolatedAppSession()
+                change()
+                if reported:
+                    with self.assertRaisesRegex(AssertionError, "wrote outside its temp folder"):
+                        session.close()
+                else:
+                    session.close()
 
     def test_a_failed_setup_gives_the_real_paths_back(self):
         import core

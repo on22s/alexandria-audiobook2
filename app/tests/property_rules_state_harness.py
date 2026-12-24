@@ -86,15 +86,38 @@ def _iter_module_functions(mod_vars: dict) -> list[FunctionType]:
     return funcs
 
 
-def _snapshot_watched_paths(paths: list[str]) -> dict[str, tuple[bool, int | None, int | None]]:
-    snap: dict[str, tuple[bool, int | None, int | None]] = {}
-    for p in paths:
-        try:
-            st_info = os.lstat(p)
-            snap[p] = (True, st_info.st_size, st_info.st_mtime_ns)
-        except OSError:
-            snap[p] = (False, None, None)
-    return snap
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_REMOVE_EVENTS = frozenset({"os.remove", "os.rmdir", "os.truncate", "os.rename"})
+_CREATE_EVENTS = frozenset({"os.mkdir", "os.link", "os.symlink"})
+_open_sessions: list["IsolatedAppSession"] = []
+
+
+def _get_changed_paths(event: str, args: tuple) -> list[str]:
+    """Return the absolute paths that this audit event is about to change on the disk."""
+    if event == "open":
+        paths = args[:1] if (args[2] or 0) & _WRITE_FLAGS else ()
+    elif event == "os.rename":
+        paths = args[:2]
+    else:  # link and symlink name their new file second
+        paths = args[1:2] if event in ("os.link", "os.symlink") else args[:1]
+    found = [os.fsdecode(path) for path in paths if isinstance(path, (str, bytes, os.PathLike))]
+    # makedirs(exist_ok=True) on a folder that is there, and a remove that finds nothing, change nothing.
+    if event in _CREATE_EVENTS:
+        found = [path for path in found if not os.path.lexists(path)]
+    elif event in _REMOVE_EVENTS and found and not os.path.lexists(found[0]):
+        found = []
+    return [os.path.normcase(os.path.abspath(path)) for path in found if os.path.isabs(path)]
+
+
+def _record_real_writes(event: str, args: tuple) -> None:
+    """Only this process counts: a running app or a second test run may use the same checkout."""
+    if _open_sessions and (event == "open" or event in _CREATE_EVENTS or event in _REMOVE_EVENTS):
+        for path in _get_changed_paths(event, args):
+            for session in _open_sessions:
+                session.record_write(path)
+
+
+sys.addaudithook(_record_real_writes)  # Python can't remove a hook; without an open session it returns at once.
 
 
 class IsolatedAppSession:
@@ -187,7 +210,7 @@ class IsolatedAppSession:
         def move(value):
             moved = _remap_path_value(value, orig_data_dir, os.path.normcase(app_dir), self.data_dir)
             if moved != value and os.path.normcase(os.path.abspath(value)) != orig_data_dir:
-                self._watched_orig_paths.add(os.path.abspath(value))
+                self._watched_orig_paths.add(os.path.normcase(os.path.abspath(value)))
             return moved
 
         self._stack.enter_context(patch.dict(os.environ, {
@@ -224,7 +247,9 @@ class IsolatedAppSession:
                     if private_kw != kwdefaults:
                         self._stack.enter_context(patch.object(function, "__kwdefaults__", private_kw))
 
-        self._watched_before = _snapshot_watched_paths(sorted(self._watched_orig_paths))
+        self._real_writes: list[str] = []
+        _open_sessions.append(self)
+        self._stack.callback(_open_sessions.remove, self)
         self.client = TestClient(app_module.app, base_url="http://127.0.0.1:4200")
         self._stack.callback(self.client.close)
 
@@ -297,9 +322,11 @@ class IsolatedAppSession:
             self.editor._deleted_chunk_receipts.update(self._saved_receipts)
         logging.disable(self._saved_log_disable)
 
+    def record_write(self, path: str) -> None:
+        if any((path + os.sep).startswith(real + os.sep) for real in self._watched_orig_paths):
+            self._real_writes.append(path)
+
     def close(self) -> None:
-        after = _snapshot_watched_paths(sorted(self._watched_orig_paths))
-        touched = [p for p in after if after[p] != self._watched_before[p]]
         self._stack.close()
-        if touched:
-            raise AssertionError(f"IsolatedAppSession wrote outside its temp folder: {touched}")
+        if self._real_writes:
+            raise AssertionError(f"IsolatedAppSession wrote outside its temp folder: {sorted(set(self._real_writes))}")
