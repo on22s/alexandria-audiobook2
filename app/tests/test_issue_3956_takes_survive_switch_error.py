@@ -418,6 +418,18 @@ class SwitchStaysTheSameTests(unittest.TestCase):
                     self.assertEqual(['u0', 'u2'], library.get_listed())
                     self.assertEqual([], library.get_pending())
 
+    def test_takes_that_cannot_be_listed_yet_do_not_fail_a_finished_switch(self):
+        """The book is open by then. An error would send the user back to a book that is gone."""
+        for path, switch in SwitchErrorTests.PATHS.items():
+            with self.subTest(path=path), self._library() as library:
+                with patch.object(audio_take_history._StagedRetiredBundle, 'commit',
+                                  side_effect=OSError(errno.EIO, os.strerror(errno.EIO))):
+                    switch(library)
+                self.assertFalse(library.is_old_book_open())
+                self.assertEqual([], library.get_listed())
+                library.start_again()
+                self.assertEqual(TAKES, library.get_listed())
+
     def test_the_copy_stays_while_the_record_of_the_switch_is_there(self):
         # chunks.json is still the old one, but nobody knows yet how the switch ends.
         with self._library() as library:

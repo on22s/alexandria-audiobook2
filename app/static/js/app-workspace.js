@@ -392,8 +392,8 @@ async function refreshBookWorkspace() {
     return data;
 }
 
-// The book opens, but its last export was stopped and the record of it is
-// damaged (#3958). Say which file it is and what to do. -> whether it was shown.
+// The book opens, but its last export was stopped and the app can't settle the
+// record of it (#3958). Say which file it is and what to do. -> whether it was shown.
 function renderExportRecordHint(target, record) {
     if (!record || !Array.isArray(record.files) || !record.files.length
         || !record.files.every(name => typeof name === 'string')) { return false; }
@@ -402,6 +402,8 @@ function renderExportRecordHint(target, record) {
         renderUiSafety(target, 'safety.home.export_record.newer', 'You can read and listen, but the book and its exports can\'t be changed yet. A newer version of Alexandria was stopped while it made an export, and this version can\'t read its record of that export ({files}). Nothing was deleted. Click Update in Pinokio (or run git pull in the Alexandria folder), then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.', values);
     } else if (record.reason === 'folder') {
         renderUiSafety(target, 'safety.home.export_record.folder', 'You can read and listen, but the book and its exports can\'t be changed yet. Alexandria can\'t read its record of a stopped export ({files}). Nothing was changed. Close other programs that use the Alexandria folder, such as a backup, sync or antivirus program, then start Alexandria again. If that doesn\'t help, docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder says what to do.', values);
+    } else if (record.reason === 'waiting') {
+        renderUiSafety(target, 'safety.home.export_record.waiting', 'You can read, listen and edit lines, but Alexandria was stopped while it made an export, and it can\'t finish or undo that export yet ({files}). Until then, you can\'t make a new export, and Alexandria may refuse to open another book. Nothing was deleted. Close other programs that use the Alexandria folder, such as a backup, sync or antivirus program, then start Alexandria again. If this message is still here then, follow the steps in docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder.', values);
     } else {
         renderUiSafety(target, 'safety.home.export_record.damaged', 'You can read and listen, but the book and its exports can\'t be changed yet. Alexandria was stopped while it made an export, and it can\'t finish or undo that export from its own record ({files}). Nothing was deleted. Close Alexandria and copy the whole Alexandria folder to a safe place (in Pinokio: Files, then Open in File Explorer). Then move {files} out of the Alexandria folder, start Alexandria again and make the export again. Every step is in docs/guides/BOOK_SWITCH_RECOVERY.md in the Alexandria folder.', values);
     }

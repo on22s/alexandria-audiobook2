@@ -97,8 +97,9 @@ Si **Espacio de trabajo** dice que se detuvo una **versión más reciente**, haz
 clic en **Update** en Pinokio, o ejecuta `git pull` en la carpeta de Alexandria,
 y vuelve a iniciar Alexandria. Si dice que Alexandria **no puede leer su
 registro**, cierra los programas que usen la carpeta, como un programa de copias
-de seguridad, de sincronización o un antivirus, y vuelve a iniciar Alexandria. Si
-nada de esto ayuda, sigue los pasos de arriba.
+de seguridad, de sincronización o un antivirus, y vuelve a iniciar Alexandria.
+Haz lo mismo si dice que **todavía no puede terminarla ni deshacerla**. Si nada de
+esto ayuda, sigue los pasos de arriba.
 
 ## Restos de un fallo
 

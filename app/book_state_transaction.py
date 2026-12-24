@@ -74,9 +74,9 @@ EXPORT_RECORD_DETAIL = (
     'deleted. Workspace says what to do.')
 EXPORT_WAITING_KEY = 'error.book.export_waiting'
 EXPORT_WAITING_DETAIL = (
-    'Alexandria was stopped while it made an export. It could not finish or undo that export just now, because a '
-    'file could not be read or written ({files}). So this book stays open, and it was not changed. Try again. If '
-    'this message comes back, check the disk and close other programs that use the Alexandria folder.')
+    'Alexandria was stopped while it made an export, and it could not finish or undo that export just now '
+    '({files}). So this book stays open, and it was not changed. Try again. If this message comes back, '
+    'Workspace says what to do.')
 
 
 class ExportTransactionError(BookTransactionError):
@@ -84,7 +84,8 @@ class ExportTransactionError(BookTransactionError):
 
     Its text is the one for the user. `evidence` is for the log, `files` are the
     names of the records, `reason` is what Workspace explains: 'damaged' |
-    'newer' (a newer version wrote it) | 'folder' (it can't be read)."""
+    'newer' (a newer version wrote it) | 'folder' (it can't be read) |
+    'waiting' (it can be read, but the last try to settle it failed)."""
 
     KEY, TEXT = EXPORT_RECORD_KEY, EXPORT_RECORD_DETAIL
 
@@ -96,7 +97,7 @@ class ExportTransactionError(BookTransactionError):
 
 
 class ExportUnsettledError(ExportTransactionError):
-    """The record is in order, but a file error kept the app from finishing or undoing the export. A later try can."""
+    """The record can be read, but the app could not finish or undo the export. A later try may, or Workspace helps."""
 
     KEY, TEXT, STATUS_CODE = EXPORT_WAITING_KEY, EXPORT_WAITING_DETAIL, 409
 
@@ -5518,19 +5519,12 @@ def _ensure_no_export_waits(root, names):
     the next start could neither finish nor undo the export."""
     if not has_export_record(root):
         return
-    from project_scope_exports import (EXPORTS, PUBLICATIONS_FILE, get_stuck_export_set_fault,
-                                       get_untrusted_work_folder_fault, read_valid_set_journal)
+    from project_scope_exports import EXPORTS, PUBLICATIONS_FILE, get_waiting_export_fault, read_valid_set_journal
     if any(name.split('/')[0] in (PUBLICATIONS_FILE, *EXPORTS) for name in names):
-        waiting = [name for name in (PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL) if _has_book_entry(root, name)]
-        if (read_valid_set_journal(root) or {}).get('phase') == 'settled':
-            # Only the work folder is left to remove. That needs neither the list nor the exports.
-            waiting.remove(PUBLICATION_SET_JOURNAL)
-        if not waiting:
-            return
-        stuck = get_untrusted_work_folder_fault(root) or get_stuck_export_set_fault(root)
-        if stuck is not None:
-            raise stuck  # "Try again" would keep the user in this book for good.
-        raise ExportUnsettledError('the change would replace files that the record names', waiting, 'folder')
+        # Of a settled set only the work folder is left to remove. That needs neither the list nor the exports.
+        if (_has_book_entry(root, PUBLICATION_JOURNAL)
+                or (read_valid_set_journal(root) or {}).get('phase') != 'settled'):
+            raise get_waiting_export_fault(root)
 
 
 @contextlib.contextmanager

@@ -445,17 +445,58 @@ class AnswerTests(unittest.TestCase):
         with patch.object(export_staging, "create_export_staging", refuse):
             yield
 
-    def test_a_record_that_waits_for_a_refused_work_folder_is_called_damaged(self):
+    def check_the_user_can_go_on(self, record):
+        """The one rule: a record that is still there after a try is named, and the step of the guide works."""
+        for _try in range(2):
+            with self.assertRaises(books.ExportUnsettledError) as refused:
+                self.open_other_book()
+        self.assertEqual(((record,), "waiting"), (refused.exception.files, refused.exception.reason))
+        self.assertIn("Workspace says what to do", str(refused.exception))
+        self.assertEqual({"files": [record], "reason": "waiting"}, self.get_named_record())
+        with books.ensure_book_state(self.root):  # A line can still be changed.
+            books.apply_book_state_locked(self.root, {"voice_config.json": b"{}"}, [])
+        (self.root / record).rename(self.root / "moved away")
+        self.assertIsNone(self.get_named_record())
+        self.open_other_book()
+
+    def test_a_record_that_waits_for_a_refused_work_folder_is_named(self):
         """After `chmod -R` no new try settles the record."""
         self.stop_set_export()
         with self.open_work_folder_to_all():
-            with self.assertRaises(books.ExportTransactionError) as refused:
-                self.open_other_book()
-            self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
-            self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
-            (self.root / SET).rename(self.root / "moved away")
-            self.assertIsNone(self.get_named_record())
-            self.open_other_book()  # The advice of Workspace works.
+            self.check_the_user_can_go_on(SET)
+
+    def test_a_set_is_named_whatever_keeps_it_from_being_settled(self):
+        """Main opens the other book in each of these states, so "try again" alone would be a trap (#3958)."""
+        def change_older_version(target):
+            older, = self.root.glob(f"{EXPORT_RETIREMENT_DIRECTORY}/*/stage/old/{target.name}")
+            older.write_bytes(b"ID3 retagged by a music player")
+
+        def write_as_an_older_app(target):
+            record = json.loads((self.root / SET).read_bytes())
+            del record["ledger"]
+            record["version"] = 2
+            for member in record["members"]:
+                for key in ("before", "new", "source", "parents"):
+                    del member[key]
+            (self.root / SET).write_text(json.dumps(record), encoding="utf-8")
+            change_older_version(target)
+
+        def delete_work_folder(_target):
+            shutil.rmtree(self.root / EXPORT_RETIREMENT_DIRECTORY)
+        for name, committed, change in (
+                ("a chapter was retagged", False, lambda target: target.write_bytes(b"ID3 retagged")),
+                ("a finished chapter was retagged", True, lambda target: target.write_bytes(b"ID3 retagged")),
+                ("the older version was retagged", True, change_older_version),
+                ("the work folder was deleted", False, delete_work_folder),
+                ("an older app wrote the record", False, write_as_an_older_app)):
+            with self.subTest(name):
+                self.setUp()
+                target = self.stop_set_export(committed=committed)
+                change(target)
+                made = target.read_bytes()
+                self.check_the_user_can_go_on(SET)
+                if change is not write_as_an_older_app:  # That kind of record puts the older version back first.
+                    self.assertEqual(made, target.read_bytes())
 
     def test_a_record_that_only_waits_for_the_work_folder_does_not_keep_the_user_in_the_book(self):
         """The app stopped again while it cleaned up, then the folder came back from a backup."""
@@ -468,8 +509,18 @@ class AnswerTests(unittest.TestCase):
         shutil.copytree(folder, self.root / "backup")
         folder.rename(self.root / "first")  # It stays, so the copy can't get the same inode.
         (self.root / "backup").rename(folder)
-        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
+        self.assertEqual({"files": [SET], "reason": "waiting"}, self.get_named_record())
         self.open_other_book()
+
+    def test_a_single_record_beside_a_settled_set_still_waits(self):
+        self.stop_set_export()
+        (self.root / SINGLE).write_bytes(b"{}")
+        with patch.object(export_staging, "retire_settled_export_staging", side_effect=OSError(errno.EIO, "stopped")), \
+                patch.object(exports, "recover_publication_journal", return_value=False):
+            with self.assertRaises(books.ExportUnsettledError) as refused:
+                self.open_other_book()
+        self.assertEqual("settled", exports.read_set_journal(self.root)["phase"])
+        self.assertEqual(RECORDS, refused.exception.files)
 
     def test_opening_a_saved_book_names_a_record_that_no_try_settles(self):
         self.stop_set_export().write_bytes(b"ID3 retagged by a music player")
@@ -477,37 +528,21 @@ class AnswerTests(unittest.TestCase):
         (self.root / "scripts" / "saved.json").write_text('[{"speaker": "NARRATOR", "text": "A line."}]', encoding="utf-8")
         with patch.multiple("routers.scripts_library", DATA_DIR=str(self.root), SCRIPTS_DIR=str(self.root / "scripts")):
             answer = TestClient(app_module.app, raise_server_exceptions=False).post("/api/scripts/load", json={"name": "saved"})
-        self.assertEqual((500, books.EXPORT_RECORD_KEY), (answer.status_code, answer.json().get("message_key")), answer.text)
+        self.assertEqual((409, books.EXPORT_WAITING_KEY), (answer.status_code, answer.json().get("message_key")), answer.text)
 
-    def test_a_finished_set_is_settled_unless_someone_changed_its_files(self):
+    def test_a_finished_set_is_settled_by_the_switch(self):
         target = self.stop_set_export(committed=True)
-        target.write_bytes(b"ID3 retagged by a music player")
-        with self.assertRaises(books.ExportTransactionError) as refused:
-            self.open_other_book()
-        self.assertEqual("damaged", refused.exception.reason)
-        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
-        (self.root / SET).unlink()
-        self.stop_set_export(committed=True)
         self.open_other_book()
         self.assertEqual((b"ID3 the newer export", False), (target.read_bytes(), (self.root / SET).exists()))
+        self.assertIsNone(self.get_named_record())
 
-    def test_a_set_whose_files_someone_changed_is_called_damaged(self):
-        """No new try settles it, so "try again" would keep the user in this book for good."""
-        target = self.stop_set_export()
-        target.write_bytes(b"ID3 retagged by a music player")
-        with self.assertRaises(books.ExportTransactionError) as refused:
-            self.open_other_book()
-        self.assertEqual(((SET,), "damaged"), (refused.exception.files, refused.exception.reason))
-        self.assertEqual({"files": [SET], "reason": "damaged"}, self.get_named_record())
-        with books.ensure_book_state(self.root):  # A line can still be changed.
-            books.apply_book_state_locked(self.root, {"voice_config.json": b"{}"}, [])
-        self.assertEqual(b"ID3 retagged by a music player", target.read_bytes())
+    def test_a_file_error_that_passes_needs_no_step_of_the_guide(self):
+        self.stop_set_export()
         with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
-                patch.object(exports, "_get_set_rollback_plan", side_effect=OSError(errno.EIO, "Input/output error")), \
                 self.assertRaises(books.ExportUnsettledError):
-            self.open_other_book()  # A file error can pass, so here "try again" is right.
-        (self.root / SET).rename(self.root / "moved away")
-        self.open_other_book()  # The advice of Workspace works.
+            self.open_other_book()
+        self.open_other_book()  # "Try again" was right.
+        self.assertIsNone(self.get_named_record())
 
     def ask(self, method):
         probe = FastAPI()
@@ -565,10 +600,10 @@ class WorkspaceTests(unittest.TestCase):
 (async()=>{
  const feedback=()=>elements('workspace-feedback').textContent;
  for(const [reason,words] of [['damaged','copy the whole Alexandria folder'],[undefined,'copy the whole Alexandria folder'],
-   ['newer','Click Update in Pinokio'],['folder','Close other programs that use the Alexandria folder']]){
+   ['newer','Click Update in Pinokio'],['waiting','start Alexandria again. If this message is still here'],['folder','Close other programs that use the Alexandria folder']]){
   responses['/api/workspace']={...snapshot(),export_record:{files:[single],reason}};
   assert.notEqual(await context.refreshBookWorkspace(),null);
-  assert(feedback().startsWith('You can read and listen')&&feedback().includes(words)&&feedback().includes(single),feedback());
+  assert(feedback().startsWith('You can read')&&feedback().includes(words)&&feedback().includes(single),feedback());
   assert.equal(elements('workspace-book-name').textContent,'Book A');
  }
  responses['/api/workspace']={...snapshot(),export_record:{files:both,reason:'damaged'}};await context.refreshBookWorkspace();
@@ -586,7 +621,7 @@ class WorkspaceTests(unittest.TestCase):
             with self.subTest(language):
                 texts = json.loads((project / f"app/static/i18n/ui.{language}.json").read_text(encoding="utf-8"))
                 guide = f"docs/guides/BOOK_SWITCH_RECOVERY{suffix}.md"
-                for reason in ("damaged", "folder", "newer"):
+                for reason in ("damaged", "folder", "newer", "waiting"):
                     text = texts[f"safety.home.export_record.{reason}"]
                     self.assertIn(guide, text)
                     self.assertIn("{files}", text)

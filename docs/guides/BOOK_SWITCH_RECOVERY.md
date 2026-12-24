@@ -95,6 +95,7 @@ If **Workspace** says that a **newer version** was stopped, click **Update** in
 Pinokio, or run `git pull` in the Alexandria folder, and start Alexandria again.
 If it says that Alexandria **can't read its record**, close programs that use the
 folder, such as a backup, sync or antivirus program, and start Alexandria again.
+Do the same if it says that Alexandria **can't finish or undo that export yet**.
 If neither helps, follow the steps above.
 
 ## Leftovers from a crash

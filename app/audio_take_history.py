@@ -651,7 +651,7 @@ class AudioTakeHistory:
                         error = _get_real_open_error(source_path, opening)
                         if (isinstance(error, OSError) and not _is_missing_file_error(error)
                                 and not (same_book and _is_unreadable(source_path, self.root))):
-                            raise error
+                            raise error from None  # It has the real reason; `opening` may only say "link".
                         log.warning('Skipping retired take %s: audio unavailable.', row.get('uid'))
                         seen += 1
                         continue

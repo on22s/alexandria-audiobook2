@@ -41,8 +41,7 @@ from core import (
 from project import CHAPTER_EXPORT_DIR
 from project_scope_exports import (PUBLICATIONS_FILE,
                                    get_compacted_publication_receipts, get_export_record_fault,
-                                   get_scope_export_inventory, get_stuck_export_set_fault,
-                                   get_untrusted_work_folder_fault, read_book_state_bounded,
+                                   get_scope_export_inventory, get_waiting_export_fault, read_book_state_bounded,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
 from review_script import _checkpoint_path, clear_checkpoint
@@ -243,8 +242,7 @@ def _get_book_workspace_sync():
     try:
         with ensure_book_state(DATA_DIR, recover=False):
             # A stopped export: finish it now, or say why the book can't be changed (#3958).
-            fault = (get_export_record_fault(DATA_DIR, recover=True) or get_untrusted_work_folder_fault(DATA_DIR)
-                     or get_stuck_export_set_fault(DATA_DIR))
+            fault = get_export_record_fault(DATA_DIR, recover=True) or get_waiting_export_fault(DATA_DIR)
             workspace = get_book_workspace(DATA_DIR, {"MP3": AUDIOBOOK_PATH, "M4B": M4B_PATH},
                                           get_voice_rows, project_manager.get_chunk_audio_path, export_states=process_state)
             workspace["collection_overview_limit"] = MAX_OVERVIEW_BOOKS
@@ -790,8 +788,7 @@ def _load_script_sync(request: ScriptLoadRequest):
         from project_scope_exports import read_publication_journal, read_set_journal
         if (read_publication_journal(DATA_DIR) is not None
                 or read_set_journal(DATA_DIR) is not None):
-            raise_book_record_fault(get_untrusted_work_folder_fault(DATA_DIR) or get_stuck_export_set_fault(DATA_DIR))
-            _refuse_inspection('An export publication is pending; retry the load after recovery.')
+            raise_book_record_fault(get_waiting_export_fault(DATA_DIR))
         prior_state_valid = True
         try:
             state = read_book_state_bounded(DATA_DIR)
