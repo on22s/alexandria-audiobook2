@@ -104,6 +104,7 @@ class KeptWorkCase(unittest.TestCase):
         try:
             with patch.object(sys, "argv", ["preparer", *map(str, arguments)]), patch("sys.stderr", errors), \
                     patch.object(preparer, "acquire_run_lock", own_lock), \
+                    patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
                     self.assertLogs("alexandria", "INFO") as logs, self.assertRaises(SystemExit) as stopped:
                 preparer.logger.info("start")
                 preparer.main()
@@ -581,6 +582,76 @@ class KeptWorkTests(KeptWorkCase):
         with patch.object(preparer, "annotate_chunks", annotate), patch.object(preparer, "_wav_overflow_info", return_value=(True, 1, 0)), \
                 patch.object(preparer, "_ffmpeg_decode_to_wav", lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
             self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate", *options))
+
+    def test_a_wrong_model_path_is_refused_before_hours_of_work(self):
+        """The transcription needs no model. A corrected path is another setting, so its result would be lost."""
+        self.stop_book(self.one, "clip of one")
+        gone, quoted, folder = str(self.root / "gone.gguf"), f'"{self.model}"', str(self.root)
+        enrich = ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path")
+        for option, more, paths in (("--model", (), (gone, quoted, folder)), ("--model", ("--force",), (gone,)),
+                                    ("--model", ("--fallback-model", folder), (gone,)),
+                                    ("--fallback-model", (), (gone, quoted)), ("--fallback-model", ("--force",), (gone,)),
+                                    ("--llm-model-path", enrich, (gone, quoted, folder)),
+                                    ("--llm-model-path", ("--force", *enrich), (gone,))):
+            for wrong in paths:
+                with self.subTest(option=option, more=more, wrong=wrong):
+                    arguments = [*more, wrong] if more[-1:] == (option,) else [*more, option, wrong]
+                    self.assertEqual(2, self.run_alone(self.one, *arguments))
+                    self.assertIn(f"{option}: this file does not exist: {wrong}", self.log)
+                    self.assertEqual(([], {"clip of one"}), (self.phases, self.get_clips()))
+                    self.assertEqual(wrong == quoted, "looked for it in this folder" in self.log)
+        self.assertEqual(2, self.run_alone(self.one, "--model", "gone.gguf"))
+        self.assertIn(f"The Preparer looked for it in this folder: {self.folder}", self.log)
+        self.assertEqual(0, self.run_alone(self.one))
+        self.assertEqual([("annotate", True)], self.phases)
+
+    def test_a_missing_model_that_the_run_can_do_without_stops_nothing(self):
+        gone, folder = str(self.root / "gone.gguf"), str(self.root)
+        for options in (("--llm-model-path", gone), ("--fallback-model", folder),
+                        ("--model", gone, "--fallback-model", self.model), ("--model", folder, "--fallback-model", self.model)):
+            with self.subTest(options=options):
+                self.folder = self.make_folder()
+                self.assertEqual(0, self.run_alone(self.two, *options), self.log)
+                self.assertEqual([("asr", False), ("annotate", False)], self.phases)
+
+    def test_a_transcription_alone_needs_no_model_for_the_later_steps(self):
+        gone = self.root / "gone.gguf"
+        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribes")):
+            for options in (("--model", gone), ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", gone)):
+                with self.subTest(options=options):
+                    self.assertEqual("transcribes", self.run_alone(self.one, "--phase", "asr", *options), self.log)
+
+    def test_a_finished_transcription_goes_on_without_a_model_that_is_gone(self):
+        """A dropped option is another setting, so the user could not go on with the hours of work."""
+        extra = self.root / "extra.gguf"
+        for option in ("--model", "--fallback-model"):
+            for resume in ((), ("--resume",)):
+                with self.subTest(option=option, resume=resume):
+                    self.folder = self.make_folder()
+                    extra.write_bytes(b"GGUF")
+                    self.stop_book(self.one, "clip of one", option, extra)
+                    extra.unlink()
+                    self.assertEqual(0, self.run_alone(self.one, option, extra, *resume), self.log)
+                    self.assertEqual([("annotate", True)], self.phases)
+
+    def test_an_enrichment_goes_on_after_an_unused_fallback_model_is_gone(self):
+        extra = self.root / "extra.gguf"
+        extra.write_bytes(b"GGUF")
+        options = ("--fallback-model", extra, "--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", self.model)
+        self.stop_book(self.one, "clip of one", *options)
+        extra.unlink()
+        self.assertEqual(0, self.run_alone(self.one, *options), self.log)
+        self.assertEqual([("enrich", True), ("annotate", True)], self.phases)
+
+    def test_no_enrichment_starts_without_a_model_for_the_annotation(self):
+        enrich = ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", self.model)
+        extra = self.root / "extra.gguf"
+        extra.write_bytes(b"GGUF")
+        self.stop_book(self.one, "clip of one", "--model", extra, *enrich)
+        extra.unlink()
+        self.assertEqual(2, self.run_alone(self.one, "--model", extra, *enrich))
+        self.assertIn(f"--model: this file does not exist: {extra}", self.log)
+        self.assertEqual(([], {"clip of one"}), (self.phases, self.get_clips()))
 
     def test_annotation_started_alone_goes_on_with_its_clips(self):
         self.stop_book(self.one, "clip of one")

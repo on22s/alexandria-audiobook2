@@ -126,9 +126,10 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
+from preparer_speaker_packages import get_missing_speaker_packages
 from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
-from alexandria_zip_publication import apply_zip_volume_set
+from alexandria_zip_publication import apply_zip_volume_set, ensure_zip_output_ready
 from alexandria_run_manifest import (
     LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
@@ -249,7 +250,7 @@ WHISPER_CPP_BIN = _whisper_runtime['binary']
 WHISPER_CPP_MODEL = _whisper_runtime['model']
 WHISPER_CPP_AVAILABLE = _whisper_runtime['available']
 if WHISPER_CPP_AVAILABLE:
-    logger.info("✓ whisper.cpp Small.en available")
+    logger.info("✓ whisper.cpp available")
 else:
     logger.debug(
         f"whisper.cpp unavailable (binary={WHISPER_CPP_BIN}, "
@@ -902,6 +903,68 @@ def is_english_language(language: str) -> bool:
     return language.lower().split("-", 1)[0] == "en"
 
 
+def _get_multilingual_runtime(language):
+    """Only a large-v3 model (51866 tokens) knows Cantonese. An older one reads its number as "translate"."""
+    cantonese = language.lower().split("-", 1)[0] == "yue"
+    return get_whisper_cpp_runtime(script_dir, multilingual=True, least_tokens=51866 if cantonese else 51865)
+
+
+def get_whisper_cpp_model(language):
+    """Return the installed whisper.cpp model that knows this language, or None."""
+    if is_english_language(language):
+        return WHISPER_CPP_MODEL if WHISPER_CPP_AVAILABLE else None
+    runtime = _get_multilingual_runtime(language)
+    return runtime['model'] if runtime['available'] else None
+
+
+def get_missing_speech_model_message(language):
+    """Say why no installed speech model can do this language and what the user can do, or return None."""
+    if WHISPERX_AVAILABLE:
+        return None
+    install = ('stop Alexandria and click Reinstall in Pinokio. Without Pinokio, follow "Other languages" in '
+               'docs/guides/PREPARER_GUIDE.md.')
+    if is_english_language(language):
+        if TRANSFORMERS_WHISPER_AVAILABLE or WHISPER_CPP_AVAILABLE:
+            return None
+        return f"No speech model is installed, so nothing can transcribe the audio.\nTo install one, {install}"
+    code = language.lower().split("-", 1)[0]
+    try:
+        # whisper.cpp has the same list.
+        from transformers.models.whisper.tokenization_whisper import LANGUAGES
+    except ImportError:
+        LANGUAGES = {}
+    if LANGUAGES and code not in LANGUAGES:
+        return (f"The speech models do not know the language code '{language}'.\n"
+                "Use a code such as en, zh, fr, de, ja or es after --lang.")
+    runtime = _get_multilingual_runtime(language)
+    if runtime['available']:
+        return None
+    name = f"{LANGUAGES[code].title()} ({code})" if LANGUAGES else f"the language '{code}'"
+    if runtime['model']:
+        return (f"Only whisper.cpp can transcribe {name}, and this program is not installed.\n"
+                f"To install it, {install}")
+    with open(os.path.join(script_dir, "whisper_assets.json"), encoding="utf-8") as f:
+        assets = json.load(f)
+    file, about = (("ggml-large-v3-turbo-q5_0.bin", "that also knows Cantonese (574 MB)") if code == "yue"
+                   else ("ggml-small.bin", "for about 100 languages (488 MB)"))
+    url = f"https://huggingface.co/{assets['model_repo']}/resolve/{assets['model_revision']}/{file}"
+    folder = os.path.join(script_dir, "models", "whisper.cpp")
+    lines = [f"The installed speech models do not know this language, so they cannot transcribe {name}."
+             if code == "yue" else f"The installed speech models know only English, so they cannot transcribe {name}.",
+             f"What works: {file}, a whisper.cpp model {about}."]
+    if not os.path.isfile(runtime['binary']):
+        lines.append(f"The program whisper.cpp is missing too. First {install}")
+    lines += [f"1. Download {url}",
+              f"2. Put the file into the folder {folder}",
+              "3. Start again. The Preparer finds the model by itself.",
+              "Or do steps 1 and 2 with this command:",
+              f'{"curl.exe" if sys.platform == "win32" else "curl"} -fL --create-dirs '
+              f'-o "{os.path.join(folder, file)}" {url}']
+    if os.environ.get("ALEXANDRIA_WHISPER_CPP_MODEL"):
+        lines.append("Also remove the setting ALEXANDRIA_WHISPER_CPP_MODEL: it names another model.")
+    return "\n".join(lines)
+
+
 ASR_CHUNK_SECONDS = 30
 ASR_OVERLAP_SECONDS = 3
 
@@ -1067,18 +1130,19 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
 
 def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
                                 language: str = "en") -> tuple:
-    """Transcribe with the persistent whisper.cpp Small.en installation."""
-    if not is_english_language(language):
+    """Transcribe with the persistent whisper.cpp installation."""
+    model = get_whisper_cpp_model(language)
+    if not model and not is_english_language(language):
         raise ValueError(
-            "whisper.cpp Small.en only supports English; "
+            "The installed whisper.cpp model only supports English; "
             "falling back instead of silently using the wrong model")
-    if not WHISPER_CPP_AVAILABLE:
-        raise ImportError("whisper.cpp binary or Small.en model is unavailable")
+    if not model:
+        raise ImportError("whisper.cpp binary or model is unavailable")
 
     audio_duration = len(audio_16k) / 16000.0
-    logger.info("▶ Initializing whisper.cpp Small.en...")
+    logger.info("▶ Initializing whisper.cpp...")
     logger.info(f"  ├─ Audio: {audio_duration:.1f}s")
-    logger.info(f"  ├─ Model: {WHISPER_CPP_MODEL}")
+    logger.info(f"  ├─ Model: {model}")
     logger.info(f"  └─ Language: {language}")
 
     with tempfile.TemporaryDirectory(
@@ -1089,9 +1153,10 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
         sf.write(audio_path, audio_16k, samplerate=16000)
         command = [
             WHISPER_CPP_BIN,
-            "--model", WHISPER_CPP_MODEL,
+            "--model", model,
             "--file", audio_path,
-            "--language", language,
+            # whisper-cli refuses a region: "en-US" is an unknown language for it.
+            "--language", language.lower().split("-", 1)[0],
             "--max-len", "1",
             "--split-on-word",
             "--output-json-full",
@@ -1134,9 +1199,8 @@ def _load_diarization_pipeline(hf_token: str, device: str):
     try:
         from pyannote.audio import Pipeline
         import torch as torch_module
-    except ImportError:
-        logger.error("pyannote.audio not installed. Diarization skipped.")
-        return None
+    except ImportError as error:
+        raise RuntimeError(f"pyannote.audio does not load: {error}") from error
 
     if not hf_token:
         logger.warning("No Hugging Face token provided. Diarization requires a token for model access.")
@@ -1150,6 +1214,21 @@ def _load_diarization_pipeline(hf_token: str, device: str):
 
     pipeline.to(torch_module.device(device))
     return pipeline
+
+
+def get_missing_speaker_packages_message():
+    """Say what this Python lacks for speaker detection and what the user can do, or return None."""
+    missing = get_missing_speaker_packages()
+    if not missing:
+        return None
+    if missing == ["intervaltree"]:
+        return ("Speaker detection needs the package intervaltree too. "
+                f"Install intervaltree==3.2.1 in this Python, then start again: {sys.executable}")
+    return (f"Speaker detection needs {' and '.join(missing)}. Not installed in this Python: {sys.executable}\n"
+            "On Linux with an AMD card, click Update in Pinokio. Then the page uses the Python in preparer_env, "
+            "which has all packages. In a terminal, use that Python too.\n"
+            "On other computers, the installer cannot add the packages yet. "
+            "Start again without --diarize and --auto-detect-speakers.")
 
 
 def get_speaker_diarization(output, prefer_exclusive: bool = False):
@@ -1329,6 +1408,8 @@ def detect_speaker_count(audio_24k_path: str, hf_token: str, device: str,
 
 
 _TIMESTAMP_BOUNDARY_TOLERANCE_SECS = 0.05
+# Less than about one speech sound is not a word any more.
+_MIN_CUT_WORD_SECS = 0.1
 
 
 def get_validated_word_segments(word_segments, audio_duration):
@@ -1336,7 +1417,9 @@ def get_validated_word_segments(word_segments, audio_duration):
 
     Empty word records carry no transcript information and are discarded.
     Tiny excursions at the audio boundaries are clamped to account for
-    floating-point rounding. Other malformed timing fails the whole backend
+    floating-point rounding. A recording (or ``--limit``) that stops inside the
+    last word is still used: that word ends with the audio, or is left out when
+    too little of it remains. Other malformed timing fails the whole backend
     result so ``choose_and_transcribe`` can apply its existing fallback order.
     """
     if not isinstance(audio_duration, Real) or isinstance(audio_duration, bool):
@@ -1350,6 +1433,8 @@ def get_validated_word_segments(word_segments, audio_duration):
     validated = []
     previous_start = None
     previous_end = None
+    cut_index = None
+    cut_note = None
     tolerance = _TIMESTAMP_BOUNDARY_TOLERANCE_SECS
 
     for index, segment in enumerate(word_segments):
@@ -1361,6 +1446,10 @@ def get_validated_word_segments(word_segments, audio_duration):
         word = word.strip()
         if not word:
             continue
+        if cut_index is not None:
+            # Only the last word may end after the audio.
+            raise ValueError(
+                f"ASR word segment {cut_index} is outside the audio bounds")
 
         start = segment.get("start")
         end = segment.get("end")
@@ -1382,6 +1471,11 @@ def get_validated_word_segments(word_segments, audio_duration):
             start = 0.0
         if audio_duration < end <= audio_duration + tolerance:
             end = audio_duration
+        if 0 <= start < audio_duration < end:
+            cut_index = index
+            cut_note = (f"The audio stops inside the last word, "
+                        f"{end - audio_duration:.2f}s before the word ends.")
+            end = audio_duration
         if start < 0 or end > audio_duration:
             raise ValueError(
                 f"ASR word segment {index} is outside the audio bounds")
@@ -1394,6 +1488,12 @@ def get_validated_word_segments(word_segments, audio_duration):
         if previous_end is not None and end < previous_end:
             raise ValueError(
                 f"ASR word segment {index} ends before the previous word")
+        if cut_index is not None:
+            if end - start < _MIN_CUT_WORD_SECS:
+                cut_note += (f" Only {end - start:.2f}s of it can be heard, "
+                             "so this word is left out.")
+                continue
+            cut_note += " The word is kept up to the end of the audio."
 
         copied = dict(segment)
         copied.update({"word": word, "start": start, "end": end})
@@ -1403,6 +1503,8 @@ def get_validated_word_segments(word_segments, audio_duration):
 
     if not validated:
         raise ValueError("ASR returned no usable word segments")
+    if cut_note is not None:
+        logger.warning(f"⚠ {cut_note} All other words are used as they are.")
     return validated
 
 
@@ -1410,6 +1512,8 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
     """Transcribe using Wav2Vec2 (continuous context-aware) as primary with fallbacks."""
 
     audio_16k = audio_16k[:get_asr_sample_count(len(audio_16k), 16000, limit)]
+    whisper_model = get_whisper_cpp_model(language)
+    whisper_name = os.path.basename(whisper_model) if whisper_model else None
 
     logger.info("=" * 70)
     logger.info("ASR Method Selection")
@@ -1418,7 +1522,7 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
     logger.info(f"Language: {language}")
     logger.info(f"Available ASR methods:")
     logger.info(f"  - Wav2Vec2 (GPU continuous): {TRANSFORMERS_WHISPER_AVAILABLE}")
-    logger.info(f"  - whisper.cpp Small.en: {WHISPER_CPP_AVAILABLE}")
+    logger.info(f"  - whisper.cpp: {whisper_name or 'no model for this language'}")
     logger.info(f"  - WhisperX (CPU mode): {WHISPERX_AVAILABLE}")
 
     # Try Wav2Vec2 first (continuous context-aware)
@@ -1438,21 +1542,21 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
         except Exception as e:
             logger.warning(f"✗ Wav2Vec2 failed: {e}")
             logger.debug(traceback.format_exc())
-            logger.info("Falling back to whisper.cpp Small.en...")
+            logger.info("Falling back to whisper.cpp...")
 
-    # Fallback to whisper.cpp Small.en
-    if WHISPER_CPP_AVAILABLE:
+    # Fallback to whisper.cpp
+    if whisper_model:
         logger.info("-" * 70)
-        logger.info("▶ Method 2: whisper.cpp Small.en [native GPU acceleration]")
+        logger.info(f"▶ Method 2: whisper.cpp with {whisper_name} [native GPU acceleration]")
         logger.info("-" * 70)
         try:
             word_segments, detected_lang = transcribe_with_whisper_cpp(
                 audio_16k, language)
             word_segments = get_validated_word_segments(
                 word_segments, len(audio_16k) / 16000.0)
-            logger.info("✓ SUCCESS with whisper.cpp Small.en")
+            logger.info(f"✓ SUCCESS with whisper.cpp and {whisper_name}")
             logger.info(f"  ├─ Words extracted: {len(word_segments)}")
-            logger.info(f"  └─ Language: {detected_lang} (English-only model)")
+            logger.info(f"  └─ Language: {detected_lang}")
             return word_segments, detected_lang
         except Exception as e:
             logger.warning(f"✗ whisper.cpp failed: {e}")
@@ -1477,9 +1581,10 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
             logger.debug(traceback.format_exc())
 
     logger.critical("=" * 70)
-    logger.critical("✗ CRITICAL: No ASR method available!")
-    logger.critical(
-        "Run the Pinokio installer to build whisper.cpp, or install WhisperX.")
+    for line in (get_missing_speech_model_message(language)
+                 or "No speech model could transcribe this audio. The reasons are above, in the lines with ✗."
+                 ).splitlines():
+        logger.critical(line)
     logger.critical("=" * 70)
     sys.exit(1)
 
@@ -3759,7 +3864,39 @@ def main():
         parser.error("--skip-annotation is not implemented; omit it and provide --model")
     if args.alignment_report and (args.phase != 'asr' or not args.source):
         parser.error('--alignment-report requires --phase asr and --source')
-    if (args.auto_detect_speakers or args.diarize) and not args.hf_token:
+    def refuse(message):
+        """Stop like parser.error(), but without its long list of options, and also write the log file."""
+        for line in message.splitlines():
+            logger.critical(line)
+        sys.exit(2)
+
+    def refuse_missing_file(option, path):
+        folder = "" if os.path.isabs(path) else f"\nThe Preparer looked for it in this folder: {os.getcwd()}"
+        refuse(f"{option}: this file does not exist: {path}{folder}")
+
+    def ensure_annotation_model_exists():
+        """Stop before a step of hours if no model can do the last one. With another path, that step runs again."""
+        paths = [path for path in (args.model, args.fallback_model) if path]
+        if args.phase is None and not any(map(os.path.isfile, paths)):
+            refuse_missing_file("--model", args.model)
+
+    def ensure_transcription_can_run():
+        """Stop before the first long step if this run cannot finish it, or a step after it."""
+        ensure_annotation_model_exists()
+        if args.fallback_model and not os.path.exists(args.fallback_model):
+            refuse_missing_file("--fallback-model", args.fallback_model)
+        if args.phase is None and args.enrich_with_llm and not os.path.isfile(args.llm_model_path):
+            refuse_missing_file("--llm-model-path", args.llm_model_path)
+        problem = (get_missing_speech_model_message(args.lang)
+                   or (get_missing_speaker_packages_message() if detect_speakers else None))
+        if problem:
+            refuse(problem)
+
+    detect_speakers = args.auto_detect_speakers or args.diarize
+    if detect_speakers and not args.hf_token:
+        missing = get_missing_speaker_packages_message()
+        if missing:
+            refuse(missing)  # A token would not help.
         parser.error("Speaker diarization requires --hf-token or the HF_TOKEN environment variable")
 
     needs_annotation_model = args.phase != "asr"
@@ -3788,6 +3925,16 @@ def main():
         logger.info(f"Auto-derived output filename: {derived_output} "
                     f"(was: {args.output})")
         args.output = derived_output
+
+    if args.phase in (None, 'annotate'):
+        try:
+            ensure_zip_output_ready(args.output)
+        except (RunStateError, OSError) as error:
+            refuse(str(error))
+    # --force deletes the old work, so this check comes first. Without it, the work can hold a finished
+    # transcription, which needs no speech model, no pyannote and perhaps no model for the other steps.
+    if args.phase == 'asr' or (args.phase is None and args.force):
+        ensure_transcription_can_run()
 
     try:
         run_lock_fd = acquire_run_lock('dataset_temp')
@@ -3832,6 +3979,7 @@ def main():
             should_run_asr = False
 
         if should_run_asr:
+            ensure_transcription_can_run()
             asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
@@ -3853,6 +4001,7 @@ def main():
                 logger.error("▶ LLM enrichment requested but --llm-model-path not provided")
                 sys.exit(1)
 
+            ensure_annotation_model_exists()
             # Run enrichment as a subprocess to reuse the same chunking logic
             enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
 
