@@ -172,7 +172,12 @@ def extract_delivery_cues(text):
     stripped = text.strip()
     if (len(stripped) > 1 and stripped[0] in MUSIC_CHARS
             and stripped[-1] in MUSIC_CHARS):
-        text = stripped.strip("".join(MUSIC_CHARS)).strip()
+        start, end = 0, len(stripped)
+        while start < end and (stripped[start] in MUSIC_CHARS or stripped[start].isspace()):
+            start += 1
+        while end > start and (stripped[end - 1] in MUSIC_CHARS or stripped[end - 1].isspace()):
+            end -= 1
+        text = stripped[start:end]
         hints.append(SUNG_HINT)
     if any(char in ELONGATION_CHARS for char in text):
         text = "".join(c for c in text if c not in ELONGATION_CHARS)

@@ -22086,6 +22086,7 @@
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_native_batch_handoff_preserves_cues_without_mutating_source"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_prose_without_symbol_renderings_keeps_existing_punctuation_spacing"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_scene_rules_match_chunk_pauses_and_direct_normalized_boundaries"
+    , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_spaced_music_notes_are_stripped_from_sung_lines"
     , "tests.test_speech_symbol_dispatch.SpeechSymbolDispatchTests.test_unknown_glyph_review_and_final_drop_share_the_same_classification"
   ]
   , "test_speech_symbol_rendering": [

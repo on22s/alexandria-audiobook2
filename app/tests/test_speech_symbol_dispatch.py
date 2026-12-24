@@ -170,3 +170,28 @@ class SpeechSymbolDispatchTests(unittest.TestCase):
                 drops = [change for change in rendered['transformations'] if change['type'] == 'dropped_unspeakable']
                 self.assertIn(glyph, drops[0]['symbols'])
                 self.assertEqual(original, entry)
+
+    def test_spaced_music_notes_are_stripped_from_sung_lines(self):
+        """Spaced runs of music notes at both edges strip cleanly without touching mid-line notes (#3935)."""
+        from project import group_into_chunks
+        from speech_policy import extract_delivery_cues
+        for source, expected in (
+            ('♪ La la ♪', 'La la'),
+            ('♪♪ La la ♪♪', 'La la'),
+            ('♪ ♪ La la ♪ ♪', 'La la'),
+            ('♫ ♪ La la ♪ ♫', 'La la'),
+            ('♪\u3000♪ らら ♪\u3000♪', 'らら'),
+            ('♪ ♫ 歌声 ♫ ♪', '歌声'),
+        ):
+            with self.subTest(source=source):
+                cleaned, hints = extract_delivery_cues(source)
+                self.assertEqual(expected, cleaned)
+                self.assertEqual([SUNG_HINT], hints)
+                chunks = group_into_chunks([{'speaker': 'A', 'text': source, 'instruct': ''}])
+                self.assertEqual(1, len(chunks))
+                self.assertEqual(expected, chunks[0]['text'])
+                self.assertIn(SUNG_HINT, chunks[0]['instruct'])
+        # Mid-line and lone music notes stay untouched.
+        self.assertEqual(('La ♪ la', [SUNG_HINT]), extract_delivery_cues('♪ La ♪ la ♪'))
+        self.assertEqual(('He hummed ♪ softly.', []), extract_delivery_cues('He hummed ♪ softly.'))
+
