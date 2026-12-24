@@ -628,7 +628,6 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         for sent in mp_texts:
             self.assertTrue(any(sent in chunk for chunk in pq_spoken), (sname, n_paras, sent, pq_spoken))
 
-    @known_bug('quote_region_misclassified')  # Open bug #3784 (fixed on fix/3784-3786-2928-auto-quotes): British single-quoted long (>500-char) or multi-paragraph speech forced to narration
     @given(WORD_ST, WORD_ST, WORD_ST, WORD_ST, NAME_ST, VERB_ST)
     @example("harbor", "lantern", "bridge", "corridor", "Clara", "said")
     def test_q6_british_single_long_speech_issue_3784(self, w1, w2, w3, w4, speaker, verb):
@@ -690,7 +689,6 @@ class QuotesAndSpansRuleTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _assert_q7_gate(self, refuse_all, source, reply, 0, 1, label="refuse_all_stub")
 
-    @known_bug('quote_region_misclassified')  # Open bug #2928 (fixed on fix/3784-3786-2928-auto-quotes): sign beside comma forced to SPOKEN
     @given(DOUBLE_STYLE_ST, SIGN_ST, NAME_ST)
     @example(("curly", "“", "”"), "Harbor Ferry", "Clara")
     def test_q7_sign_beside_comma_in_narration_accepted_issue_2928(self, style, sign, name):
