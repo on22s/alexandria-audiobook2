@@ -190,6 +190,37 @@ class VoicesTests(unittest.TestCase):
                 self.assertNotIn("alias_of", result["versions"]["v1"])
                 self.assertNotIn("alias", result["versions"]["v1"])
 
+    def test_narrator_strategy_on_title_case_survives_uppercase_card(self):
+        """A strategy saved on Narrator still runs after NARRATOR gets its own card (#3843)."""
+        narrator = {
+            "type": "custom", "voice": "Aiden", "narrator_strategy": "gender",
+            "versions": {
+                "f": {"type": "custom", "voice": "Serena", "gender": "female"},
+                "m": {"type": "custom", "voice": "Dylan", "gender": "male"},
+            },
+        }
+        config = {"NARRATOR": {"type": "custom", "voice": "Ryan"}, "Narrator": narrator}
+        self.assertEqual("Narrator", tts_module.get_configured_narrator_spelling(config))
+        for speaker in ("Narrator", "NARRATOR"):
+            resolved = tts_module.resolve_narrator_voice_config(speaker, config, {"narrator_gender": "female"})
+            self.assertEqual("Serena", resolved[speaker]["voice"], speaker)
+            self.assertEqual("Serena", resolved["NARRATOR"]["voice"], speaker)
+        selection = tts_module.get_row_narrator_selection(config, {"narrator_gender": "male"}, 0)
+        self.assertIsNotNone(selection)
+        self.assertEqual("Dylan", selection[1]["voice"])
+        # Guards: NARRATOR still wins when both hold a strategy, when NARRATOR holds an alias, or when malformed.
+        both = {"NARRATOR": {"type": "custom", "voice": "Ryan", "narrator_strategy": "focus"},
+                "Narrator": narrator, "HERO": {"type": "custom", "voice": "Eric"}}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(both))
+        self.assertEqual("Eric", tts_module.resolve_narrator_voice_config(
+            "NARRATOR", both, {"focus_speaker": "HERO", "narrator_gender": "female"})["NARRATOR"]["voice"])
+        aliased = {"NARRATOR": {"alias_of": "HERO"}, "Narrator": narrator, "HERO": {"type": "custom", "voice": "Eric"}}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(aliased))
+        malformed = {"NARRATOR": "broken", "Narrator": narrator}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(malformed))
+        self.assertIs(malformed, tts_module.resolve_narrator_voice_config("Narrator", malformed, {"narrator_gender": "female"}))
+
+
 
     def test_voice_versions_and_candidates_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:

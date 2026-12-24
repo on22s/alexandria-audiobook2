@@ -626,14 +626,24 @@ def get_effective_saved_alias(voice_config, name, chunk_index):
 def get_configured_narrator_spelling(voice_config):
     """The spelling the narrator resolver reads first, or None (Rule 15).
 
-    `resolve_narrator_voice_config` consults NARRATOR, then Narrator. Every
-    alias-precedence decision must consult that same entry, or the reached
-    spelling and the resolver disagree across mixed spellings (#2170 R1).
+    Consults NARRATOR before Narrator, preferring the first spelling that holds
+    an active (non-global) narrator strategy unless an earlier spelling carries
+    an alias or is malformed (#2170 R1, #3843).
     """
+    voices = voice_config or {}
+    first = None
     for key in NARRATOR_SPELLINGS:
-        if (voice_config or {}).get(key):
+        entry = voices.get(key)
+        if not entry:
+            continue
+        if first is None:
+            first = key
+        if not isinstance(entry, dict) or get_voice_alias(entry) is not None:
+            return first
+        strategy = entry.get("narrator_strategy")
+        if isinstance(strategy, str) and strategy != "global":
             return key
-    return None
+    return first
 
 
 def finalize_resolved_voice_config(resolved, speaker=None, names=None):
@@ -1092,7 +1102,8 @@ def resolve_narrator_voice_config(speaker, voice_config, chunk=None):
     """
     if str(speaker or "").upper() != "NARRATOR":
         return voice_config
-    narrator = voice_config.get("NARRATOR") or voice_config.get("Narrator") or {}
+    spelling = get_configured_narrator_spelling(voice_config)
+    narrator = (voice_config or {}).get(spelling) if spelling else {}
     if not isinstance(narrator, dict):
         # A malformed optional strategy is "no override", not an error for an
         # unrelated row; the reached root spelling is rejected earlier (#2170 N1).
