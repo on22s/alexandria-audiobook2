@@ -830,25 +830,35 @@ def _get_names_behind(refused, rows, is_free, prior_set, text):
     claims a label. The free names of a row stay together, the first full name first. HART goes to CLARA HART of an earlier
     part, if both are in the row. No other name joins one of an earlier part, because a refused label proves nothing. HART is
     left out if CLARA HART in its row belongs to another row. A group is several people, so each of its names is a person.
-    THE GUARD counts only if his row has nothing else.
+    THE GUARD counts only if his row has nothing else. Two rows with CLARA HART are one person, but HART can be two people.
     """
+    from pass_quality import _has_cased_letter
+
     def is_part_of_another(label, labels):
         return any(_is_part_of(label, other) for other in labels if other != label)
 
-    people = [row for number, row in enumerate(rows) if not any(row.keys() < other.keys() for other in rows)
-              and not any(row.keys() == other.keys() for other in rows[:number])]
+    def is_full_name(label):
+        return len(_get_words(label)) > 1 or not _has_cased_letter(label) and len(label) > 2     # 田中花子 is one word.
+
+    named = [{key: label for key, label in row.items() if _get_label_kind(label, text) == "name"} or row for row in rows]
+    people = []
+    for number, row in enumerate(named):
+        if not row or any(row.keys() < other.keys() for other in named) or any(row.keys() == other.keys() for other in named[:number]):
+            continue        # It says nothing new.
+        same = [person for person in people if any(is_full_name(row[key]) for key in row.keys() & person.keys())]
+        people = [person for person in people if person not in same]
+        people.append({key: label for part in reversed([*same, row]) for key, label in part.items()})
     count = collections.Counter(key for person in people for key in person)
     is_group, result = _is_cast_group_or_plural_label(refused), []
     for person in people:
-        names = {key: label for key, label in person.items() if _get_label_kind(label, text) == "name"}
-        if not names and len(person) > 1:
+        if len(person) > 1 and not any(_get_label_kind(label, text) == "name" for label in person.values()):
             continue
-        mine = {key: label for key, label in (names or person).items() if is_free(key) and count[key] == 1}
-        known = [label for key, label in mine.items() if key in prior_set]
-        taken = names.values() if is_group else [label for key, label in names.items() if key not in mine or key in prior_set]
+        mine = {key: label for key, label in person.items() if is_free(key) and count[key] == 1}
+        known = [label for key, label in mine.items() if key in prior_set and not is_group]
+        taken = person.values() if is_group else [label for key, label in person.items() if key not in mine or key in prior_set]
         found = {}      # The names for a known name, or for None: a new person.
         for key, label in mine.items():
-            host = next((other for other in known if not is_group and _is_part_of(label, other)), None)
+            host = next((other for other in known if _is_part_of(label, other)), None)
             if key not in prior_set and (host or not is_part_of_another(label, taken)):
                 found.setdefault(label if is_group else host, []).append(label)
         for host, labels in found.items():

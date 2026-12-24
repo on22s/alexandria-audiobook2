@@ -394,6 +394,12 @@ WHOLE = {
     "#3974 two refused rows with a relative each": (
         ENGLISH, [(COOK, ["HART", "CLARA HART"]), (COOK, ["TOBY HART", "HART"])], ["CLARA HART", "TOBY HART"], []),
     "#3974 two refused rows for one person": (ENGLISH, [(COOK, ["MABEL"]), (COOK, ["CLARA HART", "MABEL"])], ["MABEL|CLARA HART"], []),
+    "#3974 two refused rows with one full name": (
+        ENGLISH, [(COOK, ["TOBY HART", "HART"]), (COOK, ["TOBY HART", "TOBY"])], ["TOBY HART|HART|TOBY"], []),
+    "#3974 two refused rows with one short name": (ENGLISH, [(COOK, ["TOBY", "HART"]), (COOK, ["MABEL", "HART"])], ["TOBY", "MABEL"], []),
+    "#3974 two refused rows with one name and two descriptions": (ENGLISH, [(COOK, ["MABEL", GUARD]), (COOK, [TALL, "MABEL"])], ["MABEL"], []),
+    "#3974 two refused rows with one Japanese full name": (
+        write_text("田中花子, 花子, 田中, 庭の男", UNCASED), [("名無し", ["田中花子", "花子"]), ("名無し", ["田中", "田中花子"])], ["田中花子|花子|田中"], []),
     "#3974 a refused group": (ENGLISH, [("THE HARTS", ["HART", "CLARA HART", "TOBY HART"])], ["CLARA HART", "TOBY HART"], []),
     "#3974 a refused label before a group": (ENGLISH, [(COOK, ["THE GUARDS", "MABEL", "NED"])], ["MABEL|NED"], []),
     "#3974 a refused label before a description": (ENGLISH, [(COOK, [GUARD, "MABEL"])], ["MABEL"], []),
@@ -425,7 +431,7 @@ class WholeBookTests(unittest.TestCase):
                 self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
                 self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
                 missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
-                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН"}, {alias for alias, _, _ in dropped})
+                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "名無し"}, {alias for alias, _, _ in dropped})
 
 
 class RefusedNameTests(unittest.TestCase):
@@ -707,6 +713,7 @@ class CastPropertyTests(unittest.TestCase):
     @example(replies=("English", [[["CLARA HART", "HART"]], [[CROWD, "CLARA HART", "MABEL", GUARD], [CROWD, "TOBY HART", "TOBY", GUARD, "HART"]]]))
     @example(replies=("English", [[["ONE OF THE CROWD", "CLARA HART", "HART"]], [["HART", "TOBY HART"]]]))
     @example(replies=("English", [[[COOK, "CLARA HART", "HART"]], [[COOK, "TOBY HART", "TOBY"]]]))
+    @example(replies=("English", [[[COOK, "TOBY HART", "MR. HART", "HART"]], [["MILES VANE"]], [[COOK, "TOBY HART", "TOBY", "MR. HART"]]]))
     def test_one_true_reply_never_joins_two_people(self, replies):
         """The same rows in one reply for the whole book. A name that leads two rows is left out: such rows are one row there."""
         book, replies = replies
