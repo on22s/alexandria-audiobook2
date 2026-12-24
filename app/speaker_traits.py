@@ -100,22 +100,6 @@ def get_age_distance(first, second):
     return abs(AGE_GROUP_NAMES.index(first) - AGE_GROUP_NAMES.index(second))
 
 
-def _get_state(entry, current):
-    """(gender, age) for one line, unknowns filled from the current state."""
-    gender, age = entry["speaker_gender"], entry["speaker_age_group"]
-    if current:
-        gender = current[0] if gender == "unknown" else gender
-        age = current[1] if age == "unknown" else age
-    return gender, age
-
-
-def _is_new_state(state, current):
-    return (current[0] == "unknown" and state[0] != "unknown") \
-        or (current[1] == "unknown" and state[1] != "unknown") \
-        or (state[0] != current[0] and "unknown" not in (state[0], current[0])) \
-        or get_age_distance(state[1], current[1]) >= STATE_CHANGE_BANDS
-
-
 def _get_modal_state(states):
     genders = collections.Counter(g for g, _ in states if g != "unknown")
     ages = collections.Counter(a for _, a in states if a != "unknown")
@@ -123,31 +107,107 @@ def _get_modal_state(states):
             ages.most_common(1)[0][0] if ages else "unknown")
 
 
+def _get_settled_trait(known, getter, is_diff):
+    """Settle one trait (gender or age) across all known lines (#3902, #3903).
+
+    Starts from the most common known value in the first PERSIST_LINES known
+    lines, skips lines where this trait is unknown, and scans all known lines
+    so a sustained change beginning inside the initial window still settles at
+    its true first line after PERSIST_LINES consecutive confirmations.
+    """
+    first_values = [val for _, entry in known[:PERSIST_LINES] if (val := getter(entry)) != "unknown"]
+    initial = collections.Counter(first_values).most_common(1)[0][0] if first_values else "unknown"
+    settled = [(initial, known[0][0])]
+    candidate: list[tuple[str, int]] = []
+    for index, entry in known:
+        value = getter(entry)
+        if value == "unknown":
+            continue
+        current = settled[-1][0]
+        if current != "unknown" and not is_diff(value, current):
+            candidate = []
+            continue
+        if candidate:
+            candidate_mode = collections.Counter(v for v, _ in candidate).most_common(1)[0][0]
+            if is_diff(value, candidate_mode):
+                candidate = []
+        candidate.append((value, index))
+        if len(candidate) >= PERSIST_LINES:
+            winner = collections.Counter(v for v, _ in candidate).most_common(1)[0][0]
+            settled.append((winner, candidate[0][1]))
+            candidate = []
+    return settled
+
+
+def _is_state_different(first, second):
+    """True when two (gender, age) pairs represent distinct voice states."""
+    first_gender, first_age = first
+    second_gender, second_age = second
+    if first_gender != second_gender:
+        return True
+    if "unknown" in (first_age, second_age):
+        return first_age != second_age
+    return get_age_distance(first_age, second_age) >= STATE_CHANGE_BANDS
+
+
+def _is_refuted_by_own_lines(state, entries):
+    """True when most lines of a state name another gender or a far age: the other trait only settled late."""
+    gender, age = _get_modal_state([(e["speaker_gender"], e["speaker_age_group"]) for e in entries])
+    return gender not in ("unknown", state[0]) or get_age_distance(age, state[1]) >= STATE_CHANGE_BANDS
+
+
 def _get_settled_states(lines):
     """-> [((gender, age), start)] for one character's lines in order, `start`
     indexing `lines`: the first state from its first PERSIST_LINES known lines,
     then each change that PERSIST_LINES consecutive lines confirmed, starting
-    at the first of those lines. The one implementation behind the card, the
-    roster and the voice timeline (Rule 15)."""
+    at the first of those lines. Gender and age settle independently so one
+    noisy or missing trait cannot stall the other (#3902). The one
+    implementation behind the card, the roster and the voice timeline (Rule 15)."""
     known = [(index, entry) for index, entry in enumerate(lines) if "speaker_gender" in entry
              and (entry["speaker_gender"], entry["speaker_age_group"]) != ("unknown", "unknown")]
     if not known:
         return []
-    raw = [(e["speaker_gender"], e["speaker_age_group"]) for _, e in known]
-    states = [(_get_modal_state(raw[:PERSIST_LINES]), known[0][0])]
-    candidate = []
-    for index, entry in known[len(raw[:PERSIST_LINES]):]:
-        state = _get_state(entry, states[-1][0])
-        if not _is_new_state(state, states[-1][0]):
-            candidate = []
+    gender_states = _get_settled_trait(
+        known, lambda entry: entry["speaker_gender"], lambda first, second: first != second)
+    age_states = _get_settled_trait(
+        known, lambda entry: entry["speaker_age_group"],
+        lambda first, second: get_age_distance(first, second) >= STATE_CHANGE_BANDS)
+    start = known[0][0]
+    current_gender, current_age = gender_states[0][0], age_states[0][0]
+    changes: dict[int, dict[str, str]] = {}
+    for value, index in gender_states[1:]:
+        changes.setdefault(index, {})["gender"] = value
+    for value, index in age_states[1:]:
+        changes.setdefault(index, {})["age"] = value
+    states = [((current_gender, current_age), start)]
+    for index in sorted(changes):
+        current_gender = changes[index].get("gender", current_gender)
+        current_age = changes[index].get("age", current_age)
+        if index == states[-1][1]:
+            states[-1] = ((current_gender, current_age), index)
+        elif (current_gender, current_age) != states[-1][0]:
+            states.append(((current_gender, current_age), index))
+    # Gender and age can settle a few lines apart. Any intermediate mix that
+    # lasts fewer than PERSIST_LINES known lines, or that most of its own lines
+    # contradict, belongs to the next state, not a voice of its own; and a
+    # collapsed transition whose age is only one band off (with the same
+    # gender) never becomes a new voice.
+    position = {index: number for number, (index, _) in enumerate(known)}
+    merged = states[:1]
+    merged_start = None
+    for number, (state, index) in enumerate(states[1:], 1):
+        following = states[number + 1][1] if number + 1 < len(states) else None
+        if following is not None and (
+                position[following] - position[index] < PERSIST_LINES
+                or _is_refuted_by_own_lines(state, [entry for _, entry in known[position[index]:position[following]]])):
+            if merged_start is None:
+                merged_start = index
             continue
-        if candidate and _is_new_state(state, _get_modal_state([s for s, _ in candidate])):
-            candidate = []
-        candidate.append((state, index))
-        if len(candidate) >= PERSIST_LINES:
-            states.append((_get_modal_state([s for s, _ in candidate]), candidate[0][1]))
-            candidate = []
-    return states
+        effective_start = index if merged_start is None else merged_start
+        merged_start = None
+        if _is_state_different(merged[-1][0], state):
+            merged.append((state, effective_start))
+    return merged
 
 
 def get_speaker_trait_summary(lines):
@@ -177,12 +237,15 @@ def get_speaker_trait_summary(lines):
 
 def is_possible_gender_reveal(previous, current):
     """A known gender change without an established large age jump needs review."""
-    return (previous.get("gender") in {"male", "female"}
-            and current.get("gender") in {"male", "female"}
-            and previous["gender"] != current["gender"]
-            and previous.get("age_group") in AGE_GROUP_NAMES[:-1]
-            and current.get("age_group") in AGE_GROUP_NAMES[:-1]
-            and get_age_distance(previous["age_group"], current["age_group"]) < STATE_CHANGE_BANDS)
+    if (previous.get("gender") not in {"male", "female"}
+            or current.get("gender") not in {"male", "female"}
+            or previous["gender"] == current["gender"]):
+        return False
+    prev_age = previous.get("age_group")
+    curr_age = current.get("age_group")
+    if prev_age in AGE_GROUP_NAMES[:-1] and curr_age in AGE_GROUP_NAMES[:-1]:
+        return get_age_distance(prev_age, curr_age) < STATE_CHANGE_BANDS
+    return True
 
 
 def get_state_timeline(script_entries, *, exact_speakers=False):

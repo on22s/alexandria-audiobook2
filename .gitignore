@@ -28,6 +28,7 @@ mlx_env/
 *.lock
 state.json
 voice_config.json
+voice_config.json.bak-*
 voice_library.json
 character_aliases.json
 character_aliases.reasons.json

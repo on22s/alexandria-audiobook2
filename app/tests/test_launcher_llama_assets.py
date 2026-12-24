@@ -176,17 +176,36 @@ class WhisperAssetVerificationTests(unittest.TestCase):
         import shlex
         import time
         from unittest.mock import patch
+        import subprocess_ownership
         pidfile = self.root / 'hook.pid'
+        pidtmp = self.root / 'hook.pid.tmp'
         hook = self.root / 'hook'
-        code = f'import os,pathlib,time;pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()));time.sleep(3)'
-        hook.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -c ' + shlex.quote(code) + '\n')
+        # Pure POSIX sh publishes the PID atomically before exec'ing sleep, and
+        # waiting for pidfile itself before the timeout clock begins removes the
+        # startup race under CPU load (#3820).
+        hook.write_text(
+            '#!/bin/sh\n'
+            f'printf %s "$$" > {shlex.quote(str(pidtmp))} && mv {shlex.quote(str(pidtmp))} {shlex.quote(str(pidfile))}\n'
+            'exec sleep 30\n'
+        )
         hook.chmod(0o700)
         subprocess.run(['git', '-C', str(self.source), 'config', 'core.fsmonitor', str(hook)], check=True, env=get_isolated_git_environment())
+        real_start = subprocess_ownership.start_owned_subprocess
+
+        def start_and_wait_for_hook(command, *args, **kwargs):
+            process = real_start(command, *args, **kwargs)
+            if 'diff' in command:
+                wait_until = time.monotonic() + 10.0
+                while not pidfile.exists() and process.poll() is None and time.monotonic() < wait_until:
+                    time.sleep(0.01)
+            return process
+
         started = time.monotonic()
-        with patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', .2, create=True):
+        with patch.object(subprocess_ownership, 'start_owned_subprocess', side_effect=start_and_wait_for_hook), \
+             patch.object(self.verifier, 'GIT_PROBE_TIMEOUT_SECONDS', 0.5, create=True):
             with self.assertRaises(subprocess.TimeoutExpired):
                 self.verifier.verify_whisper_assets(self.root)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 15)
         self.assertTrue(pidfile.exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(int(pidfile.read_text()), 0)
