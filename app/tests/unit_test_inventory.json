@@ -7401,6 +7401,7 @@
     , "tests.test_epub_extraction_report.EpubExtractionReportTests.test_unresolved_duplicate_and_outside_targets_are_explicit"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_export_warning_is_visible_without_report_opt_in"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_opt_in_response_matches_published_text_and_default_upload"
+    , "tests.test_epub_extraction_report.EpubReportUploadTests.test_the_notice_of_the_older_html_reader_reaches_the_page"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_upload_keeps_both_warning_translations_without_report"
     , "tests.test_epub_extraction_report.EpubReportUploadTests.test_upload_surfaces_missing_and_ambiguous_spine_refusals"
     , "tests.test_epub_extraction_report.EpubSpineResolutionAndMissingResourceTests.test_a_text_item_cannot_read_an_image_items_exact_file"

@@ -728,11 +728,22 @@ class GrowthTests(unittest.TestCase):
     """A small file cannot make the reader slow or fill the memory. Each of these took seconds or gigabytes."""
 
     def test_the_older_reader_takes_pages_that_would_grow_too_much(self):
+        words = "word " * 12
         for name, body in (
                 ("unclosed ids", "".join(f'<p><b id="b{i}">w{i}' for i in range(3000))),
                 ("unclosed fonts", "".join(f"<p><font size={i}>w{i}" for i in range(3000))),
-                # Its memory grew with the square of the rows: 1.1 MB took 2 GB.
-                ("rows", "<table>" + "".join(f"<tr>{'word ' * 12}<td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
+                # The memory for these grew with the square of the rows: 1.8 MB took 2.7 GB.
+                ("rows", "<table>" + "".join(f"<tr>{words}<td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
+                ("cells without a table", "".join(f'<tr class="r"><td class="c">{words}w{i}</td></tr>' for i in range(3000))),
+                ("plain cells after a class", "".join(f'<tr class="r"><td>{words}w{i}</td></tr>' for i in range(3000))),
+                ("forms in a table", "<table>" + "".join(f"<form>{words}</form><tr><td>w{i}</td></tr>" for i in range(3000)) + "</table>"),
+                ("an open form in a table", "<table><form>" + "".join(f"{words}w{i}<!-- c -->" for i in range(3000))),
+                ("forms in a form", "<form>" + "".join(f'<form class="c">{words}w{i}' for i in range(3000))),
+                ("columns", "".join(f'<col class="c">{words}w{i}' for i in range(3000))),
+                ("text before the table", words * 3000 + "<table>" + "".join(f"<tr>x<td>w{i}</td></tr>" for i in range(3000))),
+                ("bodies", "".join(f'{words}w{i}<body class="c">' for i in range(3000))),
+                ("end tags", "".join(f'{words}w{i}</i class="c">' for i in range(3000))),
+                ("document types", "".join(f"{words}w{i}<!DOCTYPE html>" for i in range(3000))),
                 ("attributes", "<p " + " ".join(f'a{i}="1"' for i in range(40000)) + ">w2999"),
                 ("open tags", "<p " * 20000 + ">w2999")):
             raw = make_epub("", raw_document=f"<html><body>{body}</body></html>", media_type=HTML)
@@ -741,11 +752,19 @@ class GrowthTests(unittest.TestCase):
                 self.assertIn("w2999", _import(raw))
                 self.assertIn("w2999", _load_bytes(raw))
                 parse.assert_not_called()
-                self.assertRegex(lines[0], "too (many (unclosed formatting tags|attributes)|much text outside its cells)$")
+                self.assertRegex(lines[0], "too (many (unclosed formatting tags|attributes)|much text between damaged tags)$")
 
     def test_a_long_book_of_ordinary_pages_goes_to_the_parser(self):
         body = "".join(f'<p class="c" id="p{i}"><b>Word</b> <i>number</i> w{i}.</p>' for i in range(3000))
-        for page in (body, body.replace("</b>", "", 40)):
+        words = "word " * 12
+        rows = "".join(f'\n  <tr class="r">\n    <td class="c">{words}</td>\n    <td>w{i}</td>\n  </tr>' for i in range(20000))
+        for page in (body, body.replace("</b>", "", 40),
+                     # No text is loose here. The indentation of a long table does not count.
+                     f"<table>\n  <caption>{words}</caption>{rows}\n</table>", "<table><form>" + rows + "</form></table>",
+                     "".join(f'<div><td class="c">{words}</td></div>' for _ in range(6000)),
+                     "".join(f"<table>{words}<tr><td>w{i}</td></tr></table>" for i in range(6000)),
+                     f"<table>{(words + '<!-- c -->') * 300}</table>",
+                     f"<html><body class='c'>{'word ' * 200_000}{'</font>w' * 200}</body></html>"):
             self.assertIsNotNone(epub_html5.get_html5_chapter(page.encode(), HTML, "ch1"))
 
 

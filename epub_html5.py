@@ -94,13 +94,24 @@ class _OldReading(al.HtmlFlowParser):
         self.ids = Counter()
         self.xhtml = b""
         self._self_closed = []  # (end offset, tag)
-        self._unclosed = self._reopened = self._moved = self._copied = 0
+        self._unclosed = self._reopened = 0
+        # Length of the text that the next piece may join, what the library copied, and
+        # whether a tag came that leaves nothing between two pieces.
+        self._joined, self._copied, self._joins = 0, 0, False
 
     def parse_starttag(self, i):
         end = super().parse_starttag(i)
         if end > 0 and self.lasttag not in al.HTML_VOID_TAGS and _SELF_CLOSED_RE.search(self.rawdata[i:end]):
             self._self_closed.append((end, self.lasttag))
         return end
+
+    def parse_endtag(self, i):
+        end = super().parse_endtag(i)
+        self._joins = self._joins or end > 0 and "=" in self.rawdata[i:end]
+        return end
+
+    def handle_decl(self, decl):
+        self._joins = True
 
     def handle_starttag(self, tag, attrs):
         if len(attrs) > _MAX_ATTRIBUTES:
@@ -110,12 +121,22 @@ class _OldReading(al.HtmlFlowParser):
             self._unclosed += 1
         else:
             self._reopened += self._unclosed
+        in_table = bool(self._positions.get("table"))
+        if tag in ("html", "head", "body") or tag == "col" and not in_table or self._is_left_empty(tag):
+            self._joins = self._joins or in_table or bool(attrs)
+        else:
+            self._joins = False
+            if not in_table and tag != "table":
+                self._joined = 0
         super().handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
         if tag in _FORMATTING_TAGS and self._unclosed:
             self._unclosed -= 1
+        in_table = bool(self._positions.get("table"))
         super().handle_endtag(tag)
+        if in_table and not self._positions.get("table"):
+            self._joined = 0
 
     def on_start(self, tag, attrs):
         super().on_start(tag, attrs)
@@ -133,10 +154,16 @@ class _OldReading(al.HtmlFlowParser):
             self.shown.append(_get_xml_text(data))
 
     def handle_data(self, data):
-        # The library moves text out of a table, and copies all of it again for each new piece.
-        if self._open and self._open[-1] in self._TABLE_PARTS and data.strip("\t\n\f\r "):
-            self._moved += len(data)
-            self._copied += self._moved
+        # HTML5 drops a cell without a table, and moves loose text out of a table. The
+        # library then adds each piece to the text before it, and copies all of that again.
+        if data.strip("\t\n\f\r "):
+            parent = self._open[-1] if self._open else ""
+            joins = self._joins or parent in self._TABLE_PARTS or parent == "form" and self._is_in_table()
+            if joins or not self._positions.get("table"):
+                self._joined += len(data.encode("utf-8", "replace"))
+            if joins:
+                self._copied += self._joined
+            self._joins = False
         super().handle_data(data)
 
     def close(self):
@@ -151,7 +178,7 @@ class _OldReading(al.HtmlFlowParser):
         if self._reopened > 100_000 + len(markup):
             raise ValueError("too many unclosed formatting tags")
         if self._copied > 100_000_000:
-            raise ValueError("a table has too much text outside its cells")
+            raise ValueError("too much text between damaged tags")
         # HTML5 ignores the slash of <script src="x"/>, and the rest of the
         # chapter would be a script. A book that writes this means an empty tag.
         parts, start = [], 0
