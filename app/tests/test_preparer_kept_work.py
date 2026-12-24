@@ -369,6 +369,12 @@ class KeptWorkTests(KeptWorkCase):
                 self.assertEqual([], self.phases)
                 self.assertEqual({"clip of one"}, self.get_clips())
 
+    def test_a_run_folder_that_is_a_drive_of_its_own_does_not_make_a_finished_book_fail(self):
+        with patch.object(Path, "rmdir", side_effect=OSError(errno.EBUSY, "Device or resource busy")):
+            self.assertEqual(0, self.run_alone(self.one))
+            self.assertEqual([], list((self.folder / "dataset_temp").iterdir()))
+            self.assertEqual(0, self.run_alone(self.two))
+
     def test_a_real_symlink_is_refused_before_anything_is_deleted(self):
         self.stop_book(self.one, "clip of one")
         target = (self.folder / "dataset_temp").rename(self.folder / "elsewhere")

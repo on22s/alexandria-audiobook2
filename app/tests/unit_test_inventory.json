@@ -15281,6 +15281,7 @@
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_pre_scan_leaves_no_kept_folders"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_real_symlink_is_refused_before_anything_is_deleted"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_renamed_or_copied_book_keeps_its_work_and_an_edited_book_starts_again"
+    , "tests.test_preparer_kept_work.KeptWorkTests.test_a_run_folder_that_is_a_drive_of_its_own_does_not_make_a_finished_book_fail"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_a_stop_between_two_moves_loses_nothing"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_annotation_started_alone_goes_on_with_its_clips"
     , "tests.test_preparer_kept_work.KeptWorkTests.test_batch_leaves_the_decision_to_the_preparer"

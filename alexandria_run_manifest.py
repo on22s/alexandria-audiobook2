@@ -380,6 +380,13 @@ def get_unfinished_work_lines(temp_dir):
             "You can delete the folders of books that you don't need."]
 
 
+def _remove_empty_folder(directory):
+    """Remove a run folder without files. A junction, and a folder that is a drive of its own, stay for the next book."""
+    if not is_link_or_junction(directory) and not any(directory.iterdir()):
+        with suppress(OSError):
+            directory.rmdir()
+
+
 def _clear_run_folder(directory):
     """Delete what this tool wrote, and the folder too if nothing else is in it. A junction stays."""
     _delete_generated_files(directory)
@@ -388,8 +395,7 @@ def _clear_run_folder(directory):
             child.unlink()
         elif child.name.startswith(STALE_FOLDER_PREFIXES) and not is_link_or_junction(child):
             shutil.rmtree(child)
-    if not is_link_or_junction(directory) and not any(directory.iterdir()):
-        directory.rmdir()
+    _remove_empty_folder(directory)
 
 
 def _move_run_folder(source, target):
@@ -397,7 +403,7 @@ def _move_run_folder(source, target):
         os.rename(source, target)
     except OSError as error:
         raise RunStateError(f'Cannot move the unfinished work in {source} to {target} ({error}). Close the programs '
-                            'that use this folder, or move it yourself, then start again.') from error
+                            'that use this folder, or move its files to another folder, then start again.') from error
     sync_run_directory(target.parent)
 
 
@@ -499,9 +505,7 @@ def cleanup_run_artifacts(temp_dir, identity):
     ensure_run_manifest(temp_dir, identity, fresh=False)
     directory = Path(temp_dir)
     _delete_generated_files(directory)
-    # rmdir() would remove the junction itself, so the next book would use the first drive again.
-    if not is_link_or_junction(directory) and not any(directory.iterdir()):
-        directory.rmdir()
+    _remove_empty_folder(directory)
 
 
 def _valid_artifact_shape(name, data):
