@@ -1100,10 +1100,10 @@ def get_missing_speaker_packages_message():
     missing = get_missing_speaker_packages()
     if not missing:
         return None
-    return (f"Speaker detection needs {' and '.join(missing)}. This Python does not have it: {sys.executable}\n"
+    return (f"Speaker detection needs {' and '.join(missing)}. Not installed in this Python: {sys.executable}\n"
             "On Linux with an AMD card, click Update in Pinokio. Then the page uses the Python in preparer_env, "
-            "which has it. In a terminal, use that Python too.\n"
-            "On other computers, the installer cannot add it yet. "
+            "which has all packages. In a terminal, use that Python too.\n"
+            "On other computers, the installer cannot add the packages yet. "
             "Start again without --diarize and --auto-detect-speakers.")
 
 
