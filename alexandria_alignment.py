@@ -4940,7 +4940,14 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
                                        for item in manifest.iterfind(f'{opf}item'))
 
 
-def load_epub(path: str | BinaryIO, html5_reader=None) -> str:
+def load_epub(path: str | BinaryIO) -> str:
+    from epub_html5 import Html5Reader  # it imports this module
+
+    with Html5Reader() as html5_reader:
+        return _load_epub(path, html5_reader)
+
+
+def _load_epub(path, html5_reader):
     if not EPUB_AVAILABLE:
         sys.exit(
             "EPUB support requires:\n"
@@ -4948,10 +4955,6 @@ def load_epub(path: str | BinaryIO, html5_reader=None) -> str:
             "or:\n"
             "  pip install ebooklib beautifulsoup4"
         )
-    if html5_reader is None:
-        from epub_html5 import Html5Reader  # it imports this module
-        with Html5Reader() as html5_reader:
-            return load_epub(path, html5_reader)
     validate_epub_archive(path)
     _validate_epub_package_manifest_ids(path)
     book = _read_epub_book(path, options=None, recover_manifest_properties=True,
