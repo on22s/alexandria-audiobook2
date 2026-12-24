@@ -598,6 +598,9 @@ class KeptWorkTests(KeptWorkCase):
                     self.assertEqual(2, self.run_alone(self.one, *arguments))
                     self.assertIn(f"{option}: this file does not exist: {wrong}", self.log)
                     self.assertEqual(([], {"clip of one"}), (self.phases, self.get_clips()))
+                    self.assertEqual(wrong == quoted, "looked for it in this folder" in self.log)
+        self.assertEqual(2, self.run_alone(self.one, "--model", "gone.gguf"))
+        self.assertIn(f"The Preparer looked for it in this folder: {self.folder}", self.log)
         self.assertEqual(0, self.run_alone(self.one))
         self.assertEqual([("annotate", True)], self.phases)
 
@@ -629,6 +632,15 @@ class KeptWorkTests(KeptWorkCase):
                     extra.unlink()
                     self.assertEqual(0, self.run_alone(self.one, option, extra, *resume), self.log)
                     self.assertEqual([("annotate", True)], self.phases)
+
+    def test_an_enrichment_goes_on_after_an_unused_fallback_model_is_gone(self):
+        extra = self.root / "extra.gguf"
+        extra.write_bytes(b"GGUF")
+        options = ("--fallback-model", extra, "--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", self.model)
+        self.stop_book(self.one, "clip of one", *options)
+        extra.unlink()
+        self.assertEqual(0, self.run_alone(self.one, *options), self.log)
+        self.assertEqual([("enrich", True), ("annotate", True)], self.phases)
 
     def test_no_enrichment_starts_without_a_model_for_the_annotation(self):
         enrich = ("--enrich-with-llm", "--enrich-narration-style", "--llm-model-path", self.model)

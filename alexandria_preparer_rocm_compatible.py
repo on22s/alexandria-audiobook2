@@ -3870,19 +3870,23 @@ def main():
             logger.critical(line)
         sys.exit(2)
 
+    def refuse_missing_file(option, path):
+        folder = "" if os.path.isabs(path) else f"\nThe Preparer looked for it in this folder: {os.getcwd()}"
+        refuse(f"{option}: this file does not exist: {path}{folder}")
+
     def ensure_annotation_model_exists():
         """Stop before a step of hours if no model can do the last one. With another path, that step runs again."""
         paths = [path for path in (args.model, args.fallback_model) if path]
         if args.phase is None and not any(map(os.path.isfile, paths)):
-            refuse(f"--model: this file does not exist: {args.model}")
+            refuse_missing_file("--model", args.model)
 
     def ensure_transcription_can_run():
         """Stop before the first long step if this run cannot finish it, or a step after it."""
         ensure_annotation_model_exists()
         if args.fallback_model and not os.path.exists(args.fallback_model):
-            refuse(f"--fallback-model: this file does not exist: {args.fallback_model}")
+            refuse_missing_file("--fallback-model", args.fallback_model)
         if args.phase is None and args.enrich_with_llm and not os.path.isfile(args.llm_model_path):
-            refuse(f"--llm-model-path: this file does not exist: {args.llm_model_path}")
+            refuse_missing_file("--llm-model-path", args.llm_model_path)
         problem = (get_missing_speech_model_message(args.lang)
                    or (get_missing_speaker_packages_message() if detect_speakers else None))
         if problem:
