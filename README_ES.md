@@ -697,8 +697,8 @@ En el orden en que los encuentras en la app:
     archivo y espera tu respuesta.
 - **Detección de diálogo de la pasada 1**: Comillas primero, modelo para el resto / Solo comillas / Consciente de comillas / Solo modelo.
 - **Progreso de la pestaña Script**: una línea de actividad que dice qué espera la ejecución, los reintentos por
-  intento y una estimación del tiempo restante del propio pipeline; además de Start over, Save
-  snapshot y un botón Pause que se muestra en gris en Windows en lugar de fallar en cada
+  intento y una estimación del tiempo restante del propio pipeline; además de **Empezar de nuevo**, **Guardar una
+  instantánea** y un botón **Pausar** que se muestra en gris en Windows en lugar de fallar en cada
   clic.
 - **Voces**:
   - genera personas o sugiere voces LoRA para *solo los personajes sin voz
@@ -1066,13 +1066,13 @@ Lee la línea de actividad bajo Generate. Nombra el paso, la unidad, el intento 
 está esperando (el modelo, un backoff por límite de tasa, un reintento).
 
 - Si no dice nada desde hace minutos, el servidor LLM ha dejado de responder: pruébalo
-  desde Setup.
-- Una ejecución pausada por "When retries run out → pause" espera a que hagas clic en Resume.
+  desde **Configuración**.
+- Una ejecución pausada por **Cuando se agotan los reintentos** → **Pausar y esperar** espera a que hagas clic en **Reanudar**.
 
-### Pause está en gris
+### Pausar está en gris
 
-En Windows la app no puede suspender el proceso worker, así que Pause se desactiva en lugar de
-fallar en cada clic. Cancel y Resume failed run siguen funcionando.
+En Windows la app no puede suspender el proceso worker, así que **Pausar** se desactiva en lugar de
+fallar en cada clic. **Cancelar** y **Reanudar la ejecución fallida** siguen funcionando.
 
 ### La generación de guion falla
 

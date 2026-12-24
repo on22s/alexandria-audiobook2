@@ -144,7 +144,7 @@ Pon la ruta de la carpeta entre comillas si contiene espacios.
 - `audio_files` - Uno o más archivos de audio a procesar (separados por espacios; opcional si se indica `--folder`)
 
 ### Argumentos opcionales
-- `--folder DIR` - Escanea una carpeta en busca de todos los archivos de audio compatibles (`.wav .mp3 .flac .ogg`), ordenados alfabéticamente; se puede combinar con archivos listados individualmente
+- `--folder DIR` - Escanea una carpeta en busca de archivos de audio, ordenados alfabéticamente; se puede combinar con archivos listados individualmente. Usa archivos `.wav`. Consulta [Formato no compatible](#formato-no-compatible)
 - `--model PATH` - Ruta al archivo de modelo GGUF principal (obligatorio, recomendado: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Modelo GGUF de respaldo opcional si `--model` no carga (por ejemplo, `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Duración objetivo por fragmento en segundos (por defecto: 10.0)
@@ -451,8 +451,9 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Formatos admitidos: `.wav`, `.mp3`, `.flac`, `.ogg` (de forma nativa mediante soundfile/libsndfile)
-- `.m4a` no se admite. El preparer se detiene con "Invalid audio file". Conviértelo primero a `.wav`: `ffmpeg -i input.m4a output.wav`
+- Usa `.wav`. Funciona con grabaciones de cualquier duración.
+- `.mp3`, `.flac` y `.ogg` solo funcionan hasta 10 minutos. Con un archivo más largo, el preparer se detiene con "Option ignore_length not found". Conviértelo primero a `.wav`: `ffmpeg -i input.mp3 output.wav`
+- `.m4a` no se admite. El preparer se detiene con "Invalid audio file". Conviértelo a `.wav` de la misma forma.
 
 ### Modelo no encontrado
 ```
@@ -495,7 +496,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Los archivos se toman por orden alfabético. Formatos admitidos: `.wav .mp3 .flac .ogg`, que tienen soporte nativo en soundfile/libsndfile. El escaneo también recoge los archivos `.m4a`, pero el preparer los rechaza. Conviértelos primero a `.wav` (por ejemplo, `ffmpeg -i input.m4a output.wav`) y saca los archivos `.m4a` de la carpeta.
+Los archivos se toman por orden alfabético. El escaneo recoge archivos `.wav .mp3 .m4a .flac .ogg`, pero para audiolibros solo funciona `.wav`. Convierte primero los demás archivos a `.wav` (por ejemplo, `ffmpeg -i input.mp3 output.wav`) y saca los originales de la carpeta.
 
 También puedes mezclar una carpeta con archivos listados individualmente:
 ```bash

@@ -144,7 +144,7 @@ python alexandria_batch_processor.py \
 - `audio_files` - 一个或多个要处理的音频文件（空格分隔；如果给了 `--folder` 则可选）
 
 ### 可选参数
-- `--folder DIR` - 扫描文件夹里所有受支持的音频文件（`.wav .mp3 .flac .ogg`），按字母排序；可以和逐个列出的文件混用
+- `--folder DIR` - 扫描文件夹里的音频文件，按字母排序；可以和逐个列出的文件混用。请使用 `.wav` 文件，见[不支持的格式](#不支持的格式)
 - `--model PATH` - 主 GGUF 模型文件路径（必填，推荐 `Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - 可选的备用 GGUF 模型，在 `--model` 加载失败时使用（例如 `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - 每个分块的目标时长，单位秒（默认 10.0）
@@ -434,8 +434,9 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- 支持的格式：`.wav`、`.mp3`、`.flac`、`.ogg`（通过 soundfile/libsndfile 原生支持）
-- 不支持 `.m4a`：Preparer 会报“Invalid audio file”并停止。先转成 `.wav`：`ffmpeg -i input.m4a output.wav`
+- 请使用 `.wav`：任何长度的录音都可以。
+- `.mp3`、`.flac` 和 `.ogg` 只适用于 10 分钟以内的录音。文件更长时，Preparer 会报“Option ignore_length not found”并停止。先转成 `.wav`：`ffmpeg -i input.mp3 output.wav`
+- 不支持 `.m4a`：Preparer 会报“Invalid audio file”并停止。用同样的方法转成 `.wav`。
 
 ### 找不到模型
 ```
@@ -472,7 +473,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-文件按字母顺序取。支持的格式：`.wav .mp3 .flac .ogg`——这些由 soundfile/libsndfile 原生支持。扫描也会选中 `.m4a` 文件，但 Preparer 会拒绝它们。请先转成 `.wav`（例如 `ffmpeg -i input.m4a output.wav`），并把 `.m4a` 文件移出该文件夹。
+文件按字母顺序取。扫描会选中 `.wav .mp3 .m4a .flac .ogg` 文件，但有声书只能用 `.wav`。其他文件请先转成 `.wav`（例如 `ffmpeg -i input.mp3 output.wav`），并把原文件移出该文件夹。
 
 你也可以把文件夹和逐个列出的文件混用：
 ```bash

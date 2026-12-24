@@ -302,6 +302,7 @@ cloud the comparison.
 | `k` | Keep the current annotated text exactly as-is |
 | `e` | Type a custom replacement (you write exactly what goes in the JSONL) |
 | `s` | Skip this entry — it stays unchanged and won't appear again this session (will show on next run) |
+| `u` | Undo your last choice and show that entry again |
 | `q` | Save progress and exit — rerun the same command to continue |
 
 ## Don't Let the Voice Go Flat: Prefer `[m]erge`

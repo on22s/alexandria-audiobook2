@@ -144,7 +144,7 @@ Quote the folder path if it contains spaces.
 - `audio_files`: one or more audio files to process (space-separated; optional if `--folder` is given).
 
 ### Optional Arguments
-- `--folder DIR`: scan a folder for all supported audio files (`.wav .mp3 .flac .ogg`), sorted alphabetically; can be combined with individually listed files
+- `--folder DIR`: scan a folder for audio files, sorted alphabetically; can be combined with individually listed files. Use `.wav` files. See [Unsupported Format](#unsupported-format)
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
@@ -450,8 +450,9 @@ Error: File not found: audiobook.wav
 ```
 Warning: Unsupported format: audiobook.aac
 ```
-- Supported formats: `.wav`, `.mp3`, `.flac`, `.ogg` (natively via soundfile/libsndfile)
-- `.m4a` is not supported. The preparer stops with "Invalid audio file". Convert it to `.wav` first: `ffmpeg -i input.m4a output.wav`
+- Use `.wav`. It works for recordings of any length.
+- `.mp3`, `.flac`, and `.ogg` work only up to 10 minutes. On a longer file, the preparer stops with "Option ignore_length not found". Convert the file to `.wav` first: `ffmpeg -i input.mp3 output.wav`
+- `.m4a` is not supported. The preparer stops with "Invalid audio file". Convert it to `.wav` in the same way.
 
 ### Model Not Found
 ```
@@ -494,7 +495,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-Files are picked up alphabetically. Supported formats: `.wav .mp3 .flac .ogg`. soundfile/libsndfile reads these natively. The scan also picks up `.m4a` files, but the preparer refuses them. Convert them to `.wav` first (for example, `ffmpeg -i input.m4a output.wav`) and move the `.m4a` files out of the folder.
+Files are picked up alphabetically. The scan picks up `.wav .mp3 .m4a .flac .ogg` files, but only `.wav` works for audiobooks. Convert other files to `.wav` first (for example, `ffmpeg -i input.mp3 output.wav`) and move the originals out of the folder.
 
 You can also mix a folder with individually listed files:
 ```bash

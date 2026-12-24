@@ -240,7 +240,7 @@ python alexandria_preparer_rocm_compatible.py \
 ## 命令行选项
 
 ### 必填
-- `--audio PATH` —— 输入音频文件（.wav、.mp3、.flac、.ogg）。`.m4a` 请先转成 `.wav`
+- `--audio PATH` —— 输入音频文件。请使用 `.wav`。`.mp3`、`.flac` 和 `.ogg` 只适用于 10 分钟以内的录音，不支持 `.m4a`
 - `--model PATH` —— 主 GGUF 模型路径（必填）
 
 ### 可选

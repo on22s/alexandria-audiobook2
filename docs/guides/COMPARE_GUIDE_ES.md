@@ -304,6 +304,7 @@ enturbie la comparación.
 | `k` | Conserva el texto anotado actual exactamente como está |
 | `e` | Escribe un reemplazo propio (escribes exactamente lo que va al JSONL) |
 | `s` | Salta esta entrada; queda sin cambios y no volverá a aparecer en esta sesión (se mostrará en la próxima ejecución) |
+| `u` | Deshace tu última elección y vuelve a mostrar esa entrada |
 | `q` | Guarda el progreso y sale; vuelve a ejecutar el mismo comando para continuar |
 
 ## Que la voz no se vuelva plana: prefiere `[m]erge`

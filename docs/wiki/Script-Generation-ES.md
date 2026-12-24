@@ -151,7 +151,7 @@ Configúralos en la pestaña **1. Configuración**:
 | ajuste | por defecto | notas |
 |---|---|---|
 | Temperatura | 0.6 | ajuste general |
-| Temperaturas de segmentación, atribución e instrucciones | 0.1 cada uno | las tres pasadas usan sus propias temperaturas |
+| Temperaturas de segmentación, atribución e instrucciones | 0.1 cada una | las tres pasadas usan sus propias temperaturas |
 | Valor Top P | 0.8 | |
 | Valor Top K | 0 (desactivado) | |
 | Mín. P | 0 | |

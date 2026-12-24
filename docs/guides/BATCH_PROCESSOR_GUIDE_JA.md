@@ -156,7 +156,7 @@ python alexandria_batch_processor.py \
 
 ### 任意の引数
 
-- `--folder DIR` - 対応するすべての音声ファイル（`.wav .mp3 .flac .ogg`）をフォルダーから走査し、名前順に並べる。個別に並べたファイルと組み合わせられる
+- `--folder DIR` - フォルダーから音声ファイルを走査し、名前順に並べる。個別に並べたファイルと組み合わせられる。`.wav` ファイルを使う（[非対応の形式](#非対応の形式)を参照）
 - `--model PATH` - 主経路の GGUF モデルファイルのパス（必須、推奨：`Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - `--model` の読み込みに失敗したときの予備の GGUF モデル（例：`Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - チャンクごとの目標の長さ（秒、既定：10.0）
@@ -467,8 +467,9 @@ Error: File not found: audiobook.wav
 Warning: Unsupported format: audiobook.aac
 ```
 
-- 対応形式：`.wav`、`.mp3`、`.flac`、`.ogg`（soundfile/libsndfile でネイティブに対応）
-- `.m4a` には対応していません。Preparer は「Invalid audio file」と表示して停止します。先に `.wav` へ変換してください：`ffmpeg -i input.m4a output.wav`
+- `.wav` を使ってください。どの長さの録音でも使えます。
+- `.mp3`、`.flac`、`.ogg` が使えるのは 10 分までです。それより長いファイルでは、Preparer は「Option ignore_length not found」と表示して停止します。先に `.wav` へ変換してください：`ffmpeg -i input.mp3 output.wav`
+- `.m4a` には対応していません。Preparer は「Invalid audio file」と表示して停止します。同じ方法で `.wav` へ変換してください。
 
 ### モデルが見つからない
 
@@ -513,7 +514,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-ファイルは名前順に取り込まれます。対応形式：`.wav .mp3 .flac .ogg` — soundfile/libsndfile がネイティブに対応します。走査では `.m4a` も対象になりますが、Preparer が拒否します。先に `.wav` へ変換し（例：`ffmpeg -i input.m4a output.wav`）、`.m4a` のファイルをフォルダーから移してください。
+ファイルは名前順に取り込まれます。走査の対象は `.wav .mp3 .m4a .flac .ogg` ですが、オーディオブックに使えるのは `.wav` だけです。ほかのファイルは先に `.wav` へ変換し（例：`ffmpeg -i input.mp3 output.wav`）、元のファイルをフォルダーの外へ移してください。
 
 フォルダーと個別に並べたファイルを混ぜることもできます。
 

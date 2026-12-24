@@ -32,7 +32,7 @@ Dataset 页让你一次一个样本地构建 LoRA 训练数据集，并在定稿
 | **文本** | 这个样本读出的内容 |
 | **情绪 / 风格** | 加到声音描述上的风格指示（"cheerful"、"tense whisper"、"barking orders"） |
 
-Emotion 只是用 VoiceDesign **生成**音频时的提示，不会存成训练标签。（如果你准备的是真实录音，见[训练指南](Training-Guide-CN.md#方式-2-上传真实录音-zip)。）
+**情绪 / 风格**只是用 VoiceDesign **生成**音频时的提示，不会存成训练标签。（如果你准备的是真实录音，见[训练指南](Training-Guide-CN.md#方式-2-上传真实录音-zip)。）
 
 提示：
 

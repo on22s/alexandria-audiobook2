@@ -255,7 +255,7 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 ## Opciones de línea de comandos
 
 ### Obligatorias
-- `--audio PATH`: archivo de audio de entrada (.wav, .mp3, .flac, .ogg). Convierte primero `.m4a` a `.wav`
+- `--audio PATH`: archivo de audio de entrada. Usa `.wav`. `.mp3`, `.flac` y `.ogg` solo funcionan hasta 10 minutos, y `.m4a` no se admite
 - `--model PATH`: ruta al modelo GGUF principal (obligatorio)
 
 ### Opcionales

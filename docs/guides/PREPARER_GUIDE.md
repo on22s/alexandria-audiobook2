@@ -255,7 +255,7 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ## Command Line Options
 
 ### Required
-- `--audio PATH`: input audio file (.wav, .mp3, .flac, .ogg). Convert `.m4a` to `.wav` first
+- `--audio PATH`: input audio file. Use `.wav`. `.mp3`, `.flac`, and `.ogg` work only up to 10 minutes, and `.m4a` is not supported
 - `--model PATH` — Primary GGUF model path (required)
 
 ### Optional

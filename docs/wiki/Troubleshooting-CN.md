@@ -61,7 +61,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 - 如果几分钟都没有变化，服务器已停止回应——在**设置**里测试它。
 - 因**重试用尽时 → 暂停并等待我**而暂停的运行，正在等你点击**恢复**。
 
-### Pause 是灰的
+### 暂停按钮是灰的
 
 在 Windows 上应用无法挂起工作进程，所以那里的暂停被禁用。取消和**继续失败的运行**仍然可用。
 
