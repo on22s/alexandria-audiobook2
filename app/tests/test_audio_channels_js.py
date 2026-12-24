@@ -76,7 +76,7 @@ context.fetch=async(url,options={})=>{
  if(refuse){return {ok:false};}
  if(token){assert(!consumed.has(token),'a moved stage must never be submitted twice');consumed.add(token);}
  else{const upload=fd.get(batch?'audio_files':'audio_file');assert(upload);assert.strictEqual(await upload.text(),await file.text());}
- accepted.push({batch,token});return ok;
+ accepted.push({batch,token,force:cfg.force});return ok;
 };
 for(const batch of [false,true]){
  const shell=new Element('div');body.appendChild(shell);
@@ -87,7 +87,9 @@ for(const batch of [false,true]){
  if(batch){context.ownedPicker=owned;context.ownedFile=file;vm.runInContext('prepBatchQueue=[{audio:ownedFile,picker:ownedPicker}]',context);context.preparerChannelPicker=null;}
  else{context.preparerChannelPicker=owned;}
  await preview.onclick();const token=owned.getSelection().token;assert(token);
+ document.getElementById('prep-force').checked=!batch;
  refuse=true;const before=polls.length;await context.startPreparer();assert.strictEqual(polls.length,before);assert.strictEqual(owned.getSelection().token,token);
+ assert.strictEqual(document.getElementById('prep-force').checked,!batch,'a refused start keeps the choice');
  refuse=false;await context.startPreparer();assert.strictEqual(accepted.at(-1).token,token);
  assert.strictEqual(owned.getSelection().token,null);assert.strictEqual(owned.getSelection().channel,'right');
  polls.at(-1).options.onDone({running:false,status:'cancelled',logs:[]});
@@ -97,5 +99,6 @@ for(const batch of [false,true]){
  owned.consumeStage(token);assert.strictEqual(owned.getSelection().token,fresh,'stale acknowledgement cannot clear a new preview');
  owned.dispose();await flush();
 }
+assert.deepEqual(accepted.map(run=>run.force),[true,false,undefined,undefined],'start over counts for one start');
 assert.strictEqual(accepted.length,4);assert.strictEqual(staged,4);
 ''')

@@ -123,6 +123,7 @@ batch_results_*.json
 
 # Preparer scratch directory
 dataset_temp/
+dataset_temp_kept_*/
 
 # Compare-script output artifacts (user-content; live next to the source audio)
 metadata_corrected.jsonl

@@ -12,6 +12,10 @@ app/output_audio*/
 __pycache__/
 *.pyc
 logs/
+dataset_temp/
+dataset_temp_kept_*/
+app/dataset_temp/
+app/dataset_temp_kept_*/
 node_modules/
 *.m4b
 *.mp3
