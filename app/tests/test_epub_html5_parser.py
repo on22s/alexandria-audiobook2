@@ -525,6 +525,13 @@ class CssTypeSelectorRewriteTests(unittest.TestCase):
             with self.subTest(css=css[:30]):
                 self.assertEqual(want, epub_html5_helper.get_xhtml_stylesheet(css))
 
+    def test_a_damaged_stylesheet_is_read_only_once(self):
+        # The app reads linked stylesheets itself. Reading on to the end at each of these would take many minutes.
+        for piece in ("url(", '"/*"', "/**/", "/*", "@", "[", ":lang("):
+            with self.subTest(piece):
+                css = piece * 300_000 + "{"
+                self.assertEqual(css, epub_html5_helper.get_xhtml_stylesheet(css))
+
     def test_issue_3651_inline_style_rewritten_for_text_html_only_not_strict_xhtml(self):
         css = 'P[data-stage="Lead"] { font-style: italic; } .KeepCase { color: Red; }'
         html_doc = (

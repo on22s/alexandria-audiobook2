@@ -7682,6 +7682,7 @@
     , "tests.test_epub_html5_parser.AriaHiddenAndCrossBoundaryTests.test_issue_3758_end_tag_crossing_table_button_select_or_heading"
     , "tests.test_epub_html5_parser.BlockSeparatorParityTests.test_issue_3951_dialog_xmp_optgroup_and_hr_keep_words_apart"
     , "tests.test_epub_html5_parser.ConverterMarkupTests.test_converter_markup_reads_and_exports_as_the_older_reader_read_it"
+    , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_a_damaged_stylesheet_is_read_only_once"
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_issue_3651_external_and_shared_css_stylesheets"
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_issue_3651_inline_style_rewritten_for_text_html_only_not_strict_xhtml"
     , "tests.test_epub_html5_parser.CssTypeSelectorRewriteTests.test_names_after_classes_and_in_nested_rules"

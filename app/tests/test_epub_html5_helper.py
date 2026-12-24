@@ -250,6 +250,8 @@ class HelperTests(unittest.TestCase):
                     app.communicate(timeout=300)
 
     def test_an_idle_helper_ends_with_the_app_and_ignores_an_interrupt(self):
+        # A run in the background may ignore interrupts itself, and the helper would inherit that.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         with epub_html5.Html5Reader() as html5_reader:
             self.assertIn("<b>good</b>", _read(html5_reader, GOOD))
             process = html5_reader._helper._process
