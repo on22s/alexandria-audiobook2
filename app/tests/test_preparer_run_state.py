@@ -354,6 +354,7 @@ finally:
              patch.object(preparer, 'log_torch_info'), \
              patch.object(preparer, 'mark_artifact_complete'), \
              patch.object(preparer, 'clear_vram'), \
+             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer, 'choose_and_transcribe', side_effect=transcribe):
             self.assertEqual(0, preparer.main())
         self.assertEqual(1, len(mapped_paths))
@@ -518,6 +519,7 @@ finally:os.close(fd)
         with patch.object(sys, 'argv', ['preparer', '--audio', str(audio),
                                         '--model', 'model.gguf']), \
              patch.object(preparer, 'LLAMA_CPP_AVAILABLE', True), \
+             patch.object(preparer, 'get_missing_speech_model_message', return_value=None), \
              patch.object(preparer.subprocess, 'run', side_effect=phase_child), \
              patch.object(preparer, 'run_phase_with_lock', side_effect=transport):
             with self.assertRaises(SystemExit) as result:

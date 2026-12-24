@@ -104,6 +104,7 @@ class KeptWorkCase(unittest.TestCase):
         try:
             with patch.object(sys, "argv", ["preparer", *map(str, arguments)]), patch("sys.stderr", errors), \
                     patch.object(preparer, "acquire_run_lock", own_lock), \
+                    patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
                     self.assertLogs("alexandria", "INFO") as logs, self.assertRaises(SystemExit) as stopped:
                 preparer.logger.info("start")
                 preparer.main()
