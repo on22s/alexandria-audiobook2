@@ -43,7 +43,7 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertEqual((), ci_env.BLOCKED_MODULES,
                          "CI installs real CPU adapter-validation dependencies")
         declared = {
-            re.split(r"[=<>~\[]", line, 1)[0].strip().lower()
+            re.split(r"[=<>~\[]", line, maxsplit=1)[0].strip().lower()
             for line in self._requirements().splitlines()
             if line.strip() and not line.strip().startswith("#")
         }
@@ -53,7 +53,7 @@ class CiEnvParityTests(unittest.TestCase):
         # Production gets its platform-specific Torch from torch.js.
         # The CPU CI pin must remain separate from production requirements.
         declared = {
-            re.split(r"[=<>~\[]", line, 1)[0].strip().lower()
+            re.split(r"[=<>~\[]", line, maxsplit=1)[0].strip().lower()
             for line in self._requirements().splitlines()
             if line.strip() and not line.strip().startswith("#")
         }
