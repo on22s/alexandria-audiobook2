@@ -303,12 +303,14 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
     results are applied, so the caller cannot report a complete saved check.
 
     Scoring takes minutes, so each write takes the book lock again. It then
-    waits for another change of the book, or meets its refusal (#3884)."""
+    waits for another change of the book, or meets its refusal (#3884). An export
+    holds that lock while it hashes its finished file, which can take longer than
+    the usual ten seconds; giving up would lose all scores."""
     from book_state_transaction import reuse_book_state
     from project import ChunkTargetMissingError
 
     def update_row(uid, **fields):
-        with reuse_book_state(project_manager.root_dir):
+        with reuse_book_state(project_manager.root_dir, timeout=120):
             return project_manager._update_chunk_fields_by_uid(uid, **fields)
 
     flagged = 0

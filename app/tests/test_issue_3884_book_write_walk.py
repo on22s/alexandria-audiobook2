@@ -131,6 +131,20 @@ class TaskDoorTests(unittest.TestCase):
             save_results(0.3)
         self.assertEqual({**before, books.JOURNAL: b"{bad"}, walk.get_files(self.root))
 
+    def test_drift_scores_wait_for_an_export_that_holds_the_book(self):
+        manager = ProjectManager(str(self.root))
+        uid = manager.load_chunks()[0]["uid"]
+        waits, ensure = [], books.ensure_book_state
+
+        def record(root, timeout=10, **options):
+            waits.append(timeout)
+            return ensure(root, timeout, **options)
+
+        with patch.object(books, "ensure_book_state", record):
+            voice_drift.apply_drift_results(
+                manager, [{"uid": uid, "score": 0.2, "flagged": True, "reference": "clip"}], 0.45)
+        self.assertGreaterEqual(min(waits), 60)
+
     def test_every_journal_fault_gets_a_text_and_no_path(self):
         probe = FastAPI()
         for kind in (*app_module.BOOK_JOURNAL_FAULTS, ValueError):
