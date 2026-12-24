@@ -1103,9 +1103,36 @@ class IsolatedAppSessionTests(unittest.TestCase):
                 session.close()
         self.assertEqual(real, module.LEDGER)
 
+    def test_settings_and_uploads_beside_the_program_are_isolated(self):
+        """If this breaks, a rule reads the owner's own settings, and is red or green with them.
+
+        If the data folder is the checkout, as in CI, config.json and uploads are in app/.
+        """
+        import core
+        app_dir = os.path.dirname(os.path.abspath(core.__file__))
+        inside = os.path.join(app_dir, "my_books")
+        for data, storage in ((os.path.dirname(app_dir), app_dir), (inside, inside)):
+            real = {"DATA_DIR": data, "CHUNKS_PATH": os.path.join(data, "chunks.json"),
+                    "CONFIG_PATH": os.path.join(storage, "config.json"), "UPLOADS_DIR": os.path.join(storage, "uploads")}
+            with patch.multiple(core, **real):
+                session = IsolatedAppSession()
+                try:
+                    private = [str(session.data_dir / name) for name in ("chunks.json", "config.json", "uploads")]
+                    self.assertEqual(private, [core.CHUNKS_PATH, core.CONFIG_PATH, core.UPLOADS_DIR])
+                    self.assertEqual(os.path.join(app_dir, "static"), core.STATIC_DIR)
+                finally:
+                    session.close()
+                self.assertEqual(real, {name: getattr(core, name) for name in real})
+
     def test_only_a_write_of_this_process_to_a_real_path_is_reported(self):
         """A second test run or the running app may use the same checkout, and must not turn a rule red."""
+        import book_state_transaction as bst
         import core
+
+        def save_book():  # most of its paths are relative to a handle of the folder
+            with bst.ensure_book_state(folder):
+                bst.apply_book_state_locked(folder, {"chunks.json": b"[]"}, [])
+
         with tempfile.TemporaryDirectory() as folder, patch.object(core, "DATA_DIR", folder), \
                 patch.object(core, "SCRIPTS_DIR", os.path.join(folder, "scripts")):
             os.mkdir(core.SCRIPTS_DIR)
@@ -1119,6 +1146,7 @@ class IsolatedAppSessionTests(unittest.TestCase):
                 (lambda: os.replace(book, book.with_suffix(".bak")), True),
                 (lambda: (book.parent / "new").mkdir(), True),
                 (book.with_suffix(".bak").unlink, True),
+                (save_book, True),
             ):
                 session = IsolatedAppSession()
                 change()

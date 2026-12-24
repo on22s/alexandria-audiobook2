@@ -720,7 +720,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
             self.assertEqual([], _find_unflushed_files(trace))
             published = [i for i, op in enumerate(trace["ops"]) if op["kind"] in ("replace", "rename") and op["path"] == bst.JOURNAL]
             self.assertTrue(published, "Expected journal publication to be traced")
-            for i in published:
+            for i in published if sys.platform != "win32" else ():  # Windows can't flush a folder
                 after = trace["ops"][i + 1]
                 self.assertEqual(("fsync_dir", "."), (after["kind"], after["path"]), "the journal's name is flushed before the next change")
 

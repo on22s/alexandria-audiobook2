@@ -60,18 +60,25 @@ def _app_modules(app_dir: str) -> list:
     return found
 
 
-def _remap_path_value(value, orig_data_dir: str, app_dir: str, data_dir: Path):
-    """Move an absolute path from the real data folder into the private one; everything else stays.
+def _is_in(path: str, folder: str) -> bool:
+    return (path + os.sep).startswith(folder.rstrip(os.sep) + os.sep)
 
-    The real data folder can be the checkout itself, so the program's own files in ``app/`` stay where they are.
+
+def _remap_path_value(value, places: list[tuple[str, Path]], program_dir: str):
+    """Move an absolute path from its real place into the private folder; everything else stays.
+
+    The first place that holds the path decides. The program's own files stay, also if the data folder is the checkout.
     """
     if not isinstance(value, (str, Path)) or not os.path.isabs(value):
         return value
     path = os.path.abspath(value)
     folded = os.path.normcase(path)
-    if not (folded + os.sep).startswith(orig_data_dir + os.sep) or (folded + os.sep).startswith(app_dir + os.sep):
-        return value
-    return type(value)(os.path.normpath(os.path.join(data_dir, os.path.relpath(path, orig_data_dir))))
+    for real, private in places:
+        if _is_in(folded, real):
+            if _is_in(folded, program_dir) and _is_in(program_dir, real):
+                return value
+            return type(value)(os.path.normpath(os.path.join(private, os.path.relpath(path, real))))
+    return value
 
 
 def _iter_module_functions(mod_vars: dict) -> list[FunctionType]:
@@ -202,16 +209,20 @@ class IsolatedAppSession:
             seed_fn(self.data_dir)
 
         app_dir = os.path.dirname(os.path.abspath(core.__file__))
-        orig_data_dir = os.path.normcase(os.path.abspath(core.DATA_DIR))
+        # If the data folder is the checkout, as in CI, the settings and the uploads are in app/, beside the program.
+        places = [(os.path.normcase(os.path.abspath(real)), private) for real, private in (
+            (core.CONFIG_PATH, self.data_dir / "config.json"),
+            (core.UPLOADS_DIR, self.data_dir / "uploads"),
+            (core.DATA_DIR, self.data_dir),
+        )]
+        program_dir = os.path.normcase(app_dir)
         orig_manager = core.project_manager
         self.manager = project.ProjectManager(str(self.data_dir))
-        self._watched_orig_paths: set[str] = set()
 
         def move(value):
-            moved = _remap_path_value(value, orig_data_dir, os.path.normcase(app_dir), self.data_dir)
-            if moved != value and os.path.normcase(os.path.abspath(value)) != orig_data_dir:
-                self._watched_orig_paths.add(os.path.normcase(os.path.abspath(value)))
-            return moved
+            return _remap_path_value(value, places, program_dir)
+
+        self._move = move
 
         self._stack.enter_context(patch.dict(os.environ, {
             "ALEXANDRIA_DATA_DIR": str(self.data_dir),
@@ -323,7 +334,7 @@ class IsolatedAppSession:
         logging.disable(self._saved_log_disable)
 
     def record_write(self, path: str) -> None:
-        if any((path + os.sep).startswith(real + os.sep) for real in self._watched_orig_paths):
+        if self._move(path) != path and not _is_in(path, str(self.data_dir)) and "__pycache__" not in path:
             self._real_writes.append(path)
 
     def close(self) -> None:
