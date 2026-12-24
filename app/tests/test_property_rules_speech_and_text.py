@@ -6,10 +6,13 @@ input rather than from the modules under test. Bounded and deterministic in CI
 via ``tests.hypothesis_profile``.
 """
 import hashlib
+import os
 import re
 import sys
+import tempfile
 import unicodedata
 import unittest
+from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
@@ -596,13 +599,14 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
     def test_t2_spoken_words_of_cut_takes_equal_whole_line(self, case):
         """If this breaks, cutting a long line into multiple takes alters or drops spoken words at the split boundary.
 
-        Promise: app/project.py:953-1032,1168-1284; app/synthesis_windows.py:158-165.
+        Promise: app/project.py (`group_into_chunks`, `get_spoken_chunk_cut`); app/synthesis_windows.py (`plan_synthesis_windows`).
         """
         line, limit, speaker = case
-        whole_spoken = stext.normalize_for_speech(line)
-        chunks = project.group_into_chunks([{"speaker": speaker, "text": line}], max_chars=limit)
-        self.assertGreaterEqual(len(chunks), 2, (len(line), limit))
-        takes_spoken = " ".join(stext.normalize_for_speech(c["text"]) for c in chunks)
+        with tempfile.TemporaryDirectory(prefix="aa2-t2-data-") as d, patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": d}):
+            whole_spoken = stext.normalize_for_speech(line)
+            chunks = project.group_into_chunks([{"speaker": speaker, "text": line}], max_chars=limit)
+            self.assertGreaterEqual(len(chunks), 2, (len(line), limit))
+            takes_spoken = " ".join(stext.normalize_for_speech(c["text"]) for c in chunks)
         self.assertEqual(_extract_words(whole_spoken), _extract_words(takes_spoken), (line, limit, chunks))
 
         plan = sw.plan_synthesis_windows(whole_spoken, max_chars=limit)
