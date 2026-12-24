@@ -404,6 +404,34 @@ class WhisperInstallRecoveryTests(unittest.TestCase):
             VERIFIER._delete_folder(folder)
         self.assertFalse(folder.exists())
 
+    def test_a_git_that_still_ends_does_not_stop_the_next_install(self):
+        """A fetch of an older Install starts "git maintenance" in the background, which outlives a stop."""
+        self._write_complete_model()
+        source, real_chmod, gone = self.root / "whisper.cpp", os.chmod, []
+        subprocess.run(["git", "init", "-q", str(source)], check=True, env=self.env)
+        (source / ".git" / "objects" / "maintenance.lock").write_bytes(b"")
+
+        def chmod(path, mode):
+            if str(path).endswith("maintenance.lock"):
+                gone.append(path)
+                os.unlink(path)
+            real_chmod(path, mode)
+
+        with patch.object(VERIFIER.os, "chmod", chmod), patch.object(VERIFIER.time, "sleep") as wait:
+            self.assertEqual("recovered", VERIFIER.prepare_whisper_assets(self.root)["source_status"])
+        self.assertEqual((1, 1), (len(gone), wait.call_count))
+        VERIFIER.verify_whisper_assets(self.root)
+
+    def test_install_leaves_no_git_running_in_the_background(self):
+        self._write_complete_model()
+        trace = self.base / "trace.txt"
+        with patch.dict(os.environ, {"GIT_TRACE": str(trace)}):
+            VERIFIER.prepare_whisper_assets(self.root)
+        commands = trace.read_text(encoding="utf-8")
+        self.assertIn("fetch --progress --depth 1 origin", commands)
+        self.assertNotIn("maintenance run", commands)
+        self.assertNotIn("gc --auto", commands)
+
     def test_the_rename_waits_for_a_virus_scanner_and_then_says_what_to_do(self):
         self._write_complete_model()
         real_rename, calls = os.rename, []
@@ -421,7 +449,7 @@ class WhisperInstallRecoveryTests(unittest.TestCase):
 
         shutil.rmtree(self.root / "whisper.cpp")
         printed = io.StringIO()
-        with patch.object(VERIFIER, "prepare_whisper_assets", lambda _root: VERIFIER._rename_when_free("a", "b")), \
+        with patch.object(VERIFIER, "prepare_whisper_assets", lambda _root: VERIFIER._repeat_while_busy(lambda: os.rename("a", "b"))), \
              patch.object(VERIFIER.os, "rename", side_effect=PermissionError(13, "Access is denied")), \
              patch.object(VERIFIER.time, "sleep"), contextlib.redirect_stderr(printed):
             self.assertEqual(1, VERIFIER.main(["--prepare"]))

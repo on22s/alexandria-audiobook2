@@ -11772,6 +11772,7 @@
   ]
   , "test_issue_3849_whisper_install_recovery": [
     "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_a_download_is_never_written_through_a_link"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_a_git_that_still_ends_does_not_stop_the_next_install"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_a_link_to_the_right_source_or_model_is_accepted"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_a_slow_download_shows_progress_and_has_no_time_limit"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_a_stop_at_any_git_step_is_finished_by_the_next_install"
@@ -11779,6 +11780,7 @@
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_complete_source_and_model_are_not_fetched_again"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_every_failure_prints_the_word_that_stops_pinokio_and_exits_with_1"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_install_checks_everything_again_after_the_download"
+    , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_install_leaves_no_git_running_in_the_background"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_interrupted_source_clone_stages_all_recover_on_second_install"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_locks_left_by_an_older_install_do_not_block"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_only_the_beginning_of_the_pinned_model_is_downloaded_further"

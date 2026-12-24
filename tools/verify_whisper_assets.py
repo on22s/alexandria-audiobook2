@@ -37,8 +37,10 @@ def _sha256_file(path):
 
 
 def _run_git_step(step, *args):
-    """Show git's own progress and set no time limit: a slow download still moves, and Stop ends it."""
-    result = subprocess.run(["git", *args])
+    """Show git's own progress and set no time limit: a slow download still moves, and Stop ends it.
+
+    Git must not clean up in the background: it would still use the folder while it gets its name."""
+    result = subprocess.run(["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args])
     if result.returncode != 0:
         raise ValueError(
             f"'git {step}' for whisper.cpp stopped with code {result.returncode}; its own message is above. "
@@ -52,29 +54,33 @@ def _is_link(path):
     return os.path.islink(path) or getattr(os.lstat(path), "st_reparse_tag", 0) == _JUNCTION_TAG
 
 
+def _repeat_while_busy(action):
+    """Another program can use the files for a moment: a virus scanner on Windows, or a git that still ends."""
+    for wait_seconds in (0.5, 1, 2, 4, 8):
+        try:
+            return action()
+        except OSError:
+            time.sleep(wait_seconds)
+    return action()
+
+
 def _delete_folder(folder):
     if not os.path.lexists(folder):
         return
     if _is_link(folder) or not folder.is_dir():
         raise ValueError(f"{folder} is not a folder that Install made; rename or delete it and click Install again.")
-    # Git makes its object files read-only, and Windows refuses to delete those.
-    for parent, _folders, files in os.walk(folder):
-        for name in files:
-            path = os.path.join(parent, name)
-            if not os.path.islink(path):
-                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
-    shutil.rmtree(folder)
 
+    def delete():
+        # Git makes its object files read-only, and Windows refuses to delete those.
+        for parent, _folders, files in os.walk(folder):
+            for name in files:
+                path = os.path.join(parent, name)
+                if not os.path.islink(path):
+                    os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+        if folder.exists():
+            shutil.rmtree(folder)
 
-def _rename_when_free(source, target):
-    """On Windows a virus scanner that still reads the new files blocks the rename for a moment."""
-    for wait_seconds in (0.5, 1, 2, 4, 8):
-        try:
-            os.rename(source, target)
-            return
-        except PermissionError:
-            time.sleep(wait_seconds)
-    os.rename(source, target)
+    _repeat_while_busy(delete)
 
 
 def _fetch_source(root, source, repo, commit):
@@ -85,7 +91,7 @@ def _fetch_source(root, source, repo, commit):
     _run_git_step("remote", "-C", str(unfinished), "remote", "add", "origin", repo)
     _run_git_step("fetch", "-C", str(unfinished), "fetch", "--progress", "--depth", "1", "origin", commit)
     _run_git_step("checkout", "-C", str(unfinished), "checkout", "--detach", "FETCH_HEAD")
-    _rename_when_free(unfinished, source)
+    _repeat_while_busy(lambda: os.rename(unfinished, source))
 
 
 def _is_stopped_fetch(source):
