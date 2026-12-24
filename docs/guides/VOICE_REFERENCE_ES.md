@@ -12,10 +12,10 @@ Este documento tiene dos partes:
 
 Es un diccionario de términos profesionales para describir cómo suena una voz. Usa estas palabras cuando:
 
-1. **Diseñes una voz nueva** (pestaña Voice Designer) — elige palabras de la **Sección I: Textura, timbre y calidad**
+1. **Diseñes una voz nueva** (**Avanzado**, **Diseñador**) — elige palabras de la **Sección I: Textura, timbre y calidad**
    - Ejemplo: en lugar de "a nice old man voice", usa "male baritone, warm chest resonance, hint of gravelly texture"
 
-2. **Dirijas la interpretación de un personaje** (pestaña Editor, campo `instruct`) — elige palabras de las **Secciones II-IV: Emoción, interpretación, arquetipos**
+2. **Dirijas la interpretación de un personaje** (**4. Editor de líneas**, columna **Interpretación**; `instruct` en JSON) — elige palabras de las **Secciones II-IV: Emoción, interpretación, arquetipos**
    - Ejemplo: en lugar de "say it sadly", usa "mournful, breathy, slow pace, trembling"
 
 ### Parte 2: Hallazgos de VoiceDesign — qué funciona de verdad
@@ -37,7 +37,7 @@ Esta sección documenta experimentos que prueban hasta qué punto la IA sigue di
 **Mala:** "An energetic young woman who's always excited"
 - Conductual, no acústica
 
-**Buena:** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhyth delivery"
+**Buena:** "Female mezzo-soprano, bright clear timbre, light breathy quality, upbeat rhythmic delivery"
 - Registro específico (mezzo-soprano)
 - Cualidades físicas (brillante, con aire)
 - Estilo de interpretación (animado y rítmico)
@@ -216,7 +216,7 @@ Resultados empíricos de probar cómo interpreta el modelo VoiceDesign los promp
 - Campo `instruct` vacío para aislar los efectos de la descripción de voz
 - `seed: -1` (aleatoria) para probar la consistencia natural
 - Evaluado en: consistencia de la voz entre líneas, adherencia a la descripción, calidad
-- Guiones de prueba guardados en `scripts/voice_design_strategies*.json`
+- Guiones de prueba locales (`scripts/voice_design_strategies*.json`, no incluidos en el repositorio)
 
 ## Ronda 1: comparación de estrategias
 

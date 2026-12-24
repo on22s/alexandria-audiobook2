@@ -94,11 +94,12 @@ class BusyStoreTests(unittest.TestCase):
                     self.assertEqual('{broken', journal.read_text())
                     journal.unlink()
                     self.assertEqual(before, [path.read_bytes() for path in stores])
-                    self.assert_book_fault(response, 500, books.BookTransactionError.DETAIL)
+                    fault = books.SavedBookTransactionError if route.endswith('_bulk') else books.BookTransactionError
+                    self.assert_book_fault(response, 500, fault.DETAIL)
 
     def test_bulk_storage_refusal_keeps_first_assignment_and_learns_its_label(self):
         for failure, status, detail in (('lock', 409, books.BOOK_STORAGE_FAILURE_DETAIL),
-                                        ('journal', 500, books.BookTransactionError.DETAIL)):
+                                        ('journal', 500, books.SavedBookTransactionError.DETAIL)):
             with self.subTest(failure=failure), library_client() as (root, client):
                 scripts = root / 'scripts'
                 second = scripts / 'two.voice_config.json'

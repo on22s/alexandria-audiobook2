@@ -4,7 +4,7 @@
 
 Empieza por los logs. Casi siempre nombran el problema:
 
-- la **línea de actividad** bajo el botón Generate de la pestaña Script: qué espera una ejecución, el
+- la **línea de actividad** bajo el botón **Generar guion anotado** de la pestaña **2. Guion**: qué espera una ejecución, el
   intento y el tiempo restante;
 - `logs/api/<task>-latest.log`: el log completo de cada tarea en segundo plano (por ejemplo
   `logs/api/audio-latest.log`);
@@ -28,7 +28,7 @@ lo deshace la próxima vez que el libro se abre. Normalmente nunca lo notas.
 
 Si los archivos del libro ya no coinciden con el diario, por ejemplo porque otro programa editó
 uno a mitad del cambio, la app no adivinará qué versión es la correcta. Se niega a abrir el libro,
-y la página Home muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
+y **Espacio de trabajo** muestra qué comandos probar. Ejecútalos desde la carpeta de Alexandria con el
 Python de la app:
 
 ```bash
@@ -50,15 +50,15 @@ Deja cualquier carpeta `.book-switch-*` en paz hasta que estés seguro de que no
 por un fallo antes de que se escribiera su diario nunca se limpia automáticamente, así que una vez que el libro
 se abre con normalidad puedes borrarla tú. [Guardados y cambios de libro
 interrumpidos](../../docs/guides/BOOK_SWITCH_RECOVERY_ES.md) cubre todos los estados de fallo, el resumen
-de la página Home y los códigos de salida.
+de **Espacio de trabajo** y los códigos de salida.
 
 ## Generación de guion
 
 ### La generación falla o produce basura
 
-- Comprueba que el servidor del modelo de lenguaje está en ejecución y accesible en la **Base URL**; haz clic en
-  **Test Connection** en Setup.
-- Comprueba que **Model Name** coincide con el modelo que el servidor tiene cargado (el botón de refrescar
+- Comprueba que el servidor del modelo de lenguaje está en ejecución y accesible en la **URL base**; haz clic en
+  **Probar conexión** en **1. Configuración**.
+- Comprueba que **Nombre del modelo** coincide con el modelo que el servidor tiene cargado (el botón de refrescar
   los lista).
 - Lee la respuesta real del modelo en `logs/llm_responses.log` (generación) o
   `logs/review_responses.log` (revisión), y la solicitud detrás en el
@@ -68,7 +68,7 @@ de la página Home y los códigos de salida.
 
 ### Modelos de razonamiento ("thinking")
 
-Los modelos de razonamiento funcionan bien; de hecho, mejor. Pon **Reasoning effort** en *low* y deja que el
+Los modelos de razonamiento funcionan bien; de hecho, mejor. Pon **Esfuerzo de razonamiento** en *low* y deja que el
 servidor limite el presupuesto. **No** añadas `<think>` a los tokens prohibidos: el razonamiento bajo midió
 mejor que el razonamiento desactivado en todos los modelos que razonan.
 
@@ -83,31 +83,31 @@ siempre seguro para tu VRAM. Cuenta el prompt, la respuesta y el presupuesto de 
 - El optimizador de LM Studio usa perfiles protegidos específicos de cada modelo con un respaldo local
   de 8,192 tokens; no siempre selecciona 32k.
 - Sigue [Elegir un tamaño de contexto](Setup-and-Serving-ES.md#elegir-un-tamaño-de-contexto) y luego ejecuta
-  **Test this book with the LLM**. Una muestra que pasa no prueba que todos los fragmentos posteriores quepan.
+  **Probar este libro con el LLM**. Una muestra que pasa no prueba que todos los fragmentos posteriores quepan.
 
 ### "Idle" durante mucho tiempo
 
 Lee la línea de actividad: nombra el paso, la unidad, el intento y qué está esperando (el
 modelo, un backoff por límite de tasa, un reintento).
 
-- Si no dice nada desde hace minutos, el servidor ha dejado de responder: pruébalo desde Setup.
-- Una ejecución pausada por **When retries run out → pause** espera a que hagas clic en Resume.
+- Si no dice nada desde hace minutos, el servidor ha dejado de responder: pruébalo desde **Configuración**.
+- Una ejecución pausada por **Cuando se agotan los reintentos** → **Pausar y esperar** espera a que hagas clic en **Reanudar**.
 
-### Pause está en gris
+### Pausar está en gris
 
-En Windows la app no puede suspender el proceso worker, así que Pause está desactivado ahí. Cancel y
-**Resume failed run** siguen funcionando.
+En Windows la app no puede suspender el proceso worker, así que Pausar está desactivado ahí. Cancelar y
+**Reanudar la ejecución fallida** siguen funcionando.
 
 ### Los nombres de personajes son inconsistentes
 
 - La lista de reparto se lleva de solicitud en solicitud para que los nombres sean consistentes.
-- Usa **Find Nicknames** y **Edit aliases** para que distintos nombres de una misma persona compartan una voz.
-- Puedes corregir los nombres a mano en el Editor, o con la reparación de hablantes de Saved Scripts.
+- Usa **Buscar apodos** y **Editar alias** para que distintos nombres de una misma persona compartan una voz.
+- Puedes corregir los nombres a mano en el Editor.
 
 ### Ninguna API
 
-Pon **How requests are sent** en `manual`. La app escribe cada solicitud en
-`manual_llm/pending.json`, y la pestaña Script muestra un panel donde copias el prompt y pegas
+Pon **Cómo se envían las solicitudes** en `manual`. La app escribe cada solicitud en
+`manual_llm/pending.json`, y la pestaña **2. Guion** muestra un panel donde copias el prompt y pegas
 la respuesta.
 
 ## Generación de voz
@@ -133,22 +133,22 @@ la respuesta.
 
 - Lee el primer traceback en `logs/api/audio-latest.log`.
 - Asegúrate de que hay suficiente memoria de GPU (ver [Compatibilidad de GPU](../../README_ES.md#compatibilidad-de-gpu) del README).
-- Como último recurso, pon **Device** en `cpu`, mucho más lento.
+- Como último recurso, pon **Dispositivo** en `cpu`, mucho más lento.
 - En una APU AMD la app usa fp32 automáticamente; si forzaste `bf16`, quítalo.
 
 ### Una voz de clonación no funciona
 
 - Comprueba que el audio de referencia existe en la ruta configurada.
 - El texto de referencia debe ser una transcripción exacta del audio.
-- Usa audio limpio de 5-15 segundos; las referencias de menos de unos 7 segundos dan una voz inestable.
+- Usa audio limpio de 3-30 segundos (7-15 segundos recomendados para estabilidad; las referencias de menos de unos 7 segundos dan una voz inestable y los clips de menos de 3 s o más de 30 s se rechazan).
 - Asegúrate de que la voz diseñada se **guardó**, no solo se previsualizó.
 
 ### No se encuentra un adaptador LoRA
 
-- Comprueba que el entrenamiento terminó (pestaña Training).
+- Comprueba que el entrenamiento terminó (pestaña **Entrenamiento**).
 - Las rutas de adaptador son relativas a la carpeta del proyecto: comprueba que existe
   `lora_models/<adapter_id>`.
-- Refresca la lista de adaptadores en la pestaña Voices.
+- Refresca la lista de adaptadores en la pestaña **3. Voces**.
 
 ### Una voz entrenada nunca deja de hablar
 
@@ -172,18 +172,18 @@ y reentrena con una tasa de aprendizaje de 1e-6 (ver la [Guía de entrenamiento]
 
 ### El renderizado es lento
 
-1. Haz clic en **Auto-Configure** en Setup.
-2. Activa **Compile Codec**: 3-4× más rápido tras un calentamiento único de 30-60 s.
-3. Activa **Sub-batching**: menos tiempo de GPU desperdiciado en relleno.
-4. Sube **Parallel Workers** si la memoria lo permite.
+1. Haz clic en **Configuración automática** en **1. Configuración**.
+2. Activa **Compilar el códec**: 3-4× más rápido tras un calentamiento único de 30-60 s.
+3. Activa **Subdivisión de lotes**: menos tiempo de GPU desperdiciado en relleno.
+4. Sube **Trabajadores en paralelo** si la memoria lo permite.
 5. Un modelo de lenguaje en la misma tarjeta reduce a la mitad lo que el TTS puede usar. Si el tuyo está alojado
-   en otro sitio, abre **Provider request options** y pon **Runs on this machine's GPU?** en **No**.
+   en otro sitio, abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No**.
 
 Ver [Generación por lotes](Batch-Generation-ES.md).
 
 ### Sin memoria
 
-- Baja **Parallel Workers** y **Max Items/Batch**.
+- Baja **Trabajadores en paralelo** y **Máx. de elementos por lote**.
 - Cierra otros programas que usen la GPU.
 - La comprobación de memoria rechaza un lote que no cabe, así que quedarse sin memoria a mitad de una
   ejecución normalmente significa que otro proceso tomó la tarjeta después de la comprobación.
@@ -216,7 +216,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### Calidad del audio
 
-- Usa referencias limpias de 5-15 segundos para clonar.
+- Usa referencias limpias de 3-30 segundos para clonar (7-15 segundos recomendados para estabilidad).
 - Prueba otra semilla para las voces Custom (o déjala vacía para aleatoria).
 - Revisa las instrucciones: las contradictorias, o las que describen el cuerpo en lugar de la
   voz, bajan la calidad. Las palabras que describen la voz en sí ("deep", "raspy") luchan contra la voz
@@ -226,7 +226,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 ### Caracteres corruptos en el texto
 
 - La reparación de subidas corrige problemas de codificación habituales.
-- Si un libro sigue mostrando `â€™`, ejecuta la vista previa de reparación desde Saved Scripts.
+- Si un libro sigue mostrando `â€™`, corrige la línea en **4. Editor de líneas**.
 - Asegúrate de que los archivos de entrada son UTF-8.
 - El kana pictográfico y otros caracteres impronunciables se eliminan antes del TTS a propósito.
 
@@ -259,7 +259,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 Windows puede bloquear archivos JSON durante lecturas y escrituras en paralelo. La app escribe los archivos de forma atómica
 y reintenta con backoff. Si los errores continúan:
 
-- baja **Parallel Workers**;
+- baja **Trabajadores en paralelo**;
 - cierra editores o exploradores de archivos que tengan abiertos archivos del proyecto.
 
 ## Comprobar tu instalación

@@ -195,7 +195,9 @@ class DamagedMemberTests(LibraryCase):
 
 class DamagedBookTests(LibraryCase):
     SCRIPTS = {"cut": b'[{"speaker": "ANNA", "te', "empty": b"", "an object": b"{}", "null": b"null", "not UTF-8": b"\xff[]",
-               "too deep": b"[" * 1000000 + b"]" * 1000000}
+               "too deep": b"[" * 1000000 + b"]" * 1000000,
+               "lone surrogate": b'[{"speaker": "\\ud800", "text": "Hello."}]',
+               "embedded surrogate": b'[{"speaker": "Al\\udfffice", "text": "Hello."}]'}
 
     def setUp(self):
         super().setUp()
@@ -254,3 +256,32 @@ class DamagedBookTests(LibraryCase):
         self.save_book("two", {}, [])
         answer = self.match("one", "two", "three", "one").json()
         self.assertEqual((3, [], 2), (answer["book_count"], answer["warnings"], answer["proposals"][0]["line_count"]))
+
+    def test_deeply_nested_active_script_does_not_500_voice_library(self):
+        self.write_book({"ANNA": {"type": "custom", "voice": "Serena", "seed": 5}}, ["ANNA"])
+        (self.root / "annotated_script.json").write_bytes(b"[" * 1_000_000 + b"]" * 1_000_000)
+        answer = self.get_answer("GET", "/api/voice_library")
+        self.assertEqual([], answer["current_characters"])
+        self.assertEqual(1, len(answer["casts"]))
+        self.assertEqual(400, self.send("POST", "/api/voice_library/match", name="series").status_code)
+        self.assertEqual(["ANNA"], self.get_answer("POST", "/api/voice_library/save", cast="series", characters=["ANNA"])["saved"]["cast"])
+
+    def test_half_a_character_in_a_name_of_the_open_book_does_not_stop_the_voices(self):
+        self.write_book({}, ["ANNA"])
+        (self.root / "annotated_script.json").write_bytes(
+            b'[{"speaker": "ANNA", "text": "Hello."}, {"speaker": "Al\\ud800", "text": "Hello."}, {"speaker": "B\\ud83d\\ude00", "text": "Hello."}]')
+        with self.assertLogs("AlexandriaUI", "WARNING") as logs:
+            answer = self.get_answer("GET", "/api/voice_library")
+        self.assertEqual({"ANNA", "B\U0001f600"}, {row["name"] for row in answer["current_characters"]})
+        self.assertIn("Leaving out 1 speaker name(s)", logs.output[0])
+        answer = self.get_answer("POST", "/api/voice_library/match", name="series")
+        self.assertEqual({"ANNA", "B\U0001f600"}, {row["character"] for row in answer["proposals"]})
+
+    def test_valid_surrogate_pair_emoji_speaker_matches_in_bulk(self):
+        (self.books / "two.json").write_bytes(b'[{"speaker": "ANNA \\ud83d\\ude00", "text": "Hello."}]')
+        answer = self.match("one", "two")
+        self.assertEqual(200, answer.status_code, answer.text)
+        body = answer.json()
+        self.assertEqual(2, body["book_count"])
+        self.assertEqual([], body["warnings"])
+        self.assertIn("ANNA 😀", {row["character"] for row in body["proposals"]})

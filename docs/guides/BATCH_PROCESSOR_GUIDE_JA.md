@@ -31,7 +31,7 @@
 処理したいオーディオブックの WAV ファイルをすべて 1 つのフォルダーに入れます。たとえば：
 
 ```
-/home/fakemitch/Desktop/my_audiobooks/
+/path/to/my_audiobooks/
   ├── book1.wav
   ├── book2.wav
   └── book3.wav
@@ -48,7 +48,7 @@
 次のコマンドをコピーして貼り付けます（フォルダーのパスは実際のパスに置き換えてください）。
 
 ```bash
-cd ~/.pinokio/api/alexandria-audiobook.git
+cd ~/pinokio/api/alexandria-audiobook2.git
 ./app/env/bin/python alexandria_batch_processor.py \
   --folder "/path/to/your/audiobooks" \
   --model Qwen2.5-14B-Instruct-Q6_K.gguf
@@ -56,11 +56,11 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 ### ステップ 4：待つ
 
-各ファイルは音声 5 時間あたり約 1 時間かかります。それぞれ 5 時間のオーディオブックが 3 冊なら、合計で約 3 時間です。
+音声 1 時間あたり約 1 時間かかると見込んでください。それぞれ 5 時間のオーディオブックが 3 冊なら、合計で約 15 時間です。[所要時間の見積もり](#所要時間の見積もり)を参照してください。
 
 ### ステップ 5：結果を確認する
 
-終わると、各オーディオブックに `.zip` のデータセットファイルを含む出力フォルダーができます。
+終わると、コマンドを実行したフォルダーに、オーディオブックごとに 1 つの `.zip` データセットファイルができます。
 
 ---
 
@@ -152,25 +152,27 @@ python alexandria_batch_processor.py \
 
 ### 位置引数
 
-- `audio_files` - 処理する音声ファイル（1 つ以上、必須、空白区切り）
+- `audio_files` - 処理する音声ファイル（1 つ以上、空白区切り、`--folder` を指定する場合は省略可）
 
 ### 任意の引数
 
-- `--folder DIR` - 対応するすべての音声ファイル（`.wav .flac .ogg`）をフォルダーから走査し、名前順に並べる。個別に並べたファイルと組み合わせられる
+- `--folder DIR` - フォルダーから音声ファイルを走査し、名前順に並べる。個別に並べたファイルと組み合わせられる。使えるファイルの種類は[非対応の形式](#非対応の形式)を参照
 - `--model PATH` - 主経路の GGUF モデルファイルのパス（必須、推奨：`Qwen2.5-14B-Instruct-Q6_K.gguf`）
 - `--fallback-model PATH` - `--model` の読み込みに失敗したときの予備の GGUF モデル（例：`Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - チャンクごとの目標の長さ（秒、既定：10.0）
 - `--lang CODE` - 文字起こしの言語コード（既定：en）
-- `--force` - `alexandria_dataset_<name>.zip` がすでにあってもファイルを再処理する（既定：スキップ）
+- `--force` - `alexandria_dataset_<name>_<id>.zip` がすでにあってもファイルを再処理し（既定：スキップ）、これらのファイルの未完了の作業を削除する
+- `--skip-disk-check` - バッチの空きディスク容量チェックをスキップする（容量は検証しない）
 
 ### ソースに導かれたモード（任意）
 
 有効にすると、バッチプロセッサーはソースに導かれたチャンク分割のフラグを各 Preparer のサブプロセスに転送します。モードの詳しい動作は `PREPARER_GUIDE_JA.md` を参照してください。バッチ全体での要点は、登場人物の名前が（EPUB から）正しい綴りで出て、音声だけの箇所（クレジット、章の導入）が自動で捨てられることです。
 
-- `--source-folder DIR` - ソースの `.epub` か `.txt` のフォルダー。各音声ファイルはベース名でソースと対応付けられます。`audio/Book1.wav` は `<source-folder>/Book1.epub`（優先）か `<source-folder>/Book1.txt` を探します。対応するソースがない音声ファイルは、警告を出して従来の ASR だけのモードで動きます。`--source` とは同時に使えません。
+- `--source-folder DIR` - ソースの `.epub` か `.txt` のフォルダー。各音声ファイルはベース名でソースと対応付けられます。`audio/Book1.wav` は `<source-folder>/Book1.epub`（優先）か `<source-folder>/Book1.txt` を探します。対応するソースがない音声ファイルを ASR のみで処理するには、`--allow-no-source` か対話確認が必要です。`--source` とは同時に使えません。
 - `--source PATH` - バッチの**すべての**音声ファイルに適用する 1 つのソースファイル。同じ本の複数の録音（別のナレーターなど）を処理するときに便利です。`--source-folder` とは同時に使えません。
 - `--source-threshold N` - チャンクを残すための最小の整列比（既定：0.65）。Preparer の `--source-threshold` に転送されます。
 - `--keep-unaligned` - 信頼度の低いチャンクを捨てず、ASR のテキストを使う。Preparer の `--keep-unaligned` に転送されます。
+- `--allow-no-source` - `--source-folder` で対応するソースがないファイルを、対話確認なしで ASR のみのモードで実行することを許可します。
 
 バッチの開始時に、どのファイルが対応付けられ、何件が対応付けられなかったかを表示するので、60 時間の音声を処理し始める前に名前の付け間違いに気づけます。
 
@@ -202,11 +204,13 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 バッチプロセッサーは**2 層の再開**に対応します。
 
-**1. ファイル単位のスキップ** — 出力の zip（`alexandria_dataset_<name>.zip`）がすでにあるファイルは、次の実行でスキップされます。
+**1. ファイル単位のスキップ** — 出力の zip（`alexandria_dataset_<name>_<id>.zip`）がすでにあるファイルは、次の実行でスキップされます。
 
-**2. ファイル内の再開** — ファイルが注釈の途中で中断された（Ctrl+C かクラッシュ）場合、バッチプロセッサーは自動で Preparer に `--resume` を渡します。Preparer はチェックポイントを読み、最後に完了したセグメントから続けます。
+**2. ファイル内の再開** — ファイルが注釈の途中で中断された（Ctrl+C かクラッシュ）場合、同じコマンドを再実行します。Preparer はチェックポイントを見つけ、最後に完了したセグメントから続けます。
 
-Preparer の `dataset_temp/` の `.source` マーカーが、別のファイルの途中の作業に誤って再開しないことを保証します。マーカーが現在の音声ファイルと一致しなければ、`dataset_temp/` は消され、処理は最初から始まります。
+次に別の音声ファイルを処理するとき、Preparer は未完了の作業を `dataset_temp/` の隣の `dataset_temp_kept_...` へ移し、バッチは続きます。元のファイルを同じ設定でもう一度実行すると、作業の続きから始まります。
+
+残したフォルダーは、そのファイルを同じ設定でもう一度実行するか、フォルダーを削除するまで、ディスク容量を使います。バッチのサマリーには、各フォルダーとそのサイズが表示されます。不要なフォルダーは削除できます。未完了の作業を削除するのは `--force` だけです。削除するのは、そのバッチのファイルの作業だけです。[Preparer ガイド](PREPARER_GUIDE_JA.md#この本とほかの本の未完了の作業)を参照してください。
 
 ```bash
 # First run - processes all 3 files
@@ -265,12 +269,12 @@ python alexandria_batch_processor.py \
 
 ### ソースに導かれた処理：オーディオブックごとに 1 つの EPUB
 
-各音声ファイルは、ベース名で同じ階層のソースと対応付けられます。`audio/MyHappyMarriage.wav` は `books/MyHappyMarriage.epub` と組になり、以下同様です。対応するソースがない音声ファイルも処理されます。従来の ASR だけのモードになり、起動時に警告が出ます。
+各音声ファイルは、ベース名で同じ階層のソースと対応付けられます。たとえば `audio/Book1.wav` は `books/Book1.epub` と組になります。対応するソースがない音声ファイルを ASR のみで処理するには、`--allow-no-source` か対話確認が必要です。
 
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
-  --folder /home/fakemitch/Desktop/audiobooks/ \
-  --source-folder /home/fakemitch/Desktop/books/ \
+  --folder /path/to/audiobooks/ \
+  --source-folder /path/to/books/ \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -281,7 +285,7 @@ app/env/bin/python alexandria_batch_processor.py \
 ```bash
 app/env/bin/python alexandria_batch_processor.py \
   narrator_a.wav narrator_b.wav narrator_c.wav \
-  --source "/home/fakemitch/Desktop/books/My Happy Marriage - Volume 01.epub" \
+  --source "/path/to/books/my-book.epub" \
   --model models/Qwen2.5-14B-Instruct-Q6_K.gguf
 ```
 
@@ -307,17 +311,17 @@ app/env/bin/python alexandria_batch_processor.py \
 
 各入力ファイルについて、バッチプロセッサーは次を作ります。
 
-- `alexandria_dataset_<filename>.zip` - 注釈付きのデータセット
-- 衝突を避けるため、`alexandria_dataset.zip` から自動で名前を変える
+- `alexandria_dataset_<name>_<id>.zip` - 注釈付きのデータセット
+- 衝突を避けるため、`alexandria_dataset.zip` から自動で名前を変える。`<id>` は音声ファイルのフルパスから計算した 12 文字。音声ファイルを移動したり名前を変えたりすると、新しいファイルとして扱われる
 
 例：
 
 ```
 Input:  audiobook1.wav
-Output: alexandria_dataset_audiobook1.zip
+Output: alexandria_dataset_audiobook1_5d1c0a7be942.zip
 
 Input:  audiobook2.wav  
-Output: alexandria_dataset_audiobook2.zip
+Output: alexandria_dataset_audiobook2_e08b36f4417c.zip
 ```
 
 ## ログ
@@ -350,7 +354,7 @@ Output: alexandria_dataset_audiobook2.zip
     "succeeded": [
       {
         "file": "book1.wav",
-        "output": "alexandria_dataset_book1.zip",
+        "output": "alexandria_dataset_book1_9a4f27c3d15e.zip",
         "output_size_mb": 250.5,
         "time": "2h 15m",
         "time_seconds": 8100
@@ -465,8 +469,8 @@ Error: File not found: audiobook.wav
 Warning: Unsupported format: audiobook.aac
 ```
 
-- 対応形式：`.wav`、`.flac`、`.ogg`（soundfile/libsndfile でネイティブに対応）
-- `.mp3` と `.m4a` は確実には対応していません。先に `.wav` へ変換してください：`ffmpeg -i input.mp3 output.wav`
+- `.wav`、`.mp3`、`.m4a`、`.m4b`、`.flac`、`.ogg` を使ってください。
+- ほかのファイルは先に `.wav` へ変換してください：`ffmpeg -i input.aac output.wav`
 
 ### モデルが見つからない
 
@@ -511,7 +515,7 @@ python alexandria_batch_processor.py \
   --model model.gguf
 ```
 
-ファイルは名前順に取り込まれます。対応形式：`.wav .flac .ogg` — soundfile/libsndfile がネイティブに対応します。`.mp3` や `.m4a` のファイルは先に `.wav` へ変換してください（例：`ffmpeg -i input.mp3 output.wav`）。
+ファイルは名前順に取り込まれます。走査の対象は `.wav .mp3 .m4a .m4b .flac .ogg` です。
 
 フォルダーと個別に並べたファイルを混ぜることもできます。
 

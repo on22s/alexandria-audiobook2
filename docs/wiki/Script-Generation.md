@@ -5,12 +5,12 @@ a delivery instruction for the voice.
 
 ## The pipeline
 
-1. **Upload** a book (`.txt`, `.md` or `.epub`) in the Script tab. EPUB files are converted
+1. **Upload** a book (`.txt`, `.md`, `.epub`, or a supported `.docx`; batch mode accepts `.txt`, `.md`, and `.epub`) in the Script tab. EPUB and DOCX files are converted
    to plain text on upload.
 2. **Generate Annotated Script** runs three passes over the text:
    1. **Split** — divide the text into narration and spoken lines. Setup → **Step 1:
       dialogue detection** chooses how:
-      - **Auto** (recommended) — use the quote marks when they clearly split a chunk and
+      - **Quote marks first, model for the rest** (recommended): use the quote marks when they clearly split a chunk and
         pass a check; otherwise ask the model. Every published result used this.
       - **Quote marks only** — never ask the model.
       - **Quote-aware** — like quote marks, but quoted terms inside narration stay
@@ -18,13 +18,14 @@ a delivery instruction for the voice.
       - **Model only** — always ask the model.
    2. **Attribute** — give every spoken line a speaker from the book's cast list, using the
       surrounding text.
-   3. **Instruct** — write a delivery instruction for every line.
+   3. **Instruct**: write a delivery instruction for every line.
+   - To control standalone bracketed paragraphs (`[...]`, `<...>`, `《...》`, or `【...】`) for the current book, turn on **Expert settings** in Setup, open **Script strategy**, and configure **Bracketed paragraphs** (narration, speech, or `SYSTEM` voice, plus an option to let Step 1 label any line `SYSTEM`).
 3. **Review** (optional) — a second model pass that fixes common mistakes (see below).
 4. **Voices** — every speaker in the script gets a voice card in the Voices tab.
 
 Each pass is checkpointed. A run can be paused, resumed after a crash or power cut, saved as
 a snapshot of the finished part, or started over without losing your settings. The activity
-line under the Generate button shows the current step, unit, attempt and time left.
+line under the **Generate Annotated Script** button shows the current step, unit, attempt and time left.
 
 Before generation, **Review character identities and source quotes** lets you
 approve stable character identities, aliases and source evidence for this book's
@@ -171,9 +172,9 @@ same answer on every line.
 
 ## Reviewing a script
 
-After generation, **Review Script** runs a second model pass that fixes:
+After generation, **Review Script (Optional)** runs a second model pass that fixes:
 
-1. **Attribution tags inside dialogue** — removes "said he", "she replied" and similar.
+1. **Attribution tags inside dialogue**: moves "said he", "she replied" and similar out of dialogue into separate NARRATOR entries without dropping words.
 2. **Narration given to a character** — splits it out as NARRATOR.
 3. **Dialogue hidden in narration** — extracts it as the character's line.
 4. **Narration split too finely** — merges short consecutive narrator lines from the same
@@ -181,7 +182,7 @@ After generation, **Review Script** runs a second model pass that fixes:
 5. **Invalid instructions** — turns physical actions into vocal equivalents, and keeps valid
    rich instructions.
 
-**Contextual Review** processes the script in overlapping windows (4 lines either side by
+**Contextual Review (+/- N entries)** processes the script in overlapping windows (4 lines either side by
 default), so the model sees the surrounding lines. It is more accurate for speaker and tone
 consistency.
 
@@ -199,18 +200,18 @@ aliases** lets you correct them, so "Betty" and "BEATRICE" share one voice.
 
 ## Prompts
 
-Each pass reads its own prompt file in `app/`:
+Each of the three passes reads its own prompt file in `app/`, while the review pass reads `review_prompts.txt` at the repository root:
 
-- `default_prompts_segment.txt` (step 1), `default_prompts_attribute.txt` (step 2),
-  `default_prompts_instruct.txt` (step 3);
-- `review_prompts.txt` for the review pass.
+- `app/default_prompts_segment.txt` (step 1), `app/default_prompts_attribute.txt` (step 2),
+  `app/default_prompts_instruct.txt` (step 3);
+- `review_prompts.txt` (repository root) for the review pass.
 
 Each file holds a system message, a `---SEPARATOR---` line, then a user message with
 `{roster}` and `{batch}` placeholders.
 
 To change them:
 
-- **In Setup** — choose the attribution prompt variant, edit the text, and **Save as preset**.
+- **In Setup**: choose the attribution prompt variant, edit the text, and click **Save preset and Setup**.
   Presets survive restarts. `michel2_full` is the default. `michel2_spoken`, which asks only
   about the spoken lines, scored 70.1% against 63.6% on Qwen3-14B without an adapter (a local
   three-book gold set) with about 3× less step-2 time ([details](../features/spoken-only-attribution.md)).
@@ -225,8 +226,8 @@ variant. See [Prompts and adapters](Prompts-and-Adapters.md).
 ### Books in other languages
 
 The default prompts are written for English. For other languages, adapt them to that
-language's conventions — French guillemets (« »), Japanese brackets (「」), the usual ways of
-attributing speech — and set the TTS **Language** to match.
+language's conventions (French guillemets « », Japanese brackets 「」, and the usual ways of
+attributing speech) and set **TTS Language** to match.
 
 ## Which model to use
 
@@ -243,7 +244,6 @@ The measured recommendations — by GPU memory, with scores — are in
 
 Scripts are saved and loaded from the Script tab's **Saved Scripts** section:
 
-- **Save** keeps the script and its voice settings in `scripts/`.
+- **Save Current** keeps the script and its voice settings in `scripts/`.
 - **Load** restores them, so you can keep editing or regenerate specific lines.
-- **Repair** previews fix speakers or content in a saved script, and keep a backup of the
-  original.
+- **Audit** checks a saved script without changing it and lists blocking issues and items for manual review.
