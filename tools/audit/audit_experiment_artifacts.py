@@ -27,6 +27,38 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def get_score_groups(doc):
+    """Validate and return historical count-only score groups, or None."""
+    if not isinstance(doc, dict) or "score_groups" not in doc:
+        return None
+    counts = doc.get("counts")
+    groups = doc.get("score_groups")
+    if (set(doc) != {"counts", "score_groups"} or not isinstance(groups, list)
+            or not groups or not isinstance(counts, dict)
+            or set(counts) != {"rows", "correct", "answered"}
+            or any(type(v) is not int or v < 0 for v in counts.values())
+            or counts["answered"] > counts["rows"]):
+        raise ValueError("invalid score summary")
+    seen = set()
+    for group in groups:
+        if (not isinstance(group, dict)
+                or set(group) != {"book", "arm", "n", "correct", "accuracy_pct"}
+                or any(not isinstance(group[k], str) or not group[k].strip()
+                       for k in ("book", "arm"))):
+            raise ValueError("invalid score group")
+        key = group["book"], group["arm"]
+        n, correct = group["n"], group["correct"]
+        if (key in seen or type(n) is not int or n <= 0 or type(correct) is not int
+                or not 0 <= correct <= n or type(group["accuracy_pct"]) not in (int, float)
+                or group["accuracy_pct"] != round(correct / n * 100, 1)):
+            raise ValueError("duplicate or inconsistent score group")
+        seen.add(key)
+    if (sum(g["n"] for g in groups) != counts["rows"]
+            or sum(g["correct"] for g in groups) != counts["correct"]):
+        raise ValueError("score groups disagree with totals")
+    return groups
+
+
 def classify_artifact(path):
     row = {"artifact": os.path.basename(path), "bytes": None, "sha256": None}
     try:
@@ -77,7 +109,12 @@ def classify_artifact(path):
     row.update({"seed": None, "status": doc.get("status"),
                 "row_count": len(records) if isinstance(records, list) else None,
                 "has_rows": bool(isinstance(records, list) and records)})
-    if isinstance(provenance, dict):
+    groups = get_score_groups(doc)
+    if groups:
+        row.update({"score_group_count": len(groups), "row_count": doc["counts"]["rows"],
+                    "identity_contract": "none", "classification": "exploratory",
+                    "reason": "Historical counts only. Source rows are private."})
+    elif isinstance(provenance, dict):
         git = provenance.get("git") or {}
         args = provenance.get("args") or {}
         row.update({"identity_contract": "tts_provenance",

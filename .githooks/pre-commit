@@ -115,6 +115,12 @@ if ! "$PY" update_api_contract_snapshots.py --check; then
   echo "pre-commit: API contract drift. Run: python update_api_contract_snapshots.py" >&2
   exit 1
 fi
+if [ -f "$ROOT/tools/audit/check_tracked_source_text.py" ]; then
+  if ! with_commit_index "$PY" "$ROOT/tools/audit/check_tracked_source_text.py" --staged --repo "$ROOT"; then
+    echo "pre-commit: private source text or raw private rows detected in staged files." >&2
+    exit 1
+  fi
+fi
 if "$PY" update_test_inventory.py --check; then
   :
 else

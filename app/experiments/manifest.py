@@ -604,6 +604,8 @@ class ExperimentRecord:
 
     def enable_checkpoint(self, path, save_every=25, *, retry_unanswered=False):
         """Resume from `path` if it matches this run exactly; else start fresh."""
+        from experiments.private_data_guard import ensure_private_output_path
+        ensure_private_output_path(path, allow_public_source=self._is_public_or_synthetic_gold())
         self._ckpt_path = path
         self._ckpt_every = save_every
         self._ckpt_pending = 0
@@ -932,7 +934,22 @@ class ExperimentRecord:
                                 f"{git.get('untracked_harness_files')}")
         return problems
 
+    def _is_public_or_synthetic_gold(self):
+        gold_path = str((self.meta or {}).get("gold_path") or "").replace("\\", "/").lower()
+        gold_files = [str(k).lower() for k in ((self.meta or {}).get("gold_files") or ())]
+        public_tokens = (
+            "alice_pd", "ljspeech", "kokoro", "aishell", "hifitts",
+            "dracor", "aozora", "libritts", "synthetic",
+        )
+        if any(tok in gold_path for tok in public_tokens):
+            return True
+        return bool(gold_files) and all(
+            any(tok in stem for tok in public_tokens) for stem in gold_files
+        )
+
     def write(self, path, require_valid=True, contract=None):
+        from experiments.private_data_guard import ensure_private_output_path
+        ensure_private_output_path(path, allow_public_source=self._is_public_or_synthetic_gold())
         problems = self.validate(contract)
         if problems and require_valid:
             raise EnvironmentCaptureError(
