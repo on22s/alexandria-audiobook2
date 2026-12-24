@@ -8,6 +8,7 @@ import unittest
 import pass_quality as pq
 import three_pass_generate as worker
 from tests.test_issue_3784_long_single_quotes import Step1TestCase, put_straight, read_rows
+from tests.test_text_check_growth import GrowthCase
 
 TAG = "-said Mara."
 MOTTO = "Over the door ran the old motto, “Waste not.”\n\n"
@@ -149,6 +150,22 @@ class SilentMarksTests(Step1TestCase):
             self.assert_refused(text, (right[0], "+" + right[1][1:], *right[2:]), ("-" + right[0][1:], "+" + right[1][1:], *right[2:]))
         # Without a speech that is open, the same mark opens one.
         self.assert_book_text("Tom said,'Go home.' He nodded.", ("-Tom said,", "+Go home.", "-He nodded."))
+
+
+class LongRunTests(GrowthCase):
+    def test_a_long_run_of_spaces_dots_or_dashes(self):
+        """A run between two words or beside a quotation is read once (#3807)."""
+        for unit in (" ", ".", "… ", "—", ". ", "— "):
+            for text, *rows in (("‘The boys’ boat!’ {} ‘I don’t know,’ said Mara.", "+The boys' boat!", "+I don't know,", TAG),
+                                ("‘The boys’ boat {} is gone,’ said Mara.", "+The boys' boat {} is gone,", TAG)):
+                def make(size):
+                    run = (unit * size)[:size]
+                    chunk = text.replace("{}", run)
+                    analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=True))
+                    return chunk, read_rows(*(row.replace("{}", run) for row in rows)), analysis
+                with self.subTest(unit=unit, text=text):
+                    self.check_growth(lambda case: pq.get_book_spelled_rows(*case), make)
+                    self.check_growth(lambda case: pq.validate_segment_quality(*case, auto_quote_roles=True), make)
 
 
 class LostCloserTests(Step1TestCase):
