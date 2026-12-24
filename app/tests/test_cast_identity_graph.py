@@ -113,7 +113,7 @@ PARTS = {
         ENGLISH, [[("EDWARD", [])], [(GUARD, ["TOBY"])], [(GUARD, ["EDWARD"])], [(GUARD, ["MILES"])], [("MILES", ["EDWARD"])]],
         ["EDWARD|MILES", "TOBY"], [GUARD, "TOBY", "EDWARD|MILES"], 2),
     "#3828 a name with a row of its own that two others claim": (
-        ENGLISH, [[("THE OLD MAN", ["HART", "TOBY"])], [("TOBY", []), ("CLARA HART", ["TOBY"])]], [], ["THE OLD MAN|HART", "CLARA HART", "TOBY"], 0),
+        ENGLISH, [[("TOBY", ["MILES"])], [("MILES", ["MILO"])], [("NED", ["MILES"])]], [], ["TOBY|MILO", "MILES", "NED"], 0),
     "#3850 a title between two names": (
         ENGLISH, [[(GUARD, ["LIONEL"])], [(GUARD, ["THE DOCTOR"])], [(GUARD, ["MABEL"])]],
         ["LIONEL", "MABEL|THE DOCTOR"], [GUARD, "LIONEL", "MABEL|THE DOCTOR"], 3),
@@ -161,6 +161,11 @@ PARTS = {
         ENGLISH, [[(CROWD, ["THE CAPTAIN"]), ("THE GUARDS", ["TOBY", "THE CAPTAIN"])], []], [], [CROWD + "|THE CAPTAIN", "THE GUARDS|TOBY"], 0),
     "two titles in one reply": (
         ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"]), ("THE CAPTAIN", [GUARD])], []], [], ["THE DOCTOR", f"THE CAPTAIN|{GUARD}"], 0),
+    "a chain of titles": (
+        ENGLISH, [[("THE DOCTOR", ["THE CAPTAIN"]), ("YOUR MAJESTY", ["THE DOCTOR"])], []], [], ["THE DOCTOR", "THE CAPTAIN", "YOUR MAJESTY"], 0),
+    "a full name that fits two people behind one description": (
+        ENGLISH, [[(GUARD, ["TOBY"])], [(GUARD, ["HART"])], [(GUARD, ["TOBY HART"])]],
+        ["TOBY", "HART", "TOBY HART"], [GUARD, "TOBY", "HART", "TOBY HART"], 3),
     "relatives that a family name could join": (
         ENGLISH, [[("THE DOCTOR", ["BELL", "HARRIET BELL"])], [(TALL, ["EDWARD BELL", "BELL", "NED"])]], [],
         ["THE DOCTOR|HARRIET BELL|BELL", TALL, "EDWARD BELL|NED"], 0),
