@@ -3411,7 +3411,7 @@
   "safety.voice.catalog_refresh_failed": "无法刷新已下载的声音列表。建议可能缺少完整的声音类型和下载详情。请检查应用连接，并再次运行建议 LoRA 声音。",
   "safety.voice.clear_overrides": "{overrides}。清除这些限制以使用建议的声音？已保存的声音版本会保留。",
   "safety.voice.clear_states": "要清除 {speaker} 所有已保存的声音变化吗？受影响的台词将变为待处理并需要重新生成；先前的音频文件会保留在磁盘上。",
-  "safety.voice.clear_states_damaged": "要清除 {speaker} 所有已保存的声音变化吗？{speaker} 的所有台词都将变为待处理并需要重新生成；系统会先保存 voice_config.json 的备份，先前的音频文件会保留在磁盘上。",
+  "safety.voice.clear_states_damaged": "要清除 {speaker} 所有已保存的声音变化吗？{speaker} 以及使用此声音的角色的所有台词都将变为待处理并需要重新生成；系统会先保存 voice_config.json 的备份，先前的音频文件会保留在磁盘上。",
   "safety.voice.clear_states.action": "清除声音变化",
   "safety.voice.clear_states.book_changed": "书籍已更改。请在保存前查看当前的声音变化。",
   "safety.voice.clear_states.book_changed_remaining": "书籍已更改；其余的声音变化未保存。",

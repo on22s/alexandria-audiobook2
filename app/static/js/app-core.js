@@ -9301,7 +9301,7 @@
             const stateInfo = window._voiceStateSuggestions?.[speaker];
             const revision = stateInfo?.timeline_revision;
             const confirmText = stateInfo?.damaged === true
-                ? formatUiSafetyText('safety.voice.clear_states_damaged', 'Clear all saved voice changes for {speaker}? All lines of {speaker} will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.', {speaker})
+                ? formatUiSafetyText('safety.voice.clear_states_damaged', 'Clear all saved voice changes for {speaker}? All lines of {speaker}, and of characters that use this voice, will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.', {speaker})
                 : formatUiSafetyText('safety.voice.clear_states', 'Clear all saved voice changes for {speaker}? Affected lines will become pending and need regeneration; previous audio files remain on disk.', {speaker});
             try {
                 await applyVoiceStateSave(button, speaker, t('voice.states.clearing', 'Clearing…'), async (isCurrent, bookToken) => {
@@ -9473,9 +9473,9 @@
                 // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
                 // (#3674). After an edit the page's values count until the next redraw, because an edit
                 // that was saved and then undone has to be saved again.
-                // The server refuses every save of a character with damaged saved voices, so there
+                // The server refuses every save of a character with damaged saved data, so there
                 // an undone edit was never saved.
-                const refused = hasDamagedVoiceCandidates(window._voicesByName?.[card.dataset.voice]?.config);
+                const refused = isVoiceSaveRefused(window._voicesByName?.[card.dataset.voice]?.config);
                 const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, config[name]);
                 if (voiceUnedited) {
                     for (const key of getVoiceFormKeys(type)) {
@@ -9569,6 +9569,12 @@
             return hasDamagedVoiceCandidates(entry) ? {...rest, candidates: []} : rest;
         }
 
+        // Damaged saved voices or another damaged field. A list of saved voices with a bad row can be saved.
+        function isVoiceSaveRefused(entry) {
+            const {candidates, ...rest} = entry || {};
+            return hasDamagedVoiceCandidates(entry) || !isCardMetadataSendable(rest);
+        }
+
         function isCardMetadataSendable(metadata) {
             if (hasUnsendableVoiceCandidates(metadata)) {
                 return false;
@@ -9606,7 +9612,8 @@
 
         function isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox) {
             if (presentation) {
-                const savedPresentation = typeof metadata.voice_presentation === 'string' ? metadata.voice_presentation.trim() : '';
+                // As the one-line box shows it: no line breaks, and a number as text.
+                const savedPresentation = String(metadata.voice_presentation || '').replace(/[\r\n]/g, '').trim();
                 if (presentation.value.trim() !== savedPresentation) {
                     return false;
                 }

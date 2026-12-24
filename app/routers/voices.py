@@ -1144,7 +1144,7 @@ async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Op
         candidates = entry.get("candidates") or []
         if not any(isinstance(c, dict) and c.get("candidate_id") == candidate_id for c in candidates):
             raise HTTPException(status_code=404, detail="Voice candidate not found")
-        entry["candidates"] = [c for c in candidates if c.get("candidate_id") != candidate_id]
+        entry["candidates"] = [c for c in candidates if not isinstance(c, dict) or c.get("candidate_id") != candidate_id]
         if entry.get("active_candidate") == candidate_id:
             entry.pop("active_candidate", None)
         return "delete", None
@@ -1165,7 +1165,7 @@ async def favorite_voice_candidate(speaker: str, candidate_id: str,
     entry = await asyncio.to_thread(_mutate_voice_target, speaker, update, request.version_id, request.book_token)
     return {"status": "saved", "speaker": speaker, "candidate_id": candidate_id,
             "favorite": next(c.get("favorite", False) for c in entry.get("candidates", [])
-                              if c.get("candidate_id") == candidate_id)}
+                              if isinstance(c, dict) and c.get("candidate_id") == candidate_id)}
 
 
 @router.post("/api/narrator/strategy", responses=_VOICE_RESPONSES)

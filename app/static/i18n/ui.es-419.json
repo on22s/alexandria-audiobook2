@@ -3411,7 +3411,7 @@
   "safety.voice.catalog_refresh_failed": "No se pudo actualizar la lista de voces descargadas. Es posible que las sugerencias tengan datos incompletos de tipo y descarga. Comprueba la conexión de la app y vuelve a ejecutar Sugerir voces LoRA.",
   "safety.voice.clear_overrides": "{overrides}. ¿Quitar estas restricciones para usar la voz sugerida? Las versiones de voz guardadas se conservan.",
   "safety.voice.clear_states": "¿Borrar todos los cambios de voz guardados de {speaker}? Las líneas afectadas quedarán pendientes y necesitarán regenerarse; los archivos de audio anteriores permanecen en el disco.",
-  "safety.voice.clear_states_damaged": "¿Borrar todos los cambios de voz guardados de {speaker}? Todas las líneas de {speaker} quedarán pendientes y necesitarán regenerarse; primero se guardará una copia de seguridad de voice_config.json y los archivos de audio anteriores permanecerán en el disco.",
+  "safety.voice.clear_states_damaged": "¿Borrar todos los cambios de voz guardados de {speaker}? Todas las líneas de {speaker} y de los personajes que usan esta voz quedarán pendientes y necesitarán regenerarse; primero se guardará una copia de seguridad de voice_config.json y los archivos de audio anteriores permanecerán en el disco.",
   "safety.voice.clear_states.action": "Borrar los cambios de voz",
   "safety.voice.clear_states.book_changed": "El libro cambió. Revisa los cambios de voz actuales antes de guardar.",
   "safety.voice.clear_states.book_changed_remaining": "El libro cambió; los cambios de voz restantes no se guardaron.",

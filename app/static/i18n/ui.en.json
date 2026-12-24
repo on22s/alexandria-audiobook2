@@ -3909,7 +3909,7 @@
   "safety.voice.clear_states.book_changed_saving": "The book changed while saving the main voice; review voice changes again.",
   "safety.voice.clear_states.book_changed_timeline": "The book changed; the voice timeline was not saved.",
   "safety.voice.clear_states.title": "Replace voice changes?",
-  "safety.voice.clear_states_damaged": "Clear all saved voice changes for {speaker}? All lines of {speaker} will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.",
+  "safety.voice.clear_states_damaged": "Clear all saved voice changes for {speaker}? All lines of {speaker}, and of characters that use this voice, will become pending and need regeneration; a backup of voice_config.json will be saved first, and previous audio files remain on disk.",
   "safety.voice.clone_discard": "Discard preview",
   "safety.voice.clone_unmeasured": "ASR, speaker identity and naturalness are UNMEASURED. Accepting creates a new voice; your current selection does not change until you choose it.",
   "safety.voice.delete_candidate": "Delete saved candidate {candidate} for {speaker}? This cannot be undone.",

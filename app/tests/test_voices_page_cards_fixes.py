@@ -240,6 +240,42 @@ class EditedDetailsTests(VoicesPageCase):
         self.assertEqual([], edited["ALICE"]["candidates"])
         self.assertEqual({"BOB"}, set(undone))
 
+    def test_an_undone_edit_of_a_character_with_other_damaged_data_lets_the_others_save(self):
+        voice, other = {"type": "custom", "voice": "Ryan"}, {"type": "custom", "voice": "Serena"}
+        for damage in ({"versions": {"old": 5}}, {"versions": None}, {"persona_status": 5}, {"adapter_generation_sha256": "short"},
+                       {"active_candidate": 5}, {"candidates": 5, "voice_presentation": "Low\nand warm"}, {"candidates": 5, "voice_presentation": 5}):
+            with self.subTest(damage):
+                self.open_book({"ALICE": {**voice, **damage}, "BOB": other}, ["BOB"])
+                snapshot = self.client.get("/api/voice_config/snapshot").json()
+                shown = str(damage.get("voice_presentation", "")).replace("\n", "")
+                untouched, edited, undone = run_node_page(snapshot["voices"], [], [
+                    {"BOB": {"character-style": "Calm"}}, {"ALICE": {"voice-presentation": "Dry", "voice-select": "Vivian"}},
+                    {"ALICE": {"voice-presentation": shown, "voice-select": "Ryan"}}])
+                self.assertEqual([{"BOB"}, {"ALICE", "BOB"}, {"BOB"}], [set(untouched), set(edited), set(undone)])
+
+    def test_saved_voice_buttons_work_beside_a_bad_row(self):
+        for row in (None, 5):
+            with self.subTest(row):
+                good = {"candidate_id": "a", "type": "custom", "voice": "Vivian"}
+                self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": [row, good]}})
+                url = "/api/voices/ALICE/candidates/a"
+                self.assertTrue(self.request("post", url + "/favorite", json={"favorite": True})["favorite"])
+                self.request("delete", url)
+                self.assertEqual([row], self.get_card()["candidates"])
+
+    def test_an_undone_edit_is_saved_beside_an_empty_object_of_saved_voices(self):
+        self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": {}}})
+        self.save_page({"ALICE": {"voice-ready": [""], "voice-select": "Vivian"}}, {"ALICE": {"voice-ready": [], "voice-select": "Ryan"}})
+        self.assertEqual((False, "Ryan"), (self.get_card()["ready"], self.get_card()["voice"]))
+
+    def test_use_keeps_a_saved_adapter_path(self):
+        saved = {"candidate_id": "warm", "type": "lora", "adapter_id": "warm", "adapter_path": "lora_models/warm_v2"}
+        self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": [saved]}})
+        self.assertEqual("lora_models/warm_v2", self.use("warm")["adapter_path"])
+        self.open_book({"ALICE": {"type": "custom", "voice": "Ryan", "candidates": [
+            {"candidate_id": "b", "type": "builtin_lora", "adapter_id": "builtin_alto", "adapter_path": None}]}})
+        self.assertFalse(self.use("b").get("adapter_path"))
+
     def test_a_state_version_keeps_saved_voices_beside_a_bad_row(self):
         targets, _ = state_book(self.root)
         self.speaker, self.version = "ARTHUR", targets[1]["version_id"]
@@ -599,6 +635,20 @@ class DamagedVoiceChangesTests(unittest.TestCase):
                     self.assertEqual(before_chunks, (root / "chunks.json").read_bytes())
                     self.assertEqual([], list(root.glob("voice_config.json.bak-*")))
 
+        # An older backup is never overwritten.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manager = self._setup_book(root, {"ANNA": {"type": "custom", "voice": "Ryan", "version_timeline": "damaged"}}, speakers=("ANNA",))
+            (root / "voice_config.json.bak-5").write_text("older")
+            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch.object(voices, "project_manager", manager), \
+                 patch.object(voices.time, "time_ns", return_value=5), self._client() as client:
+                rev = client.get("/api/voices/ANNA/state_timeline").json()["data"]["timeline_revision"]
+                resp = client.delete("/api/voices/ANNA/version_timeline", params={"expected_timeline_revision": rev})
+            self.assertEqual((409, "error.voice.timeline_backup_failed"), (resp.status_code, resp.json().get("message_key")))
+            self.assertEqual("older", (root / "voice_config.json.bak-5").read_text())
+
         # Clear confirmation tells the user that ALL lines of the character reset when damaged.
         confirm_script = r"""
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -630,6 +680,29 @@ vm.runInContext(src.slice(a, b), ctx);
         self.assertIn("All lines of ANNA", prompts[0])
         self.assertIn("backup", prompts[0].lower())
         self.assertIn("Affected lines", prompts[1])
+
+    def test_only_a_clear_of_damaged_voice_changes_passes_the_damage_and_makes_a_backup(self):
+        for timeline, damaged in (([{"from_index": 1, "version_id": "older"}], False), ("damaged", True)):
+            with self.subTest(timeline), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                manager = self._setup_book(root, {"ANNA": {
+                    "type": "custom", "voice": "Ryan", "versions": {"older": {"type": "custom", "voice": "Serena"}},
+                    "version_timeline": timeline}}, speakers=("ANNA",))
+                before = (root / "voice_config.json").read_bytes()
+                with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch.object(voices, "project_manager", manager), self._client() as client:
+                    if damaged:
+                        token = client.get("/api/voice_config/snapshot").json()["book_token"]
+                        saved = client.post("/api/voices/ANNA/style_timeline", json={
+                            "from_index": 0, "book_token": token, "character_style": "Dry"})
+                        self.assertEqual((409, "error.voice.timeline_malformed"), (saved.status_code, saved.json().get("message_key")))
+                        self.assertEqual(before, (root / "voice_config.json").read_bytes())
+                    else:
+                        revision = client.get("/api/voices/ANNA/state_timeline").json()["timeline_revision"]
+                        cleared = client.delete("/api/voices/ANNA/version_timeline", params={"expected_timeline_revision": revision})
+                        self.assertEqual({"status": "cleared", "speaker": "ANNA"}, cleared.json())
+                self.assertEqual([], list(root.glob("voice_config.json.bak-*")))
 
     def test_narrator_legacy_spelling_and_non_damaged_vs_network_errors(self):
         with tempfile.TemporaryDirectory() as td:

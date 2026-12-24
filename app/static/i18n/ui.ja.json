@@ -3411,7 +3411,7 @@
   "safety.voice.catalog_refresh_failed": "ダウンロード済みの声リストを更新できませんでした。提案には声の種類やダウンロード状況が欠けている場合があります。アプリの接続を確認し、LoRA の声を提案をもう一度実行してください。",
   "safety.voice.clear_overrides": "{overrides}。提案された声を使うためにこれらをクリアしますか？保存済みの声のバージョンは残ります。",
   "safety.voice.clear_states": "{speaker} の保存済みの声の変化をすべてクリアしますか？影響を受ける行は保留中になり、再生成が必要です。以前の音声ファイルはディスクに残ります。",
-  "safety.voice.clear_states_damaged": "{speaker} の保存済みの声の変化をすべてクリアしますか？{speaker} のすべての行が保留中になり、再生成が必要です。先に voice_config.json のバックアップが保存され、以前の音声ファイルはディスクに残ります。",
+  "safety.voice.clear_states_damaged": "{speaker} の保存済みの声の変化をすべてクリアしますか？{speaker} と、この声を使うキャラクターのすべての行が保留中になり、再生成が必要です。先に voice_config.json のバックアップが保存され、以前の音声ファイルはディスクに残ります。",
   "safety.voice.clear_states.action": "声の変化をクリア",
   "safety.voice.clear_states.book_changed": "本が変わりました。保存する前に現在の声の変化を確認してください。",
   "safety.voice.clear_states.book_changed_remaining": "本が変わりました。残りの声の変化は保存されていません。",
