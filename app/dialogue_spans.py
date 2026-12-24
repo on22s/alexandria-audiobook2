@@ -1603,10 +1603,10 @@ def is_opener_shaped(text, position):
 # bracket, except an ellipsis. A reply can also be an ellipsis alone.
 # The bound keeps a long run of marks linear: each mark looks 40 signs ahead.
 _REPLY_START = re.compile(r"(?=\.\.\.|[^.,;:!?)\]}。，、；：！？）］｝」』】》〉»؟،۔·])(?:[^\w\s]|_){0,40}(?:[^\W_]|(?<=[.…])[\"＂])")
-_UNSPACED = re.compile(r"(?:[^\w\s]|_)*[\u3040-\u30ff\u3400-\u9fff]")
+_UNSPACED = re.compile(r"(?:[^\w\s]|_){0,40}[\u3040-\u30ff\u3400-\u9fff]")
 _INNER_SPACE = HORIZONTAL_SPACE + "\u3000"
 _LINE_BREAK_CHARS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،۔·")
+_CLOSING_STOPS = frozenset(".,;:!?)]}。，、；：！？．）］｝」』】》〉»؟،؛۔·।॥")
 _FOOTNOTE_MARK = re.compile(r"(?:\[(?:\d{1,4}|[A-Za-z])\]|\d{1,4}|[*†‡]{1,3})(?=[\s.,;:!?)\]—–-]|$)")
 _SHAPE_OPEN = 1
 _SHAPE_CLOSE = 2
@@ -2611,11 +2611,17 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                         # bracket proves an opener (`："那`, ` "再等`).
                         if (before_ch in HORIZONTAL_SPACE and position >= 2 and text[position - 2] == "．"):
                             return _SHAPE_CLOSE
+                        if (before_ch in HORIZONTAL_SPACE and position >= 2
+                                and _UNSPACED.match(text[position - 2])):
+                            return _SHAPE_NEUTRAL
                         if before_ch.isspace() or before_ch in ":([{：（［｛":
                             return _SHAPE_OPEN
                         return _SHAPE_NEUTRAL
-                    if before_ch in "。！？" and after_ch in "—–―…":
-                        # `走吧！"——他笑了` closes, `他走了。"……好` opens.
+                    if (before_ch in "。！？，、" and not after_ch.isspace()
+                            and after_ch != opener and not _FOOTNOTE_MARK.match(text, position + 1)):
+                        # In unspaced CJK, a mark glued between fullwidth
+                        # punctuation and non-space text can close (`"好吧，"——他`,
+                        # `"倒了。"[4]向导`) or open (`他走了。"……好`, `他看。"4月"`).
                         return _SHAPE_NEUTRAL
                     if _UNSPACED.match(before_ch):
                         if not after_ch.isspace() and after_ch not in _CLOSING_STOPS:
@@ -2623,7 +2629,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             return _SHAPE_NEUTRAL
                         if after_ch in "\r\n":
                             nxt = position + (3 if text.startswith("\r\n", position + 1) else 2)
-                            if nxt < len(text) and _UNSPACED.match(text, nxt):
+                            if nxt < len(text) and text[nxt] != opener and _UNSPACED.match(text, nxt):
                                 # Hard-wrapped CJK opener (`寫著是"\n賈氏宗祠`) stays neutral.
                                 return _SHAPE_NEUTRAL
                 if position > 0 and position + 1 < len(text) and not text[position - 1].isspace():
@@ -2651,13 +2657,13 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             return _SHAPE_NEUTRAL if before_ch in "—–-:([{" else _SHAPE_CLOSE
                     # Closing stop or quote glued to a dash (`."—he`, `?"—"No"`, `""—`).
                     if after_ch in "—–-":
-                        if before_ch in ".,?!;)…_*'’" or before_ch == opener:
+                        if before_ch in ".,?!;)…_*'’।؟؛" or before_ch == opener:
                             return _SHAPE_CLOSE
                         if before_ch in "—–-":
                             # `"I was--"—he stopped—"—never"`: both look the same.
                             return _SHAPE_NEUTRAL
                     # A footnote mark glued after a closing stop or quote (`."30`, `."[4]`, `."*`).
-                    if ((before_ch in ".?!,—–-…" or before_ch == opener)
+                    if ((before_ch in ".?!,—–-…।؟؛。！？，、" or before_ch == opener)
                             and _FOOTNOTE_MARK.match(text, position + 1)):
                         return _SHAPE_CLOSE
                 if (begins_speech(position) or _is_glued_opener_shaped(text, position)
@@ -2882,7 +2888,12 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                                     and not _LINE_BREAK_RE.search(text, p, seg[i + 2]))
                             )
                             if line_nest_ok and not is_reopen:
-                                relax(i + 1, d2_state, c_val, op, i, state, None)
+                                # Immediately adjacent `""Word` is usually a doubled
+                                # opening mark rather than a nested quote starting on
+                                # the first character; still cheaper than dropping both
+                                # marks of a real `""Never!" he cried."` speech.
+                                adj_cost = 5 * stride // 2 if p - op == 1 else 0
+                                relax(i + 1, d2_state, c_val + adj_cost, op, i, state, None)
                             elif soft_wrap:
                                 # A line that breaks inside a sentence is a hard
                                 # wrap, so its first mark can open a quotation.
