@@ -391,7 +391,11 @@ def _remove_empty_folder(directory):
 def _delete_stale_folders(directory):
     """Delete the decoded audio of a killed run, about 2 GB for a book of 10 hours. The caller holds the run lock."""
     if directory.is_dir() and not is_link_or_junction(directory):
-        for child in list(directory.iterdir()):
+        try:
+            children = list(directory.iterdir())
+        except OSError:
+            return  # It cannot be read, so it is moved aside as it is.
+        for child in children:
             if child.name.startswith(STALE_FOLDER_PREFIXES) and not is_link_or_junction(child):
                 shutil.rmtree(child, ignore_errors=True)
 

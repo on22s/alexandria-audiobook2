@@ -175,7 +175,7 @@ class KeptWorkTableTests(KeptWorkCase):
 
     def test_every_state(self):
         templates = self.make_templates()
-        real_listdir, real_is_link = os.listdir, run_manifest.is_link_or_junction
+        real_listdir, real_iterdir, real_is_link = os.listdir, Path.iterdir, run_manifest.is_link_or_junction
         cells = 0
         for run, kept, force, outcome in itertools.product(self.RUN, self.KEPT, (False, True), (GOOD, EARLY, LATE)):
             cells += 1
@@ -210,11 +210,17 @@ class KeptWorkTableTests(KeptWorkCase):
                         raise PermissionError(errno.EACCES, "denied", str(path))
                     return real_listdir(path)
 
+                def iterdir(path, listdir=listdir):
+                    # Only Python 3.12 and 3.13 ask os.listdir() here, so the fault needs a door of its own.
+                    listdir(path)
+                    return real_iterdir(path)
+
                 def is_link(path, linked=str(work) if run == "linked" else None):
                     return os.path.abspath(path) == linked or real_is_link(path)
 
                 lock = run_manifest.acquire_run_lock(work) if run == "in use" else None
-                with patch.object(os, "listdir", listdir), patch.object(run_manifest, "is_link_or_junction", is_link):
+                with patch.object(os, "listdir", listdir), patch.object(Path, "iterdir", iterdir), \
+                        patch.object(run_manifest, "is_link_or_junction", is_link):
                     finished = self.run_batch(self.one, outcome, force=force)
                     log, phases, after = self.log, self.phases, self.get_clips()
                     if lock is not None:
