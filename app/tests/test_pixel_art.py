@@ -131,10 +131,11 @@ const read = slot => {
     if (!slot.getClientRects().length) { return null; }
     const strip = getComputedStyle(slot, '::before'), box = slot.getBoundingClientRect(), style = getComputedStyle(slot);
     return {picture: (strip.backgroundImage.match(/([a-z_]+)\.png/) || [])[1], loops: strip.animationIterationCount, movement: strip.animationName,
-            visible: style.visibility === 'visible', width: box.width, height: box.height, strip: parseFloat(strip.height), events: style.pointerEvents};
+            visible: style.visibility === 'visible', width: box.width, height: box.height, strip: parseFloat(strip.height), events: style.pointerEvents,
+            cut: style.overflow, sharp: strip.imageRendering, inside: box.bottom <= slot.parentElement.getBoundingClientRect().bottom + .5};
 };
 const boxes = root => [...root.querySelectorAll('*:not(.pixel-art)')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); });
-const result = {width: innerWidth, cases: [], themes: {}, frames: [], plain: []};
+const result = {width: innerWidth, cases: [], themes: {}, frames: [], plain: [], form: []};
 try {
     for (const [place, , change] of cases) {
         const tab = openPage(place, change), slot = $(`[data-pixel-art="${place}"]`);
@@ -145,14 +146,16 @@ try {
         result.themes[theme] = read($('[data-pixel-art="editor"]'));
     }
     delete document.documentElement.dataset.theme;
-    for (const place of ['home', 'result']) {
-        openPage(place, "$('#workspace-empty').hidden = false;");
+    openPage('designer', '');
+    result.form = [$('#design-status').parentElement, $('#design-description').closest('.row')].map(e => e.getBoundingClientRect().width);
+    for (const [place, change] of [['home', "$('#workspace-empty').hidden = false;"], ['result', "$('#audio-player-container').style.display = 'block';"]]) {
+        openPage(place, change);
         const slot = $(`[data-pixel-art="${place}"]`), [movement] = slot.getAnimations({subtree: true}), {height, strip} = read(slot), count = Math.round(strip / height);
         if (!movement) { continue; }
         movement.pause();
         for (const frame of [0, 1, count - 1, count]) {
             movement.currentTime = (frame + .5) * 1000 / 12;
-            result.frames.push([count, frame, -new DOMMatrix(getComputedStyle(slot, '::before').transform).m42 / height]);
+            result.frames.push([place, count, frame, -new DOMMatrix(getComputedStyle(slot, '::before').transform).m42 / height]);
         }
     }
     const sheet = [...document.styleSheets].find(s => s.ownerNode.id === 'pixel-art'); sheet.disabled = true;
@@ -243,9 +246,19 @@ class RenderedPictureTests(unittest.TestCase):
 
     def test_the_strip_moves_by_whole_frames_and_starts_again(self):
         for page in self.pages.values():
-            self.assertEqual(8, len(page['frames']))
-            for count, frame, moved in page['frames']:
-                self.assertAlmostEqual(frame % count, moved, places=3)
+            self.assertEqual(['home'] * 4 + ['result'] * 4, [row[0] for row in page['frames']])
+            for place, count, frame, moved in page['frames']:
+                with self.subTest(place=place, frame=frame):
+                    self.assertAlmostEqual(frame % count, moved, places=3)
+
+    def test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside(self):
+        for width, page in self.pages.items():
+            for case, got in zip(CASES, page['cases']):
+                if not got['off']:
+                    with self.subTest(width=width, place=case[0], state=case[1]):
+                        self.assertEqual(('hidden', 'pixelated', True), (got['cut'], got['sharp'], got['inside']))
+            line, form = page['form']
+            self.assertGreaterEqual(form, line)
 
     def test_reduced_motion_keeps_the_pictures_still(self):
         self.assertEqual([], self.still['frames'])

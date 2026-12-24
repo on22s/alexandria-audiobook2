@@ -21,7 +21,6 @@
     width: calc(64px * var(--zoom, 1));
     height: calc(64px * var(--zoom, 1));
     pointer-events: none;
-    user-select: none;
 }
 /* The strip itself. Moving it costs less than half the CPU time of moving a background. */
 .pixel-art::before {
@@ -36,9 +35,11 @@
 /* The same movement under a second name: a picture that follows a running one starts from its first frame. */
 @keyframes pixel-art-done { to { transform: translateY(-100%); } }
 @media (prefers-reduced-motion: reduce) { .pixel-art::before { animation: none; } }
-@media print { .pixel-art { visibility: hidden; } }
 
 @supports selector(:has(*)) {
+/* A row with a progress bar grows with its picture. */
+.tp-wrap:has(> .pixel-art):not([hidden]) { display: flow-root; }
+
 /* Home: no book is chosen. */
 #workspace-empty:not([hidden]) { display: flow-root; }
 [data-pixel-art="home"] { display: block; float: left; margin-inline-end: 1rem; --sheet: url("/static/vendor/pixel-grove-0e55412/bookshelf.png"); --frames: 64; }
@@ -49,7 +50,6 @@
 :where(#script-tab:has(#upload-status .text-danger, #script-progress:not([hidden]))) [data-pixel-art="upload"] { visibility: hidden; }
 
 /* Script: progress of the script, the review, the nicknames and the cast list. */
-#script-progress:not([hidden]) { display: flow-root; }
 [data-pixel-art="script"] { display: block; float: left; margin: 0 .5rem .25rem 0; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/typewriter.png"); --frames: 60; }
 :where(#script-tab:has(:is(#btn-cancel-review, #btn-cancel-batch-review):not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/deep_thinking.png"); --frames: 48; }
 :where(#script-tab:has(:is(#btn-cancel-nick, #btn-cancel-cast-list):not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/detective.png"); --frames: 56; }

@@ -15620,6 +15620,7 @@
     , "tests.test_pixel_art.PictureFileTests.test_every_sheet_holds_the_number_of_frames_in_the_stylesheet"
     , "tests.test_pixel_art.PictureFileTests.test_nothing_comes_from_the_internet"
     , "tests.test_pixel_art.PictureFileTests.test_sheets_come_from_the_pinned_commit"
+    , "tests.test_pixel_art.RenderedPictureTests.test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside"
     , "tests.test_pixel_art.RenderedPictureTests.test_a_place_keeps_its_size_when_its_picture_changes"
     , "tests.test_pixel_art.RenderedPictureTests.test_all_eight_themes_show_the_pictures"
     , "tests.test_pixel_art.RenderedPictureTests.test_each_state_of_the_page_has_its_picture"
