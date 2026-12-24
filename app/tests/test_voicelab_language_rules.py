@@ -263,7 +263,7 @@ class MergedVoiceTests(unittest.TestCase):
 
     def test_volumes_from_windows_have_the_name_the_page_shows(self):
         manifest = {"sources": [{"path": r"D:\Voices\Reader\vol 1.zip"}, {"path": r"\\nas\voices\Reader\vol 2.zip"},
-                                {"path": "/home/me/zips/Reader/vol 3.zip"}, {"path": 7}, "damaged"]}
+                                {"path": "/srv/zips/Reader/vol 3.zip"}, {"path": 7}, "damaged"]}
         self.assertEqual(["Reader/vol 1.zip", "Reader/vol 2.zip", "Reader/vol 3.zip"], vl._get_merged_sources(manifest))
 
 
