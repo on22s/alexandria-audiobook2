@@ -358,8 +358,8 @@ class PersonaScriptTests(unittest.TestCase):
 
     def test_other_answers_of_the_alias_check_are_handled_as_before(self):
         for label, voices, speakers, answers, designed, line in (
-                ("an accent sibling with its own voice", {"JOSÉ": ERIC, "JOSE": ERIC}, ["JOSÉ", "JOSE"], {"JOSÉ": "JOSE"},
-                 ["JOSÉ", "JOSE"], "[skip] JOSÉ keeps its configured voice instead of folding onto JOSE"),
+                ("an accent sibling with the same preset", {"JOSÉ": ERIC, "JOSE": ERIC}, ["JOSÉ", "JOSE"], {},
+                 ["JOSE"], "Exact-name alias detected: JOSÉ -> JOSE"),  # as the Voices tab saves them (#3728)
                 ("the speaker under another spelling", {"JOSÉ": ERIC}, ["JOSÉ", "JOSE"], {"JOSÉ": "JOSE"},
                  ["JOSÉ"], "Batch LLM mapped 'JOSÉ' to \"JOSE\" but couldn't resolve canonical spelling. Treating as new."),
                 ("a name without an entry", {"BOB": {"alias_of": "GHOST"}}, ["PEPE"], {"PEPE": "GHOST"},

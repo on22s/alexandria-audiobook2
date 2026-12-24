@@ -274,11 +274,15 @@ def is_on_purpose(result, row, index, after):
     name, user, saved = row["speaker"], result["user"], result["saved"]
     makers = {speaker for speaker in result["made"].values() if gets_new_base(result, speaker)}
     chain = get_chain(user, name)
-    if any(map(tts.is_narrator_name, chain)) and has_narrator_rule(user):
+    if any(map(tts.is_narrator_name, chain)) and (
+            has_narrator_rule(user) or any(map(tts.is_narrator_name, makers))):
         if waits_for_a_voice(user, row, index):
             return True
         if "NARRATOR" in makers and isinstance(user.get("Narrator"), dict) and user["Narrator"].get("narrator_strategy") not in (None, "global"):
             return True  # the app reads the strategy of one narrator card, and now that is the card with the new voice
+        if any(path in sound for path, speaker in result["made"].items()
+               if speaker in makers and tts.is_narrator_name(speaker) for sound in after):
+            return True  # a protected narrator spelling cannot take alias_of and gets a copy of its sibling's new voice
         chain = [link for spelling in ("NARRATOR", "Narrator") for link in get_chain(user, spelling)] + chain
         if any(isinstance(card, dict) and card.get("narrator_strategy") in ("gender", "age", "gender_age") for card in map(user.get, chain)) \
                 and any(path in sound for path, speaker in result["made"].items() if tts.is_narrator_name(speaker) for sound in after):
@@ -474,12 +478,19 @@ class PersonaRunCaseTests(unittest.TestCase):
                 self.assertEqual((set(), "Bob", TRAINED), (get_faults(result), result["saved"]["Ann"]["alias_of"], result["saved"]["Bob"]))
 
     def test_a_new_voice_of_a_card_with_an_old_link_is_saved(self):
-        """ANN and Sue have the link field of older books. Ann! avoids looping onto ANN (#3846), and Sue clears its old link to use its new voice (#3841)."""
+        """ANN and Sue have the link field of older books. Ann! avoids looping onto ANN (#3846), and Sue keeps speaking with Ann!.
+        Only a run for Sue alone replaces the link (#3841)."""
         old = {"alias": "Ann!"}
         saved = self.check(("Ann!", "Sue"), {"Ann!": TRAINED, "ANN": old, "Sue": old}, ("Ann!", "Sue"))
-        self.assertEqual(("clone", "clone", None), (saved["Ann!"].get("type"), saved["Sue"].get("type"), saved["Sue"].get("alias")))
-        saved = self.check(("Ann!",), {"Ann!": {"alias": "Sue"}, "Sue": CLONE, "SUE": CLONE}, ("Sue", "SUE", "Ann!"), edits=[(1, "SUE", None)])
-        self.assertEqual((CLONE, "clone", None), (saved["Sue"], saved["Ann!"].get("type"), saved["Ann!"].get("alias")))  # Sue keeps its own; Ann! uses its new voice
+        self.assertEqual(("clone", old), (saved["Ann!"].get("type"), saved["Sue"]))
+        for arguments in ([], ["--new-only"], ["--speakers", "Sue"], ["--advanced"]):
+            with self.subTest(arguments=arguments):
+                saved = self.check((), {"TOM": TRAINED, "Sue": {"alias": "TOM"}}, ("Sue",), arguments)
+                self.assertEqual({"TOM": TRAINED, "Sue": {"alias": "TOM"}}, saved)
+        saved = self.check(("Sue",), {"TOM": TRAINED, "Sue": {"alias": "TOM"}}, ("Sue",), ["--speaker", "Sue"])
+        self.assertEqual(("clone", None), (saved["Sue"].get("type"), saved["Sue"].get("alias")))
+        saved = self.check((), {"Ann!": {"alias": "Sue"}, "Sue": CLONE, "SUE": CLONE}, ("Sue", "SUE", "Ann!"), ["--new-only"], edits=[(1, "SUE", None)])
+        self.assertEqual((CLONE, {"alias": "Sue"}), (saved["Sue"], saved["Ann!"]))
 
     def test_a_card_that_became_plain_text_does_not_stop_the_rule(self):
         """PIP shares the card of Pip., and a broken file edit leaves text there. The save must go on."""

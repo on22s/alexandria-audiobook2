@@ -7,15 +7,18 @@ All text and names are synthetic.
 import asyncio
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import book_state_transaction as bst
+import core
+from core import AppError
 import generate_personas as gp
 from project import ProjectManager
-from replaced_voice_lines import get_voices_with_kept_names
-from routers import voices as rv
+from replaced_voice_lines import get_voice_card_entry, get_voices_with_kept_names, is_same_person_card
+from routers import voice_library as vl, voices as rv
 from tests.test_voice_candidate_page_save import LINES
 from tests.test_voice_design_text_range import FakeEngine, run_main
 from tests.test_voice_page_unedited_save import FinishedBookCase
@@ -116,9 +119,12 @@ class VoicesPageSpellingLookupTests(FinishedBookCase):
         self.assertEqual({}, split_rows[0]["config"])
         self.assertTrue(split_rows[0]["persona_pending"])
 
-        # Malformed entry reached via alternate spelling fails loudly instead of returning a non-dict.
+        # A damaged card of another spelling is no voice, and the other rows stay readable (#3729 / Finding 7).
+        rows = rv.get_voice_rows([{"speaker": "Jose", "text": "Hello."}], {"JOSE": "broken"})
+        self.assertEqual(({}, True), (rows[0]["config"], rows[0]["persona_pending"]))
+        # A damaged card under the exact script spelling still fails loudly.
         with self.assertRaises(ValueError):
-            rv.get_voice_rows([{"speaker": "Jose", "text": "Hello."}], {"JOSE": "broken"})
+            rv.get_voice_rows([{"speaker": "JOSE", "text": "Hello."}], {"JOSE": "broken"})
 
 
 class PersonaRecoverySpellingTests(unittest.TestCase):
@@ -447,6 +453,362 @@ class HeldOutSpellingAndAliasTests(unittest.TestCase):
             saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
             self.assertEqual(("lora", "warm_tenor"), (saved[nfd_speaker]["type"], saved[nfd_speaker]["adapter_id"]))
             self.assertIn(vid, saved[nfd_speaker]["versions"])
+
+
+class AlternateSpellingPageFlowTests(FinishedBookCase):
+    """The voice is saved as one spelling and the script uses another. Each case also runs with one spelling, as the control."""
+
+    def open_with(self, saved, script, card, *others):
+        self.speaker = script
+        self.open_book({saved: card}, others)
+        (self.root / "chunks.json").unlink(missing_ok=True)
+        (self.root / "state.json").write_text(json.dumps({"active_book_id": "book", "book_generation": "one"}), encoding="utf-8")
+        (self.root / "config.json").write_text("{}", encoding="utf-8")
+        self.finish_lines()
+
+    def read_voices(self):
+        return json.loads((self.root / "voice_config.json").read_text(encoding="utf-8"))
+
+    def design(self, *arguments):
+        designed = []
+
+        def reply(_client, _model, _system, _prompt, _evidence, _params, label):
+            designed.append(label.removeprefix("PERSONA "))
+            return {"description": "Bright clear voice.", "ref_text": LINES[0]}
+
+        run_main(str(self.root), list(arguments), engine=FakeEngine(str(self.root)), reply=reply)
+        return designed
+
+    def test_one_person_gets_one_new_voice_after_the_voices_tab_was_opened(self):
+        # The tab saves a preset for every name without a voice, so every spelling has a card before the run.
+        for names in (["JOSÉ", "JOSE"], ["Maria", "MARIA", "María"], ["Narrator", "NARRATOR"]):
+            for arguments in ([], ["--new-only"]):
+                with self.subTest(names=names, arguments=arguments):
+                    self.open_with(names[0], names[0], None, *names[1:])
+                    self.save_page()
+                    self.assertEqual(set(names), set(self.read_voices()))
+                    self.assertEqual(1, len(self.design(*arguments)))
+                    saved = self.read_voices()
+                    require_one_voice_per_person(saved, names, names)
+                    self.assertEqual({"clone"}, {saved[tts.get_resolved_speaker(name, saved)]["type"] for name in names})
+
+    def test_the_second_narrator_spelling_gets_the_new_voice_and_keeps_its_saved_voices(self):
+        kept = {**SERENA, "candidate_id": "mine"}
+        with tempfile.TemporaryDirectory() as folder:
+            saved, designed = _run_main_with_fake_llm(Path(folder), {"Narrator": RYAN, "NARRATOR": {**RYAN, "candidates": [kept]}}, ["Narrator", "NARRATOR"], [])
+        self.assertEqual(1, len(designed))
+        self.assertEqual(saved["Narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
+        self.assertIn(kept, saved["NARRATOR"]["candidates"])
+
+    def test_a_button_on_the_row_keeps_the_voice_and_the_finished_lines(self):
+        clone = {"type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": LINES[0], "seed": 7}
+        card = {**clone, "candidates": [{**clone, "candidate_id": "one"},
+                                        {**clone, "ref_audio": "designed_voices/b.wav", "candidate_id": "two"}],
+                "active_candidate": "one"}
+        for saved, script in (("Jose", "JOSÉ"), ("JOSÉ", "JOSÉ"), ("NARRATOR", "Narrator")):
+            for path, body, voice in (
+                    ("approval", {"voice_status": "approved"}, "a.wav"),
+                    ("candidates/two/favorite", {"favorite": True}, "a.wav"),
+                    ("versions", {"version_id": "ill", "age_group": "adult", "config": SERENA}, "a.wav"),
+                    ("candidates/two/select", {}, "b.wav")):
+                with self.subTest(saved=saved, script=script, path=path):
+                    self.open_with(saved, script, card)
+                    response = self.client.post(f"/api/voices/{script}/{path}", json=body)
+                    self.assertEqual(200, response.status_code, response.text)
+                    voices = self.read_voices()
+                    self.assertEqual(f"designed_voices/{voice}", voices[tts.get_resolved_speaker(script, voices)]["ref_audio"])
+                    self.assertEqual({script} if voice == "b.wav" else set(), self.get_reset_speakers())
+                    self.assertEqual(card, voices[saved] if saved != script else card)
+
+    def test_a_save_that_changes_no_sound_keeps_the_finished_lines(self):
+        styled = {**LORA_OAK, "style_timeline": [{"from_index": 0, "character_style": "Hushed"}]}
+        aged = {**LORA_OAK, "versions": {"storm": LORA_ELM}, "version_timeline": [{"from_index": 0, "version_id": "storm"}]}
+        for saved in ("Jose", "JOSÉ"):
+            for card in (LORA_OAK, styled, aged):
+                for edit in ({}, {"voice-ready": "on"}, {"voice-presentation": "male"}):
+                    with self.subTest(saved=saved, card=card, edit=edit):
+                        self.open_with(saved, "JOSÉ", card)
+                        self.save_page({"JOSÉ": edit})
+                        self.assertEqual(set(), self.get_reset_speakers())
+                        if not edit:
+                            self.assertEqual({saved}, set(self.read_voices()))
+
+    def test_every_edit_on_the_row_is_saved(self):
+        for saved in ("Jose", "JOSÉ"):
+            for edit, field, value in (({"voice-ready": "on"}, "ready", True), ({"voice-presentation": "male"}, "voice_presentation", "male"),
+                                       ({"alias-select": "PEPE"}, "alias_of", "PEPE")):
+                with self.subTest(saved=saved, edit=edit):
+                    self.open_with(saved, "JOSÉ", LORA_OAK, "PEPE")
+                    self.save_page({"JOSÉ": edit})
+                    self.assertEqual(value, self.read_voices()["JOSÉ"].get(field))
+
+    def test_a_seed_that_another_client_sends_is_saved_and_null_seed_echo_writes_nothing(self):
+        # Unedited Voices page save on an alternate spelling with seed=None writes nothing (Finding 8c).
+        self.open_with("Jose", "JOSÉ", {**LORA_OAK, "seed": None})
+        before_bytes = (self.root / "voice_config.json").read_bytes()
+        self.save_page()
+        self.assertEqual(before_bytes, (self.root / "voice_config.json").read_bytes())
+        self.assertEqual(set(), self.get_reset_speakers())
+
+        for saved in ("Jose", "JOSÉ"):
+            with self.subTest(saved=saved):
+                self.open_with(saved, "JOSÉ", {**LORA_OAK, "seed": None})
+                snapshot = rv._ensure_voice_snapshot()
+                rv._apply_voice_save({"JOSÉ": rv.VoiceConfigItem.model_validate({"seed": None})}, snapshot["revision"], snapshot["book_token"])
+                self.assertEqual({saved}, set(self.read_voices()))
+                self.assertEqual(set(), self.get_reset_speakers())
+
+                snapshot = rv._ensure_voice_snapshot()
+                rv._apply_voice_save({"JOSÉ": rv.VoiceConfigItem.model_validate({"seed": "9"})}, snapshot["revision"], snapshot["book_token"])
+                card = self.read_voices()["JOSÉ"]
+                self.assertEqual(("warm_tenor", "9"), (card.get("adapter_id"), str(card["seed"])))
+
+    def test_the_space_makes_two_people_and_the_second_one_still_needs_a_voice(self):
+        rows = rv.get_voice_rows([{"speaker": name, "text": "Hello."} for name in ("ANNA BELL", "ANN ABELL")], {"ANNA BELL": LORA_OAK})
+        self.assertEqual({"ANNA BELL": False, "ANN ABELL": True}, {row["name"]: row["persona_pending"] for row in rows})
+        self.assertFalse(is_same_person_card("ANN ABELL", "ANNA BELL"))
+        self.assertEqual((None, None), get_voice_card_entry({"ANNA BELL": LORA_OAK}, "ANN ABELL", same_person_only=True))
+
+    def test_unified_card_lookup_covers_narrator_preview_chosen_line_and_single_voice(self):
+        # preview_narrator finds NARRATOR when script says Narrator.
+        self.open_with("NARRATOR", "Narrator", LORA_OAK)
+        res = self.client.post("/api/narrator/preview", json={"strategy": "global"})
+        self.assertEqual(200, res.status_code, res.text)
+        self.assertEqual("warm_tenor", res.json()["selected"]["adapter_id"])
+
+        # require_chosen_design_line and design_from_chosen_line find Jose when script says JOSÉ.
+        described = {"type": "clone", "ref_audio": "designed_voices/a.wav", "ref_text": LINES[0], "description": "Warm voice.", "seed": 7}
+        self.open_with("Jose", "JOSÉ", described)
+        token = rv.get_book_snapshot_token(rv.get_book_snapshot(str(self.root), allow_missing_script=True, include_voices=False))
+        req = rv.GeneratePersonasRequest(speaker="JOSÉ", ref_text=LINES[0], book_token=token)
+        rv.require_chosen_design_line(req)
+        designed = gp.design_from_chosen_line(
+            {"Jose": described}, "JOSÉ", LINES[0], LINES, FakeEngine(str(self.root)), str(self.root), book_id="book"
+        )
+        self.assertEqual("clone", designed["JOSÉ"]["type"])
+
+        # build_single_voice_proposal finds Jose when source_speaker is JOSÉ.
+        proposal = rv.build_single_voice_proposal(
+            {"Jose": LORA_OAK},
+            [{"speaker": "JOSÉ", "text": "Hi."}, {"speaker": "BOB", "text": "Hey."}],
+            "JOSÉ",
+        )
+        self.assertEqual("warm_tenor", proposal["voices"]["BOB"]["adapter_id"])
+
+    def test_save_to_cast_and_keep_current_voices_count_match_alternate_spellings(self):
+        # Finding 8(b) / issue_2: _save_voice_library_sync finds Jose for JOSÉ and NARRATOR for Narrator,
+        # and refuses to copy ANNA BELL onto ANN ABELL.
+        for cards, speakers, expected_cast, expected_shared in (
+            ({"Jose": LORA_OAK}, ["JOSÉ"], ["JOSÉ"], []),
+            ({"NARRATOR": LORA_OAK}, ["Narrator"], [], ["Narrator"]),
+            ({"ANNA BELL": LORA_OAK}, ["ANNA BELL", "ANN ABELL"], ["ANNA BELL"], []),
+        ):
+            with self.subTest(cards=list(cards), speakers=speakers):
+                self.open_with(next(iter(cards)), speakers[0], next(iter(cards.values())), *speakers[1:])
+                lib_path = self.root / "voice_library.json"
+                lib_path.write_text(json.dumps({"favorites": [], "casts": {"series": {"members": {}}}, "shared": {}}), encoding="utf-8")
+                with patch.object(vl, "VOICE_CONFIG_PATH", str(self.root / "voice_config.json")), \
+                     patch.object(vl, "SCRIPT_PATH", str(self.root / "annotated_script.json")), \
+                     patch.object(vl, "VOICE_LIBRARY_PATH", str(lib_path)), \
+                     patch.object(core, "VOICE_LIBRARY_PATH", str(lib_path)):
+                    res = vl._save_voice_library_sync(vl.LibrarySaveRequest(cast="series", characters=speakers, cast_specific=[]))
+                self.assertEqual({"cast": expected_cast, "shared": expected_shared}, res["saved"])
+
+        # Frontend keepCurrentVoicesIfAsked uses the server's saved counts, not have.length.
+        js_path = Path(__file__).parent.parent / "static" / "js" / "app-core.js"
+        harness = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const toasts = [];
+const ctx = {
+  document: { getElementById: id => id === 'voices-keep-wrap' ? {style: {display: ''}} : id === 'voices-keep-in-library' ? {checked: true} : null },
+  _voicesScopeState: () => ({have: ['JOSÉ', 'ANN ABELL']}),
+  _keepCastName: () => 'series',
+  t: (_k, e, vals = {}) => e.replace(/\{(\w+)\}/g, (_, n) => String(vals[n])),
+  showToast: (msg, level) => toasts.push({msg, level}),
+  showActionError: (_m, e) => { throw e; },
+  loadCastLibrary: async () => {},
+  API: { post: async (url) => url.endsWith('/save') ? {status: 'saved', cast: 'series', saved: {cast: ['JOSÉ'], shared: []}} : {status: 'ok'} }
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('async function keepCurrentVoicesIfAsked()'), src.indexOf('async function generatePersonas()')), ctx);
+(async () => {
+  assert.strictEqual(await ctx.keepCurrentVoicesIfAsked(), true);
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].msg, 'Saved 1 current voices to the library as "series".');
+  assert.strictEqual(toasts[0].level, 'success');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+        proc = subprocess.run(["node", "-e", harness, str(js_path)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+
+
+class Finding8AndSurvivingMutantTests(unittest.TestCase):
+    """Covers Finding 8(a), both sides of Item 5 (rejected links / manual voices), and the scorer's surviving mutants."""
+
+    def test_failed_preview_keeps_existing_voice_or_names_all_voiceless_spellings(self):
+        # No spelling has a voice -> failed preview writes no dangling alias and names every voiceless spelling.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            speakers = ["Maria", "MARIA", "María"]
+            with patch.object(gp, "_save_generated_preview", return_value=False):
+                with self.assertRaises(RuntimeError) as exc:
+                    _run_main_with_fake_llm(root, {}, speakers, [])
+            for name in speakers:
+                self.assertIn(name, str(exc.exception))
+            saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+            for name in speakers:
+                self.assertNotIn("alias_of", saved.get(name, {}))
+
+        # One spelling already has a voice -> failed preview leaves every spelling speaking with that voice.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            speakers = ["Maria", "MARIA", "María"]
+            with patch.object(gp, "_save_generated_preview", return_value=False):
+                with self.assertRaises(RuntimeError):
+                    _run_main_with_fake_llm(root, {"Maria": {}, "MARIA": LORA_OAK}, speakers, [])
+            saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+            for name in speakers:
+                self.assertEqual("MARIA", tts.get_resolved_speaker(name, saved))
+                self.assertEqual(("lora", "warm_tenor"), tts.get_voice_sound(saved, name, 0))
+
+    def test_item5_one_person_rule_and_user_rejected_link_or_hand_set_voices(self):
+        # Owner's rule: unset / same-preset ANNA+Anna and JOSÉ+JOSE become one person.
+        for speakers, initial in (
+            (["ANNA", "Anna"], {"ANNA": RYAN, "Anna": RYAN}),
+            (["JOSÉ", "JOSE"], {"JOSÉ": RYAN, "JOSE": RYAN}),
+        ):
+            with self.subTest(mode="merged", speakers=speakers), tempfile.TemporaryDirectory() as td:
+                saved, calls = _run_main_with_fake_llm(Path(td), initial, speakers, [])
+                self.assertEqual(1, len(calls))
+                require_one_voice_per_person(saved, speakers, speakers)
+
+        # User rejected link by linking Anna to BOB (both alias_of and legacy alias): both stay as they are.
+        for link_field in ("alias_of", "alias"):
+            # Same effective voice via BOB: --new-only designs nothing and keeps the link to BOB.
+            with self.subTest(mode="rejected_link_same_voice", link_field=link_field), tempfile.TemporaryDirectory() as td:
+                initial = {"BOB": LORA_OAK, "ANNA": LORA_OAK, "Anna": {link_field: "BOB"}}
+                saved, calls = _run_main_with_fake_llm(Path(td), initial, ["ANNA", "Anna", "BOB"], ["--new-only"])
+                self.assertEqual([], calls)
+                self.assertEqual(initial, saved)
+            # Different effective voice via BOB: run refuses or skips, leaving both ANNA and Anna->BOB intact.
+            with self.subTest(mode="rejected_link_diff_voice", link_field=link_field), tempfile.TemporaryDirectory() as td:
+                initial = {"BOB": LORA_ELM, "ANNA": LORA_OAK, "Anna": {link_field: "BOB"}}
+                if link_field == "alias_of":
+                    with self.assertRaises(SystemExit) as ex:
+                        _run_main_with_fake_llm(Path(td), initial, ["ANNA", "Anna", "BOB"], ["--new-only"])
+                    self.assertEqual(1, ex.exception.code)
+                    self.assertEqual(initial, json.loads((Path(td) / "voice_config.json").read_text(encoding="utf-8")))
+                else:
+                    saved, calls = _run_main_with_fake_llm(Path(td), initial, ["ANNA", "Anna", "BOB"], ["--new-only"])
+                    self.assertEqual([], calls)
+                    self.assertEqual(initial, saved)
+
+        # User gave each spelling its own voice by hand: both stay as they are on --new-only and on all (refused).
+        for speakers, initial in (
+            (["ANNA", "Anna"], {"ANNA": LORA_OAK, "Anna": LORA_ELM}),
+            (["JOSÉ", "JOSE"], {"JOSÉ": LORA_OAK, "JOSE": LORA_ELM}),
+        ):
+            with self.subTest(mode="hand_split_new_only", speakers=speakers), tempfile.TemporaryDirectory() as td:
+                saved, calls = _run_main_with_fake_llm(Path(td), initial, [*speakers, "BOB"], ["--new-only"])
+                self.assertEqual(1, len(calls))
+                self.assertEqual(LORA_OAK, saved[speakers[0]])
+                self.assertEqual(LORA_ELM, saved[speakers[1]])
+            with self.subTest(mode="hand_split_all_refused", speakers=speakers), tempfile.TemporaryDirectory() as td:
+                with self.assertRaises(SystemExit) as ex:
+                    _run_main_with_fake_llm(Path(td), initial, speakers, [])
+                self.assertEqual(1, ex.exception.code)
+                self.assertEqual(initial, json.loads((Path(td) / "voice_config.json").read_text(encoding="utf-8")))
+
+        # User gave both spellings their own hand-set trained voice (same voice): --new-only keeps both as they are.
+        with tempfile.TemporaryDirectory() as td:
+            initial = {"JOSÉ": LORA_OAK, "JOSE": LORA_OAK}
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, ["JOSÉ", "JOSE"], ["--new-only"])
+            self.assertEqual([], calls)
+            self.assertEqual(initial, saved)
+
+    def test_old_link_to_preset_target_is_also_preserved_until_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            saved, calls = _run_main_with_fake_llm(
+                Path(td), {"TOM": RYAN, "PIP": {"alias": "TOM"}}, ["TOM", "PIP"], ["--new-only"]
+            )
+            self.assertEqual(1, len(calls))
+            self.assertEqual({"alias": "TOM"}, saved["PIP"])
+            self.assertEqual("TOM", tts.get_resolved_speaker("PIP", saved))
+
+    def test_surviving_mutants_legacy_alias_save_guards(self):
+        # Mutant 14: newly created card from generated dict strips legacy `alias`.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "voice_config.json"
+            path.write_text("{}", encoding="utf-8")
+            generated = {"PIP": {"alias": "TOM", "type": "clone", "ref_audio": "p.wav", "ref_text": "Hi."}}
+            gp.save_generated_voice_config(str(path), generated, {}, ["PIP"], {})
+            after = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("alias", after["PIP"])
+
+        # Mutant 16: mid-run voice replacement on disk keeps the user's legacy `alias`.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "voice_config.json"
+            initial = {"TOM": RYAN, "PIP": {"alias": "TOM"}}
+            on_disk = {"TOM": RYAN, "PIP": {**LORA_OAK, "alias": "TOM"}}
+            path.write_text(json.dumps(on_disk), encoding="utf-8")
+            generated = {"PIP": {**initial["PIP"], "type": "clone", "ref_audio": "p.wav", "ref_text": "Hi."}}
+            gp.save_generated_voice_config(str(path), generated, initial, ["TOM", "PIP"], {})
+            after = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("TOM", after["PIP"].get("alias"))
+
+        # Mutant 17: mid-run edit to legacy `alias` on disk is preserved.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "voice_config.json"
+            initial = {"TOM": RYAN, "BOB": SERENA, "PIP": {"alias": "TOM"}}
+            on_disk = {"TOM": RYAN, "BOB": SERENA, "PIP": {"alias": "BOB"}}
+            path.write_text(json.dumps(on_disk), encoding="utf-8")
+            generated = {"PIP": {**initial["PIP"], "type": "clone", "ref_audio": "p.wav", "ref_text": "Hi."}}
+            gp.save_generated_voice_config(str(path), generated, initial, ["TOM", "BOB", "PIP"], {})
+            after = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("BOB", after["PIP"].get("alias"))
+
+        # Mutant 19: saving a bare preset (not voice_is_set) does NOT clear legacy `alias`.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "voice_config.json"
+            initial = {"TOM": LORA_OAK, "PIP": {"alias": "TOM"}}
+            path.write_text(json.dumps(initial), encoding="utf-8")
+            generated = {"PIP": {"alias": "TOM", "type": "custom", "voice": "Serena"}}
+            gp.save_generated_voice_config(str(path), generated, initial, ["TOM", "PIP"], {})
+            after = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual("TOM", after["PIP"].get("alias"))
+
+    def test_surviving_mutants_grouping_representative_and_alias_of_target(self):
+        # Mutant 20: recovered speaker is preferred even when another spelling is configured after it.
+        with tempfile.TemporaryDirectory() as td:
+            initial = {"Maria": {"description": "Warm soprano.", "ref_text": LINES[0]}, "MARIA": RYAN}
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Maria", "MARIA"], ["--recovered-speaker", "Maria"])
+            self.assertEqual([], calls)
+            self.assertEqual("Maria", tts.get_resolved_speaker("MARIA", saved))
+
+        # Mutant 22: saved spelling with a card is preferred over an earlier unsaved spelling.
+        with tempfile.TemporaryDirectory() as td:
+            kept = {**SERENA, "candidate_id": "keep"}
+            initial = {"MARIA": {**RYAN, "candidates": [kept]}}
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Maria", "MARIA"], [])
+            self.assertEqual(1, len(calls))
+            self.assertEqual("MARIA", tts.get_resolved_speaker("Maria", saved))
+            self.assertIn(kept, saved["MARIA"]["candidates"])
+
+        # Mutant 24: recovered narrator spelling is preferred over another configured narrator spelling.
+        with tempfile.TemporaryDirectory() as td:
+            initial = {"Narrator": {"description": "Calm narrator.", "ref_text": LINES[0]}, "NARRATOR": RYAN}
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, ["Narrator", "NARRATOR"], ["--recovered-speaker", "Narrator"])
+            self.assertEqual([], calls)
+            self.assertEqual(saved["Narrator"]["ref_audio"], saved["NARRATOR"]["ref_audio"])
+
+        # Mutant 31: unconfigured target of an `alias_of` link (same main key) is still designed.
+        with tempfile.TemporaryDirectory() as td:
+            initial = {"JOSÉ": {"alias_of": "José"}}
+            saved, calls = _run_main_with_fake_llm(Path(td), initial, ["José"], [])
+            self.assertEqual(1, len(calls))
+            self.assertEqual("clone", saved["José"]["type"])
+            self.assertEqual("José", tts.get_resolved_speaker("JOSÉ", saved))
 
 
 if __name__ == "__main__":
