@@ -77,7 +77,8 @@ from alexandria_alignment import (
     is_xhtml_skipped_tag,
     split_xml_tokens,
 )
-from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, EpubNavigationEvidence,
+from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
+                          UnsafeEpubMember, EpubNavigationEvidence,
                           get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
                           preflight_retained_members as _preflight_retained_members,
                           validate_retained_member_name as _validate_retained_member_name,
@@ -616,7 +617,8 @@ def _get_extraction_toc_targets(toc):
     return targets
 
 
-def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets):
+def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, *,
+                                 legacy_joined=False):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     excluded = _get_excluded_tags(media_type)
     if not _first_visible_body(root, excluded)[0] and (
@@ -633,7 +635,8 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
         raw = _read_archive_member_bounded(archive, path, MAX_EPUB_READALOUD_XML_BYTES)
     text, anchors, _, _ = get_epub_resource_text_with_anchors(
         raw, path, media_type.split(';', 1)[0].strip().lower(),
-        {fragment for fragment, _ in targets if fragment})
+        {fragment for fragment, _ in targets if fragment},
+        joined_tags=_LEGACY_JOINED_TAGS if legacy_joined else frozenset())
     decisions = _get_epub_toc_title_decisions(text, anchors, targets)
     insertions = sorted((row for row in decisions if row['reason'] == 'insert_navigation_label'),
                         key=lambda row: row['position'])
@@ -1699,6 +1702,11 @@ def _get_title_prefixed_groups(insertions, skipped_labels, segment_index, segmen
     return found
 
 
+_JOINED_WORDS_NOTE = (
+    " The script has the same letters with other word breaks. If an older version of the app "
+    "imported this book, import it again and generate a new script.")
+
+
 def _describe_joined_words(segment_words, segment_index, spoken):
     """Say so when the script has the EPUB's letters but other word breaks (#3702)."""
     book = ''.join(word for words in segment_words[segment_index:segment_index + 20]
@@ -1706,8 +1714,7 @@ def _describe_joined_words(segment_words, segment_index, spoken):
     said = ''.join(spoken)
     if not said or not (book.startswith(said) or said.startswith(book)):
         return ''
-    return (" The script has the same letters with other word breaks. If an older version of the app "
-            "imported this book, import it again and generate a new script.")
+    return _JOINED_WORDS_NOTE
 
 
 _TABLE_PARTS = {'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption'}
@@ -2569,7 +2576,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
     try:
         while True:
             if cancel_check is not None and cancel_check():
-                raise ValueError("EPUB read-aloud cancelled.")
+                raise _ExportCancelledError("EPUB read-aloud cancelled.")
             if not chunk:
                 break
             parser.feed(chunk)
@@ -2609,7 +2616,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
         copied = 0
         while True:
             if cancel_check is not None and cancel_check():
-                raise ValueError("EPUB read-aloud cancelled.")
+                raise _ExportCancelledError("EPUB read-aloud cancelled.")
             block = src.read(1024 * 1024)
             if not block:
                 break
@@ -4391,9 +4398,13 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")
 
 
+class _ExportCancelledError(ValueError):
+    """Cancellation signal that fallback ValueError handlers must never catch."""
+
+
 def _ensure_not_cancelled(cancel_check):
     if cancel_check is not None and cancel_check():
-        raise ValueError("EPUB read-aloud cancelled.")
+        raise _ExportCancelledError("EPUB read-aloud cancelled.")
 
 
 def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_paths,
@@ -4562,7 +4573,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             initial_consumed_normalizations=start_consumed,
             allow_joined_title=aligned_rows is None,
             get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
-                                         spine_path, mtype, ch_root, ch_segments, get_targets)
+                                         spine_path, mtype, ch_root, ch_segments, get_targets,
+                                         legacy_joined=legacy_joined)
                                  if meta["toc"] else None),
             get_hidden_note=get_hidden_note)
         if not ch_mapping:
@@ -4733,11 +4745,15 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 spine_item["path"], mtype, root, segments,
                 start_cursor=cursor, start_carry=carry,
                 start_consumed=consumed_normalizations, legacy_joined=False)
+        except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
+                UnsafeEpubMember, EpubResourceError):
+            raise
         except ValueError as primary_error:
+            _ensure_not_cancelled(cancel_check)
             # #3702: a script saved by an older version may lack spaces at
             # newly separated block/option boundaries. Retry that exact old
             # boundary rule for this chapter only; every other mismatch still
-            # refuses with the primary error.
+            # refuses.
             excluded_tags = _get_excluded_tags(mtype)
             if not any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS
                        for el in root.iter()):
@@ -4751,7 +4767,15 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     spine_item["path"], mtype, legacy_root, legacy_segments,
                     start_cursor=cursor, start_carry=carry,
                     start_consumed=consumed_normalizations, legacy_joined=True)
-            except ValueError:
+            except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
+                    UnsafeEpubMember, EpubResourceError):
+                raise
+            except ValueError as legacy_error:
+                _ensure_not_cancelled(cancel_check)
+                # Where only the old word breaks stop the new reading, the old
+                # reading goes on to the place that really differs.
+                if _JOINED_WORDS_NOTE in str(primary_error):
+                    raise legacy_error from None
                 raise primary_error from None
             root, segments = legacy_root, legacy_segments
         if synced is None:

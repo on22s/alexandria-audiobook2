@@ -14,7 +14,8 @@ from alexandria_alignment import HtmlFlowParser, _extract_bs4_visible_text, _par
 from routers import script
 from routers.script import extract_epub_text
 from tests.test_epub_hidden_attribute import _load_bytes, make_epub
-from tests.test_epub_readaloud_title_prefix import _build, _clips
+from tests.test_epub_readaloud_title_prefix import (
+    _aligned_rows, _build, _chapter, _clips, _make_epub, _script_entries)
 
 XHTML = 'application/xhtml+xml'
 HTML = 'text/html'
@@ -454,6 +455,8 @@ class ReaderAgreementTests(unittest.TestCase):
     def test_heading_end_tag_in_a_cell_keeps_the_outer_heading(self):
         self._assert_reads('Out inmore x y',
                            '<h2>Out<table><tr><td>in</h3>more</td></tr></table>x</h2>y')
+        self._assert_reads('Out inmore x y',
+                           '<h2>Out<table><caption>in</h3>more</caption></table>x</h2>y')
 
     def test_cut_character_reference_reads_the_same_in_alignment(self):
         for end, expected in (('&amp', 'tail &'), ('&#65', 'tail A'), ('AT&T', 'tail AT&T'), ('caf&eacute', 'tail café')):
@@ -525,6 +528,132 @@ class ReaderAgreementTests(unittest.TestCase):
             _build(raw, ['One other', 'three'])
         self.assertNotIn('import it again', str(refusal.exception))
 
+    def test_saved_script_with_an_inserted_title_in_its_first_chunk_exports(self):
+        # An older version compared the contents title with the joined text.
+        for title, target, body, texts in (
+                ('The Riverbank', 'ch1.xhtml', '<center>CHAPTER I</center><center>The River Bank</center><p>The Mole.</p>',
+                 ['The Riverbank CHAPTER IThe River Bank The Mole.']),
+                ('The Riverbank', 'ch1.xhtml', '<center>CHAPTER I</center> <center>The River Bank</center><p>The Mole.</p>',
+                 ['The Riverbank CHAPTER I The River Bank', 'The Mole.']),
+                ('Zz', 'ch1.xhtml#c1', '<p>Before.</p><center>CHAPTER I</center><center id="c1">Down</center><p>Alice.</p>',
+                 ['Before. Zz CHAPTER IDown Alice.']),
+                ('The One', 'ch1.xhtml', '<p><select><option>One</option></select><b>two</b></p><p>Three.</p>',
+                 ['The One Onetwo Three.'])):
+            for media in (HTML, XHTML):
+                raw = make_epub(body, media_type=media, toc_links=[(target, title)])
+                for qwen in (False, True):
+                    with self.subTest(title=title, body=body, media=media, qwen=qwen):
+                        rows, _ = _clips(_build(raw, texts, qwen=qwen)[0])
+                        self.assertNotIn(title, ' '.join(row[1] for row in rows))
+
+    def test_saved_script_exports_for_each_tag_an_older_version_joined(self):
+        # The helper reads a space between the text nodes of one target.
+        for tag in ('center', 'details', 'summary', 'dir', 'form', 'legend', 'listing', 'menu', 'search'):
+            for media in (HTML, XHTML):
+                raw = make_epub(f'<div>One<{tag}>two</{tag}>three</div><p>Four.</p>',
+                                media_type=media, toc_links=[('ch1.xhtml', 'Zz')])
+                for qwen in (False, True):
+                    with self.subTest(tag=tag, media=media, qwen=qwen):
+                        rows, _ = _clips(_build(raw, ['Onetwothree', 'Four.'], qwen=qwen)[0])
+                        self.assertEqual(['One two three', 'Four.'], [row[1] for row in rows])
+
+    def test_saved_script_keeps_an_option_in_its_old_sentence(self):
+        raw = make_epub('<p>Go. One<select><option>two. Six</option></select>seven.</p>',
+                        media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        rows, _ = _clips(_build(raw, ['Go. Onetwo. Sixseven.'], qwen=True)[0])
+        self.assertEqual(['Go.', 'One two.', 'Six seven.'], [row[1] for row in rows])
+
+    def test_saved_script_keeps_the_old_segments_of_nested_blocks(self):
+        # Shapes that fail when one part of the old reading uses the new tags.
+        for body, texts, expected in (
+                ('One<search><p aria-hidden="true">x</p>two.</search>', ['Onetwo.'], None),
+                ('<fieldset><listing><center>One!</center> two.</listing>Three!</fieldset> Go!'
+                 ' <center>Four! <summary>Five </summary> six.</center>Seven',
+                 ['One! two.Three!', 'Go!', 'Four!', 'Five', 'six.Seven'], None),
+                ('<h2>End. One<select><option>Two. Three</option></select></h2>', ['End. OneTwo. Three'],
+                 ['End.', 'One Two.', 'Three'])):
+            raw = make_epub(body, media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+            with self.subTest(body=body):
+                rows, _ = _clips(_build(raw, texts, qwen=True)[0])
+                if expected:
+                    self.assertEqual(expected, [row[1] for row in rows])
+
+    def test_saved_script_chunk_that_runs_into_a_joined_chapter_exports(self):
+        raw = _make_epub({'ch1.xhtml': _chapter('<p>One</p>'),
+                          'ch2.xhtml': _chapter('<center>two</center><center>three</center><p>Four.</p>')},
+                         [('ch1.xhtml', 'Zz')])
+        output, _ = _build(raw, ['One twothree', 'Four.'], qwen=True)
+        rows, _ = _clips(output, 'OEBPS/ch2.smil', 'OEBPS/ch2.xhtml')
+        self.assertEqual(['two three', 'Four.'], [row[1] for row in rows])
+
+    def test_word_break_note_needs_the_letters_from_the_start(self):
+        raw = make_epub('<p>One two three</p>', media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        with self.assertRaises(ValueError) as refusal:
+            _build(raw, ['wothr'])
+        self.assertNotIn('import it again', str(refusal.exception))
+
+    def test_saved_script_refusal_names_the_place_that_differs(self):
+        raw = make_epub('<center>One</center><center>Two</center><p>Three.</p><p>Four five.</p>',
+                        media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen), self.assertRaises(ValueError) as refusal:
+                _build(raw, ['OneTwo', 'Three.', 'Four six.'], qwen=qwen)
+            self.assertIn("EPUB 'five', spoken 'six', at audio chunk 3", str(refusal.exception))
+            self.assertNotIn('import it again', str(refusal.exception))
+
+    def test_cancel_during_a_saved_script_export_says_cancelled(self):
+        raw = make_epub('<center>One</center><center>Two</center><p>Three.</p>',
+                        media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        texts = ['OneTwo', 'Three.']
+        for stop in range(1, 200):
+            calls = 0
+
+            def is_cancelled(limit=stop):
+                nonlocal calls
+                calls += 1
+                return calls >= limit
+
+            try:
+                reader.build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3', audio_filename='a.mp3',
+                    script_entries=_script_entries(texts), aligned_rows=_aligned_rows(texts),
+                    cancel_check=is_cancelled)
+                break
+            except ValueError as error:
+                self.assertIn('cancelled', str(error))
+        self.assertGreater(stop, 4)
+
+    def test_one_shot_cancel_during_primary_sync_is_not_swallowed_by_fallback(self):
+        raw = make_epub('<center>Chapter One</center> <center>Down</center><p>End.</p>',
+                        media_type=XHTML, toc_links=[('ch1.xhtml', 'Zz')])
+        texts = ['Chapter One Down', 'End.']
+        cancelled_points = 0
+        for stop in range(1, 200):
+            calls = 0
+
+            def is_cancelled(limit=stop):
+                nonlocal calls
+                calls += 1
+                return calls == limit
+
+            try:
+                reader.build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3', audio_filename='a.mp3',
+                    script_entries=_script_entries(texts), aligned_rows=_aligned_rows(texts),
+                    cancel_check=is_cancelled)
+                self.assertLess(calls, stop)
+                break
+            except ValueError as error:
+                self.assertIn('cancelled', str(error))
+                cancelled_points += 1
+        self.assertGreater(cancelled_points, 10)
+
+    def test_legacy_joined_extraction_keeps_hidden_paragraph_closed_at_center(self):
+        doc = b'<html><body><p hidden>secret<center>visible</center><p>end</p></body></html>'
+        text, _, _, _ = script.get_epub_resource_text_with_anchors(
+            doc, 'ch1.html', HTML, set(), joined_tags=reader._LEGACY_JOINED_TAGS)
+        self.assertEqual('visible\n\nend', text)
+
     def test_saved_template_script_refuses_with_hidden_and_reimport_note(self):
         cases = (
             ('<p>One.</p><template><p>two</p></template><p>Three.</p>', ['One.', 'two', 'Three.']),
@@ -552,6 +681,10 @@ class ScanEdgeTests(unittest.TestCase):
     def test_a_later_window_of_the_same_length_can_occur_more_often(self):
         count = script_preflight.source_occurrences_for_text
         self.assertEqual(2, count('a b c d e x f g h i j x f g h i j', 'a b c d e q f g h i j'))
+
+    def test_the_longest_window_decides_the_count(self):
+        count = script_preflight.source_occurrences_for_text
+        self.assertEqual(1, count('a b c d e f x a b c d e y', 'a b c d e f q'))
 
     def test_a_blocked_starter_keeps_its_own_offsets(self):
         self.assertEqual([(0, 3), (0, 3), (3, 4)],

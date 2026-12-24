@@ -584,8 +584,21 @@ class _HTMLTextExtractor(HtmlFlowParser):
     # one enormous paragraph.
     PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
 
-    def __init__(self, anchor_ids=None, *, html_rcdata=False):
+    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset()):
         super().__init__(html_rcdata=html_rcdata)
+        # Read-along names the tags whose words an older version joined (#3702),
+        # to read a chapter as that version did.
+        self._joined_tags = joined_tags
+        if joined_tags:
+            self.BLOCK_TAGS = self.BLOCK_TAGS - joined_tags
+            self.PARAGRAPH_TAGS = self.PARAGRAPH_TAGS - joined_tags
+            # That version did let these three end a paragraph, and closed
+            # hidden paragraphs at the other five HTML5 block tags.
+            self._P_END = self._P_END - (joined_tags - {'details', 'summary', 'form'})
+            self._ENDS_HIDDEN = {
+                **self._ENDS_HIDDEN,
+                **{tag: 'p' for tag in joined_tags & {'center', 'dir', 'listing', 'menu', 'search'}},
+            }
         self._pending_newline = 0
         self._pending_option_space = False
         self._after_block = None
@@ -671,7 +684,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         elif tag == 'option':
             if self._after_option:
                 self._pending_newline = max(1, self._pending_newline)
-            elif (not self._pending_newline and self._paragraph_tail
+            elif (tag not in self._joined_tags and not self._pending_newline and self._paragraph_tail
                   and not self._paragraph_tail[-1].isspace()):
                 self._pending_option_space = True
         if tag in self.BLOCK_TAGS or tag == 'option':
@@ -910,7 +923,8 @@ class _HTMLTextExtractor(HtmlFlowParser):
             self._pending_option_space = False
             if not self._pending_newline and data and not data[0].isspace():
                 self.parts.append(' ')
-        if self._after_option and not self._pending_newline and data and data[0].isalnum():
+        if (self._after_option and 'option' not in self._joined_tags
+                and not self._pending_newline and data and data[0].isalnum()):
             last_text = next((part for part in reversed(self.parts) if isinstance(part, str)), '')
             if last_text and not last_text[-1].isspace():
                 self.parts.append(' ')
@@ -1310,14 +1324,15 @@ def _get_new_xml_stats():
             'head_body_start': None, 'head_text_line': None, 'head_body_only': False}
 
 
-def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids):
+def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
+                                        joined_tags=frozenset()):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
     # text; XHTML stays on the strict XML path with element semantics.
     def extract(content):
         extractor = _HTMLTextExtractor(
             anchor_ids,
-            html_rcdata=media_type != 'application/xhtml+xml')
+            html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags)
         extractor.feed(content)
         # The text accessor validates skipped-element balance.
         # close() is deliberately not called here: it would flush
