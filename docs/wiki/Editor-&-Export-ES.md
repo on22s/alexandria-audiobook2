@@ -9,30 +9,32 @@ escuchar y comprobar cada uno. La pestaña Result exporta el libro terminado.
 
 Cada fragmento muestra:
 
-- **Status**: Pending (aún sin audio), Done o Error;
-- **Speaker**: editable;
-- **Text**: la línea hablada o la narración, editable;
-- **Instruct**: la instrucción de interpretación, editable.
+- **Estado**: pendiente (aún sin audio), completada o fallo;
+- **Hablante**: editable;
+- **Texto**: la línea hablada o la narración, editable;
+- **Interpretación** (`instruct` en JSON): la instrucción de interpretación, editable.
 
-Cada fragmento también se puede reproducir, volver a renderizar por separado, e insertar o borrar.
+Cada fragmento también se puede reproducir, volver a renderizar por separado, e insertar o borrar. La barra de herramientas incluye **Atajos de teclado del editor** (`Espacio` para reproducir o pausar, `↑`/`↓` para moverse entre líneas, `R` para volver a generar y `E` para editar texto; haz clic en la insignia para abrir la lista completa).
 
 ### Editar una línea
 
 1. Haz clic en un campo y edítalo; los cambios se guardan automáticamente.
-2. Haz clic en el botón **generate** del fragmento para volver a renderizar solo esa línea; útil para arreglar una línea
+2. Haz clic en el botón **Generar** del fragmento para volver a renderizar solo esa línea; útil para arreglar una línea
    tras una edición, probar otra instrucción o comparar voces.
-3. O haz clic en **Render Pending** para renderizar todos los fragmentos que aún necesitan audio.
+3. O haz clic en **Renderizar pendientes** para renderizar todos los fragmentos que aún necesitan audio.
 
 ## Pronunciación
 
+Cuando hay un libro cargado, **Pronunciación** (en **Herramientas del editor**) también muestra **Fechas escritas como 1/2/1900 en este libro**, donde puedes elegir Automático, EE. UU. (mes/día/año) o Reino Unido (día/mes/año) para fechas ambiguas con barras.
+
 ### Corregir una pronunciación
 
-Abre **Pronunciation**, carga las reglas compartidas y **Preview counts and line voices**.
-Elige una línea y **Load line rules**. Introduce la grafía original y el reemplazo hablado,
-luego **Find original spelling** y añade la coincidencia deseada como borrador. Las coincidencias se refieren al
+Abre **Pronunciación**, carga las reglas compartidas y haz clic en **Previsualizar recuentos y voces de las líneas**.
+Elige una línea y haz clic en **Cargar reglas de la línea**. Introduce la grafía original y el reemplazo hablado,
+luego haz clic en **Buscar la grafía original** y añade la coincidencia deseada como borrador. Las coincidencias se refieren al
 texto preparado para el habla, después de la limpieza de indicaciones y símbolos. El guion en sí no cambia.
 
-Para un escaneo acotado de una lista de palabras en inglés, elige **Discover English homographs** después de cargar
+Para un escaneo acotado de una lista de palabras en inglés, elige **Descubrir homógrafos en inglés** después de cargar
 las reglas de línea. Encuentra lead/read/wind usando los límites de palabra existentes de coincidencia exacta,
 no análisis lingüístico exhaustivo, inferencia de significado ni detección del idioma de la prosa.
 El idioma TTS resuelto debe ser inglés.
@@ -41,7 +43,7 @@ un borrador no aprobado con una nota de significado elegida por el usuario. Los 
 borrador a un tramo ya incluido en borrador o aprobado. Revisa y aprueba explícitamente; el descubrimiento
 no genera audio, no guarda reglas ni cambia texto/tomas. Los resultados truncados omiten las coincidencias posteriores.
 
-Revisa el borrador, elige **Approved** y **Preview line** antes de **Save line rules**.
+Revisa el borrador, elige **Aprobado** y haz clic en **Previsualizar línea** antes de **Guardar reglas de la línea**.
 Las reglas en borrador y las rechazadas no afectan al habla. Las reglas aprobadas de aparición tienen prioridad sobre las
 reglas compartidas para esa aparición; los reemplazos insertados nunca se sustituyen una segunda vez.
 Las restricciones opcionales seleccionan el hablante declarado, la voz o ensemble asignado exacto,
@@ -62,42 +64,44 @@ revisión de audio, así que notas de revisión posteriores no pueden reetiqueta
 
 ## Renderizar audio
 
-- **Render Pending** renderiza todos los fragmentos que aún no tienen audio.
-- **Regenerate All** vuelve a renderizar todos los fragmentos.
-- Con el TTS integrado (modo `local`), ambos usan renderizado por lotes, unas 3-6× el tiempo real. Con
+- **Renderizar pendientes** renderiza todos los fragmentos que aún no tienen audio.
+- **Regenerar todo** (en **Lote y herramientas**) vuelve a renderizar todos los fragmentos.
+- **Generar por capítulo** (en **Herramientas del editor**) renderiza solo los capítulos elegidos y muestra un mapa de progreso.
+- **Reparar audio por capítulo y hablante** (en **Herramientas del editor**) permite elegir capítulo y hablantes, previsualizar las líneas exactas y volver a renderizar solo esas líneas.
+- Con el TTS integrado (modo `local`), **Renderizar pendientes** y **Regenerar todo** usan renderizado por lotes, unas 3-6× el tiempo real. Con
   un servidor TTS externo envían una solicitud por línea en paralelo. Ver
   [Generación por lotes](Batch-Generation-ES.md).
-- Ambos respetan el bloqueo de GPU: no empiezan mientras la generación de guion está usando la tarjeta,
+- Ambas respetan el bloqueo de GPU: no empiezan mientras la generación de guion está usando la tarjeta,
   salvo que el modelo de lenguaje esté marcado como no presente en esta GPU.
-- **Cancel** detiene un renderizado; los fragmentos terminados se conservan.
+- **Cancelar** detiene un renderizado; los fragmentos terminados se conservan.
 
 ## Comprobar el audio
 
-- **Check Voices** compara cada fragmento renderizado con la voz de referencia de su hablante (similitud
-  ECAPA) y marca los fragmentos que se desviaron. Marca **flagged only** para ver solo esos.
-- **Text integrity** muestra, palabra por palabra, dónde difiere el guion del texto de origen.
+- En **Cola de revisión de tomas**, **Comprobar voces** compara cada fragmento renderizado con la voz de referencia de su hablante (similitud
+  ECAPA) y marca los fragmentos que se desviaron. Marca **Mostrar solo deriva en la tabla** para ver solo esos.
+- **Integridad del texto** muestra, palabra por palabra, dónde difiere el guion del texto de origen.
 - Cada archivo generado se valida como audio real; un archivo roto se marca en su fragmento.
 
 ## Escuchar
 
-- **Play** un solo fragmento con su botón de reproducción.
-- **Play Sequence** reproduce los fragmentos en orden, con pausas naturales:
-  - entre hablantes distintos: 500 ms por defecto (**Speaker Change Pause**);
-  - entre líneas del mismo hablante: 250 ms por defecto (**Same Speaker Pause**).
+- **Reproducir** un solo fragmento con su botón de reproducción.
+- **Reproducir secuencia** reproduce los fragmentos en orden, con pausas naturales:
+  - entre hablantes distintos: 500 ms por defecto (**Pausa al cambiar de hablante (ms)**);
+  - entre líneas del mismo hablante: 250 ms por defecto (**Pausa del mismo hablante (ms)**).
 
-  Ambos se ajustan en la pestaña Setup.
+  Ambos se ajustan en la pestaña Configuración.
 
 ## Instantáneas de tomas guardadas
 
-Inspecciona una línea renderizada y abre **Saved take snapshots**. Elige **Save this take**
+Inspecciona una línea renderizada y abre **Instantáneas de tomas guardadas**. Elige **Guardar esta toma**
 antes de cambiar sus palabras, voz o semilla, o de regenerarla. Esto guarda una copia inmutable
 del audio seleccionado más su texto registrado, hablante, interpretación, contador de semilla y evidencia
-disponible. Usa **This line's snapshots** para escuchar copias, o **All project snapshots**
+disponible. Usa **Instantáneas de esta línea** para escuchar copias, o **Todas las instantáneas del proyecto**
 para encontrar copias de líneas y generaciones de libro anteriores. La reproducción verifica los bytes
 guardados y deja intacto el audio de la línea seleccionada.
 
-**Protect** impide el borrado. **Delete with undo** oculta una instantánea de la reproducción pero
-conserva sus bytes; **Undo deletion** la restaura. **Remove permanently…** es una acción separada y
+**Proteger** impide el borrado. **Eliminar con deshacer** oculta una instantánea de la reproducción pero
+conserva sus bytes; **Deshacer eliminación** la restaura. **Eliminar permanentemente…** es una acción separada y
 confirmada que libera almacenamiento y no se puede deshacer. Los archivos de instantánea actuales, referenciados y
 protegidos no se pueden quitar. No se ejecuta ninguna poda automática.
 
@@ -109,15 +113,15 @@ explícitamente. Una copia fallida o interrumpida nunca reemplaza el audio selec
 incompleto cargado sigue visible para su limpieza. Los metadatos de archivo desconocidos o dañados
 se conservan para inspección en lugar de repararse o podarse en silencio.
 
-**Automatic take history** está desactivado por defecto. En Editor, abre esa sección, elige
-**Refresh setting** y luego **Turn on** para conservar las interpretaciones seleccionadas anteriores antes de
+**Historial automático de tomas** está desactivado por defecto. En Editor, abre esa sección, elige
+**Actualizar ajuste** y luego **Activar** para conservar las interpretaciones seleccionadas anteriores antes de
 la regeneración. Los límites del archivo siguen aplicándose: si la toma anterior no se puede conservar de forma segura,
-la regeneración se rechaza antes de reemplazarla. **Turn off** detiene las nuevas instantáneas automáticas;
+la regeneración se rechaza antes de reemplazarla. **Desactivar** detiene las nuevas instantáneas automáticas;
 las instantáneas existentes se quedan, y una toma anterior pendiente sigue protegida hasta que su reemplazo
 tenga éxito.
 
 En un host compatible, las instantáneas listas con evidencia de restauración para el libro y la línea
-actuales muestran **Check & restore**. El botón inicia una comprobación de elegibilidad; no
+actuales muestran **Comprobar y restaurar**. El botón inicia una comprobación de elegibilidad; no
 garantiza que la instantánea se pueda restaurar. La restauración verifica el audio guardado y
 sus dependencias de generación originales contra la línea actual, conserva la toma que reemplaza y selecciona la interpretación guardada sin generar habla nueva. Si la toma que reemplaza
 no se puede conservar de forma segura, la restauración se rechaza. No
@@ -131,42 +135,42 @@ siguen disponibles para escuchar.
 Las grabaciones heredadas listas y no eliminadas, o las instantáneas sin evidencia de restauración
 coincidente, siguen disponibles para escuchar. Los cambios en el texto, la voz, los ajustes de modelo u otras dependencias registradas pueden
 hacer que una instantánea no sea elegible para restauración. Cargar un guion guardado crea nuevas identidades
-de línea; las instantáneas antiguas se quedan en **All project snapshots** y nunca se asignan a
+de línea; las instantáneas antiguas se quedan en **Todas las instantáneas del proyecto** y nunca se asignan a
 líneas nuevas por posición o texto.
 
 ## Combinar
 
-Haz clic en **Merge All** para unir todos los fragmentos con audio válido en un audiolibro, en orden,
+Abre **Lote y herramientas** y haz clic en **Combinar en MP3** para unir todos los fragmentos con audio válido en un audiolibro, en orden,
 con las pausas anteriores. El silencio al principio y al final de cada línea (silencio muerto; en voces LoRA una
 mediana de 310-340 ms) se recorta cuando se unen los fragmentos, así que las pausas que configuras son las
-pausas que oyes. El resultado aparece en la pestaña Result.
+pausas que oyes. El resultado aparece en la pestaña **5. Resultado**.
 
 ## Opciones de exportación
 
 ### El audiolibro combinado
 
 - Un MP3 a 128 kbps con todas las voces y las pausas naturales.
-- Descárgalo desde la pestaña **Result**; el archivo es `cloned_audiobook.mp3`.
+- Descárgalo desde la pestaña **5. Resultado** (`cloned_audiobook.mp3`), o haz clic en **Descargar todo (zip)** para bajar MP3 y M4B juntos.
+- **Enviar a Audiobookshelf (manual)** guarda la URL del servidor y la clave API en el almacén de credenciales del SO, te deja elegir biblioteca y carpeta, previsualizar el destino, enviar un MP3 o M4B terminado y verificar la entrega.
 
 ### M4B con capítulos
 
-**Export M4B** crea un archivo de audiolibro con marcadores de capítulo. Puedes definir **Title**,
-**Author**, **Narrator**, **Year**, **Description** y **Cover Image**, y elegir
-**Per-chunk chapters**.
+Abre **Opciones de exportación M4B** y haz clic en **Exportar M4B** para crear un archivo de audiolibro con marcadores de capítulo. **Metadatos de origen y sugerencias de portada** permite revisar el título, autor y portada capturados del EPUB antes de aplicarlos. También puedes definir **Título**,
+**Autor**, **Narrador**, **Año**, **Descripción** e **Imagen de portada**, y elegir
+**Capítulos por fragmento**.
 
 ### Comprobaciones de integridad de exportación
 
-La pestaña Result comprueba el audio terminado de MP3, M4B y capítulos antes de reemplazar una entrega
+La pestaña **5. Resultado** comprueba el audio terminado de MP3, M4B y capítulos antes de reemplazar una entrega
 anterior. Estas comprobaciones comparan el audio codificado con un plan de tramas de origen independiente,
 lo decodifican para detectar muestras dañadas o no finitas, y comprueban los marcadores de capítulo del M4B y los metadatos
 del libro declarados. Una exportación fallida o cancelada conserva la entrega anterior.
 
-En **Export integrity checks**, define el umbral de silencio y el hueco inesperado máximo
-para la próxima exportación. El silencio largo produce un aviso por defecto; activa **Reject exports
-with unexpected long silence** para rechazarlo en su lugar. Las pausas entre líneas declaradas quedan
+En **Comprobaciones de integridad de la exportación**, define el umbral de silencio y el hueco inesperado máximo
+para la próxima exportación. El silencio largo produce un aviso por defecto; activa **Rechazar exportaciones con silencios largos inesperados** para rechazarlo en su lugar. Las pausas entre líneas declaradas quedan
 excluidas. Estas comprobaciones no certifican el contenido del habla ni la pronunciación.
 
-**Show checks for this book** muestra las comprobaciones completadas por separado de los intentos rechazados,
+**Mostrar las comprobaciones de este libro** muestra las comprobaciones completadas por separado de los intentos rechazados,
 incluidos los recuentos de tramas y los rangos de tiempo de silencio o de capítulo. Los resultados se conservan para esta
 sesión de la app, hasta 32 entregas y 16 intentos rechazados por tipo de exportación. La vista omite los
 recibos cuando cambian los metadatos del archivo; abrirla no recalcula hashes ni decodifica el audio.
@@ -178,27 +182,25 @@ Sus huecos de hablantes inactivos son intencionados y no se clasifican como narr
 
 ### Archivos de capítulo
 
-**Export chapters** escribe cada capítulo como su propio archivo MP3 o WAV, con nombre según una plantilla como
+**Exportar capítulos** escribe cada capítulo como su propio archivo MP3 o WAV, con nombre según una plantilla como
 `{chapter_number} - {chapter_name}`. Las opciones incluyen relleno de números, nombres de libro y serie,
 volumen, una lista de capítulos, archivos por fragmento, solo capítulos cambiados y una vista previa de los nombres
 de archivo. Los archivos y un zip de ellos están en `chapter_exports/`.
 
 ### Líneas individuales
 
-Cada línea también se guarda como su propio archivo en `voicelines/`, numerado en orden de lectura y nombrado por
-hablante, listo para importar en software de audio:
+Cada línea también se guarda como archivo de ranura con doble búfer en `voicelines/`, nombrado con el UID del fragmento, un resumen SHA-256 de 16 dígitos hexadecimales y el número de ranura (`0` o `1`):
 
 ```
 voicelines/
-├── voiceline_0001_narrator.mp3
-├── voiceline_0002_elena.mp3
-├── voiceline_0003_marcus.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-0.mp3
+├── voiceline_<uid>_<16-hex-digest>.slot-1.mp3
 └── ...
 ```
 
 ### Audacity
 
-**Export to Audacity** (pestaña Result) crea una pista WAV por hablante para edición multipista:
+**Exportar a Audacity** (pestaña **5. Resultado**) crea una pista WAV por hablante para edición multipista:
 
 ```
 audacity_export.zip

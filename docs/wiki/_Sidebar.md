@@ -8,6 +8,8 @@
 - [中文主页](Home-CN.md)
 - [日本語ホーム](Home-JA.md)
 - [日本語でインストール](../../README_JA.md#インストール)
+- [Inicio en español](Home-ES.md)
+- [Instalar en español](../../README_ES.md#instalación)
 - [Setup and serving](Setup-and-Serving.md)
 - [Troubleshooting](Troubleshooting.md)
 
@@ -41,6 +43,7 @@
 
 **日本語ガイド**
 
+- [日本語ホーム](Home-JA.md)
 - [Setup と LLM サーバー](Setup-and-Serving-JA.md)
 - [台本生成](Script-Generation-JA.md)
 - [声の種類](Voice-Types-JA.md)
@@ -51,6 +54,12 @@
 - [LoRA 学習](Training-Guide-JA.md)
 - [トラブルシューティング](Troubleshooting-JA.md)
 - [API ガイド](API-Reference-JA.md)
+- [GPU 別のモデル選び](Which-Model-For-Your-Card-JA.md)
+- [結果](Results-JA.md)
+- [プロンプトとアダプター](Prompts-and-Adapters-JA.md)
+- [評価手順](Evaluation-Recipes-JA.md)
+- [Thunder 運用](Thunder-Operations-JA.md)
+- [Hugging Face リリース](Hugging-Face-Releases-JA.md)
 
 **中文指南**
 

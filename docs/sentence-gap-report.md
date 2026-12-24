@@ -168,8 +168,9 @@ with open('provenance.json', 'w', encoding='utf-8') as output:
 Use bounded input acquisition for untrusted files; the CLI independently enforces
 its caps and identity/mutation checks. A stripped Editor cache or
 `render_word_timing` result has discarded the original segments and cannot be
-upgraded by inventing observed words from authored offsets. There is no Editor
-integration or new ASR execution in this feature.
+upgraded by inventing observed words from authored offsets. The standalone CLI
+helper runs no ASR and reads pre-captured word timings, while the Editor panel
+runs the existing CPU word-timing task.
 
 Measurement and resource limits:
 
