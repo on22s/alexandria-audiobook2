@@ -1,0 +1,721 @@
+"""A review that joins character spellings keeps finished audio iff sound and settings match (#3753).
+
+Exercises `_remapped_voice_config`, `get_publication_plan`, `publish_controlled_script_edit`,
+crash-recovery rollback, old saved layouts/cards, and the real `/api/review_script` route
+with a stand-in model and real audio files on disk. All text and voices are synthetic.
+"""
+import contextlib
+from functools import partial
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import book_state_transaction as books
+import core
+from project import ProjectManager, group_into_chunks
+from pronunciation import get_occurrence_pronunciation_candidates
+import publication_chunks
+import review_script
+from routers import script as script_routes
+import script_selection_binding as binding
+from speech_verification_receipt import get_speech_verification_chunk_digest
+from take_retention import make_retained_take
+from tests.test_generation_model_binding import config as gen_config
+from tests.test_support import intercept_book_publications
+
+
+PRESET = {"type": "custom", "voice": "Ryan", "seed": 42}
+SERENA = {"type": "custom", "voice": "Serena", "seed": 42}
+CLONE = {"type": "clone", "ref_audio": "designed_voices/alice.wav", "ref_text": "Sample line.", "seed": 42}
+DESIGN = {"type": "design", "description": "Warm, steady voice.", "seed": 42}
+LORA = {"type": "lora", "adapter_id": "warm_tenor", "adapter_path": "lora_models/warm_tenor", "seed": 42}
+
+
+def encode(obj):
+    return json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+class ReviewKeepsAudioCase(unittest.TestCase):
+    def seed_book(self, entries, voices, *, layout=None, config_override=None, modify_rows=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        source = root / "source.txt"
+        source.write_bytes(" ".join(row["text"] for row in entries).encode("utf-8"))
+        script_path = root / "annotated_script.json"
+        script_path.write_bytes(encode(entries))
+        cfg = gen_config()
+        if config_override:
+            cfg.update(config_override)
+        (root / "config.json").write_bytes(encode(cfg))
+        (root / "state.json").write_bytes(encode({
+            "active_book_id": "reviewkeep-fixture",
+            "book_generation": "gen-1",
+            "input_file_path": str(source),
+            "script_generation_run_id": "f" * 32,
+            "script_generation_base_sha256": hashlib.sha256(script_path.read_bytes()).hexdigest(),
+        }))
+        selection = binding.capture_generation_selection(str(root), str(source))
+        (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+            selection["book_token"], selection["source_sha256"],
+            script_path.read_bytes(), source_path=str(source),
+        )))
+        manager = ProjectManager(str(root))
+        voices_path = Path(manager.voice_config_path)
+        voices_path.write_bytes(encode(voices))
+        if layout:
+            with patch("project.group_into_chunks", partial(group_into_chunks, **layout)):
+                rows = manager.load_chunks()
+        else:
+            rows = manager.load_chunks()
+        audio_by_path = {}
+        for index, row in enumerate(rows):
+            rel = f"voicelines/{row['uid']}.wav"
+            payload = f"RIFF-SYNTH-{index}-{row['speaker']}-{row['uid']}".encode("utf-8")
+            (root / rel).write_bytes(payload)
+            audio_by_path[rel] = payload
+            row.update(status="done", audio_path=rel, audio_revision=f"{index + 1:032x}", take=1)
+            row["_retained_take"] = make_retained_take(root, row)
+        if modify_rows:
+            modify_rows(root, rows, selection["book_token"])
+        manager.save_chunks(rows)
+        return SimpleNamespace(
+            root=root,
+            source=source,
+            script_path=script_path,
+            voices_path=voices_path,
+            manager=manager,
+            token=selection["book_token"],
+            rows=manager.load_chunks(),
+            audio_by_path=audio_by_path,
+        )
+
+    def publish_review(self, book, after_entries, mapping=None, *, keep_sources=()):
+        remapper = (
+            (lambda cfg, m: review_script._remapped_voice_config(cfg, m, keep_sources=keep_sources))
+            if keep_sources else review_script._remapped_voice_config
+        )
+        kwargs = {}
+        if mapping is not None:
+            kwargs = {
+                "voice_config_path": str(book.voices_path),
+                "voice_mapping": mapping,
+                "remap_voice_config": remapper,
+            }
+        binding.publish_controlled_script_edit(
+            str(book.root), book.script_path.read_bytes(), encode(after_entries), **kwargs,
+        )
+        return ProjectManager(str(book.root)).load_chunks()
+
+    def assert_kept(self, book, after_row, old_row, expected_speaker):
+        self.assertEqual("done", after_row["status"])
+        self.assertEqual(old_row["uid"], after_row["uid"])
+        self.assertEqual(expected_speaker, after_row["speaker"])
+        self.assertEqual(old_row["audio_path"], after_row["audio_path"])
+        actual_bytes = (book.root / after_row["audio_path"]).read_bytes()
+        self.assertEqual(book.audio_by_path[old_row["audio_path"]], actual_bytes)
+
+    def assert_reset(self, after_row, old_rows):
+        self.assertEqual("pending", after_row["status"])
+        self.assertIsNone(after_row["audio_path"])
+        self.assertNotIn(after_row["uid"], {row["uid"] for row in old_rows})
+
+
+class ReviewMergePositiveTests(ReviewKeepsAudioCase):
+    def setUp(self):
+        self.before = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Al", "text": "The train arrived on time."},
+        ]
+        self.after = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Alice", "text": "The train arrived on time."},
+        ]
+
+    def test_stale_ref_text_empty_style_and_identical_cards_keep_all_audio(self):
+        cases = {
+            "stale ref_text": {**PRESET, "ref_text": "leftover clone text", "ref_audio": "old.wav"},
+            "empty styles": {**PRESET, "character_style": "", "default_style": ""},
+            "identical cards": dict(PRESET),
+            "string seed and missing type": {"voice": "Ryan", "seed": "42"},
+        }
+        for label, al_card in cases.items():
+            with self.subTest(label):
+                book = self.seed_book(self.before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": al_card})
+                rows = self.publish_review(book, self.after, {"Al": "Alice"})
+                self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                self.assert_kept(book, rows[1], book.rows[1], "Bob")
+                self.assert_kept(book, rows[2], book.rows[2], "Alice")
+                voices = json.loads(book.voices_path.read_text(encoding="utf-8"))
+                self.assertEqual(PRESET, voices["Alice"])
+                self.assertNotIn("Al", voices)
+
+    def test_lora_and_builtin_lora_merge_keeps_audio(self):
+        book = self.seed_book(
+            self.before,
+            {"Alice": dict(LORA), "Bob": dict(SERENA), "Al": {**LORA, "type": "builtin_lora", "adapter_id": "alt"}},
+        )
+        rows = self.publish_review(book, self.after, {"Al": "Alice"})
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
+            self.assert_kept(book, rows[index], book.rows[index], expected)
+
+    def test_chain_a_to_b_to_c_keeps_all_same_sound_lines(self):
+        before = [
+            {"speaker": "A", "text": "First line."},
+            {"speaker": "Bob", "text": "Break one."},
+            {"speaker": "B", "text": "Second line."},
+            {"speaker": "Bob", "text": "Break two."},
+            {"speaker": "C", "text": "Third line."},
+        ]
+        after = [
+            {"speaker": "C", "text": "First line."},
+            {"speaker": "Bob", "text": "Break one."},
+            {"speaker": "C", "text": "Second line."},
+            {"speaker": "Bob", "text": "Break two."},
+            {"speaker": "C", "text": "Third line."},
+        ]
+        for mapping in ({"A": "B", "B": "C"}, {"B": "C", "A": "B"}):
+            with self.subTest(mapping=mapping):
+                book = self.seed_book(
+                    before,
+                    {"A": dict(PRESET), "B": {**PRESET, "ref_text": "stale"}, "C": dict(PRESET), "Bob": dict(SERENA)},
+                )
+                rows = self.publish_review(book, after, mapping)
+                for index, expected in ((0, "C"), (1, "Bob"), (2, "C"), (3, "Bob"), (4, "C")):
+                    self.assert_kept(book, rows[index], book.rows[index], expected)
+
+    def test_alias_and_reverse_alias_and_ensemble_merges_keep_audio(self):
+        # 1. Al is alias_of Alice: Alice must NOT gain alias_of: Alice cycle.
+        book1 = self.seed_book(
+            self.before,
+            {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": {"alias_of": "Alice", "seed": -1}},
+        )
+        rows1 = self.publish_review(book1, self.after, {"Al": "Alice"})
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
+            self.assert_kept(book1, rows1[index], book1.rows[index], expected)
+        voices1 = json.loads(book1.voices_path.read_text(encoding="utf-8"))
+        self.assertNotIn("alias_of", voices1["Alice"])
+
+        # 2. Alice is alias_of Al: Alice inherits Al's voice and drops dangling alias_of.
+        book2 = self.seed_book(
+            self.before,
+            {"Alice": {"alias_of": "Al", "seed": -1}, "Bob": dict(SERENA), "Al": dict(PRESET)},
+        )
+        rows2 = self.publish_review(book2, self.after, {"Al": "Alice"})
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
+            self.assert_kept(book2, rows2[index], book2.rows[index], expected)
+        voices2 = json.loads(book2.voices_path.read_text(encoding="utf-8"))
+        self.assertEqual(PRESET, voices2["Alice"])
+
+        # 3. Third-party alias and ensemble member pointing at Al get updated cleanly.
+        before3 = [
+            {"speaker": "Alice", "text": "Solo one."},
+            {"speaker": "Bob", "text": "Break."},
+            {"speaker": "Al", "text": "Solo two."},
+            {"speaker": "Carol", "text": "Echo line."},
+            {"speaker": "Crowd", "text": "Together now."},
+        ]
+        after3 = [
+            {"speaker": "Alice", "text": "Solo one."},
+            {"speaker": "Bob", "text": "Break."},
+            {"speaker": "Alice", "text": "Solo two."},
+            {"speaker": "Carol", "text": "Echo line."},
+            {"speaker": "Crowd", "text": "Together now."},
+        ]
+        book3 = self.seed_book(
+            before3,
+            {
+                "Alice": dict(PRESET),
+                "Al": {**PRESET, "ref_text": "stale"},
+                "Bob": dict(SERENA),
+                "Carol": {"alias_of": "Al", "seed": -1},
+                "Crowd": {"type": "ensemble", "members": ["Al", "Bob"], "seed": 7},
+            },
+        )
+        rows3 = self.publish_review(book3, after3, {"Al": "Alice"})
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice"), (3, "Carol"), (4, "Crowd")):
+            self.assert_kept(book3, rows3[index], book3.rows[index], expected)
+        voices3 = json.loads(book3.voices_path.read_text(encoding="utf-8"))
+        self.assertEqual("Alice", voices3["Carol"]["alias_of"])
+        self.assertEqual(["Alice", "Bob"], voices3["Crowd"]["members"])
+
+    def test_preserved_system_bracket_row_keeps_audio_beside_renamed_dialogue(self):
+        before = [
+            {"speaker": "SYSTEM", "text": "【Level up】", "bracket_role": "system"},
+            {"speaker": "Bob", "text": "Break."},
+            {"speaker": "SYSTEM", "text": "You cannot leave."},
+        ]
+        after = [
+            {"speaker": "SYSTEM", "text": "【Level up】", "bracket_role": "system"},
+            {"speaker": "Bob", "text": "Break."},
+            {"speaker": "THE SYSTEM", "text": "You cannot leave."},
+        ]
+        book = self.seed_book(
+            before,
+            {"SYSTEM": dict(PRESET), "Bob": dict(SERENA)},
+        )
+        rows = self.publish_review(book, after, {"SYSTEM": "THE SYSTEM"}, keep_sources=("SYSTEM",))
+        self.assert_kept(book, rows[0], book.rows[0], "SYSTEM")
+        self.assert_kept(book, rows[1], book.rows[1], "Bob")
+        self.assert_kept(book, rows[2], book.rows[2], "THE SYSTEM")
+
+    def test_old_saved_book_layout_and_legacy_cards_and_subsequent_review(self):
+        # Pre-#2491/#3768 cut layout + old card without 'type' + seed=None + speech_verification with input_digest.
+        before = [
+            {"speaker": "Alice", "text": '"Wait," she said. "Hold the lantern up."'},
+            {"speaker": "Bob", "text": "Pause here."},
+            {"speaker": "Al", "text": "Seven eight nine."},
+        ]
+        after = [
+            {"speaker": "Alice", "text": '"Wait," she said. "Hold the lantern up."'},
+            {"speaker": "Bob", "text": "Pause here."},
+            {"speaker": "Alice", "text": "Seven eight nine."},
+        ]
+
+        def add_verification(_root, rows, token):
+            for row in rows:
+                row["speech_verification"] = {
+                    "book_token": token,
+                    "uid": row["uid"],
+                    "input_digest": get_speech_verification_chunk_digest(row),
+                }
+
+        book = self.seed_book(
+            before,
+            {"Alice": {"voice": "Ryan", "seed": None}, "Bob": dict(SERENA), "Al": {"voice": "Ryan", "ref_text": "old"}},
+            layout={"contextual_breaks": False, "keep_together": False},
+            modify_rows=add_verification,
+        )
+        rows = self.publish_review(book, after, {"Al": "Alice"})
+        for index, old_row in enumerate(book.rows):
+            expected = "Alice" if old_row["speaker"] == "Al" else old_row["speaker"]
+            self.assert_kept(book, rows[index], old_row, expected)
+        # Renamed row dropped speaker-bound speech_verification so a second review keeps audio too.
+        self.assertNotIn("speech_verification", rows[-1])
+        rows_again = self.publish_review(book, after)
+        for index, kept_row in enumerate(rows):
+            self.assert_kept(book, rows_again[index], kept_row, kept_row["speaker"])
+
+    def test_real_take_proof_survives_rename_and_rejects_tampered_proof(self):
+        from tests.test_take_publication import TakePublicationTests
+        fixture = TakePublicationTests()
+        with fixture.fixture() as (root, manager, _, _), fixture.owner():
+            engine = fixture.engine()
+            voices = {
+                "Alice": dict(PRESET),
+                "Bob": dict(SERENA),
+                "Al": {**PRESET, "ref_text": "stale"},
+            }
+            Path(manager.voice_config_path).write_bytes(encode(voices))
+            Path(manager.config_path).write_bytes(encode({"tts": engine.get_model_settings()}))
+            before = [
+                {"speaker": "Alice", "text": "Morning at the station."},
+                {"speaker": "Bob", "text": "A brief pause."},
+                {"speaker": "Al", "text": "The train arrived on time."},
+            ]
+            after = [
+                {"speaker": "Alice", "text": "Morning at the station."},
+                {"speaker": "Bob", "text": "A brief pause."},
+                {"speaker": "Alice", "text": "The train arrived on time."},
+            ]
+            source = root / "source.txt"
+            source.write_bytes(" ".join(e["text"] for e in before).encode("utf-8"))
+            Path(manager.script_path).write_bytes(encode(before))
+            Path(manager.chunks_path).unlink(missing_ok=True)
+            state = root / "state.json"
+            state.write_bytes(encode({**json.loads(state.read_bytes()), "input_file_path": str(source)}))
+            sel = binding.capture_generation_selection(str(root), str(source))
+            (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+                sel["book_token"], sel["source_sha256"], encode(before), source_path=str(source),
+            )))
+            rows = manager.load_chunks()
+            for idx, row in enumerate(rows):
+                parent = manager._capture_synthesis_recovery_parent(engine, idx, row)
+                admission = manager._capture_take_publication_admission(
+                    engine, parent, idx, row, voices, row["speaker"],
+                )
+                self.assertIsNotNone(admission)
+                pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
+                manager._publish_generated_chunk_audio(
+                    {**row, "_synthesis_receipt": synthesis, "_speech_input": observed},
+                    str(pcm), row["speaker"], recovery_parent=parent, publication_admission=admission,
+                )
+            origin = manager.load_chunks()
+            old_audio = {r["audio_path"]: (root / r["audio_path"]).read_bytes() for r in origin}
+            binding.publish_controlled_script_edit(
+                str(root), encode(before), encode(after),
+                voice_config_path=str(manager.voice_config_path),
+                voice_mapping={"Al": "Alice"},
+                remap_voice_config=review_script._remapped_voice_config,
+            )
+            after_rows = manager.load_chunks()
+            for i in range(3):
+                self.assertEqual("done", after_rows[i]["status"])
+                self.assertEqual(origin[i]["uid"], after_rows[i]["uid"])
+                self.assertEqual(old_audio[origin[i]["audio_path"]], (root / after_rows[i]["audio_path"]).read_bytes())
+            # Unrenamed Alice keeps her v3 proof; renamed Al drops speaker-bound proof and survives a 2nd review.
+            self.assertIn("take_publication", after_rows[0])
+            self.assertNotIn("take_publication", after_rows[2])
+            binding.publish_controlled_script_edit(str(root), encode(after), encode(after))
+            self.assertEqual([r["uid"] for r in after_rows], [r["uid"] for r in manager.load_chunks()])
+
+            # Tampered v3 proof on Al MUST reset Al even when voice matches.
+            Path(manager.script_path).write_bytes(encode(before))
+            Path(manager.voice_config_path).write_bytes(encode({"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)}))
+            (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+                sel["book_token"], sel["source_sha256"], encode(before), source_path=str(source),
+            )))
+            tampered = [dict(r) for r in origin]
+            tampered[2]["take_publication"] = {
+                **tampered[2]["take_publication"],
+                "dependencies": {**tampered[2]["take_publication"]["dependencies"], "inputs_sha256": "0" * 64},
+            }
+            manager.save_chunks(tampered)
+            binding.publish_controlled_script_edit(
+                str(root), encode(before), encode(after),
+                voice_config_path=str(manager.voice_config_path),
+                voice_mapping={"Al": "Alice"},
+                remap_voice_config=review_script._remapped_voice_config,
+            )
+            checked = manager.load_chunks()
+            self.assertEqual("done", checked[0]["status"])
+            self.assertEqual("pending", checked[2]["status"])
+
+
+class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
+    def setUp(self):
+        self.before = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Al", "text": "The train arrived on time."},
+        ]
+        self.after = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Alice", "text": "The train arrived on time."},
+        ]
+
+    def test_al_different_voice_never_keeps_old_audio_and_never_hijacks_alice(self):
+        different_voices = {
+            "different preset": (PRESET, SERENA),
+            "different style": (PRESET, {**PRESET, "character_style": "whispering"}),
+            "different default_style": (PRESET, {**PRESET, "default_style": "flat"}),
+            "different seed": (PRESET, {**PRESET, "seed": 99}),
+            "clone ref_audio": (CLONE, {**CLONE, "ref_audio": "designed_voices/other.wav"}),
+            "clone ref_text": (CLONE, {**CLONE, "ref_text": "Other reference."}),
+            "design description": (DESIGN, {**DESIGN, "description": "Raspy low voice."}),
+            "lora adapter_path": (LORA, {**LORA, "adapter_path": "lora_models/other"}),
+            "different category": (PRESET, CLONE),
+            "alias to different voice": (PRESET, {"alias_of": "Bob", "seed": -1}),
+        }
+        for label, (alice_card, al_card) in different_voices.items():
+            with self.subTest(label):
+                book = self.seed_book(self.before, {"Alice": dict(alice_card), "Bob": dict(SERENA), "Al": dict(al_card)})
+                rows = self.publish_review(book, self.after, {"Al": "Alice"})
+                self.assert_kept(book, rows[0], book.rows[0], "Alice")
+                self.assert_kept(book, rows[1], book.rows[1], "Bob")
+                self.assert_reset(rows[2], book.rows)
+                voices = json.loads(book.voices_path.read_text(encoding="utf-8"))
+                self.assertEqual(alice_card, voices["Alice"])
+
+    def test_duplicate_text_across_merged_speakers_resets_both_even_when_one_deleted(self):
+        before = [
+            {"speaker": "Alice", "text": "Hello."},
+            {"speaker": "Bob", "text": "Break."},
+            {"speaker": "Al", "text": "Hello."},
+        ]
+        # Both remain in after
+        book1 = self.seed_book(before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)})
+        rows1 = self.publish_review(
+            book1,
+            [{"speaker": "Alice", "text": "Hello."}, {"speaker": "Bob", "text": "Break."}, {"speaker": "Alice", "text": "Hello."}],
+            {"Al": "Alice"},
+        )
+        self.assert_reset(rows1[0], book1.rows)
+        self.assert_kept(book1, rows1[1], book1.rows[1], "Bob")
+        self.assert_reset(rows1[2], book1.rows)
+
+        # One deleted in after: still ambiguous because preimage count in before is 2!
+        book2 = self.seed_book(before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)})
+        rows2 = self.publish_review(
+            book2,
+            [{"speaker": "Bob", "text": "Break."}, {"speaker": "Alice", "text": "Hello."}],
+            {"Al": "Alice"},
+        )
+        self.assert_kept(book2, rows2[0], book2.rows[1], "Bob")
+        self.assert_reset(rows2[1], book2.rows)
+
+    def test_text_change_split_swap_and_coalesced_chunks_never_keep_audio(self):
+        # Text changed in the same review
+        book1 = self.seed_book(self.before, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)})
+        after_text = [*self.after[:2], {"speaker": "Alice", "text": "The train arrived late."}]
+        rows1 = self.publish_review(book1, after_text, {"Al": "Alice"})
+        self.assert_kept(book1, rows1[0], book1.rows[0], "Alice")
+        self.assert_reset(rows1[2], book1.rows)
+
+        # Character split (Alice -> Alice and Al), not joined
+        book2 = self.seed_book(self.after, {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)})
+        rows2 = self.publish_review(book2, self.before, None)
+        self.assert_kept(book2, rows2[0], book2.rows[0], "Alice")
+        self.assert_reset(rows2[2], book2.rows)
+
+        # Names swapped without map
+        swap_before = [{"speaker": "Alice", "text": "Line A."}, {"speaker": "Bob", "text": "Line B."}]
+        swap_after = [{"speaker": "Bob", "text": "Line A."}, {"speaker": "Alice", "text": "Line B."}]
+        book3 = self.seed_book(swap_before, {"Alice": dict(PRESET), "Bob": dict(PRESET)})
+        rows3 = self.publish_review(book3, swap_after, None)
+        self.assert_reset(rows3[0], book3.rows)
+        self.assert_reset(rows3[1], book3.rows)
+
+        # Names swapped with cyclic map: refused in _remapped_voice_config, and dropped in get_publication_plan
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.publish_review(book3, swap_after, {"Alice": "Bob", "Bob": "Alice"})
+        planned, _ = publication_chunks.get_publication_plan(
+            book3.manager, book3.rows, swap_before, swap_after, book3.token, None,
+            speaker_mapping={"Alice": "Bob", "Bob": "Alice"},
+        )
+        self.assertIsNone(planned)
+
+        # Adjacent Alice + Al coalesce into one chunk -> must reset
+        adj_before = [{"speaker": "Alice", "text": "First."}, {"speaker": "Al", "text": "Second."}]
+        adj_after = [{"speaker": "Alice", "text": "First."}, {"speaker": "Alice", "text": "Second."}]
+        book4 = self.seed_book(adj_before, {"Alice": dict(PRESET), "Al": dict(PRESET)})
+        rows4 = self.publish_review(book4, adj_after, {"Al": "Alice"})
+        self.assertEqual(1, len(rows4))
+        self.assert_reset(rows4[0], book4.rows)
+
+    def test_chain_partial_mismatch_ensemble_timeline_and_narrator_settings(self):
+        # Chain A -> B -> C where A had a different voice, B and C matched
+        before = [
+            {"speaker": "A", "text": "One."},
+            {"speaker": "Bob", "text": "Sep 1."},
+            {"speaker": "B", "text": "Two."},
+            {"speaker": "Bob", "text": "Sep 2."},
+            {"speaker": "C", "text": "Three."},
+        ]
+        after = [
+            {"speaker": "C", "text": "One."},
+            {"speaker": "Bob", "text": "Sep 1."},
+            {"speaker": "C", "text": "Two."},
+            {"speaker": "Bob", "text": "Sep 2."},
+            {"speaker": "C", "text": "Three."},
+        ]
+        book = self.seed_book(before, {"A": dict(SERENA), "B": dict(PRESET), "C": dict(PRESET), "Bob": dict(SERENA)})
+        rows = self.publish_review(book, after, {"A": "B", "B": "C"})
+        self.assert_reset(rows[0], book.rows)
+        self.assert_kept(book, rows[2], book.rows[2], "C")
+        self.assert_kept(book, rows[4], book.rows[4], "C")
+
+        # Ensemble member changed voice after Al -> Alice
+        ens_before = [{"speaker": "Alice", "text": "Solo."}, {"speaker": "Crowd", "text": "Together."}]
+        book_ens = self.seed_book(
+            ens_before,
+            {
+                "Alice": dict(PRESET),
+                "Al": dict(SERENA),
+                "Bob": dict(PRESET),
+                "Crowd": {"type": "ensemble", "members": ["Al", "Bob"], "seed": 7},
+            },
+        )
+        rows_ens = self.publish_review(book_ens, ens_before, {"Al": "Alice"})
+        self.assert_kept(book_ens, rows_ens[0], book_ens.rows[0], "Alice")
+        self.assert_reset(rows_ens[1], book_ens.rows)
+
+        # State timeline / versions differs at renamed line's index
+        book_tl = self.seed_book(
+            self.before,
+            {
+                "Alice": {
+                    **PRESET,
+                    "versions": {"older": dict(SERENA)},
+                    "version_timeline": [{"from_index": 2, "version_id": "older"}],
+                },
+                "Bob": dict(SERENA),
+                "Al": dict(PRESET),
+            },
+        )
+        rows_tl = self.publish_review(book_tl, self.after, {"Al": "Alice"})
+        self.assert_kept(book_tl, rows_tl[0], book_tl.rows[0], "Alice")
+        self.assert_reset(rows_tl[2], book_tl.rows)
+
+        # Narrator setting, instruct, extra script setting (speed/language), and chapter setting changes reset
+        narr_before = [
+            {"speaker": "NARRATOR", "text": "Opening line.", "narrator_version": "v1"},
+            {"speaker": "Al", "text": "Spoken line.", "instruct": "softly"},
+            {"speaker": "NARRATOR", "text": "Quiet passage.", "chapter_narrator_version": "c1"},
+        ]
+        narr_after = [
+            {"speaker": "NARRATOR", "text": "Opening line.", "narrator_version": "v2"},
+            {"speaker": "Alice", "text": "Spoken line.", "instruct": "loudly"},
+            {"speaker": "NARRATOR", "text": "Quiet passage.", "chapter_narrator_version": "c2"},
+        ]
+        book_n = self.seed_book(narr_before, {"NARRATOR": dict(PRESET), "Alice": dict(PRESET), "Al": dict(PRESET)})
+        rows_n = self.publish_review(book_n, narr_after, {"Al": "Alice"})
+        for row in rows_n:
+            self.assert_reset(row, book_n.rows)
+
+    def test_damaged_cards_and_speaker_scoped_pronunciation_rules_reset(self):
+        damaged_configs = {
+            "int card": {"Alice": 5, "Bob": dict(SERENA)},
+            "list card": {"Alice": ["bad"], "Bob": dict(SERENA)},
+            "versions int": {"Alice": {**PRESET, "versions": 5}, "Bob": dict(SERENA), "Al": dict(PRESET)},
+            "style_timeline str": {"Alice": {**PRESET, "style_timeline": "bad"}, "Bob": dict(SERENA), "Al": dict(PRESET)},
+            "voice int": {"Alice": {"type": "custom", "voice": 123}, "Bob": dict(SERENA), "Al": {"type": "custom", "voice": 123}},
+            "ensemble missing member": {
+                "Alice": {"type": "ensemble", "members": ["MISSING"]},
+                "Bob": dict(SERENA),
+                "Al": {"type": "ensemble", "members": ["MISSING"]},
+            },
+            "alias cycle": {"Alice": {"alias_of": "Alice"}, "Bob": dict(SERENA), "Al": dict(PRESET)},
+        }
+        for label, voices in damaged_configs.items():
+            with self.subTest(label):
+                book = self.seed_book(self.before, voices)
+                rows = self.publish_review(book, self.after, {"Al": "Alice"})
+                self.assert_reset(rows[0], book.rows)
+                self.assert_kept(book, rows[1], book.rows[1], "Bob")
+                self.assert_reset(rows[2], book.rows)
+
+        # Speaker-scoped occurrence pronunciation rule on Al stops matching under Alice -> must reset!
+        def add_scoped_rule(_root, rows, _token):
+            row = rows[2]
+            anchor = get_occurrence_pronunciation_candidates(
+                row["text"], row["uid"], row["text"], "train",
+            )["candidates"][0]
+            rule = {k: v for k, v in anchor.items() if k not in ("before", "after")}
+            rule.update(id="r1", state="approved", replacement="trayn", restrictions={"speaker": "Al"})
+            row["pronunciation_rules"] = [rule]
+
+        book_p = self.seed_book(
+            self.before,
+            {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": dict(PRESET)},
+            modify_rows=add_scoped_rule,
+        )
+        rows_p = self.publish_review(book_p, self.after, {"Al": "Alice"})
+        self.assert_kept(book_p, rows_p[0], book_p.rows[0], "Alice")
+        self.assert_reset(rows_p[2], book_p.rows)
+
+    def test_crash_recovery_rolls_back_audio_and_voices_together(self):
+        book = self.seed_book(
+            self.before,
+            {"Alice": dict(PRESET), "Bob": dict(SERENA), "Al": {**PRESET, "ref_text": "stale"}},
+        )
+        before_script = book.script_path.read_bytes()
+        before_voices = book.voices_path.read_bytes()
+        before_chunks = Path(book.manager.chunks_path).read_bytes()
+        failed = []
+
+        def fail_once(target):
+            if not failed and target == book.voices_path:
+                failed.append(target)
+                raise OSError("injected crash mid-publication")
+
+        with intercept_book_publications(books, before=fail_once):
+            with self.assertRaisesRegex(OSError, "injected crash"):
+                self.publish_review(book, self.after, {"Al": "Alice"})
+        self.assertEqual([book.voices_path], failed)
+        self.assertEqual(before_script, book.script_path.read_bytes())
+        self.assertEqual(before_voices, book.voices_path.read_bytes())
+        self.assertEqual(before_chunks, Path(book.manager.chunks_path).read_bytes())
+        # Retry succeeds and keeps all three lines with intact audio bytes.
+        rows = self.publish_review(book, self.after, {"Al": "Alice"})
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
+            self.assert_kept(book, rows[index], book.rows[index], expected)
+
+
+class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
+    def test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk(self):
+        """Drive the real POST /api/review_script route into review_script.main() with a stand-in LLM."""
+        before = [
+            {"speaker": "Alice", "text": "Morning at the station."},
+            {"speaker": "Bob", "text": "A brief pause."},
+            {"speaker": "Al", "text": "The train arrived on time."},
+        ]
+        book = self.seed_book(
+            before,
+            {
+                "Alice": dict(PRESET),
+                "Bob": dict(SERENA),
+                "Al": {**PRESET, "ref_text": "old clone text", "character_style": ""},
+            },
+        )
+        aliases_path = book.root / "character_aliases.json"
+        aliases_path.write_text("{}", encoding="utf-8")
+
+        def fake_create(**kwargs):
+            messages = kwargs.get("messages") or []
+            user_text = messages[-1]["content"] if messages else ""
+            if "SPEAKER LABELS IN THIS SCRIPT:" in user_text:
+                payload = json.dumps({"Al": "Alice"})
+            else:
+                payload = json.dumps([{**row, "instruct": ""} for row in before])
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=payload), finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=10),
+            )
+
+        stand_in_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+        )
+        captured_commands = []
+
+        def run_inprocess(command, task_name):
+            captured_commands.append((task_name, list(command)))
+            argv = [command[2], *command[3:]]
+            with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(book.root)}), \
+                 patch.object(sys, "argv", argv), \
+                 patch.object(review_script, "ensure_ideal_settings",
+                              return_value=(False, {"loaded": True, "context_length": 32768, "parallel": 1}, "fixture")), \
+                 patch.object(review_script, "make_run_client", return_value=stand_in_client), \
+                 patch.object(review_script, "ensure_cached_or_benchmarked_concurrency", return_value=1), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                review_script.main()
+            return 0
+
+        state = {"review": {"running": False, "logs": [], "cancel": False}}
+        app = FastAPI()
+        app.include_router(script_routes.router)
+        with patch.object(script_routes, "DATA_DIR", str(book.root)), \
+             patch.object(script_routes, "SCRIPT_PATH", str(book.script_path)), \
+             patch.object(script_routes, "VOICE_CONFIG_PATH", str(book.voices_path)), \
+             patch.object(script_routes, "CHARACTER_ALIASES_PATH", str(aliases_path)), \
+             patch.object(script_routes, "process_state", state), \
+             patch.object(script_routes, "check_global_gpu_lock"), \
+             patch.object(script_routes, "run_process", side_effect=run_inprocess), \
+             patch.object(core, "process_state", state), \
+             patch.object(core, "_task_claims", {}), \
+             patch.object(script_routes, "_task_log_path",
+                          return_value=str(book.root / "logs" / "api" / "review.log")), \
+             TestClient(app) as client:
+            response = client.post("/api/review_script", json={"dedupe_speakers": True})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual("started", response.json()["status"])
+
+        self.assertEqual(1, len(captured_commands))
+        self.assertEqual("review", captured_commands[0][0])
+        self.assertIn("--dedupe-speakers", captured_commands[0][1])
+
+        published_script = json.loads(book.script_path.read_text(encoding="utf-8"))
+        self.assertEqual(["Alice", "Bob", "Alice"], [entry["speaker"] for entry in published_script])
+        published_voices = json.loads(book.voices_path.read_text(encoding="utf-8"))
+        self.assertEqual(PRESET, published_voices["Alice"])
+        self.assertNotIn("Al", published_voices)
+        after_rows = ProjectManager(str(book.root)).load_chunks()
+        for index, expected in ((0, "Alice"), (1, "Bob"), (2, "Alice")):
+            self.assert_kept(book, after_rows[index], book.rows[index], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

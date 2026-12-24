@@ -1860,11 +1860,38 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
     is touched, so the result does not depend on the insertion order of
     `mapping`. A cycle fails loud instead of looping or picking a root.
 
+    When `root` already defines a voice, merging a variant into it preserves
+    `root`'s own voice settings and never copies sound-affecting fields,
+    category-unused fields, blank boxes, or a self-alias cycle from `variant`.
+    Surviving cards that referenced a removed variant through `alias_of` or
+    ensemble `members` are updated to the variant's canonical root.
+
     Rule 17: the caller owns `cfg`. The working copy is deep so merging one
     variant into an existing root cannot mutate a nested dict the caller still
     holds. The caller publishes the returned config; this function never
     writes back into the argument.
     """
+    from tts import VOICE_RENDER_IDENTITY_FIELDS, voice_category
+    from voice_candidates import BLANK_WHEN_ABSENT, USED_BY_CATEGORY
+
+    sound_fields = frozenset((
+        *VOICE_RENDER_IDENTITY_FIELDS,
+        "alias_of", "style_timeline", "version_timeline", "versions",
+        "delivery_clips", "delivery_clip", "narrator_strategy",
+    ))
+    voice_defining_fields = frozenset((
+        "type", "voice", "ref_audio", "ref_text", "description",
+        "adapter_id", "adapter_path", "adapter_generation_sha256",
+        "members", "alias_of", "versions",
+    ))
+
+    def has_voice_definition(card):
+        return isinstance(card, dict) and any(
+            key in card and card[key] is not None
+            and (key not in BLANK_WHEN_ABSENT or card[key] != "")
+            for key in voice_defining_fields
+        )
+
     def resolve_root(variant):
         path = []
         seen = {}
@@ -1878,9 +1905,45 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
             current = mapping[current]
         return current
 
+    def rewrite_card_refs(card, card_name, removed):
+        updated = False
+        alias = card.get("alias_of")
+        if isinstance(alias, str) and alias in removed:
+            target = removed[alias]
+            if target == card_name:
+                card.pop("alias_of", None)
+            else:
+                card["alias_of"] = target
+            updated = True
+        members = card.get("members")
+        if isinstance(members, list) and any(isinstance(m, str) and m in removed for m in members):
+            new_members = []
+            seen_strings = set()
+            for member in members:
+                if isinstance(member, str):
+                    mapped = removed.get(member, member)
+                    if mapped not in seen_strings:
+                        seen_strings.add(mapped)
+                        new_members.append(mapped)
+                else:
+                    new_members.append(member)
+            if new_members != members:
+                card["members"] = new_members
+                updated = True
+        versions = card.get("versions")
+        if isinstance(versions, dict):
+            for version_card in versions.values():
+                if isinstance(version_card, dict) and rewrite_card_refs(version_card, card_name, removed):
+                    updated = True
+        return updated
+
     # Resolve every variant first so no rename can observe a half-applied map.
     resolved_roots = {variant: resolve_root(variant) for variant in mapping}
     preserved = set(keep_sources or ())
+    removed_map = {
+        variant: root for variant, root in resolved_roots.items()
+        if variant in cfg and variant != root and variant not in preserved
+    }
 
     result = copy.deepcopy(cfg)
     moved = 0
@@ -1890,16 +1953,45 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
         changed = False
         variant_cfg = copy.deepcopy(result[variant]) if variant in preserved else result[variant]
         if root not in result:
+            if isinstance(variant_cfg, dict):
+                alias = variant_cfg.get("alias_of")
+                if alias == root or (isinstance(alias, str) and removed_map.get(alias) == root):
+                    variant_cfg.pop("alias_of", None)
             result[root] = variant_cfg
             changed = True
         else:
             existing = result[root]
             if isinstance(existing, dict) and isinstance(variant_cfg, dict):
+                existing_alias = existing.get("alias_of")
+                if (isinstance(existing_alias, str)
+                        and removed_map.get(existing_alias) == root):
+                    existing.pop("alias_of", None)
+                    # An alias stub carries placeholder seed -1; drop it so the merged card's voice applies.
+                    if existing.get("seed") == -1 and "seed" in variant_cfg:
+                        existing.pop("seed", None)
+                    changed = True
+                root_has_voice = has_voice_definition(existing)
+                target_kind = voice_category(existing if root_has_voice else variant_cfg)
                 for key, value in variant_cfg.items():
-                    if key not in existing:
-                        existing[key] = value
-                        changed = True
+                    if key in existing:
+                        continue
+                    if key == "alias_of":
+                        if root_has_voice or value == root or (
+                                isinstance(value, str) and removed_map.get(value) == root):
+                            continue
+                    elif root_has_voice and key in sound_fields:
+                        continue
+                    elif not root_has_voice:
+                        if USED_BY_CATEGORY.get(key, target_kind) != target_kind:
+                            continue
+                        if key in BLANK_WHEN_ABSENT and value in (None, ""):
+                            continue
+                    existing[key] = value
+                    changed = True
             elif isinstance(variant_cfg, dict):
+                alias = variant_cfg.get("alias_of")
+                if alias == root or (isinstance(alias, str) and removed_map.get(alias) == root):
+                    variant_cfg.pop("alias_of", None)
                 result[root] = variant_cfg
                 changed = True
         if variant not in preserved:
@@ -1907,6 +1999,10 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=()):
             changed = True
         if changed:
             moved += 1
+    if removed_map:
+        for card_name, card in result.items():
+            if isinstance(card, dict) and rewrite_card_refs(card, card_name, removed_map):
+                moved += 1
     return result, moved
 
 

@@ -16137,6 +16137,9 @@
     "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
     , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
   ]
+  , "test_property_review_keeps_audio": [
+    "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_line_keeps_audio_iff_unique_origin_and_same_sound_text_and_settings"
+  ]
   , "test_property_shared_voice": [
     "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
     , "tests.test_property_shared_voice.SharedVoiceTests.test_cards_speak_for_a_spelling_when_they_have_one_voice"
@@ -18702,6 +18705,22 @@
   ]
   , "test_review_force_js": [
     "tests.test_review_force_js.ReviewForceJsTests.test_all_review_handlers_forward_checkbox"
+  ]
+  , "test_review_keeps_audio": [
+    "tests.test_review_keeps_audio.RealReviewRouteStandInModelTests.test_review_script_route_with_stand_in_model_keeps_finished_audio_on_disk"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_al_different_voice_never_keeps_old_audio_and_never_hijacks_alice"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_chain_partial_mismatch_ensemble_timeline_and_narrator_settings"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_crash_recovery_rolls_back_audio_and_voices_together"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_damaged_cards_and_speaker_scoped_pronunciation_rules_reset"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_duplicate_text_across_merged_speakers_resets_both_even_when_one_deleted"
+    , "tests.test_review_keeps_audio.ReviewMergeNegativeTests.test_text_change_split_swap_and_coalesced_chunks_never_keep_audio"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_alias_and_reverse_alias_and_ensemble_merges_keep_audio"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_chain_a_to_b_to_c_keeps_all_same_sound_lines"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_lora_and_builtin_lora_merge_keeps_audio"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_old_saved_book_layout_and_legacy_cards_and_subsequent_review"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_preserved_system_bracket_row_keeps_audio_beside_renamed_dialogue"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_real_take_proof_survives_rename_and_rejects_tampered_proof"
+    , "tests.test_review_keeps_audio.ReviewMergePositiveTests.test_stale_ref_text_empty_style_and_identical_cards_keep_all_audio"
   ]
   , "test_review_key_order": [
     "tests.test_review_key_order.ReviewKeyOrderTests.test_explicitly_cleared_key_is_omitted_and_survivors_keep_order"
