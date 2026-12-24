@@ -46,7 +46,11 @@ from book_state_transaction import (BookExchangeDiverged, BookJournalMigrationRe
                                     get_book_journal_status)
 from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
+from voice_storage import raise_book_fault
 
+# A journal that the next change of the active book cannot finish or undo.
+BOOK_JOURNAL_FAULTS = (BookTransactionError, BookJournalMigrationRequired,
+                       BookJournalPublicationUncertain, BookExchangeDiverged)
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -169,11 +173,8 @@ def _recover_startup_state():
             for error in recovery['errors']:
                 logger.warning('Export staging recovery: %s', error)
             reset_stuck_chunks()
-    except (TimeoutError, BookSwitchPlaceholderError, OSError,
-            BookTransactionError, BookJournalMigrationRequired,
-            BookJournalPublicationUncertain, BookExchangeDiverged) as error:
-        if isinstance(error, (BookTransactionError, BookJournalMigrationRequired,
-                              BookJournalPublicationUncertain, BookExchangeDiverged)):
+    except (TimeoutError, BookSwitchPlaceholderError, OSError, *BOOK_JOURNAL_FAULTS) as error:
+        if isinstance(error, BOOK_JOURNAL_FAULTS):
             logger.warning(
                 'Active book journal %s could not be recovered and was preserved untouched; '
                 'changes to the active book are refused until recovery. '
@@ -287,6 +288,15 @@ async def handle_file_failure(request, error):
     return await handle_http_failure(request, failure)
 
 
+async def handle_book_fault(request, error):
+    """Say that the book's journal stops the change, wherever a route met it (#3884)."""
+    try:
+        raise_book_fault(error)
+    except AppError as failure:
+        return await handle_http_failure(request, failure)
+    raise error
+
+
 async def handle_request_failure(request, error):
     # Starlette wraps a failure that has a handler of its own if the response already started.
     if isinstance(error.__cause__, OSError) and str(error).startswith('Caught handled exception'):
@@ -301,6 +311,8 @@ async def handle_request_failure(request, error):
 app.add_exception_handler(AppError, handle_http_failure)
 app.add_exception_handler(StarletteHTTPException, handle_http_failure)
 app.add_exception_handler(OSError, handle_file_failure)
+for fault in BOOK_JOURNAL_FAULTS:
+    app.add_exception_handler(fault, handle_book_fault)
 app.add_exception_handler(Exception, handle_request_failure)
 app.add_middleware(TaskClaimMiddleware)
 

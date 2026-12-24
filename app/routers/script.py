@@ -227,7 +227,7 @@ from core import (
     _task_log_path,
     _warn_corrupted_json,
     check_global_gpu_lock,
-    claim_gpu_task, schedule_claimed_background_task, ensure_book_switch_allowed,
+    claim_gpu_task, schedule_claimed_background_task, ensure_active_book_usable, ensure_book_switch_allowed,
     ensure_saved_book_destination_available, get_saved_book_destination_path,
     reserve_background_task, register_claimed_background_task, release_gpu_task_claim,
     guard_script_worker_launch,
@@ -2384,6 +2384,8 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
             raise HTTPException(status_code=400, detail='DOCX preview cannot also confirm an upload.')
     elif docx_preview or docx_confirmed or docx_preview_digest is not None:
         raise HTTPException(status_code=400, detail='DOCX confirmation options require a DOCX file.')
+    if select_active:
+        await asyncio.to_thread(ensure_active_book_usable)  # Before the file is stored, not after.
     await asyncio.to_thread(os.makedirs, UPLOADS_DIR, exist_ok=True)
     # The lease is outside uploads so it is neither listed nor quota-counted.
     # Acquire in a worker; waiting for another upload must not block the loop.

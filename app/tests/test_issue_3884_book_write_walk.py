@@ -1,0 +1,148 @@
+"""#3884: While a book's journal can't be read, nothing on the server writes to a file of that book.
+
+Two doors keep this. A direct change takes the book lock, which refuses. A task
+also writes outside that lock, so its claim refuses. The walk goes through every
+way in WRITERS; the other tests check the doors themselves.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import app as app_module
+import book_state_transaction as books
+import core
+from project import ProjectManager
+import voice_drift
+from tests import _damaged_journal_walk as walk
+
+APP = Path(__file__).resolve().parents[1]
+NEWER = json.dumps({"version": 99, "phase": "publishing", "workspace": ".book-switch-future", "entries": []}).encode()
+JOURNALS = {"half written": b"{bad", "empty": b"", "newer version": NEWER}
+# Every sentence that names the state of the book as the reason.
+BOOK_REASONS = ("The book transaction journal is damaged", "Book recovery is required", "Saved book state",
+                "Book metadata requires inspection", "Refresh Editor before checking outliers")
+
+
+def run_walk(journal=None):
+    """-> one result for each row that a real app with this journal answered."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve() / "data"
+        root.mkdir()
+        run = subprocess.run(
+            [sys.executable, "-m", "tests._damaged_journal_walk", *([] if journal is None else [journal.hex()])],
+            cwd=APP, env={**os.environ, "ALEXANDRIA_DATA_DIR": str(root), "PYTHONIOENCODING": "utf-8"},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=600)
+    if run.returncode:
+        raise AssertionError(run.stderr[-3000:])
+    return {row["name"]: row for row in map(json.loads, (line for line in run.stdout.splitlines() if line[:1] == "{"))}
+
+
+class BookWriteWalkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with ThreadPoolExecutor(2) as pool:
+            cls.healthy = pool.submit(run_walk)
+            cls.damaged = {name: pool.submit(run_walk, journal) for name, journal in JOURNALS.items()}
+        cls.healthy = cls.healthy.result()
+        cls.damaged = {name: walked.result() for name, walked in cls.damaged.items()}
+        cls.rows = walk.get_writers("a" * 64, {"revision": "a" * 64, "book_token": "a" * 64}, ["a", "b"])
+
+    def test_the_same_requests_change_a_healthy_book(self):
+        expected = {row[0]: row[4] for row in self.rows if row[4] is not walk.NEEDS_MORE}
+        self.assertEqual(set(expected), set(self.healthy))
+        for name, files in expected.items():
+            with self.subTest(name):
+                self.assertEqual(200, self.healthy[name]["status"], self.healthy[name])
+                self.assertLessEqual(files, set(self.healthy[name]["changed"]))
+
+    def test_no_way_in_changes_a_book_with_a_damaged_journal(self):
+        for journal, walked in self.damaged.items():
+            self.assertEqual({row[0] for row in self.rows}, set(walked))
+            for name, answer in walked.items():
+                with self.subTest(journal=journal, name=name):
+                    self.assertEqual([], answer["changed"])
+                    self.assertIn(answer["status"], (409, 500))
+                    self.assertTrue(any(reason in answer["text"] for reason in BOOK_REASONS), answer)
+
+
+class TaskDoorTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        walk.write_book(self.root)
+        for module in (core, app_module):
+            patcher = patch.object(module, "DATA_DIR", str(self.root))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def claim(self, task):
+        claim_id = core.claim_gpu_task(task, cpu_only=task in core.NON_GPU_TASKS)
+        core.release_gpu_task_claim(task, claim_id)
+
+    def test_only_the_named_tasks_start_beside_a_damaged_journal(self):
+        self.assertLessEqual(core.BOOK_INDEPENDENT_TASKS, set(core.process_state))
+        for task in core.process_state:
+            self.claim(task)  # The healthy book refuses none of them.
+        for name, journal in JOURNALS.items():
+            (self.root / books.JOURNAL).write_bytes(journal)
+            for task in core.process_state:
+                with self.subTest(journal=name, task=task):
+                    if task in core.BOOK_INDEPENDENT_TASKS:
+                        self.claim(task)
+                        continue
+                    with self.assertLogs("AlexandriaUI", "WARNING"), self.assertRaises(core.AppError) as refused:
+                        self.claim(task)
+                    self.assertEqual("safety.generation.book_recovery_detail", refused.exception.message_key)
+                    self.assertFalse(core.is_task_running(task))
+            self.assertEqual(journal, (self.root / books.JOURNAL).read_bytes())
+
+    def test_a_task_starts_while_another_change_of_the_book_runs(self):
+        (self.root / books.JOURNAL).write_bytes(b"{}")
+        with patch.object(books, "ensure_book_state", side_effect=TimeoutError):
+            self.claim("audio")
+
+    def test_a_check_that_was_running_does_not_write_after_the_journal_broke(self):
+        manager = ProjectManager(str(self.root))
+        rows = manager.load_chunks()
+
+        def save_results(cosine):
+            results = [{"uid": row["uid"], "score": cosine, "flagged": True, "reference": "clip"} for row in rows]
+            return voice_drift.apply_drift_results(manager, results, 0.45)
+
+        self.assertEqual(3, save_results(0.2))
+        before = walk.get_files(self.root)
+        (self.root / books.JOURNAL).write_bytes(b"{bad")
+        with self.assertRaises(books.BookTransactionError):
+            save_results(0.3)
+        self.assertEqual({**before, books.JOURNAL: b"{bad"}, walk.get_files(self.root))
+
+    def test_every_journal_fault_gets_a_text_and_no_path(self):
+        probe = FastAPI()
+        for kind in (*app_module.BOOK_JOURNAL_FAULTS, ValueError):
+            async def fail(kind=kind):
+                raise kind(f"{self.root} is damaged")
+            probe.add_api_route(f"/{kind.__name__}", fail)
+        probe.exception_handlers.update(app_module.app.exception_handlers)
+        client = TestClient(probe, raise_server_exceptions=False)
+        for kind in app_module.BOOK_JOURNAL_FAULTS:
+            with self.subTest(kind.__name__):
+                with self.assertLogs("AlexandriaUI", "WARNING"):
+                    answer = client.get(f"/{kind.__name__}")
+                self.assertEqual("safety.generation.book_recovery_detail", answer.json()["message_key"])
+                self.assertNotIn(str(self.root), answer.text)
+                self.assertEqual(500 if kind is books.BookTransactionError else 409, answer.status_code)
+        self.assertEqual("Internal Server Error", client.get("/ValueError").text)
+
+
+if __name__ == "__main__":
+    unittest.main()

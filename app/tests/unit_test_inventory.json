@@ -11725,6 +11725,14 @@
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_verify_reports_clear_error_on_unborn_head_or_non_git"
     , "tests.test_issue_3849_whisper_install_recovery.WhisperInstallRecoveryTests.test_work_that_only_git_knows_is_never_taken_for_a_leftover"
   ]
+  , "test_issue_3884_book_write_walk": [
+    "tests.test_issue_3884_book_write_walk.BookWriteWalkTests.test_no_way_in_changes_a_book_with_a_damaged_journal"
+    , "tests.test_issue_3884_book_write_walk.BookWriteWalkTests.test_the_same_requests_change_a_healthy_book"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_a_check_that_was_running_does_not_write_after_the_journal_broke"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_a_task_starts_while_another_change_of_the_book_runs"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_every_journal_fault_gets_a_text_and_no_path"
+    , "tests.test_issue_3884_book_write_walk.TaskDoorTests.test_only_the_named_tasks_start_beside_a_damaged_journal"
+  ]
   , "test_issue_3884_damaged_journal_startup": [
     "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_damaged_active_journal_variants_allow_startup_and_preserve_bytes"
     , "tests.test_issue_3884_damaged_journal_startup.DamagedActiveJournalStartupTests.test_directory_at_journal_path_allows_startup_and_stays_untouched"
