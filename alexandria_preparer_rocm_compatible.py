@@ -3870,8 +3870,19 @@ def main():
             logger.critical(line)
         sys.exit(2)
 
+    def ensure_annotation_model_exists():
+        """Stop before a step of hours if no model can do the last one. With another path, that step runs again."""
+        paths = [path for path in (args.model, args.fallback_model) if path]
+        if args.phase is None and not any(map(os.path.isfile, paths)):
+            refuse(f"--model: this file does not exist: {args.model}")
+
     def ensure_transcription_can_run():
-        """Stop before the first long step if this installation cannot finish the transcription."""
+        """Stop before the first long step if this run cannot finish it, or a step after it."""
+        ensure_annotation_model_exists()
+        if args.fallback_model and not os.path.exists(args.fallback_model):
+            refuse(f"--fallback-model: this file does not exist: {args.fallback_model}")
+        if args.phase is None and args.enrich_with_llm and not os.path.isfile(args.llm_model_path):
+            refuse(f"--llm-model-path: this file does not exist: {args.llm_model_path}")
         problem = (get_missing_speech_model_message(args.lang)
                    or (get_missing_speaker_packages_message() if detect_speakers else None))
         if problem:
@@ -3898,13 +3909,6 @@ def main():
     except ValueError as error:
         parser.error(f"{error} Pass --enrich-speaker-attribution, --enrich-narration-style or --enrich-emotional-tone.")
 
-    # The transcription comes first and can take hours. A corrected path is another setting, so it is not used again.
-    for option, path in (("--model", args.model if needs_annotation_model else None),
-                         ("--fallback-model", args.fallback_model),
-                         ("--llm-model-path", args.llm_model_path if args.enrich_with_llm else None)):
-        if path and not os.path.isfile(path):
-            refuse(f"{option}: this file does not exist: {path}")
-
     # Auto-derive --output filename from --source metadata when the caller left
     # the default (or another generic placeholder). Pinned names pass through.
     needs_metadata = (os.path.basename(args.output) in _NAME_GENERIC_OUTPUTS
@@ -3924,7 +3928,7 @@ def main():
         except (RunStateError, OSError) as error:
             refuse(str(error))
     # --force deletes the old work, so this check comes first. Without it, the work can hold a finished
-    # transcription, which needs neither a speech model nor pyannote.
+    # transcription, which needs no speech model, no pyannote and perhaps no model for the other steps.
     if args.phase == 'asr' or (args.phase is None and args.force):
         ensure_transcription_can_run()
 
@@ -3993,6 +3997,7 @@ def main():
                 logger.error("▶ LLM enrichment requested but --llm-model-path not provided")
                 sys.exit(1)
 
+            ensure_annotation_model_exists()
             # Run enrichment as a subprocess to reuse the same chunking logic
             enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
 

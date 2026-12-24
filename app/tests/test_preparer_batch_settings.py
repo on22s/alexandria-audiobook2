@@ -260,6 +260,8 @@ class PreparerBatchRouteTests(RouteCase):
                 self.assertEqual(output.replace(".zip", "_1.zip"),
                                  self.get_runs([name + ".wav"], SETTINGS, batch=True)[0][0][3])
         self.assertEqual("short.zip", preparer._get_dataset_file_name("short.zip"))
+        for ending in (".zip", ".ZIP", ".zip ", ".zip."):
+            self.assertRegex(preparer._get_dataset_file_name("书" * 60 + ending), r"_[0-9a-f]{8}\.zip\Z")
         self.assertEqual("mine", preparer._get_dataset_file_name("mine"))
         self.assertEqual("", preparer._get_dataset_file_name(""))
 

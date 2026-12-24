@@ -167,6 +167,9 @@ class MissingModelMessageTests(SpeechCase):
         self.assertIn(Path(large).name, message)
         self.assertIsNone(preparer.get_missing_speech_model_message("yue"))
         self.assertEqual(large, preparer.get_whisper_cpp_model("yue-HK"))
+        with patch.dict(os.environ, {"ALEXANDRIA_WHISPER_CPP_MODEL": str(self.models / "ggml-small.bin")}):
+            self.assertIsNone(preparer.get_whisper_cpp_model("yue"))
+            self.assertIn("remove the setting ALEXANDRIA_WHISPER_CPP_MODEL", preparer.get_missing_speech_model_message("yue"))
 
     def test_an_unknown_code_gets_no_download_advice(self):
         for has_model in (False, True):

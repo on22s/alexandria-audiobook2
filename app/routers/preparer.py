@@ -410,7 +410,8 @@ def _get_dataset_file_name(value: str) -> str:
     Without ".zip", the page does not list the dataset, and the user cannot download it.
     """
     name = secure_filename(value)
-    return name + ".zip" if name and value.lower().endswith(".zip") and not name.lower().endswith(".zip") else name
+    is_zip = value.rstrip(". ").lower().endswith(".zip")  # secure_filename() removes these at the end too.
+    return name + ".zip" if name and is_zip and not name.lower().endswith(".zip") else name
 
 
 def _get_unfinished_work_hint() -> str:
