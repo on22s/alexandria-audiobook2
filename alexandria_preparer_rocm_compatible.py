@@ -130,9 +130,9 @@ from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_c
 from alexandria_zip_publication import apply_zip_volume_set
 from alexandria_run_manifest import (
     LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
-    ensure_run_manifest, get_file_identity, get_kept_work_dir, get_run_identity,
-    get_sample_path, is_verified_artifact, mark_artifact_complete, prepare_work_directory,
-    run_phase_with_lock, sync_run_directory, validate_scratch_path, write_json_atomic,
+    ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
+    get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
+    validate_scratch_path, write_json_atomic, get_file_identity,
 )
 import zipfile
 import shutil
@@ -1708,7 +1708,7 @@ def get_resumed_source_cursor(entries, source_state, source_identity, keep_unali
             raise RunStateError(
                 'Legacy source checkpoint has no unique exact source position; '
                 'preserve dataset_temp and recover its source cursor explicitly '
-                'before resuming, or run without --resume to restart annotation')
+                'before resuming, or use --force to start over')
         cursor = matches[0]
         logger.warning('Recovered legacy source cursor from a unique exact saved source span')
     return cursor
@@ -3487,20 +3487,17 @@ def build_phase_command(phase: str, argv: List[str], *, output: Optional[str] = 
     """Forward user arguments while replacing only the internal phase option."""
     forwarded = []
     index = 0
-    has_resume = False
     while index < len(argv):
         arg = argv[index]
         if arg == '--phase':
             index += 2
             continue
-        if arg.startswith('--phase=') or arg == '--force':
+        if arg.startswith('--phase='):
             index += 1
             continue
-        if arg == '--resume':
-            has_resume = True
         forwarded.append(arg)
         index += 1
-    if resume and not has_resume:
+    if resume and '--resume' not in forwarded:
         forwarded.append('--resume')
     if output is not None:
         forwarded.extend(['--output', output])
@@ -3544,9 +3541,10 @@ def main():
                              "from --source (ePub title+author, or filename stem). "
                              "Any other value is used verbatim.")
     parser.add_argument("--resume", action="store_true",
-                        help="Resume from existing dataset_temp/ instead of starting over")
+                        help="Go on with this book's unfinished work, and stop if there is none. Without this "
+                             "option, the run goes on with unfinished work that it finds, or starts from scratch")
     parser.add_argument("--force", action="store_true",
-                        help="Discard unfinished work in dataset_temp/ and any kept work for this audio before starting fresh")
+                        help="Delete this book's unfinished work and start from scratch")
     parser.add_argument("--val-split", type=float, default=0.10,
                         help="Ratio of segments to carve out for validation (default: 0.10)")
     parser.add_argument("--zip-max-files", type=int, default=200,
@@ -3616,8 +3614,6 @@ def main():
 
     if args.skip_annotation:
         parser.error("--skip-annotation is not implemented; omit it and provide --model")
-    if args.resume and args.force:
-        parser.error("--resume and --force cannot be used together")
     if args.alignment_report and (args.phase != 'asr' or not args.source):
         parser.error('--alignment-report requires --phase asr and --source')
     if (args.auto_detect_speakers or args.diarize) and not args.hf_token:
@@ -3653,41 +3649,15 @@ def main():
     try:
         run_lock_fd = acquire_run_lock('dataset_temp')
         run_identity = get_run_identity(args)
-        inherited_lock = (
-            os.environ.get(LOCK_ENV) is not None
-            or os.environ.get(LOCK_HANDLE_ENV) is not None
-        )
-        should_prepare_dir = not inherited_lock and (
-            args.phase in (None, 'asr')
-            or (
-                args.resume
-                and not (Path('dataset_temp') / 'asr_segments.json').exists()
-                and Path(get_kept_work_dir('dataset_temp', args.audio)).is_dir()
-            )
-        )
-        if should_prepare_dir:
-            extra_hints: tuple[Path, ...] = ()
-            cwd_path = Path.cwd().resolve()
-            if cwd_path.name == 'app':
-                extra_hints = (cwd_path.parent / 'dataset_temp',)
-            prep_result = prepare_work_directory(
-                'dataset_temp',
-                args.audio,
-                force=args.force,
-                run_identity=run_identity if isinstance(run_identity, dict) and 'audio' in run_identity else None,
-                lock_fd=run_lock_fd,
-                extra_hint_temp_dirs=extra_hints,
-            )
-            for warning in prep_result.warnings:
-                logger.warning(f"⚠ {warning}")
-            for note in prep_result.notes:
-                logger.info(f"▶ {note}")
-            if prep_result.resume and not args.resume:
-                logger.info(
-                    "▶ Found unfinished work for this audio; resuming automatically "
-                    "(pass --force to discard it and start fresh)."
-                )
-                args.resume = True
+        # Only the first process looks for work. The phases that it starts inherit its lock.
+        if not (os.environ.get(LOCK_ENV) or os.environ.get(LOCK_HANDLE_ENV)):
+            needs_work = args.resume or args.phase in ('enrich', 'annotate')
+            if args.force and needs_work:
+                parser.error('--force starts from scratch; do not use it with --resume, --phase enrich or --phase annotate')
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force)
+            for message in messages:
+                logger.warning(f"⚠ {message}")
+            args.resume = args.resume or found_work
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
     except (RunStateError, OSError) as error:

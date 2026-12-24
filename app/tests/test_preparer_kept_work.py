@@ -1,0 +1,505 @@
+"""Unfinished Preparer work waits, never stops another book, and is found again (#3901).
+
+The batch, the Preparer's main() and the run manifest are the real code. Only the
+three phase processes are replaced, by run_phase() below.
+"""
+import errno
+import hashlib
+import io
+import itertools
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import alexandria_batch_processor as batch
+import alexandria_run_manifest as run_manifest
+from tests.batch_mock_support import adapt_owner_fixture
+from tests.test_preparer_run_state import preparer
+
+GOOD, EARLY, LATE = "ends well", "fails before the transcription", "fails after the transcription"
+
+
+class KeptWorkCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.model = self.root / "model.gguf"
+        self.model.write_bytes(b"GGUF")
+        self.one, self.two, self.three = (self.make_book(name) for name in ("one", "two", "three"))
+        self.project = self.root / "project"
+        (self.project / "app").mkdir(parents=True)
+        adapt_owner_fixture(self)
+        for target, name, value in (
+                (run_manifest, "START_FOLDERS", (self.project, self.project / "app")),
+                (preparer, "LLAMA_CPP_AVAILABLE", True),
+                (preparer, "ensure_preparer_logging", lambda *a, **k: "fixture.log"),
+                (preparer, "run_phase_with_lock", self.run_phase),
+                (batch, "start_owned_subprocess", self.start_child)):
+            replaced = patch.object(target, name, value)
+            replaced.start()
+            self.addCleanup(replaced.stop)
+        self.outcome, self.phases, self.log = GOOD, [], ""
+        self.folder = self.make_folder()
+        self.addCleanup(os.chdir, os.getcwd())
+
+    def make_book(self, name, content=None):
+        path = self.root / f"{name}.wav"
+        path.write_bytes((content or name).encode())
+        return path
+
+    def make_folder(self):
+        return Path(tempfile.mkdtemp(dir=self.root))
+
+    def run_phase(self, command, _descriptor):
+        """Do what the real phase leaves on disk."""
+        phase, resume = command[command.index("--phase") + 1], "--resume" in command
+        self.phases.append((phase, resume))
+        if self.outcome == EARLY:
+            return SimpleNamespace(returncode=1)
+        work = Path("dataset_temp")
+        if phase == "asr":
+            transcript = work / "asr_segments.json"
+            transcript.write_text('{"detected_lang": "en", "word_segments": []}', encoding="utf-8")
+            (work / "audio_24k_scratch.wav").write_bytes(b"scratch")
+            identity = run_manifest.get_manifest(work)["identity"]
+            run_manifest.mark_artifact_complete(work, identity, "asr", transcript)
+        elif self.outcome == LATE:
+            if not resume:
+                (work / "sample_0000.wav").write_bytes(b"new clip")
+            return SimpleNamespace(returncode=1)
+        else:
+            with zipfile.ZipFile(command[-1], "w") as archive:
+                archive.writestr("metadata.jsonl", '{"audio_filepath":"train/clip.wav"}\n')
+                archive.writestr("train/clip.wav", b"clip")
+        return SimpleNamespace(returncode=0)
+
+    def run_preparer(self, arguments, outcome=GOOD, folder=None):
+        """Run the Preparer's main() and return its exit code. self.log has what the user reads."""
+        self.outcome, self.phases = outcome, []
+        locks, acquire, errors = [], preparer.acquire_run_lock, io.StringIO()
+
+        def own_lock(path):
+            locks.append(acquire(path))
+            return locks[-1]
+
+        previous = os.getcwd()
+        os.chdir(folder or self.folder)
+        try:
+            with patch.object(sys, "argv", ["preparer", *map(str, arguments)]), patch("sys.stderr", errors), \
+                    patch.object(preparer, "acquire_run_lock", own_lock), \
+                    self.assertLogs("alexandria", "INFO") as logs, self.assertRaises(SystemExit) as stopped:
+                preparer.logger.info("start")
+                preparer.main()
+        finally:
+            os.chdir(previous)
+            for descriptor in locks:
+                os.close(descriptor)
+        self.log = "\n".join(logs.output) + errors.getvalue()
+        return stopped.exception.code
+
+    def run_alone(self, audio, *options, outcome=GOOD, folder=None):
+        return self.run_preparer(["--audio", audio, "--model", self.model, *options], outcome, folder)
+
+    def start_child(self, command, **_options):
+        code = self.run_preparer(command[3:], self.outcome)
+        return SimpleNamespace(pid=99999999, stdout=io.StringIO(self.log), returncode=code,
+                               poll=lambda: code, wait=lambda **_: code)
+
+    def run_batch(self, audio, outcome=GOOD, *, force=False):
+        self.outcome = outcome
+        processor = batch.BatchProcessor(str(self.model), force=force, skip_disk_check=True)
+        previous = os.getcwd()
+        os.chdir(self.folder)
+        try:
+            with patch("sys.stdout", io.StringIO()), self.assertLogs(batch.logger):
+                processor.process_file(str(audio), 1, 1)
+        finally:
+            os.chdir(previous)
+        return bool(processor.results["succeeded"])
+
+    def get_kept(self, audio, folder=None):
+        digest = hashlib.sha256(audio.read_bytes()).hexdigest()[:12]
+        return (folder or self.folder) / f"dataset_temp_kept_{digest}"
+
+    def get_clips(self, folder=None):
+        return {path.read_bytes().decode() for path in (folder or self.folder).glob("dataset_temp*/sample_0000.wav")}
+
+    def stop_book(self, audio, mark, *options, folder=None):
+        """Leave the unfinished work of a book, with one clip that the test can recognise."""
+        self.run_alone(audio, *options, outcome=LATE, folder=folder)
+        ((folder or self.folder) / "dataset_temp/sample_0000.wav").write_bytes(mark.encode())
+
+
+class KeptWorkTableTests(KeptWorkCase):
+    """Every state of dataset_temp x of this book's kept folder x --force x how the book ends."""
+
+    RUN = ("empty", "own", "own, other settings", "other book", "no owner", "linked", "in use", "unreadable")
+    KEPT = ("none", "empty", "work", "other settings", "unreadable")
+
+    def setUp(self):
+        super().setUp()
+        no_sync = patch.object(os, "fsync")  # It is most of the time of this test, and no cell cuts the power.
+        no_sync.start()
+        self.addCleanup(no_sync.stop)
+
+    def make_templates(self):
+        templates = {}
+        for state, audio, options in (("own", self.one, ()), ("own, other settings", self.one, ("--min-snr", "3")),
+                                      ("other book", self.two, ())):
+            self.folder = self.make_folder()
+            self.stop_book(audio, "x", *options)
+            templates[state] = self.folder / "dataset_temp"
+        return templates
+
+    def place(self, template, target, mark):
+        shutil.copytree(template, target)
+        (target / "sample_0000.wav").write_bytes(mark.encode())
+        return mark
+
+    def test_every_state(self):
+        templates = self.make_templates()
+        real_listdir, real_is_link = os.listdir, run_manifest.is_link_or_junction
+        cells = 0
+        for run, kept, force, outcome in itertools.product(self.RUN, self.KEPT, (False, True), (GOOD, EARLY, LATE)):
+            cells += 1
+            with self.subTest(dataset_temp=run, kept=kept, force=force, outcome=outcome):
+                self.folder = self.make_folder()
+                work, kept_one = self.folder / "dataset_temp", self.get_kept(self.one)
+                unreadable, same, own, others = set(), [], [], []
+                if run == "empty":
+                    work.mkdir()
+                elif run in ("no owner", "unreadable"):
+                    work.mkdir()
+                    (work / "sample_0000.wav").write_text("in run folder")
+                    others.append("in run folder")
+                    if run == "unreadable":
+                        unreadable.add(os.stat(work).st_ino)
+                else:
+                    state = {"linked": "other book", "in use": "own"}.get(run, run)
+                    self.place(templates[state], work, "in run folder")
+                    {"own": same, "own, other settings": own}.get(state, others).append("in run folder")
+                if kept == "empty":
+                    kept_one.mkdir()
+                elif kept != "none":
+                    self.place(templates["own, other settings" if kept == "other settings" else "own"],
+                               kept_one, "in kept folder")
+                    {"work": same, "other settings": own}.get(kept, others).append("in kept folder")
+                    if kept == "unreadable":
+                        unreadable.add(os.stat(kept_one).st_ino)
+                before = {*same, *own, *others}
+
+                def listdir(path="."):
+                    if not isinstance(path, int) and os.stat(path).st_ino in unreadable:
+                        raise PermissionError(errno.EACCES, "denied", str(path))
+                    return real_listdir(path)
+
+                def is_link(path):
+                    return (run == "linked" and os.path.abspath(path) == str(work)) or real_is_link(path)
+
+                lock = run_manifest.acquire_run_lock(work) if run == "in use" else None
+                with patch.object(os, "listdir", listdir), patch.object(run_manifest, "is_link_or_junction", is_link):
+                    finished = self.run_batch(self.one, outcome, force=force)
+                    log, phases, after = self.log, self.phases, self.get_clips()
+                    if lock is not None:
+                        os.close(lock)
+                    if run in ("linked", "in use"):
+                        # The only two states that stop a run. Nothing moves, unless --force names this book's work.
+                        self.assertEqual((False, []), (finished, phases))
+                        self.assertIn("is a link" if run == "linked" else "Another preparer run", log)
+                        deleted = {"in kept folder"} if run == "linked" and force and kept in ("work", "other settings") else set()
+                        self.assertEqual(before - deleted, after)
+                        self.assertEqual(run == "in use", self.run_batch(self.three))
+                        continue
+                    if force or not same:
+                        expected = [("asr", False)] + [("annotate", False)] * (outcome != EARLY)
+                        waiting = {*others} if force else {*others, *own}
+                        used = {"new clip"} if outcome == LATE else set()
+                    else:
+                        mine = "in run folder" if run == "own" else "in kept folder"
+                        expected, waiting = [("annotate", True)], before - {mine}
+                        used = {mine} if outcome != GOOD else set()
+                        self.assertIn("Found unfinished work of this book", log)
+                    self.assertEqual(expected, phases)
+                    self.assertEqual(outcome == GOOD, finished)
+                    self.assertEqual(waiting | used, after)
+                    folders = [path.parent for path in self.folder.glob("dataset_temp_kept_*/sample_0000.wav")]
+                    for folder in folders:
+                        # Work that this run does not use is named with its place.
+                        self.assertIn(str(folder), log)
+                    if folders:
+                        self.assertIn("MB in", log)
+                        self.assertIn("You can delete the folders of books that you don't need.", log)
+                    if kept == "unreadable":
+                        self.assertIn("its record cannot be read", log)
+                    if force and (same or own):
+                        self.assertIn("--force: deleted the unfinished work of this book", log)
+                    # Whatever happened, the next book is made, and this book still finds its work.
+                    self.assertTrue(self.run_batch(self.three), self.log)
+                    self.assertEqual(waiting | used, self.get_clips())
+                    self.assertTrue(self.run_batch(self.one), self.log)
+                    left = self.get_clips()
+                    self.assertEqual([("annotate", True)] if used or (same and force is False and waiting & {*same})
+                                     else [("asr", False), ("annotate", False)], self.phases)
+                    self.assertTrue({*others} <= left)
+                shutil.rmtree(self.folder)
+        self.assertEqual(240, cells)
+
+
+class KeptWorkTests(KeptWorkCase):
+    def test_batch_leaves_the_decision_to_the_preparer(self):
+        for force in (False, True):
+            with self.subTest(force=force), patch.object(batch, "start_owned_subprocess", side_effect=OSError("stop")) as start:
+                self.run_batch(self.one, force=force)
+                command = start.call_args.args[0]
+                self.assertEqual((force, False), ("--force" in command, "--resume" in command))
+
+    def test_a_renamed_or_copied_book_keeps_its_work_and_an_edited_book_starts_again(self):
+        self.stop_book(self.one, "clip of one")
+        renamed = self.one.rename(self.root / "Renamed Book.wav")
+        self.run_alone(self.two)
+        self.assertEqual({"clip of one"}, self.get_clips())
+        self.assertEqual(0, self.run_alone(renamed, "--output", "another name.zip"))
+        self.assertEqual([("annotate", True)], self.phases)
+
+        self.stop_book(self.two, "clip of two")
+        copy = self.make_book("copy of two", content="two")
+        self.assertTrue(self.run_batch(copy))
+        self.assertEqual([("annotate", True)], self.phases)
+
+        self.stop_book(self.two, "before the edit")
+        self.two.write_bytes(b"two, edited")
+        self.assertTrue(self.run_batch(self.two))
+        self.assertEqual("asr", self.phases[0][0])
+        self.assertEqual({"before the edit"}, self.get_clips())
+        self.two.write_bytes(b"two")
+        self.assertTrue(self.run_batch(self.two))
+        self.assertEqual([("annotate", True)], self.phases)
+
+    def test_run_changes_name_every_input_and_setting_but_not_names_and_places(self):
+        def identity(audio="a", source="s", place="/x", **options):
+            return {"audio": {"path": f"{place}/a.wav", "sha256": audio},
+                    "source": source and {"path": f"{place}/s.txt", "sha256": source},
+                    "options": {"min_snr": 15, "output": "a.zip", **options}}
+        self.assertEqual([], run_manifest.get_run_changes(identity(), identity(place="D:\\y", output="b.zip")))
+        for changed, expected in ((identity(audio="b"), ["audio"]), (identity(source=None), ["source"]),
+                                  (identity(source="t", min_snr=3), ["min_snr", "source"]),
+                                  (identity(new_option=1), ["new_option"]), (None, ["identity"]), ("x", ["identity"])):
+            self.assertEqual(expected, run_manifest.get_run_changes(changed, identity()))
+            self.assertEqual(expected, run_manifest.get_run_changes(identity(), changed))
+
+    def test_several_folders_of_one_book_get_their_own_names_and_the_right_one_goes_on(self):
+        for snr in ("1", "2", "3"):
+            self.stop_book(self.one, f"snr {snr}", "--min-snr", snr)
+        self.run_alone(self.two)
+        self.assertEqual({"snr 1", "snr 2", "snr 3"}, self.get_clips())
+        self.assertEqual(1, self.run_alone(self.one, "--min-snr", "2", outcome=LATE))
+        self.assertEqual(b"snr 2", (self.folder / "dataset_temp/sample_0000.wav").read_bytes())
+        self.assertIn("with other settings (min_snr)", self.log)
+        self.assertEqual({"snr 1", "snr 2", "snr 3"}, self.get_clips())
+
+    def test_page_and_command_line_find_each_others_work(self):
+        page = self.project / "app"
+        for start, other in ((self.project, page), (page, self.project)):
+            with self.subTest(start=start.name):
+                self.stop_book(self.one, "clip of one", folder=start)
+                self.run_alone(self.one, "--min-snr", "3", folder=other)
+                self.assertEqual("asr", self.phases[0][0])
+                self.assertIn(f"Not used: {start / 'dataset_temp'} holds unfinished work of this book", self.log)
+                self.assertIn("(min_snr)", self.log)
+                self.stop_book(self.two, "clip of two", folder=start)  # now the work of one waits beside it
+                self.assertEqual(0, self.run_alone(self.one, folder=other))
+                self.assertEqual([("annotate", True)], self.phases)
+                self.assertEqual({"clip of two"}, self.get_clips(start))
+                lock = run_manifest.acquire_run_lock(start / "dataset_temp")
+                try:
+                    self.run_alone(self.two, folder=other)  # a run uses that folder now
+                finally:
+                    os.close(lock)
+                self.assertEqual("asr", self.phases[0][0])
+                self.assertEqual({"clip of two"}, self.get_clips(start))
+                self.run_alone(self.two, "--force", folder=other)
+                self.assertEqual(set(), self.get_clips(start) | self.get_clips(other))
+
+    def test_a_stop_between_two_moves_loses_nothing(self):
+        real_rename = os.rename
+        for stop_at in (1, 2):
+            for before in (True, False):
+                with self.subTest(stop_at=stop_at, before=before):
+                    self.folder = self.make_folder()
+                    self.stop_book(self.two, "clip of two")
+                    self.stop_book(self.one, "clip of one")
+                    calls = []
+
+                    def rename(source, target):
+                        calls.append(target)
+                        if len(calls) == stop_at and before:
+                            raise SystemExit("power cut")
+                        real_rename(source, target)
+                        if len(calls) == stop_at:
+                            raise SystemExit("power cut")
+
+                    with patch.object(os, "rename", rename):
+                        self.assertEqual("power cut", self.run_alone(self.two))
+                    self.assertEqual({"clip of one", "clip of two"}, self.get_clips())
+                    for audio in (self.two, self.one):
+                        self.assertEqual(0, self.run_alone(audio))
+                        self.assertEqual([("annotate", True)], self.phases)
+
+    def test_a_folder_that_cannot_move_stops_the_run_and_stays(self):
+        for error in (PermissionError(errno.EACCES, "open in another program"), OSError(errno.EXDEV, "another drive")):
+            with self.subTest(error=error):
+                self.folder = self.make_folder()
+                self.stop_book(self.one, "clip of one")
+                with patch.object(os, "rename", side_effect=error):
+                    self.assertEqual(2, self.run_alone(self.two))
+                self.assertIn(error.strerror, self.log)
+                self.assertIn(str(self.folder / "dataset_temp"), self.log)
+                self.assertEqual([], self.phases)
+                self.assertEqual({"clip of one"}, self.get_clips())
+
+    def test_a_real_symlink_is_refused_before_anything_is_deleted(self):
+        self.stop_book(self.one, "clip of one")
+        target = (self.folder / "dataset_temp").rename(self.folder / "elsewhere")
+        try:
+            (self.folder / "dataset_temp").symlink_to(target, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"symlinks are not permitted here: {error}")
+        for options in ((), ("--force",)):
+            self.assertEqual(2, self.run_alone(self.one, *options))
+            self.assertIn("must not be a symlink", self.log)
+            self.assertEqual(b"clip of one", (target / "sample_0000.wav").read_bytes())
+
+    def test_resume_without_own_work_moves_nothing(self):
+        self.stop_book(self.one, "clip of one")
+        self.assertEqual(2, self.run_alone(self.two, "--resume"))
+        self.assertIn("changed (audio)", self.log)
+        self.assertEqual(b"clip of one", (self.folder / "dataset_temp/sample_0000.wav").read_bytes())
+        self.run_alone(self.two, outcome=EARLY)
+        self.assertEqual(0, self.run_alone(self.one, "--resume"))
+        self.assertEqual([("annotate", True)], self.phases)
+
+    def test_force_needs_a_start_from_scratch(self):
+        self.stop_book(self.one, "clip of one")
+        for options in (("--resume",), ("--phase", "annotate"), ("--phase", "enrich")):
+            self.assertEqual(2, self.run_alone(self.one, "--force", *options))
+            self.assertIn("--force starts from scratch", self.log)
+            self.assertEqual({"clip of one"}, self.get_clips())
+
+    def test_annotation_started_alone_goes_on_with_its_clips(self):
+        self.stop_book(self.one, "clip of one")
+        self.run_alone(self.two, outcome=EARLY)
+
+        def annotate(*_args, resume, **_options):
+            self.assertTrue(resume)
+            self.assertEqual({"clip of one"}, self.get_clips())
+            raise SystemExit("annotated")
+        with patch.object(preparer, "annotate_chunks", annotate), patch.object(preparer, "_wav_overflow_info", return_value=(True, 1, 0)), \
+                patch.object(preparer, "_ffmpeg_decode_to_wav", lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
+            self.assertEqual("annotated", self.run_alone(self.one, "--phase", "annotate"))
+
+    def test_leftovers_that_are_no_work_do_not_stop_a_kept_book(self):
+        self.stop_book(self.one, "clip of one")
+        self.run_alone(self.two, outcome=EARLY)
+        work = self.folder / "dataset_temp"
+        for name in ("alexandria_asr_x1", "alexandria_diarization_prefix_x2"):
+            (work / name).mkdir()
+            (work / name / "audio.f32").write_bytes(b"decoded")
+        (work / "rejected_chunks.jsonl").write_text("{}\n")
+        (work / "my notes.txt").write_text("mine")
+        self.assertEqual(0, self.run_alone(self.one))
+        self.assertEqual([("annotate", True)], self.phases)
+        left = [path.relative_to(self.folder).as_posix() for path in self.folder.glob("dataset_temp*/**/*") if path.is_file()]
+        self.assertEqual(["dataset_temp_kept_unknown/my notes.txt"], left)
+
+    def test_a_pre_scan_leaves_no_kept_folders(self):
+        identity = {"audio": {"path": "a", "sha256": "abc"}, "source": None, "options": {"alignment_report": "r.json"}}
+        work = self.folder / "dataset_temp"
+        for report, expected in (("r.json", None), (None, "a")):
+            identity["options"]["alignment_report"] = report
+            run_manifest.ensure_run_manifest(work, identity, fresh=True)
+            (work / "asr_segments.json").write_text("{}")
+            saved = run_manifest.get_saved_work(work)
+            self.assertEqual(expected, saved and saved.get_label())
+
+    def test_what_counts_as_work(self):
+        work = self.folder / "dataset_temp"
+        manifests = (None, "", "[]", '{"identity": "x", "artifacts": {}}', '{"identity": {"audio": {"path": "a"}}, "artifacts": {}}',
+                     '{"identity": {"audio": {"sha256": "../../x"}}, "artifacts": {}}', '{"identity": {"audio"')
+        for name, text in itertools.product(("metadata.jsonl", "sample_00012.wav", "asr_segments.json", "enriched_segments.json",
+                                             "diarization.json", "audio_24k_scratch.wav", "notes.txt"), manifests):
+            with self.subTest(name=name, manifest=text):
+                shutil.rmtree(work, ignore_errors=True)
+                work.mkdir()
+                (work / name).write_text("{}")
+                if text is not None:
+                    (work / run_manifest.MANIFEST_NAME).write_text(text)
+                saved = run_manifest.get_saved_work(work)
+                is_work = name in ("metadata.jsonl", "sample_00012.wav", "asr_segments.json", "enriched_segments.json")
+                self.assertEqual(is_work, saved is not None)
+                self.assertTrue(saved is None or saved.identity is None)
+        for artifact in ("asr", "enriched", "scratch"):  # the finished transcription can be outside the folder
+            (work / run_manifest.MANIFEST_NAME).write_text(json.dumps(
+                {"identity": {"audio": {"path": "a", "sha256": "abc"}}, "artifacts": {artifact: {}}}))
+            self.assertEqual(artifact != "scratch", run_manifest.get_saved_work(work) is not None)
+        self.assertIsNone(run_manifest.get_saved_work(self.folder / "missing"))
+
+    def test_a_kept_folder_drops_only_the_file_that_can_be_made_again(self):
+        self.stop_book(self.one, "clip of one")
+        self.assertTrue((self.folder / "dataset_temp/audio_24k_scratch.wav").is_file())
+        self.run_alone(self.two)
+        self.assertEqual({"sample_0000.wav", "asr_segments.json", run_manifest.MANIFEST_NAME},
+                         {path.name for path in self.get_kept(self.one).iterdir()})
+
+    def test_batch_says_how_much_space_unfinished_work_uses(self):
+        self.stop_book(self.one, "clip of one")
+        self.stop_book(self.two, "clip of two")
+        (self.get_kept(self.one) / "sample_0001.wav").write_bytes(bytes(3 * 1024 ** 2))
+        processor = batch.BatchProcessor(str(self.model))
+        os.chdir(self.folder)
+        with self.assertLogs(batch.logger, "WARNING") as end, patch.object(batch, "save_batch_receipt"):
+            processor.print_summary()
+        with self.assertLogs(batch.logger, "WARNING") as refusal, patch.object(batch, "check_disk_space", return_value=False), \
+                patch.object(batch, "get_audio_duration_seconds", return_value=60):
+            self.assertFalse(processor.ensure_disk_space(str(self.three), 1))
+        for logs in (end, refusal):
+            text = "\n".join(logs.output)
+            self.assertIn("Unfinished work uses 5 MB of disk space", text)
+            self.assertIn(f"4 MB in {self.get_kept(self.one)}: {self.one}", text)
+            self.assertIn(f"1 MB in {self.folder / 'dataset_temp'}: {self.two}", text)
+            self.assertIn("You can delete the folders of books that you don't need.", text)
+        shutil.rmtree(self.folder / "dataset_temp")
+        shutil.rmtree(self.get_kept(self.one))
+        self.assertEqual([], run_manifest.get_unfinished_work_lines(self.folder / "dataset_temp"))
+
+    def test_page_says_how_much_space_unfinished_work_uses(self):
+        from routers import preparer as page
+        with patch.multiple(page, BASE_DIR=str(self.project / "app"), ROOT_DIR=str(self.project)):
+            self.assertEqual("", page._get_unfinished_work_hint())
+            self.stop_book(self.one, "clip of one", folder=self.project)
+            self.stop_book(self.two, "clip of two", folder=self.project / "app")
+            hint = page._get_unfinished_work_hint()
+            self.assertIn("uses 2 MB", hint)
+            self.assertIn("You can delete the folders", hint)
+            self.assertNotIn(str(self.root), hint)
+
+    def test_git_and_docker_ignore_kept_folders(self):
+        self.assertIn("dataset_temp_kept_*/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+        docker = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("app/dataset_temp/", docker)
+        self.assertIn("app/dataset_temp_kept_*/", docker)
+
+
+if __name__ == "__main__":
+    unittest.main()
