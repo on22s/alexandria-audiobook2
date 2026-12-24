@@ -91,12 +91,12 @@ Compare ツールは次の処理を行います。
 プレーンテキストのソースには追加のパッケージは不要です。EPUB の対応には次が必要です。
 
 ```bash
-uv pip install ebooklib beautifulsoup4
+uv pip install ebooklib beautifulsoup4 selectolax==1.0.2
 # or
-pip install ebooklib beautifulsoup4
+pip install ebooklib beautifulsoup4 selectolax==1.0.2
 ```
 
-Compare スクリプトは、ソースの読み込み、あいまいな整列、固有名詞の語彙のために `alexandria_alignment.py`（同じディレクトリーにある兄弟モジュール）も import します。2 つのファイルは隣り合ったままにしてください。
+Compare スクリプトは、ソースの読み込み、あいまいな整列、固有名詞の語彙のために `alexandria_alignment.py`（同じディレクトリーにある兄弟モジュール）も import します。EPUB を読み込むときは、同じディレクトリーの `epub_html5.py` も使います。3 つのファイルは隣り合ったままにしてください。
 
 ## Preparer で `--source` を使いましたか？
 

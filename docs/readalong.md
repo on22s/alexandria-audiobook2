@@ -138,6 +138,14 @@ snapshot separately guards the original TXT identity.
   `<h:title>` is an unknown element there and its text is read. The exported
   chapter is XHTML, so it gets the letter case that HTML5 gives SVG and MathML names,
   such as `viewBox` (#3655).
+- `epub_html5.py` converts a `text/html` chapter to XHTML before script extraction,
+  `load_epub`, and read-along read it, so they agree on badly nested tags (#3756, #3758).
+  XHTML matches the names in a stylesheet by case, and HTML doesn't. The export therefore
+  writes the tag and attribute names in selectors in small letters. It changes a copy of
+  a linked stylesheet, because other chapters can use the original (#3651). If the script
+  doesn't fit the converted chapters, the export reads the book again without the
+  conversion, so a script from an older version of the app still exports. For a chapter
+  that isn't converted, see `epub-extraction-report.md`.
 - A TOC title that script extraction inserted (the chapter body has no
   heading matching it) is spoken but has no element to highlight: when the
   text at that point fails to match and the chunk there is exactly that

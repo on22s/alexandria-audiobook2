@@ -87,6 +87,13 @@ own rule since #3304. Script extraction, read-aloud and `load_epub` share it:
   word. Read-aloud follows the XML nesting instead. It refuses the export when its text
   and the script differ.
 
+A chapter with an HTML media type first goes to `selectolax` (#3756), which nests the
+elements the way a browser does. `epub_html5.py` writes its result as XHTML, and script
+extraction, `load_epub`, and read-aloud all read that XHTML. The app compares the result
+with the rules above. If a letter or a digit that they keep is missing, the app reads the
+chapter by the rules above instead. It does the same if `selectolax` isn't installed or
+fails. The import result and the log then name the reason.
+
 The report counts the hidden elements of these media types in the same `hidden_content`
 row. When all text of a book is hidden, `load_epub` refuses it with the same message as
 for XHTML.

@@ -87,12 +87,12 @@ cd ~/.pinokio/api/alexandria-audiobook.git
 
 纯文本源不需要额外安装任何包。支持 EPUB 需要：
 ```bash
-uv pip install ebooklib beautifulsoup4
+uv pip install ebooklib beautifulsoup4 selectolax==1.0.2
 # or
-pip install ebooklib beautifulsoup4
+pip install ebooklib beautifulsoup4 selectolax==1.0.2
 ```
 
-对比脚本还会 import `alexandria_alignment.py`（同目录下的兄弟模块），用于源文加载、模糊对齐和专有名词词表。两个文件必须放在一起。
+对比脚本还会 import `alexandria_alignment.py`（同目录下的兄弟模块），用于源文加载、模糊对齐和专有名词词表。读取 EPUB 时还会用到同目录下的 `epub_html5.py`。这三个文件必须放在一起。
 
 ## 你在 Preparer 里用过 `--source` 吗？
 

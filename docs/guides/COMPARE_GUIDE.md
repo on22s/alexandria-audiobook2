@@ -88,14 +88,15 @@ The compare tool:
 
 Plain text sources need no extra packages. EPUB support requires:
 ```bash
-uv pip install ebooklib beautifulsoup4
+uv pip install ebooklib beautifulsoup4 selectolax==1.0.2
 # or
-pip install ebooklib beautifulsoup4
+pip install ebooklib beautifulsoup4 selectolax==1.0.2
 ```
 
 The compare script also imports `alexandria_alignment.py` (a sibling module
 in the same directory) for source loading, fuzzy alignment, and the
-proper-noun lexicon. Both files must stay next to each other.
+proper-noun lexicon. To read an EPUB, it also uses `epub_html5.py` from the same
+directory. Keep the three files next to each other.
 
 ## Did you use `--source` in the preparer?
 
