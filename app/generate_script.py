@@ -304,9 +304,15 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
             extra_locks=[checkpoint_path])
         print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         return
-    atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
-    save_generation_quality_manifest(output_path, get_completed_quality_manifest(
-        manifest, input_sha256, get_file_sha256(output_path)))
+    try:
+        atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
+    except RecursionError as exc:
+        raise ValueError('Generation output entries exceed maximum JSON nesting depth') from exc
+    try:
+        save_generation_quality_manifest(output_path, get_completed_quality_manifest(
+            manifest, input_sha256, get_file_sha256(output_path)))
+    except RecursionError as exc:
+        raise ValueError('Generation quality manifest exceeds maximum JSON nesting depth') from exc
 
 
 def print_pronunciation_rule_losses(losses):
@@ -490,6 +496,8 @@ def clean_json_string(text):
         # Escape literal newlines/tabs inside JSON strings (common LLM issue).
         return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', fix_control_chars, value)
 
+    recursion_abort = object()
+
     def parse_array_span(value):
         # Judge the span the same way the final payload is parsed: control
         # characters inside strings are escaped below, so a reply that only
@@ -498,7 +506,7 @@ def clean_json_string(text):
         try:
             parsed = json.loads(value)
         except RecursionError:
-            return None
+            return recursion_abort
         except json.JSONDecodeError:
             parsed = repair_json_array(value)
         return parsed if isinstance(parsed, list) else None
@@ -538,7 +546,8 @@ def clean_json_string(text):
     # skip it and the prose around it (#2336). Only arrays that hold objects
     # can make the reply ambiguous.
     def holds_answer_objects(value):
-        return value is not None and any(isinstance(item, dict) for item in value)
+        return (value is not None and value is not recursion_abort
+                and any(isinstance(item, dict) for item in value))
 
     while not holds_answer_objects(parse_array_span(span)):
         next_start = text.find('[', start + len(span))
@@ -563,6 +572,8 @@ def clean_json_string(text):
                 break
             return None
         next_value = parse_array_span(next_span)
+        if next_value is recursion_abort:
+            return None
         if next_value is None:
             if re.match(r'^\[\s*\{', next_span):
                 return None
@@ -576,7 +587,7 @@ def clean_json_string(text):
 
     if len(spans) > 1:
         parsed_spans = [parse_array_span(item) for item in spans]
-        if any(item is None for item in parsed_spans):
+        if any(item is None or item is recursion_abort for item in parsed_spans):
             parsed_spans = []
         for left_entries, right_entries in itertools.pairwise(parsed_spans):
             overlap = _get_boundary_overlap(left_entries, right_entries)
@@ -1250,14 +1261,55 @@ def classify_length_finish(content, reasoning_tokens, already_escalated):
 
 def redact_recovery_value(value, key=None):
     """Copy recovery data while removing values that are likely credentials."""
-    if key and any(token in key.lower() for token in ("api_key", "apikey", "token", "secret", "password", "authorization")):
+    def _is_sensitive(item_key):
+        return bool(item_key and any(
+            token in item_key.lower()
+            for token in ("api_key", "apikey", "token", "secret", "password", "authorization")
+        ))
+
+    if _is_sensitive(key):
         return "[REDACTED]"
-    if isinstance(value, dict):
-        return {item_key: redact_recovery_value(item_value, item_key)
-                for item_key, item_value in value.items()}
-    if isinstance(value, list):
-        return [redact_recovery_value(item) for item in value]
-    return value
+    if not isinstance(value, (dict, list)):
+        return value
+
+    def _new_container(item):
+        return {} if isinstance(item, dict) else []
+
+    def _frame(item, target):
+        children = (list(item.items()) if isinstance(item, dict)
+                    else [(None, entry) for entry in item])
+        return [item, target, children, 0]
+
+    # Explicit stack avoids RecursionError on deep extra_body dicts/lists on
+    # both Python 3.10 and Python 3.14; active-ancestor ids handle cycles while
+    # still copying shared non-cyclic references normally.
+    root = _new_container(value)
+    active = {id(value)}
+    stack = [_frame(value, root)]
+    while stack:
+        source, target, children, index = stack[-1]
+        if index >= len(children):
+            active.remove(id(source))
+            stack.pop()
+            continue
+        stack[-1][3] = index + 1
+        child_key, child_value = children[index]
+        if isinstance(source, dict) and _is_sensitive(child_key):
+            out = "[REDACTED]"
+        elif isinstance(child_value, (dict, list)):
+            if id(child_value) in active:
+                out = "[CIRCULAR]"
+            else:
+                out = _new_container(child_value)
+                active.add(id(child_value))
+                stack.append(_frame(child_value, out))
+        else:
+            out = child_value
+        if isinstance(target, dict):
+            target[child_key] = out
+        else:
+            target.append(out)
+    return root
 
 
 def get_response_format(params, client, *, portable=True):
@@ -2411,7 +2463,9 @@ def call_llm_for_object(client, model_name, sys_prompt, user_prompt, params,
     def parse(payload):
         try:
             parsed = json.loads(payload)
-        except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
+        except RecursionError:
+            return None
+        except (TypeError, ValueError, json.JSONDecodeError):
             return {}
         return parsed if isinstance(parsed, dict) else {}
 

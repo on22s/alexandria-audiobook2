@@ -9956,6 +9956,7 @@
     , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_get_generation_fingerprint_maps_recursion_error_to_value_error"
     , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_get_transform_metadata_rejects_deep_structures_with_value_error"
     , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_publish_completed_generation_maps_recursion_error_to_value_error"
+    , "tests.test_generate_script_json_safety.TransformMetadataAndHelpersRecursionSafetyTests.test_redact_recovery_value_handles_deep_shared_and_cyclic_structures"
   ]
   , "test_generate_script_timeout": [
     "tests.test_generate_script_timeout.LlmClientTimeoutTest.test_every_caller_shares_one_definition_of_how_long_is_too_long"

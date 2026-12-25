@@ -122,6 +122,13 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
                 if _loads_raises_recursion_error(deep_obj_in_array):
                     self.assertIsNone(gs.clean_json_string(valid_then_deep_obj))
 
+                # Trailing deep nested array must return None rather than being dropped.
+                valid_then_deep_array = (
+                    '[{"speaker":"ALICE","text":"Hello."}]'
+                    + "[[" + deep_array + "]]")
+                if _loads_raises_recursion_error("[[" + deep_array + "]]"):
+                    self.assertIsNone(gs.clean_json_string(valid_then_deep_array))
+
     def test_extract_valid_json_objects_and_salvage_handle_deep_objects(self):
         for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
             with self.subTest(depth=depth):
@@ -358,6 +365,91 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
         self.assertEqual({"speaker": "ALICE", "tone": "warm"}, result)
         self.assertEqual(2, client.calls)
 
+        # Without validate_object, parse() RecursionError must retry rather than accept {}.
+        load_calls["count"] = 0
+        with tempfile.TemporaryDirectory(prefix="aa2_gs_obj_parse_noval_") as tmp_dir, \
+                patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
+                patch.object(json, "loads", side_effect=fail_second_loads), \
+                contextlib.redirect_stdout(io.StringIO()):
+            client = _SequenceClient([valid_reply, valid_reply])
+            result = gs.call_llm_for_object(
+                client, "synthetic-model", "sys", "usr", gs.LLMGenParams(),
+                label="OBJ 1/1", max_retries=1)
+        self.assertEqual({"speaker": "ALICE", "tone": "warm"}, result)
+        self.assertEqual(2, client.calls)
+
+        # With retries exhausted and no validator, parse() RecursionError returns [].
+        with tempfile.TemporaryDirectory(prefix="aa2_gs_obj_parse_exhaust_") as tmp_dir, \
+                patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
+                patch.object(json, "loads", side_effect=[
+                    {"speaker": "ALICE"},
+                    RecursionError("deep parse payload"),
+                    RecursionError("deep salvage payload")]):
+            with contextlib.redirect_stdout(io.StringIO()):
+                client = _SequenceClient([valid_reply])
+                result = gs.call_llm_for_object(
+                    client, "synthetic-model", "sys", "usr", gs.LLMGenParams(),
+                    label="OBJ 1/1", max_retries=0)
+        self.assertEqual([], result)
+        self.assertEqual(1, client.calls)
+
+    def test_redact_recovery_value_handles_deep_shared_and_cyclic_structures(self):
+        # Deep nesting fails Python recursion limit on both 3.10 and 3.14 when recursive.
+        deep = {"api_key": "secret-val"}
+        for _ in range(1500):
+            deep = {"nested": deep}
+        redacted = gs.redact_recovery_value(deep)
+        cursor = redacted
+        for _ in range(1500):
+            cursor = cursor["nested"]
+        self.assertEqual("[REDACTED]", cursor["api_key"])
+
+        # Shared non-cyclic references copy normally; cycles become "[CIRCULAR]".
+        shared = {"token": "abc", "ok": 1}
+        dag = {"first": shared, "second": shared}
+        redacted_dag = gs.redact_recovery_value(dag)
+        self.assertEqual({"token": "[REDACTED]", "ok": 1}, redacted_dag["first"])
+        self.assertEqual({"token": "[REDACTED]", "ok": 1}, redacted_dag["second"])
+        self.assertIsNot(redacted_dag["first"], redacted_dag["second"])
+
+        cyclic = {"password": "pw"}
+        cyclic["self"] = cyclic
+        redacted_cyclic = gs.redact_recovery_value(cyclic)
+        self.assertEqual("[REDACTED]", redacted_cyclic["password"])
+        self.assertEqual("[CIRCULAR]", redacted_cyclic["self"])
+
+        cyclic_list = []
+        cyclic_list.append(cyclic_list)
+        self.assertEqual(["[CIRCULAR]"], gs.redact_recovery_value(cyclic_list))
+        self.assertEqual("[REDACTED]", gs.redact_recovery_value({"ok": 1}, key="api_key"))
+        self.assertEqual("plain", gs.redact_recovery_value("plain"))
+        self.assertEqual(
+            [{"secret": "[REDACTED]", "a": 1}, {"b": 2}],
+            gs.redact_recovery_value([{"secret": "s", "a": 1}, {"b": 2}]),
+        )
+
+        # Reaching redact_recovery_value through call_llm_for_entries error recording
+        # with deep provider_extra_body must record the API error, not raise RecursionError.
+        class _FailingClient:
+            def __init__(self):
+                def create(**_kwargs):
+                    raise RuntimeError("provider unavailable")
+                self.chat = types.SimpleNamespace(
+                    completions=types.SimpleNamespace(create=create))
+
+        events = []
+        params = gs.LLMGenParams(provider_extra_body=deep)
+        with tempfile.TemporaryDirectory(prefix="aa2_gs_redact_") as tmp_dir, \
+                patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            entries = gs.call_llm_for_entries(
+                _FailingClient(), "synthetic-model", "sys", "usr", params,
+                log_name="redact_test.log", label="CHUNK 1/1", max_retries=0,
+                attempt_observer=events.append)
+        self.assertEqual([], entries)
+        self.assertEqual(1, len(events))
+        self.assertEqual("api_error", events[0]["outcome"])
+
     def test_get_generation_fingerprint_maps_recursion_error_to_value_error(self):
         deep_extra = _make_deep_list(CROSS_VERSION_DEPTH)
         params = gs.LLMGenParams(provider_extra_body=deep_extra)
@@ -397,20 +489,20 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
             valid_entries = [{"speaker": "NARRATOR", "text": "Hi.", "instruct": ""}]
             valid_manifest = {"status": "verified"}
             if _dumps_raises_recursion_error(deep_1500):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "entries exceed maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(output_path),
                         [{"speaker": "NARRATOR", "text": "Hi.", "extra": deep_1500}],
                         valid_manifest, str(input_path), input_sha, data_dir=str(root))
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "manifest exceeds maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(output_path), valid_entries,
                         {"status": "verified", "extra": deep_1500},
                         str(input_path), input_sha, data_dir=str(root))
 
-            # Deterministic cross-version coverage for both json.dumps sites (entries & manifest).
+            # Deterministic cross-version coverage for both active json.dumps sites (entries & manifest).
             with patch.object(gs.json, "dumps", side_effect=RecursionError("deep entries")):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "entries exceed maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(output_path), valid_entries, valid_manifest,
                         str(input_path), input_sha, data_dir=str(root))
@@ -425,9 +517,24 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
                 return real_dumps(*args, **kwargs)
 
             with patch.object(gs.json, "dumps", side_effect=fail_manifest_dumps):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "manifest exceeds maximum JSON nesting depth"):
                     gs.publish_completed_generation(
                         str(output_path), valid_entries, valid_manifest,
+                        str(input_path), input_sha, data_dir=str(root))
+
+            # Non-active output path also converts RecursionError to ValueError.
+            saved_dir = root / "scripts"
+            saved_dir.mkdir()
+            saved_output = saved_dir / "saved.json"
+            with patch.object(gs, "atomic_json_write", side_effect=RecursionError("deep entries")):
+                with self.assertRaisesRegex(ValueError, "entries exceed maximum JSON nesting depth"):
+                    gs.publish_completed_generation(
+                        str(saved_output), valid_entries, valid_manifest,
+                        str(input_path), input_sha, data_dir=str(root))
+            with patch.object(gs, "save_generation_quality_manifest", side_effect=RecursionError("deep manifest")):
+                with self.assertRaisesRegex(ValueError, "manifest exceeds maximum JSON nesting depth"):
+                    gs.publish_completed_generation(
+                        str(saved_output), valid_entries, valid_manifest,
                         str(input_path), input_sha, data_dir=str(root))
 
 
