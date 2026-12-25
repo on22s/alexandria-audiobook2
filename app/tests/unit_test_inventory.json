@@ -18148,6 +18148,12 @@
   ]
   , "test_readalong_sidecar": [
     "tests.test_readalong_sidecar.ReadalongExportTimelineTests.test_sidecar_build_binds_to_timeline_frames"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_arbitrary_json_never_raises_non_value_error"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_build_and_validate_sidecar_roundtrip"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_malformed_non_string_digests_always_raise_value_error"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_map_word_spans_always_rejects_bool_parameters"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_map_word_spans_valid_frames_stay_bounded"
+    , "tests.test_readalong_sidecar.ReadalongSidecarPropertyTests.test_non_finite_json_tokens_always_raise_value_error"
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_audio_hash_checks_open_descriptor_version"
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_audio_hash_rejects_directory_without_opening_it"
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_corrupted_frames_rejected"
@@ -18161,6 +18167,11 @@
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_word_map_bounds"
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_word_map_without_true_trim_is_ambiguous"
     , "tests.test_readalong_sidecar.ReadalongSidecarTests.test_wrong_audio_rejected"
+    , "tests.test_readalong_sidecar.ReadalongSidecarValidationTests.test_editor_download_maps_non_string_sha_to_http_409"
+    , "tests.test_readalong_sidecar.ReadalongSidecarValidationTests.test_map_word_spans_rejects_booleans_and_preserves_zero_one_ints"
+    , "tests.test_readalong_sidecar.ReadalongSidecarValidationTests.test_non_finite_json_numbers_rejected_and_strings_preserved"
+    , "tests.test_readalong_sidecar.ReadalongSidecarValidationTests.test_non_string_binding_and_source_digests_raise_value_error"
+    , "tests.test_readalong_sidecar.ReadalongSidecarValidationTests.test_unhashable_fields_and_bool_version_raise_value_error"
   ]
   , "test_readalong_timing_preference_reader": [
     "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_corrupt_malformed_and_nonregular_states_are_typed"
