@@ -51,8 +51,10 @@ CASES = [
      + MESSAGE.format('#workspace-feedback', 'ui-safety-primary'), 'hidden'),
     ('upload', 'nothing runs', '', ('storybook', '3')),
     ('upload', 'the upload failed', MESSAGE.format('#upload-status', 'text-danger'), 'hidden'),
+    ('upload', 'the book is being uploaded', MESSAGE.format('#upload-status', 'text-info'), ('storybook', '3')),
     ('upload', 'the script is made', SCRIPT, 'hidden'),
     ('upload', 'the book was loaded', MESSAGE.format('#upload-status', 'text-success'), ('storybook', '3')),
+    ('upload', 'the book was loaded with a warning', "$('#upload-status').innerHTML = '<span class=\"text-success\">x</span><br><span class=\"text-warning\">x</span>';", 'hidden'),
     ('upload', 'a refusal without a colour', "$('#upload-status').textContent = 'x';", 'hidden'),
     ('upload', 'saved progress could not be checked', "$('#script-ingest-feedback').dataset.state = 'unavailable';", 'hidden'),
     ('script', 'nothing runs', '', None),
@@ -64,6 +66,7 @@ CASES = [
       for button in ('#btn-pause-script', '#btn-pause-nick', '#btn-pause-review')],
     ('script', 'a hidden button still says Resume', SCRIPT + PAUSED.format('#btn-pause-nick')
      + "$('#btn-pause-nick').style.display = 'none';", ('typewriter', 'infinite')),
+    ('script', 'an older message is red', SCRIPT + MESSAGE.format('#upload-status', 'text-danger'), ('typewriter', 'infinite')),
     ('script', 'waits for a pasted reply', SCRIPT + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = false;",
      ('typewriter', '0')),
     ('script', 'an old draft keeps the reply panel open', SCRIPT + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = true;",
@@ -72,9 +75,16 @@ CASES = [
     ('voices', 'the list is empty', "$('#voices-list').innerHTML = '<div class=\"alert alert-info\">x</div>';", ('masquerade', '3')),
     ('voices', 'personas are made', SHOW.format('#btn-cancel-personas'), ('masquerade', 'infinite')),
     ('voices', 'an unsaved draft waits', MESSAGE.format('#voice-save-drafts', 'alert'), None),
+    ('voices', 'the voices were not saved', "$('#voice-save-status').innerHTML = '<i class=\"fas fa-times text-danger\"></i>x';", 'hidden'),
+    ('voices', 'the voices were saved', MESSAGE.format('#voice-save-status', 'text-success'), ('masquerade', '0')),
+    ('voices', 'the app files changed', "$('#stale-build-banner').style.display = 'block';", 'hidden'),
+    ('voices', 'an error pops up', "$('#toast-container').innerHTML = '<div class=\"toast show bg-danger\">x</div>';", 'hidden'),
+    ('voices', 'good news pops up', "$('#toast-container').innerHTML = '<div class=\"toast show bg-success\">x</div>';", ('masquerade', '0')),
     ('designer', 'nothing runs', '', ('synthesizer', '3')),
     ('designer', 'a preview is made', "$('#design-status').innerHTML = '<i class=\"fas fa-spinner fa-spin\"></i>x';", ('synthesizer', 'infinite')),
     ('designer', 'the preview failed', MESSAGE.format('#design-status', 'text-danger'), 'hidden'),
+    ('designer', 'the voice was not saved', "$('#design-save-status').dataset.state = 'failed';", 'hidden'),
+    ('designer', 'the voice is saved now', "$('#design-save-status').dataset.state = 'saving';", ('synthesizer', '3')),
     ('casting', 'nothing to show', '', ('recordshelf', '3')),
     ('casting', 'voices are shown', "$('#casting-results').innerHTML = '<div class=\"row\"><p>x</p></div>';", None),
     ('casting', 'the library could not be loaded', "$('#casting-load-status').textContent = 'x';", None),
@@ -98,6 +108,8 @@ CASES = [
     ('training', 'failed', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-danger';", 'hidden'),
     ('training', 'finished', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-success';",
      ('questcomplete', '3', 'pixel-art-done')),
+    ('training', 'finished, the list of adapters could not be read', TRAINING + "$('#lora-progress-bar .tp-fill').className = 'tp-fill bg-success';"
+     + "$('#lora-models-refresh-status').textContent = 'x';", 'hidden'),
     ('dataset', 'partly made, nothing runs', DATASET + "$('#dsb-btn-cancel').style.display = 'none';", ('microphone', '0')),
     ('dataset', 'runs', DATASET + SHOW.format('#dsb-btn-cancel'), ('microphone', 'infinite')),
     *[('dataset', f'{status} has a warning', DATASET + MESSAGE.format(status, 'alert'), 'hidden')
@@ -106,6 +118,9 @@ CASES = [
     ('editor', 'audio is made', SHOW.format('#btn-cancel-render'), ('microphone', 'infinite')),
     ('editor', 'audio is made, the page was reloaded', MERGE, ('microphone', 'infinite')),
     ('editor', 'the lines could not be loaded', "$('#chunk-load-status').innerHTML = '<div class=\"alert alert-warning\">x</div>';", 'hidden'),
+    ('editor', 'a line was not saved', "$('#editor-integrity-badge').className = 'badge bg-danger';", 'hidden'),
+    ('editor', 'lines need a review', "$('#delivery-review-panel').style.display = ''; $('#delivery-review-panel').textContent = 'x';", 'hidden'),
+    ('editor', 'the source was changed', "$('#editor-integrity-badge').className = 'badge bg-warning text-dark';", ('microphone', '0')),
     ('result', 'no book yet', '', ('headphones', '3')),
     ('result', 'the first merge', MERGE, ('soundconsole', 'infinite')),
     ('result', 'the book is done', BOOK, ('trophy', '3', 'pixel-art-done')),
@@ -116,6 +131,8 @@ CASES = [
     ('result', 'the book is merged again', BOOK + MERGE, ('soundconsole', 'infinite', 'pixel-art-done')),
     ('result', 'the book could not be checked', "$('#audio-empty-state').dataset.i18n = 'audio.final.check-failed';", 'hidden'),
     ('result', 'an export failed', BOOK + MESSAGE.format('#chapter-status', 'text-danger'), 'hidden'),
+    ('result', 'the cover was refused', BOOK + "$('#m4b-cover-status').className = 'small text-danger';", 'hidden'),
+    ('result', 'a merge runs and an error pops up', MERGE + "$('#toast-container').innerHTML = '<div class=\"toast show bg-danger\">x</div>';", 'hidden'),
     ('result', 'an export failed, another one runs', BOOK + MESSAGE.format('#chapter-status', 'text-danger') + SHOW.format('#m4b-cancel-btn'),
      ('audiocassette', 'infinite', 'pixel-art-done')),
     *[('result', f'{button} is there', SHOW.format(button), ('audiocassette', 'infinite'))
@@ -338,7 +355,9 @@ class SlotTests(unittest.TestCase):
                        "'failed' ? 'text-danger' : outcome === 'cancelled' ? 'text-warning' : 'text-success'",
                        "document.getElementById('manual-llm-submit').disabled = false", "translated.className = 'ui-safety-primary'",
                        "active.paused ? ` <span class=\"badge bg-warning", "markBuild(channel, busy ? 'running' : 'stopped')", "markBuild(channel, 'done')",
-                       "node.dataset.state = scriptIngestFeedback"):
+                       "node.dataset.state = scriptIngestFeedback", "status.dataset.state = 'failed'", "statusEl.className = 'small text-danger'",
+                       "banner.style.display = 'block'", "type === 'error' ? 'bg-danger'", "badge.className = 'badge bg-danger'",
+                       '<i class="fas fa-times text-danger me-1"></i>'):
             with self.subTest(signal=signal):
                 self.assertIn(signal, code)
 

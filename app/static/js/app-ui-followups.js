@@ -74,7 +74,7 @@ function resetScriptIngestFacts() {
     const metadata = document.getElementById('script-ingest-metadata');
     if (metadata) { metadata.textContent = ''; }
     const status = document.getElementById('script-ingest-feedback');
-    if (status) { status.textContent = ''; }
+    if (status) { status.textContent = ''; if (status.dataset) { status.dataset.state = ''; } }
 }
 
 function renderScriptIngestFacts(facts) {
