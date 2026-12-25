@@ -8,6 +8,7 @@ the ways in which a run can change a card. All text is synthetic.
 A failing case names its seed. `get_faults(run_book(make_book(seed)))` repeats it.
 """
 import errno
+import itertools
 import json
 import os
 from pathlib import Path
@@ -881,6 +882,10 @@ class PersonaRunCaseTests(unittest.TestCase):
         self.assertEqual((set(), {"Narrator", "narrator"}), (get_faults(saved), set(saved["saved"])))  # a link of NARRATOR would stop the strategy
         saved = self.check((), {"Narrator": shared}, ["NARRATOR"], ["--advanced"], states=True)
         self.assertEqual("gender", saved["NARRATOR"]["narrator_strategy"])  # Narrator starts one, so NARRATOR goes on with it
+        for old, new in itertools.permutations(("narrator", "Narrator", "NARRATOR"), 2):
+            with self.subTest(old=old, new=new):
+                saved = run_book(make_case({old: shared}, [old, new], ["--speaker", new]))["saved"]
+                self.assertEqual((shared, None if old == "narrator" else "gender"), (saved[old], saved[new].get("narrator_strategy")))
 
 
 class PersonaRunVoiceRuleTests(unittest.TestCase):

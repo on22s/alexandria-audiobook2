@@ -91,6 +91,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
                                   get_layout_output_estimate, get_output_estimate_fields,
+                                  get_quotation_style_fields, get_run_quotation_style,
                                   get_missing_resolutions, is_missing_resolutions,
                                   get_step1_quote_resolutions, is_spec_literal_source_preserving,
                                   iter_chunk_quote_analyses, get_saved_plan_fields,
@@ -100,7 +101,9 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_output_source_cut_plan, get_prepared_generation_text,
                                   get_prepared_source,
                                   is_checkpoint_bound_to_spec,
+                                  has_voiced_label,
                                   is_marks_split_unvouched,
+                                  is_speech_end_doubtful,
                                   is_three_pass_context_required,
                                   is_valid_three_pass_segment_cursor,
                                   LARGE_CONTEXT_CHARS,
@@ -130,6 +133,7 @@ from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cu
                           is_segment_quality_accepted,
                           validate_attribution,
                           validate_instruct)
+from quotation_style import QUOTATION_STYLE_KEY, respell_marks
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
@@ -239,8 +243,8 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
-from voice_storage import (raise_book_fault as _raise_script_book_fault, translate_book_storage_errors,
-                           translate_voice_storage_errors)
+from voice_storage import (raise_book_fault as _raise_script_book_fault, raise_book_record_fault,
+                           translate_book_storage_errors, translate_voice_storage_errors)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -2084,7 +2088,8 @@ def _apply_upload_selection(path, before_publication=None):
         except TimeoutError:
             raise HTTPException(status_code=409, detail=(
                 'Book metadata is busy; retry the selection shortly.')) from None
-        except ValueError:
+        except ValueError as error:
+            raise_book_record_fault(error)
             raise HTTPException(status_code=409, detail=(
                 'Book metadata requires inspection; existing book files were preserved.')) from None
 
@@ -5124,7 +5129,7 @@ def _strict_artifact(path, field):
 def _get_admitted_chunk_records(prepared_text, spec=None):
     """The worker's chunk records under either the receipt spec or live settings."""
     if spec is not None:
-        params = LLMGenParams(**spec['params'])
+        params = LLMGenParams(**{**spec['params'], QUOTATION_STYLE_KEY: spec.get(QUOTATION_STYLE_KEY, "")})
         chunk_size = spec['chunk_size']
         context_windows = (spec.get('context_rescue') or {}).get('context_rescue_windows')
     else:
@@ -5164,7 +5169,8 @@ def get_resume_sizing_settings(settings, saved_receipt, checkpoint):
         count_unspaced = get_layout_output_estimate(saved if isinstance(saved, dict) else None)
     except ValueError as error:
         _refuse_recovery_identity(error, field='checkpoint.fingerprint.output_estimate')
-    return {**settings, "relocate_source_cuts": plan, "count_unspaced_scripts": count_unspaced}
+    return {**settings, "relocate_source_cuts": plan, "count_unspaced_scripts": count_unspaced,
+            QUOTATION_STYLE_KEY: (saved if isinstance(saved, dict) else {}).get(QUOTATION_STYLE_KEY, "")}
 
 
 def get_native_checkpoint_plan(checkpoint):
@@ -5182,7 +5188,8 @@ def get_spec_auto_quote_policy(spec):
 def get_spec_segment_controls(spec):
     """-> the Step 1 controls an admitted run's worker used, for recovery checks."""
     return dict(spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec),
-                literal_source_preserving=is_spec_literal_source_preserving(spec))
+                literal_source_preserving=is_spec_literal_source_preserving(spec),
+                quotation_style=spec.get(QUOTATION_STYLE_KEY, ""))
 
 
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
@@ -5340,13 +5347,16 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
     }
     if saved_receipt:
         plan = get_source_cut_plan(saved_receipt['spec'])
-        count_unspaced = get_layout_output_estimate(saved_receipt['spec'])
+        saved = saved_receipt['spec']
+        count_unspaced = get_layout_output_estimate(saved)
     elif legacy_runtime or legacy_layout:
         plan = native_plan
-        count_unspaced = get_layout_output_estimate(native_identity if isinstance(native_identity, dict) else None)
+        saved = native_identity if isinstance(native_identity, dict) else {}
+        count_unspaced = get_layout_output_estimate(saved)
     else:
-        plan = True
+        plan, saved = True, None
         count_unspaced = True
+    params.quotation_style = get_run_quotation_style(prepared_text, plan, params, saved)
     if legacy_runtime:
         from dataclasses import replace
         narrator = options.get('first_person_narrator')
@@ -5362,6 +5372,7 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
                    first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
         native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
         native_fingerprint.update(get_output_estimate_fields(count_unspaced, prepared_text))
+        native_fingerprint.update(get_quotation_style_fields(params))
         # The saved identity is the receipt's, or the native checkpoint's on upgrade.
         saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
         if isinstance(saved_identity, dict):
@@ -6426,16 +6437,19 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False,
-                    bracket_roles=bracket_roles)
+                    bracket_roles=bracket_roles, style=segment_controls[QUOTATION_STYLE_KEY])
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
             if pass_fallback:
                 # Skip saves the marks' own split. A chunk the run entered
                 # inside a quotation is read with that depth, as generation
                 # reads it; any other chunk is read alone, as before (#2700).
-                marks = (chunk_analysis if chunk_analysis and (chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines"))
+                marks = (chunk_analysis if chunk_analysis and (
+                            chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines") or "marks" in chunk_analysis)
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
+                if "marks" in marks:
+                    entries = respell_marks(entries, failed["source"])
                 # Skip itself authorizes one intact row for unmarked text
                 # (#3267). Never replace a split or a partially answered unit.
                 if (not marks["regions"] and not marks["initial_depth"] and not failed.get("entries")
@@ -6477,7 +6491,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 failed["source"], entries, gate_analysis, gate_controls, source_cut=source_cut)
             if not is_segment_quality_accepted(report):
                 return {"accepted": False, "report": report}
-            if pass_fallback and is_marks_split_unvouched(marks):
+            if pass_fallback and (is_marks_split_unvouched(marks) or is_speech_end_doubtful(marks) or has_voiced_label(marks)):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).
                 return {"accepted": False, "report": {"passed": False, "findings": [{
@@ -8126,9 +8140,11 @@ def ensure_batch_script_output(job, state):
         # child needs that journal to commit. Recheck the collision as usual.
         with contextlib.ExitStack() as claim:
             if job.get("collision_policy") == "replace":
-                # The task admission lock is nonblocking. Serialize entry only,
-                # so sibling workers can still generate different books together.
+                # Serialize entry only, so sibling workers can still generate different books together.
                 with _batch_destination_lock:
+                    if state.get("cancel"):  # a sibling may have waited up to 10 seconds here (#3912)
+                        yield None
+                        return
                     claim.enter_context(ensure_saved_book_destination_available(candidate))
             # Recover any interrupted saved-book journal before resolving
             # collisions or starting generation, then release the journal so

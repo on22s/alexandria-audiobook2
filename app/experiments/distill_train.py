@@ -149,6 +149,15 @@ def build_examples(paths, label_field="teacher"):
     return out
 
 
+def get_warmup_kwargs(arguments_class, share):
+    """Return the warm-up share under the name this transformers version takes.
+
+    Transformers 5 dropped `warmup_ratio`; its `warmup_steps` reads a value below 1 as a share.
+    """
+    fields = arguments_class.__dataclass_fields__
+    return {"warmup_ratio" if "warmup_ratio" in fields else "warmup_steps": share}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", nargs="+",
@@ -352,7 +361,7 @@ def main():
             save_strategy="steps" if args.save_steps else "epoch",
             save_steps=args.save_steps or 500,
             save_total_limit=2, report_to=[], lr_scheduler_type="cosine",
-            warmup_ratio=0.03,
+            **get_warmup_kwargs(TrainingArguments, 0.03),
             **get_seed_kwargs(args.seed, args.data_seed)),
         train_dataset=ds,
         data_collator=DataCollatorForSeq2Seq(tok, padding=True,

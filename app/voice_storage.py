@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 import book_state_transaction as books
 from core import AppError
+from file_access import TakeCopyError
 import utils
 
 
@@ -18,11 +19,18 @@ def raise_book_fault(error):
     fault = books.get_book_fault_response(error)
     if fault is None:
         return
+    if not fault.key or isinstance(error, books.BookTransactionError):
+        logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     if fault.key:
         raise AppError(fault.status_code, fault.detail, key=fault.key, values=fault.values) from error
-    logger.warning("Book storage failure: %s", fault.detail, exc_info=error)
     raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
                    values={'detail': fault.detail}) from error
+
+
+def raise_book_record_fault(error):
+    """Raise the text for a damaged record. For a route with a text of its own for every other refusal."""
+    if isinstance(error, books.BookTransactionError):
+        raise_book_fault(error)
 
 
 @contextmanager
@@ -82,7 +90,7 @@ def translate_voice_storage_errors(*, book=False, library=False):
     except (ValueError, OSError) as exc:
         # Mixed voice operations also read scripts and build previews. Leave
         # ordinary I/O and programmer recursion to their own handlers.
-        if book and (isinstance(exc, ValueError) or books._is_disk_full_error(exc)):
+        if book and (isinstance(exc, (ValueError, TakeCopyError)) or books._is_disk_full_error(exc)):
             raise_book_fault(exc)
         raise
 
