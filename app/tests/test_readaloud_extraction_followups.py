@@ -167,6 +167,15 @@ class RubyTests(unittest.TestCase):
             "か\u3099\u3099",
             "a\u3099",
             "漢\u3099",
+            "あ\u3099",
+            "ん\u3099",
+            "カ\u309a",
+            "ｶﾞ",
+            "ﾊﾟ",
+            "ｳﾞ",
+            "ｶ\u3099",
+            "㋐",
+            "㌀",
         ):
             with self.subTest(rejected=reading):
                 self.assertFalse(_is_kana_reading(reading))
