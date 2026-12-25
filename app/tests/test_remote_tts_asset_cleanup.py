@@ -36,8 +36,9 @@ class RemoteTtsAssetCleanupTests(unittest.TestCase):
                 if include_symlink:
                     (assets / 'external').symlink_to(foreign, target_is_directory=True)
                 calls = []
-                def cleanup(command, **kwargs):
-                    args = shlex.split(command[2]); calls.append(args)
+                def cleanup(command, calls=calls, **kwargs):
+                    self.assertEqual(['ssh', '--', 'fixture-host'], command[:3])
+                    args = shlex.split(command[3]); calls.append(args)
                     self.assertEqual(['rm', '-rf', '--', remote], args)
                     self.assertEqual(30, kwargs['timeout']); self.assertTrue(assets.exists())
                     transport.remove_directory(args[3])
@@ -74,7 +75,8 @@ class RemoteTtsAssetCleanupTests(unittest.TestCase):
                     return SimpleNamespace(returncode=1, stdout='', stderr='transfer failed')
                 return SimpleNamespace(returncode=0, stdout='banner\n' + remote + '\n', stderr='')
             def remove(command, **kwargs):
-                self.assertEqual(['rm', '-rf', '--', remote], shlex.split(command[2]))
+                self.assertEqual(['ssh', '--', 'fixture-host'], command[:3])
+                self.assertEqual(['rm', '-rf', '--', remote], shlex.split(command[3]))
                 self.assertEqual(30, kwargs['timeout'])
                 transport.remove_directory(remote)
                 return SimpleNamespace(returncode=0)

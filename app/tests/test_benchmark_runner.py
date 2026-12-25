@@ -243,9 +243,9 @@ class BenchmarkRunnerTests(unittest.TestCase):
                 {"remote_root": "/remote", "remote_python": "/venv/python"}, "tnr-0")
         self.assertEqual([{"fixture_id": "f", "repetition": 1, "status": "passed"}], cases)
         command = run.call_args.args[0]
-        self.assertEqual(["ssh", "tnr-0"], command[:2])
-        self.assertIn("llm_benchmark_worker.py", command[2])
-        self.assertIn("--stage nickname_detection", command[2])
+        self.assertEqual(["ssh", "--", "tnr-0"], command[:3])
+        self.assertIn("llm_benchmark_worker.py", command[3])
+        self.assertIn("--stage nickname_detection", command[3])
 
     def test_run_llm_worker_raises_with_stderr_on_failure(self):
         completed = type("Result", (), {"returncode": 1, "stdout": "", "stderr": "boom"})()
@@ -604,7 +604,8 @@ class RemoteTrainingCleanupTests(unittest.TestCase):
                         path=result.stdout.splitlines()[-1];created.append(path);paths.append(path)
                     return result
                 def remove(command,**kwargs):
-                    args=shlex.split(command[2]);self.assertEqual(['rm','-rf','--'],args[:3])
+                    self.assertEqual(['ssh','--','fixture-host'],command[:3])
+                    args=shlex.split(command[3]);self.assertEqual(['rm','-rf','--'],args[:3])
                     self.assertEqual(paths[0],args[3]);self.assertEqual(30,kwargs['timeout'])
                     self.assertTrue((transport.get_path(args[3])/'metadata.jsonl').exists())
                     cleanup.append(args[3]);transport.remove_directory(args[3])
