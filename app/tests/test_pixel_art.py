@@ -255,6 +255,18 @@ try {
     result.mascotCases.staleBanner = read($('[data-pixel-art="mascot"]'));
     openTab('setup-tab', "$('#toast-container').innerHTML = '<div class=\"toast show bg-danger\">x</div>';");
     result.mascotCases.dangerToast = read($('[data-pixel-art="mascot"]'));
+    openTab('voices-tab', "$('#cast-panel').innerHTML = '<ul class=\"list-group\"><li class=\"list-group-item\"><button class=\"btn btn-sm btn-link text-danger p-0\"><i class=\"fas fa-times\"></i></button></li></ul>';");
+    result.mascotCases.voicesCastDeleteBtn = read($('[data-pixel-art="mascot"]'));
+    openTab('reports-tab', "$('#runs-list').innerHTML = '<div class=\"list-group-item\"><div class=\"text-danger text-truncate\">old error</div></div>';");
+    result.mascotCases.reportsOldFailedRun = read($('[data-pixel-art="mascot"]'));
+    openTab('reports-tab', "$('#runs-list').innerHTML = '<div class=\"list-group-item text-danger small\">Failed to load runs</div>';");
+    result.mascotCases.reportsLoadError = read($('[data-pixel-art="mascot"]'));
+    openTab('voicelab-tab', "$('#chk-profiler_model').innerHTML = '<i class=\"fas fa-times-circle text-danger\"></i>';");
+    result.mascotCases.voicelabMissingCheckIcon = read($('[data-pixel-art="mascot"]'));
+    openTab('voicelab-tab', "$('#vl-health-body').innerHTML = '<div class=\"text-danger\">Last failure: yesterday</div>';");
+    result.mascotCases.voicelabOldFailure = read($('[data-pixel-art="mascot"]'));
+    openTab('voicelab-tab', "$('#vl-health-body').innerHTML = '<div class=\"alert alert-danger\">Recovery required</div>';");
+    result.mascotCases.voicelabRecoveryAlert = read($('[data-pixel-art="mascot"]'));
 
     /* html.pa-hidden pauses both pixel-art and indeterminate textured progress bars. */
     openPage('script', "$('#script-progress').hidden = false; $('#btn-cancel-script').style.display = ''; $('#script-progress-bar').classList.add('tp-indeterminate');");
@@ -423,9 +435,12 @@ class RenderedPictureTests(unittest.TestCase):
         self.assertEqual((True, '0'), (mc['voicesNormal']['visible'], mc['voicesNormal']['loops']))
         self.assertEqual((True, '1'), (mc['voicesDrafts']['visible'], mc['voicesDrafts']['loops']))
         self.assertEqual((True, '0'), (mc['designerIdle']['visible'], mc['designerIdle']['loops']))
-        for key in ('setupError', 'staleBanner', 'dangerToast'):
+        for key in ('setupError', 'staleBanner', 'dangerToast', 'reportsLoadError', 'voicelabRecoveryAlert'):
             with self.subTest(error_case=key):
                 self.assertFalse(mc[key]['visible'], mc[key])
+        for key in ('voicesCastDeleteBtn', 'reportsOldFailedRun', 'voicelabMissingCheckIcon', 'voicelabOldFailure'):
+            with self.subTest(non_error_text_danger=key):
+                self.assertTrue(mc[key]['visible'], mc[key])
 
     def test_hidden_tab_class_pauses_pixel_art_and_indeterminate_bars(self):
         hp = self.pages[1280]['hiddenPause']
@@ -499,6 +514,21 @@ assert.strictEqual(classes.has('pa-hidden'), true);
 ctx.document.hidden = false;
 listeners.visibilitychange();
 assert.strictEqual(classes.has('pa-hidden'), false);
+const hiddenClasses = new Set();
+const hiddenCtx = {
+  document: {
+    hidden: true,
+    documentElement: {
+      classList: {
+        toggle(name, force) { if (force) { hiddenClasses.add(name); } else { hiddenClasses.delete(name); } },
+      },
+    },
+    addEventListener() {},
+  },
+};
+vm.createContext(hiddenCtx);
+vm.runInContext(process.argv[1], hiddenCtx);
+assert.strictEqual(hiddenClasses.has('pa-hidden'), true);
 """
         proc = subprocess.run(['node', '-e', script, snippet], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)

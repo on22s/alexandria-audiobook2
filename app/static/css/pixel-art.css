@@ -202,7 +202,7 @@ html.pa-hidden .tp-indeterminate::before { animation-play-state: paused; }
 }
 
 /* Never beside an error banner on the active tab (same rule as lane 1, without scanning Editor chunk rows). */
-:where(#app-main:has(> .tab-content:not(#editor-tab):not([style*="none"]) :is(.alert-danger, .text-danger, .ui-safety-primary, [id$="-status"]:is([data-state="failed"], [data-build="stopped"]), #lora-progress-bar .tp-fill.bg-danger, #lora-models-refresh-status:not(:empty), :is(#dsb-project-load-status, #dsb-project-list-status):not(:empty), #audio-empty-state[data-i18n="audio.final.check-failed"], #script-ingest-feedback[data-state="unavailable"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> .tab-content:not(#editor-tab):not([style*="none"]) :is(.alert-danger, .text-danger:not(.btn, .vl-chk > .text-danger, #runs-list > .list-group-item > .text-danger, #vl-health-body > .text-danger), .ui-safety-primary, [id$="-status"]:is([data-state="failed"], [data-build="stopped"]), #lora-progress-bar .tp-fill.bg-danger, #lora-models-refresh-status:not(:empty), :is(#dsb-project-load-status, #dsb-project-list-status):not(:empty), #audio-empty-state[data-i18n="audio.final.check-failed"], #script-ingest-feedback[data-state="unavailable"]))) [data-pixel-art="mascot"],
 :where(#app-main:has(> #editor-tab:not([style*="none"]) > .card > .card-body > #chunk-load-status .alert, > #editor-tab:not([style*="none"]) > .card > .card-body > div > #editor-integrity-badge.bg-danger, > #editor-tab:not([style*="none"]) > .card > .card-body > #delivery-review-panel:not([style*="none"], :empty))) [data-pixel-art="mascot"] {
     visibility: hidden;
 }
