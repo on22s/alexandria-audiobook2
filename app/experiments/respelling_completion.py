@@ -1,7 +1,19 @@
 """Read-only completeness checks for cached respelling experiment rows."""
 import argparse
 import json
+from pathlib import Path
 import sys
+
+
+def _is_counts_only_document(document):
+    app_dir = str(Path(__file__).resolve().parents[1])
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    try:
+        from experiments.private_data_guard import is_counts_only_summary
+    except ImportError:  # a copy of this file alone; the checks below still refuse a summary
+        return False
+    return is_counts_only_summary(document)
 
 
 def get_respelling_completion_error(path, required_count):
@@ -21,6 +33,12 @@ def get_respelling_completion_state(path, required_count):
         return 2, 'cannot read respelling result: ' + str(error)
     if not isinstance(document, dict):
         return 2, 'respelling result must be an object'
+    if _is_counts_only_document(document):
+        return 2, (
+            'respelling result holds counts only without private rows; '
+            'supply a full local copy under ab_test_runtime/local_only/ '
+            'or outside the repository'
+        )
     error = get_respelling_document_completion_error(document, required_count)
     return (1 if error else 0), error
 
@@ -30,6 +48,12 @@ def get_respelling_document_completion_error(document, required_count):
         return 'requested term count must be a nonnegative integer'
     if not isinstance(document, dict):
         return 'respelling result must be an object'
+    if _is_counts_only_document(document):
+        return (
+            'respelling result holds counts only without private rows; '
+            'supply a full local copy under ab_test_runtime/local_only/ '
+            'or outside the repository'
+        )
     if document.get('status') not in (None, 'complete'):
         return 'respelling result is not complete'
     count = document.get('candidates_considered')

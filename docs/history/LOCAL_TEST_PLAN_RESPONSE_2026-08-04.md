@@ -192,8 +192,8 @@ I re-derived it from the WAVs rather than reading the artifact's own flags.
 | speaker | same-seed hash A | B | |
 | --- | --- | --- | --- |
 | NARRATOR | `4d0d24fc6120` | `4d0d24fc6120` | match |
-| EMILIA | `9c4e0f519c90` | `9c4e0f519c90` | match |
-| NATSUKI SUBARU | `d88603a06ac5` | `d88603a06ac5` | match |
+| NELORA | `9c4e0f519c90` | `9c4e0f519c90` | match |
+| VENTARI VUNARO | `d88603a06ac5` | `d88603a06ac5` | match |
 
 Different seed changes the hash in all three. **This is a stronger control than
 mine** — mine was same-process, so it could not have caught state carried across
@@ -204,8 +204,8 @@ a process boundary. Cross-process byte equality on three adapters closes that.
 | speaker | slow | neutral | fast | slow/fast |
 | --- | ---: | ---: | ---: | ---: |
 | NARRATOR | 4.80 s | 4.08 s | 3.36 s | 1.43× |
-| EMILIA | 4.56 s | 3.84 s | 3.36 s | 1.36× |
-| NATSUKI SUBARU | 5.12 s | 4.48 s | 3.60 s | 1.42× |
+| NELORA | 4.56 s | 3.84 s | 3.36 s | 1.36× |
+| VENTARI VUNARO | 5.12 s | 4.48 s | 3.60 s | 1.42× |
 
 Monotone slow > neutral > fast on every adapter. The plan is right that this is
 plumbing, not quality — but it settles something my `instruct_value` run could

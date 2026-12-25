@@ -26,17 +26,17 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 class NarratorPriorTest(unittest.TestCase):
     def test_the_prompt_names_the_narrator(self):
-        out = add_narrator_prior("BASE RULES", "Rudeus")
-        self.assertIn("RUDEUS", out)
+        out = add_narrator_prior("BASE RULES", "Zavion")
+        self.assertIn("ZAVION", out)
         self.assertIn("first person", out)
         self.assertTrue(out.startswith("BASE RULES"))
 
     def test_a_narrator_who_is_not_in_the_book_is_rejected(self):
         """A narrator absent from their own book is a typo or the wrong book,
         and seeding the roster from it teaches a character who is not there."""
-        book = "Rudeus turned. Rudeus spoke. Rudeus waited by the door."
-        self.assertTrue(is_narrator_attested("Rudeus", book))
-        self.assertFalse(is_narrator_attested("Sylphiette", book))
+        book = "Zavion turned. Zavion spoke. Zavion waited by the door."
+        self.assertTrue(is_narrator_attested("Zavion", book))
+        self.assertFalse(is_narrator_attested("Melviette", book))
 
     def test_narrator_and_unknown_are_not_valid_narrator_names(self):
         for bad in ("NARRATOR", "UNKNOWN"):

@@ -19,7 +19,7 @@ class PassExhaustedCarriesTheLastAttempt(unittest.TestCase):
     def test_rejected_response_travels_with_the_exception(self):
         frozen = [{"type": "SPOKEN", "text": "Tell me."},
                   {"type": "SPOKEN", "text": "No."}]
-        bad = [{"n": 0, "head": "Tell me.", "speaker": "HARUHIRO"},
+        bad = [{"n": 0, "head": "Tell me.", "speaker": "VELLORAN"},
                {"n": 1, "head": "No.", "speaker": "NARRATOR"}]
         client = _client_returning([bad, bad])
         with self.assertRaises(tp.PassExhausted) as ctx:
@@ -46,17 +46,17 @@ class PassExhaustedCarriesTheLastAttempt(unittest.TestCase):
 
 class BindLastAttemptTests(unittest.TestCase):
     def test_answered_lines_are_kept_and_the_rejected_one_stays_unanswered(self):
-        out = bind_last_attempt([{"n": 0, "speaker": "HARUHIRO"},
+        out = bind_last_attempt([{"n": 0, "speaker": "VELLORAN"},
                                  {"n": 1, "speaker": "NARRATOR"},
                                  {"n": 2, "speaker": "  "}], 3)
-        self.assertEqual([{"speaker": "HARUHIRO"}, {"speaker": None},
+        self.assertEqual([{"speaker": "VELLORAN"}, {"speaker": None},
                           {"speaker": None}], out)
 
     def test_bad_or_out_of_range_indices_are_ignored_not_guessed(self):
         out = bind_last_attempt([{"n": "x", "speaker": "A"}, {"n": 7, "speaker": "B"},
                                  {"n": -1, "speaker": "C"}, "junk",
-                                 {"n": 1, "speaker": "RANTA"}], 2)
-        self.assertEqual([None, {"speaker": "RANTA"}], out)
+                                 {"n": 1, "speaker": "TOVIN"}], 2)
+        self.assertEqual([None, {"speaker": "TOVIN"}], out)
 
     def test_first_binding_wins_on_duplicate_n(self):
         out = bind_last_attempt([{"n": 0, "speaker": "A"}, {"n": 0, "speaker": "B"}], 1)

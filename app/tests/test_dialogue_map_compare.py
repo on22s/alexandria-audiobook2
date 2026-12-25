@@ -160,8 +160,8 @@ class AttributionTest(unittest.TestCase):
         self.assertFalse(self.m.attributed({"speaker": "   "}))
 
     def test_a_named_character_is(self):
-        self.assertTrue(self.m.attributed({"speaker": "RUDI"}))
-        self.assertTrue(self.m.attributed({"speaker": "Eris Greyrat"}))
+        self.assertTrue(self.m.attributed({"speaker": "ZAVI"}))
+        self.assertTrue(self.m.attributed({"speaker": "Teva Lenwood"}))
 
     def test_a_wrong_name_still_counts_as_attributed(self):
         """Stated so nobody reads this metric as accuracy. It asks whether the

@@ -107,7 +107,7 @@ elsewhere.
 ## Instrument failures worth remembering
 
 - **Three artifacts validated while measuring nothing** - a missing prompt file
-  (0.0%), a renumbered id scheme (0.0%), and a name parsed as `**33**: RUDI`
+  (0.0%), a renumbered id scheme (0.0%), and a name parsed as `**33**: ZAVI`
   (9.4%, which *looks* like a result). Guards added for unanswered rows and for
   answers that are not roster names.
 - **Alias gaps five times in one day**, each silently turning correct answers

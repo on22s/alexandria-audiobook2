@@ -494,6 +494,8 @@ def main():
                          "sit at 0.919-0.992, contaminated reach 0.326)")
     args = ap.parse_args()
 
+    from experiments.private_data_guard import ensure_private_output_path
+    ensure_private_output_path(os.path.join(args.out, "holdout.json"))
     doc = build(args.trained_zip, args.source_dir, args.out, args.lines,
                 args.seed, args.embeddings, args.min_voice_similarity,
                 min_clip_voice=args.min_clip_voice,

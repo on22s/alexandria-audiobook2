@@ -181,6 +181,12 @@ def get_validated_retrain_row(row, args):
 def get_completed_retrain_result(path, args):
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
+    from experiments.private_data_guard import is_counts_only_summary
+    if is_counts_only_summary(document):
+        raise ValueError(
+            f"{path} holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     if (not isinstance(document, dict) or not is_matching_retrain_settings(document.get("settings"), args)
             or any(type(document.get(key)) is not type(getattr(args, key))
                    or document[key] != getattr(args, key)
@@ -216,6 +222,12 @@ def load_resumed_results(path, resume, seed, reference_rank, eval_lines=None, ar
         return []
     if not isinstance(prior, dict):
         raise ValueError("resume artifact must be an object")
+    from experiments.private_data_guard import is_counts_only_summary
+    if is_counts_only_summary(prior):
+        raise ValueError(
+            f"{path} holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     if (type(prior.get("seed")) is not int or prior["seed"] != seed
             or type(prior.get("reference_rank", 0)) is not int
             or prior.get("reference_rank", 0) != reference_rank):
@@ -269,8 +281,11 @@ def main():
     ap.add_argument("--reference-rank", type=int, default=0,
                     help="0=best medoid; 1=second-ranked reference candidate")
     ap.add_argument("--eval-lines", type=int, default=8)
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "retrain_honest.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/retrain_honest.json")))
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--check-artifact", help="validate a completed retrain without inference")
     args = ap.parse_args()
@@ -285,6 +300,7 @@ def main():
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
             ap.exit(1, f"REFUSING incomplete or stale retrain result: {error}\n")
         return
+    ensure_private_output_path(args.out)
     py = os.path.join(APP, "env", "bin", "python")
     os.makedirs(args.work, exist_ok=True)
     import importlib.util

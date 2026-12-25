@@ -5,32 +5,28 @@ from three_pass_generate import majority_vote
 
 
 class MajorityVoteTest(unittest.TestCase):
-    """Greedy decoding commits to one path and cannot recover. Measured on
-    seriesa16, in 30 of 49 disagreements greedy chose a speaker that not one of
-    three independent samples picked, and in one scene it scattered four lines
-    addressed to Rudi across AISHA and NANAHOSHI while the vote said ROXY every
-    time."""
+    """Synthetic votes cover unanimous, divided and empty samples."""
 
     def test_unanimous_vote_wins(self):
-        winner, confidence = majority_vote(["ROXY", "ROXY", "ROXY"])
-        self.assertEqual(winner, "ROXY")
+        winner, confidence = majority_vote(["VELA", "VELA", "VELA"])
+        self.assertEqual(winner, "VELA")
         self.assertEqual(confidence, 1.0)
 
     def test_majority_wins_over_minority(self):
-        winner, confidence = majority_vote(["ROXY", "AISHA", "ROXY"])
-        self.assertEqual(winner, "ROXY")
+        winner, confidence = majority_vote(["VELA", "PIREN", "VELA"])
+        self.assertEqual(winner, "VELA")
         self.assertAlmostEqual(confidence, 2 / 3)
 
     def test_three_way_split_keeps_the_first(self):
         # No majority exists. Falling back to the first sample keeps the result
         # deterministic rather than dependent on dict ordering.
-        winner, confidence = majority_vote(["ROXY", "AISHA", "ERIS"])
-        self.assertEqual(winner, "ROXY")
+        winner, confidence = majority_vote(["VELA", "PIREN", "TEVA"])
+        self.assertEqual(winner, "VELA")
         self.assertAlmostEqual(confidence, 1 / 3)
 
     def test_single_sample_is_full_confidence(self):
-        winner, confidence = majority_vote(["ROXY"])
-        self.assertEqual(winner, "ROXY")
+        winner, confidence = majority_vote(["VELA"])
+        self.assertEqual(winner, "VELA")
         self.assertEqual(confidence, 1.0)
 
     def test_empty_votes_are_handled(self):
@@ -39,8 +35,8 @@ class MajorityVoteTest(unittest.TestCase):
         self.assertEqual(confidence, 0.0)
 
     def test_none_votes_are_ignored_when_a_real_answer_exists(self):
-        winner, confidence = majority_vote([None, "ROXY", "ROXY"])
-        self.assertEqual(winner, "ROXY")
+        winner, confidence = majority_vote([None, "VELA", "VELA"])
+        self.assertEqual(winner, "VELA")
 
 
 class VoteSeedTest(unittest.TestCase):
@@ -70,13 +66,13 @@ class VotedAttributionTest(unittest.TestCase):
     """votes=1 must stay byte-identical to the greedy path so the feature is
     inert unless switched on."""
 
-    BATCH = [{"type": "SPOKEN", "text": "Are you okay, Rudi?"},
+    BATCH = [{"type": "SPOKEN", "text": "Are you okay, Zavi?"},
              {"type": "SPOKEN", "text": "Sorry."}]
 
     def test_exhausted_fallbacks_are_not_ballots_and_valid_metadata_wins(self):
         from generate_script import LLMGenParams
         from three_pass_generate import attribute_batch_voted
-        valid = [{"speaker": "ALICE", "text": "Are you okay, Rudi?", "metadata": "validated"},
+        valid = [{"speaker": "ALICE", "text": "Are you okay, Zavi?", "metadata": "validated"},
                  {"speaker": "BETTY", "text": "Sorry.", "metadata": "validated"}]
         calls = []
         def attribute(*args, **kwargs):
@@ -85,7 +81,7 @@ class VotedAttributionTest(unittest.TestCase):
             if number == 1:
                 return valid
             kwargs.get("exhaustion_sink", []).append(True)
-            return [{"speaker": "UNKNOWN", "text": "Are you okay, Rudi?", "attribution_unchecked": {}},
+            return [{"speaker": "UNKNOWN", "text": "Are you okay, Zavi?", "attribution_unchecked": {}},
                     {"speaker": "UNKNOWN", "text": "Sorry.", "attribution_unchecked": {}}]
         exhausted = []
         with patch("three_pass_generate.attribute_batch", side_effect=attribute):
@@ -98,7 +94,7 @@ class VotedAttributionTest(unittest.TestCase):
     def test_all_exhausted_votes_propagate_exhaustion_and_return_one_flagged_fallback(self):
         from generate_script import LLMGenParams
         from three_pass_generate import attribute_batch_voted
-        fallback = [{"speaker": "UNKNOWN", "text": "Are you okay, Rudi?"},
+        fallback = [{"speaker": "UNKNOWN", "text": "Are you okay, Zavi?"},
                     {"speaker": "UNKNOWN", "text": "Sorry."}]
         def attribute(*args, **kwargs):
             kwargs.get("exhaustion_sink", []).append(True)
@@ -114,11 +110,11 @@ class VotedAttributionTest(unittest.TestCase):
     def test_single_vote_delegates_to_greedy(self):
         from three_pass_generate import attribute_batch_voted
         with patch("three_pass_generate.attribute_batch") as greedy:
-            greedy.return_value = [{"speaker": "ROXY"}, {"speaker": "RUDI"}]
+            greedy.return_value = [{"speaker": "VELA"}, {"speaker": "ZAVI"}]
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, object(), roster=[], votes=1)
         self.assertEqual(greedy.call_count, 1)
-        self.assertEqual([e["speaker"] for e in entries], ["ROXY", "RUDI"])
+        self.assertEqual([e["speaker"] for e in entries], ["VELA", "ZAVI"])
         self.assertEqual(conf, [1.0, 1.0])
 
     def test_majority_across_samples(self):
@@ -132,15 +128,15 @@ class VotedAttributionTest(unittest.TestCase):
             attribute_temperature: float = 0.0
 
         ballots = [
-            [{"speaker": "ROXY"}, {"speaker": "RUDI"}],
-            [{"speaker": "ROXY"}, {"speaker": "ROXY"}],
-            [{"speaker": "AISHA"}, {"speaker": "RUDI"}],
+            [{"speaker": "VELA"}, {"speaker": "ZAVI"}],
+            [{"speaker": "VELA"}, {"speaker": "VELA"}],
+            [{"speaker": "PIREN"}, {"speaker": "ZAVI"}],
         ]
         with patch("three_pass_generate.attribute_batch", side_effect=ballots) as m:
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, P(), roster=[], votes=3)
         self.assertEqual(m.call_count, 3)
-        self.assertEqual([e["speaker"] for e in entries], ["ROXY", "RUDI"])
+        self.assertEqual([e["speaker"] for e in entries], ["VELA", "ZAVI"])
         self.assertAlmostEqual(conf[0], 2 / 3)
         self.assertAlmostEqual(conf[1], 2 / 3)
 
@@ -158,7 +154,7 @@ class VotedAttributionTest(unittest.TestCase):
 
         def record(client, model, batch, params, roster, **kw):
             seen.append(params.seed)
-            return [{"speaker": "ROXY"}, {"speaker": "RUDI"}]
+            return [{"speaker": "VELA"}, {"speaker": "ZAVI"}]
 
         with patch("three_pass_generate.attribute_batch", side_effect=record):
             attribute_batch_voted(None, "m", self.BATCH, P(), roster=[], votes=3)
@@ -174,11 +170,11 @@ class VotedAttributionTest(unittest.TestCase):
             temperature: float = 0.0
             attribute_temperature: float = 0.0
 
-        ballots = [None, [{"speaker": "ROXY"}, {"speaker": "RUDI"}], []]
+        ballots = [None, [{"speaker": "VELA"}, {"speaker": "ZAVI"}], []]
         with patch("three_pass_generate.attribute_batch", side_effect=ballots):
             entries, conf = attribute_batch_voted(
                 None, "m", self.BATCH, P(), roster=[], votes=3)
-        self.assertEqual([e["speaker"] for e in entries], ["ROXY", "RUDI"])
+        self.assertEqual([e["speaker"] for e in entries], ["VELA", "ZAVI"])
 
 
 if __name__ == "__main__":

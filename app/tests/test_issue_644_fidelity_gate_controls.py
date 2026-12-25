@@ -8,7 +8,7 @@ from pass_quality import validate_segment_quality
 import three_pass_generate as tp
 
 
-QUOTED_TERM = 'That aura would leave something known as a "Mana Trail". It was evidence.'
+QUOTED_TERM = 'That wheel would leave something known as a "Copper Line". It was a mark.'
 MERGED_TERM = [{"type": "NARRATOR", "text": QUOTED_TERM}]
 
 
@@ -34,7 +34,7 @@ class FidelityGateControlTests(unittest.TestCase):
         self.assertTrue(relaxed["passed"], relaxed["findings"])
 
         dropped = [{"type": "NARRATOR", "text":
-                    'That aura would leave something known as a "Mana Trail".'}]
+                    'That wheel would leave something known as a "Copper Line".'}]
         report = validate_segment_quality(
             QUOTED_TERM, dropped, quoted_must_be_spoken=False)
         self.assertFalse(report["passed"])

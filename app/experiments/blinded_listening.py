@@ -13,6 +13,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
 
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, is_counts_only_summary,
+)
 from experiments.provenance import file_sha256, provenance
 
 RATING_FIELDS = (
@@ -45,6 +48,10 @@ def _load_document(path, expected_script=None):
         raise ListeningPackageError(f"cannot read {path}: {exc}") from exc
     if not isinstance(doc, dict):
         raise ListeningPackageError(f"{path} root must be an object")
+    if is_counts_only_summary(doc):
+        raise ListeningPackageError(
+            f"{path} holds counts only without private rows; supply a local private copy"
+        )
     provenance = doc.get("provenance")
     if not isinstance(provenance, dict):
         raise ListeningPackageError(f"{path} has no provenance")
@@ -347,6 +354,10 @@ def _load_json(path):
         raise ListeningPackageError(f"cannot read {path}: {exc}") from exc
     if not isinstance(doc, dict):
         raise ListeningPackageError(f"{path} root must be an object")
+    if is_counts_only_summary(doc):
+        raise ListeningPackageError(
+            f"{path} holds counts only without private rows; supply a local private copy"
+        )
     return doc
 
 
@@ -541,10 +552,10 @@ def main():
         REPO, "ab_test_runtime", "experiments", "seed_instruction_controls.json"))
     ap.add_argument("--package-dir", default=os.path.join(
         REPO, "ab_test_runtime", "blinded_listening"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "blinded_listening.json"))
-    ap.add_argument("--key", default=os.path.join(
-        REPO, "ab_test_runtime", "blinded_listening_concealed_key.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/blinded_listening.json")))
+    ap.add_argument("--key", default=str(
+        get_private_output_path("blinded_listening_concealed_key.json")))
     ap.add_argument("--scene-context",
                     help="scene_context_listening.py artifact; builds a scene package "
                          "(with --controls) instead of the instruction/casting one")
@@ -557,6 +568,7 @@ def main():
     if args.responses:
         if args.expected_listeners is None or not args.results:
             ap.error("--responses requires --expected-listeners and --results")
+        ensure_private_output_path(args.results)
         if os.path.exists(args.results):
             raise ListeningPackageError(
                 f"refusing to overwrite existing {args.results}")
@@ -569,6 +581,8 @@ def main():
         atomic_json_write(result, args.results)
         print(f"wrote descriptive results for {result['listener_count']} listeners")
         return
+    ensure_private_output_path(args.out)
+    ensure_private_output_path(args.key)
     if args.scene_context:
         public, _ = build_scene_package(
             args.scene_context, args.controls, args.package_dir, args.out,
