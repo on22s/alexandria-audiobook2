@@ -139,12 +139,29 @@ _BASE_SUFFIXES = (".safetensors", ".bin", ".json", ".txt", ".model", ".tiktoken"
 
 def resolve_training_base(model_name):
     from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+    from model_revisions import download_model_snapshot, get_model_revision
 
     folder = Path(model_name)
     if not folder.is_dir():
-        # user-chosen base; the resolved snapshot commit is recorded in training_meta.
-        folder = Path(snapshot_download(  # nosec B615
-            repo_id=model_name, allow_patterns=[f"*{ext}" for ext in _BASE_SUFFIXES]))
+        # user-chosen base; known repos use the pinned revision, and the resolved
+        # snapshot commit is recorded in training_meta.
+        patterns = [f"*{ext}" for ext in _BASE_SUFFIXES]
+        try:
+            folder = Path(download_model_snapshot(model_name, allow_patterns=patterns))
+        except Exception as error:
+            revision = get_model_revision(model_name)
+            if not revision:
+                raise
+            try:
+                # Offline with a download from before the revision was fixed: same weights.
+                folder = Path(snapshot_download(  # nosec B615
+                    repo_id=model_name, allow_patterns=patterns, local_files_only=True))
+            except LocalEntryNotFoundError:
+                folder = None
+            if folder is None or folder.name == revision:  # Nothing, or the download that just stopped.
+                # Such as a full disk: it says more than "not found in the cache".
+                raise error from None
     return folder
 
 
@@ -401,6 +418,8 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     import librosa
     import numpy as np
     import torch
+    import qwen_tts_compat
+    qwen_tts_compat.ensure_qwen_tts_compat()
     from qwen_tts.core.models.modeling_qwen3_tts import mel_spectrogram
 
     if used_split:
@@ -863,6 +882,8 @@ def train(args):
 
     # ── Load model ──
     print("[TRAIN] Loading Base model...", flush=True)
+    import qwen_tts_compat
+    qwen_tts_compat.ensure_qwen_tts_compat()
     from qwen_tts import Qwen3TTSModel
 
     base_dir = resolve_training_base(args.model_name)

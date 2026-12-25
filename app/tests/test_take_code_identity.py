@@ -808,9 +808,9 @@ class ReviewTests(unittest.TestCase):
         'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
         'Edits an XML element: one is named like the library, the others are new': (
             'epub_readaloud._apply_span_group_wrappers: copy.tail', 'epub_readaloud._apply_span_group_wrappers: copy.text',
+            'epub_readaloud._build_epub_readaloud: ET.SubElement().text',
             'epub_readaloud._prepare_fallback_toc_list: ET.SubElement().text',
-            'epub_readaloud._repair_recovered_nav_links: ET.SubElement().text',
-            'epub_readaloud._build_epub_readaloud: ET.SubElement().text'),
+            'epub_readaloud._repair_recovered_nav_links: ET.SubElement().text'),
         'Starts the web server, after every import': ('app.<import>: uvicorn.run()',),
         'Gives os.stat, os.lstat and os.fstat on Windows the volume number and creation time of Python 3.10': (
             'windows_file_identity.ensure_windows_file_identity: os.computed',),
@@ -819,8 +819,8 @@ class ReviewTests(unittest.TestCase):
     LIBRARIES = WEB_LIBRARIES | {
         'PIL', 'aiofiles', 'argostranslate', 'av', 'bs4', 'ebooklib', 'gradio_client', 'h11', 'httpcore2', 'httpx2',
         'huggingface_hub', 'keyring', 'librosa', 'llama_cpp', 'lxml', 'numpy', 'openai', 'peft', 'psutil', 'pydub',
-        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'selectolax', 'soundfile', 'spacy', 'tokenizers', 'torch', 'triton',
-        'uvicorn', 'voice_profiler'}
+        'qwen_tts', 'rapidfuzz', 'requests', 'safetensors', 'selectolax', 'soundfile', 'spacy', 'tokenizers', 'torch',
+        'transformers', 'triton', 'uvicorn', 'voice_profiler'}
 
     def test_state_that_a_render_reads_has_no_unreviewed_writer(self):
         fields = get_shared_fields()
