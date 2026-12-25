@@ -506,6 +506,195 @@ class CastingResearchJsTests(unittest.TestCase):
             eq(env.toasts.slice(beforeToasts), []);
         """)
 
+    def test_clear_marks_blocks_when_writing_and_aborts_if_queued_write_becomes_stale(self):
+        self.run_research_scenario("""
+            const expectedWarning = env => env.w.t('safety.research.selection_changed',
+                'The selection, Trash mode or library changed. Review the selection before deleting.');
+
+            // 1. Queued clearMarks behind an in-flight trash (microtask click race before st.saving turns true).
+            let env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await change(env, $(env, 'research-clear-shape'), 'stars');
+            await change(env, $(env, 'research-clear-color'), 'red');
+            let releaseConfirm, releaseTrashPost;
+            env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
+            const origPost1 = env.w.API.post;
+            env.w.API.post = (url, body) => url === '/api/casting/lifecycle/batch'
+                ? new Promise(resolve => { releaseTrashPost = () => resolve(origPost1(url, body)); })
+                : origPost1(url, body);
+            $(env, 'research-trash').click();
+            $(env, 'research-clear-marks').click();
+            await settle();
+            const beforeBatch1 = batchCalls(env).length;
+            const beforeToasts1 = env.toasts.length;
+            releaseConfirm(true);
+            await settle();
+            releaseTrashPost();
+            await settle();
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(batchCalls(env).length, beforeBatch1, 'queued clearMarks must not mutate a trashed deselected voice');
+            eq(env.serverMarks['persona/dh/echo'].lifecycle, 'trashed');
+            eq(env.serverMarks['persona/dh/echo'].stars, ['red', 'blue']);
+            eq(env.toasts.slice(beforeToasts1), [['warning', expectedWarning(env)]]);
+
+            // 2. Queued clearMarks behind an in-flight permanent delete (confirmQueue order).
+            env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await click(env, $(env, 'research-trash'));
+            await click(env, $(env, 'research-view-trash'));
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await change(env, $(env, 'research-clear-shape'), 'stars');
+            await change(env, $(env, 'research-clear-color'), 'red');
+            let queue = Promise.resolve();
+            const resolvers = [];
+            env.w.showConfirm = () => {
+                const promise = queue.then(() => new Promise(resolve => { resolvers.push(resolve); }));
+                queue = promise.catch(() => {});
+                return promise;
+            };
+            const origPost2 = env.w.API.post;
+            let releaseDeletePost;
+            env.w.API.post = (url, body) => url === '/api/casting/lifecycle/batch'
+                ? new Promise(resolve => { releaseDeletePost = () => resolve(origPost2(url, body)); })
+                : origPost2(url, body);
+            $(env, 'research-delete').click();
+            $(env, 'research-clear-marks').click();
+            await settle();
+            const beforeBatch2 = batchCalls(env).length;
+            const beforeToasts2 = env.toasts.length;
+            resolvers[0](true);
+            await settle();
+            resolvers[1](true);
+            await settle();
+            releaseDeletePost();
+            await settle();
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(batchCalls(env).length, beforeBatch2, 'queued clearMarks behind delete posts nothing');
+            eq(env.serverMarks['persona/dh/echo'], {lifecycle: 'deleted'});
+            eq(env.toasts.slice(beforeToasts2), [['warning', expectedWarning(env)]]);
+
+            // 3. clearMarks refuses to open confirm while st.saving or st.needsReload is true.
+            env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            let opened = false;
+            env.w.showConfirm = async () => { opened = true; return true; };
+            env.w.CastingLibrary.state().research.state().saving = true;
+            $(env, 'research-clear-marks').disabled = false;
+            await click(env, $(env, 'research-clear-marks'));
+            eq(opened, false, 'clearMarks must not open confirm while saving');
+            env.w.CastingLibrary.state().research.state().saving = false;
+            env.w.CastingLibrary.state().research.state().needsReload = true;
+            $(env, 'research-clear-marks').disabled = false;
+            const beforeReloadToasts = env.toasts.length;
+            await click(env, $(env, 'research-clear-marks'));
+            eq(opened, false, 'clearMarks must not open confirm when reload is required');
+            eq(env.toasts.slice(beforeReloadToasts).length, 1, 'needsReload emits one reload warning');
+            eq(env.toasts.slice(beforeReloadToasts)[0][0], 'warning');
+
+            // 4. Queued clearMarks behind an in-flight saveMark aborts after card checkbox deselect.
+            env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await change(env, $(env, 'research-clear-shape'), 'stars');
+            await change(env, $(env, 'research-clear-color'), 'red');
+            releaseConfirm = null;
+            env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
+            env.batchGate = new Promise(resolve => { env.releaseBatch = resolve; });
+            const statusSelect = selectByLabel(env, 'Review status for ABEL');
+            statusSelect.value = 'callback';
+            statusSelect.dispatchEvent({type: 'change'});
+            $(env, 'research-clear-marks').click();
+            await settle();
+            const beforeToasts4 = env.toasts.length;
+            const beforeBatch4 = batchCalls(env).length;
+            releaseConfirm(true);
+            await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), false);
+            env.releaseBatch();
+            await settle();
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(batchCalls(env).length, beforeBatch4, 'queued clearMarks aborts when deselected while waiting');
+            eq(env.serverMarks['persona/dh/echo'].stars, ['red', 'blue']);
+            eq(env.toasts.slice(beforeToasts4), [['warning', expectedWarning(env)]]);
+
+            // 5. Control: queued clearMarks behind an in-flight saveMark still succeeds when unchanged.
+            env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await change(env, $(env, 'research-clear-shape'), 'stars');
+            await change(env, $(env, 'research-clear-color'), 'red');
+            releaseConfirm = null;
+            env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
+            env.batchGate = new Promise(resolve => { env.releaseBatch = resolve; });
+            const statusSelect2 = selectByLabel(env, 'Review status for ABEL');
+            statusSelect2.value = 'shortlist';
+            statusSelect2.dispatchEvent({type: 'change'});
+            $(env, 'research-clear-marks').click();
+            await settle();
+            const beforeToasts5 = env.toasts.length;
+            const beforeBatch5 = batchCalls(env).length;
+            releaseConfirm(true);
+            await settle();
+            env.releaseBatch();
+            await settle();
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(batchCalls(env).length, beforeBatch5 + 1, 'queued clearMarks control dispatches when unchanged');
+            eq(env.serverMarks['persona/dh/echo'].stars, ['blue']);
+            eq(env.toasts.slice(beforeToasts5), []);
+
+            // 6. Localized warning uses the real safety.research.selection_changed catalog key.
+            env = setup();
+            const esMessages = JSON.parse(fs.readFileSync(path.join(root, 'app/static/i18n/ui.es-419.json'), 'utf8'));
+            env.w.eval('uiCatalogs.set("es-419",{messages:' + JSON.stringify(esMessages) + '})');
+            env.w.applyUiLocale('es-419');
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            releaseConfirm = null;
+            env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
+            const pendingLoc = click(env, $(env, 'research-clear-marks'));
+            await env.w.loadCastingLibrary(); await settle();
+            const beforeLocToasts = env.toasts.length;
+            releaseConfirm(true);
+            await pendingLoc;
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(env.toasts.slice(beforeLocToasts), [['warning', esMessages['safety.research.selection_changed']]]);
+
+            // 7. Confirming clearMarks while a reload GET is in flight (epoch incremented and needsReload true)
+            // hits applyBulk's entry isCurrent guard and emits the stale-selection warning rather than reload-before-saving.
+            env = setup();
+            await env.w.loadCastingLibrary(); await settle();
+            await change(env, cardCheckbox(env, 'persona/dh/echo'), true);
+            await change(env, $(env, 'research-clear-shape'), 'stars');
+            await change(env, $(env, 'research-clear-color'), 'red');
+            releaseConfirm = null;
+            env.w.showConfirm = () => new Promise(resolve => { releaseConfirm = resolve; });
+            const pendingInFlight = click(env, $(env, 'research-clear-marks'));
+            const origGet7 = env.w.API.get;
+            let releaseReloadGet;
+            env.w.API.get = url => url === '/api/casting/voices'
+                ? new Promise(resolve => { releaseReloadGet = () => resolve(origGet7(url)); })
+                : origGet7(url);
+            const pendingReload = env.w.loadCastingLibrary();
+            await settle();
+            eq(env.w.CastingLibrary.state().research.state().needsReload, true, 'in-flight reload sets needsReload');
+            const beforeInFlightCalls = batchCalls(env).length;
+            const beforeInFlightToasts = env.toasts.length;
+            releaseConfirm(true);
+            await pendingInFlight;
+            eq(batchCalls(env).length, beforeInFlightCalls, 'in-flight reload confirm posts nothing');
+            eq(env.toasts.slice(beforeInFlightToasts), [['warning', expectedWarning(env)]],
+               'entry isCurrent guard reports stale selection rather than reload-before-saving');
+            releaseReloadGet();
+            await pendingReload;
+            await settle();
+            await env.w.CastingLibrary.state().research.state().chain;
+            eq(batchCalls(env).length, beforeInFlightCalls, 'completing reload still dispatches no stale clearMarks');
+            eq(env.serverMarks['persona/dh/echo'].stars, ['red', 'blue']);
+        """)
+
 
 if __name__ == '__main__':
     unittest.main()
