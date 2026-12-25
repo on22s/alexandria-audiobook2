@@ -164,7 +164,7 @@ def restart_incomplete_batch_registration(models_dir, dataset_id, source, adapte
     """
     record = get_batch_registration_intent(models_dir, dataset_id)
     if record is None or record.get('ownership') != BATCH_OWNERSHIP_PROTOCOL:
-        raise ValueError('Incomplete legacy/unsupported batch intent: stop its original trainer and review its artifacts before manual recovery')
+        raise ValueError('Incomplete legacy or unsupported batch intent: stop its original trainer and review its artifacts before manual recovery')
     if os.path.abspath(source) != record['zip_source'] or get_file_sha256(source) != record['source_sha256']:
         raise ValueError('Pending registration source archive changed; refusing recovery')
     old = os.path.join(models_dir, record['adapter_id'])
