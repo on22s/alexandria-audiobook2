@@ -490,18 +490,31 @@ def _is_valid_manifest_entry_name(name: str) -> bool:
         return False
 
 
+def _is_entry_symlink_or_reparse(entry: os.DirEntry[str]) -> bool:
+    """Return True when a directory entry is a symlink, reparse point, or unreadable."""
+    try:
+        if entry.is_symlink():
+            return True
+        if hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
+            return _is_reparse_point(entry.stat(follow_symlinks=False))
+    except OSError:
+        return True
+    return False
+
+
 def _read_manifest_volume_keys(
     manifest_path: str,
     owner_name: str,
     *,
     max_bytes: int | None = None,
-) -> tuple[str, list[str]] | None:
+) -> tuple[str, list[tuple[str, str]]] | None:
     """Read and validate one *.volumes.json manifest without following symlinks.
 
-    Returns (owner_key, volume_keys) with keys normalized through
-    _get_preparer_name_key, or None (fail closed) when the file is missing,
-    non-regular, symlinked, unreadable, oversized, corrupt, deeply nested, or
-    schema-invalid.
+    Returns (owner_key, [(volume_key, raw_volume), ...]) with keys normalized
+    through _get_preparer_name_key while enforcing exact-case family rules
+    matching alexandria_zip_publication._get_names, or None (fail closed) when
+    the file is missing, non-regular, symlinked, unreadable, oversized,
+    corrupt, deeply nested, or schema-invalid.
     """
     if not _is_valid_manifest_entry_name(owner_name):
         return None
@@ -522,42 +535,45 @@ def _read_manifest_volume_keys(
     volumes = document.get("volumes")
     if not isinstance(volumes, list) or not volumes:
         return None
+    raw_owner_path = Path(owner_name)
+    raw_owner_stem, raw_owner_suffix = raw_owner_path.stem, raw_owner_path.suffix
     owner_key = _get_preparer_name_key(owner_name)
-    owner_path = Path(owner_key)
-    owner_stem, owner_suffix = owner_path.stem, owner_path.suffix
-    if not owner_stem:
+    if not raw_owner_stem or not Path(owner_key).stem:
         return None
-    volume_keys: list[str] = []
+    volume_entries: list[tuple[str, str]] = []
     seen_keys: set[str] = set()
     for volume in volumes:
         if not isinstance(volume, str) or not _is_valid_manifest_entry_name(volume):
             return None
-        volume_key = _get_preparer_name_key(volume)
         if (
-            volume_key in seen_keys
-            or not volume_key.endswith(owner_suffix)
-            or not (volume_key == owner_key or volume_key.startswith(owner_stem + "_"))
+            not volume.endswith(raw_owner_suffix)
+            or not (volume == owner_name or volume.startswith(raw_owner_stem + "_"))
         ):
             return None
+        volume_key = _get_preparer_name_key(volume)
+        if volume_key in seen_keys:
+            return None
         seen_keys.add(volume_key)
-        volume_keys.append(volume_key)
-    return owner_key, volume_keys
+        volume_entries.append((volume_key, volume))
+    return owner_key, volume_entries
 
 
 def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str, str]]:
     """Scan output_dir for existing output entries and unambiguous manifest ownership.
 
     Returns (existing_files, volume_owners) with every key normalized via
-    _get_preparer_name_key. Corrupt, unreadable, symlinked, FIFO, oversized,
-    schema-invalid, or conflicting manifests are omitted from volume_owners so
-    name collision checks fail closed.
+    _get_preparer_name_key. Corrupt, unreadable, symlinked, reparse-point,
+    FIFO, oversized, schema-invalid, exact-case-mismatched, or conflicting
+    entries are omitted from volume_owners so name collision checks fail closed.
     """
     existing_files: set[str] = set()
     if not os.path.isdir(output_dir):
         return existing_files, {}
-    parsed_manifests: list[tuple[str, list[str]]] = []
+    parsed_manifests: list[tuple[str, list[tuple[str, str]]]] = []
     invalid_owners: list[tuple[str, str]] = []
     journal_owners: list[tuple[str, str]] = []
+    symlink_keys: set[str] = set()
+    disk_exact_names: dict[str, set[str]] = {}
     try:
         with os.scandir(output_dir) as entries:
             for e in entries:
@@ -566,18 +582,27 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
                     len(e.name) > len(MANIFEST_SUFFIX)
                     and _get_preparer_name_key(e.name[-len(MANIFEST_SUFFIX):]) == MANIFEST_SUFFIX
                 )
+                is_exact_manifest = (
+                    len(e.name) > len(MANIFEST_SUFFIX)
+                    and e.name.endswith(MANIFEST_SUFFIX)
+                )
                 is_journal = (
                     len(e.name) > len(JOURNAL_SUFFIX)
                     and _get_preparer_name_key(e.name[-len(JOURNAL_SUFFIX):]) == JOURNAL_SUFFIX
                 )
                 if is_manifest or is_journal:
                     existing_files.add(entry_key)
+                elif _is_entry_symlink_or_reparse(e):
+                    existing_files.add(entry_key)
+                    symlink_keys.add(entry_key)
                 else:
                     try:
                         if not e.is_dir(follow_symlinks=False):
                             existing_files.add(entry_key)
+                            disk_exact_names.setdefault(entry_key, set()).add(e.name)
                     except OSError:
                         existing_files.add(entry_key)
+                        symlink_keys.add(entry_key)
                 if is_journal:
                     j_owner_key = _get_preparer_name_key(e.name[:-len(JOURNAL_SUFFIX)])
                     j_owner_stem = Path(j_owner_key).stem
@@ -587,7 +612,11 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
                 if not is_manifest:
                     continue
                 owner_name = e.name[:-len(MANIFEST_SUFFIX)]
-                parsed = _read_manifest_volume_keys(e.path, owner_name)
+                parsed = (
+                    _read_manifest_volume_keys(e.path, owner_name)
+                    if is_exact_manifest
+                    else None
+                )
                 if parsed is not None:
                     parsed_manifests.append(parsed)
                 else:
@@ -598,9 +627,11 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
     except OSError:
         return existing_files, {}
     claims: dict[str, set[str]] = {}
-    for owner_key, volume_keys in parsed_manifests:
-        for volume_key in volume_keys:
+    claimed_raw_names: dict[tuple[str, str], str] = {}
+    for owner_key, volume_entries in parsed_manifests:
+        for volume_key, raw_volume in volume_entries:
             claims.setdefault(volume_key, set()).add(owner_key)
+            claimed_raw_names[(volume_key, owner_key)] = raw_volume
     ambiguous_owners = {
         owner
         for owners_set in claims.values()
@@ -616,8 +647,14 @@ def _get_preparer_output_inventory(output_dir: str) -> tuple[set[str], dict[str,
         for volume_key, owners_set in claims.items()
         if len(owners_set) == 1
         and not (owners_set & ambiguous_owners)
+        and volume_key not in symlink_keys
         for owner_key in (next(iter(owners_set)),)
-        if not any(
+        if owner_key not in symlink_keys
+        and (
+            volume_key not in disk_exact_names
+            or claimed_raw_names[(volume_key, owner_key)] in disk_exact_names[volume_key]
+        )
+        and not any(
             _matches_owner_prefix(volume_key, inv_key, inv_stem)
             for inv_key, inv_stem in invalid_owners
         )

@@ -312,6 +312,7 @@ class PreparerBatchRouteTests(RouteCase):
             "path_traversal": b'{"volumes": ["../book_2_vol01.zip"]}',
             "backslash_entry": b'{"volumes": ["book_2\\\\vol01.zip"]}',
             "nul_entry": b'{"volumes": ["book_2\\u0000_vol01.zip"]}',
+            "wrong_suffix": b'{"volumes": ["book_2_vol01.zip", "book_2_vol02.txt"]}',
             "out_of_family": b'{"volumes": ["other_vol01.zip"]}',
         }
 
@@ -357,8 +358,13 @@ class PreparerBatchRouteTests(RouteCase):
             padding = " " * (preparer._MAX_VOLUME_MANIFEST_BYTES + 64)
             manifest.write_text('{"volumes": ["book_2_vol01.zip"]' + padding + "}", encoding="utf-8")
             self.assertEqual(["book_1.zip"], [cmd[3] for cmd, _, _ in self.get_runs(["book.wav"], SETTINGS, batch=True)])
-            # Smaller valid manifest rejected when _MAX_VOLUME_MANIFEST_BYTES is lower.
+            # Smaller valid manifest accepted at exact max_bytes and rejected when _MAX_VOLUME_MANIFEST_BYTES is lower.
             manifest.write_text(json.dumps({"volumes": ["book_2_vol01.zip"]}), encoding="utf-8")
+            exact_payload = manifest.read_bytes()
+            self.assertEqual(
+                exact_payload,
+                preparer._read_regular_file_bounded(str(manifest), max_bytes=len(exact_payload)),
+            )
             with patch.object(preparer, "_MAX_VOLUME_MANIFEST_BYTES", 8):
                 self.assertEqual(["book_1.zip"], [cmd[3] for cmd, _, _ in self.get_runs(["book.wav"], SETTINGS, batch=True)])
             # Simulate a regular file growing past max_bytes between lstat/fstat and read.
@@ -426,12 +432,12 @@ class PreparerBatchRouteTests(RouteCase):
                 self.assertIsNone(preparer._read_regular_file_bounded(str(manifest)))
 
             # Exercise Windows no-O_NOFOLLOW identity checks (st_ino == 0, cross-device,
-            # mixed zero/non-zero, swap-and-swap-back fstat mismatch, and non-regular after_info).
+            # mixed zero/non-zero, swap-and-swap-back fstat mismatch, non-regular and reparse after_info).
             payload = manifest.read_bytes()
 
-            def mk_stat(dev, ino, mode=stat.S_IFREG | 0o600):
+            def mk_stat(dev, ino, mode=stat.S_IFREG | 0o600, attrs=0):
                 return SimpleNamespace(
-                    st_mode=mode, st_size=len(payload), st_dev=dev, st_ino=ino, st_file_attributes=0
+                    st_mode=mode, st_size=len(payload), st_dev=dev, st_ino=ino, st_file_attributes=attrs
                 )
 
             class _OsWithoutNoFollow:
@@ -440,7 +446,8 @@ class PreparerBatchRouteTests(RouteCase):
                         raise AttributeError(attr)
                     return getattr(os, attr)
 
-            with patch.object(preparer, "os", _OsWithoutNoFollow()):
+            with patch.object(preparer, "os", _OsWithoutNoFollow()), \
+                    patch.object(preparer.stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True):
                 for lseq, fstat_obj, expected in (
                     ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 42), payload),
                     ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(1, 0), payload),
@@ -449,8 +456,10 @@ class PreparerBatchRouteTests(RouteCase):
                     ([mk_stat(1, 0), mk_stat(1, 42)], mk_stat(1, 0), None),
                     ([mk_stat(1, 0), mk_stat(1, 0)], mk_stat(1, 42), None),
                     ([mk_stat(1, 42), mk_stat(1, 0)], mk_stat(1, 42), None),
+                    ([mk_stat(1, 42), mk_stat(1, 0)], mk_stat(1, 0), None),
                     ([mk_stat(1, 42), mk_stat(1, 42)], mk_stat(1, 99), None),
                     ([mk_stat(1, 0), mk_stat(1, 0, mode=stat.S_IFIFO | 0o600)], mk_stat(1, 0), None),
+                    ([mk_stat(1, 0), mk_stat(1, 0, attrs=reparse_flag)], mk_stat(1, 0), None),
                 ):
                     with patch.object(preparer.os, "lstat", side_effect=lseq, create=True), \
                             patch.object(preparer.os, "fstat", return_value=fstat_obj, create=True), \
@@ -461,6 +470,43 @@ class PreparerBatchRouteTests(RouteCase):
                                 create=True,
                             ):
                         self.assertEqual(expected, preparer._read_regular_file_bounded(str(manifest)))
+
+            # Symlinked volume listed in a valid manifest and broken unmanifested symlink both fail closed.
+            outputs = fresh_outputs()
+            vol_target = self.root / "outside_vol.zip"
+            vol_target.write_bytes(b"zip")
+            vol_link = outputs / "book_2_vol01.zip"
+            (outputs / "book_2.zip.volumes.json").write_text(
+                json.dumps({"volumes": ["book_2_vol01.zip"]}), encoding="utf-8"
+            )
+            try:
+                os.symlink(vol_target, vol_link)
+            except OSError:
+                vol_link.write_bytes(b"zip")
+                with patch.object(preparer, "_is_entry_symlink_or_reparse", return_value=True):
+                    ef, eo = preparer._get_preparer_output_inventory(str(outputs))
+                    self.assertTrue(preparer._is_output_name_used("book.zip", ef, eo))
+            else:
+                self.assertEqual(["book_1.zip"], [cmd[3] for cmd, _, _ in self.get_runs(["book.wav"], SETTINGS, batch=True)])
+                # Symlinked dataset owner drops its listed volumes from volume_owners too.
+                outputs = fresh_outputs()
+                (outputs / "book_2_vol01.zip").write_bytes(b"zip")
+                os.symlink(vol_target, outputs / "book_2.zip")
+                (outputs / "book_2.zip.volumes.json").write_text(
+                    json.dumps({"volumes": ["book_2_vol01.zip"]}), encoding="utf-8"
+                )
+                ef, eo = preparer._get_preparer_output_inventory(str(outputs))
+                self.assertNotIn("book_2_vol01.zip", eo)
+                self.assertTrue(preparer._is_output_name_used("book.zip", ef, eo))
+                outputs = fresh_outputs()
+                os.symlink(self.root / "missing_target.zip", outputs / "book_vol01.zip")
+                ef, eo = preparer._get_preparer_output_inventory(str(outputs))
+                self.assertTrue(preparer._is_output_name_used("book.zip", ef, eo))
+            if hasattr(os, "mkfifo"):
+                outputs = fresh_outputs()
+                os.mkfifo(outputs / "book_vol01.zip")
+                ef, eo = preparer._get_preparer_output_inventory(str(outputs))
+                self.assertTrue(preparer._is_output_name_used("book.zip", ef, eo))
 
         # FIFO manifest fails closed without blocking (real FIFO on POSIX + fstat TOCTOU mock on all platforms).
         with self.subTest(kind="manifest_fifo"):
@@ -537,7 +583,7 @@ class PreparerBatchRouteTests(RouteCase):
         outputs = self.root / "outputs"
         outputs.mkdir(exist_ok=True)
         (outputs / "Book_2_VOL01.ZIP").write_bytes(b"zip")
-        (outputs / "Book_2.ZIP.VOLUMES.JSON").write_text(
+        (outputs / "Book_2.ZIP.volumes.json").write_text(
             json.dumps({"volumes": ["Book_2_VOL01.ZIP"]}), encoding="utf-8"
         )
         (outputs / "own_vol01.zip").write_bytes(b"zip")
@@ -547,11 +593,38 @@ class PreparerBatchRouteTests(RouteCase):
         # Case-colliding duplicate volumes in a manifest fail closed on case-insensitive filesystems.
         (outputs / "dup_2_vol01.zip").write_bytes(b"zip")
         (outputs / "dup_2.zip.volumes.json").write_text(
-            json.dumps({"volumes": ["dup_2_vol01.zip", "DUP_2_VOL01.ZIP"]}), encoding="utf-8"
+            json.dumps({"volumes": ["dup_2_vol01.zip", "dup_2_VOL01.zip"]}), encoding="utf-8"
         )
         with patch.object(preparer, "_get_preparer_name_key", side_effect=lambda value: value.lower()):
             runs = self.get_runs(["book.wav", "Book_2.wav", "Own.wav", "dup.wav"], SETTINGS, batch=True)
         self.assertEqual(["book.zip", "Book_2_1.zip", "Own_1.zip", "dup_1.zip"], [cmd[3] for cmd, _, _ in runs])
+
+        # Exact-case mismatches rejected by alexandria_zip_publication must fail closed under Windows normcase.
+        for label, files_map in (
+            ("json_prefix_case_mismatch", {
+                "Case_2_vol01.zip": b"zip",
+                "case_2.zip.volumes.json": json.dumps({"volumes": ["Case_2_vol01.zip"]}).encode("utf-8"),
+            }),
+            ("json_suffix_case_mismatch", {
+                "case_2_vol01.ZIP": b"zip",
+                "case_2.zip.volumes.json": json.dumps({"volumes": ["case_2_vol01.ZIP"]}).encode("utf-8"),
+            }),
+            ("upper_manifest_suffix", {
+                "case_2_vol01.zip": b"zip",
+                "case_2.zip.VOLUMES.JSON": json.dumps({"volumes": ["case_2_vol01.zip"]}).encode("utf-8"),
+            }),
+            ("disk_case_mismatch", {
+                "case_2_Sub_vol01.zip": b"zip",
+                "case_2_sub.zip.volumes.json": json.dumps({"volumes": ["case_2_sub_vol01.zip"]}).encode("utf-8"),
+            }),
+        ):
+            with self.subTest(case_mismatch=label), tempfile.TemporaryDirectory() as extra_tmp:
+                extra = Path(extra_tmp)
+                for fname, content in files_map.items():
+                    (extra / fname).write_bytes(content)
+                with patch.object(preparer, "_get_preparer_name_key", side_effect=lambda value: value.lower()):
+                    ef, eo = preparer._get_preparer_output_inventory(str(extra))
+                    self.assertTrue(preparer._is_output_name_used("case.zip", ef, eo))
 
     def test_a_stop_while_the_zips_are_published_does_not_lock_the_book(self):
         """The volumes that are already in place look like another dataset, and no name beside them can be published."""
