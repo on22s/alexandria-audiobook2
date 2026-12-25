@@ -246,6 +246,46 @@ class SuggestVoicesRequest(StateRequestScope):
     cast: Optional[str] = None
     characters: Optional[List[str]] = None
 
+_SUGGESTION_STRING_FIELDS = (
+    "state_version",
+    "book_token",
+    "book_id",
+    "adapter_id",
+    "character_style",
+    "reason",
+    "character_gender",
+    "character_age_group",
+    "voice_gender",
+    "voice_age_group",
+    "trait_evidence",
+    "local_trait_evidence",
+    "llm_trait_evidence",
+    "gender_confidence",
+    "age_confidence",
+)
+
+_SUGGESTION_BOOL_FIELDS = (
+    "gender_fallback",
+    "existing_trait_mismatch",
+)
+
+
+def _validate_suggestion_payload(suggestion: Dict, *, context: str | None = None) -> Dict:
+    """Validate every suggestion field read by `_apply_voice_suggestions` (#4077)."""
+    prefix = f"suggestions[{context!r}]" if context is not None else "suggestion"
+    for field in _SUGGESTION_STRING_FIELDS:
+        if field in suggestion:
+            val = suggestion[field]
+            if val is not None and not isinstance(val, str):
+                raise ValueError(f"{prefix}.{field} must be a string or null")
+    for field in _SUGGESTION_BOOL_FIELDS:
+        if field in suggestion:
+            val = suggestion[field]
+            if val is not None and not isinstance(val, bool):
+                raise ValueError(f"{prefix}.{field} must be a boolean or null")
+    return suggestion
+
+
 class VoiceSuggestionApplyRequest(BaseModel):
     character: str
     cast: Optional[str] = None
@@ -255,10 +295,22 @@ class VoiceSuggestionApplyRequest(BaseModel):
     # (#1800, #2015).
     clear_overrides: bool = False
 
+    @field_validator("suggestion")
+    @classmethod
+    def validate_suggestion(cls, value: Dict) -> Dict:
+        return _validate_suggestion_payload(value)
+
 class VoiceSuggestionApplyBulkRequest(BaseModel):
     cast: Optional[str] = None
     suggestions: Dict[str, Dict]
     clear_overrides: bool = False
+
+    @field_validator("suggestions")
+    @classmethod
+    def validate_suggestions(cls, value: Dict[str, Dict]) -> Dict[str, Dict]:
+        for character, suggestion in value.items():
+            _validate_suggestion_payload(suggestion, context=character)
+        return value
 
 
 class VoiceTargetScope(BaseModel):
@@ -2271,14 +2323,6 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     await asyncio.to_thread(_refuse_split_persona_run, request)
     check_global_gpu_lock("persona")
 
-    process_state["persona"]["cancel"] = False
-
-    # Unload TTS engine to free GPU for the subprocess
-    if project_manager.engine is not None:
-        logger.info("Unloading TTS engine for persona generation...")
-        project_manager.engine = None
-        gc.collect()
-
     command = [sys.executable, "-u", "generate_personas.py",
                "--context-lines", str(request.context_lines)]
     if request.speaker:
@@ -2297,9 +2341,27 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
         command.append("--ref-text=" + request.ref_text)
         if (request.design_count or 1) > 1:
             command.extend(["--design-count", str(request.design_count)])
-    schedule_claimed_background_task(background_tasks, "persona", run_process, command, "persona")
-    # Chosen-line design skips the LLM, including any unrelated manual request.
-    process_state["persona"]["accepts_manual_requests"] = request.ref_text is None
+    # Claim the GPU task before unloading the TTS engine; claim_gpu_task
+    # resets process_state["persona"]["cancel"] atomically under _gpu_lock (#4082).
+    claim_id = schedule_claimed_background_task(background_tasks, "persona", run_process, command, "persona")
+    persona_state = process_state["persona"]
+    had_manual_flag = "accepts_manual_requests" in persona_state
+    prior_manual_flag = persona_state.get("accepts_manual_requests")
+    try:
+        # Chosen-line design skips the LLM, including any unrelated manual request.
+        persona_state["accepts_manual_requests"] = request.ref_text is None
+        # Unload TTS engine to free GPU for the subprocess
+        if project_manager.engine is not None:
+            logger.info("Unloading TTS engine for persona generation...")
+            project_manager.engine = None
+            gc.collect()
+    except BaseException:
+        if isinstance(claim_id, str) and release_gpu_task_claim("persona", claim_id, pending_only=True):
+            if had_manual_flag:
+                persona_state["accepts_manual_requests"] = prior_manual_flag
+            else:
+                persona_state.pop("accepts_manual_requests", None)
+        raise
     return {"status": "started", "advanced": bool((request.advanced or request.state_version) and request.ref_text is None)}
 
 

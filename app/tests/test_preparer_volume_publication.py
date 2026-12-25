@@ -5,9 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import wave
@@ -15,7 +18,10 @@ import zipfile
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 from routers import preparer as routes
+from tests import hypothesis_profile  # noqa: F401
+from tests.junction_support import JunctionMaker
 from tests.test_preparer_run_state import preparer, ROOT
 import alexandria_zip_publication as publication
 import alexandria_batch_processor as batch
@@ -242,11 +248,405 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
         self.assertEqual(1, len(stages))
         self.assertEqual(2, len(batch.get_output_volumes(str(self.output))))
         self.assertEqual(identity, corpus.get_dataset_identity(self.output))
+        self.assertTrue(stages[0].exists(), 'Readers must not remove an unjournaled workspace')
         publication.ensure_recovered_zip_family(self.output)
-        self.assertTrue(stages[0].exists(), 'An unjournaled workspace is not borrowed as recovery evidence')
+        self.assertEqual(self.before, self.family_bytes())
+        self.assertEqual(identity, corpus.get_dataset_identity(self.output))
+        self.assertFalse(stages[0].exists(), 'Empty-previous unjournaled workspace is removed under family lock')
         self.export(self.new)
-        self.assertTrue(stages[0].exists())
+        self.assertFalse(list(self.root.glob('.*.volumes-stage-*')))
         self.assertEqual(2, len(batch.get_output_volumes(str(self.output))))
+
+    def test_sigkill_during_packing_leaves_old_readable_and_second_run_removes_orphan(self):
+        identity = corpus.get_dataset_identity(self.output)
+        ready = self.root / 'packing_ready.flag'
+        code = r'''
+import json, sys, time
+from pathlib import Path
+sys.path[:0] = [sys.argv[1] + '/app', sys.argv[1]]
+from tests.test_preparer_run_state import preparer
+real_close = preparer.zipfile.ZipFile.close
+flag = Path(sys.argv[4])
+def pause_on_first_volume(archive):
+    result = real_close(archive)
+    if archive.mode == 'w' and Path(archive.filename).parent.name == 'next':
+        flag.write_text(Path(archive.filename).parent.parent.name, encoding='utf-8')
+        time.sleep(60)
+    return result
+preparer.zipfile.ZipFile.close = pause_on_first_volume
+preparer._create_zip_dataset(json.loads(sys.argv[3]), sys.argv[2], zip_max_files=1)
+'''
+        with subprocess.Popen(
+            [sys.executable, '-c', code, str(ROOT), str(self.output), json.dumps(self.new), str(ready)],
+            cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as child:
+            try:
+                deadline = time.monotonic() + HANG_SECONDS
+                while not ready.exists():
+                    if child.poll() is not None:
+                        self.fail(f'Packing child exited early ({child.returncode}): {child.stderr.read()}')
+                    if time.monotonic() > deadline:
+                        self.fail('Packing child never reached ZIP staging')
+                    time.sleep(0.05)
+                killed_stage = self.root / ready.read_text(encoding='utf-8').strip()
+                if hasattr(signal, 'SIGKILL'):
+                    os.kill(child.pid, signal.SIGKILL)
+                else:
+                    child.kill()
+                returncode = child.wait(timeout=HANG_SECONDS)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=HANG_SECONDS)
+                ready.unlink(missing_ok=True)
+        if hasattr(signal, 'SIGKILL'):
+            self.assertEqual(-signal.SIGKILL, returncode)
+        else:
+            self.assertNotEqual(0, returncode)
+        self.assertTrue(killed_stage.is_dir())
+        self.assertEqual([], list((killed_stage / 'previous').iterdir()))
+        self.assertTrue(list((killed_stage / 'next').iterdir()))
+        self.assertEqual(self.before, self.family_bytes())
+        self.assertEqual(identity, corpus.get_dataset_identity(self.output))
+        self.assertFalse(Path(str(self.output) + publication.JOURNAL_SUFFIX).exists())
+
+        self.export(self.new)
+        self.assertFalse(killed_stage.exists())
+        self.assertFalse(list(self.root.glob('.*.volumes-stage-*')))
+        for i in range(2):
+            with zipfile.ZipFile(self.root / f'dataset_vol{i + 1:02d}.zip') as archive:
+                self.assertEqual(f'New{i}', json.loads(archive.read('metadata.jsonl'))['text'])
+        self.assertEqual(2, len(batch.get_output_volumes(str(self.output))))
+
+    def test_orphan_stage_cleanup_preserves_every_doubtful_folder(self):
+        # Valid empty-previous orphan of this dataset must be removed.
+        removable = self.root / '.dataset.zip.volumes-stage-dead_1'
+        (removable / 'previous').mkdir(parents=True)
+        (removable / 'next').mkdir()
+        (removable / 'next' / 'dataset_vol01.zip').write_bytes(b'partial')
+
+        kept = {}
+        # 1. File in previous/ (#1248 backup protection).
+        has_prev = self.root / '.dataset.zip.volumes-stage-hasprev'
+        (has_prev / 'previous').mkdir(parents=True)
+        (has_prev / 'next').mkdir()
+        (has_prev / 'previous' / 'dataset_vol01.zip').write_bytes(b'only-old-copy')
+        kept['has_prev'] = (has_prev / 'previous' / 'dataset_vol01.zip', b'only-old-copy')
+
+        # 2. Missing previous/.
+        no_prev = self.root / '.dataset.zip.volumes-stage-noprev'
+        (no_prev / 'next').mkdir(parents=True)
+        (no_prev / 'next' / 'dataset_vol01.zip').write_bytes(b'no-prev')
+        kept['no_prev'] = (no_prev / 'next' / 'dataset_vol01.zip', b'no-prev')
+
+        # 3. Unknown child inside stage dir.
+        extra = self.root / '.dataset.zip.volumes-stage-extra'
+        (extra / 'previous').mkdir(parents=True)
+        (extra / 'next').mkdir()
+        (extra / 'notes.txt').write_bytes(b'unknown-child')
+        kept['extra'] = (extra / 'notes.txt', b'unknown-child')
+
+        # 4. Subdirectory inside next/.
+        subdir = self.root / '.dataset.zip.volumes-stage-subdir'
+        (subdir / 'previous').mkdir(parents=True)
+        (subdir / 'next' / 'nested').mkdir(parents=True)
+        (subdir / 'next' / 'nested' / 'keep.txt').write_bytes(b'nested')
+        kept['subdir'] = (subdir / 'next' / 'nested' / 'keep.txt', b'nested')
+
+        # 5. Similar names: non-hidden .zip suffix, hidden .zip suffix, empty suffix, other dataset, different case.
+        similar_names = [
+            'dataset.zip.volumes-stage-x.zip',
+            '.dataset.zip.volumes-stage-x.zip',
+            '.dataset.zip.volumes-stage-',
+            '.dataset_2.zip.volumes-stage-other',
+        ]
+        # On case-sensitive filesystems also verify Dataset.zip vs dataset.zip (Book.zip vs book.zip).
+        upper_probe = self.root / '.Dataset.zip.volumes-stage-upper'
+        if not upper_probe.exists():
+            similar_names.append(upper_probe.name)
+        for name in similar_names:
+            folder = self.root / name
+            (folder / 'previous').mkdir(parents=True)
+            (folder / 'next').mkdir()
+            marker = folder / 'next' / 'marker.zip'
+            marker.write_bytes(name.encode())
+            kept[name] = (marker, name.encode())
+
+        # 6. Unreadable previous/ on POSIX non-root cannot be proven empty.
+        if os.name != 'nt' and os.geteuid() != 0:
+            unreadable = self.root / '.dataset.zip.volumes-stage-unreadable'
+            (unreadable / 'previous').mkdir(parents=True)
+            (unreadable / 'next').mkdir()
+            (unreadable / 'next' / 'part.zip').write_bytes(b'unverified')
+            os.chmod(unreadable / 'previous', 0o000)
+            self.addCleanup(os.chmod, unreadable / 'previous', 0o700)
+            kept['unreadable'] = (unreadable / 'next' / 'part.zip', b'unverified')
+
+        publication.ensure_recovered_zip_family(self.output)
+        self.assertFalse(removable.exists())
+        for label, (path, expected) in kept.items():
+            with self.subTest(phase='recover', case=label):
+                self.assertEqual(expected, path.read_bytes())
+
+        # Second removable orphan must also be swept directly by apply_zip_volume_set.
+        removable2 = self.root / '.dataset.zip.volumes-stage-dead_2'
+        (removable2 / 'previous').mkdir(parents=True)
+        (removable2 / 'next').mkdir()
+        (removable2 / 'next' / 'dataset_vol01.zip').write_bytes(b'partial2')
+        self.export(self.new)
+        self.assertFalse(removable2.exists())
+        for label, (path, expected) in kept.items():
+            with self.subTest(phase='publish', case=label):
+                self.assertEqual(expected, path.read_bytes())
+
+    def test_orphan_stage_cleanup_skips_links_and_junctions_without_touching_targets(self):
+        make_junction = JunctionMaker(self)
+        targets = {}
+
+        def make_target(name, files):
+            folder = self.root / f'target_{name}'
+            folder.mkdir()
+            for rel, content in files.items():
+                path = folder / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            targets[name] = (folder, files)
+            return folder
+
+        # Junction as stage dir itself (with empty previous/ inside target!).
+        t_stage = make_target('stage', {'next/keep.txt': b'stage-target'})
+        (t_stage / 'previous').mkdir()
+        j_stage = make_junction(self.root / '.dataset.zip.volumes-stage-jstage', t_stage)
+
+        # Junction as previous/.
+        t_prev = make_target('prev', {})
+        j_prev_root = self.root / '.dataset.zip.volumes-stage-jprev'
+        (j_prev_root / 'next').mkdir(parents=True)
+        j_prev = make_junction(j_prev_root / 'previous', t_prev)
+
+        # Junction as next/.
+        t_next = make_target('next', {'keep.txt': b'next-target'})
+        j_next_root = self.root / '.dataset.zip.volumes-stage-jnext'
+        (j_next_root / 'previous').mkdir(parents=True)
+        j_next = make_junction(j_next_root / 'next', t_next)
+
+        # Junction inside next/.
+        t_child = make_target('child', {'keep.txt': b'child-target'})
+        j_child_root = self.root / '.dataset.zip.volumes-stage-jchild'
+        (j_child_root / 'previous').mkdir(parents=True)
+        (j_child_root / 'next').mkdir()
+        j_child = make_junction(j_child_root / 'next' / 'linked', t_child)
+
+        # Real symlinks (dir symlink and file symlink inside next/) where supported.
+        symlinks = []
+        t_sym = make_target('sym', {'keep.txt': b'sym-target'})
+        s_child_root = self.root / '.dataset.zip.volumes-stage-sfile'
+        (s_child_root / 'previous').mkdir(parents=True)
+        (s_child_root / 'next').mkdir()
+        try:
+            s_file = s_child_root / 'next' / 'link.zip'
+            s_file.symlink_to(t_sym / 'keep.txt')
+            symlinks.append(s_file)
+            s_dir = self.root / '.dataset.zip.volumes-stage-sdir'
+            s_dir.symlink_to(t_stage, target_is_directory=True)
+            symlinks.append(s_dir)
+        except OSError:
+            self.assertEqual('win32', sys.platform)
+
+        # Junction on ancestor directory refuses publication and skips direct cleanup.
+        t_parent = make_target('parent', {})
+        parent_stage = t_parent / '.book.zip.volumes-stage-p1'
+        (parent_stage / 'previous').mkdir(parents=True)
+        (parent_stage / 'next').mkdir()
+        (parent_stage / 'next' / 'keep.zip').write_bytes(b'parent-stage')
+        j_parent = make_junction(self.root / 'linked_parent', t_parent)
+
+        linked_roots = {j_stage, j_prev_root, j_next_root, j_child_root, parent_stage}
+        if symlinks:
+            linked_roots.update({s_child_root, symlinks[-1]})
+        real_rmtree = publication.shutil.rmtree
+        deleted_paths = []
+
+        def tracked_rmtree(path, *args, **kwargs):
+            deleted_paths.append(Path(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        with patch.object(publication.shutil, 'rmtree', side_effect=tracked_rmtree), \
+             self.assertNoLogs(publication.logger, level='WARNING'):
+            publication.ensure_recovered_zip_family(self.output)
+            self.export(self.new)
+            with self.assertRaisesRegex(publication.ZipPublicationError, 'symlink'):
+                publication.ensure_recovered_zip_family(j_parent / 'book.zip')
+            publication._remove_empty_stage_dirs(j_parent / 'book.zip')
+        self.assertEqual([], [path for path in deleted_paths if path in linked_roots])
+        self.assertEqual(b'parent-stage', (parent_stage / 'next' / 'keep.zip').read_bytes())
+
+        for link in (j_stage, j_prev, j_next, j_child, *symlinks):
+            self.assertTrue(os.path.lexists(link), f'Link should remain: {link.name}')
+        for name, (folder, files) in targets.items():
+            for rel, content in files.items():
+                self.assertEqual(content, (folder / rel).read_bytes(), f'Target {name}/{rel} changed')
+
+    def test_unreadable_or_damaged_journal_preserves_empty_previous_stage(self):
+        stage = self.root / '.dataset.zip.volumes-stage-withj'
+        (stage / 'previous').mkdir(parents=True)
+        (stage / 'next').mkdir()
+        (stage / 'next' / 'dataset_vol01.zip').write_bytes(b'keep-with-journal')
+        journal = Path(str(self.output) + publication.JOURNAL_SUFFIX)
+
+        # Damaged journal content.
+        journal.write_text('{not-json', encoding='utf-8')
+        with self.assertRaises(publication.ZipPublicationError):
+            publication.ensure_recovered_zip_family(self.output)
+        self.assertTrue(stage.exists())
+        with self.assertRaises(publication.ZipPublicationError):
+            self.export(self.new)
+        self.assertTrue(stage.exists())
+
+        # Unreadable journal (lstat PermissionError on every OS + real chmod 0o000 on POSIX non-root).
+        real_lstat = Path.lstat
+        def fail_journal_lstat(path):
+            if path == journal:
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real_lstat(path)
+        with patch.object(Path, 'lstat', fail_journal_lstat):
+            with self.assertRaises(PermissionError):
+                publication.ensure_recovered_zip_family(self.output)
+            self.assertTrue(stage.exists())
+            with self.assertLogs(publication.logger, level='WARNING'):
+                publication._remove_empty_stage_dirs(self.output)
+            self.assertTrue(stage.exists())
+
+        if os.name != 'nt' and os.geteuid() != 0:
+            os.chmod(journal, 0o000)
+            try:
+                with self.assertRaises(PermissionError):
+                    publication.ensure_recovered_zip_family(self.output)
+                self.assertTrue(stage.exists())
+                with self.assertRaises(PermissionError):
+                    self.export(self.new)
+                self.assertTrue(stage.exists())
+            finally:
+                os.chmod(journal, 0o600)
+
+        journal.unlink()
+        publication.ensure_recovered_zip_family(self.output)
+        self.assertFalse(stage.exists())
+
+    def test_concurrent_publisher_process_keeps_its_stage_folder(self):
+        ready = self.root / 'holder_ready.flag'
+        release = self.root / 'holder_release.flag'
+        code = r'''
+import sys, time
+from pathlib import Path
+sys.path[:0] = [sys.argv[1] + '/app', sys.argv[1]]
+import alexandria_zip_publication as pub
+output = Path(sys.argv[2])
+ready, release = Path(sys.argv[3]), Path(sys.argv[4])
+with pub.apply_zip_volume_set(output, ['dataset_vol01.zip', 'dataset_vol02.zip']) as stage:
+    (stage / 'dataset_vol01.zip').write_bytes(b'live-vol1')
+    ready.write_text(stage.parent.name, encoding='utf-8')
+    deadline = time.monotonic() + 30
+    while not release.exists():
+        if time.monotonic() > deadline:
+            raise TimeoutError('Timed out waiting for release signal')
+        time.sleep(0.05)
+    (stage / 'dataset_vol02.zip').write_bytes(b'live-vol2')
+'''
+        with subprocess.Popen(
+            [sys.executable, '-c', code, str(ROOT), str(self.output), str(ready), str(release)],
+            cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as holder:
+            try:
+                deadline = time.monotonic() + HANG_SECONDS
+                while not ready.exists():
+                    if holder.poll() is not None:
+                        self.fail(f'Holder exited early ({holder.returncode}): {holder.stderr.read()}')
+                    if time.monotonic() > deadline:
+                        self.fail('Holder never acquired lock and created stage')
+                    time.sleep(0.05)
+                live_stage = self.root / ready.read_text(encoding='utf-8').strip()
+                self.assertTrue(live_stage.is_dir())
+                self.assertEqual(b'live-vol1', (live_stage / 'next' / 'dataset_vol01.zip').read_bytes())
+
+                with self.assertRaises(publication.ZipFamilyBusyError):
+                    publication.ensure_recovered_zip_family(self.output)
+                with self.assertRaises(publication.ZipFamilyBusyError):
+                    with publication.apply_zip_volume_set(self.output, ['dataset.zip']):
+                        self.fail('Second publisher must not enter while first holds lock')
+                publication.ensure_zip_output_ready(self.output)
+                self.assertTrue(live_stage.is_dir())
+                self.assertEqual(b'live-vol1', (live_stage / 'next' / 'dataset_vol01.zip').read_bytes())
+
+                release.write_text('go', encoding='utf-8')
+                stdout, stderr = holder.communicate(timeout=HANG_SECONDS)
+                self.assertEqual(0, holder.returncode, stdout + stderr)
+            finally:
+                release.write_text('go', encoding='utf-8')
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait(timeout=HANG_SECONDS)
+                ready.unlink(missing_ok=True)
+                release.unlink(missing_ok=True)
+        self.assertFalse(live_stage.exists())
+        self.assertEqual(b'live-vol1', (self.root / 'dataset_vol01.zip').read_bytes())
+        self.assertEqual(b'live-vol2', (self.root / 'dataset_vol02.zip').read_bytes())
+
+    def test_failed_orphan_delete_does_not_stop_publication_and_logs_without_path(self):
+        # 1. Deterministic PermissionError carrying a full local path in error.filename.
+        stuck = self.root / '.dataset.zip.volumes-stage-locked1'
+        (stuck / 'previous').mkdir(parents=True)
+        (stuck / 'next').mkdir()
+        stuck_file = stuck / 'next' / 'dataset_vol01.zip'
+        stuck_file.write_bytes(b'in-use')
+        real_rmtree = publication.shutil.rmtree
+
+        def fail_only_stuck(path, *args, **kwargs):
+            if Path(path) == stuck:
+                raise PermissionError(13, 'Permission denied', str(stuck_file))
+            return real_rmtree(path, *args, **kwargs)
+
+        with patch.object(publication.shutil, 'rmtree', side_effect=fail_only_stuck), \
+             self.assertLogs(publication.logger, level='WARNING') as captured:
+            self.export(self.new)
+        self.assertTrue(stuck.exists())
+        self.assertEqual(1, len(captured.records))
+        message = captured.records[0].getMessage()
+        self.assertNotIn('\n', message)
+        self.assertNotIn(str(self.root), message)
+        self.assertNotIn(str(stuck), message)
+        self.assertNotIn(stuck.name, message)
+        self.assertIn('Permission denied', message)
+        with zipfile.ZipFile(self.root / 'dataset_vol01.zip') as archive:
+            self.assertEqual('New0', json.loads(archive.read('metadata.jsonl'))['text'])
+        real_rmtree(stuck)
+
+        # 2. Real OS failure: read-only orphan folder on POSIX non-root, open file handle on Windows.
+        os_stuck = self.root / '.dataset.zip.volumes-stage-osfail'
+        (os_stuck / 'previous').mkdir(parents=True)
+        (os_stuck / 'next').mkdir()
+        os_file = os_stuck / 'next' / 'dataset_vol01.zip'
+        os_file.write_bytes(b'os-locked')
+        if os.name == 'nt':
+            handle = os_file.open('rb')
+            self.addCleanup(handle.close)
+        elif os.geteuid() != 0:
+            os.chmod(os_stuck / 'next', 0o500)
+            os.chmod(os_stuck, 0o500)
+            self.addCleanup(os.chmod, os_stuck / 'next', 0o700)
+            self.addCleanup(os.chmod, os_stuck, 0o700)
+        else:
+            return
+        with self.assertLogs(publication.logger, level='WARNING') as captured_os:
+            self.export(self.old)
+        self.assertTrue(os_stuck.exists())
+        self.assertEqual(1, len(captured_os.records))
+        os_message = captured_os.records[0].getMessage()
+        self.assertNotIn('\n', os_message)
+        self.assertNotIn(str(self.root), os_message)
+        self.assertNotIn(os_stuck.name, os_message)
+        with zipfile.ZipFile(self.root / 'dataset_vol01.zip') as archive:
+            self.assertEqual('Old0', json.loads(archive.read('metadata.jsonl'))['text'])
 
     def test_managed_batch_uses_exact_manifest_while_legacy_prefixes_hold_actual_archive_leases(self):
         own = sorted(str(self.root / name) for name in self.before if name.endswith('.zip'))
@@ -661,6 +1061,64 @@ preparer._create_zip_dataset(json.loads(sys.argv[4]),sys.argv[2],zip_max_files=1
                 if child.poll() is None:
                     child.kill()
                 child.wait()
+
+
+class OrphanStageCleanupPropertyTests(unittest.TestCase):
+    @given(
+        stem=st.text(alphabet='abcABC01_+-', min_size=1, max_size=8),
+        leading_dot=st.booleans(),
+        flip_case=st.booleans(),
+        suffix=st.text(alphabet='abcABC01_.-', min_size=0, max_size=10).filter(lambda s: not s.endswith('.')),
+        shape=st.sampled_from(('empty_prev', 'prev_only', 'file_in_prev', 'no_prev', 'extra_child', 'subdir_in_next')),
+    )
+    @example(stem='book', leading_dot=True, flip_case=False, suffix='2a2nn5_3', shape='empty_prev')
+    @example(stem='book', leading_dot=False, flip_case=False, suffix='x.zip', shape='empty_prev')
+    @example(stem='book', leading_dot=True, flip_case=False, suffix='x.zip', shape='empty_prev')
+    @example(stem='book', leading_dot=True, flip_case=True, suffix='abc', shape='empty_prev')
+    @example(stem='book', leading_dot=True, flip_case=False, suffix='abc', shape='file_in_prev')
+    @example(stem='book', leading_dot=True, flip_case=False, suffix='abc', shape='extra_child')
+    def test_only_exact_empty_previous_stage_folders_are_removed(
+        self, stem, leading_dot, flip_case, suffix, shape
+    ):
+        output_name = f'{stem}.zip'
+        dir_stem = stem.swapcase() if flip_case else stem
+        candidate_name = f'{"." if leading_dot else ""}{dir_stem}.zip.volumes-stage-{suffix}'
+        exact_name = (
+            leading_dot
+            and dir_stem == stem
+            and re.fullmatch(r'[a-zA-Z0-9_]+', suffix) is not None
+        )
+        should_remove = exact_name and shape in ('empty_prev', 'prev_only')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / candidate_name
+            if shape == 'empty_prev':
+                (folder / 'previous').mkdir(parents=True)
+                (folder / 'next').mkdir()
+                (folder / 'next' / 'part.zip').write_bytes(b'half')
+            elif shape == 'prev_only':
+                (folder / 'previous').mkdir(parents=True)
+            elif shape == 'file_in_prev':
+                (folder / 'previous').mkdir(parents=True)
+                (folder / 'previous' / 'old.zip').write_bytes(b'old')
+            elif shape == 'no_prev':
+                (folder / 'next').mkdir(parents=True)
+                (folder / 'next' / 'part.zip').write_bytes(b'half')
+            elif shape == 'extra_child':
+                (folder / 'previous').mkdir(parents=True)
+                (folder / 'notes.txt').write_bytes(b'extra')
+            else:
+                (folder / 'previous').mkdir(parents=True)
+                (folder / 'next' / 'sub').mkdir(parents=True)
+                (folder / 'next' / 'sub' / 'keep.txt').write_bytes(b'sub')
+            before = {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+            publication.ensure_recovered_zip_family(root / output_name)
+            if should_remove:
+                self.assertFalse(folder.exists(), f'Expected {candidate_name} ({shape}) to be removed')
+            else:
+                self.assertTrue(folder.exists(), f'Expected {candidate_name} ({shape}) to stay')
+                after = {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+                self.assertEqual(before, after)
 
 
 if __name__ == '__main__':

@@ -18,6 +18,8 @@ def main():
         with tempfile.TemporaryDirectory() as temporary:
             os.environ['ALEXANDRIA_DATA_DIR'] = temporary
             os.environ['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'app'), str(ROOT)])
+            os.environ['PYTHONUTF8'] = '1'
+            os.environ['PYTHONIOENCODING'] = 'utf-8:surrogateescape'
             # Model-dependent project construction is outside this startup check.
             # Application modules, file locks and subprocesses are not mocked.
             project = types.ModuleType('project')
@@ -44,7 +46,8 @@ def main():
                 assert core.process_state['audio']['running']
                 default_probe = "from experiments.gpu_guard import gpu_is_busy;import sys;sys.exit(0 if gpu_is_busy() else 1)"
                 busy = subprocess.run([sys.executable, '-c', default_probe],
-                                      capture_output=True, text=True, timeout=10)
+                                      capture_output=True, text=True,
+                                      encoding='utf-8', errors='replace', timeout=10)
                 assert busy.returncode == 0, busy.stderr
                 try:
                     core.claim_gpu_task('audio')
@@ -55,7 +58,8 @@ def main():
                 core.release_gpu_task_claim('audio', claim)
                 claim = None
                 free_default = subprocess.run([sys.executable, '-c', default_probe],
-                                              capture_output=True, text=True, timeout=10)
+                                              capture_output=True, text=True,
+                                              encoding='utf-8', errors='replace', timeout=10)
                 assert free_default.returncode == 1, free_default.stderr
                 result['default_gpu_task_claim_without_bash_verified'] = True
             finally:
@@ -72,17 +76,23 @@ def main():
             lease = acquire_gpu_lock(gpu)
             probe = "from experiments.gpu_guard import gpu_is_busy; import sys; sys.exit(0 if gpu_is_busy(sys.argv[1]) else 1)"
             try:
-                held = subprocess.run([sys.executable, '-c', probe, str(gpu)], capture_output=True, text=True)
+                held = subprocess.run([sys.executable, '-c', probe, str(gpu)],
+                                      capture_output=True, text=True,
+                                      encoding='utf-8', errors='replace')
                 assert held.returncode == 0, held.stderr
             finally:
                 release_gpu_lock(lease)
-            free = subprocess.run([sys.executable, '-c', probe, str(gpu)], capture_output=True, text=True)
+            free = subprocess.run([sys.executable, '-c', probe, str(gpu)],
+                                  capture_output=True, text=True,
+                                  encoding='utf-8', errors='replace')
             assert free.returncode == 1, free.stderr
             work = root / 'dataset_temp'
             fd = acquire_run_lock(work)
             contender = "from alexandria_run_manifest import acquire_run_lock,RunStateError; import sys;\ntry: acquire_run_lock(sys.argv[1])\nexcept RunStateError: sys.exit(3)"
             try:
-                refused = subprocess.run([sys.executable, '-c', contender, str(work)], cwd=ROOT, capture_output=True, text=True)
+                refused = subprocess.run([sys.executable, '-c', contender, str(work)], cwd=ROOT,
+                                         capture_output=True, text=True,
+                                         encoding='utf-8', errors='replace')
                 assert refused.returncode == 3, refused.stderr
                 identity = {'native': 'windows'}
                 ensure_run_manifest(work, identity, fresh=True)
@@ -91,7 +101,8 @@ def main():
                 completed = run_phase_with_lock([sys.executable, '-c', phase, str(work)], fd)
                 assert completed.returncode == 0, completed.returncode
                 still_held = subprocess.run([sys.executable, '-c', contender, str(work)], cwd=ROOT,
-                                            capture_output=True, text=True)
+                                            capture_output=True, text=True,
+                                            encoding='utf-8', errors='replace')
                 assert still_held.returncode == 3, still_held.stderr
             finally:
                 os.close(fd)

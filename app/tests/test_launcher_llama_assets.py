@@ -44,7 +44,7 @@ class LauncherLlamaAssetTests(unittest.TestCase):
     def test_normal_install_without_sibling_passes_and_missing_prerequisites_still_abort(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'app/env').mkdir(parents=True);(root/'model.gguf').write_bytes(b'fixture')
-            script="""const fs=require('fs'),path=require('path'),d=require(process.argv[1]);const root=process.argv[2],args={model:process.argv[3]};const exists=p=>fs.existsSync(path.resolve(root,p));const out=d.run.filter(s=>s.method==='script.return').map(s=>eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
+            script="""const fs=require('fs'),path=require('path'),d=require(process.argv[1]);const root=process.argv[2],args={model:process.argv[3]},local={};const exists=p=>fs.existsSync(path.resolve(root,p));const out=d.run.filter(s=>s.method==='script.return').map(s=>eval(s.when.slice(2,-2)));process.stdout.write(JSON.stringify(out));"""
             def abort(model):
                 result=subprocess.run(['node','-e',script,str(ROOT/'start_llm.js'),str(root),model],capture_output=True,text=True,check=True)
                 return json.loads(result.stdout)[0]

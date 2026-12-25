@@ -1344,12 +1344,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
             _load_bytes(raw_all_hidden)
 
     def test_entirely_hidden_is_decided_from_the_substituted_xml_text(self):
-        # Review 9 finding 1: ebooklib returns only body content, so flow
-        # content after </body> was invisible to the refusal decision. The
-        # shared walker's substituted XML is the source of "visible text
-        # remains", so this chapter is not refused even though load_epub's
-        # own body-only text is empty (exactly origin/main's load output on
-        # the hidden-deleted document).
+        # Review 9 finding 1: flow content after </body> keeps the chapter
+        # visible in the shared walker's substituted XML, so it is not refused
+        # as entirely hidden. After #3952, load_epub also keeps visible
+        # post-body content in parity with extract_epub_text.
         document = (
             '<?xml version="1.0"?>'
             '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
@@ -1357,7 +1355,7 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         raw = make_epub('', raw_document=document, toc_links=[])
         self.assertEqual('VIS',
                          extract_epub_text('synthetic.epub', archive_bytes=raw))
-        self.assertEqual('', _normalised(_load_bytes(raw)))
+        self.assertEqual('VIS', _normalised(_load_bytes(raw)))
 
     def test_head_title_is_not_hidden_text_but_a_body_title_is(self):
         # Review 9 finding 5: neither path narrates a head <title>, so a hidden
