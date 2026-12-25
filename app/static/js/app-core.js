@@ -239,7 +239,7 @@
         // the English still on error.message/error.detail.
         function formatServerValues(key, english, values, locale = getUiLocale()) {
             if (locale === UI_LOCALE_PSEUDO) {
-                return formatUiMessage(english, expandPseudoUiMessage(english), values);
+                return expandPseudoUiMessage(english);
             }
             const catalog = uiCatalogs.get(locale);
             const translated = catalog && Object.hasOwn(catalog.messages, key) ? catalog.messages[key] : null;
@@ -3397,7 +3397,7 @@
                 if (typeof preview.text !== 'string' || typeof preview.policy_text !== 'string'
                     || !Array.isArray(preview.warnings) || !preview.warnings.every(value => typeof value === 'string')
                     || !/^[0-9a-f]{64}$/.test(preview.preview_digest || '')) {
-                    throw new Error('Invalid DOCX preview response; preview this file again.');
+                    throw new Error(t('script.docx.invalid-preview', 'Invalid DOCX preview response; preview this file again.'));
                 }
                 candidate.preview = preview;
                 document.getElementById('docx-preview-policy').textContent = preview.policy_text;
@@ -3410,7 +3410,7 @@
                 if (!isCurrentDocxPreview(candidate)) { return; }
                 window.resetDocxPreview();
                 document.getElementById('file-upload').value = '';
-                status.textContent = error.message;
+                status.textContent = describeApiError(error);
             }
         };
         window.cancelDocxPreview = function() {
@@ -3473,7 +3473,7 @@
                 // Same same-file retry rule as the preview catch above:
                 // clear the input so picking this DOCX again fires 'change'.
                 document.getElementById('file-upload').value = '';
-                status.textContent = t('script.docx.accept-unconfirmed', 'DOCX acceptance or selection was not confirmed. Check existing uploads and the current book before retrying. {error}', {error: error.message});
+                status.textContent = t('script.docx.accept-unconfirmed', 'DOCX acceptance or selection was not confirmed. Check existing uploads and the current book before retrying. {error}', {error: describeApiError(error)});
             }
         };
 
@@ -3793,13 +3793,13 @@
                 const job = result.job_id;
                 bookPreflightJob = job;
                 renderBookPreflight(result);
-                _startPolling('book_preflight', () => API.get(`/api/generate_script/preflight/${job}`), {
+                _startPolling('book_preflight', () => API.get(`/api/generate_script/preflight/${job}`, {timeoutMs: 10000}), {
                     doneCheck: data => data.job_id === job && data.status !== 'running',
                     onTick: async data => {
                         if (bookPreflightJob !== job || data.job_id !== job) { return; }
                         renderBookPreflight(data);
                         // A Manual LLM waits for answers here, as Generate does (#1920).
-                        const status = await API.get('/api/status/script');
+                        const status = await API.get('/api/status/script', {timeoutMs: 10000});
                         if (bookPreflightJob === job) { renderManualRequest(status, 'script'); }
                     },
                     onDone: data => {
@@ -5215,7 +5215,7 @@
             // loop is owned by _startPolling.
             scriptBatchPoller = true;
 
-            _startPolling('batch_script', () => API.get('/api/status/batch_script'), {
+            _startPolling('batch_script', () => API.get('/api/status/batch_script', {timeoutMs: 10000}), {
                 doneCheck: state => !state.running,
                 onTick: state => {
                     renderLogs(state);
@@ -6156,7 +6156,7 @@
         function pollReviewBatch() {
             const logEl = document.getElementById('script-logs');
             const renderLogs = createTaskLogRenderer(logEl);
-            _startPolling('batch_review', () => API.get('/api/status/batch_review'), {
+            _startPolling('batch_review', () => API.get('/api/status/batch_review', {timeoutMs: 10000}), {
                 doneCheck: state => !state.running,
                 onTick: state => {
                     renderLogs(state);
@@ -6472,7 +6472,7 @@
             const renderLogs = createTaskLogRenderer(logEl);
             const statusSpan = document.getElementById('persona-status');
             const cancelButton = document.getElementById('btn-cancel-personas');
-            _startPolling('persona', () => API.get('/api/status/persona'), {
+            _startPolling('persona', () => API.get('/api/status/persona', {timeoutMs: 10000}), {
                 intervalMs: 1500,
                 doneCheck: status => !status.running,
                 onTick: status => {
@@ -10303,7 +10303,7 @@
                     showToast(t('editor.drift.not-measured', 'Voice check not measured: no speechbrain interpreter configured (Voice Lab → rocm_python).'), 'warning');
                     return;
                 }
-                _startPolling('logs:drift_check', () => API.get('/api/status/drift_check'), {
+                _startPolling('logs:drift_check', () => API.get('/api/status/drift_check', {timeoutMs: 10000}), {
                     doneCheck: s => !s.running,
                     onTick: () => {},
                     onDone: async (s) => {
@@ -10452,7 +10452,7 @@
             }
         }
 
-        function ensureChunkRefresh(forceFullRedraw = false) {
+        function ensureChunkRefresh(forceFullRedraw = false, {timeoutMs = null} = {}) {
             chunkRefreshForced = chunkRefreshForced || forceFullRedraw;
             if (chunkRefreshPromise) {
                 chunkRefreshAgain = true;
@@ -10465,7 +10465,7 @@
                         chunkRefreshAgain = false;
                         const forced = chunkRefreshForced;
                         chunkRefreshForced = false;
-                        chunks = await refreshChunkSnapshot(forced);
+                        chunks = await refreshChunkSnapshot(forced, {timeoutMs});
                         if (chunks !== cachedChunks) {
                             // A confirmed write overtook this read. All waiting callers
                             // share the next request, even when the Editor is idle.
@@ -10529,7 +10529,7 @@
                 deliveryRetryClaim = started.claim_id;
                 renderDeliveryReview(info);
                 const claim = deliveryRetryClaim;
-                _startPolling('delivery_retry', () => API.get('/api/annotated_script/delivery_review/status/' + encodeURIComponent(claim)), {
+                _startPolling('delivery_retry', () => API.get('/api/annotated_script/delivery_review/status/' + encodeURIComponent(claim), {timeoutMs: 10000}), {
                     intervalMs: 1500,
                     doneCheck: status => !status.running,
                     onDone: async () => {
@@ -10717,7 +10717,7 @@
         window.renderTexturedProgress = renderTexturedProgress;
         // --- End textured progress bars ---
 
-        async function refreshChunkSnapshot(forceFullRedraw = false) {
+        async function refreshChunkSnapshot(forceFullRedraw = false, {timeoutMs = null} = {}) {
             const refreshBook = currentBookFilename;
             const selectionEpoch = window._bookSelectionEpoch;
             const tokenAtRead = chunkSnapshotBookToken;
@@ -10745,7 +10745,7 @@
             const query = !forceFullRedraw && chunkSnapshotRevision
                 ? `?revision=${encodeURIComponent(chunkSnapshotRevision)}` : '';
             let snapshot;
-            try { snapshot = await API.get('/api/chunks/status' + query); }
+            try { snapshot = await API.get('/api/chunks/status' + query, timeoutMs !== null ? {timeoutMs} : undefined); }
             catch (error) {
                 if (!isCurrentBook(tokenAtRead)) { return cachedChunks; }
                 if (!isCurrentRead()) { return null; }
@@ -11112,14 +11112,14 @@
             const token = chunkSnapshotBookToken;
             try {
                 if (!token || chunkSnapshotBook !== book) {
-                    throw new Error('Open Editor to load the current book before clearing recovery windows.');
+                    throw new Error(t('editor.recovery.open-editor-first', 'Open Editor to load the current book before clearing recovery windows.'));
                 }
                 await API.post('/api/tts/recovery/clear', {expected_book_token: token});
                 if (book === currentBookFilename && token === chunkSnapshotBookToken) {
                     showToast(t('editor.recovery.cleared', 'Retained recovery windows cleared. Saved takes were kept.'), 'success');
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(describeApiError(error), 'error');
             }
         };
 
@@ -12046,9 +12046,9 @@
                 // other poller in this file already has, instead of a 9th
                 // bespoke setInterval loop with console-only error handling.
                 _startPolling('render_batch', async () => {
-                    const audio = await API.get('/api/status/audio');
+                    const audio = await API.get('/api/status/audio', {timeoutMs: 10000});
                     if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
-                    const chunks = await ensureChunkRefresh(false);
+                    const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
                     return { audio, chunks };
                 }, {
                     intervalMs: 2000,
@@ -12143,7 +12143,7 @@
             const cancelBtn = config.cancelId ? document.getElementById(config.cancelId) : null;
             statusEl.textContent = t('core.export.in-progress', 'Exporting...');
             if (cancelBtn) { cancelBtn.style.display = ''; }
-            _startPolling(taskName, () => API.get(`/api/status/${taskName}`), {
+            _startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000}), {
                 doneCheck: status => !status.running,
                 onTick: status => {
                     const last = status.logs[status.logs.length - 1] || '';
@@ -12461,12 +12461,12 @@
             formData.append('file', file);
             try {
                 const resp = await fetch('/api/m4b_cover', { method: 'POST', body: formData });
-                if (!resp.ok) { throw new Error((await resp.json()).detail || resp.statusText); }
+                await API._handleError(resp);
                 statusEl.textContent = t('audio.m4b.cover.uploaded', 'Uploaded');
                 statusEl.className = 'small text-success';
             } catch (err) {
                 console.error('Failed to upload M4B cover:', err);
-                statusEl.textContent = err.message;
+                statusEl.textContent = describeApiError(err);
                 statusEl.className = 'small text-danger';
             }
         });
@@ -12481,7 +12481,7 @@
                 statusEl.className = 'small text-muted';
             } catch (err) {
                 console.error('Failed to remove M4B cover:', err);
-                statusEl.textContent = err.message;
+                statusEl.textContent = describeApiError(err);
                 statusEl.className = 'small text-danger';
             }
         };
@@ -12998,7 +12998,7 @@
             const renderLogs = createTaskLogRenderer(el);
             const fetchStatus = () => {
                 if (!initialStatus) {
-                    return API.get(`/api/status/${taskName}`, taskName === 'script' ? {timeoutMs: 10000} : undefined);
+                    return API.get(`/api/status/${taskName}`, {timeoutMs: 10000});
                 }
                 const status = initialStatus;
                 initialStatus = null;

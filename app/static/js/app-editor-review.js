@@ -66,7 +66,7 @@ function attachEditorOutlierCheck(state) {
     button.disabled = true;
     cancel.disabled = !editorOutlierBook;
     status.textContent = t('editor.review.outlier.measuring', 'Measuring CPU acoustic proxies; no audio is changed. Partial results are not published.');
-    _startPolling('logs:outlier_check', () => API.get('/api/status/outlier_check'), {
+    _startPolling('logs:outlier_check', () => API.get('/api/status/outlier_check', {timeoutMs: 10000}), {
         doneCheck: current => !current.running,
         onTick: current => {
             if (current.book_token !== book) { return; }
@@ -950,6 +950,7 @@ async function renderEditorLineWaveform(target = getEditorReviewTarget()) {
             finally {
                 if (editorWaveformLoads.get(key) === loading) { editorWaveformLoads.delete(key); }
             }
+            editorWaveformFailures.delete(key);
             editorWaveformPeaks.set(key, peaks);
             if (editorWaveformPeaks.size > 24) {
                 // Late decodes may fill the cache after the reader has returned
@@ -977,9 +978,36 @@ async function renderEditorLineWaveform(target = getEditorReviewTarget()) {
 }
 
 async function decodeEditorWaveformPeaks(src) {
-    const response = await fetch(src);
-    if (!response.ok) { throw new Error(String(response.status)); }
-    const bytes = await response.arrayBuffer();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer;
+    let fetchPromise;
+    try {
+        fetchPromise = Promise.resolve(controller ? fetch(src, { signal: controller.signal }) : fetch(src));
+    } catch (error) {
+        fetchPromise = Promise.reject(error);
+    }
+    const request = fetchPromise.then(response => {
+        if (!response.ok) { throw new Error(String(response.status)); }
+        return response.arrayBuffer();
+    });
+    let bytes;
+    try {
+        bytes = typeof setTimeout === 'function'
+            ? await Promise.race([
+                request,
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        reject(new Error(t('editor.waveform.timeout', 'Waveform audio request timed out.')));
+                        controller?.abort();
+                    }, 10000);
+                }),
+            ])
+            : await request;
+    } finally {
+        if (timer !== undefined && typeof clearTimeout === 'function') {
+            clearTimeout(timer);
+        }
+    }
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) { throw new Error(t('editor.waveform.no-context', 'This browser cannot decode audio buffers.')); }
     editorWaveformContext = editorWaveformContext || new Context();

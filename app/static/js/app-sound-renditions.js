@@ -102,7 +102,7 @@ const SoundRenditions = (() => {
             render(); message(assets.length ? t('sound.renditions.loaded', 'History loaded. Recording and keep flags do not approve a mix.') : t('sound.renditions.loaded-no-assets', 'History loaded. Import or repair audio assets before recording or using a master.'));
             return {status: 'loaded', view};
         } catch (error) {
-            view = null; el('sound-renditions-content').replaceChildren(); message(error.message); return {status: 'failed'};
+            view = null; el('sound-renditions-content').replaceChildren(); message(describeApiError(error)); return {status: 'failed'};
         }
     }
     async function action(work) {
@@ -110,7 +110,7 @@ const SoundRenditions = (() => {
         const captured = view, expected = sequence; setBusy(true);
         try { await work(captured, expected); }
         catch (error) {
-            if (expected === sequence) { view = null; preview = null; el('sound-renditions-content').replaceChildren(); message(t('sound.renditions.refresh-after-error', '{detail} Refresh history to inspect saved state.', {detail: error.message})); }
+            if (expected === sequence) { view = null; preview = null; el('sound-renditions-content').replaceChildren(); message(t('sound.renditions.refresh-after-error', '{detail} Refresh history to inspect saved state.', {detail: describeApiError(error)})); }
         } finally { setBusy(false); }
     }
     async function mutate(path, body, captured, expected, identity = null) {
@@ -262,7 +262,7 @@ const SoundRenditions = (() => {
                 payload = {source: {cue_id: source.cue_id, version: source.version}, master: selection(master), stems: stemFacts,
                     composition: {scaffold_sha256: optional(fields.scaffold), arrangement_sha256: optional(fields.arrangement), family_id: family || null},
                     origin: {kind: fields.origin.value, renderer: declaration}, derivation};
-            } catch (error) { message(error.message); return; }
+            } catch (error) { message(describeApiError(error)); return; }
             return action((captured, expected) => mutate('record', payload, captured, expected));
         }, t('sound.renditions.record-title', 'Retain one immutable record using verified imported source/master/stem identities.')));
     }
