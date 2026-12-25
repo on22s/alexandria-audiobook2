@@ -112,6 +112,7 @@ import argparse
 import bisect
 import contextlib
 import gc
+import hashlib
 import inspect
 import math
 import time
@@ -3477,6 +3478,129 @@ _NAME_MAX_PART_LEN = 80  # per-token cap; long ebook titles can run 100+ chars
 _NAME_DASH_TRANSLATE = str.maketrans({"—": "-", "–": "-", "−": "-"})
 _NAME_SANITIZE_RE = re.compile(r"[^A-Za-z0-9_-]")
 _NAME_COLLAPSE_RE = re.compile(r"([_-])[_-]+")  # _-_ → -, ___ → _
+_ZIP_NAME_MAX_BYTES = 255
+# Longest sibling created around an output basename B during publication is
+# write_json_atomic()'s temp file for the journal:
+# ".{B}.volumes.pending.json.{8 random chars}.tmp" (1 + 21 + 1 + 8 + 4 = 35 bytes).
+# That also covers ".{B}.volumes-stage-{8}" (+24), "{B}.volumes.pending.json"
+# (+21), ".{B}.volumes.lock" (+14), "{B}.volumes.json" (+13), and ".{B}.tmp" (+5).
+_ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES = 35
+_ZIP_VOLUME_LOCK_OVERHEAD_BYTES = 14  # ".{V}.volumes.lock"
+_ZIP_MAX_BASENAME_BYTES = _ZIP_NAME_MAX_BYTES - _ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES
+_ZIP_MAX_LOCKED_BASENAME_BYTES = _ZIP_NAME_MAX_BYTES - _ZIP_VOLUME_LOCK_OVERHEAD_BYTES
+_ZIP_TRUNCATION_HASH_LEN = 10
+_ZIP_TRUNCATED_OUTPUT_TARGET_BYTES = (
+    _ZIP_MAX_BASENAME_BYTES - (1 + _ZIP_TRUNCATION_HASH_LEN + len("_vol999"))
+)
+
+
+def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Return the longest UTF-8-valid prefix of text fitting within max_bytes."""
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _bound_zip_output_path(
+    output_path: str,
+    *,
+    max_basename_bytes: int = _ZIP_MAX_BASENAME_BYTES,
+    truncated_target_bytes: Optional[int] = None,
+) -> str:
+    """Bound an output ZIP basename so its publication sidecars fit within 255 UTF-8 bytes.
+
+    Output paths whose basename already fits within max_basename_bytes are returned unchanged.
+    """
+    parent, basename = os.path.split(output_path)
+    if len(basename.encode("utf-8")) <= max_basename_bytes:
+        return output_path
+    output_ref = Path(basename)
+    stem, ext = output_ref.stem, output_ref.suffix
+    ext_bytes = len(ext.encode("utf-8"))
+    if max_basename_bytes - ext_bytes < _ZIP_TRUNCATION_HASH_LEN:
+        raise RunStateError(f"ZIP output filename extension is too long: {basename}")
+    target_bytes = (
+        _ZIP_TRUNCATED_OUTPUT_TARGET_BYTES
+        if truncated_target_bytes is None
+        else truncated_target_bytes
+    )
+    target_bytes = min(max_basename_bytes, max(target_bytes, ext_bytes + _ZIP_TRUNCATION_HASH_LEN))
+    digest = hashlib.sha256(basename.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
+    prefix_budget = target_bytes - ext_bytes - 1 - _ZIP_TRUNCATION_HASH_LEN
+    prefix = _truncate_utf8_bytes(stem, prefix_budget).rstrip("_-")
+    new_basename = f"{prefix}_{digest}{ext}" if prefix else f"{digest}{ext}"
+    return os.path.join(parent, new_basename) if parent else new_basename
+
+
+def _build_zip_volume_basename(
+    output_basename: str,
+    meta_parts: List[str],
+    vol_tag: str = "",
+    *,
+    disambiguator: Optional[str] = None,
+    reserve_vol_suffix_bytes: Optional[int] = None,
+) -> str:
+    """Build a volume basename that preserves output_stem prefix and fits within 255 UTF-8 bytes.
+
+    Short names that already fit within the byte budget are returned byte-for-byte unchanged.
+    Overlong names are truncated on a UTF-8 boundary with a deterministic SHA-256 suffix
+    computed from the full un-truncated name, keeping any _volNN tag right before the extension.
+    """
+    output_ref = Path(output_basename)
+    output_stem, ext = output_ref.stem, output_ref.suffix
+    vol_suffix = f"_{vol_tag}" if vol_tag else ""
+    parts = [output_stem, *meta_parts]
+    if vol_tag:
+        parts.append(vol_tag)
+    untruncated = "_".join(parts) + ext if len(parts) > 1 else output_basename
+    untruncated_group = "_".join([output_stem, *meta_parts]) + ext if meta_parts else output_basename
+
+    vol_suffix_bytes = len(vol_suffix.encode("utf-8"))
+    effective_vol_bytes = (
+        vol_suffix_bytes
+        if reserve_vol_suffix_bytes is None
+        else max(vol_suffix_bytes, reserve_vol_suffix_bytes)
+    )
+    bare_len = (
+        len(f"{output_stem}_{'0' * _ZIP_TRUNCATION_HASH_LEN}{ext}".encode("utf-8"))
+        + effective_vol_bytes
+    )
+    if bare_len <= _ZIP_MAX_BASENAME_BYTES:
+        budget = _ZIP_MAX_BASENAME_BYTES
+    elif bare_len <= _ZIP_MAX_LOCKED_BASENAME_BYTES:
+        budget = _ZIP_MAX_LOCKED_BASENAME_BYTES
+    else:
+        raise RunStateError(f"ZIP output filename is too long for volume suffix: {output_basename}")
+
+    group_max_len = (
+        len(untruncated.encode("utf-8")) - vol_suffix_bytes + effective_vol_bytes
+    )
+    fits_untruncated = group_max_len <= budget
+
+    if disambiguator is None:
+        if fits_untruncated:
+            return untruncated
+        digest = hashlib.sha256(untruncated_group.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
+    else:
+        if fits_untruncated:
+            legacy_suffix = hashlib.sha256(disambiguator.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
+            untruncated_ref = Path(untruncated)
+            legacy_candidate = f"{untruncated_ref.stem}_{legacy_suffix}{untruncated_ref.suffix}"
+            if len(legacy_candidate.encode("utf-8")) <= budget:
+                return legacy_candidate
+        digest = hashlib.sha256(
+            f"{untruncated_group}\0{disambiguator}".encode("utf-8")
+        ).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
+
+    meta_stem = "_".join(meta_parts)
+    meta_budget = budget - bare_len - 1
+    truncated_meta = _truncate_utf8_bytes(meta_stem, meta_budget).strip("_-")
+    if truncated_meta:
+        return f"{output_stem}_{truncated_meta}_{digest}{vol_suffix}{ext}"
+    return f"{output_stem}_{digest}{vol_suffix}{ext}"
 
 
 def _sanitize_name_part(text) -> str:
@@ -3687,7 +3811,41 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
     logger.info(f"  ├─ Unique speaker/character/style combinations: {len(groups)}")
 
     import random
-    base, ext = os.path.splitext(output_path)
+    max_num_vols = max(
+        (len(group_metadata) + zip_max_files - 1) // zip_max_files
+        for group_metadata in groups.values()
+    )
+    max_vol_suffix_bytes = len(f"_vol{max_num_vols:02d}") if max_num_vols > 1 else 0
+    has_suffixed_volumes = len(groups) > 1 or max_num_vols > 1 or any(
+        (unique_speakers and len(unique_speakers) > 1)
+        or _sanitize_name_part(char) != "narrator"
+        or _sanitize_name_part(style) != "default"
+        for _speaker, char, style in groups
+    )
+    max_output_bytes = _ZIP_MAX_BASENAME_BYTES
+    truncated_target_bytes = None
+    if has_suffixed_volumes:
+        lock_limit = _ZIP_MAX_LOCKED_BASENAME_BYTES - (
+            1 + _ZIP_TRUNCATION_HASH_LEN + max_vol_suffix_bytes
+        )
+        max_output_bytes = min(_ZIP_MAX_BASENAME_BYTES, lock_limit)
+        truncated_target_bytes = min(
+            max_output_bytes,
+            _ZIP_MAX_BASENAME_BYTES - (1 + _ZIP_TRUNCATION_HASH_LEN + max(max_vol_suffix_bytes, len("_vol999"))),
+        )
+    bounded_output_path = _bound_zip_output_path(
+        output_path,
+        max_basename_bytes=max_output_bytes,
+        truncated_target_bytes=truncated_target_bytes,
+    )
+    if bounded_output_path != output_path:
+        logger.warning(
+            f"Truncated overlong ZIP output filename to stay within 255-byte filesystem limit: "
+            f"{os.path.basename(bounded_output_path)}"
+        )
+        output_path = bounded_output_path
+
+    output_dir, output_basename = os.path.split(output_path)
     planned = []
     used_paths = set()
     for (speaker, char, style), group_metadata in groups.items():
@@ -3695,22 +3853,32 @@ def _create_zip_dataset(metadata: List[Dict], output_path: str, val_split: float
         safe_speaker = _sanitize_name_part(speaker)
         safe_char = _sanitize_name_part(char)
         safe_style = _sanitize_name_part(style)
+        meta_parts = []
+        if unique_speakers and len(unique_speakers) > 1:
+            meta_parts.append(safe_speaker)
+        if safe_char != 'narrator':
+            meta_parts.append(safe_char)
+        if safe_style != 'default':
+            meta_parts.append(safe_style)
+        group_vol_suffix_bytes = len(f"_vol{num_vols:02d}") if num_vols > 1 else 0
         for vol_idx in range(num_vols):
-            parts = [base]
-            if unique_speakers and len(unique_speakers) > 1:
-                parts.append(safe_speaker)
-            if safe_char != 'narrator':
-                parts.append(safe_char)
-            if safe_style != 'default':
-                parts.append(safe_style)
-            if num_vols > 1:
-                parts.append(f'vol{vol_idx + 1:02d}')
-            vol_path = '_'.join(parts) + ext if len(parts) > 1 else output_path
+            vol_tag = f'vol{vol_idx + 1:02d}' if num_vols > 1 else ''
+            vol_basename = _build_zip_volume_basename(
+                output_basename,
+                meta_parts,
+                vol_tag,
+                reserve_vol_suffix_bytes=group_vol_suffix_bytes,
+            )
+            vol_path = os.path.join(output_dir, vol_basename) if output_dir else vol_basename
             if vol_path in used_paths:
-                import hashlib
-                suffix = hashlib.sha256(repr((speaker, char, style)).encode('utf-8')).hexdigest()[:10]
-                stem, extension = os.path.splitext(vol_path)
-                vol_path = f'{stem}_{suffix}{extension}'
+                vol_basename = _build_zip_volume_basename(
+                    output_basename,
+                    meta_parts,
+                    vol_tag,
+                    disambiguator=repr((speaker, char, style)),
+                    reserve_vol_suffix_bytes=group_vol_suffix_bytes,
+                )
+                vol_path = os.path.join(output_dir, vol_basename) if output_dir else vol_basename
                 if vol_path in used_paths:
                     raise RunStateError(f'ZIP volume filename collision: {vol_path}')
             used_paths.add(vol_path)
@@ -4001,6 +4169,15 @@ def main():
         logger.info(f"Auto-derived output filename: {derived_output} "
                     f"(was: {args.output})")
         args.output = derived_output
+
+    try:
+        bounded_output = _bound_zip_output_path(args.output)
+    except RunStateError as error:
+        refuse(str(error))
+    if bounded_output != args.output:
+        logger.warning(f"Truncated overlong output filename: {bounded_output} "
+                       f"(was: {args.output})")
+        args.output = bounded_output
 
     if args.phase in (None, 'annotate'):
         try:
