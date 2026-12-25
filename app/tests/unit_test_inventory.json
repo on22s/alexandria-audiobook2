@@ -17211,6 +17211,12 @@
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_inch_marks_are_text_in_speech_and_narration"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken"
   ]
+  , "test_property_epub_package": [
+    "tests.test_property_epub_package.EpubPackagePropertyTests.test_can_improve_fuzzy_heading_never_prunes_improving_pair"
+    , "tests.test_property_epub_package.EpubPackagePropertyTests.test_get_epub_package_default_enforces_bound_and_member_safety"
+    , "tests.test_property_epub_package.EpubPackagePropertyTests.test_heading_choice_matches_unpruned_reference_within_budget"
+    , "tests.test_property_epub_package.EpubPackagePropertyTests.test_preflight_retained_members_enforces_ratio_cumulative_and_entry_invariants"
+  ]
   , "test_property_faker_names": [
     "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence"
     , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_sentence_cut"

@@ -328,46 +328,57 @@ def validate_retained_member_name(name):
 MAX_PACKAGE_XML_BYTES = 2 * 1024**2
 MAX_EPUB_XML_MEMBER_BYTES = 8 * 1024**2
 
-_SUPPORTED_ZIP_COMPRESS_TYPES = frozenset(
-    ctype for name, module in (
-        ('ZIP_STORED', True),
-        ('ZIP_DEFLATED', getattr(zipfile, 'zlib', None)),
-        ('ZIP_BZIP2', getattr(zipfile, 'bz2', None)),
-        ('ZIP_LZMA', getattr(zipfile, 'lzma', None)),
-        ('ZIP_ZSTANDARD', getattr(zipfile, 'zstd', None)),
-    )
-    if module is not None and (ctype := getattr(zipfile, name, None)) is not None
-)
+def _check_zip_compression(compress_type):
+    """Validate that a ZIP compression method is supported and its codec is available."""
+    if compress_type == zipfile.ZIP_STORED:
+        return
+    for attr, mod_name in (
+        ('ZIP_DEFLATED', 'zlib'),
+        ('ZIP_BZIP2', 'bz2'),
+        ('ZIP_LZMA', 'lzma'),
+        ('ZIP_ZSTANDARD', 'zstd'),
+    ):
+        method = getattr(zipfile, attr, None)
+        if method is not None and compress_type == method:
+            if getattr(zipfile, mod_name, None) is None:
+                raise RuntimeError(
+                    f'Compression requires the (missing) {mod_name} module')
+            return
+    raise NotImplementedError(
+        f'compression type {compress_type} is not supported')
 
 
-def _validate_zip_member_entry(info, *, allow_directory=False,
+def _validate_zip_member_entry(info, *, retained=False,
                                unsafe_prefix='Unsafe EPUB archive member',
-                               invalid_prefix='Invalid EPUB package member',
-                               retained=False):
-    """Reject encrypted, unsupported-compression, symlink or special ZIP entries."""
+                               invalid_prefix='Invalid EPUB package member'):
+    """Reject encrypted, unsupported/unavailable compression, symlink or special ZIP entries."""
     if info.flag_bits & 0x41:
         if retained:
             raise ValueError("Retained EPUB member is encrypted.")
         raise ValueError(f'{unsafe_prefix}: encrypted')
-    if info.compress_type not in _SUPPORTED_ZIP_COMPRESS_TYPES:
+    try:
+        _check_zip_compression(info.compress_type)
+    except RuntimeError as error:  # Includes NotImplementedError.
         if retained:
-            raise ValueError("Retained EPUB member uses an unsupported compression method.")
-        raise ValueError(f'{invalid_prefix}: unsupported compression method')
+            raise ValueError(
+                "Retained EPUB member uses an unsupported or unavailable compression method."
+            ) from error
+        raise ValueError(
+            f'{invalid_prefix}: unsupported or unavailable compression method'
+        ) from error
     unix_mode = stat.S_IFMT(info.external_attr >> 16)
     if unix_mode == stat.S_IFLNK:
         if retained:
             raise ValueError("Retained EPUB member is a symlink.")
         raise ValueError(f'{unsafe_prefix}: symlink')
-    if allow_directory:
+    if retained:
         if unix_mode not in (0, stat.S_IFREG, stat.S_IFDIR):
-            if retained:
-                raise ValueError("Retained EPUB member is not a regular file or directory.")
-            raise ValueError(f'{unsafe_prefix}: not a regular file or directory')
-    else:
-        if info.is_dir() or unix_mode == stat.S_IFDIR:
-            raise ValueError(f'{unsafe_prefix}: directory')
-        if unix_mode not in (0, stat.S_IFREG):
-            raise ValueError(f'{unsafe_prefix}: not a regular file')
+            raise ValueError("Retained EPUB member is not a regular file or directory.")
+        return
+    if info.is_dir() or unix_mode == stat.S_IFDIR:
+        raise ValueError(f'{unsafe_prefix}: directory')
+    if unix_mode not in (0, stat.S_IFREG):
+        raise ValueError(f'{unsafe_prefix}: not a regular file')
 
 
 def _read_bounded_zip_member(archive, name, max_bytes, *, require_unique=False,
@@ -380,8 +391,7 @@ def _read_bounded_zip_member(archive, name, max_bytes, *, require_unique=False,
             raise ValueError('EPUB package member is missing or ambiguous')
     info = archive.getinfo(name)
     _validate_zip_member_entry(
-        info, allow_directory=False,
-        unsafe_prefix=unsafe_prefix, invalid_prefix=invalid_prefix)
+        info, unsafe_prefix=unsafe_prefix, invalid_prefix=invalid_prefix)
     if info.file_size < 0 or info.compress_size < 0:
         raise ValueError(f'{invalid_prefix}: invalid size')
     if info.file_size > max_bytes:
@@ -389,8 +399,10 @@ def _read_bounded_zip_member(archive, name, max_bytes, *, require_unique=False,
     try:
         with archive.open(info) as source:
             raw = read_epub_member_chunk(source, info, info.file_size + 1)
-    except NotImplementedError as error:
-        raise ValueError(f'{invalid_prefix}: unsupported compression method') from error
+    except RuntimeError as error:  # Includes NotImplementedError.
+        raise ValueError(
+            f'{invalid_prefix}: unsupported or unavailable compression method'
+        ) from error
     if len(raw) > max_bytes or len(raw) != info.file_size:
         raise ValueError(
             changed_error or f'{invalid_prefix}: exceeds {max_bytes}-byte limit or changed')
@@ -449,7 +461,7 @@ def preflight_retained_members(infos, *, omitted_nav=(), defer_unsafe_names=Fals
                 if not defer_unsafe_names:
                     raise
                 unsafe.append(info.filename)
-        _validate_zip_member_entry(info, allow_directory=True, retained=True)
+        _validate_zip_member_entry(info, retained=True)
     return unsafe
 
 

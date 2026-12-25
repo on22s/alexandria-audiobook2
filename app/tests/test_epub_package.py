@@ -601,8 +601,21 @@ class EpubPackageHardeningTests(unittest.TestCase):
                     get_epub_package(zf)
             u99 = _patch_zip_entry_header(base, idx, compress_type=99)
             with self.subTest(case='compress99', target=label), zipfile.ZipFile(io.BytesIO(u99)) as zf:
-                with self.assertRaisesRegex(ValueError, 'unsupported compression'):
+                with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
                     get_epub_package(zf)
+                self.assertIsInstance(caught.exception.__cause__, NotImplementedError)
+
+        # Runtime-missing optional codecs (bz2/lzma) raise ValueError chained from RuntimeError.
+        for method, mod_name in ((zipfile.ZIP_BZIP2, 'bz2'), (zipfile.ZIP_LZMA, 'lzma')):
+            if getattr(zipfile, mod_name, None) is None:
+                continue
+            codec_zip = self._minimal_package_zip(compress=method)
+            with self.subTest(missing_codec=mod_name), zipfile.ZipFile(io.BytesIO(codec_zip)) as zf:
+                with patch.object(zipfile, mod_name, None):
+                    with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
+                        get_epub_package(zf)
+                self.assertIsInstance(caught.exception.__cause__, RuntimeError)
+                self.assertNotIsInstance(caught.exception.__cause__, NotImplementedError)
 
         for mode, pattern in (
             (stat.S_IFLNK | 0o777, 'symlink'),
@@ -661,11 +674,16 @@ class EpubPackageHardeningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'invalid size'):
                 get_epub_package(zf)
 
-        # NotImplementedError from archive.open maps to unsupported-compression ValueError.
+        # NotImplementedError and missing-codec RuntimeError from archive.open map to ValueError.
         with zipfile.ZipFile(io.BytesIO(base)) as zf:
             with patch.object(zf, 'open', side_effect=NotImplementedError('method')):
-                with self.assertRaisesRegex(ValueError, 'unsupported compression'):
+                with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
                     get_epub_package(zf)
+                self.assertIsInstance(caught.exception.__cause__, NotImplementedError)
+            with patch.object(zf, 'open', side_effect=RuntimeError('missing codec')):
+                with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
+                    get_epub_package(zf)
+                self.assertIsInstance(caught.exception.__cause__, RuntimeError)
 
     def test_toc_fallback_readers_enforce_bounds_and_member_checks(self):
         nav = (
@@ -705,7 +723,7 @@ class EpubPackageHardeningTests(unittest.TestCase):
                 get_epub_toc_entries(zf, opf, opf_ns, nav_manifest, resolver=resolver)
         with zipfile.ZipFile(io.BytesIO(_patch_zip_entry_header(nav_zip, 0, compress_type=99))) as zf:
             resolver = EpubResourceResolver(zf.namelist())
-            with self.assertRaisesRegex(ValueError, 'unsupported compression'):
+            with self.assertRaisesRegex(ValueError, 'unsupported or unavailable'):
                 get_epub_toc_entries(zf, opf, opf_ns, nav_manifest, resolver=resolver)
 
         # Oversize nav refused when exceeding MAX_EPUB_XML_MEMBER_BYTES.
@@ -833,8 +851,17 @@ class EpubPackageHardeningTests(unittest.TestCase):
             preflight_retained_members([empty_name], omitted_nav={''})
         bad_comp = zipfile.ZipInfo('OEBPS/c99.xhtml')
         bad_comp.compress_type = 99
-        with self.assertRaisesRegex(ValueError, 'unsupported compression'):
+        with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
             preflight_retained_members([bad_comp])
+        self.assertIsInstance(caught.exception.__cause__, NotImplementedError)
+        for method, mod_name in ((zipfile.ZIP_BZIP2, 'bz2'), (zipfile.ZIP_LZMA, 'lzma')):
+            opt_info = zipfile.ZipInfo(f'OEBPS/{mod_name}.xhtml')
+            opt_info.compress_type = method
+            with self.subTest(preflight_missing_codec=mod_name), patch.object(zipfile, mod_name, None):
+                with self.assertRaisesRegex(ValueError, 'unsupported or unavailable') as caught:
+                    preflight_retained_members([opt_info])
+                self.assertIsInstance(caught.exception.__cause__, RuntimeError)
+                self.assertNotIsInstance(caught.exception.__cause__, NotImplementedError)
 
     def _make_evidence(self, pages):
         spine_xml = ''.join(f'<itemref idref="c{i}"/>' for i in range(len(pages)))
@@ -931,7 +958,7 @@ class EpubPackageHardeningTests(unittest.TestCase):
             ),
         )
 
-        # Exact _TITLE_PRESENT_RATIO (0.75 = 2*3/(3+5)) boundary passes.
+        # Exact _TITLE_PRESENT_RATIO (0.75 = 2*3/(3+5)) boundary passes in both length directions.
         ch_bound = (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>甲乙丙丁戊</h2></body></html>'
@@ -944,6 +971,42 @@ class EpubPackageHardeningTests(unittest.TestCase):
                 [(('甲乙丙', 'ch1.xhtml', True), ('完全不匹配', 'ch1.xhtml', True))],
             ),
         )
+        ch_short_heading = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>甲乙丙</h2></body></html>'
+        ).encode('utf-8')
+        ev_short_heading = self._make_evidence({'OEBPS/ch1.xhtml': ch_short_heading})
+        self.assertEqual(
+            'utf-8',
+            ev_short_heading.get_heading_choice(
+                'OEBPS/nav.xhtml',
+                [(('甲乙丙丁戊', 'ch1.xhtml', True), ('完全不匹配', 'ch1.xhtml', True))],
+            ),
+        )
+
+        # Anchor-only fuzzy loop enforces all four budgets without returning a biased winner.
+        # Leading 1-char paragraph keeps a1 and a2 out of heading_texts and outside bisect window.
+        ch_anchor_budget = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<p>序</p>'
+            '<p id="a1">甲乙丙丁戊己庚辛</p>'
+            '<p id="a2">壬癸子丑寅卯辰巳</p>'
+            '</body></html>'
+        ).encode('utf-8')
+        ev_anchor_budget = self._make_evidence({'OEBPS/ch1.xhtml': ch_anchor_budget})
+        anchor_asym_pairs = [
+            (('甲乙丙丁戊己庚!', 'ch1.xhtml#a1', True), ('壬癸子丑寅卯!!', 'ch1.xhtml#a2', True)),
+        ]
+        self.assertEqual('utf-8', ev_anchor_budget.get_heading_choice('OEBPS/nav.xhtml', anchor_asym_pairs))
+        for attr, limit in (
+            ('_MAX_FUZZY_HEADING_COMPARISONS', 1),
+            ('_MAX_FUZZY_HEADING_CHECKS', 1),
+            ('_MAX_FUZZY_HEADING_CHECK_WORK', 10),
+            ('_MAX_FUZZY_HEADING_WORK', 1),
+        ):
+            with self.subTest(anchor_budget=attr), patch.object(epub_package, attr, limit):
+                self.assertIsNone(ev_anchor_budget.get_heading_choice('OEBPS/nav.xhtml', anchor_asym_pairs))
 
         # Exhausting the fuzzy comparison budget returns None instead of a biased winner.
         ch_budget = (
