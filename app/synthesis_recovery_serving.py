@@ -278,7 +278,13 @@ def _capture_loaded_serving(engine, request, model):
                               'Qwen3TTSTalkerCodePredictorModelForConditionalGeneration')
     _ensure_class(predictor.model, 'qwen_tts.core.models.modeling_qwen3_tts', 'Qwen3TTSTalkerCodePredictorModel')
     processor = _ensure_class(model.processor, 'qwen_tts.core.models.processing_qwen3_tts', 'Qwen3TTSProcessor')
-    tokenizer = _ensure_class(processor.tokenizer, 'transformers.models.qwen2.tokenization_qwen2_fast', 'Qwen2TokenizerFast')
+    import qwen_tts_compat
+    if qwen_tts_compat.is_transformers_v5():
+        tokenizer = _ensure_class(processor.tokenizer, 'transformers.models.qwen2.tokenization_qwen2', 'Qwen2Tokenizer')
+        tokenizer_methods = ('__call__', '_encode_plus')
+    else:
+        tokenizer = _ensure_class(processor.tokenizer, 'transformers.models.qwen2.tokenization_qwen2_fast', 'Qwen2TokenizerFast')
+        tokenizer_methods = ('__call__', '_batch_encode_plus', '_encode_plus')
     codec = _ensure_class(root.speech_tokenizer, 'qwen_tts.inference.qwen3_tts_tokenizer', 'Qwen3TTSTokenizer')
     codec_model = _ensure_class(codec.model, 'qwen_tts.core.tokenizer_12hz.modeling_qwen3_tts_tokenizer_v2',
                                 'Qwen3TTSTokenizerV2Model')
@@ -294,7 +300,7 @@ def _capture_loaded_serving(engine, request, model):
     for value, role in roles:
         for name in ({'wrapper': ('generate_custom_voice', '_merge_generate_kwargs'),
                       'model': ('generate',), 'talker': ('generate',), 'predictor': ('generate',),
-                      'processor': ('__call__', '_merge_kwargs'), 'tokenizer': ('__call__', '_batch_encode_plus', '_encode_plus'),
+                      'processor': ('__call__', '_merge_kwargs'), 'tokenizer': tokenizer_methods,
                       'codec_wrapper': ('decode',), 'codec_model': ('decode',), 'decoder': ('forward',)}[role]):
             callbacks['actual.' + role + '.' + name] = _get_native_method(value, name)
     wrapped = decoder.chunked_decode
