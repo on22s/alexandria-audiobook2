@@ -350,6 +350,15 @@ class MalformedTraitsRegressionTest(unittest.TestCase):
         self.assertEqual({}, st.get_state_timeline(age_only_shift))
         self.assertEqual({}, st.get_established_traits(age_only_shift))
         self.assertTrue(st._is_refuted_by_own_lines(("male", "adult"), [{"speaker_age_group": "child"}]))
+        self.assertFalse(st._is_refuted_by_own_lines(("male", "adult"), [None]))
+        mixed_age_only = (
+            [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_age_group": "adult"}] * st.PERSIST_LINES
+        )
+        mixed_summary = st.get_speaker_trait_summary(mixed_age_only)
+        self.assertEqual({"gender": "female", "age_group": "child"}, mixed_summary["current"])
+        self.assertEqual([], mixed_summary["states"])
+        self.assertEqual({}, st.get_state_timeline(mixed_age_only))
 
     def test_non_string_values_and_non_dict_entries_normalize_without_crashing(self):
         bad_values = (None, 123, [], {}, True, ["female"], {"age": "adult"})
@@ -366,9 +375,29 @@ class MalformedTraitsRegressionTest(unittest.TestCase):
                 self.assertEqual("unknown", summary["gender"])
                 self.assertEqual("unknown", summary["age_group"])
                 self.assertEqual({"gender": "unknown", "age_group": "unknown"}, summary["current"])
+                bad_gender_valid_age = st.get_speaker_trait_summary([
+                    {"speaker": "ALICE", "speaker_gender": bad, "speaker_age_group": "adult"}
+                ])
+                self.assertEqual("unknown", bad_gender_valid_age["gender"])
+                self.assertEqual("adult", bad_gender_valid_age["age_group"])
+                self.assertEqual({"gender": "unknown", "age_group": "adult"}, bad_gender_valid_age["current"])
                 self.assertEqual({}, st.get_state_timeline([
                     {"speaker": "ALICE", "speaker_gender": bad, "speaker_age_group": bad}
                 ] * 12))
+
+        class _FakeTrait:
+            def __init__(self, text):
+                self._text = text
+
+            def __str__(self):
+                return self._text
+
+        self.assertEqual("unknown", st.get_normalized_gender(_FakeTrait("female")))
+        self.assertEqual("unknown", st.get_normalized_age_group(_FakeTrait("adult")))
+        for truthy in (True, 1, "true", " TRUE ", "yes", "1"):
+            self.assertTrue(st.get_normalized_ageless(truthy), truthy)
+        for falsy in (False, 0, 2, -1, 1.0, None, "false", "no", "0", ["1"], _FakeTrait("true")):
+            self.assertFalse(st.get_normalized_ageless(falsy), falsy)
 
         non_dicts = [None, 123, "speaker_gender", ["speaker_gender"]]
         self.assertIsNone(st.get_speaker_trait_summary(non_dicts))
@@ -379,7 +408,20 @@ class MalformedTraitsRegressionTest(unittest.TestCase):
             st.get_traits_from_answer(None),
         )
         self.assertFalse(st.is_possible_gender_reveal(None, {"gender": "female"}))
+        self.assertFalse(st.is_possible_gender_reveal({"gender": "male"}, None))
         self.assertFalse(st.is_possible_gender_reveal({"gender": ["male"]}, {"gender": "female"}))
+        self.assertTrue(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "child"},
+            {"gender": "FEMALE", "age_group": "child"},
+        ))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "ADULT"},
+            {"gender": "female", "age_group": "child"},
+        ))
+        self.assertFalse(st.is_possible_gender_reveal(
+            {"gender": "male", "age_group": "child"},
+            {"gender": "female", "age_group": "ADULT"},
+        ))
         self.assertTrue(st.is_possible_gender_reveal(
             {"gender": "male", "age_group": "ancient"},
             {"gender": "female", "age_group": "adult"},
@@ -402,6 +444,13 @@ class MalformedTraitsRegressionTest(unittest.TestCase):
         ])
         self.assertEqual("unknown", blank["gender"])
         self.assertEqual("adult", blank["age_group"])
+        self.assertEqual({"gender": "unknown", "age_group": "adult"}, blank["current"])
+        mixed_case_gender = (
+            [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "adult"}] * st.PERSIST_LINES
+            + [{"speaker": "ALICE", "speaker_gender": "FEMALE", "speaker_age_group": "adult"}] * st.PERSIST_LINES
+        )
+        self.assertEqual("female", st.get_speaker_trait_summary(mixed_case_gender)["current"]["gender"])
+        self.assertEqual({}, st.get_state_timeline(mixed_case_gender))
 
     def test_valid_trait_roundtrip_parity_preserved(self):
         script = (

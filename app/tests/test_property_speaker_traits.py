@@ -235,6 +235,11 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
         None, 123, "speaker_gender", ["speaker_gender"],
         {"speaker": "ALICE", "speaker_gender": ["female"], "speaker_age_group": {"x": 1}},
     ])
+    @example(entries=[{"speaker": "ALICE", "speaker_gender": ["female"], "speaker_age_group": "adult"}])
+    @example(entries=(
+        [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * traits.PERSIST_LINES
+        + [{"speaker": "ALICE", "speaker_age_group": "adult"}] * traits.PERSIST_LINES
+    ))
     def test_malformed_entries_never_crash_summary_timeline_or_established_traits(self, entries):
         summary = traits.get_speaker_trait_summary(entries)
         expected_traited = sum(1 for entry in entries if isinstance(entry, dict) and "speaker_gender" in entry)
