@@ -53,7 +53,7 @@ def _run_fake_server(*lines, exit_code=0):
     script += f"import sys; sys.exit({exit_code})"
     result = subprocess.run([sys.executable, "-c", script],
                             capture_output=True, text=True, timeout=30)
-    return result.stdout.splitlines()
+    return result.stdout.splitlines(keepends=True)
 
 
 def _supervise(lines, success_re, failure_re):
@@ -107,7 +107,8 @@ class LauncherSupervisorTests(unittest.TestCase):
 
     def test_exactly_two_events_success_then_failure(self):
         # start.js must keep one URL-capture signal and one failure signal.
-        self.assertTrue(self.success_re.search("INFO: Uvicorn running on http://127.0.0.1:8000"))
+        self.assertTrue(self.success_re.search("INFO: Uvicorn running on http://127.0.0.1:8000\n"))
+        self.assertIsNone(self.success_re.search("INFO: Uvicorn running on http://127.0.0.1:8000"))
         self.assertTrue(self.failure_re.search("ModuleNotFoundError: x"))
 
     def test_dependency_urls_before_bind_do_not_become_app_url(self):
@@ -277,7 +278,7 @@ for (const line of JSON.parse(process.argv[2])) {
 
     def test_failure_signal_does_not_match_the_url_line(self):
         # The two signals must be mutually exclusive on a healthy URL line.
-        url_line = "INFO:     Uvicorn running on http://127.0.0.1:8000"
+        url_line = "INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)\n"
         self.assertTrue(self.success_re.search(url_line))
         self.assertIsNone(self.failure_re.search(url_line))
 
