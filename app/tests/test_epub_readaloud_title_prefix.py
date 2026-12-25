@@ -372,6 +372,31 @@ class TitleSharesChunkTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
                     _build(raw, ['Chapter One Alpha. Beta.'], qwen=qwen)
 
+    def test_a_title_before_a_silent_ornament_belongs_to_the_next_text(self):
+        for ornament in ('* * *', '♥ ◆ ♥', '❦', '♥♥♥'):
+            files = {'ch1.xhtml': _chapter(f'<p>{ornament}</p><p>Alpha.</p>'), 'ch2.xhtml': _chapter(f'<p>{ornament}</p>'),
+                     'ch3.xhtml': _chapter('<p>Beta.</p>')}
+            raw = _make_epub(files, [('ch1.xhtml', 'Chapter One'), ('ch2.xhtml', 'Interlude'), ('ch3.xhtml', 'Chapter Two')])
+            text = extract_epub_text('s.epub', archive_bytes=raw)
+            self.assertEqual(['Chapter One', ornament, 'Alpha.', 'Interlude', ornament, 'Chapter Two', 'Beta.'],
+                             text.split('\n\n'))
+            for texts in (['Chapter One', 'Alpha.', 'Interlude', 'Chapter Two', 'Beta.'],
+                          ['Chapter One Alpha.', 'Interlude', 'Chapter Two Beta.']):
+                with self.subTest(ornament=ornament, texts=texts):
+                    output, _ = _build(raw, texts)
+                    self.assertEqual(['Alpha.'], [row[1] for row in _clips(output)[0]])
+            with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                _build(raw, ['Chapter One', 'Alpha.', 'Intermission', 'Chapter Two', 'Beta.'])
+
+    def test_two_titles_around_a_silent_ornament_are_both_spoken(self):
+        for ornament in ('* * *', '♥ ◆ ♥', '❦'):
+            raw = _make_epub({'ch1.xhtml': _chapter(f'<p>{ornament}</p><p id="two">Alpha.</p><p>Beta.</p>')},
+                             [('ch1.xhtml', 'Chapter One'), ('ch1.xhtml#two', 'The Gate')])
+            for texts in (['Chapter One', 'The Gate', 'Alpha.', 'Beta.'], ['Chapter One', 'The Gate Alpha.', 'Beta.']):
+                with self.subTest(ornament=ornament, texts=texts):
+                    output, _ = _build(raw, texts)
+                    self.assertEqual(['Alpha.', 'Beta.'], [row[1] for row in _clips(output)[0]])
+
 
 if __name__ == '__main__':
     unittest.main()
