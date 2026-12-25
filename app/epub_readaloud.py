@@ -37,6 +37,7 @@ chunks may form one segment. In chunk mode, several segments can
 share one highlight only when a single target covers the group.
 """
 from bisect import bisect_right
+from contextvars import ContextVar
 import copy
 import datetime
 from functools import cache, partial
@@ -99,6 +100,7 @@ from epub_package import (EpubAmbiguousResourceError, EpubResourceError,
                           parse_epub_xhtml_chapter, parse_epub_xml,
                           split_epub_href, split_epub_navigation_href)
 from ruby_text import RUBY_READING_TAG, RUBY_TAG, RubyCollector
+from scene_breaks import is_scene_break_ornament
 from silent_word_characters import remove_silent_word_characters
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -1320,6 +1322,10 @@ def _get_script_words(text, *, stream=False):
     return words
 
 
+# For the book that is matched now: its sign rules (see get_inline_sign_text), and the spoken text of each text so far.
+_matched_book = ContextVar("matched_book", default=(True, None))
+
+
 def get_spoken_text(text):
     """The text as the TTS was asked to speak it.
 
@@ -1328,8 +1334,31 @@ def get_spoken_text(text):
     after the same preparation rather than raw. One function for both
     sides: the renderer and this mapper must never disagree about it.
     """
-    from speech_text import get_speech_preparation
-    return get_speech_preparation(text or "")["text"]
+    from speech_text import get_speech_normalization
+    contextual_breaks, texts = _matched_book.get()
+    text, texts = text or "", {} if texts is None else texts
+    if text not in texts:
+        texts[text] = get_speech_normalization(text, contextual_breaks)["text"]
+    return texts[text]
+
+
+def get_former_entries(script_entries):
+    """Return the takes with the words that their texts gave before #3831."""
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization
+    return [{**entry, "prepared_text": get_speech_normalization(entry["text"], SIGNS_OF_3768)["text"]}
+            if "text" in entry else entry for entry in script_entries]
+
+
+def get_entries_to_align(*, script_entries, **inputs):
+    """Return the takes with the words that match the EPUB, because an aligner needs them before the build."""
+    former = get_former_entries(script_entries)
+    if former != script_entries:
+        try:
+            _build_from_either_html(script_entries=script_entries, **inputs)
+        except (ValueError, ET.ParseError):
+            return former
+    return script_entries
 
 
 def get_spoken_words(text):
@@ -1740,6 +1769,16 @@ _LIST_PARTS = {'ul', 'ol', 'dl', 'li', 'dt', 'dd'}
 _GROUP_CONTAINER_TAGS = _TABLE_PARTS | _LIST_PARTS | {'details', 'fieldset'}
 
 
+def _get_labels_before_words(labels, segment_words):
+    """Move the navigation labels of a silent ornament to the next segment with words, or to the end."""
+    moved = {}
+    for index, names in sorted((labels or {}).items()):
+        while index < len(segment_words) and not segment_words[index]:
+            index += 1
+        moved.setdefault(index, []).extend(names)
+    return moved
+
+
 def _get_structure_hint(elements):
     # Even a case mismatch in XML should tell the reader what to split.
     tags = {_local(el.tag).lower() for el in elements if _namespace(el.tag) == XHTML_NS}
@@ -1860,6 +1899,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     segment_words = _LazyWords(spine_segments, lambda segment: get_spoken_words(segment["text"]))
     inserted_titles = None
     skipped_labels = {}
+    optional_titles = _get_labels_before_words(optional_titles, segment_words)
     mapping = []
     cursor = start
     segment_index = -1
@@ -1965,7 +2005,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                     mapped_spoken = candidate_spoken
         if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
             title_words = get_spoken_words(title)
-            labels = (optional_titles or {}).get(segment_index, ())
+            labels = optional_titles.get(segment_index, ())
             first_chunk = script_words[cursor]
             if (title_words and len(first_chunk) > len(title_words)
                     and first_chunk[:len(title_words)] == title_words
@@ -1984,7 +2024,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             if not members and inserted_titles is None and get_inserted_titles is not None:
                 # A span can reach a label several chunks past the cursor.
                 # Cache the document's insertions independently of that cursor.
-                inserted_titles = get_inserted_titles()
+                inserted_titles = _get_labels_before_words(get_inserted_titles(), segment_words)
             if not members and allow_span and inserted_titles:
                 # A single chunk can cover the preceding paragraph, an
                 # inserted title and its paragraph. Require exact book order
@@ -2002,7 +2042,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if still_open:
                     break
                 continue
-            titles = (optional_titles or {}).get(segment_index, ())
+            titles = optional_titles.get(segment_index, ())
             actual_titles = (inserted_titles or {}).get(segment_index, ())
             skipped = skipped_labels.get(segment_index, ())
             if any(get_spoken_words(label) == script_words[cursor]
@@ -2063,7 +2103,11 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             row["spoken_text"] = mapped_spoken
         mapping.append(row)
         cursor = end_candidate
-    if cursor == start and not mapping and len(consumed) == initial_consumed_count:
+    for label in optional_titles.get(len(segment_words), ()):
+        if script_words[cursor:cursor + 1] == [get_spoken_words(label)]:
+            cursor += 1  # Only a silent ornament follows this title in its file.
+    if (cursor == start and not mapping and len(consumed) == initial_consumed_count
+            and not any(is_scene_break_ornament(segment["text"]) for segment in spine_segments)):
         raise ValueError("No spine text could be synchronized.")
     if require_full_coverage:
         used = {index for row in mapping for index in row["chunk_indexes"]}
@@ -4619,8 +4663,40 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
     return buffer.getvalue()
 
 
-def build_epub_readaloud(*, retained_epub_bytes, cancel_check=None, **options):
-    """Build a source-preserving EPUB 3 read-aloud archive.
+def build_epub_readaloud(*, script_entries, **inputs):
+    """Build a source-preserving EPUB 3 read-aloud archive (see _build_from_either_html).
+
+    A book that was cut before #3831 has takes with other words, such as
+    "star" for "――☆――". If the EPUB does not fit today's words, both are read
+    the way they were then. This takes as long again, so a book that reads the
+    same both ways is refused at once.
+    """
+    from speech_policy import SIGNS_OF_3768
+    from speech_text import get_speech_normalization
+    texts = {}
+    today = _matched_book.set((True, texts))
+    try:
+        return _build_from_either_html(script_entries=script_entries, **inputs)
+    except _ExportCancelledError:
+        raise
+    except ValueError as refusal:
+        former = get_former_entries(script_entries)
+        former_texts = {text: get_speech_normalization(text, SIGNS_OF_3768)["text"] for text in texts}
+        if (former, former_texts) == (script_entries, texts):
+            raise
+        _matched_book.set((SIGNS_OF_3768, former_texts))
+        try:
+            return _build_from_either_html(script_entries=former, **inputs)
+        except _ExportCancelledError:
+            raise
+        except ValueError:
+            raise refusal from None
+    finally:
+        _matched_book.reset(today)
+
+
+def _build_from_either_html(*, retained_epub_bytes, cancel_check=None, **options):
+    """Build the archive with the sign rules of :data:`_matched_book`.
 
     retained_epub_bytes: exact bytes from the upload retention.
     The other arguments and the result: see :func:`_build_epub_readaloud`.
@@ -4728,7 +4804,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                                  if meta["toc"] else None),
             get_hidden_note=get_hidden_note)
         if not ch_mapping:
-            return None
+            return ch_mapping, ch_cursor, start_carry, ch_consumed, set()
         ch_carry = get_open_group_carry(ch_mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
             raise ValueError(
@@ -4926,9 +5002,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                 _ensure_not_cancelled(cancel_check)
                 raise _get_clearer_refusal(primary_error, legacy_error) from None
             root, segments = legacy_root, legacy_segments
-        if synced is None:
-            continue
         mapping, cursor, carry, consumed_normalizations, existing_ids = synced
+        if not mapping:
+            continue
         del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
