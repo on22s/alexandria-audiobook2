@@ -12,10 +12,12 @@ this repo: it never substitutes a weaker metric when ECAPA is unavailable
 (the run is reported as NOT MEASURED, like the identity gate's rc=2), and it
 never treats "no opinion" as "pass".
 """
-import math
+import errno
 import hashlib
 import json
+import math
 import os
+import stat
 import tempfile
 import time
 
@@ -24,6 +26,9 @@ from utils import is_path_inside
 from tts import get_chunk_voice_inputs, get_resolved_speaker, _resolve_asset_path
 from timeline_anchors import resolve_timeline_anchors
 from voice_manifest import get_resolved_adapter_path
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
 
 # Same rationale as verify_adapter_identity.py: working adapters score
 # 0.65-0.74 against their human reference, failures 0.027-0.404, and the
@@ -32,17 +37,145 @@ from voice_manifest import get_resolved_adapter_path
 DRIFT_MIN_SIMILARITY = 0.45
 CONFIG_KEY = "voice_drift_min_similarity"
 DRIFT_BATCH_SIZE = 32
+MAX_VOICE_CONFIG_DEPTH = 100
+MAX_VOICE_CONFIG_CONTAINERS = 100_000
+_NAME_SURROGATE_TAG_BIT = 0x20000000
+
+
+def _parse_finite_float(value):
+    """Parse a non-boolean finite float, returning None when invalid."""
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _get_valid_path_str(value):
+    """Return a non-empty NUL-free string path, or None."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return None
+    return value
+
+
+def _is_reparse_or_link(info):
+    """Return True for symlinks and Windows reparse points."""
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if (getattr(info, "st_reparse_tag", 0) or 0) & _NAME_SURROGATE_TAG_BIT:
+        return True
+    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_attr and ((getattr(info, "st_file_attributes", 0) or 0) & reparse_attr))
+
+
+def _validate_voice_structure(
+    value,
+    *,
+    max_depth=MAX_VOICE_CONFIG_DEPTH,
+    max_containers=MAX_VOICE_CONFIG_CONTAINERS,
+):
+    """Iteratively reject cyclic, over-deep, or over-large nested containers.
+
+    Uses an iterator stack bounded by ``max_depth`` frames (O(1) stack space)
+    so refusal never depends on Python's recursion limit.
+    """
+    if not isinstance(value, (dict, list, tuple)):
+        return
+    if max_depth < 1:
+        raise ValueError(f"Voice configuration exceeds maximum nesting depth ({max_depth})")
+    if max_containers < 1:
+        raise ValueError("Voice configuration exceeds maximum structure size")
+    root_id = id(value)
+    active = {root_id}
+    containers_seen = 1
+    stack = [(root_id, iter(value.values() if isinstance(value, dict) else value), 1)]
+    while stack:
+        container_id, children, depth = stack[-1]
+        try:
+            child = next(children)
+        except StopIteration:
+            stack.pop()
+            active.discard(container_id)
+            continue
+        if isinstance(child, (dict, list, tuple)):
+            child_id = id(child)
+            if child_id in active:
+                raise ValueError("Voice configuration contains a cyclic reference")
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                raise ValueError(
+                    f"Voice configuration exceeds maximum nesting depth ({max_depth})"
+                )
+            containers_seen += 1
+            if containers_seen > max_containers:
+                raise ValueError("Voice configuration exceeds maximum structure size")
+            active.add(child_id)
+            stack.append((
+                child_id,
+                iter(child.values() if isinstance(child, dict) else child),
+                next_depth,
+            ))
+
+
+def _open_regular_audio_file(src):
+    """Open one regular audio file without following symlinks or blocking on FIFOs."""
+    if not isinstance(src, (str, os.PathLike)):
+        raise ValueError("Audio path must be a non-empty string")
+    path = _get_valid_path_str(os.fspath(src))
+    if not path:
+        raise ValueError("Audio path must be a non-empty string")
+    before = os.lstat(path)
+    if _is_reparse_or_link(before) or not stat.S_ISREG(before.st_mode):
+        raise ValueError("Audio path must be a regular file")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno in (
+            errno.ELOOP,
+            errno.EISDIR,
+            getattr(errno, "EMLINK", -1),
+            getattr(errno, "ENXIO", -1),
+        ):
+            raise ValueError("Audio path must be a regular file") from exc
+        raise
+    try:
+        opened = os.fstat(fd)
+        if _is_reparse_or_link(opened) or not stat.S_ISREG(opened.st_mode):
+            raise ValueError("Audio path must be a regular file")
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise ValueError("Audio file changed while opening")
+        # Windows cloud/WebDAV volumes may report matching (st_dev, 0) on both
+        # lstat and fstat; keep equal (st_dev, 0) allowed while catching swaps
+        # whose size or timestamps differ.
+        if opened.st_ino == 0 and (
+            getattr(opened, "st_size", None) != getattr(before, "st_size", None)
+            or getattr(opened, "st_mtime_ns", None) != getattr(before, "st_mtime_ns", None)
+            or getattr(opened, "st_ctime_ns", None) != getattr(before, "st_ctime_ns", None)
+        ):
+            raise ValueError("Audio file changed while opening")
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        return handle
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def get_drift_threshold(app_config=None):
     """The one place the flag threshold is decided: config.json's
     `voice_drift_min_similarity` when present and sane, else the default."""
-    value = (app_config or {}).get(CONFIG_KEY)
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        return DRIFT_MIN_SIMILARITY
-    return value if 0.0 < value < 1.0 else DRIFT_MIN_SIMILARITY
+    raw = app_config.get(CONFIG_KEY) if isinstance(app_config, dict) else None
+    parsed = _parse_finite_float(raw)
+    return parsed if parsed is not None and 0.0 < parsed < 1.0 else DRIFT_MIN_SIMILARITY
 
 
 def get_speaker_model_python(voicelab_config=None):
@@ -66,21 +199,32 @@ def get_reference_for_speaker(speaker, voice_config, chunks, resolve_alias,
         # Shared generation inputs place the selected root before its members.
         # A timeline can change alias_of, so raw configuration is not its identity.
         canonical = next(iter(effective_inputs), canonical)
-    cfg = (effective_inputs if effective_inputs is not None else voice_config).get(canonical) or {}
+    source_config = effective_inputs if effective_inputs is not None else voice_config
+    cfg = source_config.get(canonical) if isinstance(source_config, dict) else None
+    cfg = cfg if isinstance(cfg, dict) else {}
     kind = cfg.get("type")
-    if kind == "clone" and cfg.get("ref_audio"):
-        reference = cfg["ref_audio"]
-        return (reference if os.path.isabs(reference) else resolve_asset_path(reference)), f"clone:{canonical}"
-    if kind in ("lora", "builtin_lora") and cfg.get("adapter_path"):
-        adapter_path = cfg["adapter_path"]
+    raw_ref = cfg.get("ref_audio")
+    if kind == "clone" and raw_ref is not None and raw_ref != "":
+        reference = _get_valid_path_str(raw_ref)
+        if not reference:
+            return None, f"clone:{canonical}"
+        if not os.path.isabs(reference):
+            reference = _get_valid_path_str(resolve_asset_path(reference))
+        return reference, f"clone:{canonical}"
+    raw_adapter = cfg.get("adapter_path")
+    if kind in ("lora", "builtin_lora") and raw_adapter is not None and raw_adapter != "":
+        adapter_path = _get_valid_path_str(raw_adapter)
+        if not adapter_path:
+            return None, f"lora:{canonical}"
         if not os.path.isabs(adapter_path):
-            adapter_path = resolve_asset_path(adapter_path)
+            adapter_path = _get_valid_path_str(resolve_asset_path(adapter_path))
         if adapter_path:
-            adapter_path = get_resolved_adapter_path(adapter_path)
+            adapter_path = _get_valid_path_str(get_resolved_adapter_path(adapter_path))
         path = os.path.join(adapter_path, "ref_sample.wav") if adapter_path else None
         return path, f"lora:{canonical}"
     for chunk in chunks:
-        if ((effective_inputs is not None or chunk.get("speaker") == speaker)
+        if (isinstance(chunk, dict)
+                and (effective_inputs is not None or chunk.get("speaker") == speaker)
                 and chunk.get("status") == "done"
                 and chunk.get("audio_path")):
             return None, f"chunk:{chunk.get('uid')}"
@@ -89,16 +233,27 @@ def get_reference_for_speaker(speaker, voice_config, chunks, resolve_alias,
 
 def get_drift_voice_groups(chunks, voice_config, resolve_alias=None):
     """Index compatible rendered states without retaining decoded audio."""
-    voice_config = resolve_timeline_anchors(voice_config, chunks)
+    _validate_voice_structure(voice_config)
+    try:
+        voice_config = resolve_timeline_anchors(voice_config, chunks)
+    except RecursionError as exc:
+        raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
     groups, keys = {}, {}
     encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), allow_nan=False)
     for index, chunk in enumerate(chunks):
-        if chunk.get("status") != "done" or not chunk.get("audio_path"):
+        if not isinstance(chunk, dict) or chunk.get("status") != "done" or not chunk.get("audio_path"):
             continue
-        inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
+        try:
+            inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
+        except RecursionError as exc:
+            raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
+        _validate_voice_structure(inputs)
         digest = hashlib.sha256()
-        for part in encoder.iterencode(inputs):
-            digest.update(part.encode("utf-8"))
+        try:
+            for part in encoder.iterencode(inputs):
+                digest.update(part.encode("utf-8"))
+        except RecursionError as exc:
+            raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
         key = digest.hexdigest()
         keys[index] = key
         groups.setdefault(key, []).append(chunk)
@@ -109,7 +264,7 @@ def _decode_to_wav(src, dest_dir, stem):
     """MP3/anything -> WAV the ECAPA worker's soundfile loader can read."""
     from pydub import AudioSegment
     out = os.path.join(dest_dir, f"{stem}.wav")
-    with open(src, "rb") as handle:
+    with _open_regular_audio_file(src) as handle:
         with AudioSegment.from_file(handle).export(out, format="wav"):
             pass
     return out
@@ -119,6 +274,8 @@ def get_chunk_uid_index(chunks):
     """Index string UIDs, retaining the first match used by reference lookup."""
     chunks_by_uid = {}
     for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
         uid = chunk.get("uid")
         if isinstance(uid, str):
             chunks_by_uid.setdefault(uid, chunk)
@@ -133,9 +290,12 @@ def check_voice_drift(chunks, voice_config, root_dir, python_bin, threshold,
     Each batch owns its decoded files and removes them before the next batch.
     References still come from the full chunk list, including unselected rows.
     """
+    parsed_threshold = _parse_finite_float(threshold)
+    if parsed_threshold is None:
+        raise ValueError("Drift threshold must be a finite number")
     if not python_bin:
         return _check_voice_drift_batch(
-            chunks, voice_config, root_dir, python_bin, threshold,
+            chunks, voice_config, root_dir, python_bin, parsed_threshold,
             indices=indices, resolve_alias=resolve_alias,
             resolve_asset_path=resolve_asset_path, score_pairs=score_pairs)
     if score_pairs is ecapa_pairs:
@@ -153,14 +313,14 @@ def check_voice_drift(chunks, voice_config, root_dir, python_bin, threshold,
         score_pairs = score_with_deadline
     wanted = set(indices) if indices is not None else None
     targets = [i for i, chunk in enumerate(chunks)
-               if chunk.get("status") == "done" and chunk.get("audio_path")
+               if isinstance(chunk, dict) and chunk.get("status") == "done" and chunk.get("audio_path")
                and (wanted is None or i in wanted)]
     chunks_by_uid = get_chunk_uid_index(chunks)
     voice_groups, voice_keys = get_drift_voice_groups(chunks, voice_config, resolve_alias)
     results = []
     for offset in range(0, len(targets), DRIFT_BATCH_SIZE):
         report = _check_voice_drift_batch(
-            chunks, voice_config, root_dir, python_bin, threshold,
+            chunks, voice_config, root_dir, python_bin, parsed_threshold,
             indices=targets[offset:offset + DRIFT_BATCH_SIZE],
             resolve_alias=resolve_alias, resolve_asset_path=resolve_asset_path,
             score_pairs=score_pairs, chunks_by_uid=chunks_by_uid,
@@ -183,14 +343,21 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
     """
     from pydub.exceptions import CouldntDecodeError
 
+    parsed_threshold = _parse_finite_float(threshold)
+    if parsed_threshold is None:
+        raise ValueError("Drift threshold must be a finite number")
     resolve_asset_path = resolve_asset_path or (lambda p: os.path.join(root_dir, p))
-    voice_config = resolve_timeline_anchors(voice_config, chunks)
+    _validate_voice_structure(voice_config)
+    try:
+        voice_config = resolve_timeline_anchors(voice_config, chunks)
+    except RecursionError as exc:
+        raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
     if not python_bin:
         return {"results": [], "error": "not measured: no speechbrain interpreter "
                                         "(set Voice Lab's rocm_python or ALEXANDRIA_SIBLING_PYTHON)"}
     wanted = set(indices) if indices is not None else None
     targets = [(i, c) for i, c in enumerate(chunks)
-               if c.get("status") == "done" and c.get("audio_path")
+               if isinstance(c, dict) and c.get("status") == "done" and c.get("audio_path")
                and (wanted is None or i in wanted)]
     if not targets:
         return {"results": [], "error": None}
@@ -202,9 +369,13 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
         speaker = chunk.get("speaker")
         key = voice_keys[index]
         if key not in references:
+            try:
+                effective_inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
+            except RecursionError as exc:
+                raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
             references[key] = get_reference_for_speaker(
                 speaker, voice_config, voice_groups[key], resolve_alias, resolve_asset_path,
-                get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias))
+                effective_inputs)
 
     if chunks_by_uid is None:
         chunks_by_uid = get_chunk_uid_index(chunks)
@@ -227,7 +398,8 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                                     "error": "not measured: chunk is its own reference"})
                     continue
                 ref_chunk = chunks_by_uid.get(ref_uid)
-                ref_path = os.path.join(root_dir, ref_chunk["audio_path"]) if ref_chunk else None
+                ref_path = ref_chunk.get("audio_path") if isinstance(ref_chunk, dict) else None
+            ref_path = _get_valid_path_str(ref_path)
             if ref_path:
                 ref_path = os.path.join(root_dir, ref_path)
                 admitted = is_path_inside(ref_path, root_dir)
@@ -247,7 +419,13 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                                 "flagged": False, "reference": label,
                                 "error": "reference audio missing"})
                 continue
-            chunk_path = os.path.join(root_dir, chunk["audio_path"])
+            chunk_audio_path = _get_valid_path_str(chunk.get("audio_path"))
+            if not chunk_audio_path:
+                results.append({"index": index, "uid": chunk.get("uid"), "score": None,
+                                "flagged": False, "reference": label,
+                                "error": "chunk audio missing"})
+                continue
+            chunk_path = os.path.join(root_dir, chunk_audio_path)
             if not is_path_inside(chunk_path, root_dir):
                 results.append({"index": index, "uid": chunk.get("uid"), "score": None,
                                 "flagged": False, "reference": label,
@@ -281,18 +459,14 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                                     "flagged": False, "reference": label,
                                     "error": "scoring failed"})
                     continue
-                try:
-                    value = float(score)
-                    valid = not isinstance(score, bool) and math.isfinite(value)
-                except (TypeError, ValueError, OverflowError):
-                    valid = False
-                if not valid:
+                value = _parse_finite_float(score)
+                if value is None:
                     results.append({"index": index, "uid": uid, "score": None,
                                     "flagged": False, "reference": label,
                                     "error": "invalid similarity score: not measured"})
                     continue
                 results.append({"index": index, "uid": uid, "score": round(value, 4),
-                                "flagged": value < threshold, "reference": label})
+                                "flagged": value < parsed_threshold, "reference": label})
     results.sort(key=lambda r: r["index"])
     return {"results": results, "error": None}
 
@@ -309,6 +483,10 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
     from book_state_transaction import reuse_book_state
     from project import ChunkTargetMissingError
 
+    parsed_threshold = _parse_finite_float(threshold)
+    if parsed_threshold is None:
+        raise ValueError("Drift threshold must be a finite number")
+
     def update_row(uid, **fields):
         with reuse_book_state(project_manager.root_dir, timeout=120):
             return project_manager._update_chunk_fields_by_uid(uid, **fields)
@@ -319,8 +497,15 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
     checked_at = time.time()
     expected_by_uid = get_chunk_uid_index(expected_chunks) if expected_chunks is not None else None
     for r in results:
-        drift = {"score": r["score"], "flagged": bool(r["flagged"]),
-                 "reference": r["reference"], "threshold": threshold,
+        raw_score = r["score"]
+        if raw_score is None:
+            parsed_score = None
+        else:
+            parsed_score = _parse_finite_float(raw_score)
+            if parsed_score is None:
+                raise ValueError("Drift score must be a finite number or None")
+        drift = {"score": parsed_score, "flagged": bool(r["flagged"]),
+                 "reference": r["reference"], "threshold": parsed_threshold,
                  "checked_at": checked_at}
         if r.get("error"):
             drift["error"] = r["error"]
