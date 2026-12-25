@@ -24,39 +24,46 @@ _REF_FRONT_MATTER_ANCHOR = re.compile(
     r"Original Translation by [^\n]+\.\s*\n+"
 )
 
-_CAPTION_ATOM = st.one_of(
+_WS_CHAR = st.sampled_from((" ", "\t", "\r", "\n", "\u00a0", "\u2028"))
+_WS_RUN = st.lists(_WS_CHAR, min_size=0, max_size=5).map("".join)
+
+_ARTIST_SPAN = st.one_of(
     st.sampled_from((
-        "Illustration from Volume ",
-        "ILLUSTRATION FROM VOLUME ",
-        "1",
-        "12",
-        ",",
-        "coloring by",
-        "COLORING BY",
-        "(source)",
-        "(SOURCE)",
-        " ",
-        "  ",
-        "\t",
-        "\r",
-        "\n",
-        "\u00a0",
-        "\u2028",
+        "",
+        "A",
         "Artist",
         "O'Connor",
-        "a-b",
-        "a",
-        "a" * 50,
+        "a b",
+        "a\rb",
+        "a\nb",
         "a" * 98,
         "a" * 99,
         "a" * 100,
         "a" * 101,
-        " " * 25,
-        ".",
-        "(",
-        ")",
+        "a" + " " * 98 + "b",
+        "a" + " " * 99 + "b",
     )),
-    st.text(alphabet=" a\t\r\n(source)1,b\u00a0'-", min_size=0, max_size=20),
+    st.text(alphabet=" a\t\r\nb'-", min_size=0, max_size=12),
+)
+
+_STRUCTURED_CAPTION_TEXT = st.builds(
+    lambda pre, vol_hdr, num, sp1, sp2, col, lead_ws, artist, mid_ws, src1, gap, src2, tail_ws, suf: (
+        f"{pre}{vol_hdr}{num}{sp1},{sp2}{col}{lead_ws}{artist}{mid_ws}{src1}{gap}{src2}{tail_ws}{suf}"
+    ),
+    pre=st.sampled_from(("", "Before. ", "Line.\n")),
+    vol_hdr=st.sampled_from(("Illustration from Volume ", "ILLUSTRATION FROM VOLUME ", "Illustration from Volume\t")),
+    num=st.sampled_from(("1", "12")),
+    sp1=st.sampled_from(("", " ")),
+    sp2=st.sampled_from(("", " ", "\t")),
+    col=st.sampled_from(("coloring by", "COLORING BY")),
+    lead_ws=_WS_RUN,
+    artist=_ARTIST_SPAN,
+    mid_ws=_WS_RUN,
+    src1=st.sampled_from(("(source)", "(SOURCE)", "")),
+    gap=st.sampled_from(("", " ", " c ", "\n", " " + "x" * 105 + " ")),
+    src2=st.sampled_from(("", "(source)")),
+    tail_ws=_WS_RUN,
+    suf=st.sampled_from(("", " After.", "\nEnd.")),
 )
 
 _CYRILLIC_TEXT = st.text(
@@ -72,25 +79,36 @@ _CYRILLIC_TEXT = st.text(
     max_size=60,
 )
 
-_FRONT_MATTER_ATOM = st.sampled_from((
-    "Manifesto.\n",
-    "Original Web Novel Chapter",
-    "Original Light Novel Chapter",
-    "―",
-    "—",
-    "-",
-    "Complete.",
-    "Incomplete.",
-    "complete.",
-    "incomplete.",
-    "Original Translation by Someone.",
-    " ",
-    "\t",
-    "\r",
-    "\n",
-    "\u00a0",
-    "x",
-))
+_FM_WS_LINE = st.lists(
+    st.sampled_from((" ", "\t", "\r", "\n", "\u00a0")),
+    min_size=0,
+    max_size=5,
+).map("".join)
+
+_STRUCTURED_FRONT_MATTER_TEXT = st.builds(
+    lambda pre, kind, sp1, dash, sp2, status, sep1, trans, sep2, body: (
+        f"{pre}Original {kind} Chapter{sp1}{dash}{sp2}{status}.{sep1}"
+        f"Original Translation by {trans}.{sep2}{body}"
+    ),
+    pre=st.sampled_from(("", "Manifesto.\n", "\ufeffManifesto.\r\n")),
+    kind=st.sampled_from(("Web Novel", "Light Novel")),
+    sp1=st.sampled_from(("", " ", "\t")),
+    dash=st.sampled_from(("―", "—", "-")),
+    sp2=st.sampled_from(("", " ")),
+    status=st.sampled_from(("Complete", "complete", "Incomplete", "incomplete")),
+    sep1=st.one_of(
+        _FM_WS_LINE.map(lambda ws: f"{ws}\n"),
+        st.builds(lambda a, b: f"{a}\n{b}\n", _FM_WS_LINE, _FM_WS_LINE),
+        _FM_WS_LINE,
+    ),
+    trans=st.sampled_from(("Someone", "Translator One", "")),
+    sep2=st.one_of(
+        _FM_WS_LINE.map(lambda ws: f"{ws}\n"),
+        st.builds(lambda a, b: f"{a}\n{b}\n", _FM_WS_LINE, _FM_WS_LINE),
+        _FM_WS_LINE,
+    ),
+    body=st.sampled_from(("", "Story begins.", "Next line.\n")),
+)
 
 
 class SourceNormalizationRegexPropertyTests(unittest.TestCase):
@@ -98,9 +116,13 @@ class SourceNormalizationRegexPropertyTests(unittest.TestCase):
     @example("Illustration from Volume 1, coloring by  (source) (source)")
     @example("Illustration from Volume 1, coloring by \n (source)")
     @example("Illustration from Volume 1, coloring by \n\n(source)")
+    @example("Illustration from Volume 1, coloring by \r(source)")
+    @example("Illustration from Volume 1, coloring by a\rb (source)")
+    @example("Illustration from Volume 1, coloring by a b (source) c (source)")
+    @example("Illustration from Volume 1, coloring byArtist (source)")
     @example("Illustration from Volume 1, coloring by " + "a" * 100 + " (source)")
     @example("Illustration from Volume 1, coloring by " + "a" * 101 + " (source)")
-    @given(st.lists(_CAPTION_ATOM, min_size=0, max_size=12).map("".join))
+    @given(_STRUCTURED_CAPTION_TEXT)
     def test_illustration_caption_regex_matches_reference(self, text):
         self.assertEqual(
             [(m.span(), m.group(0)) for m in _REF_ILLUSTRATION_CAPTION_RE.finditer(text)],
@@ -115,6 +137,8 @@ class SourceNormalizationRegexPropertyTests(unittest.TestCase):
 
     @example("")
     @example("\u0430\u0483b")
+    @example("a\u0483b\u0483c")
+    @example("\u0430\u0483\u0483b")
     @example("abc\u0483\u0430def")
     @example("c\u0430\u0483re")
     @example("don't-st\u043ep")
@@ -138,11 +162,19 @@ class SourceNormalizationRegexPropertyTests(unittest.TestCase):
         )
 
     @example("Manifesto.\nOriginal Web Novel Chapter - Complete. \n \nOriginal Translation by Someone.\nStory.")
-    @given(st.lists(_FRONT_MATTER_ATOM, min_size=0, max_size=12).map("".join))
+    @example("Manifesto.\r\nOriginal Light Novel Chapter - Incomplete.\r\n\t\nOriginal Translation by Someone.\u00a0\r\n\nStory.")
+    @example("Manifesto.\nOriginal Web Novel Chapter - Complete.Original Translation by Someone.\nStory.")
+    @given(_STRUCTURED_FRONT_MATTER_TEXT)
     def test_front_matter_anchor_regex_matches_reference(self, text):
         self.assertEqual(
             [(m.span(), m.group(0)) for m in _REF_FRONT_MATTER_ANCHOR.finditer(text)],
             [(m.span(), m.group(0)) for m in sn._FRONT_MATTER_ANCHOR.finditer(text)],
+        )
+        ref_full = _REF_FRONT_MATTER_ANCHOR.fullmatch(text)
+        new_full = sn._FRONT_MATTER_ANCHOR.fullmatch(text)
+        self.assertEqual(
+            ref_full.span() if ref_full else None,
+            new_full.span() if new_full else None,
         )
 
 

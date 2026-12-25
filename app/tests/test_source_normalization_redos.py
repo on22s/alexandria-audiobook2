@@ -348,25 +348,50 @@ class IllustrationCaptionParityTests(unittest.TestCase):
 
     def test_seeded_random_differential_caption_parity(self):
         rng = random.Random(4163)
-        atoms = [
-            "Illustration from Volume ", "ILLUSTRATION FROM VOLUME ",
-            "1", "42", ",", "coloring by", "COLORING BY",
-            "(source)", "(SOURCE)", " ", "  ", "\t", "\r", "\n", "\u00a0",
-            "Artist", "O'Brien", "a-b", "a", "a" * 50, "a" * 98, "a" * 99,
-            "a" * 100, "a" * 101, " " * 30, ".", "!",
-        ]
+        prefixes = (
+            "Illustration from Volume ",
+            "ILLUSTRATION FROM VOLUME ",
+            "Illustration from Volume  ",
+        )
+        nums = ("1", "12", "42")
+        commas = (", ", " , ", ",", ",\t")
+        colorings = ("coloring by", "COLORING BY")
+        ws_atoms = (" ", "  ", "\t", "\r", "\n", "\u00a0", "\u2028")
+        body_atoms = (
+            "", "A", "Artist", "O'Brien", "a-b", "a\rb", "a\nb",
+            "a" * 50, "a" * 98, "a" * 99, "a" * 100, "a" * 101,
+            "a" + " " * 98 + "b", "a" + " " * 99 + "b", " " * 15,
+        )
+        tails = ("(source)", "(SOURCE)", "(source) (source)", "(source) c (source)", "(source)\n(source)", "x")
+        matched_count = 0
         for _ in range(400):
-            sample = "".join(rng.choices(atoms, k=rng.randint(1, 12)))
-            self.assertEqual(
-                [(m.span(), m.group(0)) for m in _REF_ILLUSTRATION_CAPTION_RE.finditer(sample)],
-                [(m.span(), m.group(0)) for m in sn._ILLUSTRATION_CAPTION_RE.finditer(sample)],
-                sample,
+            lead_ws = "".join(rng.choices(ws_atoms, k=rng.randint(0, 4)))
+            mid_ws = "".join(rng.choices(ws_atoms, k=rng.randint(0, 3)))
+            end_ws = "".join(rng.choices(ws_atoms, k=rng.randint(0, 2)))
+            sample = (
+                rng.choice(("", "Before. ", "Intro\n"))
+                + rng.choice(prefixes)
+                + rng.choice(nums)
+                + rng.choice(commas)
+                + rng.choice(colorings)
+                + lead_ws
+                + rng.choice(body_atoms)
+                + mid_ws
+                + rng.choice(tails)
+                + end_ws
+                + rng.choice(("", " After.", "\nNext."))
             )
+            ref_matches = [(m.span(), m.group(0)) for m in _REF_ILLUSTRATION_CAPTION_RE.finditer(sample)]
+            new_matches = [(m.span(), m.group(0)) for m in sn._ILLUSTRATION_CAPTION_RE.finditer(sample)]
+            if ref_matches:
+                matched_count += 1
+            self.assertEqual(ref_matches, new_matches, repr(sample))
             self.assertEqual(
                 _REF_ILLUSTRATION_CAPTION_RE.fullmatch(sample) is not None,
                 sn._ILLUSTRATION_CAPTION_RE.fullmatch(sample) is not None,
-                sample,
+                repr(sample),
             )
+        self.assertGreater(matched_count, 50)
 
 
 class CyrillicWordParityTests(unittest.TestCase):
@@ -499,6 +524,18 @@ class FrontMatterAnchorParityTests(unittest.TestCase):
                 "Next line."
             ),
             (
+                "Manifesto.\r\n"
+                "Original Web Novel Chapter - Complete.\r\n"
+                "Original Translation by Translator.\r\n"
+                "Next line."
+            ),
+            (
+                "Manifesto.\n"
+                "Original Web Novel Chapter - Complete.\n"
+                "Original Translation by .\n"
+                "Next line."
+            ),
+            (
                 "Manifesto.\n"
                 "Original Light Novel Chapter - incomplete.  \n \t \n"
                 "Original Translation by Translator. \r\n \n"
@@ -535,6 +572,16 @@ class FrontMatterAnchorParityTests(unittest.TestCase):
         self.assertEqual(
             ("Next line.", {"removed_chars": len(matched_case) - len("Next line."), "removed_lines": 5}),
             sn.strip_known_front_matter(matched_case),
+        )
+        crlf_case = (
+            "Manifesto.\r\n"
+            "Original Web Novel Chapter - Complete.\r\n"
+            "Original Translation by Translator.\r\n"
+            "Next line."
+        )
+        self.assertEqual(
+            ("Next line.", {"removed_chars": len(crlf_case) - len("Next line."), "removed_lines": 3}),
+            sn.strip_known_front_matter(crlf_case),
         )
 
 
