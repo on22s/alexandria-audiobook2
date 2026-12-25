@@ -6,8 +6,11 @@ discovery never collects or runs them. They are Linux-only and require
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+import functools
 import os
 from pathlib import Path
+import signal
 import sys
 import tempfile
 import types
@@ -481,6 +484,28 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     return ((str(exc).startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
              and _is_epub_refusal_site(exc, _LOAD_SITES))
             or is_expected_zip_value_error(exc))
+
+
+def disarm_alarm_on_crash(target: Callable[[bytes], None]) -> Callable[[bytes], None]:
+    """Disarm libFuzzer's alarm timer before an uncaught crash leaves the target.
+
+    With ``-timeout=N``, libFuzzer runs an ``ITIMER_REAL`` interval timer that
+    delivers ``SIGALRM`` periodically. When an uncaught exception triggers Python
+    teardown before libFuzzer writes the crash artifact, a ``SIGALRM`` arriving
+    during teardown kills the process with exit code 142 and loses the crash file
+    (#3919). Disarming ``ITIMER_REAL`` only on exception propagation preserves
+    normal timeout detection for slow or hanging inputs.
+    """
+    @functools.wraps(target)
+    def wrapped(data: bytes) -> None:
+        try:
+            target(data)
+        except BaseException:
+            if hasattr(signal, "setitimer") and hasattr(signal, "ITIMER_REAL"):
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            raise
+
+    return wrapped
 
 
 def require_linux() -> None:

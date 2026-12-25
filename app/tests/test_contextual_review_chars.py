@@ -200,6 +200,7 @@ class ContextRouteTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
                 stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(source)))
                 stack.enter_context(patch.object(script, 'CONFIG_PATH', str(config)))
+                stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
                 stack.enter_context(patch.object(script, 'DATA_DIR', tmp))
                 stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(scripts_dir)))
                 stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))

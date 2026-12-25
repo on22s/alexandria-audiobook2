@@ -316,6 +316,7 @@ SAME_SOURCE = {
     'alexandria_run_manifest.py': 'an inherited lock against its path',
     'alexandria_zip_publication.py': 'ZIP volumes, path against path',
     'app/experiments/validation_helpers.py': 'evidence of one validation run',
+    'tools/api_fuzz/guard/apifuzz_guard.py': 'Linux only',
     'tools/api_fuzz/sandbox.py': 'Linux only',
     'tools/diagnostics/macos_369_native_probe.py': 'macOS only',
 }
