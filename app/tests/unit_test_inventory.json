@@ -6330,6 +6330,8 @@
   ]
   , "test_dialogue_spans": [
     "tests.test_dialogue_spans.AhoCorasickMatchPositionsTests.test_suffix_failure_links_and_repeated_needles_exact_positions"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_and_korean_glued_straight_closers_certify_in_auto"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_korean_glued_closer_property"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_cjk_speech_clauses_and_first_person_are_not_reporting_tags"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_long_chinese_and_japanese_speeches_keep_voice_before_reporting_tags"
     , "tests.test_dialogue_spans.ConventionTest.test_a_script_style_label_is_recognised"

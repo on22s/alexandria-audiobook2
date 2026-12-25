@@ -1699,16 +1699,32 @@ def is_speech_opener_shaped(text, position):
     return is_opener_shaped(text, position) or _is_glued_opener_shaped(text, position)
 
 
+_CLOSER_SENTENCE_END = frozenset(".!?。！？")
+# Hiragana, Katakana (full/ext/halfwidth), CJK Ideographs (BMP/Ext A/Compat/Ext B-F),
+# and Hangul (Syllables, Jamo for NFD, Compatibility Jamo).
+_CJK_OR_HANGUL_FOLLOW = re.compile(
+    r"[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
+    r"\uff65-\uff9f\U00020000-\U0002ffff]"
+)
+
+
 def _is_closer_shaped(text, position):
     """Does `position` sit after text and before a word boundary?
 
     A self-paired mark (`"`, `＂`) cannot say whether it opens or closes;
-    text before it and a word boundary after it mark a closer. Shared by
-    both self-paired inside-speech branches in `is_inch_mark` (#2398).
+    text before it and a word boundary after it mark a closer. After
+    sentence-ending punctuation, a glued CJK or Hangul character also marks
+    a closer (#3052). Shared by both self-paired inside-speech branches in
+    `is_inch_mark` (#2398).
     """
+    if position <= 0 or text[position - 1].isspace():
+        return False
     following = position + 1
-    return (position > 0 and not text[position - 1].isspace()
-            and (following >= len(text) or not text[following].isalnum()))
+    if following >= len(text) or not text[following].isalnum():
+        return True
+    return (text[position - 1] in _CLOSER_SENTENCE_END
+            and _CJK_OR_HANGUL_FOLLOW.match(text[following]) is not None)
 
 
 def _skip_spaces(text, index):
