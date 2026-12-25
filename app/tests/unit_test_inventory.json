@@ -25487,7 +25487,8 @@
     , "tests.test_theme_os_resolution.ThemeResolutionTests.test_resolution_order_stored_then_os_then_light"
   ]
   , "test_theme_progress_bars": [
-    "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_js_renderer_sets_state_quartiles_and_preserves_craft_layers"
+    "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_js_callsites_wire_semantic_state_for_full_script_preparer_and_voicelab"
+    , "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_js_renderer_sets_state_quartiles_and_preserves_craft_layers"
     , "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_reduced_motion_forced_colors_dppx_pa_hidden_and_pixel_art_preservation"
     , "tests.test_theme_progress_bars.ContrastAndPc98NativeTests.test_all_eight_themes_meet_wcag_contrast_and_light_surface_rules"
     , "tests.test_theme_progress_bars.ContrastAndPc98NativeTests.test_pc98_palettes_stay_strictly_within_native_16_colors_and_use_bayer8"
