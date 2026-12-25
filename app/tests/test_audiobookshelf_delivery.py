@@ -14,6 +14,11 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlparse
+
+import tests.hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import audiobookshelf_delivery as delivery
@@ -2012,6 +2017,242 @@ class MultipartFramingTests(unittest.TestCase):
                     self.assertEqual(payload, files[b'file'])
                     self.assertEqual(hashlib.sha256(payload).digest(),
                                      hashlib.sha256(files[b'file']).digest())
+
+
+_ASCII_CONTROLS = ''.join(chr(code) for code in range(0x20)) + '\x7f'
+_VALID_LOOPBACK_HOSTS = st.one_of(
+    st.just('localhost'),
+    st.just('127.0.0.1'),
+    st.builds(lambda b, c, d: f'127.{b}.{c}.{d}',
+              st.integers(0, 255), st.integers(0, 255), st.integers(1, 254)),
+    st.just('[::1]'),
+)
+_VALID_HTTPS_HOSTS = st.one_of(
+    st.just('abs.example.com'),
+    st.just('audio.example'),
+    st.just('[2001:db8::1]'),
+    st.just('[::1]'),
+)
+_VALID_PORTS = st.one_of(st.none(), st.integers(min_value=1, max_value=65535))
+_VALID_PREFIXES = st.sampled_from(['', '/abs', '/prefix', '/a/b'])
+
+
+class BaseUrlValidationTests(unittest.TestCase):
+    """Strict URL validation for Audiobookshelf server base URLs (#4031)."""
+
+    def _assert_rejected_400(self, value):
+        with self.assertRaises(delivery.DeliveryError) as caught:
+            delivery._validate_base_url(value)
+        self.assertEqual(400, caught.exception.status)
+
+    def test_rejects_malformed_ipv6_and_nfkc_with_delivery_error_400(self):
+        for bad in (
+            'http://[',
+            'http://]',
+            'http://[::1',
+            'http://[::1]extra',
+            'http://[]:8000',
+            'http://[not-ip]:8000',
+            'http://[127.0.0.1]:8000',
+            'http://foo[bar]:8000',
+            'https://foo\u2100bar.com',
+        ):
+            with self.subTest(bad=bad):
+                self._assert_rejected_400(bad)
+
+    def test_rejects_control_chars_and_whitespace(self):
+        for bad in (
+            'http://127.0.0.1\t:8000',
+            'http://127.0.0.1\n:8000',
+            'http://127.0.0.1\r:8000',
+            '\thttp://127.0.0.1:8000',
+            'http://127.0.0.1:8000\n',
+            'http://127.0.0.1:8000\r\n',
+            'http://127.0.0.1\x00:8000',
+            'http://127.0.0.1\x0b:8000',
+            'http://127.0.0.1\x1f:8000',
+            'http://127.0.0.1\x7f:8000',
+            'http://127.0.0.1:8000/abs\x01',
+            'https://abs.example.com/prefix\x7f',
+            'http://127.0.0.1 :8000',
+            'http://127.0.0.1:8000 /',
+            'http://127.0.0.1\u00a0:8000',
+            '\u00a0http://127.0.0.1:8000',
+            '',
+            '   ',
+            None,
+            12,
+        ):
+            with self.subTest(bad=bad):
+                self._assert_rejected_400(bad)
+
+    def test_rejects_userinfo_backslash_missing_host_query_and_fragment(self):
+        for bad in (
+            'http://@127.0.0.1:8000',
+            'http://:@127.0.0.1:8000',
+            'http://user@127.0.0.1:8000',
+            'http://:pass@127.0.0.1:8000',
+            'http://127.0.0.1\\@evil.com',
+            'https://example.com\\evil',
+            'http://',
+            'http:///prefix',
+            'http://:8000',
+            'http://127.0.0.1:13378?token=x',
+            'http://127.0.0.1:13378?',
+            'http://127.0.0.1:13378#frag',
+            'http://127.0.0.1:13378#',
+            'ftp://127.0.0.1:21',
+        ):
+            with self.subTest(bad=bad):
+                self._assert_rejected_400(bad)
+
+    def test_rejects_invalid_and_empty_ports(self):
+        for bad in (
+            'http://127.0.0.1:0',
+            'http://127.0.0.1:00',
+            'http://[::1]:0',
+            'http://127.0.0.1:65536',
+            'http://127.0.0.1:99999',
+            'https://example.com:abc',
+            'http://127.0.0.1:',
+            'http://[::1]:',
+            'http://127.0.0.1:+80',
+            'http://127.0.0.1:-80',
+            'http://127.0.0.1:8_0',
+            'http://127.0.0.1:\u0668\u0660',
+            'http://127.0.0.1:80:90',
+        ):
+            with self.subTest(bad=bad):
+                self._assert_rejected_400(bad)
+
+    def test_accepts_valid_loopback_http_and_https_urls(self):
+        for raw, expected in (
+            ('http://localhost:13378', 'http://localhost:13378'),
+            ('http://localhost', 'http://localhost'),
+            ('http://127.0.0.1:13378', 'http://127.0.0.1:13378'),
+            ('http://127.0.0.1:1', 'http://127.0.0.1:1'),
+            ('http://127.0.0.1:65535', 'http://127.0.0.1:65535'),
+            ('http://127.0.0.2:8000', 'http://127.0.0.2:8000'),
+            ('http://[::1]:13378', 'http://[::1]:13378'),
+            ('http://[::1]', 'http://[::1]'),
+            ('http://[0:0:0:0:0:0:0:1]:80/', 'http://[0:0:0:0:0:0:0:1]:80'),
+            ('http://[::ffff:127.0.0.1]:8000', 'http://[::ffff:127.0.0.1]:8000'),
+            ('https://abs.example.com', 'https://abs.example.com'),
+            ('https://abs.example.com/', 'https://abs.example.com'),
+            ('https://abs.example.com:8443/prefix/', 'https://abs.example.com:8443/prefix'),
+            ('https://[2001:db8::1]:443/prefix', 'https://[2001:db8::1]:443/prefix'),
+            ('HTTPS://AUDIO.EXAMPLE:443/books///', 'HTTPS://AUDIO.EXAMPLE:443/books'),
+            (' http://127.0.0.1:13378/ ', 'http://127.0.0.1:13378'),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, delivery._validate_base_url(raw))
+
+    @example(raw='http://[')
+    @example(raw='http://@127.0.0.1:8000')
+    @example(raw='http://127.0.0.1\t:8000')
+    @example(raw='http://127.0.0.1\n:8000')
+    @example(raw='http://127.0.0.1:0')
+    @example(raw='http://127.0.0.1:99999')
+    @example(raw='https://example.com:abc')
+    @example(raw='http://127.0.0.1:')
+    @given(raw=st.text(max_size=80))
+    def test_property_arbitrary_text_never_crashes_and_outputs_are_valid(self, raw):
+        try:
+            normalized = delivery._validate_base_url(raw)
+        except delivery.DeliveryError as caught:
+            self.assertEqual(400, caught.status)
+            return
+        self.assertFalse(any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw))
+        self.assertFalse(any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in normalized))
+        self.assertFalse(normalized.endswith('/'))
+        self.assertNotIn('?', normalized)
+        self.assertNotIn('#', normalized)
+        parsed = urlparse(normalized)
+        self.assertIn(parsed.scheme, ('http', 'https'))
+        self.assertTrue(parsed.hostname)
+        self.assertNotIn('@', parsed.netloc)
+        self.assertNotIn('\\', parsed.netloc)
+        host_rest = parsed.netloc.split(']', 1)[1] if parsed.netloc.startswith('[') else parsed.netloc
+        if ':' in host_rest:
+            port_text = host_rest.split(':', 1)[1]
+            self.assertTrue(port_text.isascii() and port_text.isdigit())
+        port = parsed.port
+        if port is not None:
+            self.assertTrue(1 <= port <= 65535)
+        if parsed.scheme == 'http':
+            self.assertTrue(delivery._is_loopback_host(parsed.hostname))
+        self.assertEqual(normalized, delivery._validate_base_url(normalized))
+
+    @given(
+        scheme_host=st.one_of(
+            st.tuples(st.just('http'), _VALID_LOOPBACK_HOSTS),
+            st.tuples(st.just('https'), _VALID_HTTPS_HOSTS),
+        ),
+        port=_VALID_PORTS,
+        prefix=_VALID_PREFIXES,
+        pad=st.sampled_from(['', ' ']),
+        trail=st.sampled_from(['', '/', '///']),
+    )
+    def test_property_valid_loopback_and_https_urls_always_accepted(
+        self, scheme_host, port, prefix, pad, trail
+    ):
+        scheme, host = scheme_host
+        port_part = '' if port is None else f':{port}'
+        raw = f'{pad}{scheme}://{host}{port_part}{prefix}{trail}{pad}'
+        expected = f'{scheme}://{host}{port_part}{prefix}'
+        self.assertEqual(expected, delivery._validate_base_url(raw))
+
+    @example(control='\t', where='mid')
+    @example(control='\n', where='mid')
+    @example(control='\r', where='end')
+    @example(control='\x7f', where='path')
+    @example(control='\x01', where='path')
+    @given(
+        control=st.sampled_from(list(_ASCII_CONTROLS)),
+        where=st.sampled_from(['start', 'mid', 'end', 'path']),
+    )
+    def test_property_ascii_control_chars_always_rejected(self, control, where):
+        if where == 'start':
+            raw = f'{control}http://127.0.0.1:8000'
+        elif where == 'mid':
+            raw = f'http://127.0.0.1{control}:8000'
+        elif where == 'path':
+            raw = f'http://127.0.0.1:8000/abs{control}x'
+        else:
+            raw = f'http://127.0.0.1:8000{control}'
+        self._assert_rejected_400(raw)
+
+    @example(userinfo='')
+    @example(userinfo=':')
+    @example(userinfo='user')
+    @given(
+        userinfo=st.text(
+            alphabet=st.characters(min_codepoint=0x21, max_codepoint=0x7E,
+                                   blacklist_characters='/?#[]@\\'),
+            max_size=12,
+        )
+    )
+    def test_property_any_userinfo_before_at_is_rejected(self, userinfo):
+        self._assert_rejected_400(f'http://{userinfo}@127.0.0.1:8000')
+
+    @example(bad_port='0')
+    @example(bad_port='99999')
+    @example(bad_port='abc')
+    @example(bad_port='')
+    @given(
+        bad_port=st.one_of(
+            st.just(''),
+            st.just('0'),
+            st.integers(min_value=65536, max_value=999999).map(str),
+            st.text(
+                alphabet=st.sampled_from('abcdefghijklmnopqrstuvwxyz+-_'),
+                min_size=1,
+                max_size=6,
+            ),
+        )
+    )
+    def test_property_invalid_ports_always_rejected(self, bad_port):
+        self._assert_rejected_400(f'http://127.0.0.1:{bad_port}')
 
 
 if __name__ == '__main__':
