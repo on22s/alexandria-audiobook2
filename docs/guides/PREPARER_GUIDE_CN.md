@@ -189,7 +189,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 在 AMD Radeon RX 9070 XT 上粗略的经验值：
 
 - **听音频**（把声音变成文字）：每 1 小时有声书约 1 分钟。
-- **给片段打标签**（慢的那部分）：每 1 小时有声书约 10 小时。所以一本典型的 6 小时有声书大约要 60 小时的机器时间。你可以让它通宵跑；如果你要用显卡，按 **Ctrl+C** 停下来，以后再 `--resume`。
+- **给片段打标签**（慢的那部分）：用 Gemma 时，每 1 小时有声书约 10 小时。所以一本典型的 6 小时有声书大约要 60 小时的机器时间。Qwen2.5-14B 在 RX 7900 XTX 上，每 1 小时有声书约 3 小时。你可以让它通宵跑；如果你要用显卡，按 **Ctrl+C** 停下来，以后再 `--resume`。
 
 
 
@@ -250,6 +250,7 @@ python alexandria_preparer_rocm_compatible.py \
 ### 可选
 - `--fallback-model PATH` —— `--model` 加载失败时使用的备用 GGUF 模型
 - `--chunk-size SECONDS` —— 每个分块的目标时长，单位秒（默认 `10.0`）
+- `--min-snr DB` —— 分块的最低信噪比，单位 dB（默认 `25`，与网页相同）。噪声更大的分块会被丢弃。以前命令行的默认值是 `15`。要用旧的值，请使用 `--min-snr 15`。如果不使用这个选项，以 `15` 开始的未完成工作会继续使用 `15`
 - `--lang CODE` —— 转写用的语言代码（默认 `en`）
 - `--output PATH` —— 输出 ZIP 路径（默认 `alexandria_dataset.zip`）
 - `--resume` —— 继续这本书未完成的工作；如果没有，则停止。不加 `--resume` 时，会继续找到的未完成工作，没有时才从头开始

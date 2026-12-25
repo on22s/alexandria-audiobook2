@@ -201,8 +201,9 @@ Regla general aproximada en una AMD Radeon RX 9070 XT:
 - **Escuchar el audio** (convertir sonidos en palabras): ~1 minuto por hora
   de audiolibro.
 - **Etiquetar los clips** (la parte lenta): unas 10 horas por 1 hora de
-  audiolibro. Así que un audiolibro típico de 6 horas tarda alrededor de 60 horas de
-  tiempo de computadora. Puedes dejarlo funcionando toda la noche; si necesitas la GPU
+  audiolibro con Gemma. Así que un audiolibro típico de 6 horas tarda alrededor de 60 horas de
+  tiempo de computadora. Qwen2.5-14B tardó unas 3 horas por 1 hora de audiolibro en una
+  RX 7900 XTX. Puedes dejarlo funcionando toda la noche; si necesitas la GPU
   para otra cosa, pulsa **Ctrl+C** para detenerlo y usa `--resume` más tarde.
 
 
@@ -264,6 +265,7 @@ Esto ejecuta el **pipeline completo de 3 fases** (ASR → Enrich → Annotate). 
 ### Opcionales
 - `--fallback-model PATH`: modelo GGUF de respaldo usado si `--model` no carga
 - `--chunk-size SECONDS`: duración objetivo por fragmento en segundos (por defecto: `10.0`)
+- `--min-snr DB`: la relación señal-ruido mínima de un fragmento, en dB (por defecto: `25`, como en la página web). Los fragmentos con más ruido se descartan. Antes, el valor por defecto en la línea de comandos era `15`. Para usar el valor antiguo, pasa `--min-snr 15`. Si no usas esta opción, el trabajo sin terminar que empezó con `15` continúa con `15`
 - `--lang CODE`: código de idioma para la transcripción (por defecto: `en`)
 - `--output PATH`: ruta del ZIP de salida (por defecto: `alexandria_dataset.zip`)
 - `--resume`: continúa el trabajo sin terminar de este libro y se detiene si no hay ninguno. Sin `--resume`, la ejecución continúa el trabajo sin terminar que encuentra o empieza de cero
