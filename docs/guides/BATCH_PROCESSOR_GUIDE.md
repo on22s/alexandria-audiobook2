@@ -213,10 +213,6 @@ If a different audio file runs next, the preparer moves the unfinished work to `
 
 A kept folder uses disk space until its file runs again with the same settings, or until you delete the folder. The batch summary lists each folder with its size. You can delete the folders that you don't need. Only `--force` deletes unfinished work, and only the work of the files in that batch. See [Preparer guide](PREPARER_GUIDE.md#unfinished-work-of-this-book-and-of-other-books).
 
-### When the batch stops a file by itself
-
-A file can take as long as it needs, also several days. The batch stops it only if the preparer prints nothing for 3 hours, because then it hangs. The batch keeps the finished work and starts the next file. To go on with the stopped file, run the same command again, without `--force`.
-
 ```bash
 # First run - processes all 3 files
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf
@@ -231,6 +227,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### When the batch stops a file by itself
+
+A file can take as long as it needs, also several days. The batch stops it only if the preparer prints nothing for 3 hours, because then it hangs. The batch keeps the finished work and starts the next file. To go on with the stopped file, run the same command again, without `--force`.
 
 ## Real-Time Output Streaming
 

@@ -21,7 +21,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
+from alexandria_run_manifest import get_saved_work, get_unfinished_work_lines, sync_run_directory
 from alexandria_zip_publication import (ensure_zip_output_ready, ensure_zip_family_readable, ensure_zip_archive_readable,
                                         ZipPublicationError)
 from gpu_stats import run_rocm_smi_json
@@ -898,10 +898,14 @@ class BatchProcessor:
             self.total_time += elapsed_secs
 
         except subprocess.TimeoutExpired:
-            reason = (f"Stopped because it printed nothing for {WORKER_SILENCE_LIMIT_SECONDS // 3600} hours. "
-                      f"The finished work is kept in {os.path.abspath('dataset_temp')}. If another book runs after "
-                      "this one, a folder dataset_temp_kept_... beside it has the work. To go on with it, "
-                      "run the same command again, without --force.")
+            reason = f"Stopped because it printed nothing for {WORKER_SILENCE_LIMIT_SECONDS // 3600} hours. "
+            if get_saved_work("dataset_temp") is not None:
+                reason += (f"The finished work is kept in {os.path.abspath('dataset_temp')}. If another book runs after "
+                           "this one, a folder dataset_temp_kept_... beside it has the work. To go on with it, "
+                           "run the same command again, without --force.")
+            else:
+                reason += ("It had not finished a step that can be kept, for example the transcription. "
+                           "To try again, run the same command again.")
             logger.error(f"✗ TIMEOUT: {Path(audio_file).name}: {reason}")
             if process:
                 stop_worker()

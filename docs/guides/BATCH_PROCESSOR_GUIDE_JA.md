@@ -213,10 +213,6 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 残したフォルダーは、そのファイルを同じ設定でもう一度実行するか、フォルダーを削除するまで、ディスク容量を使います。バッチのサマリーには、各フォルダーとそのサイズが表示されます。不要なフォルダーは削除できます。未完了の作業を削除するのは `--force` だけです。削除するのは、そのバッチのファイルの作業だけです。[Preparer ガイド](PREPARER_GUIDE_JA.md#この本とほかの本の未完了の作業)を参照してください。
 
-### バッチがファイルを自動で止めるとき
-
-1 つのファイルに何日かかってもかまいません。バッチがファイルを止めるのは、Preparer が 3 時間何も出力しないときだけです。その場合、Preparer は固まっています。バッチは完了した作業を残し、次のファイルを始めます。止まったファイルを続けるには、`--force` を付けずに同じコマンドをもう一度実行します。
-
 ```bash
 # First run - processes all 3 files
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf
@@ -231,6 +227,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### バッチがファイルを自動で止めるとき
+
+1 つのファイルに何日かかってもかまいません。バッチがファイルを止めるのは、Preparer が 3 時間何も出力しないときだけです。その場合、Preparer は固まっています。バッチは完了した作業を残し、次のファイルを始めます。止まったファイルを続けるには、`--force` を付けずに同じコマンドをもう一度実行します。
 
 ## リアルタイムの出力
 

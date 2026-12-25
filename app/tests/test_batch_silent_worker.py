@@ -184,14 +184,25 @@ class SilentWorkerTests(BatchCase):
         for name, output in (("no output at all", b""), ("a line", b"[INFO] Loading\n"), ("half a line", b"Loading ..."),
                              ("a progress bar", b"\r 10%|#         |")):
             with self.subTest(before=name):
+                (self.root / "dataset_temp").mkdir(exist_ok=True)
+                (self.root / "dataset_temp/metadata.jsonl").touch()
                 began = 5 if output else 0
                 steps = [("sleep", HOUR, output)] * began
                 stopped, log = self.run_worker(*steps, ("sleep", 20 * HOUR, b""))
                 self.assertIsNotNone(stopped, "still running after 20 silent hours")
                 self.assertTrue(began + 2 <= stopped <= began + 4, stopped)
                 self.assertRegex(log, r"printed nothing for \d+ hours")
-                for text in ("is kept in", "dataset_temp", "same command again", "without --force"):
+                for text in ("is kept in", "dataset_temp", "dataset_temp_kept_", "same command again", "without --force"):
                     self.assertIn(text, log)
+        # With long waits, a hanging worker would stay for up to twice the limit.
+        self.assertLessEqual(batch.WATCHDOG_INTERVAL_SECONDS * 10, batch.WORKER_SILENCE_LIMIT_SECONDS)
+
+    def test_the_message_promises_no_work_if_there_is_none(self):
+        """A worker that hangs while it transcribes leaves nothing to go on with."""
+        stopped, log = self.run_worker(("sleep", 20 * HOUR, b""))
+        self.assertIsNotNone(stopped)
+        self.assertIn("had not finished a step that can be kept", log)
+        self.assertNotIn("is kept in", log)
 
     def test_a_hanging_child_of_a_worker_that_has_ended_is_stopped_too(self):
         """The child holds the pipe open, so the batch still waits for output."""
@@ -282,6 +293,7 @@ class RealWorkerTests(BatchCase):
         self.assertFalse(finished)
         self.assertEqual([books[1]], [item["file"] for item in processor.results["succeeded"]])
         self.assertRegex(processor.results["failed"][0].get("reason", "ended by itself"), "printed nothing for")
+        self.assertIn("half a line", self.screen.getvalue())
         self.assertTrue(children)
         self.assertEqual([], [child for child in children if child.is_running() and child.status() != "zombie"])
 

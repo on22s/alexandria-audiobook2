@@ -461,18 +461,23 @@ def _move_work_aside(directory, work):
     return SavedWork(kept, work.identity if work else None, work.clips if work else 0)
 
 
-def ensure_own_work(temp_dir, identity, *, resume=False, force=False, again=False):
+def ensure_own_work(temp_dir, identity, *, also=None, resume=False, force=False, again=False):
     """Bring this run's unfinished work into temp_dir and move all other work out of the way.
 
     Return whether there is work to go on with, and what to tell the user. The caller holds the
     run lock. Nothing is deleted without force, and force deletes only the work of this audio.
     With again, the user repeats a finished phase: the old work waits, so that it cannot mix with the new.
+    also is a second identity whose work can go on. The caller reads the record to see which one was found.
     Each move is one rename: after a stop at any point, the next start finds the work of every book.
     """
     directory = Path(temp_dir).absolute()
     if os.path.islink(directory):
         raise RunStateError(f'Work directory must not be a symlink: {directory}')
     messages, locks = [], []
+
+    def is_own(work):
+        return work.is_same_run(identity) or (also is not None and work.is_same_run(also))
+
     _delete_stale_folders(directory)
     try:
         waiting = list_kept_work(directory)
@@ -496,12 +501,13 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False, again=Fals
             waiting = [work for work in waiting if work not in unwanted]
         elif again:
             pass
-        elif here is not None and here.is_same_run(identity):
+        elif here is not None and is_own(here):
             found = here
         else:
-            own = [work for work in waiting if work.is_same_run(identity)]
+            own = [work for work in waiting if is_own(work)]
             # A stopped --force can leave a record without files. It must not win over a finished transcription.
-            found = max(own, key=lambda work: (work.clips, (work.path / 'asr_segments.json').is_file()), default=None)
+            found = max(own, key=lambda work: (work.clips, (work.path / 'asr_segments.json').is_file(),
+                                               work.is_same_run(identity)), default=None)
         if resume and found is None:
             return False, messages  # ensure_run_manifest() says what is missing. Nothing has moved.
         if found is not here and is_link_or_junction(directory):
@@ -530,12 +536,13 @@ def ensure_own_work(temp_dir, identity, *, resume=False, force=False, again=Fals
                 waiting.remove(found)
             messages.append(f'Found unfinished work of this book in {found.path} and going on with it. To start over '
                             f'instead, stop, then use --force or delete {directory}.')
+        used = identity if found is None else found.identity
         for work in waiting:
-            if work.is_same_run(identity):
+            if work.is_same_run(used):
                 messages.append(f'Not used: {work.path} also holds unfinished work of this book (clips: {work.clips}).')
             elif work.is_from(identity):
                 messages.append(f'Not used: {work.path} holds unfinished work of this book with other settings '
-                                f'({", ".join(get_run_changes(work.identity, identity))}). '
+                                f'({", ".join(get_run_changes(work.identity, used))}). It has {work.clips} clips. '
                                 'To go on with it, use those settings.')
             elif work.identity is None and f"_kept_{identity['audio']['sha256'][:12]}" in work.path.name:
                 messages.append(f'Not used: {work.path} belongs to this book, but its record cannot be read.')

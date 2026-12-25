@@ -108,6 +108,7 @@ os.environ["GPU_MAX_HW_QUEUES"] = "2"
 
 import argparse
 import bisect
+import contextlib
 import gc
 import inspect
 import math
@@ -835,8 +836,31 @@ def validate_inputs(args):
         logger.info(f"Audio file: {samplerate}Hz, {duration:.2f}s, {channels}ch (via ffmpeg)")
         return duration
 
+WHISPERX_REPORT_SECONDS = 60
+
+
+@contextlib.contextmanager
+def report_whisperx_steps(step):
+    """Log a line a minute while WhisperX works, but only after its model has finished a piece of the audio.
+
+    WhisperX is silent while it looks for speech. Its alignment prints every percentage before it starts to work, and
+    then nothing. Both take hours for a long book, and the batch stops a silent worker (#3944).
+    """
+    started = last = time.monotonic()
+
+    def report(*_):
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= WHISPERX_REPORT_SECONDS:
+            last = now
+            logger.info(f"  ↳ {step}: still working after {format_duration(now - started)}")
+
+    with _lazy_import_torch().nn.modules.module.register_module_forward_hook(report):
+        yield
+
+
 def get_whisperx_progress_option(function):
-    """Without this option, a long book prints nothing for hours. WhisperX 3.1 does not have it."""
+    """Without this option, a long book prints nothing for hours. A few old copies of WhisperX do not have it."""
     return {"print_progress": True} if "print_progress" in inspect.signature(function).parameters else {}
 
 
@@ -857,8 +881,9 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
         logger.info("✓ WhisperX model loaded")
 
         logger.info("Transcribing audio (this may take a while on CPU)...")
-        result = model.transcribe(audio_16k, batch_size=1, language=language,
-                                  **get_whisperx_progress_option(model.transcribe))
+        with report_whisperx_steps("Transcription"):
+            result = model.transcribe(audio_16k, batch_size=1, language=language,
+                                      **get_whisperx_progress_option(model.transcribe))
         detected_lang = result.get("language", language)
         logger.info(f"✓ Transcription complete, detected language: {detected_lang}")
 
@@ -873,15 +898,15 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
         logger.info("✓ Alignment model loaded")
 
         logger.debug("Running word-level alignment...")
-        aligned = whisperx_alignment.align(
-            result["segments"],
-            model_a,
-            metadata_a,
-            audio_16k,
-            device,
-            return_char_alignments=False,
-            **get_whisperx_progress_option(whisperx_alignment.align)
-        )
+        with report_whisperx_steps("Alignment"):
+            aligned = whisperx_alignment.align(
+                result["segments"],
+                model_a,
+                metadata_a,
+                audio_16k,
+                device,
+                return_char_alignments=False
+            )
         logger.info("✓ Word-level alignment complete")
 
         del model_a
@@ -3991,23 +4016,16 @@ def main():
                 # This phase always transcribes everything, so --resume has nothing to go on with. With it,
                 # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
                 needs_work = args.resume = False
-            found_work = False
+            old_identity = None
             if uses_default_snr and not (again or args.force):
-                # Unfinished work goes on with the limit that it began with: the work in the run folder first.
+                # Unfinished work goes on with the limit that it began with: the work in the run folder first,
+                # then the work with the most clips.
                 old_options = {**run_identity.get('options', {}), 'min_snr': OLD_DEFAULT_MIN_SNR}
                 old_identity = {**run_identity, 'options': old_options}
-                here = get_saved_work('dataset_temp')
-                choices = [(DEFAULT_MIN_SNR, run_identity), (OLD_DEFAULT_MIN_SNR, old_identity)]
-                if here is not None and here.is_same_run(old_identity):
-                    choices.reverse()
-                for min_snr, identity in choices:
-                    found_work, messages = ensure_own_work('dataset_temp', identity, resume=True)
-                    if found_work:
-                        run_identity, args.min_snr = identity, min_snr
-                        break
-            if not found_work:
-                found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work,
-                                                       force=args.force, again=again)
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, also=old_identity, resume=needs_work,
+                                                   force=args.force, again=again)
+            if found_work and old_identity is not None and get_saved_work('dataset_temp').is_same_run(old_identity):
+                run_identity, args.min_snr = old_identity, OLD_DEFAULT_MIN_SNR
             for message in messages:
                 logger.warning(f"⚠ {message}")
             if args.min_snr == OLD_DEFAULT_MIN_SNR and uses_default_snr:

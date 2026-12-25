@@ -200,10 +200,6 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 
 保留的文件夹会占用磁盘空间，直到那个文件用相同的设置再次运行，或你删除该文件夹。批处理摘要会列出每个文件夹及其大小。你可以删除不需要的文件夹。只有 `--force` 会删除未完成的工作，而且只删除该批次中的文件的工作。参见 [Preparer 指南](PREPARER_GUIDE_CN.md#这本书和其他书未完成的工作)。
 
-### 批处理自动停止某个文件时
-
-每个文件需要多久就可以运行多久，几天也可以。只有当 Preparer 连续 3 小时没有任何输出时，批处理才会停止它，因为这说明它已经卡住。批处理会保留已完成的工作，并开始处理下一个文件。要继续处理被停止的文件，请重新运行同一条命令，不要加 `--force`。
-
 ```bash
 # First run - processes all 3 files
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf
@@ -218,6 +214,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### 批处理自动停止某个文件时
+
+每个文件需要多久就可以运行多久，几天也可以。只有当 Preparer 连续 3 小时没有任何输出时，批处理才会停止它，因为这说明它已经卡住。批处理会保留已完成的工作，并开始处理下一个文件。要继续处理被停止的文件，请重新运行同一条命令，不要加 `--force`。
 
 ## 实时输出流
 

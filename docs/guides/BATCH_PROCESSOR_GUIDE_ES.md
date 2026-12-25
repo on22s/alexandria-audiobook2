@@ -214,10 +214,6 @@ Si después se procesa otro archivo de audio, el preparer mueve el trabajo sin t
 
 Una carpeta guardada ocupa espacio en disco hasta que vuelves a procesar su archivo con la misma configuración o hasta que la borras. El resumen del lote muestra cada carpeta con su tamaño. Puedes borrar las carpetas que no necesites. Solo `--force` borra trabajo sin terminar, y solo el de los archivos de ese lote. Consulta la [guía del Preparer](PREPARER_GUIDE_ES.md#trabajo-sin-terminar-de-este-libro-y-de-otros-libros).
 
-### Cuando el lote detiene un archivo por su cuenta
-
-Un archivo puede tardar todo lo que necesite, incluso varios días. El lote solo lo detiene si el preparer no muestra nada durante 3 horas, porque entonces está bloqueado. El lote conserva el trabajo terminado y empieza el siguiente archivo. Para continuar con el archivo detenido, vuelve a ejecutar el mismo comando, sin `--force`.
-
 ```bash
 # First run - processes all 3 files
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf
@@ -232,6 +228,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### Cuando el lote detiene un archivo por su cuenta
+
+Un archivo puede tardar todo lo que necesite, incluso varios días. El lote solo lo detiene si el preparer no muestra nada durante 3 horas, porque entonces está bloqueado. El lote conserva el trabajo terminado y empieza el siguiente archivo. Para continuar con el archivo detenido, vuelve a ejecutar el mismo comando, sin `--force`.
 
 ## Salida en tiempo real
 

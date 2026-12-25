@@ -3,6 +3,7 @@ from collections import deque
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import numpy as np
+import torch
 
 import alexandria_batch_processor as batch
 from tests.test_preparer_run_state import preparer
@@ -30,6 +32,8 @@ for minute in range(1, 121):
         while not os.path.exists(f"{seen}{minute - 1}"):
             time.sleep(.01)
     print(f"[{(minute - 1) // 60:02}:{(minute - 1) % 60:02}:00.000 --> {minute // 60:02}:{minute % 60:02}:00.320]   word", flush=True)
+if "loudly" in os.environ.get("PROGRESS_END", ""):
+    print("no memory left", file=sys.stderr)
 if "fails" in os.environ.get("PROGRESS_END", ""):
     sys.exit(3)
 with open(output + ".json", "w") as file:
@@ -81,6 +85,8 @@ class ProgressOutputTests(unittest.TestCase):
         self.assertIn("exited with code 3", str(error))
         self.assertIn("--> 02:00:00.320]", str(error))
         self.assertIn("transcribed", lines[-1])
+        error, _ = self.run_whisper_cpp("fails loudly")
+        self.assertIn("exited with code 3: no memory left", str(error))
 
     def test_whisper_cpp_lines_without_new_progress_are_not_reported(self):
         """A program that repeats itself has no progress, so the log must stay silent."""
@@ -91,30 +97,49 @@ class ProgressOutputTests(unittest.TestCase):
         self.assertEqual(lines[-3:], list(last))
 
     def test_whisperx_reports_its_progress_if_it_can(self):
-        """Version 3.1 does not know the option. The step must work with it too."""
-        def new_transcribe(audio, batch_size=None, language=None, print_progress=False):
-            return {"segments": [], "language": "en", "progress": calls.append(("transcribe", print_progress))}
+        """The search for speech and the alignment print nothing useful in any version of WhisperX. A few old copies
+        do not know the option of the transcription either. A line comes only after the model has done some work."""
+        layer, now, lines = torch.nn.Linear(1, 1), [0.0], []
+        clock = SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]})
 
-        def new_align(segments, model, metadata, audio, device, return_char_alignments=False, print_progress=False):
-            calls.append(("align", print_progress))
-            return {"segments": [{"words": [{"word": "a", "start": 0, "end": 1}]}]}
+        def work(minutes, steps):
+            for _ in range(steps):
+                now[0] += minutes * 60 / steps
+                if steps > 1:
+                    layer(torch.zeros(1))
+
+        def new_transcribe(audio, batch_size=None, language=None, print_progress=False):
+            shown.append(print_progress)
+            work(240, 480)
+            return {"segments": [], "language": "en"}
 
         def old_transcribe(audio, batch_size=None, language=None):
             return new_transcribe(audio)
 
-        def old_align(segments, model, metadata, audio, device, return_char_alignments=False):
-            return new_align(segments, model, metadata, audio, device)
+        def align(segments, model, metadata, audio, device, return_char_alignments=False, steps=480):
+            work(240, steps)
+            return {"segments": [{"words": [{"word": "a", "start": 0, "end": 1}]}]}
 
-        for transcribe, align, shown in ((new_transcribe, new_align, True), (old_transcribe, old_align, False)):
-            calls = []
-            asr = SimpleNamespace(load_model=lambda *a, **k: SimpleNamespace(transcribe=transcribe))
-            alignment = SimpleNamespace(load_align_model=lambda **k: (None, None), align=align)
-            with self.subTest(shown=shown), patch.object(preparer, "WHISPERX_AVAILABLE", True), \
+        def hang(*args, **options):
+            return align(*args, **options, steps=1)
+
+        for transcribe, aligner, option, reports in ((new_transcribe, align, True, 240), (old_transcribe, align, False, 240),
+                                                     (new_transcribe, hang, True, 0)):
+            shown, lines[:] = [], []
+            asr = SimpleNamespace(load_model=lambda *a, step=transcribe, **k: SimpleNamespace(transcribe=step))
+            alignment = SimpleNamespace(load_align_model=lambda **k: (None, None), align=aligner)
+            with self.subTest(transcribe=transcribe.__name__, align=aligner.__name__), \
+                    patch.object(preparer, "WHISPERX_AVAILABLE", True), patch.object(preparer, "torch", None), \
                     patch.object(preparer, "whisperx_asr", asr, create=True), patch.object(preparer, "clear_vram"), \
-                    patch.object(preparer, "whisperx_alignment", alignment, create=True):
+                    patch.object(preparer, "whisperx_alignment", alignment, create=True), \
+                    patch.object(preparer, "time", clock), patch.object(preparer.logger, "info", lines.append):
                 words, _ = preparer.transcribe_with_whisperx_cpu(np.zeros(16000, dtype=np.float32))
                 self.assertEqual(1, len(words))
-                self.assertEqual([("transcribe", shown), ("align", shown)], calls)
+                self.assertEqual([option], shown)
+                for step, expected in (("Transcription", 240), ("Alignment", reports)):
+                    self.assertEqual(expected, sum(f"{step}: still working" in line for line in lines), step)
+                layer(torch.zeros(1))
+                self.assertFalse(torch.nn.modules.module._global_forward_hooks, "the hook must not outlive the step")
 
     def test_slow_labelling_reports_every_chunk(self):
         """Without a graphics card, ten chunks can take hours. A fast computer still gets one line for ten chunks."""
@@ -161,6 +186,7 @@ class ProgressOutputTests(unittest.TestCase):
         text = screen.getvalue()
         self.assertIn("printed before the end: True", text)
         self.assertRegex(text, r"model\.safetensors: +0%")
+        self.assertLessEqual(float(re.search(r"seconds between two reports: ([\d.]+)", text)[1]), 600)
         self.assertNotIn("\x1b", text)
 
 
@@ -181,6 +207,7 @@ else:
     # huggingface_hub shows its bars on a pipe only with this variable.
     disabled = False if os.environ.get("TQDM_POSITION") == "-1" else None
     with tqdm(total=2, desc="model.safetensors", disable=disabled) as bar:
+        print("seconds between two reports:", bar.mininterval, file=sys.stderr)
         bar.update(2)
 '''
 
