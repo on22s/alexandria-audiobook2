@@ -144,6 +144,64 @@ new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part,
     def confirm(self, venv='.env-next', python='3.14', fallback=True):
         return self.call('confirm', {'venv': venv, 'python': python, 'fallback': fallback})
 
+    def call_race(self, method, params=None, setup='', gpu='nvidia', direct=False):
+        """Runs a method with hooks installed before python_environment.js loads, capturing side effects on exit."""
+        report = self.root / 'race-report.json'
+        if report.exists():
+            report.unlink()
+        invoke = (
+            "let settled = false, value, error;\n"
+            "const target = new Environment();\n"
+            + (
+                "Promise.resolve(runDirect(target, kernel, ondata)).then(\n"
+                if direct else
+                "target[process.argv[2]]({params: JSON.parse(process.argv[3])}, ondata, kernel).then(\n"
+            )
+            + "  v => { settled = true; value = v; },\n"
+            "  e => { settled = true; error = e.message; }\n"
+            ");\n"
+            "process.on('exit', () => {\n"
+            "  fs.writeFileSync(process.argv[5], JSON.stringify({\n"
+            "    settled, value: settled ? value : 'no answer', error, log, shown, stopped, extra\n"
+            "  }));\n"
+            "});\n"
+        )
+        script = f'''
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const util = require('util');
+const root = process.argv[1];
+const appDir = path.join(root, 'app');
+const installer = path.join(root, 'install.js');
+const local = {{}};
+let log = '', shown = '';
+const stopped = [], extra = {{}};
+const api = {{stop: async ({{params}}) => {{ stopped.push(path.relative(root, params.uri)); }}}};
+const ondata = (part, type) => {{ if (type === 'notify') {{ shown += part.html; }} else {{ log += part.raw; }} }};
+const kernel = {{platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {{local}}}};
+const origExecCustom = cp.execFile[util.promisify.custom];
+let onProbe = null;
+const wrappedExec = function(...args) {{ return origExecCustom(...args); }};
+wrappedExec[util.promisify.custom] = async (...args) => {{
+  extra.probeCalls = (extra.probeCalls || 0) + 1;
+  const callIndex = extra.probeCalls;
+  const result = await origExecCustom(...args);
+  if (onProbe) {{ await onProbe(callIndex, args, result); }}
+  return result;
+}};
+cp.execFile = wrappedExec;
+const Environment = require(path.join(root, 'python_environment.js'));
+{setup}
+{invoke}
+'''
+        params = {'environment': self.environment_name, **(params or {})}
+        subprocess.run(['node', '-e', script, str(self.root), method, json.dumps(params), gpu, str(report)],
+                       capture_output=True, text=True, timeout=30, check=True)
+        answer = json.loads(report.read_text(encoding='utf-8'))
+        self.stopped = answer.pop('stopped')
+        return answer
+
     def versions(self):
         return {folder.name: (folder / 'version').read_text() for folder in self.app.iterdir() if folder.is_dir()}
 
@@ -339,6 +397,771 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
         done = self.call('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': False},
                          'setImmediate(() => { local[installer] = {} });')
         self.assertEqual('no answer', done.get('value', done.get('error')))
+
+    def _reset_app_envs(self):
+        for entry in list(self.app.iterdir()):
+            if entry.name == 'app.py':
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+
+    def test_stopped_select_does_not_delete_or_alter_next_runs_folders(self):
+        """Stop during any await in select() never deletes, renames, or notifies over a newer run (#4034)."""
+        create_run2_next = (
+            "fs.mkdirSync(path.join(appDir, '.env-next'), {recursive: true});"
+            "fs.writeFileSync(path.join(appDir, '.env-next', 'version'), '3.14');"
+            "fs.writeFileSync(path.join(appDir, '.env-next', 'marker.txt'), 'run2');"
+        )
+        for why, stop in (('Stop', 'delete local[installer];'), ('Stop, then a new run', 'local[installer] = {};')):
+            # (a) Stop during stop_children() after torch.js.
+            with self.subTest(case='stop_children', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const origStop = api.stop;
+api.stop = async arg => {{
+  await origStop(arg);
+  if (arg.params.uri.endsWith('torch.js')) {{ {stop} }}
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(['torch.js'], self.stopped)
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (b) Stop during initial get_current() while a newer run creates app/.env-next.
+            with self.subTest(case='get_current', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-previous', '3.9')
+                setup = f'''
+onProbe = async () => {{
+  {stop}
+  {create_run2_next}
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({'env': '3.10', '.env-next': '3.14', '.env-previous': '3.9'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+                self.assertEqual('', done['log'])
+
+            # (c) Stop during initial get_current() on the previous->live recovery path.
+            with self.subTest(case='recovery_get_current', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.14', dict(WORKING, torch=False))
+                self.environment('.env-previous', '3.10')
+                setup = f'''
+onProbe = async () => {{
+  {stop}
+  {create_run2_next}
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({'env': '3.14', '.env-previous': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (d) Stop during remove_folder(live) on the recovery path (both success and failure).
+            for rm_fails in (False, True):
+                with self.subTest(case='recovery_remove_live', rm_fails=rm_fails, why=why):
+                    self._reset_app_envs()
+                    self.environment('env', '3.14', dict(WORKING, torch=False))
+                    self.environment('.env-previous', '3.10')
+                    setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  if (target.endsWith('/env')) {{
+    {stop}
+    {create_run2_next}
+    {'throw new Error("locked");' if rm_fails else 'return origRm(target, opts);'}
+  }}
+  return origRm(target, opts);
+}};
+'''
+                    done = self.call_race('select', setup=setup)
+                    self.assertEqual('no answer', done['value'])
+                    self.assertEqual('3.10', (self.app / '.env-previous' / 'version').read_text())
+                    self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                    self.assertEqual('', done['shown'])
+                    self.assertNotIn('Could not remove', done['log'])
+
+            # (e) Stop during rename_folder(previous, live) retry sleep on the recovery path.
+            with self.subTest(case='recovery_rename_retry', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.14', dict(WORKING, torch=False))
+                self.environment('.env-previous', '3.10')
+                setup = RESTART + f'''
+const origRename = fs.promises.rename;
+let tries = 0;
+fs.promises.rename = async (from, to) => {{
+  tries += 1;
+  extra.renameTries = tries;
+  if (tries === 1) {{
+    {stop}
+    {create_run2_next}
+    throw new Error('in use');
+  }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('renameTries'))
+                self.assertEqual('3.10', (self.app / '.env-previous' / 'version').read_text())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (f) Stop during the second get_current() after previous->live recovery.
+            with self.subTest(case='recovery_second_get_current', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.14', dict(WORKING, torch=False))
+                self.environment('.env-previous', '3.10')
+                setup = f'''
+onProbe = async callIndex => {{
+  if (callIndex === 2) {{
+    {stop}
+    {create_run2_next}
+  }}
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (g) Stop during remove_folder(next) must not remove .env-previous or notify.
+            for live_version in ('3.10', '3.14'):
+                with self.subTest(case='remove_next', live_version=live_version, why=why):
+                    self._reset_app_envs()
+                    self.environment('env', live_version)
+                    self.environment('.env-next', '3.14')
+                    self.environment('.env-previous', '3.9')
+                    setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  if (target.endsWith('/.env-next')) {{
+    {stop}
+  }}
+  return origRm(target, opts);
+}};
+'''
+                    done = self.call_race('select', setup=setup)
+                    self.assertEqual('no answer', done['value'])
+                    self.assertEqual({'env': live_version, '.env-previous': '3.9'}, self.versions())
+                    self.assertEqual('', done['shown'])
+
+            # (h) Stop during remove_folder(previous) must not notify.
+            with self.subTest(case='remove_previous', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-previous', '3.9')
+                setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  if (target.endsWith('/.env-previous')) {{
+    {stop}
+  }}
+  return origRm(target, opts);
+}};
+'''
+                done = self.call_race('select', setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual('', done['shown'])
+
+            # (i) Synchronous Stop inside ondata before fs.promises.rm leaves .env-next intact.
+            with self.subTest(case='sync_stop_in_ondata_before_rm', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const runDirect = (target, k, cb) => target.select({{params: {{environment: 'app'}}}}, (part, type) => {{
+  if (part && part.raw && part.raw.includes('Removing app/.env-next')) {{
+    {stop}
+  }}
+  return cb(part, type);
+}}, k);
+'''
+                done = self.call_race('select', setup=setup, direct=True)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (j) Dropping kernel.memory.local during await stops cleanly without throwing.
+            if why == 'Stop':
+                with self.subTest(case='memory_local_dropped'):
+                    self._reset_app_envs()
+                    self.environment('env', '3.10')
+                    self.environment('.env-next', '3.14')
+                    (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                    setup = '''
+const origStop = api.stop;
+api.stop = async arg => {
+  await origStop(arg);
+  delete kernel.memory.local;
+};
+'''
+                    done = self.call_race('select', setup=setup)
+                    self.assertEqual('no answer', done['value'])
+                    self.assertIsNone(done.get('error'))
+                    self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+    def test_stopped_confirm_and_give_up_do_not_delete_next_runs_folder(self):
+        """Stop during confirm() or give_up() never deletes a newer run's .env-next or notifies (#4034)."""
+        for why, stop in (('Stop', 'delete local[installer];'), ('Stop, then a new run', 'local[installer] = {};')):
+            # (a) Stop during confirm()'s get_state() when .env-next fails confirmation and would call give_up().
+            with self.subTest(case='confirm_get_state', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.10')
+                setup = f'''
+onProbe = async () => {{
+  {stop}
+  fs.writeFileSync(path.join(appDir, '.env-next', 'marker.txt'), 'run2');
+}};
+'''
+                done = self.call_race('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({'env': '3.10', '.env-next': '3.10'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+                self.assertEqual('', done['log'])
+
+            # (b) Direct give_up() called with a run that is already over never removes .env-next.
+            with self.subTest(case='give_up_already_over', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const run1 = {{}};
+local[installer] = run1;
+{stop}
+const place = {{
+  folder: appDir, live: path.join(appDir, 'env'), next: path.join(appDir, '.env-next'),
+  previous: path.join(appDir, '.env-previous'), wait: path.join(appDir, '.env-wait'),
+  renewed: [], user: 'the app', button: 'Install', failed: ''
+}};
+const plan = {{venv: '.env-next', python: '3.14', torch: 'x', fallback: true, again: false}};
+const runDirect = (target, k, cb) => target.give_up(place, plan, 'Bad. ', 'Retry.', cb, k, false, run1);
+'''
+                done = self.call_race('give_up', setup=setup, direct=True)
+                self.assertTrue(done['settled'])
+                self.assertIsNone(done.get('value'))
+                self.assertEqual(0, done['extra'].get('probeCalls', 0))
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+                self.assertEqual('', done['log'])
+
+            # (c) Direct give_up() stopped during remove_folder(next) skips get_current() and notify.
+            with self.subTest(case='give_up_remove_next', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  {stop}
+  return origRm(target, opts);
+}};
+const place = {{
+  folder: appDir, live: path.join(appDir, 'env'), next: path.join(appDir, '.env-next'),
+  previous: path.join(appDir, '.env-previous'), wait: path.join(appDir, '.env-wait'),
+  renewed: [], user: 'the app', button: 'Install', failed: ''
+}};
+const plan = {{venv: '.env-next', python: '3.14', torch: 'x', fallback: true, again: false}};
+const runDirect = (target, k, cb) => target.give_up(place, plan, 'Bad. ', 'Retry.', cb, k, false);
+'''
+                done = self.call_race('give_up', setup=setup, direct=True)
+                self.assertTrue(done['settled'])
+                self.assertIsNone(done.get('value'))
+                self.assertEqual(0, done['extra'].get('probeCalls', 0))
+                self.assertEqual('', done['shown'])
+
+            # (d) Direct give_up() stopped during get_current() emits no notify and returns nothing.
+            with self.subTest(case='give_up_get_current', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                setup = f'''
+onProbe = async () => {{
+  {stop}
+}};
+const place = {{
+  folder: appDir, live: path.join(appDir, 'env'), next: path.join(appDir, '.env-next'),
+  previous: path.join(appDir, '.env-previous'), wait: path.join(appDir, '.env-wait'),
+  renewed: [], user: 'the app', button: 'Install', failed: ''
+}};
+const plan = {{venv: '.env-next', python: '3.14', torch: 'x', fallback: false, again: false}};
+const runDirect = (target, k, cb) => target.give_up(place, plan, 'Bad. ', 'Retry.', cb, k, false);
+'''
+                done = self.call_race('give_up', setup=setup, direct=True)
+                self.assertTrue(done['settled'])
+                self.assertIsNone(done.get('value'))
+                self.assertIsNone(done.get('error'))
+                self.assertEqual('', done['shown'])
+
+    def test_stopped_activate_and_replace_live_do_not_alter_next_runs_folders(self):
+        """Stop during any await in activate() or replace_live() never alters a newer run's folders."""
+        for why, stop in (('Stop', 'delete local[installer];'), ('Stop, then a new run', 'local[installer] = {};')):
+            # (a) Stop during stop_children() in activate().
+            with self.subTest(case='stop_children', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                setup = f'''
+const origStop = api.stop;
+api.stop = async arg => {{
+  await origStop(arg);
+  if (arg.params.uri.endsWith('torch.js')) {{ {stop} }}
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(['torch.js'], self.stopped)
+                self.assertEqual(0, done['extra'].get('probeCalls', 0))
+                self.assertEqual('', done['log'])
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+            # (b) Stop during get_capabilities(live) must not probe next.
+            with self.subTest(case='capabilities_live', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                setup = f'''
+onProbe = async callIndex => {{
+  if (callIndex === 1) {{ {stop} }}
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('probeCalls'))
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+            # (b2) Stop during get_capabilities(next) suppresses trailing probe log output.
+            with self.subTest(case='capabilities_next_no_trailing_log', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                setup = f'''
+onProbe = async callIndex => {{
+  if (callIndex === 2) {{ {stop} }}
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertNotIn('a package printed this', done['log'])
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+            # (c) Stop during replace_live() when live is missing (during fs.promises.rm(live)).
+            with self.subTest(case='replace_live_no_live_rm', why=why):
+                self._reset_app_envs()
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  if (target.endsWith('/env')) {{ {stop} }}
+  return origRm(target, opts);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({'.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (c2) Stop during rename_folder(next, live) retry sleep when live is missing must not retry attempt 2.
+            with self.subTest(case='replace_live_no_live_rename_sleep', why=why):
+                self._reset_app_envs()
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+global.setTimeout = fn => {{ {stop} setImmediate(fn); }};
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  extra.renameTries = (extra.renameTries || 0) + 1;
+  if (extra.renameTries === 1) {{ throw new Error('in use'); }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('renameTries'))
+                self.assertEqual({'.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (d) Stop during replace_live() remove_folder(previous) (both success and failure).
+            for rm_fails in (False, True):
+                with self.subTest(case='replace_live_remove_previous', rm_fails=rm_fails, why=why):
+                    self._reset_app_envs()
+                    self.environment('env', '3.10')
+                    self.environment('.env-previous', '3.9')
+                    self.environment('.env-next', '3.14')
+                    (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                    setup = f'''
+const origRm = fs.promises.rm;
+fs.promises.rm = async (target, opts) => {{
+  if (target.endsWith('/.env-previous')) {{
+    {stop}
+    {'throw new Error("locked");' if rm_fails else 'return origRm(target, opts);'}
+  }}
+  return origRm(target, opts);
+}};
+'''
+                    done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                    self.assertEqual('no answer', done['value'])
+                    self.assertEqual('3.10', (self.app / 'env' / 'version').read_text())
+                    self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                    self.assertEqual('', done['shown'])
+                    self.assertNotIn('Could not remove', done['log'])
+
+            # (e) Stop during replace_live() rename_folder(live, previous) fails immediately without sleeping or retrying.
+            with self.subTest(case='replace_live_rename_live_retry', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+global.setTimeout = fn => {{ extra.sleepCalls = (extra.sleepCalls || 0) + 1; setImmediate(fn); }};
+const origRename = fs.promises.rename;
+let tries = 0;
+fs.promises.rename = async (from, to) => {{
+  tries += 1;
+  extra.renameTries = tries;
+  if (tries === 1) {{
+    {stop}
+    throw new Error('in use');
+  }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('renameTries'))
+                self.assertEqual(0, done['extra'].get('sleepCalls', 0))
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (e2) Stop during replace_live() rename_folder(live, previous) 500ms sleep must not retry attempt 2.
+            with self.subTest(case='replace_live_rename_live_sleep', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+global.setTimeout = fn => {{ {stop} setImmediate(fn); }};
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  extra.renameTries = (extra.renameTries || 0) + 1;
+  if (extra.renameTries === 1) {{ throw new Error('in use'); }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('renameTries'))
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # Stop alone puts the old environment back, or the app does not start. A newer run does that itself.
+            old = 'env' if why == 'Stop' else '.env-previous'
+            # (f) Stop during replace_live() rename_folder(live, previous) syscall must not rename next->live.
+            with self.subTest(case='replace_live_between_renames', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  if (from.endsWith('/env')) {{ {stop} }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (g) Stop during replace_live() rename_folder(next, live) retry must not call give_up().
+            with self.subTest(case='replace_live_rename_next_retry', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = RESTART + f'''
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  if (from.endsWith('/.env-next')) {{
+    extra.nextRenameTries = (extra.nextRenameTries || 0) + 1;
+    {stop}
+    throw new Error('in use');
+  }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(1, done['extra'].get('nextRenameTries'))
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (h) Stop during replace_live() rename_folder(next, live) success must not clear .env-wait or notify.
+            with self.subTest(case='replace_live_after_swap', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.12')
+                (self.app / '.env-wait').write_text('3.14 12345')
+                setup = f'''
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  if (from.endsWith('/.env-next')) {{ {stop} }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.12', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual('3.14 12345', (self.app / '.env-wait').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (i) Stop during replace_live() rollback rename_folder(previous, live) retry: only a newer run ends the retries.
+            with self.subTest(case='replace_live_rollback_retry', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = RESTART + f'''
+const origRename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {{
+  if (from.endsWith('/.env-next')) {{ throw new Error('in use'); }}
+  if (from.endsWith('/.env-previous')) {{
+    extra.rollbackTries = (extra.rollbackTries || 0) + 1;
+    if (extra.rollbackTries === 1) {{ {stop} }}
+    if (extra.rollbackTries < 3) {{ throw new Error('in use'); }}
+  }}
+  return origRename(from, to);
+}};
+'''
+                done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual(3 if why == 'Stop' else 1, done['extra'].get('rollbackTries'))
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+                self.assertEqual('', done['shown'])
+
+            # (j) Direct replace_live() with missing live suppresses rm errors after Stop.
+            with self.subTest(case='direct_replace_live_missing_live_rm_error', why=why):
+                self._reset_app_envs()
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const run1 = {{}};
+local[installer] = run1;
+fs.promises.rm = async () => {{ {stop} throw new Error('EACCES'); }};
+const place = {{
+  folder: appDir, live: path.join(appDir, 'env'), next: path.join(appDir, '.env-next'),
+  previous: path.join(appDir, '.env-previous'), wait: path.join(appDir, '.env-wait'),
+  renewed: [], user: 'the app', button: 'Install', failed: ''
+}};
+const runDirect = (target, k, cb) => target.replace_live(place, cb, run1, k);
+'''
+                done = self.call_race('replace_live', setup=setup, direct=True)
+                self.assertTrue(done['settled'])
+                self.assertIsNone(done.get('value'))
+                self.assertIsNone(done.get('error'))
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+        # (k) Live probe and program_starts() server terminate when Stop occurs mid-probe.
+        with self.subTest(case='live_probe_and_program_starts_killed_on_stop'):
+            self._reset_app_envs()
+            self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
+            pid_file = self.root / 'app.pid'
+            tmp_pid = self.root / 'app.pid.tmp'
+            (self.app / 'app.py').write_text(
+                f'import os, subprocess, time\nhelper = subprocess.Popen(["sleep", "20"])\nwith open({str(tmp_pid)!r}, "w") as f:\n'
+                '    f.write(f"{os.getpid()} {os.getppid()} {helper.pid}")\n'
+                f'os.replace({str(tmp_pid)!r}, {str(pid_file)!r})\n'
+                'time.sleep(20)\n'
+                'print("Uvicorn running on", flush=True)\n'
+            )
+            script = '''
+const fs = require('fs');
+const path = require('path');
+const root = process.argv[1];
+const pidFile = process.argv[2];
+const installer = path.join(root, 'install.js');
+const local = {};
+const PE = require(path.join(root, 'python_environment.js'));
+const kernel = {platform: 'linux', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
+let settled = false;
+new PE().activate({params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel)
+  .then(() => { settled = true; }, () => { settled = true; });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const deadline = Date.now() + 10000;
+const timer = setInterval(() => {
+  if (fs.existsSync(pidFile)) {
+    clearInterval(timer);
+    const [appPid, probePid, helperPid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
+    local[installer] = {};
+    const checkDeadline = Date.now() + 3000;
+    const check = setInterval(() => {
+      const appAlive = alive(appPid) || alive(helperPid);
+      const probeAlive = alive(probePid);
+      if ((!appAlive && !probeAlive) || Date.now() > checkDeadline) {
+        clearInterval(check);
+        if (appAlive) { for (const pid of [appPid, helperPid]) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} } }
+        if (probeAlive) { try { process.kill(probePid, 'SIGKILL'); } catch (_) {} }
+        console.log(JSON.stringify({settled, appAliveAfterStop: appAlive, probeAliveAfterStop: probeAlive}));
+        process.exit(0);
+      }
+    }, 50);
+  } else if (Date.now() > deadline) {
+    clearInterval(timer);
+    console.log(JSON.stringify({error: 'app.py did not start'}));
+    process.exit(1);
+  }
+}, 25);
+'''
+            proc = subprocess.run(['node', '-e', script, str(self.root), str(pid_file)],
+                                  capture_output=True, text=True, timeout=20, check=True)
+            out = json.loads(proc.stdout.strip())
+            self.assertFalse(out['settled'])
+            self.assertFalse(out['appAliveAfterStop'])
+            self.assertFalse(out['probeAliveAfterStop'])
+
+    def test_finished_check_is_no_longer_watched(self):
+        """A watcher that stays would end another program later, if that program got the same process number."""
+        self.environment('env', '3.10')
+        done = self.call_race('select', setup='''
+const open = new Set(), start = global.setInterval, end = global.clearInterval;
+global.setInterval = (...args) => { const timer = start(...args); open.add(timer); extra.started = true; return timer; };
+global.clearInterval = timer => { open.delete(timer); extra.open = open.size; end(timer); };
+''')
+        self.assertEqual(self.plan('.env-next', fallback=True), done['value'])
+        self.assertEqual((True, 0), (done['extra']['started'], done['extra'].get('open')))
+
+    def test_stop_on_windows_ends_the_app_that_the_check_started(self):
+        """Windows ends only the process itself. An app that stays keeps the folder in use, and the next update fails."""
+        self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
+        folder = self.app / '.env-next'
+        (folder / 'Scripts').mkdir()
+        (folder / 'Scripts' / 'python.exe').symlink_to(folder / 'bin' / 'python')
+        started, ended = self.root / 'started', self.root / 'ended'
+        (self.app / 'app.py').write_text(
+            f'import os, time\nopen({str(started)!r} + ".part", "w").write(str(os.getppid()))\n'
+            f'os.replace({str(started)!r} + ".part", {str(started)!r})\ntime.sleep(20)')
+        tools = self.root / 'tools'
+        tools.mkdir()
+        (tools / 'taskkill').write_text(
+            f'#!/bin/sh\nkill -9 $(pgrep -P "$2") "$2" 2>/dev/null || true\n'
+            f'echo "$@" > {shlex.quote(str(ended) + ".part")}\n'
+            f'mv {shlex.quote(str(ended) + ".part")} {shlex.quote(str(ended))}\n')
+        (tools / 'taskkill').chmod(0o755)
+        script = '''
+const [root, started, ended] = process.argv.slice(1), fs = require('fs'), local = {};
+Object.defineProperty(process, 'platform', {value: 'win32'});
+const kill = require('child_process').ChildProcess.prototype.kill, killed = [];
+require('child_process').ChildProcess.prototype.kill = function (signal) { killed.push(signal); return kill.call(this, 'SIGKILL'); };
+const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
+new (require(root + '/python_environment.js'))().activate(
+  {params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel);
+const end = Date.now() + 10000;
+const timer = setInterval(() => {
+  if (fs.existsSync(started)) { delete local[root + '/install.js']; }
+  if (fs.existsSync(ended) || Date.now() > end) { clearInterval(timer); console.log(JSON.stringify(killed)); }
+}, 25);
+'''
+        done = subprocess.run(['node', '-e', script, str(self.root), str(started), str(ended)], capture_output=True, text=True,
+                              timeout=20, check=True, env=dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"))
+        self.assertEqual([], json.loads(done.stdout))
+        self.assertEqual(f'/pid {started.read_text()} /T /F', ended.read_text().strip())
+
+    def test_two_overlapping_select_runs_leave_second_runs_next_folder_intact(self):
+        """End-to-end two-run interleaving: stopped run 1 resumes after run 2 creates .env-next and leaves it intact."""
+        self.environment('env', '3.10')
+        report = self.root / 'two-run-report.json'
+        script = '''
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const util = require('util');
+const root = process.argv[1];
+const appDir = path.join(root, 'app');
+const installer = path.join(root, 'install.js');
+const origExecCustom = cp.execFile[util.promisify.custom];
+let probeCalls = 0;
+let releaseRun1;
+const run1Gate = new Promise(resolve => { releaseRun1 = resolve; });
+const wrappedExec = function(...args) { return origExecCustom(...args); };
+wrappedExec[util.promisify.custom] = async (...args) => {
+  probeCalls += 1;
+  const callIndex = probeCalls;
+  const result = await origExecCustom(...args);
+  if (callIndex === 1) { await run1Gate; }
+  return result;
+};
+cp.execFile = wrappedExec;
+const Environment = require(path.join(root, 'python_environment.js'));
+const local = {};
+const api = {stop: async () => {}};
+const kernel = {platform: 'linux', gpu: 'nvidia', arch: 'x64', api, memory: {local}};
+const run1Logs = [], run2Logs = [];
+let run1Settled = false;
+const env = new Environment();
+const p1 = env.select({params: {environment: 'app'}}, (d, t) => run1Logs.push({t, d}), kernel)
+  .then(() => { run1Settled = true; }, () => { run1Settled = true; });
+(async () => {
+  while (probeCalls < 1) { await new Promise(r => setImmediate(r)); }
+  // User clicks Stop, then starts Run 2.
+  delete local[installer];
+  local[installer] = {};
+  const plan2 = await env.select({params: {environment: 'app'}}, (d, t) => run2Logs.push({t, d}), kernel);
+  // Run 2 creates app/.env-next (Python 3.14).
+  fs.mkdirSync(path.join(appDir, '.env-next', 'bin'), {recursive: true});
+  fs.writeFileSync(path.join(appDir, '.env-next', 'version'), '3.14');
+  fs.writeFileSync(path.join(appDir, '.env-next', 'marker.txt'), 'run2');
+  const stub = fs.readFileSync(path.join(appDir, 'env', 'bin', 'python'), 'utf8').replaceAll('3.10', '3.14');
+  fs.writeFileSync(path.join(appDir, '.env-next', 'bin', 'python'), stub, {mode: 0o755});
+  // Now Run 1's blocked get_current() finishes.
+  releaseRun1();
+  await new Promise(r => setTimeout(r, 50));
+  const markerBeforeActivate = fs.existsSync(path.join(appDir, '.env-next', 'marker.txt'))
+    ? fs.readFileSync(path.join(appDir, '.env-next', 'marker.txt'), 'utf8') : null;
+  const confirmed2 = await env.confirm({params: {environment: 'app', venv: plan2.venv, python: plan2.python, fallback: plan2.fallback}},
+    (d, t) => run2Logs.push({t, d}), kernel);
+  const activated2 = await env.activate({params: {environment: 'app', venv: confirmed2.venv, python: confirmed2.python, fallback: confirmed2.fallback}},
+    (d, t) => run2Logs.push({t, d}), kernel);
+  fs.writeFileSync(process.argv[2], JSON.stringify({
+    run1Settled,
+    run1Logs,
+    plan2,
+    confirmed2,
+    activated2,
+    markerBeforeActivate,
+    liveMarker: fs.existsSync(path.join(appDir, 'env', 'marker.txt'))
+      ? fs.readFileSync(path.join(appDir, 'env', 'marker.txt'), 'utf8') : null
+  }));
+})();
+'''
+        subprocess.run(['node', '-e', script, str(self.root), str(report)],
+                       capture_output=True, text=True, timeout=30, check=True)
+        out = json.loads(report.read_text(encoding='utf-8'))
+        self.assertFalse(out['run1Settled'])
+        self.assertEqual([], out['run1Logs'])
+        self.assertEqual(self.plan('.env-next', fallback=True), out['plan2'])
+        self.assertEqual('run2', out['markerBeforeActivate'])
+        self.assertEqual(self.plan('env'), out['activated2'])
+        self.assertEqual('run2', out['liveMarker'])
+        self.assertEqual({'env': '3.14', '.env-previous': '3.10'}, self.versions())
 
     def test_failed_child_script_can_run_again(self):
         """Pinokio 8.4 counts a script as running after an error in it, and then skips it."""
@@ -1082,3 +1905,20 @@ class PreparerEnvironmentMoveTests(EnvironmentCase):
         begin = [index for index, step in enumerate(steps) if step.get('method') == 'select'][1]
         self.assertEqual(['notify', 'notify'], [step['method'] for step in steps[begin + 14:]])
         self.assertIn('build_whisper.py hip', json.dumps(steps[:begin]))
+
+    def test_stopped_select_does_not_delete_next_runs_preparer_folder(self):
+        """Stop during preparer select() leaves a newer run's .preparer_env-next untouched (#4034)."""
+        self.environment(self.LIVE, '3.10')
+        setup = '''
+onProbe = async () => {
+  local[installer] = {};
+  fs.mkdirSync(path.join(root, '.preparer_env-next'), {recursive: true});
+  fs.writeFileSync(path.join(root, '.preparer_env-next', 'version'), '3.14');
+  fs.writeFileSync(path.join(root, '.preparer_env-next', 'marker.txt'), 'run2');
+};
+'''
+        done = self.call_race('select', {'python': '3.14'}, setup=setup)
+        self.assertEqual('no answer', done['value'])
+        self.assertEqual({'preparer_env': '3.10', '.preparer_env-next': '3.14'}, self.versions())
+        self.assertEqual('run2', (self.root / '.preparer_env-next' / 'marker.txt').read_text())
+        self.assertEqual('', done['shown'])

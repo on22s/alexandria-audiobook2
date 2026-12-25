@@ -6,14 +6,19 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from dataclasses import dataclass, replace
+import errno
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import stat
 import unicodedata
 import zipfile
 import zlib
 
+from archive_utils import read_zip_member_bounded
+from link_check import is_link_or_junction
 from voicelab_settings import get_deduped_zip_name
 
 # Verified against installed qwen_tts 0.1.1 (modeling_qwen3_tts.py:1831-1834)
@@ -326,6 +331,10 @@ _NON_RUSSIAN_CYRILLIC = frozenset("єіїґђјљњћџўқғңүұһәө")
 
 _MAX_TRANSCRIPT_ROWS = 200
 _MAX_TRANSCRIPT_CHARS = 40_000
+MAX_DATASET_METADATA_BYTES = 32 * 1024 * 1024
+MAX_TRAINING_META_BYTES = 1024 * 1024
+MAX_JSON_DEPTH = 256
+_JSON_STRUCT_RE = re.compile(r'[\[\]{}"\\]')
 
 # A few clips in another language are normal in a book: at most 3.5% of the clips in 114 English
 # and 44 other public-domain books read as another language. Above this share, ask.
@@ -607,17 +616,96 @@ def _get_contradiction(language: str, texts: Iterable[str]) -> DatasetLanguageRe
                            (language, named) if named else (language,), "contradicted")
 
 
+def _loads_json_bounded(text: str, max_depth: int = MAX_JSON_DEPTH) -> object:
+    """Decode JSON with a fixed nesting cap so Python 3.10 and 3.14 behave alike."""
+    if text.count("[") + text.count("{") > max_depth:
+        depth = 0
+        in_string = False
+        pos = 0
+        while (match := _JSON_STRUCT_RE.search(text, pos)) is not None:
+            token = match.group()
+            pos = match.end()
+            if in_string:
+                if token == "\\":
+                    pos += 1
+                elif token == '"':
+                    in_string = False
+            elif token == '"':
+                in_string = True
+            elif token in "[{":
+                depth += 1
+                if depth > max_depth:
+                    raise RecursionError(f"JSON nesting exceeds {max_depth}-level limit")
+            elif token in "]}":
+                depth = max(0, depth - 1)
+    return json.loads(text)
+
+
 def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
     entries: list[dict] = []
+    raw = raw.removeprefix(b"\xef\xbb\xbf")
     # Split on raw bytes so U+2028/U+2029 inside JSON strings stay intact (#3816).
     for line in raw.splitlines():
-        text = line.decode("utf-8").strip()
+        try:
+            text = line.decode("utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise ValueError("metadata.jsonl must be valid UTF-8") from error
         if not text:
             continue
-        item = json.loads(text)
+        try:
+            item = _loads_json_bounded(text)
+        except RecursionError as error:
+            raise ValueError(f"metadata.jsonl exceeds {MAX_JSON_DEPTH}-level JSON nesting limit") from error
         if isinstance(item, dict):
             entries.append(item)
     return entries
+
+
+def _open_regular_file(path: Path) -> io.BufferedReader:
+    """Open a regular file without following symlinks or blocking on special files."""
+    if is_link_or_junction(path):
+        raise ValueError(f"Refusing to follow symlink: {path.name}")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError(f"Refusing to follow symlink: {path.name}") from error
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(f"Expected a regular file: {path.name}")
+        handle = os.fdopen(descriptor, "rb")
+        descriptor = None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    return handle
+
+
+def _read_bounded_file(path: Path, max_bytes: int) -> bytes:
+    """Read at most ``max_bytes`` from a regular file without following symlinks."""
+    with _open_regular_file(path) as handle:
+        if os.fstat(handle.fileno()).st_size > max_bytes:
+            raise ValueError(f"File {path.name!r} exceeds {max_bytes}-byte limit")
+        data = handle.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"File {path.name!r} exceeds {max_bytes}-byte limit")
+    return data
+
+
+def _read_zip_member(archive: zipfile.ZipFile, name: str, max_bytes: int) -> bytes:
+    """Read a regular ZIP member with an upper byte cap."""
+    member = archive.getinfo(name)
+    file_type = stat.S_IFMT(member.external_attr >> 16)
+    if file_type not in (0, stat.S_IFREG):
+        raise ValueError(f"Archive member {name!r} is not a regular file")
+    return read_zip_member_bounded(archive, name, max_bytes)
 
 
 def _read_dataset(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
@@ -633,28 +721,43 @@ def _read_dataset(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
 
 def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dict]:
     path = Path(source)
-    if path.is_dir():
-        names = {name for name in ("metadata.jsonl", "train/metadata.jsonl", "merge_manifest.json")
-                 if (path / name).is_file()}
-        archive = contextlib.nullcontext()
-    elif path.is_file() and path.suffix.lower() == ".zip":
-        archive = zipfile.ZipFile(path)
-        names = set(archive.namelist())
-    else:
-        raise FileNotFoundError(f"Dataset path not found: {source}")
-    with archive as opened:
-        read = (lambda name: (path / name).read_bytes()) if opened is None else opened.read
+    if is_link_or_junction(path):
+        raise ValueError(f"Dataset path must not be a symlink: {path.name}")
+    with contextlib.ExitStack() as stack:
+        if path.is_dir():
+            if is_link_or_junction(path / "train"):
+                raise ValueError("Dataset path must not contain a symlink: train")
+            names: set[str] = set()
+            for name in ("metadata.jsonl", "train/metadata.jsonl", "merge_manifest.json"):
+                candidate = path / name
+                if is_link_or_junction(candidate):
+                    raise ValueError(f"Dataset metadata must not be a symlink: {name}")
+                if candidate.is_file():
+                    names.add(name)
+
+            def read(name: str) -> bytes:
+                return _read_bounded_file(path / name, MAX_DATASET_METADATA_BYTES)
+        elif path.is_file() and path.suffix.lower() == ".zip":
+            handle = stack.enter_context(_open_regular_file(path))
+            opened = stack.enter_context(zipfile.ZipFile(handle))
+            names = set(opened.namelist())
+
+            def read(name: str) -> bytes:
+                return _read_zip_member(opened, name, MAX_DATASET_METADATA_BYTES)
+        else:
+            raise FileNotFoundError(f"Dataset path not found: {source}")
         # The trainer accepts one wrapping folder and prefers the train/ rows.
         roots = [""] if "metadata.jsonl" in names else ["", *sorted(
             name.removesuffix("metadata.jsonl") for name in names if re.fullmatch(r"[^/]+/metadata\.jsonl", name))]
         member = next((root + name for root in roots for name in ("train/metadata.jsonl", "metadata.jsonl")
                        if root + name in names), None)
         rows = _parse_jsonl_bytes(read(member)) if member else []
-        merge_manifest = {}
+        merge_manifest: dict = {}
         if "merge_manifest.json" in names:
+            manifest_raw = read("merge_manifest.json")
             try:
-                loaded = json.loads(read("merge_manifest.json"))
-            except ValueError:
+                loaded = _loads_json_bounded(manifest_raw.decode("utf-8-sig"))
+            except (ValueError, RecursionError):
                 loaded = None
             merge_manifest = loaded if isinstance(loaded, dict) else {}
     return rows, merge_manifest
@@ -662,15 +765,28 @@ def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dic
 
 def _get_source_label(source_path: str) -> str:
     """Return "narrator/file.zip", the name the Voice Lab page shows for a source ZIP."""
-    is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", source_path)
-    return "/".join((PureWindowsPath if is_windows else PurePosixPath)(source_path).parts[-2:])
+    cleaned = source_path.strip()
+    if not cleaned:
+        return ""
+    is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", cleaned)
+    parsed = (PureWindowsPath if is_windows else PurePosixPath)(cleaned)
+    if not parsed.name or not parsed.name.strip("/\\"):
+        return ""
+    parts = [part for part in parsed.parts if part != parsed.anchor and part.strip("/\\")]
+    return "/".join(parts[-2:])
 
 
 def _get_merged_sources(merge_manifest: Mapping[str, object]) -> list[str]:
     """List the page's names of the source ZIPs that dedup merged into one dataset."""
     sources = merge_manifest.get("sources")
-    return [_get_source_label(row["path"]) for row in (sources if isinstance(sources, list) else [])
-            if isinstance(row, dict) and isinstance(row.get("path"), str)]
+    labels: list[str] = []
+    if isinstance(sources, list):
+        for row in sources:
+            if isinstance(row, dict) and isinstance(row.get("path"), str):
+                label = _get_source_label(row["path"])
+                if label:
+                    labels.append(label)
+    return labels
 
 
 def get_merged_source_labels(zip_path: str | os.PathLike[str]) -> list[str]:
@@ -698,8 +814,12 @@ def get_unknown_dataset_choices(zip_paths: Iterable[str], choices: Mapping[str, 
 
 def validate_dataset_language_choices(choices: Mapping[str, str] | None) -> dict[str, str]:
     """Validate choices made for single datasets; an empty language means "no choice"."""
+    if choices is None:
+        return {}
+    if not isinstance(choices, Mapping):
+        raise ValueError("Dataset language choices must be a mapping")
     validated = {str(name): validate_training_language_override(language)
-                 for name, language in (choices or {}).items()}
+                 for name, language in choices.items()}
     return {name: language for name, language in validated.items() if language is not None}
 
 
@@ -746,12 +866,22 @@ def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mappin
                     choices: Mapping[str, str], override: str | None, fallback: str | None) -> DatasetLanguageResolution:
     """Resolve a voice that dedup merged, from the answers the page showed for its source ZIPs."""
     provenance = merge_manifest.get("provenance")
-    source_of = {row.get("output_audio"): _get_source_label(row["source_zip"])
-                 for row in (provenance if isinstance(provenance, list) else [])
-                 if isinstance(row, dict) and isinstance(row.get("source_zip"), str)}
-    groups: dict[str, list] = {}
+    source_of: dict[str, str] = {}
+    if isinstance(provenance, list):
+        for row in provenance:
+            if not isinstance(row, dict):
+                continue
+            output_audio = row.get("output_audio")
+            source_zip = row.get("source_zip")
+            if isinstance(output_audio, str) and output_audio and isinstance(source_zip, str):
+                label = _get_source_label(source_zip)
+                if label:
+                    source_of[output_audio] = label
+    groups: dict[str, list[Mapping[str, object]]] = {}
     for row in rows:
-        groups.setdefault(source_of.get(row.get("audio_filepath"), ""), []).append(row)
+        audio_filepath = row.get("audio_filepath")
+        label = source_of.get(audio_filepath, "") if isinstance(audio_filepath, str) else ""
+        groups.setdefault(label, []).append(row)
     answers = {label: _resolve_rows(group, choices.get(label), override, fallback) for label, group in groups.items()}
     shares: Counter[tuple[str | None, str | None]] = Counter()
     for label, answer in answers.items():
@@ -828,11 +958,14 @@ def resolve_adapter_language(
     English token, so a voice without a record was trained as English.
     """
     meta: dict[str, object] = {}
+    adapter_path = Path(adapter_dir)
     try:
-        loaded = json.loads((Path(adapter_dir) / "training_meta.json").read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            meta = loaded
-    except (OSError, ValueError):
+        if not is_link_or_junction(adapter_path):
+            raw = _read_bounded_file(adapter_path / "training_meta.json", MAX_TRAINING_META_BYTES)
+            loaded = _loads_json_bounded(raw.decode("utf-8-sig"))
+            if isinstance(loaded, dict):
+                meta = loaded
+    except (OSError, ValueError, RecursionError):
         pass
     entry = manifest_entry if isinstance(manifest_entry, Mapping) else {}
     dataset_language, trained_as = (
