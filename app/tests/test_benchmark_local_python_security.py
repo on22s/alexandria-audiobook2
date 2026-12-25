@@ -416,6 +416,43 @@ class BenchmarkLocalPythonUnitTests(unittest.TestCase):
                     env.validate_local_python(str(venv_py), root_dir=str(self.tmp)),
                 )
 
+    def test_broad_book_folder_does_not_block_configured_interpreters(self):
+        broad = self.tmp / "home"
+        external_py = _create_venv_python(broad / "envs" / "rocm")
+        base_python = Path(os.path.realpath(sys.executable))
+        root = str(self.tmp / "repo")
+        def config(key, folder, rocm_python=""):
+            books = {"zips_dir": "", "epub_dirs": []}
+            books[key] = str(folder) if key == "zips_dir" else [str(folder)]
+            return patch.object(core, "_load_voicelab_config",
+                                return_value={"rocm_python": rocm_python, **books})
+
+        for key in ("zips_dir", "epub_dirs"):
+            with self.subTest(key=key, source="running interpreter"), \
+                 config(key, base_python.parent.parent):
+                self.assertEqual(os.path.abspath(sys.executable),
+                                 env.validate_local_python(None, root_dir=root))
+            with self.subTest(key=key, source="rocm_python"), config(key, broad, str(external_py)):
+                self.assertEqual(str(external_py),
+                                 env.validate_local_python(str(external_py), root_dir=root))
+            with self.subTest(key=key, source="environment variable"), config(key, broad), \
+                 patch.dict(os.environ, {"ALEXANDRIA_ROCM_PYTHON": str(external_py)}):
+                self.assertEqual(str(external_py),
+                                 env.validate_local_python(str(external_py), root_dir=root))
+            with self.subTest(key=key, source="directly in the book folder"), \
+                 config(key, external_py.parent, str(external_py)):
+                self._assert_rejected_without_path_leak(str(external_py), root_dir=root)
+
+    def test_only_the_configured_name_is_allowed_beside_an_external_interpreter(self):
+        external_py = _create_venv_python(self.tmp / "custom_rocm_env")
+        suffix = ".exe" if os.name == "nt" else ""
+        other = external_py.with_name("python9.99" + suffix)
+        shutil.copy2(os.path.realpath(sys.executable), other)
+        with patch.object(core, "_load_voicelab_config",
+                          return_value={"rocm_python": str(external_py), "zips_dir": "", "epub_dirs": []}):
+            env.validate_local_python(str(external_py), root_dir=str(self.tmp))
+            self._assert_rejected_without_path_leak(str(other))
+
 
 class BenchmarkLocalPythonHttpTests(unittest.TestCase):
     def setUp(self):

@@ -147,6 +147,15 @@ def _get_voicelab_config_snapshot():
     }
 
 
+def _get_configured_interpreters(voicelab_cfg):
+    """Return the running, Voice Lab and environment-variable interpreters."""
+    candidates = [sys.executable, voicelab_cfg.get("rocm_python")]
+    candidates.extend(os.environ.get(name, "") for name in _LOCAL_PYTHON_ENV_VARS)
+    return [value.strip() for value in candidates
+            if isinstance(value, str) and value.strip()
+            and not _has_control_or_nul(value.strip()) and os.path.isabs(value.strip())]
+
+
 def _get_forbidden_local_python_dirs(root_dir=None):
     """Collect directories that hold uploaded, generated, or book content."""
     dirs = []
@@ -187,6 +196,12 @@ def _get_forbidden_local_python_dirs(root_dir=None):
             protected_targets.add(os.path.normcase(os.path.realpath(venv_path)))
 
     voicelab_cfg = _get_voicelab_config_snapshot()
+    # The most specific path wins: a broad book folder, such as the home folder,
+    # must not refuse an interpreter that is configured in one of its subfolders.
+    interpreter_dirs = set()
+    for interpreter in _get_configured_interpreters(voicelab_cfg):
+        for path in (os.path.abspath(interpreter), os.path.realpath(interpreter)):
+            interpreter_dirs.add(os.path.normcase(os.path.realpath(os.path.dirname(path))))
     book_candidates = []
     zips_dir = voicelab_cfg.get("zips_dir") or os.environ.get("ALEXANDRIA_ZIPS_DIR", "")
     if isinstance(zips_dir, str) and zips_dir.strip():
@@ -206,8 +221,9 @@ def _get_forbidden_local_python_dirs(root_dir=None):
         )
         cand_real = os.path.normcase(os.path.realpath(resolved_candidate))
         cand_prefix = cand_real if cand_real.endswith(os.sep) else cand_real + os.sep
-        if not any(target == cand_real or target.startswith(cand_prefix)
-                   for target in protected_targets):
+        if not (any(target == cand_real or target.startswith(cand_prefix)
+                    for target in protected_targets)
+                or any(folder.startswith(cand_prefix) for folder in interpreter_dirs)):
             dirs.append(resolved_candidate)
 
     return dirs
@@ -219,11 +235,6 @@ def _get_allowed_local_python_targets(root_dir=None):
     allowed_venv_bins = set()
 
     def _add_exact(candidate):
-        if not isinstance(candidate, str):
-            return
-        candidate = candidate.strip()
-        if not candidate or _has_control_or_nul(candidate) or not os.path.isabs(candidate):
-            return
         parent = os.path.dirname(os.path.abspath(candidate))
         name = os.path.normcase(os.path.basename(candidate))
         if not name:
@@ -237,12 +248,8 @@ def _get_allowed_local_python_targets(root_dir=None):
         allowed_venv_bins.add(os.path.normcase(os.path.abspath(bin_dir)))
         allowed_venv_bins.add(os.path.normcase(os.path.realpath(bin_dir)))
 
-    _add_exact(sys.executable)
-
-    voicelab_cfg = _get_voicelab_config_snapshot()
-    _add_exact(voicelab_cfg.get("rocm_python"))
-    for env_var in _LOCAL_PYTHON_ENV_VARS:
-        _add_exact(os.environ.get(env_var, ""))
+    for interpreter in _get_configured_interpreters(_get_voicelab_config_snapshot()):
+        _add_exact(interpreter)
 
     roots = [_APP_ROOT_DIR]
     core_mod = sys.modules.get("core")
