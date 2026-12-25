@@ -951,7 +951,8 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         state = {"review": {"running": False, "logs": [], "cancel": False}}
         app = FastAPI()
         app.include_router(script_routes.router)
-        with patch.object(script_routes, "DATA_DIR", str(book.root)), \
+        with patch.object(core, "DATA_DIR", str(book.root)), \
+             patch.object(script_routes, "DATA_DIR", str(book.root)), \
              patch.object(script_routes, "SCRIPT_PATH", str(book.script_path)), \
              patch.object(script_routes, "VOICE_CONFIG_PATH", str(book.voices_path)), \
              patch.object(script_routes, "CHARACTER_ALIASES_PATH", str(aliases_path)), \

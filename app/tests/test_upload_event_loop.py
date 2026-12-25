@@ -95,7 +95,8 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
                     raise AssertionError('EPUB fixture was never released')
                 return extract(path, **kwargs)
 
-            with patch.object(script,'UPLOADS_DIR',str(uploads)), \
+            with patch('core.DATA_DIR', str(root)), \
+                 patch.object(script,'UPLOADS_DIR',str(uploads)), \
                  patch.object(script,'DATA_DIR',str(root)), \
                  patch.object(script,'extract_epub_text',side_effect=paused_extract):
                 original = epub_bytes()
@@ -153,7 +154,7 @@ class UploadEventLoopTests(unittest.IsolatedAsyncioTestCase):
             (root/'state.json').write_bytes(before)
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script,'UPLOADS_DIR',str(uploads)),patch.object(script,'DATA_DIR',str(root)):
+            with patch('core.DATA_DIR', str(root)), patch.object(script,'UPLOADS_DIR',str(uploads)), patch.object(script,'DATA_DIR',str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
                     response = await client.post('/api/upload',files={'file':('bad.epub',b'not a ZIP')})
                     # The reason survives, but not the owner's home path inside it.

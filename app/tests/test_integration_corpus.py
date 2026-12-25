@@ -14,10 +14,13 @@ import integration_runner
 
 class OwnedCorpusFixture(unittest.TestCase):
     def setUp(self):
+        self._data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._data_dir.cleanup)
         state = copy.deepcopy(core.process_state)
         for value in state.values():
             value['running'] = False
-        for owner, name, value in ((core, 'process_state', state),
+        for owner, name, value in ((core, 'DATA_DIR', self._data_dir.name),
+                                   (core, 'process_state', state),
                                    (core, '_task_claims', {}), (core, '_gpu_leases', {})):
             context = patch.object(owner, name, value)
             context.start()
