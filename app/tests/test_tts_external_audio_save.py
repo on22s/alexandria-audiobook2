@@ -22,7 +22,7 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 import numpy as np
 import soundfile as sf
 
@@ -1082,28 +1082,38 @@ class ExternalAudioSafetyTests(unittest.TestCase):
                             os.fstat(fd)
                     self.assertEqual([], list(root.glob(".ext-audio.*.tmp")))
 
-            # 7. os.close(src_fd) failure in finally must not mask original fdopen error.
-            tracked_src = []
+            # 7. os.close(src_fd) and os.close(dst_fd) failures in finally must not mask original fdopen error.
             real_close = os.close
+            for close_target in ("src", "dst"):
+                with self.subTest(close_target=close_target):
+                    tracked_fds = []
 
-            def track_src_open(path, flags, *args, **kwargs):
-                fd = real_open(path, flags, *args, **kwargs)
-                if path == str(src):
-                    tracked_src.append(fd)
-                return fd
+                    def track_src_open(path, flags, *args, _t=close_target, _fds=tracked_fds, **kwargs):
+                        fd = real_open(path, flags, *args, **kwargs)
+                        if _t == "src" and path == str(src):
+                            _fds.append(fd)
+                        return fd
 
-            def fail_src_close(fd):
-                if fd in tracked_src:
-                    real_close(fd)
-                    raise OSError(9, "bad fd on close")
-                return real_close(fd)
+                    def track_dst_mkstemp(*args, _t=close_target, _fds=tracked_fds, **kwargs):
+                        fd, path = real_mkstemp(*args, **kwargs)
+                        if _t == "dst":
+                            _fds.append(fd)
+                        return fd, path
 
-            with patch.object(tts.os, "open", side_effect=track_src_open), \
-                 patch.object(tts.os, "fdopen", side_effect=RuntimeError("original fdopen error")), \
-                 patch.object(tts.os, "close", side_effect=fail_src_close):
-                with self.assertLogs("tts", level="WARNING"):
-                    with self.assertRaisesRegex(RuntimeError, "original fdopen error"):
-                        TTSEngine._save_external_audio(str(src), str(output))
+                    def fail_tracked_close(fd, _fds=tracked_fds):
+                        if fd in _fds:
+                            real_close(fd)
+                            raise OSError(9, "bad fd on close")
+                        return real_close(fd)
+
+                    with patch.object(tts.os, "open", side_effect=track_src_open), \
+                         patch.object(tts.tempfile, "mkstemp", side_effect=track_dst_mkstemp), \
+                         patch.object(tts.os, "fdopen", side_effect=RuntimeError("original fdopen error")), \
+                         patch.object(tts.os, "close", side_effect=fail_tracked_close):
+                        with self.assertLogs("tts", level="WARNING"):
+                            with self.assertRaisesRegex(RuntimeError, "original fdopen error"):
+                                TTSEngine._save_external_audio(str(src), str(output))
+                    self.assertEqual([], list(root.glob(".ext-audio.*.tmp")))
 
             # 8. publish_audio_output returning False does not call record_tts_audio.
             with patch.object(tts, "publish_audio_output", return_value=False), \
@@ -1251,13 +1261,19 @@ class ExternalAudioPropertyTests(unittest.TestCase):
                 self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, item_settings)
 
     @given(bad_result=_BAD_PREDICTION_STRATEGY)
+    @example(bad_result=())
+    @example(bad_result={"x": 1})
+    @example(bad_result=None)
+    @example(bad_result=(0,))
+    @example(bad_result=("bad\x00.wav",))
     def test_property_malformed_predictions_never_crash_or_close_fd(self, bad_result):
         engine = _new_engine()
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out.wav"
-            ok, failures = _capture_failures(
-                lambda: engine._save_external_prediction(bad_result, str(output), None, "Synthetic line.")
-            )
+            with patch.object(tts.os, "lstat", side_effect=AssertionError("should not lstat")):
+                ok, failures = _capture_failures(
+                    lambda: engine._save_external_prediction(bad_result, str(output), None, "Synthetic line.")
+                )
             self.assertFalse(ok)
             self.assertFalse(output.exists())
             self.assertEqual(1, len(failures))
@@ -1273,6 +1289,8 @@ class ExternalAudioPropertyTests(unittest.TestCase):
             st.integers(min_value=240, max_value=251).map(lambda n: "x" * n),
         )
     )
+    @example(stem="a" * 240)
+    @example(stem="a" * 251)
     def test_property_valid_long_output_filenames_up_to_255_bytes_succeed(self, stem):
         filename = f"{stem}.wav"
         self.assertLessEqual(len(filename.encode("utf-8")), 255)
@@ -1291,6 +1309,7 @@ class ExternalAudioPropertyTests(unittest.TestCase):
         channels=st.sampled_from((1, 2)),
         subtype=st.sampled_from(("PCM_16", "FLOAT")),
     )
+    @example(frames=2400, channels=1, subtype="PCM_16")
     def test_property_valid_wav_round_trips_byte_identically_with_fsync(self, frames, channels, subtype):
         engine = _new_engine()
         raw = _make_wav_bytes(frames=frames, channels=channels, subtype=subtype)
