@@ -1,7 +1,9 @@
 """Unit tests for the translation preview builder; synthetic text only."""
+import concurrent.futures
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -9,7 +11,11 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
 import translated_edition
+from tests import hypothesis_profile
+from tests.test_support import create_test_symlink_or_skip
 
 PAIR = {"from_code": "en", "to_code": "fr", "from_name": "English",
         "to_name": "French", "package_version": "1.0"}
@@ -900,6 +906,435 @@ class ProposalTests(unittest.TestCase):
         gitignore = Path(translated_edition.__file__).resolve().parents[1] / ".gitignore"
         lines = {line.strip() for line in gitignore.read_text(encoding="utf-8").splitlines()}
         self.assertIn("translation_proposals/", lines)
+
+
+class TranslatedEditionSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+
+    def build(self, rows=None, **kwargs):
+        rows = rows or [{"speaker": "ALICE", "text": "Synthetic line."}]
+        get_book(self.root, rows)
+        return translated_edition.build_proposal(
+            str(self.root), source_language="en", target_language="fr",
+            translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR], **kwargs)
+
+    def _proposal_payload(self, proposal_id, *, book_id="fixture", extra=None):
+        payload = {
+            "kind": translated_edition.PROPOSAL_KIND,
+            "label": translated_edition.PROPOSAL_LABEL,
+            "proposal_id": proposal_id,
+            "status": "complete",
+            "source_language": "en",
+            "target_language": "fr",
+            "source_script_sha256": "0" * 64,
+            "book_id": book_id,
+            "row_limit": 25,
+            "excerpt": {"start": 0, "row_count": 1, "total_rows": 1},
+            "package_version": "1.0",
+            "runtime_version": None,
+            "created_at": "2099-01-01T00:00:00+00:00",
+            "counts": {
+                "translated": 1, "unsupported": 0, "failed": 0,
+                "skipped": 0, "cancelled": 0, "flagged": 0,
+            },
+            "rows": [{
+                "index": 0, "speaker": "ALICE",
+                "source_text": "Synthetic line.", "translated_text": "FR: Synthetic line.",
+                "status": "translated", "flags": [], "error": None,
+            }],
+        }
+        if extra is not None:
+            payload["extra"] = extra
+        return payload
+
+    def test_deep_json_rejected_cleanly_in_script_and_proposals(self):
+        # Depth-1500 JSON must raise ValueError (never RecursionError) on both
+        # Python 3.10 and Python 3.14, both at root and nested inside an object.
+        deep_arr = "[" * 1500 + "]" * 1500
+        deep_row_script = ('[{"speaker": "ALICE", "text": "ok", "extra": '
+                           + deep_arr + "}]")
+        for raw in (deep_arr, deep_row_script):
+            with self.subTest(kind="script", prefix=raw[:16]):
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(raw.encode("utf-8"))
+
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        deep_root_id = "1" * 32
+        (proposals_dir / f"{deep_root_id}.json").write_text(
+            '{"a":' * 1500 + "1" + "}" * 1500, encoding="utf-8")
+
+        deep_extra_id = "2" * 32
+        base_json = json.dumps(self._proposal_payload(deep_extra_id))
+        deep_extra_json = base_json[:-1] + ',"extra":' + deep_arr + "}"
+        (proposals_dir / f"{deep_extra_id}.json").write_text(
+            deep_extra_json, encoding="utf-8")
+
+        for pid in (deep_root_id, deep_extra_id):
+            with self.subTest(kind="get_proposal", pid=pid):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted([f"{deep_root_id}.json", f"{deep_extra_id}.json"]),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_nonfinite_json_rejected_in_script_and_proposals(self):
+        for token in ("NaN", "Infinity", "-Infinity", "1e400"):
+            script_raw = f'[{{"text": "Synthetic line.", "score": {token}}}]'.encode("utf-8")
+            with self.subTest(scope="script", token=token):
+                with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                    translated_edition._get_script_rows(script_raw)
+
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        bad_ids = []
+        for idx, token in enumerate(("NaN", "Infinity", "-Infinity", "1e400"), start=1):
+            pid = f"{idx:032x}"
+            bad_ids.append(pid)
+            base_json = json.dumps(self._proposal_payload(pid))
+            (proposals_dir / f"{pid}.json").write_text(
+                base_json[:-1] + f',"extra":{token}}}', encoding="utf-8")
+            with self.subTest(scope="get_proposal", token=token):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted(f"{pid}.json" for pid in bad_ids),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_trailing_newlines_rejected_for_language_codes_and_proposal_ids(self):
+        for bad_code in ("en\n", "fr\r\n", "\nen", "zh-CN\n"):
+            with self.subTest(bad_code=bad_code):
+                self.assertIsNone(translated_edition._LANGUAGE_CODE_PATTERN.fullmatch(bad_code))
+                self.assertIsNone(translated_edition._LANGUAGE_CODE_PATTERN.match(bad_code))
+                with self.assertRaisesRegex(ValueError, "Invalid source_language"):
+                    translated_edition.validate_language_code(bad_code, "source_language")
+                self.assertFalse(translated_edition.is_pair_supported(
+                    [{"from_code": bad_code, "to_code": "fr"}], bad_code, "fr"))
+                self.assertFalse(translated_edition.is_pair_supported(
+                    [{"from_code": "en", "to_code": bad_code}], "en", bad_code))
+
+        good = self.build()
+        for bad_id in ("a" * 32 + "\n", good["proposal_id"] + "\n", "b" * 64 + "\n"):
+            with self.subTest(bad_id=bad_id):
+                self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(bad_id))
+                self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.match(bad_id))
+                with self.assertRaisesRegex(ValueError, "Invalid proposal id"):
+                    translated_edition.get_proposal(str(self.root), bad_id)
+                payload = self._proposal_payload(bad_id)
+                self.assertEqual(
+                    "invalid proposal id",
+                    translated_edition._saved_proposal_problem(payload),
+                )
+
+        if os.name != "nt":
+            newline_name = "a" * 32 + "\n.json"
+            proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+            (proposals_dir / newline_name).write_text(
+                json.dumps(self._proposal_payload("a" * 32 + "\n")), encoding="utf-8")
+            result = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+            self.assertEqual([newline_name], result["malformed_proposals"])
+
+    def test_symlinked_proposal_files_are_refused(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+
+        valid_link_id = "4" * 32
+        outside_valid = outside_dir / "outside_valid.json"
+        outside_valid.write_text(
+            json.dumps(self._proposal_payload(valid_link_id)), encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{valid_link_id}.json", outside_valid)
+
+        deep_link_id = "5" * 32
+        outside_deep = outside_dir / "outside_deep.json"
+        outside_deep.write_text('{"a":' * 1500 + "1" + "}" * 1500, encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{deep_link_id}.json", outside_deep)
+
+        broken_link_id = "6" * 32
+        create_test_symlink_or_skip(
+            proposals_dir / f"{broken_link_id}.json", outside_dir / "missing.json")
+
+        for pid in (valid_link_id, deep_link_id, broken_link_id):
+            with self.subTest(pid=pid):
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), pid)
+
+        result = translated_edition.get_latest_proposal(str(self.root))
+        self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted([f"{valid_link_id}.json", f"{deep_link_id}.json", f"{broken_link_id}.json"]),
+            sorted(result["malformed_proposals"]),
+        )
+
+    def test_symlinked_proposals_directory_is_refused_for_read_and_write(self):
+        get_book(self.root, [{"speaker": "ALICE", "text": "Synthetic line."}])
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+        pid = "7" * 32
+        (outside_dir / f"{pid}.json").write_text(
+            json.dumps(self._proposal_payload(pid)), encoding="utf-8")
+        create_test_symlink_or_skip(
+            self.root / translated_edition.PROPOSALS_DIR,
+            outside_dir,
+            target_is_directory=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_proposal(str(self.root), pid)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_latest_proposal(str(self.root))
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            translated_edition.build_proposal(
+                str(self.root), source_language="en", target_language="fr",
+                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+        self.assertEqual([f"{pid}.json"], sorted(p.name for p in outside_dir.iterdir()))
+
+        # Non-dir_fd fallback path (Windows-style) also refuses the symlinked directory.
+        with patch.object(translated_edition, "_supports_dir_fd_reads", return_value=False):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), pid)
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_latest_proposal(str(self.root))
+
+        # A regular file at translation_proposals/ is also refused cleanly on read and write.
+        (self.root / translated_edition.PROPOSALS_DIR).unlink()
+        (self.root / translated_edition.PROPOSALS_DIR).write_text("not a dir", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_proposal(str(self.root), pid)
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            translated_edition.get_latest_proposal(str(self.root))
+        with self.assertRaisesRegex(ValueError, "must be a directory"):
+            translated_edition.build_proposal(
+                str(self.root), source_language="en", target_language="fr",
+                translate_fn=lambda text: "FR: " + text, installed_pairs=[PAIR])
+
+    def test_non_dir_fd_fallback_reads_valid_and_rejects_symlink_and_oversized(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+        link_id = "d" * 32
+        outside_file = outside_dir / "outside.json"
+        outside_file.write_text(json.dumps(self._proposal_payload(link_id)), encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{link_id}.json", outside_file)
+
+        with patch.object(translated_edition, "_supports_dir_fd_reads", return_value=False):
+            loaded = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+            self.assertEqual(good["proposal_id"], loaded["proposal_id"])
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), link_id)
+            latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{link_id}.json"], latest["malformed_proposals"])
+
+    def test_fifo_proposal_refused_without_blocking(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        fifo_id = "8" * 32
+        fifo_path = proposals_dir / f"{fifo_id}.json"
+
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(fifo_path)
+
+            def run_reads():
+                with self.assertRaisesRegex(ValueError, "cannot be read"):
+                    translated_edition.get_proposal(str(self.root), fifo_id)
+                return translated_edition.get_latest_proposal(str(self.root))
+
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            try:
+                future = executor.submit(run_reads)
+                latest = future.result(timeout=5)
+            finally:
+                executor.shutdown(wait=False)
+            self.assertEqual(good["proposal_id"], latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{fifo_id}.json"], latest["malformed_proposals"])
+            fifo_path.unlink()
+
+        # Cross-platform check: non-regular fstat after open (TOCTOU FIFO swap)
+        # must also be refused without reading and must close the descriptor.
+        regular_id = "9" * 32
+        regular_path = proposals_dir / f"{regular_id}.json"
+        regular_path.write_text(json.dumps(self._proposal_payload(regular_id)), encoding="utf-8")
+        real_fstat = os.fstat
+        real_open = os.open
+        real_close = os.close
+        opened_flags = []
+        closed_fds = []
+        opened_fds = []
+
+        def spy_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if str(path).endswith(f"{regular_id}.json"):
+                opened_flags.append(flags)
+                opened_fds.append(fd)
+            return fd
+
+        def spy_close(fd):
+            closed_fds.append(fd)
+            return real_close(fd)
+
+        def fstat_as_fifo(fd):
+            info = real_fstat(fd)
+            if fd in opened_fds:
+                return SimpleNamespace(
+                    st_mode=stat.S_IFIFO | 0o600,
+                    st_ino=info.st_ino,
+                    st_dev=info.st_dev,
+                    st_size=info.st_size,
+                    st_mtime=info.st_mtime,
+                )
+            return info
+
+        with patch.object(os, "open", side_effect=spy_open), \
+                patch.object(os, "close", side_effect=spy_close), \
+                patch.object(os, "fstat", side_effect=fstat_as_fifo):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), regular_id)
+
+        self.assertEqual(1, len(opened_flags))
+        if hasattr(os, "O_NOFOLLOW"):
+            self.assertTrue(opened_flags[0] & os.O_NOFOLLOW)
+        if hasattr(os, "O_NONBLOCK"):
+            self.assertTrue(opened_flags[0] & os.O_NONBLOCK)
+        self.assertIn(opened_fds[0], closed_fds)
+
+    def test_oversized_proposal_and_invalid_utf8_refused(self):
+        good = self.build()
+        proposals_dir = self.root / translated_edition.PROPOSALS_DIR
+        good_path = proposals_dir / f"{good['proposal_id']}.json"
+        exact_size = len(good_path.read_bytes())
+
+        # A real file over the default 8 MiB cap is refused without patching.
+        huge_id = "c" * 32
+        huge_bytes = json.dumps(self._proposal_payload(huge_id)).encode("utf-8")
+        huge_path = proposals_dir / f"{huge_id}.json"
+        huge_path.write_bytes(huge_bytes + b" " * (8 * 1024 * 1024 + 1 - len(huge_bytes)))
+        try:
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), huge_id)
+            huge_latest = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], huge_latest["proposal"]["proposal_id"])
+            self.assertEqual([f"{huge_id}.json"], huge_latest["malformed_proposals"])
+        finally:
+            huge_path.unlink()
+
+        # Exact byte limit succeeds; one byte over fails cleanly.
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", exact_size):
+            loaded = translated_edition.get_proposal(str(self.root), good["proposal_id"])
+            self.assertEqual(good["proposal_id"], loaded["proposal_id"])
+
+        oversized_id = "a" * 32
+        oversized_payload = self._proposal_payload(oversized_id)
+        oversized_bytes = json.dumps(oversized_payload).encode("utf-8")
+        # Pad with trailing spaces so size exceeds MAX_PROPOSAL_BYTES by 1 byte
+        # while remaining syntactically valid JSON if the cap were missing.
+        cap = max(exact_size, len(oversized_bytes))
+        (proposals_dir / f"{oversized_id}.json").write_bytes(
+            oversized_bytes + b" " * (cap - len(oversized_bytes) + 1)
+        )
+
+        bad_utf8_id = "b" * 32
+        (proposals_dir / f"{bad_utf8_id}.json").write_bytes(b"\xff\xfeinvalid")
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", cap):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), oversized_id)
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), bad_utf8_id)
+            result = translated_edition.get_latest_proposal(str(self.root))
+            self.assertEqual(good["proposal_id"], result["proposal"]["proposal_id"])
+            self.assertEqual(
+                sorted([f"{oversized_id}.json", f"{bad_utf8_id}.json"]),
+                sorted(result["malformed_proposals"]),
+            )
+
+        # Even if lstat/fstat reports size 0, streaming read must still stop past cap.
+        real_lstat = os.lstat
+        real_fstat = os.fstat
+
+        def zero_size_lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if str(path).endswith(f"{oversized_id}.json"):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
+                    st_size=0, st_mtime=info.st_mtime,
+                )
+            return info
+
+        def zero_size_fstat(fd):
+            info = real_fstat(fd)
+            if stat.S_ISREG(info.st_mode):
+                return SimpleNamespace(
+                    st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
+                    st_size=0, st_mtime=info.st_mtime,
+                )
+            return info
+
+        with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", cap), \
+                patch.object(os, "lstat", side_effect=zero_size_lstat), \
+                patch.object(os, "fstat", side_effect=zero_size_fstat):
+            with self.assertRaisesRegex(ValueError, "cannot be read"):
+                translated_edition.get_proposal(str(self.root), oversized_id)
+
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
+            translated_edition._get_script_rows(b"\xff\xfe")
+
+
+class TranslatedEditionSafetyPropertyTests(unittest.TestCase):
+    def test_hypothesis_profile_bound(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertGreaterEqual(len(configured), 3)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @example(code="en", suffix="\n")
+    @given(
+        code=st.from_regex(r"\A[A-Za-z][A-Za-z0-9_-]{0,19}\Z", fullmatch=True),
+        suffix=st.sampled_from(["\n", "\r\n", "\n ", " ", "\t"]),
+    )
+    def test_language_code_with_trailing_newline_or_space_always_rejected(self, code, suffix):
+        self.assertEqual(code, translated_edition.validate_language_code(code, "source_language"))
+        bad = code + suffix
+        with self.assertRaises(ValueError):
+            translated_edition.validate_language_code(bad, "source_language")
+        self.assertFalse(translated_edition.is_pair_supported(
+            [{"from_code": bad, "to_code": "fr"}], bad, "fr"))
+
+    @example(pid="a" * 32, suffix="\n")
+    @given(
+        pid=st.from_regex(r"\A[0-9a-f]{32,64}\Z", fullmatch=True),
+        suffix=st.sampled_from(["\n", "\r\n", " ", "\t", "z"]),
+    )
+    def test_proposal_id_with_trailing_suffix_always_rejected(self, pid, suffix):
+        bad = pid + suffix
+        self.assertIsNotNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(pid))
+        self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.fullmatch(bad))
+        self.assertIsNone(translated_edition._PROPOSAL_ID_PATTERN.match(bad))
+        with self.assertRaisesRegex(ValueError, "Invalid proposal id"):
+            translated_edition.get_proposal("/nonexistent", bad)
+
+    @example(depth=1500)
+    @given(depth=st.integers(min_value=101, max_value=1600))
+    def test_deep_script_json_always_raises_value_error(self, depth):
+        root_deep = ("[" * depth + "]" * depth).encode("utf-8")
+        row_deep = ('[{"text": "ok", "extra": ' + "[" * depth + "]" * depth + "}]").encode("utf-8")
+        for raw in (root_deep, row_deep):
+            with self.assertRaisesRegex(ValueError, "not valid JSON"):
+                translated_edition._get_script_rows(raw)
 
 
 if __name__ == "__main__":

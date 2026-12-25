@@ -49,27 +49,228 @@ current book is refused on read.
 Everything here is a proposal until separately reviewed and admitted; nothing
 in this module approves or publishes a translation.
 """
+import contextlib
 import importlib
 import json
+import math
 import os
 import re
+import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from book_state_transaction import (ensure_book_state, get_book_operation_token,
                                     get_book_snapshot)
+from link_check import is_link_or_junction
 from utils import atomic_json_write
 
 PROPOSAL_ROW_LIMIT = 25
+MAX_PROPOSAL_BYTES = 8 * 1024 * 1024
 PROPOSALS_DIR = "translation_proposals"
 PROPOSAL_KIND = "translation_proposal"
 PROPOSAL_LABEL = "proposal, not approved"
 
+_MAX_JSON_DEPTH = 100
+_NAME_SURROGATE_TAG_BIT = 0x20000000
 _CONTROL_PATTERN = re.compile(r"\[[^\]\n]{1,64}\]|<[^>\n]{1,80}>|\{[A-Za-z_][A-Za-z0-9_]*\}|\\[a-zA-Z]+")
 _NUMBER_PATTERN = re.compile(r"\d+(?:[,.]\d+)*")
-_PROPOSAL_ID_PATTERN = re.compile(r"^[0-9a-f]{32,64}$")
-_LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,19}$")
+_PROPOSAL_ID_PATTERN = re.compile(r"\A[0-9a-f]{32,64}\Z")
+_LANGUAGE_CODE_PATTERN = re.compile(r"\A[A-Za-z][A-Za-z0-9_-]{0,19}\Z")
+
+
+def _reject_nonfinite_constant(value):
+    raise ValueError(f"Non-finite JSON constant: {value}")
+
+
+def _parse_finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON number")
+    return number
+
+
+def _json_nesting_exceeds(value, limit=_MAX_JSON_DEPTH):
+    """Iteratively check whether dict/list nesting exceeds ``limit``."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current.values())
+        elif isinstance(current, list):
+            depth += 1
+            if depth > limit:
+                return True
+            stack.extend((item, depth) for item in current)
+    return False
+
+
+def _parse_json_bytes(raw_bytes, error_message):
+    """Decode UTF-8 JSON with consistent depth and finite-number bounds."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise ValueError(error_message)
+    try:
+        parsed = json.loads(
+            raw_bytes.decode("utf-8"),
+            parse_constant=_reject_nonfinite_constant,
+            parse_float=_parse_finite_float,
+        )
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError) as error:
+        raise ValueError(error_message) from error
+    if _json_nesting_exceeds(parsed, _MAX_JSON_DEPTH):
+        raise ValueError(error_message)
+    return parsed
+
+
+def _is_reparse_link(stat_result):
+    return bool(
+        stat.S_ISLNK(stat_result.st_mode)
+        or getattr(stat_result, "st_reparse_tag", 0) & _NAME_SURROGATE_TAG_BIT
+    )
+
+
+def _supports_dir_fd_reads():
+    return (
+        os.name != "nt"
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and os.open in os.supports_dir_fd
+        and os.lstat in os.supports_dir_fd
+    )
+
+
+def _ensure_proposals_dir(root):
+    """Ensure ``root/translation_proposals`` exists as a real directory, not a link."""
+    proposals_dir = Path(root) / PROPOSALS_DIR
+    if is_link_or_junction(proposals_dir):
+        raise ValueError("Translation proposals directory must not be a link")
+    try:
+        info = os.lstat(proposals_dir)
+    except FileNotFoundError:
+        try:
+            proposals_dir.mkdir(exist_ok=True)
+        except OSError as error:
+            raise ValueError("Translation proposals directory could not be created") from error
+        if is_link_or_junction(proposals_dir):
+            raise ValueError("Translation proposals directory must not be a link") from None
+        try:
+            info = os.lstat(proposals_dir)
+        except OSError as error:
+            raise ValueError("Translation proposals directory could not be verified") from error
+    except OSError as error:
+        raise ValueError("Translation proposals directory could not be inspected") from error
+    if _is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
+        raise ValueError("Translation proposals directory must be a directory")
+    return proposals_dir
+
+
+@contextlib.contextmanager
+def _open_proposals_dir(root):
+    """Open ``root/translation_proposals`` without following a link, or yield None if absent."""
+    proposals_dir = Path(root) / PROPOSALS_DIR
+    if is_link_or_junction(proposals_dir):
+        raise ValueError("Saved translation proposal cannot be read")
+    if _supports_dir_fd_reads():
+        flags = (
+            os.O_RDONLY
+            | os.O_DIRECTORY
+            | os.O_NOFOLLOW
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        try:
+            dir_fd = os.open(proposals_dir, flags)
+        except FileNotFoundError:
+            yield None
+            return
+        except OSError as error:
+            raise ValueError("Saved translation proposal cannot be read") from error
+        try:
+            if not stat.S_ISDIR(os.fstat(dir_fd).st_mode):
+                raise ValueError("Saved translation proposal cannot be read")
+            yield (proposals_dir, dir_fd)
+        finally:
+            os.close(dir_fd)
+        return
+    try:
+        info = os.lstat(proposals_dir)
+    except FileNotFoundError:
+        yield None
+        return
+    except OSError as error:
+        raise ValueError("Saved translation proposal cannot be read") from error
+    if _is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
+        raise ValueError("Saved translation proposal cannot be read")
+    yield (proposals_dir, None)
+
+
+def _read_bounded_stream(stream, max_bytes):
+    chunks = []
+    total = 0
+    while True:
+        chunk = stream.read(min(65536, max_bytes - total + 1))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError("Saved translation proposal cannot be read")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_regular_proposal_bytes(target, *, max_bytes=None, dir_fd=None):
+    """Read a bounded regular proposal file without following links or blocking.
+
+    Returns ``(raw_bytes, st_mtime)``. Raises ``FileNotFoundError`` when the
+    entry is absent, and ``ValueError`` for links, FIFOs, directories, devices,
+    oversized files, concurrent swaps, or unreadable files.
+    """
+    limit = MAX_PROPOSAL_BYTES if max_bytes is None else max_bytes
+    try:
+        before = (os.lstat(target, dir_fd=dir_fd) if dir_fd is not None
+                  else os.lstat(target))
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise ValueError("Saved translation proposal cannot be read") from error
+    if _is_reparse_link(before) or not stat.S_ISREG(before.st_mode):
+        raise ValueError("Saved translation proposal cannot be read")
+    if before.st_size > limit:
+        raise ValueError("Saved translation proposal cannot be read")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = (os.open(target, flags, dir_fd=dir_fd) if dir_fd is not None
+              else os.open(target, flags))
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise ValueError("Saved translation proposal cannot be read") from error
+    stream = None
+    try:
+        opened = os.fstat(fd)
+        if (not stat.S_ISREG(opened.st_mode)
+                or (before.st_ino and (opened.st_ino != before.st_ino
+                                       or opened.st_dev != before.st_dev))
+                or opened.st_size > limit):
+            raise ValueError("Saved translation proposal cannot be read")
+        stream = os.fdopen(fd, "rb")
+        fd = None
+        raw = _read_bounded_stream(stream, limit)
+        return raw, opened.st_mtime
+    except OSError as error:
+        raise ValueError("Saved translation proposal cannot be read") from error
+    finally:
+        if stream is not None:
+            stream.close()
+        elif fd is not None:
+            os.close(fd)
 
 
 def get_installed_pairs():
@@ -120,7 +321,8 @@ def is_pair_supported(pairs, from_code, to_code):
     """One answer to 'is this exact pair directly installed?' (Rule 15)."""
     if not isinstance(from_code, str) or not isinstance(to_code, str):
         return False
-    if not _LANGUAGE_CODE_PATTERN.match(from_code) or not _LANGUAGE_CODE_PATTERN.match(to_code):
+    if (not _LANGUAGE_CODE_PATTERN.fullmatch(from_code)
+            or not _LANGUAGE_CODE_PATTERN.fullmatch(to_code)):
         return False
     return any(pair.get("from_code") == from_code and pair.get("to_code") == to_code
                for pair in pairs or [])
@@ -296,7 +498,7 @@ def build_argos_translator(from_code, to_code):
 
 def validate_language_code(code, field):
     """Reject anything that is not a short language-code-shaped token."""
-    if not isinstance(code, str) or not _LANGUAGE_CODE_PATTERN.match(code or ""):
+    if not isinstance(code, str) or not _LANGUAGE_CODE_PATTERN.fullmatch(code):
         raise ValueError(f"Invalid {field}")
     return code
 
@@ -325,10 +527,7 @@ def _get_script_rows(script_bytes):
     row therefore means the file was hand-edited or corrupted; refusing loudly
     (Rule 8) beats silently coerce-translating it.
     """
-    try:
-        rows = json.loads(script_bytes.decode("utf-8"))
-    except (ValueError, TypeError, UnicodeDecodeError) as error:
-        raise ValueError("Saved Script is not valid JSON") from error
+    rows = _parse_json_bytes(script_bytes, "Saved Script is not valid JSON")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Saved Script has no rows")
     for row in rows:
@@ -484,8 +683,7 @@ def build_proposal(data_dir, *, source_language, target_language, translate_fn,
                 # as complete. A cancel racing the write below can only be
                 # reported honestly by the caller, not known here.
                 proposal["status"] = "cancelled"
-            target_dir = Path(root) / PROPOSALS_DIR
-            target_dir.mkdir(parents=True, exist_ok=True)
+            target_dir = _ensure_proposals_dir(root)
             atomic_json_write(proposal, str(target_dir / f"{proposal['proposal_id']}.json"),
                               allow_nonatomic_fallback=False)
     except TimeoutError as error:
@@ -522,7 +720,7 @@ def _saved_proposal_problem(proposal, proposal_id=None):
         return "wrong kind"
     proposal_id_value = proposal.get("proposal_id")
     if (not isinstance(proposal_id_value, str)
-            or not _PROPOSAL_ID_PATTERN.match(proposal_id_value)):
+            or not _PROPOSAL_ID_PATTERN.fullmatch(proposal_id_value)):
         return "invalid proposal id"
     if proposal_id is not None and proposal_id_value != proposal_id:
         return "proposal id differs from its filename"
@@ -571,19 +769,22 @@ def get_proposal(data_dir, proposal_id):
     (``_saved_proposal_problem``), never handed on to break the panel. To
     re-open a kept proposal without knowing its id, see ``get_latest_proposal``.
     """
-    if not isinstance(proposal_id, str) or not _PROPOSAL_ID_PATTERN.match(proposal_id):
+    if not isinstance(proposal_id, str) or not _PROPOSAL_ID_PATTERN.fullmatch(proposal_id):
         raise ValueError("Invalid proposal id")
     try:
         with ensure_book_state(data_dir) as root:
             snapshot = get_book_snapshot(root, allow_missing_script=True,
                                          include_voices=False, include_script=False)
-            path = Path(root) / PROPOSALS_DIR / f"{proposal_id}.json"
-            if not path.is_file():
-                raise ValueError("Translation proposal not found")
-            try:
-                proposal = json.loads(path.read_bytes().decode("utf-8"))
-            except (ValueError, UnicodeDecodeError) as error:
-                raise ValueError("Saved translation proposal cannot be read") from error
+            with _open_proposals_dir(root) as opened_dir:
+                if opened_dir is None:
+                    raise ValueError("Translation proposal not found")
+                proposals_dir, dir_fd = opened_dir
+                filename = f"{proposal_id}.json"
+                target = filename if dir_fd is not None else (proposals_dir / filename)
+                raw_bytes, _modified = _read_regular_proposal_bytes(
+                    target, dir_fd=dir_fd)
+            proposal = _parse_json_bytes(
+                raw_bytes, "Saved translation proposal cannot be read")
             if _saved_proposal_problem(proposal, proposal_id) is not None:
                 raise ValueError("Saved translation proposal needs inspection")
             if proposal.get("book_id") != snapshot["book_id"]:
@@ -620,35 +821,62 @@ def get_latest_proposal(data_dir):
         with ensure_book_state(data_dir) as root:
             snapshot = get_book_snapshot(root, allow_missing_script=True,
                                          include_voices=False, include_script=False)
-            proposals_dir = Path(root) / PROPOSALS_DIR
             malformed = []
             candidates = []
-            if proposals_dir.is_dir():
-                for path in sorted(proposals_dir.iterdir()):
-                    if not path.is_file() or path.suffix != ".json":
-                        continue
-                    if not _PROPOSAL_ID_PATTERN.match(path.stem):
-                        malformed.append(path.name)
-                        continue
+            with _open_proposals_dir(root) as opened_dir:
+                if opened_dir is not None:
+                    proposals_dir, dir_fd = opened_dir
                     try:
-                        # The version is read here too: a candidate that
-                        # disappears mid-scan must not turn the whole lookup
-                        # (and a good proposal beside it) into a 409.
-                        modified = path.stat().st_mtime
-                        proposal = json.loads(path.read_bytes().decode("utf-8"))
-                    except (ValueError, UnicodeDecodeError, OSError):
-                        malformed.append(path.name)
-                        continue
-                    if _saved_proposal_problem(proposal, path.stem) is not None:
-                        malformed.append(path.name)
-                        continue
-                    if proposal.get("book_id") != snapshot["book_id"]:
-                        # Another book's proposal: refused, never a candidate.
-                        continue
-                    created_at = proposal.get("created_at")
-                    candidates.append((
-                        created_at if isinstance(created_at, str) else "",
-                        modified, proposal))
+                        names = sorted(
+                            os.listdir(dir_fd)
+                            if dir_fd is not None and os.listdir in os.supports_fd
+                            else os.listdir(proposals_dir)
+                        )
+                    except OSError as error:
+                        raise ValueError(
+                            "Saved translation proposal cannot be read") from error
+                    for name in names:
+                        entry_path = proposals_dir / name
+                        if entry_path.suffix != ".json":
+                            continue
+                        target = name if dir_fd is not None else entry_path
+                        try:
+                            entry_info = (os.lstat(target, dir_fd=dir_fd)
+                                          if dir_fd is not None else os.lstat(target))
+                        except FileNotFoundError:
+                            continue
+                        except OSError:
+                            malformed.append(name)
+                            continue
+                        if not _is_reparse_link(entry_info) and stat.S_ISDIR(entry_info.st_mode):
+                            continue
+                        if not _PROPOSAL_ID_PATTERN.fullmatch(entry_path.stem):
+                            malformed.append(name)
+                            continue
+                        try:
+                            # The mtime comes from the opened descriptor: a
+                            # candidate that disappears mid-scan must not turn
+                            # the whole lookup (and a good proposal beside it)
+                            # into a 409.
+                            raw_bytes, modified = _read_regular_proposal_bytes(
+                                target, dir_fd=dir_fd)
+                            proposal = _parse_json_bytes(
+                                raw_bytes, "Saved translation proposal cannot be read")
+                        except FileNotFoundError:
+                            continue
+                        except ValueError:
+                            malformed.append(name)
+                            continue
+                        if _saved_proposal_problem(proposal, entry_path.stem) is not None:
+                            malformed.append(name)
+                            continue
+                        if proposal.get("book_id") != snapshot["book_id"]:
+                            # Another book's proposal: refused, never a candidate.
+                            continue
+                        created_at = proposal.get("created_at")
+                        candidates.append((
+                            created_at if isinstance(created_at, str) else "",
+                            modified, proposal))
             candidates.sort(key=lambda item: (item[0], item[1]))
             latest = candidates[-1][2] if candidates else None
     except FileNotFoundError as error:

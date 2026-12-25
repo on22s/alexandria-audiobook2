@@ -25593,6 +25593,18 @@
     , "tests.test_translated_edition.ProposalTests.test_stale_source_detected"
     , "tests.test_translated_edition.ProposalTests.test_translation_proposals_folder_is_gitignored"
     , "tests.test_translated_edition.ProposalTests.test_unsupported_pair_refused"
+    , "tests.test_translated_edition.TranslatedEditionSafetyPropertyTests.test_deep_script_json_always_raises_value_error"
+    , "tests.test_translated_edition.TranslatedEditionSafetyPropertyTests.test_hypothesis_profile_bound"
+    , "tests.test_translated_edition.TranslatedEditionSafetyPropertyTests.test_language_code_with_trailing_newline_or_space_always_rejected"
+    , "tests.test_translated_edition.TranslatedEditionSafetyPropertyTests.test_proposal_id_with_trailing_suffix_always_rejected"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_deep_json_rejected_cleanly_in_script_and_proposals"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_fifo_proposal_refused_without_blocking"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_non_dir_fd_fallback_reads_valid_and_rejects_symlink_and_oversized"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_nonfinite_json_rejected_in_script_and_proposals"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_oversized_proposal_and_invalid_utf8_refused"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_symlinked_proposal_files_are_refused"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_symlinked_proposals_directory_is_refused_for_read_and_write"
+    , "tests.test_translated_edition.TranslatedEditionSafetyTests.test_trailing_newlines_rejected_for_language_codes_and_proposal_ids"
   ]
   , "test_translated_edition_api": [
     "tests.test_translated_edition_api.TranslatedEditionAPITests.test_blocking_translation_runs_off_the_event_loop_thread"
@@ -25607,6 +25619,7 @@
     , "tests.test_translated_edition_api.TranslatedEditionAPITests.test_preview_guard_and_cancel_token_are_released_on_a_base_exception"
     , "tests.test_translated_edition_api.TranslatedEditionAPITests.test_second_concurrent_preview_is_refused_and_guard_released"
     , "tests.test_translated_edition_api.TranslatedEditionAPITests.test_stale_flag_after_script_change"
+    , "tests.test_translated_edition_api.TranslatedEditionAPITests.test_trailing_newline_symlink_and_deep_or_nonfinite_proposals_return_409_not_500"
     , "tests.test_translated_edition_api.TranslatedEditionAPITests.test_unsupported_pair_and_bad_id_are_refused"
   ]
   , "test_translated_edition_js": [
