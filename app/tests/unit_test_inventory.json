@@ -6082,7 +6082,8 @@
     , "tests.test_derived_file_hooks.SingleSourceTest.test_the_derived_list_lives_in_exactly_one_script"
   ]
   , "test_derived_metadata": [
-    "tests.test_derived_metadata.DerivedMetadataTests.test_fixture_environment_ignores_ambient_override_and_leaves_caller_intact"
+    "tests.test_derived_metadata.DerivedMetadataTests.test_derived_only_resolver_queries_paths_once_and_skips_python_lookup"
+    , "tests.test_derived_metadata.DerivedMetadataTests.test_fixture_environment_ignores_ambient_override_and_leaves_caller_intact"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_goal_audit_check_calls_unknown_source_state_unverifiable"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_goal_audit_check_validates_stored_provenance_before_fresh_rows"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_goal_audit_direct_script_records_provenance_without_pythonpath"
@@ -6096,7 +6097,7 @@
     , "tests.test_derived_metadata.DerivedMetadataTests.test_goals_pointer_noop_preserves_bytes_and_file_identity"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_goals_pointer_update_preserves_crlf_before_audit"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_metadata_queries_do_not_execute_generators_and_match_existing_interfaces"
-    , "tests.test_derived_metadata.DerivedMetadataTests.test_pointer_only_resolver_queries_metadata_once_and_regenerates_once"
+    , "tests.test_derived_metadata.DerivedMetadataTests.test_pointer_only_resolver_queries_paths_and_python_once_and_regenerates_once"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_pointer_only_resolver_refuses_empty_paths_before_editing"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_ready_regenerates_once_then_checks_and_runs_verifier"
     , "tests.test_derived_metadata.DerivedMetadataTests.test_ready_targets_its_own_checkout_when_invoked_from_another_repo"
@@ -19286,7 +19287,10 @@
     , "tests.test_residency_task_admission.ResidencyTaskAdmissionTests.test_sync_failure_preserves_resident_and_releases_claim"
   ]
   , "test_resolve_generated": [
-    "tests.test_resolve_generated.ResolveGeneratedTest.test_generated_file_with_remaining_conflict_marker_is_refused"
+    "tests.test_resolve_generated.ResolveGeneratedTest.test_every_regen_derived_path_is_recognized_as_generated"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_exact_matching_refuses_lookalikes_and_regex_metacharacters"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_failing_or_empty_regen_paths_exits_nonzero_safely"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_generated_file_with_remaining_conflict_marker_is_refused"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_from_head_merge_still_resolves_cleanly"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_malformed_closing_marker_at_eof_is_refused"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_non_head_labels_is_refused"
@@ -19295,6 +19299,7 @@
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_refuses_a_conflict_in_real_code"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_refuses_when_a_real_file_conflicts_alongside_generated_ones"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_it_reports_when_nothing_is_conflicted"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_ui_en_json_conflict_resolves_cleanly"
   ]
   , "test_respelling_chain_completion": [
     "tests.test_respelling_chain_completion.RespellingChainCompletionTests.test_resume_rejects_forged_complete_and_wrong_count_without_changing_checkpoint"

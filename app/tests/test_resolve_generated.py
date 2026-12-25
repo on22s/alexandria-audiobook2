@@ -34,6 +34,15 @@ class ResolveGeneratedTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
+        self._install_real_helpers(self.repo)
+
+    def _install_real_helpers(self, repo):
+        os.makedirs(os.path.join(repo, "tools"), exist_ok=True)
+        for name in ("regen_derived.sh", "stage_derived.sh"):
+            copy_bash_fixture(
+                os.path.join(REPO, "tools", name),
+                os.path.join(repo, "tools", name),
+            )
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", self.repo, *args],
@@ -123,21 +132,31 @@ class ResolveGeneratedTest(unittest.TestCase):
         self.write("GOALS.md", text)
         return text
 
-    def _install_stub_regen(self, repo):
+    def _install_stub_regen(self, repo, paths=("RESULTS_INDEX.md",), regen_body=""):
         fake_py = os.path.join(repo, "fake-python")
         write_python_bash_launcher(fake_py)
         regen_path = os.path.join(repo, "tools", "regen_derived.sh")
         os.makedirs(os.path.dirname(regen_path), exist_ok=True)
         marker_log = get_bash_path(os.path.join(repo, "regen_called"))
         fake_py_bash = get_bash_path(fake_py)
+        quoted_paths = " ".join("'" + p.replace("'", "'\"'\"'") + "'" for p in paths)
         write_bash_fixture(
             regen_path,
             "#!/bin/bash\n"
-            f'echo "$*" >> \'{marker_log}\'\n'
-            'if [ "${1:-}" = "--metadata" ]; then\n'
-            f"  printf '%s\\nRESULTS_INDEX.md\\n' '{fake_py_bash}'\n"
+            'if [ "${1:-}" = "--paths" ]; then\n'
+            f"  printf '%s\\n' {quoted_paths}\n"
             "  exit 0\n"
             "fi\n"
+            f'echo "$*" >> \'{marker_log}\'\n'
+            'if [ "${1:-}" = "--python" ]; then\n'
+            f"  printf '%s\\n' '{fake_py_bash}'\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "${1:-}" = "--metadata" ]; then\n'
+            f"  printf '%s\\n' '{fake_py_bash}' {quoted_paths}\n"
+            "  exit 0\n"
+            "fi\n"
+            f"{regen_body}\n"
             "exit 0\n",
         )
         copy_bash_fixture(
@@ -237,9 +256,17 @@ class ResolveGeneratedTest(unittest.TestCase):
                     write_bash_fixture(
                         regen_path,
                         "#!/bin/bash\n"
+                        'if [ "${1:-}" = "--paths" ]; then\n'
+                        "  printf '%s\\n' RESULTS_INDEX.md\n"
+                        "  exit 0\n"
+                        "fi\n"
                         f'echo "$*" >> \'{marker_log}\'\n'
                         'echo "no interpreter found" >&2\n'
                         "exit 1\n",
+                    )
+                    copy_bash_fixture(
+                        os.path.join(REPO, "tools", "stage_derived.sh"),
+                        os.path.join(tmp, "tools", "stage_derived.sh"),
                     )
                     self.write("RESULTS_INDEX.md", "ok\n")
                     self._goals_pointer_conflict_with_labels("HEAD", "side")
@@ -267,6 +294,217 @@ class ResolveGeneratedTest(unittest.TestCase):
         self.assertNotIn("<<<<<<<", staged)
         self.assertNotIn("=======", staged)
         self.assertNotIn(">>>>>>>", staged)
+
+    def test_ui_en_json_conflict_resolves_cleanly(self):
+        """Issue #4086: app/static/i18n/ui.en.json from regen_derived --paths resolves."""
+        real_paths = run_bash_fixture(
+            [get_bash_path(os.path.join(REPO, "tools", "regen_derived.sh")), "--paths"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=get_isolated_git_environment(),
+        ).stdout.splitlines()
+        self.assertIn("app/static/i18n/ui.en.json", real_paths)
+        self._install_stub_regen(
+            self.repo,
+            paths=real_paths,
+            regen_body='printf \'{"_meta":{"locale":"en"}}\\n\' > app/static/i18n/ui.en.json',
+        )
+        self.conflicting_merge("app/static/i18n/ui.en.json")
+        with open(os.path.join(self.repo, "app/static/i18n/ui.en.json"), encoding="utf-8") as fh:
+            self.assertIn("<<<<<<<", fh.read())
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("", self.git("diff", "--name-only", "--diff-filter=U").stdout.strip())
+        self.assertEqual(
+            '{"_meta":{"locale":"en"}}',
+            self.git("show", ":app/static/i18n/ui.en.json").stdout.strip(),
+        )
+
+    def test_every_regen_derived_path_is_recognized_as_generated(self):
+        """Every path printed by tools/regen_derived.sh --paths resolves when conflicted."""
+        real_paths = run_bash_fixture(
+            [get_bash_path(os.path.join(REPO, "tools", "regen_derived.sh")), "--paths"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=get_isolated_git_environment(),
+        ).stdout.splitlines()
+        self.assertGreater(len(real_paths), 0)
+        for derived in real_paths:
+            with self.subTest(path=derived), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    quoted = "'" + derived.replace("'", "'\"'\"'") + "'"
+                    self._install_stub_regen(
+                        tmp,
+                        paths=real_paths,
+                        regen_body=f'printf "rebuilt\\n" > {quoted}',
+                    )
+                    self.conflicting_merge(derived)
+                    result = self.run_script()
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertEqual("", self.git("diff", "--name-only", "--diff-filter=U").stdout.strip())
+                    self.assertEqual("rebuilt", self.git("show", f":{derived}").stdout.strip())
+                finally:
+                    self.repo = orig
+
+    def test_exact_matching_refuses_lookalikes_and_regex_metacharacters(self):
+        """Matching against --paths is literal, never regex or wildcard."""
+        # Non-derived lookalikes against the real --paths list must be refused
+        # without overwriting user files.
+        lookalikes = (
+            "app/static/i18n/uiXenXjson",
+            "app/static/i18n/ui.en.json.bak",
+            "ab_test_runtime/audit/user_notes.json",
+            "LEGACY_ATTRIBUTION_AUDIT_other.md",
+            "GOALSXmd",
+        )
+        for rel in lookalikes:
+            with self.subTest(lookalike=rel), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    self._install_real_helpers(tmp)
+                    self.conflicting_merge(rel)
+                    with open(os.path.join(tmp, rel), "rb") as fh:
+                        before = fh.read()
+                    env = get_isolated_git_environment()
+                    env.pop("AA2_PYTHON", None)
+                    result = run_bash_fixture(
+                        [get_bash_path(SCRIPT)],
+                        cwd=tmp,
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=env,
+                    )
+                    self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                    self.assertIn("REFUSING", result.stdout)
+                    self.assertIn(rel, result.stdout)
+                    with open(os.path.join(tmp, rel), "rb") as fh:
+                        self.assertEqual(before, fh.read())
+                finally:
+                    self.repo = orig
+
+        # A --paths entry with regex/glob metacharacters matches only itself literally.
+        for candidate, expect_rc in (
+            ("foo+bar[1].json", 0),
+            ("foooobar1.json", 2),
+            ("foo+bar1.json", 2),
+        ):
+            with self.subTest(candidate=candidate), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    self._install_stub_regen(
+                        tmp,
+                        paths=("foo+bar[1].json",),
+                        regen_body='printf "clean\\n" > \'foo+bar[1].json\'',
+                    )
+                    self.conflicting_merge(candidate)
+                    with open(os.path.join(tmp, candidate), "rb") as fh:
+                        before = fh.read()
+                    result = self.run_script()
+                    self.assertEqual(expect_rc, result.returncode, result.stdout + result.stderr)
+                    if expect_rc == 2:
+                        self.assertIn("REFUSING", result.stdout)
+                        with open(os.path.join(tmp, candidate), "rb") as fh:
+                            self.assertEqual(before, fh.read())
+                    else:
+                        self.assertEqual("clean", self.git("show", f":{candidate}").stdout.strip())
+                finally:
+                    self.repo = orig
+
+        # A GOALS.md pointer-only conflict alongside GOALSXmd must refuse GOALSXmd.
+        with tempfile.TemporaryDirectory() as tmp:
+            orig = self.repo
+            try:
+                self.repo = tmp
+                self.git("init", "-q", "-b", "main")
+                self.git("config", "user.email", "t@example.com")
+                self.git("config", "user.name", "t")
+                self._install_stub_regen(tmp)
+                self.write("GOALS.md", "met goals begin at line 10\nprose\n")
+                self.write("GOALSXmd", "base\n")
+                self.git("add", "-A"); self.git("commit", "-q", "-m", "base")
+                self.git("checkout", "-q", "-b", "side")
+                self.write("GOALS.md", "met goals begin at line 11\nprose\n")
+                self.write("GOALSXmd", "side\n")
+                self.git("add", "-A"); self.git("commit", "-q", "-m", "side")
+                self.git("checkout", "-q", "main")
+                self.write("GOALS.md", "met goals begin at line 12\nprose\n")
+                self.write("GOALSXmd", "main\n")
+                self.git("add", "-A"); self.git("commit", "-q", "-m", "main")
+                self.git("merge", "side", check=False)
+                result = self.run_script()
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn("REFUSING", result.stdout)
+                self.assertIn("GOALSXmd", result.stdout)
+                self.assertFalse(os.path.exists(os.path.join(tmp, "regen_called")))
+            finally:
+                self.repo = orig
+
+    def test_failing_or_empty_regen_paths_exits_nonzero_safely(self):
+        """A broken or empty --paths helper fails non-zero and leaves conflicts untouched."""
+        cases = (
+            ("exit_nonzero", "exit 7", "could not read derived file paths"),
+            ("partial_then_fail", "printf 'app/static/i18n/ui.en.json\\n'; exit 7", "could not read derived file paths"),
+            ("empty", "exit 0", "derived file paths were empty"),
+            ("whitespace_only", "printf '\\n  \\t\\n'; exit 0", "derived file paths were empty"),
+        )
+        for label, body, expected_err in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    regen_path = os.path.join(tmp, "tools", "regen_derived.sh")
+                    os.makedirs(os.path.dirname(regen_path), exist_ok=True)
+                    regen_marker = os.path.join(tmp, "ran_regen")
+                    regen_marker_bash = get_bash_path(regen_marker)
+                    write_bash_fixture(
+                        regen_path,
+                        "#!/bin/bash\n"
+                        'if [ "${1:-}" = "--paths" ]; then\n'
+                        f"  {body}\n"
+                        "fi\n"
+                        f"touch '{regen_marker_bash}'\n"
+                        "exit 0\n",
+                    )
+                    copy_bash_fixture(
+                        os.path.join(REPO, "tools", "stage_derived.sh"),
+                        os.path.join(tmp, "tools", "stage_derived.sh"),
+                    )
+                    self.conflicting_merge("app/static/i18n/ui.en.json")
+                    with open(os.path.join(tmp, "app/static/i18n/ui.en.json"), "rb") as fh:
+                        before = fh.read()
+                    result = self.run_script()
+                    self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertIn(expected_err, result.stderr)
+                    self.assertFalse(os.path.exists(regen_marker))
+                    with open(os.path.join(tmp, "app/static/i18n/ui.en.json"), "rb") as fh:
+                        self.assertEqual(before, fh.read())
+                    self.assertIn(
+                        "app/static/i18n/ui.en.json",
+                        self.git("diff", "--name-only", "--diff-filter=U").stdout,
+                    )
+                finally:
+                    self.repo = orig
 
 
 if __name__ == "__main__":
