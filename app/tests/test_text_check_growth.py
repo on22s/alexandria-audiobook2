@@ -11,6 +11,7 @@ that make a pattern fast must not change its matches: each guarded pattern is
 compared with its plain form.
 """
 import re
+import sys
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -162,7 +163,33 @@ class CountedText(str):
         return str.__getitem__(self, index)
 
 
+def clear_caches():
+    """Forget the texts that the reader has seen, because it reads a text less often when it has an answer to it (#3996)."""
+    for found in list(vars(pq).values()):
+        if hasattr(found, 'cache_clear'):
+            found.cache_clear()
+
+
+def count_calls(call):
+    """-> how many functions `call` starts, those written in C included. A slow computer starts just as many."""
+    count = 0
+
+    def note(frame, event, function):
+        nonlocal count
+        count += event in ('call', 'c_call')
+
+    clear_caches()
+    before = sys.getprofile()
+    sys.setprofile(note)
+    try:
+        call()
+    finally:
+        sys.setprofile(before)
+    return count
+
+
 def count_reads(call, text):
+    clear_caches()
     CountedText.reads = 0
     call(CountedText(text))
     return CountedText.reads
@@ -192,6 +219,13 @@ class QuoteWalkTests(unittest.TestCase):
         for name, walk in self.WALKS.items():
             short, long = (count_reads(walk, head + unit * count) for count in (40, 80))
             self.assertLessEqual(long, 2.6 * short + 200, name)
+
+    def test_a_text_that_was_read_before_counts_the_same(self):
+        short, long = ('“„' + '““' * count for count in (40, 80))
+        walk = self.WALKS['strict']
+        reads = [count_reads(walk, short) for _ in range(2)]
+        self.assertEqual(reads[0], reads[1])
+        self.assertLessEqual(count_reads(walk, long), 2.6 * reads[1] + 200)
 
     @given(st.lists(st.sampled_from([*QUOTE_PARTS, '\n\n“', '\n\n„', '\n\n"']), max_size=24).map(''.join), st.booleans(), st.booleans())
     @example('„\n\n"\n\n“”\n\n"', False, False)
