@@ -1779,6 +1779,17 @@
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_cleanup_failure_after_publish_keeps_the_done_row_and_reports_it"
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_raising_worker_fails_its_book_and_every_failure_is_logged"
   ]
+  , "test_batch_silent_worker": [
+    "tests.test_batch_silent_worker.RealWorkerTests.test_a_hanging_worker_ends_with_its_children_and_the_next_book_is_made"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_hanging_child_of_a_worker_that_has_ended_is_stopped_too"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_terminal_that_holds_the_output_does_not_count"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_worker_that_hangs_is_stopped_after_hours_and_the_message_helps"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_a_worker_that_prints_goes_on_for_as_long_as_it_needs"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_only_the_longest_silence_decides"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_the_hours_that_the_computer_sleeps_do_not_count"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_the_message_is_about_the_work_of_this_book"
+    , "tests.test_batch_silent_worker.SilentWorkerTests.test_the_message_promises_no_work_if_there_is_none"
+  ]
   , "test_batch_style_timeline": [
     "tests.test_batch_style_timeline.BatchStyleTimelineTests.test_design_dynamic_narrator_and_ensemble_receive_actual_resolved_style_prompts"
     , "tests.test_batch_style_timeline.BatchStyleTimelineTests.test_external_custom_and_local_lora_keep_original_indices"
@@ -16073,6 +16084,29 @@
     , "tests.test_preparer_metadata_reads.PreparerMetadataReadTests.test_phase_builder_can_forward_resolved_output_without_changing_other_values"
     , "tests.test_preparer_metadata_reads.PreparerMetadataReadTests.test_pinned_output_and_explicit_title_do_not_read_epub_metadata"
     , "tests.test_preparer_metadata_reads.PreparerMetadataReadTests.test_standalone_generic_phase_still_preserves_derived_identity"
+  ]
+  , "test_preparer_min_snr_default": [
+    "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_a_dataset_that_is_finished_is_not_made_again"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_a_new_transcription_alone_and_its_annotation_use_the_new_limit"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_every_way_to_start_uses_the_same_limit"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_if_both_wait_the_one_with_more_clips_goes_on"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_of_two_equal_works_the_new_limit_goes_on"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_old_work_that_cannot_go_on_does_not_lower_the_limit"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_old_work_that_waits_somewhere_is_found"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_resume_and_an_annotation_alone_find_the_old_work"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_the_batch_refuses_a_limit_that_the_preparer_refuses"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_the_log_says_how_to_get_the_new_limit"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_the_work_in_the_run_folder_goes_on_before_work_that_waits"
+    , "tests.test_preparer_min_snr_default.MinSnrDefaultTests.test_which_limit_a_run_uses_and_whether_it_goes_on"
+  ]
+  , "test_preparer_progress_output": [
+    "tests.test_preparer_progress_output.ProgressOutputTests.test_a_failure_of_whisper_cpp_without_a_message_still_shows_its_last_output"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_a_progress_report_leaves_the_model_alone"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_a_worker_of_the_batch_shows_downloads_and_print_at_once"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_slow_labelling_reports_every_chunk"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisper_cpp_lines_without_new_progress_are_not_reported"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisper_cpp_reports_its_progress_while_it_works"
+    , "tests.test_preparer_progress_output.ProgressOutputTests.test_whisperx_reports_its_progress_if_it_can"
   ]
   , "test_preparer_progress_steps": [
     "tests.test_preparer_progress_steps.PreparerProgressStepTests.test_optional_steps_register_in_execution_order_without_overwriting_load"
