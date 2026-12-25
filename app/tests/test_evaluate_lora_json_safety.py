@@ -4,6 +4,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis 
 from tests import test_lora_evaluation as lora_fixture
 from tests.test_support import (
     SyntheticEvaluationEngine,
+    can_symlink,
     get_speechbrain_fetching_modules,
     write_test_serving_adapter,
 )
@@ -142,6 +144,16 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                     self.assertFalse(evaluation._json_nesting_exceeds(at_limit))
                     self.assertTrue(evaluation._json_nesting_exceeds(over_limit))
 
+        # limit=0 boundary and container-only stack (no scalar blowup).
+        self.assertFalse(evaluation._json_nesting_exceeds(123, 0))
+        self.assertTrue(evaluation._json_nesting_exceeds({}, 0))
+        self.assertFalse(evaluation._json_nesting_exceeds({}, 1))
+        self.assertTrue(evaluation._json_nesting_exceeds({"a": {}}, 1))
+        self.assertFalse(evaluation._json_text_nesting_exceeds('{"s": "' + '\\"' + '[' * 150 + '"}'))
+        self.assertTrue(evaluation._json_text_nesting_exceeds('{"s": "\\\\"' + '[' * 101 + ']'))
+        self.assertFalse(evaluation._json_text_nesting_exceeds("]" * 5))
+        self.assertTrue(evaluation._json_text_nesting_exceeds(_make_nested_json_text(101, "list")))
+
     def test_load_json_file_accepts_valid_and_rejects_bad_utf8_depth_nonfinite_and_shape(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "sample.json")
@@ -185,14 +197,61 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         evaluation._load_json_file(str(path), expected_type=dict)
 
-            # Depth 101 and depth 1200+ raise ValueError, never RecursionError.
+            # Depth 101 and depth 1200+ raise ValueError before calling json.loads.
             for container in ("dict", "list"):
                 for depth in (101, 1200):
                     with self.subTest(container=container, depth=depth):
                         path.write_text(_make_nested_json_text(depth, container), encoding="utf-8")
-                        with self.assertRaises(ValueError) as raised:
-                            evaluation._load_json_file(str(path))
+                        with patch.object(evaluation.json, "loads", wraps=json.loads) as loads_spy:
+                            with self.assertRaises(ValueError) as raised:
+                                evaluation._load_json_file(str(path))
+                            loads_spy.assert_not_called()
                         self.assertNotIsInstance(raised.exception, RecursionError)
+
+            # Duplicate object keys and unpaired UTF-16 surrogates raise ValueError;
+            # valid decoded surrogate pairs (non-BMP emoji) are accepted.
+            for label, raw in (
+                ("dup_root_key", b'{"a": 1, "a": 2}'),
+                ("dup_nested_key", b'{"outer": {"x": 1, "x": 2}}'),
+                ("lone_surrogate_val", b'{"a": "\\ud800"}'),
+                ("lone_surrogate_key", b'{"\\ud800": "ok"}'),
+                ("lone_surrogate_top", b'"\\udc00"'),
+            ):
+                with self.subTest(reject_case=label):
+                    path.write_bytes(raw)
+                    with self.assertRaises(ValueError):
+                        evaluation._load_json_file(str(path))
+            path.write_bytes(b'{"emoji": "\\ud83d\\ude00"}')
+            self.assertEqual({"emoji": "\U0001f600"}, evaluation._load_json_file(str(path), expected_type=dict))
+
+            # Byte size limit rejects oversized files and boolean limits cleanly.
+            path.write_text('{"ok": true}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                evaluation._load_json_file(str(path), expected_type=dict, max_bytes=4)
+            path.write_text("1", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                evaluation._load_json_file(str(path), max_bytes=True)
+
+            # Symlinks, directories, and FIFOs fail closed with OSError without blocking.
+            target = Path(tmp, "real.json")
+            target.write_text('{"ok": true}', encoding="utf-8")
+            if can_symlink():
+                link = Path(tmp, "link.json")
+                link.symlink_to(target)
+                with self.assertRaises(OSError):
+                    evaluation._load_json_file(str(link), expected_type=dict)
+            subdir = Path(tmp, "dir.json")
+            subdir.mkdir()
+            with self.assertRaises(OSError):
+                evaluation._load_json_file(str(subdir), expected_type=dict)
+            if hasattr(os, "mkfifo"):
+                fifo = Path(tmp, "pipe.json")
+                os.mkfifo(fifo)
+                with self.assertRaises(OSError):
+                    evaluation._load_json_file(str(fifo), expected_type=dict)
+            with patch.object(evaluation, "is_link_or_junction", return_value=True):
+                with self.assertRaises(OSError):
+                    evaluation._load_json_file(str(target), expected_type=dict)
 
             # Direct RecursionError from json.loads converts to ValueError on Python 3.10 and 3.14.
             path.write_text("{}", encoding="utf-8")
@@ -301,6 +360,7 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
             adapter = Path(tmp)
             kept = adapter / "published.wav"
             kept.write_bytes(b"keep")
+            # Non-FileNotFoundError OSError must propagate without deleting probe audio.
             with patch.object(evaluation, "_load_json_file", side_effect=PermissionError("denied")):
                 with self.assertRaises(PermissionError):
                     evaluation.remove_unpublished_probe_audio(
@@ -308,6 +368,18 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                         str(adapter),
                     )
             self.assertEqual(b"keep", kept.read_bytes())
+
+            if can_symlink():
+                target = adapter / "target.json"
+                target.write_text(json.dumps({"probes": [{"audio_file": "published.wav"}]}), encoding="utf-8")
+                (adapter / "evaluation.json").symlink_to(target)
+                with self.assertRaises(OSError):
+                    evaluation.remove_unpublished_probe_audio(
+                        {"probes": [{"audio_file": "published.wav"}]},
+                        str(adapter),
+                    )
+                self.assertEqual(b"keep", kept.read_bytes())
+                (adapter / "evaluation.json").unlink()
 
         # Valid evaluation.json parity: retain published audio and remove only unpublished audio.
         with tempfile.TemporaryDirectory() as tmp:
@@ -418,6 +490,29 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                     )
                 )
 
+            # Float version (4.0) and bool/huge-int metric values are rejected.
+            float_version = copy.deepcopy(valid)
+            float_version["version"] = 4.0
+            self.assertFalse(
+                evaluation.is_complete_evaluation(
+                    float_version, str(adapter), expected_serving_identity=identity
+                )
+            )
+            bool_metric = copy.deepcopy(valid)
+            bool_metric["probes"][0]["metrics"]["speaker_similarity"] = True
+            self.assertFalse(
+                evaluation.is_complete_evaluation(
+                    bool_metric, str(adapter), expected_serving_identity=identity
+                )
+            )
+            big_int_metric = copy.deepcopy(valid)
+            big_int_metric["probes"][0]["metrics"]["speaker_similarity"] = 10**309
+            self.assertFalse(
+                evaluation.is_complete_evaluation(
+                    big_int_metric, str(adapter), expected_serving_identity=identity
+                )
+            )
+
     def test_evaluate_adapter_unobserved_check_rejects_corrupt_deep_nonfinite_and_nondict(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -470,6 +565,19 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                     self.assertNotIsInstance(raised.exception, RecursionError)
                     self.assertEqual(payload, report_path.read_bytes())
                     self.assertEqual(before_files, sorted(p.name for p in adapter.iterdir()))
+
+            # Broken symlink at evaluation.json must fail closed without --overwrite.
+            if can_symlink():
+                report_path.unlink()
+                report_path.symlink_to(adapter / "missing_target.json")
+                with (
+                    patch.object(engine_type, "get_lora_serving_identity", return_value=None),
+                    patch.object(evaluation, "get_speaker_similarity", return_value=0.9),
+                    patch.object(evaluation, "apply_evaluation_seed"),
+                ):
+                    with self.assertRaises(OSError):
+                        evaluation.evaluate_adapter({"id": "voice"}, str(root), engine_type(), object(), "cpu")
+                report_path.unlink()
 
             # Direct RecursionError from _load_json_file maps to the same ValueError refusal.
             report_path.write_text("{}", encoding="utf-8")
@@ -666,8 +774,18 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
                 [123, {}, {"id": 99}],
             ),
         )
+        # Unhashable and bool/int recommended values never crash or alias integer IDs.
+        for bad_recommended in (["bad"], {"a": 1}, True, 1, None, ""):
+            self.assertEqual(
+                [],
+                evaluation.get_retained_candidate_records(
+                    [{"id": 1}, {"id": "epoch_002"}],
+                    bad_recommended,
+                    [],
+                ),
+            )
 
-        # A not_tested evaluation with a non-dict candidate_recommendation skips cleanly in main().
+        # A not_tested evaluation with a malformed candidate_recommendation skips cleanly in main().
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             adapter = root / "pl_voice"
@@ -676,40 +794,42 @@ class EvaluateLoraJsonSafetyTests(unittest.TestCase):
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta.update({"language": "auto", "dataset_language": "pl"})
             meta_path.write_text(json.dumps(meta), encoding="utf-8")
-            not_tested = evaluation.build_not_tested_evaluation(
-                str(adapter), "pl", "No probes", evaluation.get_tts_model_settings({"tts": {"language": "auto"}})
-            )
-            not_tested["candidate_recommendation"] = "not-a-dict"
-            (adapter / "evaluation.json").write_text(json.dumps(not_tested), encoding="utf-8")
-            manifest = root / "manifest.json"
-            manifest.write_text(
-                json.dumps([{"id": "pl_voice", "language": "auto", "dataset_language": "pl"}]),
-                encoding="utf-8",
-            )
-            config = root / "config.json"
-            config.write_text("{}", encoding="utf-8")
-            argv = [
-                "evaluate_lora.py",
-                "--manifest",
-                str(manifest),
-                "--models-dir",
-                str(root),
-                "--config",
-                str(config),
-                "--device",
-                "cpu",
-            ]
-            with (
-                patch.dict(sys.modules, _fake_speechbrain_modules()),
-                patch.object(sys, "argv", argv),
-                patch.object(evaluation, "resolve_device", return_value="cpu"),
-                patch.object(evaluation, "TTSEngine", _make_pcm_engine()),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                self.assertEqual(0, evaluation.main())
-            saved = json.loads(manifest.read_text(encoding="utf-8"))[0]["evaluation"]
-            self.assertEqual("not_tested", saved["status"])
-            self.assertNotIn("recommended_candidate", saved)
+            for bad_rec in ("not-a-dict", {"recommended": ["bad"]}, {"recommended": True}):
+                with self.subTest(bad_rec=bad_rec):
+                    not_tested = evaluation.build_not_tested_evaluation(
+                        str(adapter), "pl", "No probes", evaluation.get_tts_model_settings({"tts": {"language": "auto"}})
+                    )
+                    not_tested["candidate_recommendation"] = bad_rec
+                    (adapter / "evaluation.json").write_text(json.dumps(not_tested), encoding="utf-8")
+                    manifest = root / "manifest.json"
+                    manifest.write_text(
+                        json.dumps([{"id": "pl_voice", "language": "auto", "dataset_language": "pl"}]),
+                        encoding="utf-8",
+                    )
+                    config = root / "config.json"
+                    config.write_text("{}", encoding="utf-8")
+                    argv = [
+                        "evaluate_lora.py",
+                        "--manifest",
+                        str(manifest),
+                        "--models-dir",
+                        str(root),
+                        "--config",
+                        str(config),
+                        "--device",
+                        "cpu",
+                    ]
+                    with (
+                        patch.dict(sys.modules, _fake_speechbrain_modules()),
+                        patch.object(sys, "argv", argv),
+                        patch.object(evaluation, "resolve_device", return_value="cpu"),
+                        patch.object(evaluation, "TTSEngine", _make_pcm_engine()),
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        self.assertEqual(0, evaluation.main())
+                    saved = json.loads(manifest.read_text(encoding="utf-8"))[0]["evaluation"]
+                    self.assertEqual("not_tested", saved["status"])
+                    self.assertNotIn("recommended_candidate", saved)
 
     @given(
         depth=st.integers(min_value=0, max_value=110),
