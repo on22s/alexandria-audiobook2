@@ -17,6 +17,7 @@ import tests.hypothesis_profile  # noqa: F401 - activates deterministic CI profi
 from hypothesis import example, given, strategies as st
 
 import audio_take_history
+import core
 from routers import scripts_library
 from script_preflight import audit_script
 from tests.test_support import create_test_symlink_or_skip
@@ -359,6 +360,9 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
         )
         (self.scripts_dir / "bad_json.json").write_text("{not json", encoding="utf-8")
         (self.scripts_dir / "bad_utf8.json").write_bytes(b"\xff\xfe[]")
+        (self.scripts_dir / "bad_utf8_in_str.json").write_bytes(
+            b'[{"text": "a\xffb", "speaker": "Narrator", "instruct": ""}]'
+        )
         (self.scripts_dir / "not_list.json").write_text('{"a": 1}', encoding="utf-8")
         (self.scripts_dir / "deep_json.json").write_text("[" * 1500 + "]" * 1500, encoding="utf-8")
 
@@ -373,7 +377,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
                     )
                     self._assert_no_host_path(resp, "outside_script.json")
 
-            for name in ("bad_json", "bad_utf8"):
+            for name in ("bad_json", "bad_utf8", "bad_utf8_in_str"):
                 with self.subTest(invalid_json_422=name):
                     resp = client.post(f"/api/scripts/{name}/preflight", json={})
                     self.assertEqual(422, resp.status_code, resp.text)
@@ -404,18 +408,26 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             return real_loads(raw, *args, **kwargs)
 
         with self._client() as client:
-            # Real deeply nested JSON must never 500 (Py 3.10 raises RecursionError -> 422;
-            # Py 3.14 parses iteratively -> 200 with blocking invalid_entry finding).
-            deep_resp = client.post("/api/scripts/deep_json/preflight", json={})
-            self.assertIn(deep_resp.status_code, (200, 422), deep_resp.text)
-            self.assertNotEqual(500, deep_resp.status_code, deep_resp.text)
+            # Depth-64 stays accepted while depth-65 and depth-1500 map to 422 on all Pythons.
+            (self.scripts_dir / "depth_64.json").write_text("[" * 64 + "]" * 64, encoding="utf-8")
+            (self.scripts_dir / "depth_65.json").write_text("[" * 65 + "]" * 65, encoding="utf-8")
+            ok_64 = client.post("/api/scripts/depth_64/preflight", json={})
+            self.assertEqual(200, ok_64.status_code, ok_64.text)
+            for deep_name in ("depth_65", "deep_json"):
+                with self.subTest(deep_preflight=deep_name):
+                    deep_resp = client.post(f"/api/scripts/{deep_name}/preflight", json={})
+                    self.assertEqual(422, deep_resp.status_code, deep_resp.text)
+                    self.assertEqual(
+                        {"detail": f"Saved script '{deep_name}' is not valid JSON."},
+                        deep_resp.json(),
+                    )
 
             # Explicit RecursionError from json.loads must always map cleanly to 422 on all Pythons.
             with patch.object(scripts_library.json, "loads", side_effect=raise_recursion_on_script):
-                rec_resp = client.post("/api/scripts/deep_json/preflight", json={})
+                rec_resp = client.post("/api/scripts/depth_64/preflight", json={})
             self.assertEqual(422, rec_resp.status_code, rec_resp.text)
             self.assertEqual(
-                {"detail": "Saved script 'deep_json' is not valid JSON."},
+                {"detail": "Saved script 'depth_64' is not valid JSON."},
                 rec_resp.json(),
             )
 
@@ -465,6 +477,7 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             "story.txt": "The sage walked quietly.\nHe said привет and left.\n彼はありがとうと言った。\n",
             "story_crlf.txt": "The sage walked quietly.\r\nHe said привет and left.\r\n彼はありがとうと言った。\r\n",
             "notes.md": "# Chapter 1\n\nThe sage walked quietly. He said привет and left. 彼はありがとうと言った。\n",
+            "UPPER.TXT": "The sage walked quietly.\nHe said привет and left.\n彼はありがとうと言った。\n",
             "empty.txt": "",
         }
         for filename, content in sources.items():
@@ -501,6 +514,14 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             self.scripts_dir / "dangling_book.json", self.outside_dir / "missing_book.json"
         )
         (self.scripts_dir / "deep_repair.json").write_text("[" * 1500 + "]" * 1500, encoding="utf-8")
+        (self.scripts_dir / "deep_500.json").write_text("[" * 500 + "]" * 500, encoding="utf-8")
+        (self.scripts_dir / "bad_utf8_str_repair.json").write_bytes(
+            b'[{"text": "a\xffb", "speaker": "Narrator", "instruct": ""}]'
+        )
+        outside_hl = self.outside_dir / "rep_hl_secret.txt"
+        outside_hl.write_text("Please take sage of it.", encoding="utf-8")
+        os.link(outside_hl, self.uploads_dir / "rep_hardlink.txt")
+        (self.uploads_dir / "rep_big.txt").write_text("A" * 200, encoding="utf-8")
 
         with self._client() as client:
             dangling_src = client.post(
@@ -550,12 +571,80 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             self.assertEqual(422, deep_repair.status_code, deep_repair.text)
             self.assertEqual({"detail": "Saved script must contain a JSON array."}, deep_repair.json())
 
+            # Unmocked deep JSON (depth 500, depth 1500, and nested text inside speaker context
+            # that would crash FastAPI jsonable_encoder on Py 3.14) must return 422 across all repair routes.
+            deep_ctx_payload = (
+                '[{"speaker": "Subaru", "text": "Subaru looked toward the door."}, '
+                '{"speaker": "Narrator", "text": ' + "[" * 1500 + "0" + "]" * 1500 + "}]"
+            )
+            (self.scripts_dir / "deep_speaker_ctx.json").write_text(deep_ctx_payload, encoding="utf-8")
+            for deep_name in ("deep_500", "deep_repair", "deep_speaker_ctx"):
+                for method, route, body in (
+                    ("post", f"/api/scripts/{deep_name}/repair/deterministic/preview", {"source_filename": "valid.txt"}),
+                    ("post", f"/api/scripts/{deep_name}/repair/deterministic/apply", {"source_filename": "valid.txt", "expected_sha256": "a" * 64}),
+                    ("get", f"/api/scripts/{deep_name}/repair/speakers/preview", None),
+                    ("post", f"/api/scripts/{deep_name}/repair/speakers/apply", {"expected_sha256": "a" * 64, "selections": []}),
+                    ("get", f"/api/scripts/{deep_name}/repair/content/preview", None),
+                    ("post", f"/api/scripts/{deep_name}/repair/content/apply", {"expected_sha256": "a" * 64, "front_matter_removals": [], "direction_changes": []}),
+                ):
+                    with self.subTest(unmocked_deep=route):
+                        call = getattr(client, method)
+                        resp = call(route) if body is None else call(route, json=body)
+                        self.assertEqual(422, resp.status_code, resp.text)
+                        self.assertEqual({"detail": "Saved script must contain a JSON array."}, resp.json())
+
+            # Defense-in-depth: _call_repair_op maps RecursionError from repair ops to 422.
+            book_sha = client.get("/api/scripts/book/repair/speakers/preview").json()["sha256"]
+            with patch.object(scripts_library, "build_deterministic_repair", side_effect=RecursionError("deep")):
+                r1 = client.post("/api/scripts/book/repair/deterministic/preview", json={"source_filename": "valid.txt"})
+            with patch.object(scripts_library, "apply_speaker_selections", side_effect=RecursionError("deep")):
+                r2 = client.post("/api/scripts/book/repair/speakers/apply", json={"expected_sha256": book_sha, "selections": []})
+            with patch.object(scripts_library, "apply_content_selections", side_effect=RecursionError("deep")):
+                r3 = client.post(
+                    "/api/scripts/book/repair/content/apply",
+                    json={"expected_sha256": book_sha, "front_matter_removals": [], "direction_changes": []},
+                )
+            for resp in (r1, r2, r3):
+                self.assertEqual(422, resp.status_code, resp.text)
+                self.assertEqual({"detail": "Saved script must contain a JSON array."}, resp.json())
+
+            bad_utf8_rep = client.post(
+                "/api/scripts/bad_utf8_str_repair/repair/deterministic/preview",
+                json={"source_filename": "valid.txt"},
+            )
+            self.assertEqual(422, bad_utf8_rep.status_code, bad_utf8_rep.text)
+
+            rep_hl = client.post(
+                "/api/scripts/book/repair/deterministic/preview",
+                json={"source_filename": "rep_hardlink.txt"},
+            )
+            self.assertEqual(409, rep_hl.status_code, rep_hl.text)
+            self.assertEqual({"detail": "Source file identity requires inspection."}, rep_hl.json())
+
             ok = client.post(
                 "/api/scripts/book/repair/deterministic/preview",
                 json={"source_filename": "valid.txt"},
             )
             self.assertEqual(200, ok.status_code, ok.text)
             self.assertEqual(1, len(ok.json()["changes"]))
+
+        with self._client(max_script_bytes=120) as client:
+            rep_big = client.post(
+                "/api/scripts/book/repair/deterministic/preview",
+                json={"source_filename": "rep_big.txt"},
+            )
+            self.assertEqual(409, rep_big.status_code, rep_big.text)
+            self.assertEqual({"detail": "Source file identity requires inspection."}, rep_big.json())
+
+        sym_uploads = self.data_dir / "rep_sym_uploads"
+        create_test_symlink_or_skip(sym_uploads, self.outside_dir)
+        with self._client(uploads_dir=sym_uploads / "missing_child") as client:
+            rep_sym_parent = client.post(
+                "/api/scripts/book/repair/deterministic/preview",
+                json={"source_filename": "valid.txt"},
+            )
+            self.assertEqual(409, rep_sym_parent.status_code, rep_sym_parent.text)
+            self.assertEqual({"detail": "Source file identity requires inspection."}, rep_sym_parent.json())
 
     def test_load_script_refuses_unsafe_saved_metadata_without_hanging_or_mutating(self):
         self._write_saved_script("book", [_entry("Saved line.")])
@@ -581,6 +670,8 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
                     stack.enter_context(
                         patch.object(scripts_library, "MAX_SCOPE_METADATA_BYTES", max_meta_bytes)
                     )
+                stack.enter_context(patch.object(core, "DATA_DIR", str(self.data_dir)))
+                stack.enter_context(patch.object(core, "SCRIPTS_DIR", str(self.scripts_dir)))
                 stack.enter_context(
                     patch.object(
                         scripts_library,
@@ -588,14 +679,36 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
                         side_effect=lambda name: str(self.scripts_dir / f"{name}.meta.json"),
                     )
                 )
-                stack.enter_context(patch.object(scripts_library, "_get_saved_book_id", return_value="book"))
                 client = stack.enter_context(TestClient(self.api, raise_server_exceptions=False))
                 return client.post("/api/scripts/load", json={"name": "book"})
 
         meta_path = self.scripts_dir / "book.meta.json"
 
-        # Symlink outside SCRIPTS_DIR
+        # Symlink outside SCRIPTS_DIR must never be opened via core.safe_load_json
+        raw_meta_opens = []
+        real_core_safe = core.safe_load_json
+
+        def spy_core_safe(path, *args, **kwargs):
+            if Path(path).name == "book.meta.json" and kwargs.get("content") is None:
+                raw_meta_opens.append(str(path))
+            return real_core_safe(path, *args, **kwargs)
+
         create_test_symlink_or_skip(meta_path, outside_meta)
+        with patch.object(core, "safe_load_json", side_effect=spy_core_safe):
+            resp = run_load()
+        self.assertEqual([], raw_meta_opens)
+        self.assertEqual(409, resp.status_code, resp.text)
+        self.assertEqual(active_before, active_script.read_bytes())
+        meta_path.unlink()
+
+        # Dangling symlink and hardlink at .meta.json
+        create_test_symlink_or_skip(meta_path, self.outside_dir / "absent.meta.json")
+        resp = run_load()
+        self.assertEqual(409, resp.status_code, resp.text)
+        self.assertEqual(active_before, active_script.read_bytes())
+        meta_path.unlink()
+
+        os.link(outside_meta, meta_path)
         resp = run_load()
         self.assertEqual(409, resp.status_code, resp.text)
         self.assertEqual(active_before, active_script.read_bytes())
@@ -614,6 +727,12 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
         self.assertEqual(409, resp.status_code, resp.text)
         self.assertEqual(active_before, active_script.read_bytes())
         meta_path.unlink()
+
+        # Deeply nested JSON inside .meta.json maps to 409 on all Pythons via _check_json_depth
+        meta_path.write_text('{"book_id": "ok", "nested": ' + "[" * 100 + "0" + "]" * 100 + "}", encoding="utf-8")
+        resp = run_load()
+        self.assertEqual(409, resp.status_code, resp.text)
+        self.assertEqual(active_before, active_script.read_bytes())
 
         # Explicit RecursionError while parsing .meta.json maps to 409 on all Pythons
         meta_path.write_text('{"book_id": "ok"}', encoding="utf-8")
@@ -654,6 +773,53 @@ class ScriptsLibraryPreflightSafetyTests(unittest.TestCase):
             self.assertEqual(409, outcome["response"].status_code, outcome["response"].text)
             self.assertEqual(active_before, active_script.read_bytes())
             meta_path.unlink()
+
+        # Valid .meta.json loads once via capture_scope_file and preserves book_id + date order.
+        meta_path.write_text(json.dumps({"book_id": "saved-book-id", "speech_date_order": "dmy"}), encoding="utf-8")
+        raw_valid_opens = []
+        lib_raw_opens = []
+        real_lib_safe = scripts_library.safe_load_json
+
+        def spy_valid_safe(path, *args, **kwargs):
+            if Path(path).name == "book.meta.json" and kwargs.get("content") is None:
+                raw_valid_opens.append(str(path))
+            return real_core_safe(path, *args, **kwargs)
+
+        def spy_lib_safe(path, *args, **kwargs):
+            if Path(path).name == "book.meta.json" and kwargs.get("content") is None:
+                lib_raw_opens.append(str(path))
+            return real_lib_safe(path, *args, **kwargs)
+
+        with patch.object(core, "safe_load_json", side_effect=spy_valid_safe), \
+             patch.object(scripts_library, "safe_load_json", side_effect=spy_lib_safe), \
+             patch.object(scripts_library, "process_state", {}):
+            resp = run_load()
+        self.assertEqual(200, resp.status_code, resp.text)
+        self.assertEqual([], raw_valid_opens)
+        self.assertEqual([], lib_raw_opens)
+        state = json.loads((self.data_dir / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual("saved-book-id", state.get("active_book_id"))
+        self.assertEqual("dmy", state.get("speech_date_order"))
+
+        # Absent speech_date_order clears stale state.json entry, and non-dict / non-string / empty-sanitized book_id fall back to safe_name.
+        for bad_meta in ("[]", json.dumps({"book_id": 123}), json.dumps({"book_id": "..."})):
+            with self.subTest(bad_meta=bad_meta):
+                meta_path.write_text(bad_meta, encoding="utf-8")
+                with patch.object(scripts_library, "process_state", {}):
+                    resp = run_load()
+                self.assertEqual(200, resp.status_code, resp.text)
+                state = json.loads((self.data_dir / "state.json").read_text(encoding="utf-8"))
+                self.assertNotIn("speech_date_order", state)
+                self.assertEqual("book", state.get("active_book_id"))
+
+        # Monkeypatching scripts_library._get_saved_book_id remains supported.
+        meta_path.write_text('{"book_id": "ignored"}', encoding="utf-8")
+        with patch.object(scripts_library, "_get_saved_book_id", return_value="patched-book-id"), \
+             patch.object(scripts_library, "process_state", {}):
+            resp = run_load()
+        self.assertEqual(200, resp.status_code, resp.text)
+        state = json.loads((self.data_dir / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual("patched-book-id", state.get("active_book_id"))
 
     @given(outside_text=_OUTSIDE_TEXT)
     @example(outside_text="Outside secret prose that matches the saved script.")

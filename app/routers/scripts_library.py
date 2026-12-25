@@ -61,7 +61,8 @@ from completed_review_receipt import get_review_entries_fingerprint
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
 from utils import (atomic_json_write, backup_file_with_timestamp, file_lock,
-                   get_timestamped_backup_path, is_generic_speaker, safe_load_json)
+                   get_timestamped_backup_path, is_generic_speaker, safe_load_json,
+                   secure_filename)
 from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
 from direct_path_admission import is_plain_path
@@ -76,6 +77,45 @@ from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditio
 
 logger = logging.getLogger("AlexandriaUI")
 router = APIRouter()
+_DEFAULT_GET_SAVED_BOOK_ID = _get_saved_book_id
+_MAX_SCRIPT_JSON_DEPTH = 64
+
+
+def _check_json_depth(value, max_depth: int = _MAX_SCRIPT_JSON_DEPTH) -> None:
+    """Reject deeply nested JSON containers iteratively before recursive deepcopy or encoding."""
+    frames = [iter((value,))]
+    while frames:
+        try:
+            item = next(frames[-1])
+        except StopIteration:
+            frames.pop()
+            continue
+        if type(item) is dict:
+            children = iter(item.values())
+        elif type(item) is list:
+            children = iter(item)
+        else:
+            continue
+        if len(frames) > max_depth:
+            raise RecursionError('JSON nesting exceeds maximum depth.')
+        frames.append(children)
+
+
+def _capture_saved_book_metadata(safe_name: str):
+    """Capture and validate saved book metadata once without links or FIFO hangs."""
+    meta_path = _saved_book_meta_path(safe_name)
+    try:
+        _, meta_raw = capture_scope_file(
+            os.path.dirname(meta_path), os.path.basename(meta_path),
+            limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
+        )
+        metadata = safe_load_json(meta_path, default={}, content=meta_raw) if meta_raw is not None else {}
+        _check_json_depth(metadata)
+        bracket_roles = get_book_bracket_roles(metadata)
+        model_system = is_model_system_allowed(metadata)
+    except (OSError, ValueError, RecursionError):
+        _refuse_inspection('The saved book metadata requires inspection; existing files were preserved.')
+    return metadata, bracket_roles, model_system
 
 
 def _get_saved_book_companions(path):
@@ -838,7 +878,12 @@ def _load_script_sync(request: ScriptLoadRequest):
                 include_script=False)["book_id"]
         except (OSError, ValueError, TypeError, RecursionError):
             previous_book_id = None
-        book_id = _get_saved_book_id(safe_name)
+        metadata, bracket_roles, model_system = _capture_saved_book_metadata(safe_name)
+        if _get_saved_book_id is _DEFAULT_GET_SAVED_BOOK_ID:
+            raw_book_id = metadata.get("book_id") if isinstance(metadata, dict) else None
+            book_id = (secure_filename(raw_book_id) if isinstance(raw_book_id, str) else "") or safe_name
+        else:
+            book_id = _get_saved_book_id(safe_name)
         cue_bytes, rendition_bytes = _capture_sound_companions(SCRIPTS_DIR,
             os.path.basename(get_saved_sound_design_path(src)),
             os.path.basename(get_saved_sound_renditions_path(src)), book_id)
@@ -872,17 +917,6 @@ def _load_script_sync(request: ScriptLoadRequest):
         state.pop('_source_scope', None)
         state['_source_scope_exports'] = get_scope_export_inventory(DATA_DIR)
         # The book's date order (#1546) and bracket choice (#2808) travel with it.
-        meta_path = _saved_book_meta_path(safe_name)
-        try:
-            _, meta_raw = capture_scope_file(
-                os.path.dirname(meta_path), os.path.basename(meta_path),
-                limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True,
-            )
-            metadata = safe_load_json(meta_path, default={}, content=meta_raw) if meta_raw is not None else {}
-            bracket_roles = get_book_bracket_roles(metadata)
-            model_system = is_model_system_allowed(metadata)
-        except (OSError, ValueError, RecursionError):
-            _refuse_inspection('The saved book metadata requires inspection; existing files were preserved.')
         saved_order = metadata.get(DATE_ORDER_KEY) if isinstance(metadata, dict) else None
         if saved_order in DATE_ORDER_CHOICES:
             state[DATE_ORDER_KEY] = saved_order
@@ -1032,6 +1066,7 @@ def _preflight_saved_script_sync(name: str, request: ScriptPreflightRequest):
         script_bytes = _capture_saved_script_bytes(f"{safe_name}.json", name=name)
         try:
             entries = json.loads(script_bytes.decode("utf-8"))
+            _check_json_depth(entries)
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise HTTPException(status_code=422, detail=f"Saved script '{name}' is not valid JSON.") from exc
         if not isinstance(entries, list):
@@ -1078,13 +1113,25 @@ class ContentRepairRequest(BaseModel):
     direction_changes: list[DirectionSelection] = Field(default_factory=list)
 
 
+def _raise_invalid_repair_script(exc=None):
+    raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.") from exc
+
+
+def _call_repair_op(fn, *args):
+    try:
+        return fn(*args)
+    except RecursionError as exc:
+        _raise_invalid_repair_script(exc)
+
+
 def get_repair_script_snapshot(path):
     """Parse and hash the same captured script bytes for preview and apply."""
     script_bytes = _capture_saved_script_bytes(os.path.basename(path))
     try:
         entries = json.loads(script_bytes.decode("utf-8"))
+        _check_json_depth(entries)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.") from exc
+        _raise_invalid_repair_script(exc)
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="Saved script must contain a JSON array.")
     return script_bytes, hashlib.sha256(script_bytes).hexdigest(), entries
@@ -1103,7 +1150,7 @@ def _load_repair_inputs(name, source_filename):
     combined_sha256 = hashlib.sha256(
         hashlib.sha256(script_bytes).digest() + hashlib.sha256(source_bytes).digest()
     ).hexdigest()
-    return script_path, combined_sha256, build_deterministic_repair(entries, source_text)
+    return script_path, combined_sha256, _call_repair_op(build_deterministic_repair, entries, source_text)
 
 
 @router.post("/api/scripts/{name}/repair/deterministic/preview")
@@ -1193,7 +1240,8 @@ def _apply_speaker_repair_sync(name: str, request: SpeakerRepairRequest):
                 if sha256 != request.expected_sha256:
                     raise HTTPException(status_code=409, detail="Script changed after preview; preview it again.")
                 try:
-                    repair = apply_speaker_selections(entries, [item.model_dump() for item in request.selections])
+                    repair = _call_repair_op(
+                        apply_speaker_selections, entries, [item.model_dump() for item in request.selections])
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
                 if not repair["changes"]:
@@ -1276,7 +1324,8 @@ def _apply_content_repair_sync(name: str, request: ContentRepairRequest):
                 if sha256 != request.expected_sha256:
                     raise HTTPException(status_code=409, detail="Script changed after preview; preview it again.")
                 try:
-                    repair = apply_content_selections(
+                    repair = _call_repair_op(
+                        apply_content_selections,
                         entries, [item.model_dump() for item in request.front_matter_removals],
                         [item.model_dump() for item in request.direction_changes])
                 except ValueError as exc:
