@@ -870,6 +870,8 @@ fs.promises.rename = async (from, to) => {{
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
 
+            # Stop alone puts the old environment back, or the app does not start. A newer run does that itself.
+            old = 'env' if why == 'Stop' else '.env-previous'
             # (f) Stop during replace_live() rename_folder(live, previous) syscall must not rename next->live.
             with self.subTest(case='replace_live_between_renames', why=why):
                 self._reset_app_envs()
@@ -885,11 +887,11 @@ fs.promises.rename = async (from, to) => {{
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
                 self.assertEqual('no answer', done['value'])
-                self.assertEqual({'.env-previous': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
 
-            # (g) Stop during replace_live() rename_folder(next, live) retry must not roll back or call give_up().
+            # (g) Stop during replace_live() rename_folder(next, live) retry must not call give_up().
             with self.subTest(case='replace_live_rename_next_retry', why=why):
                 self._reset_app_envs()
                 self.environment('env', '3.10')
@@ -909,7 +911,7 @@ fs.promises.rename = async (from, to) => {{
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
                 self.assertEqual('no answer', done['value'])
                 self.assertEqual(1, done['extra'].get('nextRenameTries'))
-                self.assertEqual({'.env-previous': '3.10', '.env-next': '3.14'}, self.versions())
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
 
@@ -931,7 +933,7 @@ fs.promises.rename = async (from, to) => {{
                 self.assertEqual('3.14 12345', (self.app / '.env-wait').read_text())
                 self.assertEqual('', done['shown'])
 
-            # (i) Stop during replace_live() rollback rename_folder(previous, live) retry must not keep retrying.
+            # (i) Stop during replace_live() rollback rename_folder(previous, live) retry: only a newer run ends the retries.
             with self.subTest(case='replace_live_rollback_retry', why=why):
                 self._reset_app_envs()
                 self.environment('env', '3.10')
@@ -943,15 +945,16 @@ fs.promises.rename = async (from, to) => {{
   if (from.endsWith('/.env-next')) {{ throw new Error('in use'); }}
   if (from.endsWith('/.env-previous')) {{
     extra.rollbackTries = (extra.rollbackTries || 0) + 1;
-    {stop}
-    throw new Error('in use');
+    if (extra.rollbackTries === 1) {{ {stop} }}
+    if (extra.rollbackTries < 3) {{ throw new Error('in use'); }}
   }}
   return origRename(from, to);
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
                 self.assertEqual('no answer', done['value'])
-                self.assertEqual(1, done['extra'].get('rollbackTries'))
+                self.assertEqual(3 if why == 'Stop' else 1, done['extra'].get('rollbackTries'))
+                self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
 
@@ -984,8 +987,8 @@ const runDirect = (target, k, cb) => target.replace_live(place, cb, run1, k);
             pid_file = self.root / 'app.pid'
             tmp_pid = self.root / 'app.pid.tmp'
             (self.app / 'app.py').write_text(
-                f'import os, time\nwith open({str(tmp_pid)!r}, "w") as f:\n'
-                '    f.write(f"{os.getpid()} {os.getppid()}")\n'
+                f'import os, subprocess, time\nhelper = subprocess.Popen(["sleep", "20"])\nwith open({str(tmp_pid)!r}, "w") as f:\n'
+                '    f.write(f"{os.getpid()} {os.getppid()} {helper.pid}")\n'
                 f'os.replace({str(tmp_pid)!r}, {str(pid_file)!r})\n'
                 'time.sleep(20)\n'
                 'print("Uvicorn running on", flush=True)\n'
@@ -1007,15 +1010,15 @@ const deadline = Date.now() + 10000;
 const timer = setInterval(() => {
   if (fs.existsSync(pidFile)) {
     clearInterval(timer);
-    const [appPid, probePid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
+    const [appPid, probePid, helperPid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
     local[installer] = {};
     const checkDeadline = Date.now() + 3000;
     const check = setInterval(() => {
-      const appAlive = alive(appPid);
+      const appAlive = alive(appPid) || alive(helperPid);
       const probeAlive = alive(probePid);
       if ((!appAlive && !probeAlive) || Date.now() > checkDeadline) {
         clearInterval(check);
-        if (appAlive) { try { process.kill(appPid, 'SIGKILL'); } catch (_) {} }
+        if (appAlive) { for (const pid of [appPid, helperPid]) { try { process.kill(pid, 'SIGKILL'); } catch (_) {} } }
         if (probeAlive) { try { process.kill(probePid, 'SIGKILL'); } catch (_) {} }
         console.log(JSON.stringify({settled, appAliveAfterStop: appAlive, probeAliveAfterStop: probeAlive}));
         process.exit(0);
@@ -1034,6 +1037,53 @@ const timer = setInterval(() => {
             self.assertFalse(out['settled'])
             self.assertFalse(out['appAliveAfterStop'])
             self.assertFalse(out['probeAliveAfterStop'])
+
+    def test_finished_check_is_no_longer_watched(self):
+        """A watcher that stays would end another program later, if that program got the same process number."""
+        self.environment('env', '3.10')
+        done = self.call_race('select', setup='''
+const open = new Set(), start = global.setInterval, end = global.clearInterval;
+global.setInterval = (...args) => { const timer = start(...args); open.add(timer); extra.started = true; return timer; };
+global.clearInterval = timer => { open.delete(timer); extra.open = open.size; end(timer); };
+''')
+        self.assertEqual(self.plan('.env-next', fallback=True), done['value'])
+        self.assertEqual((True, 0), (done['extra']['started'], done['extra'].get('open')))
+
+    def test_stop_on_windows_ends_the_app_that_the_check_started(self):
+        """Windows ends only the process itself. An app that stays keeps the folder in use, and the next update fails."""
+        self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
+        folder = self.app / '.env-next'
+        (folder / 'Scripts').mkdir()
+        (folder / 'Scripts' / 'python.exe').symlink_to(folder / 'bin' / 'python')
+        started, ended = self.root / 'started', self.root / 'ended'
+        (self.app / 'app.py').write_text(
+            f'import os, time\nopen({str(started)!r} + ".part", "w").write(str(os.getppid()))\n'
+            f'os.replace({str(started)!r} + ".part", {str(started)!r})\ntime.sleep(20)')
+        tools = self.root / 'tools'
+        tools.mkdir()
+        (tools / 'taskkill').write_text(
+            f'#!/bin/sh\nkill -9 $(pgrep -P "$2") "$2" 2>/dev/null || true\n'
+            f'echo "$@" > {shlex.quote(str(ended) + ".part")}\n'
+            f'mv {shlex.quote(str(ended) + ".part")} {shlex.quote(str(ended))}\n')
+        (tools / 'taskkill').chmod(0o755)
+        script = '''
+const [root, started, ended] = process.argv.slice(1), fs = require('fs'), local = {};
+Object.defineProperty(process, 'platform', {value: 'win32'});
+const kill = require('child_process').ChildProcess.prototype.kill, killed = [];
+require('child_process').ChildProcess.prototype.kill = function (signal) { killed.push(signal); return kill.call(this, 'SIGKILL'); };
+const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
+new (require(root + '/python_environment.js'))().activate(
+  {params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel);
+const end = Date.now() + 10000;
+const timer = setInterval(() => {
+  if (fs.existsSync(started)) { delete local[root + '/install.js']; }
+  if (fs.existsSync(ended) || Date.now() > end) { clearInterval(timer); console.log(JSON.stringify(killed)); }
+}, 25);
+'''
+        done = subprocess.run(['node', '-e', script, str(self.root), str(started), str(ended)], capture_output=True, text=True,
+                              timeout=20, check=True, env=dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"))
+        self.assertEqual([], json.loads(done.stdout))
+        self.assertEqual(f'/pid {started.read_text()} /T /F', ended.read_text().strip())
 
     def test_two_overlapping_select_runs_leave_second_runs_next_folder_intact(self):
         """End-to-end two-run interleaving: stopped run 1 resumes after run 2 creates .env-next and leaves it intact."""

@@ -250,6 +250,13 @@ const get_lost = (checks, before, after, hasGpu) => checks.filter(name => !after
 
 const get_gigabytes = bytes => Math.ceil(bytes / 1e9)
 
+// Windows ends a process at once and without its children. The app that the check
+// started would then stay and keep the folder in use. taskkill finds them only while
+// their parent runs, so it does all of it. If it fails, the check ends by itself.
+const end_probe = (child, controller) => process.platform === "win32" && child?.pid
+  ? execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {})
+  : controller.abort()
+
 // Returns null for an environment that does not run. The exit code does not
 // count: a package can crash Python after the answer.
 async function run_probe(folder, probe, args, ondata, run, kernel) {
@@ -258,10 +265,13 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
   }
   const python = path.join(folder, process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
   const controller = new AbortController()
+  const answer = runFile(python, ["-c", probe, ...args], {
+    cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: controller.signal
+  })
   const watcher = kernel ? setInterval(() => {
     if (is_over(run, kernel)) {
       clearInterval(watcher)
-      controller.abort()
+      end_probe(answer.child, controller)
     }
   }, 100) : null
   if (watcher && watcher.unref) {
@@ -269,9 +279,7 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
   }
   let result
   try {
-    result = await runFile(python, ["-c", probe, ...args], {
-      cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: controller.signal
-    }).catch(error => error)
+    result = await answer.catch(error => error)
   } finally {
     if (watcher) {
       clearInterval(watcher)
@@ -346,6 +354,23 @@ async function rename_folder(from, to, run, kernel) {
         throw error
       }
       await new Promise(resolve => setTimeout(resolve, 500))
+    }
+  }
+}
+
+// A Stop between the two renames of a swap leaves no environment, and then the app
+// does not start. If there is a newer run, its select() puts the old one back.
+async function put_back(live, previous, kernel) {
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    if (kernel.memory?.local?.[installer] || fs.existsSync(live) || !fs.existsSync(previous)) {
+      return
+    }
+    try {
+      return await fs.promises.rename(previous, live)
+    } catch (_) {
+      if (attempt < 10) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
     }
   }
 }
@@ -644,20 +669,16 @@ class PythonEnvironment {
       throw new Error(`${get_name(previous)} is in use`)
     }
     await rename_folder(live, previous, run, kernel)
-    if (is_over(run, kernel)) {
-      return
-    }
     try {
       await rename_folder(next, live, run, kernel)
     } catch (error) {
-      if (is_over(run, kernel)) {
-        return
-      }
       await rename_folder(previous, live, run, kernel)
-      if (is_over(run, kernel)) {
-        return
+      if (!is_over(run, kernel)) {
+        throw error
       }
-      throw error
+    }
+    if (is_over(run, kernel)) {
+      await put_back(live, previous, kernel)
     }
   }
 }
