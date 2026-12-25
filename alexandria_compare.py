@@ -60,6 +60,39 @@ RESET  = "\033[0m"
 SEP    = "─" * 72
 
 
+MAX_JSON_DEPTH = 100
+
+
+def _check_json_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
+    """Reject JSON container nesting deeper than max_depth in O(1) memory."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in '{[':
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(f"JSON nesting depth exceeds {max_depth}")
+        elif ch in '}]':
+            if depth > 0:
+                depth -= 1
+
+
+def _load_json(text: str, **kwargs):
+    """Parse JSON text after enforcing the nesting depth limit."""
+    _check_json_depth(text)
+    return json.loads(text, **kwargs)
+
+
 def _reject_json_constant(token: str):
     raise ValueError(f"invalid JSON constant {token}")
 
@@ -82,7 +115,7 @@ def load_jsonl(path: str) -> list:
                 if not s:
                     continue
                 try:
-                    entry = json.loads(s, parse_constant=_reject_json_constant)
+                    entry = _load_json(s, parse_constant=_reject_json_constant)
                 except (json.JSONDecodeError, RecursionError, ValueError) as e:
                     detail = (f"{e.msg} (column {e.colno})"
                               if isinstance(e, json.JSONDecodeError) else str(e))
@@ -219,7 +252,7 @@ def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
     cp = checkpoint_path(jsonl_path)
     if cp.exists():
         try:
-            saved = json.loads(cp.read_text(encoding='utf-8'))
+            saved = _load_json(cp.read_text(encoding='utf-8'))
             if not isinstance(saved, dict):
                 raise ValueError('invalid checkpoint structure')
             decisions = saved.get('decisions', {})
@@ -273,7 +306,7 @@ def load_decision_journal(jsonl_path, saved):
                 print(f"WARNING: ignoring incomplete trailing journal record in {get_terminal_text(journal)}; prior decisions recovered.")
                 break
             try:
-                record = json.loads(line)
+                record = _load_json(line.decode('utf-8'))
                 if not isinstance(record, dict) or not isinstance(record.get('generation'), str):
                     raise ValueError('invalid record generation')
                 if record['generation'] != generation:
@@ -363,7 +396,7 @@ def remove_log_entries(log_path: Path, indices: set) -> int:
             if not line:
                 continue
             try:
-                rec = json.loads(line.decode('utf-8'))
+                rec = _load_json(line.decode('utf-8'))
                 if isinstance(rec, dict):
                     entry_idx = rec.get('entry_idx')
                     if type(entry_idx) is int and entry_idx in indices:
