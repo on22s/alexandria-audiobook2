@@ -71,20 +71,20 @@ RULES = [
      CLOSE_DOUBLE),
     # Opening quote: a line begins, then the quote, then a capital or letter.
     # The negative lookahead excludes a copyright line: setcx18 carries
-    # "(c)KAZUMA KAMACHI 2009", where the destroyed character is a copyright
+    # "(c)TEVA VANTOR 2009", where the destroyed character is a copyright
     # sign, not a quotation mark. Without it that line gains an opening quote
     # that never closes.
     ("opening_quote_at_line_start",
      re.compile(r"(?<=\n)" + FFFD + r"(?![A-Z][A-Za-z .]{2,}\d{4})(?=[A-Za-z])"),
      OPEN_DOUBLE),
     # Closing quote mid-line: sentence punctuation, the quote, then a space.
-    # "...just die,? muttered the princess" - the comma settles it, exactly as
+    # "...stay back,? muttered the porter" - the comma settles it, exactly as
     # the newline form above does.
     ("closing_quote_before_space",
      re.compile(r"(?<=[.!?,;:])" + FFFD + r"(?= )"),
      CLOSE_DOUBLE),
     # Opening quote mid-line: a space, the quote, then a letter, where the
-    # preceding character ended a sentence. "...lacked a blade. ?I'll make..."
+    # preceding character ended a sentence. "...needed a rope. ?I'll bring..."
     ("opening_quote_mid_line",
      re.compile(r"(?<=[.!?,] )" + FFFD + r"(?=[A-Za-z])"),
      OPEN_DOUBLE),
@@ -99,13 +99,13 @@ RULES = [
 ]
 
 # STILL NOT A RULE: letter + U+FFFD + newline where the earlier note applies. It looks like a closing
-# quote and is not: "blew the dust away?", "beside him?", "That said?", "by
+# quote and is not: "shook the rope loose?", "near the pier?", "That said?", "by
 # now?" - all sentences trailing off, with no opening quote anywhere near
 # them. These are ellipses or dashes. An earlier version of this file replaced
 # all 78 with closing quotes, which was caught by reading the examples rather
 # than the counts.
 #
-# DELIBERATELY NOT A RULE: letter + U+FFFD + space, as in "the knights? vision"
+# DELIBERATELY NOT A RULE: letter + U+FFFD + space, as in "the sailors? ledger"
 # (a plural possessive) versus "...he said? and left" (a closing quote). Both
 # are ordinary English and the context does not separate them without tracking
 # quote nesting across the whole file. Roughly 57 occurrences are left for a
@@ -406,17 +406,17 @@ def repair(text, last_resort=True):
     if last_resort:
         # Close the speech first. A dialogue line that opens a quote and ends
         # in a damaged run ended with a dash AND a closing quote - cut-off
-        # speech, "...my Florice-". Replacing both with dashes leaves the
+        # speech, "...my dear Tilde-". Replacing both with dashes leaves the
         # quote open, and 69 lines in setcx18 came out that way: the model
         # then generated until it hit the 16k token ceiling, failed coverage,
         # and retried for 6.5 minutes a time. Structure the reader depends on
         # has to survive a substitution that cannot recover the character.
         lines = text.split("\n")
         # Pair an unmatched closing quote with an opener earlier in the SAME
-        # line. "dodging one or two ?cannon shots,? he couldn't" is a quoted
+        # line. "passing three or four ?paper boats,? he couldn't" is a quoted
         # phrase mid-sentence, not speech at a line boundary, so none of the
         # positional rules above match it and the marker fell through to a
-        # dash - leaving "—cannon shots,”", which combines a quote delimiter
+        # dash - leaving "—paper boats,”", which combines a quote delimiter
         # with narration and is exactly what the segment gate rejects. 45
         # lines in setcx18 had this shape and it failed pass 1 on chunk 98.
         paired = 0

@@ -158,10 +158,10 @@ Loading source  : /path/to/book.epub
   29 recurring proper nouns (gifted, godou, grotesqueries, hana, kanoko, kaya, keiko, kiyoka +21 more)
 ```
 
-专有名词那一行是个快速抽查，确认脚本从源文里认出了正确的角色名。它会扫描在句子中间多次出现的、首字母大写的词——角色名、地名，以及像 `Grotesqueries` 或 `Spirit Sight` 这种故事特有的词。当某个被 ASR 弄坏的分块词（`coodo`、`youth`、`caia`）在源文里紧挨着这些名字之一时，对齐会放宽边界的接受标准。如果样例看起来不对（缺主要角色，全是常用词），对齐仍然能工作，但在专有名词边界上可能需要更多手工 `[e]dit`。
+专有名词那一行是个快速抽查，确认脚本从源文里认出了正确的角色名。它会扫描在句子中间多次出现的、首字母大写的词——角色名、地名，以及像 `Lanternfolk` 或 `Salt Walkers` 这种故事特有的词。当某个被 ASR 弄坏的分块词（`coodo`、`youth`、`caia`）在源文里紧挨着这些名字之一时，对齐会放宽边界的接受标准。如果样例看起来不对（缺主要角色，全是常用词），对齐仍然能工作，但在专有名词边界上可能需要更多手工 `[e]dit`。
 
 脚本在加载源文时还会自动清理两类反复出现的 EPUB 抽取伪影：
-- **字母-数字-字母的错乱**（`thos1e` → `those`，`Kars1a` → `Karsa`），由 OCR 在字母之间插入杂散数字造成。
+- **字母-数字-字母的错乱**（`thos1e` → `those`，`Mirt1a` → `Mirta`），由 OCR 在字母之间插入杂散数字造成。
 - **被拆开的变音符号**（`fianc é` → `fiancé`，`fiancé e` → `fiancée`），由 EPUB 抽取把预组合的拉丁变音符号和它的主体分开造成。
 
 这些你都不用管——它们自动发生。
@@ -178,7 +178,7 @@ Loading source  : /path/to/book.epub
 ```
 🔍 Searching for initial alignment anchor...
   ✓ JSONL entry 3 anchors at source word 287 (62.1% match)
-  Source preview: "It was a warm Saturday morning when Sakuta..."
+  Source preview: "The last tram had left the depot when Mirta..."
 
   ⚠ 3 JSONL entries before the anchor have no matching source text
      (likely audio intro/credits not present in the text)
@@ -197,7 +197,7 @@ app/env/bin/python alexandria_compare.py \
 # Or search for a distinctive opening phrase
 app/env/bin/python alexandria_compare.py \
   --jsonl metadata.jsonl --source book.txt \
-  --source-start-text "It was a warm Saturday morning"
+  --source-start-text "The last tram had left the depot"
 
 # Or disable auto-anchor entirely and start at word 0
 app/env/bin/python alexandria_compare.py \

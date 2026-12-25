@@ -327,7 +327,7 @@ def main(argv=None):
     # compared against the committed copy, so if they disagreed about untracked
     # artifacts, one of the two --check gates would fail on every machine that had
     # run anything. They did disagree, and it broke PR #340.
-    from tools.audit.audit_experiment_artifacts import indexable_artifacts  # noqa: E402
+    from tools.audit.audit_experiment_artifacts import SCORE_RUN_FIELDS, get_score_groups, indexable_artifacts  # noqa: E402
 
     files, _untracked = indexable_artifacts(E)
     rows = []
@@ -356,6 +356,13 @@ def main(argv=None):
             rows.append({"artifact": name, "evidence_status": "not_audited",
                          "note": "Local only. The evaluation trace contains private book text. "
                                  "The repository omits the trace and its scores."})
+            continue
+        groups = get_score_groups(d)
+        if groups:
+            for group in groups:
+                rows.append({"artifact": name, **dict.fromkeys(SCORE_RUN_FIELDS, ""), **d.get("run", {}),
+                             **group, "evidence_status": "exploratory",
+                             "validation": "counts only", "replayable": "no"})
             continue
         if isinstance(d.get("provenance"), dict) and not isinstance(d.get("meta"), dict):
             rows.append({"artifact": name, "evidence_status": get_evidence_status(name, legacy_status, structural_status),
@@ -659,6 +666,8 @@ def main(argv=None):
           "internally consistent, but the runs are not comparable to artifacts "
           "that record an environment: inspectable, not citable.\n"]
 
+    md.append("**`valid` = `counts only`:** the source rows are private and are not in this "
+              "repository. These scores cannot be checked again here.\n")
     rows_by_experiment = collections.defaultdict(list)
     for row in rows:
         if row.get("experiment"):
@@ -674,6 +683,16 @@ def main(argv=None):
                       f"{r['arm']} | {r['n']} | {r['accuracy_pct']}% | "
                       f"{r['evidence_status']} | "
                       f"{r['validation']} | {r['dirty']} | {r['elapsed_s']}s |")
+
+    historical = [r for r in rows if r.get("validation") == "counts only" and not r["experiment"]]
+    if historical:
+        md.append("\n## Historical counts\n")
+        md.append("The source rows are private. These scores cannot be revalidated here.\n")
+        md.append("| artifact | book | arm | n | correct | accuracy |")
+        md.append("|---|---|---|---:|---:|---:|")
+        for r in historical:
+            md.append(f"| `{r['artifact']}` | {r['book']} | {r['arm']} | "
+                      f"{r['n']} | {r['correct']} | {r['accuracy_pct']}% |")
 
     # Artifacts this table cannot represent, listed rather than omitted. Most are
     # TTS and audio experiments whose results are per-segment WER and failure

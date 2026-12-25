@@ -9,7 +9,7 @@ Symbols and code-switched text pass every gate in the pipeline and reach TTS as
 literal text. The segment fidelity gate verifies text is **preserved**, never
 that it is **speakable**, so a scene-break glyph or a pictographic kana sails
 through while the run reports success. On `seriesa16`, **57 of 76 `■`
-survived into the final script** alongside `'Eris pouts, her mouth へ.'`, and
+survived into the final script** alongside `'Teva pouts, her mouth へ.'`, and
 the run reported a single failure.
 
 ## What the evidence does and does not support
@@ -61,7 +61,7 @@ It only fires when an entry has **no** alphanumerics at all. `seriesa16`'s
 glyphs are embedded inside otherwise-speakable prose:
 
 ```
-'I wonder if she hates mice\n\n■\n\nIt seems that a cat infected with...'
+'The kettle went quiet\n\n■\n\nThe last ferry had left with...'
 ```
 
 That entry is speakable overall, so the whole thing passes through with the
@@ -130,9 +130,9 @@ mark _how_ to speak, not _what_ to speak.**
 
 | pattern | real example | what it is | fix |
 |---|---|---|---|
-| `><` `^^` `orz` | `"can't see you during lunch >< Sorry!"` | Japanese emoticon | emotion cue -> `instruct`, strip from text |
-| `<...>` wrapping a whole line | `<Today's temperature stands at −7°C...>` | system/PA announcement | delivery cue -> `instruct`, strip brackets |
-| `\|` in CIP blocks | `Names: Ōmori, Fujino, author. \| Haimura, Kiyotaka, illustrator.` | library cataloging front matter | not content - belongs in `strip_known_front_matter` |
+| `><` `^^` `orz` | `"no time for the market today >< Sorry!"` | Japanese emoticon | move the emotion cue to `instruct`, strip from text |
+| `<...>` wrapping a whole line | `<The north gate closes at nine...>` | system/PA announcement | move the delivery cue to `instruct`, strip brackets |
+| `\|` in CIP blocks | `Names: Vantor, Mirela, author. \| Osk, Teva, illustrator.` | library cataloging front matter | not content. It belongs in `strip_known_front_matter` |
 | 🍖 🎂 🍵 🐺 ❄ ✧ | decorative / chat-scene emoji | emoji | verbalize or drop; **decide deliberately** |
 
 The emoji case needs a policy call before coding. `🍖` in a chat message might
@@ -307,7 +307,7 @@ Key constraints:
 - Preserve `speaker` and `instruct` on every split part.
 
 Tests to write:
-- `'mice\n\n■\n\nIt seems'` becomes two entries, the first carrying `pause_after >= EXPLICIT_SILENCE_MS`
+- `'quiet\n\n■\n\nThe last'` becomes two entries, the first carrying `pause_after >= EXPLICIT_SILENCE_MS`
 - a leading scene break produces no orphan pause (mirrors the existing "no audio anchor" rule)
 - `'the value is ∞.'` becomes `'the value is infinity.'`
 - `'Yaaay~'` becomes `'Yaaay'` **and its entry's `instruct` gains the elongation hint** (assert both; stripping alone is the bug this guards)

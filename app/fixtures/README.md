@@ -1,49 +1,14 @@
-# Attribution gold
+# Attribution fixtures
 
-Four books, 793 labelled lines, adopted as gold on 2026-07-28.
+The local-book gold fixtures in this directory were replaced with synthetic
+fixtures marked `"synthetic": true` under Rule 27. Private book passages
+and character labels are kept out of the public repository.
 
-| file | rows | scored | second-judge agreement |
-|---|---|---|---|
-| `attribution_gold_seriesb03.json` | 396 | 385 | 96.2% |
-| `attribution_gold_setcx18.json` | 99 | 92 | 96.0% |
-| `attribution_gold_seriesa16.json` | 136 | 133 | 97.8% |
-| `attribution_gold_seriesd3.json` | 162 | 162 | 96.3% |
-
-**96.5% overall** [94.9-97.6]. Every row was read by two independent frontier
-judges at 12 segments of context, every disagreement was adjudicated, and four
-conventions were ruled and are recorded in each file under `conventions`.
-
-## What the number is and is not
-
-It bounds the fixture's accuracy against a second model, not against truth. No
-human read the passages. Where both judges share a blind spot - unmarked
-turn-taking in rapid exchanges is the demonstrated one - agreement measures
-correlation. At the 50-79% models currently score, that residual sits far below
-the effects being measured.
-
-## Reading a fixture
-
-- `entries[].expected_speaker` - the label. May be `UNNAMED` (the text
-  identifies the speaker but never names them) or `UNKNOWN` (the text does not
-  determine who spoke). Both are dropped from scoring; only `UNKNOWN` bounds
-  what a model could achieve. Rows the judges called `NOT_DIALOGUE` are removed
-  entirely and their rate reported as the segmenter's error rate.
-- `aliases` - groups of names for one character. **Load these.** Scoring
-  without them silently marks correct answers wrong; that happened five times
-  in one day building this set, once costing 10 points of apparent agreement.
-- `roster_additions` - characters `build_roster` failed to find. Lines they
-  speak are unwinnable for a roster-constrained model, so this is a roster bug
-  rather than a model failure.
-- `conventions` - rulings on cases the text underdetermines. Apply them to new
-  books rather than re-deciding.
-
-Compare speakers with `experiments/scoring.same_speaker`, which handles the
-alias groups and punctuation. Do not write another comparison.
-
-## Older files
-
-- `attribution_gold_random.json` - seriesa16's original single-judge gold, what
-  every result in the ledger was scored against. Kept unchanged for
-  reproducibility; three labels are known wrong. Use the new file for new work.
-- `*_provisional.json` - symlinks to the adopted files, so the 25 harnesses
-  that still hardcode the old names keep working. Remove once those are updated.
+- `attribution_gold*.json` (non-PDNC) — synthetic speaker-attribution
+  fixtures preserving alias groups, phonetic aliases, and `UNNAMED`/`UNKNOWN`
+  sentinel coverage for unit tests.
+- `adjudication_*.json` — counts-only summaries of historical adjudications.
+- `alice_pd_listening.json`, `voice_presentation_733.json` — public-domain
+  Project Gutenberg fixtures.
+- `attribution_gold_pdnc_*.json` — frozen pending an owner licence policy
+  decision (see `THIRD_PARTY_NOTICES.md` and `tools/audit/pending_licence_files.json`).

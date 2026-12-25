@@ -5,38 +5,38 @@ from source_normalization import strip_publisher_matter
 
 class StripPublisherMatterTest(unittest.TestCase):
     """Official epubs carry a publisher colophon at one or both ends. It was
-    being narrated: eminence04 opened with 16 entries of copyright page, and
-    otherside07 closed with 12 including a street address and a URL."""
+    being narrated: one file opened with 16 entries of copyright page, and
+    a second file closed with 12 including a street address and a URL."""
 
     FRONT = (
         "Copyright\n\n"
-        "The Eminence in Shadow 04\n\n"
-        "DAISUKE AIZAWA\n\n"
-        "Translation by Nathaniel Hiroshi Thrasher\n\n"
+        "The Blue Compass 04\n\n"
+        "N. FENRO\n\n"
+        "Translation by V. Tern\n\n"
         "This book is a work of fiction. Names, characters, places, and "
         "incidents are the product of the author's imagination.\n\n"
-        "©Daisuke Aizawa 2021\n\n"
-        "First published in Japan in 2021 by KADOKAWA CORPORATION, Tokyo.\n\n"
-        "English translation © 2022 by Yen Press, LLC\n\n"
-        "Yen On\n\n150 West 30th Street, 19th Floor\n\nNew York, NY 10001\n\n"
-        "ISBN 978-1-9753-3776-2\n\n"
+        "©N. Fenro 2091\n\n"
+        "First published in Japan in 2091 by KADOKAWA CORPORATION, Tokyo.\n\n"
+        "English translation © 2092 by Yen Press, LLC\n\n"
+        "Yen On\n\n42 South Test Street, 19th Floor\n\nNew York, NY 10001\n\n"
+        "ISBN 978-0-0000-0000-1\n\n"
     )
     STORY = ("The snow fell steadily over the quiet road.\n\n"
-             "Shadow considered the situation before speaking again.\n\n"
-             "“I am the eminence in shadow,” he said.\n\n") * 12
+             "The navigator considered the situation before speaking again.\n\n"
+             "“I have the blue compass,” he said.\n\n") * 12
     BACK = (
-        "\nCopyright © 2021 Iori Miyazawa\n\n"
+        "\nCopyright © 2091 T. Vela\n\n"
         "All rights reserved.\n\n"
-        "First published in Japan in 2021 by Hayakawa Publishing Corporation\n\n"
-        "English translation © 2021 J-Novel Club LLC\n\n"
+        "First published in Japan in 2091 by Hayakawa Publishing Corporation\n\n"
+        "English translation © 2091 J-Novel Club LLC\n\n"
         "J-Novel Club LLC\n\nj-novel.club\n\n"
-        "Ebook edition 1.0: May 2022\n"
+        "Ebook edition 1.0: May 2092\n"
     )
 
     def test_front_matter_is_removed(self):
         text, report = strip_publisher_matter(self.FRONT + self.STORY)
         self.assertNotIn("KADOKAWA", text)
-        self.assertNotIn("150 West 30th Street", text)
+        self.assertNotIn("42 South Test Street", text)
         self.assertTrue(text.lstrip().startswith("The snow fell"))
         self.assertGreater(report["front_paragraphs"], 0)
 
@@ -49,7 +49,7 @@ class StripPublisherMatterTest(unittest.TestCase):
     def test_both_ends_at_once(self):
         text, report = strip_publisher_matter(self.FRONT + self.STORY + self.BACK)
         self.assertNotIn("©", text)
-        self.assertIn("eminence in shadow", text)
+        self.assertIn("blue compass", text)
         self.assertGreater(report["front_paragraphs"], 0)
         self.assertGreater(report["back_paragraphs"], 0)
 

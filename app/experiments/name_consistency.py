@@ -8,8 +8,8 @@ a lexicon entry for, but no measurement says how often a book needs one.
 
 WHAT COUNTS AS THE SAME NAME. Variants are grouped by a fold that removes only
 what does not change identity: case, accents, and the separators between parts
-of a name. So `Zoe`/`Zoë`, `Haruhiro`/`haruhiro`, and `Bri-chan`/`Bri chan`
-group together, while `Merry` and `Mary` stay apart - they are different names,
+of a name. So `Zoe`/`Zoë`, `Rowan`/`rowan`, and `Mara-chan`/`Mara chan`
+group together, while `Elena` and `Ellen` stay apart - they are different names,
 not variant spellings, and merging them would invent a defect.
 
 WHY THE TEXT AND NOT THE SPEAKER LABEL. The first version of this counted
@@ -65,9 +65,13 @@ def script_entries(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scripts", default=os.path.join(REPO, "scripts"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "name_consistency.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/name_consistency.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     paths = sorted(p for p in glob.glob(os.path.join(args.scripts, "*.json"))
                    if not p.endswith(".generation_quality.json"))
@@ -108,7 +112,7 @@ def main():
                 key = fold(word)
                 if key in wanted:
                     groups[key][word] += 1
-        # Case alone is NOT a defect: the engine says "Felt" and "felt"
+        # Case alone is NOT a defect: the engine says "Rose" and "rose"
         # identically, and sentence-initial capitals would otherwise flag
         # every character whose name is also a common word. A group counts
         # only when the forms still differ once case is removed - an accent,
