@@ -333,6 +333,18 @@ def _strip_outer_marks(row):
     return {**row, "text": body}
 
 
+def _drop_added_closer(row, number, places, starts):
+    """-> `row` without the closer that the reply gave a speech whose own closer the book lost.
+
+    `starts` are the places where the doubtful speeches of the chunk open.
+    """
+    text = row["text"].rstrip()
+    if (row.get("type") == "SPOKEN" and len(text) > 1 and text[-1] in _MARKS and (number, len(text) - 1) not in places
+            and places.get((number, len(text) - len(text.lstrip()))) in starts):
+        return {**row, "text": text[:-1]}
+    return row
+
+
 def get_reply_reading(marks, rows):
     """-> (copy, rows, wrong): `marks.copy` with the ends that the reply gives the doubtful speeches, and the reply in its marks.
 
@@ -355,6 +367,8 @@ def get_reply_reading(marks, rows):
             wrong = found if wrong is None else wrong
         if wrong is None and "“" not in copy:
             wrong = next((word.row for word in words if word.is_spoken), None)
+        starts = {doubt.start for doubt in marks.doubts}
+        rows = [_drop_added_closer(row, number, places, starts) for number, row in enumerate(rows)]
     rows, last = respell_marks(rows, copy, places=places), len("".join(copy).rstrip()) - 1
     if rows and copy[last:last + 1] == ["“"]:
         # The chunk ends behind an opener. The words of that speech are in the next chunk, so a reply needs no mark for it.

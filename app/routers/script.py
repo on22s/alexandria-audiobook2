@@ -101,7 +101,9 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_output_source_cut_plan, get_prepared_generation_text,
                                   get_prepared_source,
                                   is_checkpoint_bound_to_spec,
+                                  has_voiced_label,
                                   is_marks_split_unvouched,
+                                  is_speech_end_doubtful,
                                   is_three_pass_context_required,
                                   is_valid_three_pass_segment_cursor,
                                   LARGE_CONTEXT_CHARS,
@@ -6488,7 +6490,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 failed["source"], entries, gate_analysis, gate_controls, source_cut=source_cut)
             if not is_segment_quality_accepted(report):
                 return {"accepted": False, "report": report}
-            if pass_fallback and is_marks_split_unvouched(marks):
+            if pass_fallback and (is_marks_split_unvouched(marks) or is_speech_end_doubtful(marks) or has_voiced_label(marks)):
                 # Skip may not guess where the quote decision abstains, with
                 # or without the quote controls (#2700).
                 return {"accepted": False, "report": {"passed": False, "findings": [{

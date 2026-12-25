@@ -118,6 +118,15 @@ class BookStyleTests(unittest.TestCase):
                 with self.subTest(style=style, rows=rows):
                     self.assertEqual(expected, is_accepted(found, read_rows(*rows), analysis))
 
+    def test_a_reply_can_keep_the_opener_of_a_speech_with_a_lost_closer(self):
+        for style, inner in (("‘’", "“”"), ("''", '""'), ("‚’", "„”")):
+            with self.subTest(style=style):
+                chunk = write(["[We went home, said Mara."], style, inner)
+                analysis = get_analyses([write(STORY, style, inner), chunk])[1]
+                for end in ("", style[1]):  # The reply can also complete the speech.
+                    self.assertTrue(is_accepted(chunk, read_rows(f"+{style[0]}We went home,{end}", "-said Mara."), analysis), end)
+                    self.assertFalse(is_accepted(chunk, read_rows(f"+{style[0]}We went{end}", "-home, said Mara."), analysis), end)
+
     def test_a_space_inside_the_marks_changes_nothing(self):
         story = [paragraph.replace("[", "[\u202f").replace("]", "\u202f]") for paragraph in STORY]
         book = write(story, "‹›", "“”")
@@ -156,6 +165,18 @@ class BookStyleTests(unittest.TestCase):
             return qs.find_quotation_style("\n\n".join(["‘Go home,’ said Mara."] * first + ["“Go home,” said Mara."] * second))
         self.assertEqual(["", "‘’"], [get_style(count, 0) for count in (4, 5)])
         self.assertEqual(["‘’", ""], [get_style(8, count) for count in (2, 3)])
+
+    def test_an_apostrophe_inside_a_word_is_no_closer(self):
+        self.assertEqual("‚‘", qs.find_quotation_style("\n\n".join(["‚Wie geht’s dir?‘ fragte Mara."] * 5)))
+
+    def test_a_part_of_a_chunk_keeps_its_doubts(self):
+        first, second = "‘Good,’ he said.\n\n", "‘Go to the boys’ boat, said Mara. The rain went on."
+        book = write(STORY, "‘’", "“”")
+        whole, alone = (get_analyses([book, chunk])[1]["marks"] for chunk in (first + second, second))
+        self.assertEqual(1, len(alone.doubts))
+        self.assertEqual(alone, whole.get_part(len(first), len(first + second)))
+        cut, = whole.get_part(len(first), len(first + second) - 5).doubts
+        self.assertEqual((len(second) - 5, True), (cut.stop, cut.runs_on))
 
     def test_dutch_words_with_an_apostrophe_are_no_speech(self):
         story = ("[’t Is laat,] zei Mara. [Kom ’s avonds.]", "Zo’n boot vaart ’s nachts.", "[Wie heeft foto’s van ’t huis?] vroeg Idris.",
@@ -208,6 +229,12 @@ class BookStyleTests(unittest.TestCase):
                     chunk = paragraph.translate(marks)
                     analysis = get_analyses([write(STORY, style, inner), chunk])[1]
                     self.assertTrue(is_accepted(chunk, read_rows(*(row.translate(marks) for row in right)), analysis))
+
+    def test_a_title_in_other_marks_changes_nothing_for_the_speech_beside_it(self):
+        chunk = "Er las den Roman »Der Hafen« und schlief. ›Gut‹, sagte er."
+        analysis = get_analyses([write(STORY, "›‹", "»«"), chunk])[1]
+        self.assertTrue(is_accepted(chunk, read_rows("-Er las den Roman »Der Hafen« und schlief.", "+Gut", "-, sagte er."), analysis))
+        self.assertFalse(is_accepted(chunk, read_rows("-" + chunk), analysis))
 
     def test_a_reply_that_narrates_the_only_term_can_type_a_dash_in_its_own_way(self):
         chunk = "At the word 'home' she sat down at her brothers' feet. She stayed for three weeks, but no letter came—nobody wrote."
@@ -526,6 +553,56 @@ class PromptTests(unittest.TestCase):
                 client.chat.completions.create.assert_not_called()
                 self.assertEqual(read_rows(write(["+Don't go o'er there, {he} said,"], style, inner),
                                            "-said Mara. She didn't look.", "+I can't."), saved)
+
+
+class FailedReplyTests(unittest.TestCase):
+    """Without a usable reply the marks may stand only where they leave nothing open. Main refused these chunks."""
+    CASES = (  # (paragraphs, whether the closer is also the apostrophe that makes the end doubtful)
+        ("[Go to the boys’ boat, said Mara. The rain went on.", True),
+        ("[Go to the boys’ boat and the girls’ boat, said Mara. The rain went on.", True),
+        ("[Go to the boys’ boat, said Mara. The rain went on.\n\n[Good,] he said.", True),
+        ("She saw the [Tern] and went home. [Good,] he said.", False),
+    )
+
+    @staticmethod
+    def get_saved(chunks, number, reply="no rows"):
+        """-> (analysis, rows, how Step 1 got them) of one chunk for which the model always gives `reply`"""
+        params, labels = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True), []
+        params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
+        analysis = get_analyses(chunks)[number]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = worker.segment_chunk_adaptively(get_client(reply), "stub", chunks[number], params, resolution_sink=labels, quote_analysis=analysis)
+        return analysis, rows, labels
+
+    def test_a_doubtful_end_and_an_undecided_term_are_not_guessed(self):
+        for style, inner in STYLES:
+            for part, is_possessive in self.CASES:
+                if is_possessive and style not in ("‘’", "''", "‚’"):
+                    continue
+                with self.subTest(style=style, part=part):
+                    chunk = write([part.replace("’", style[1] if is_possessive else "’")], style, inner)
+                    analysis, rows, labels = self.get_saved([write(STORY, style, inner), chunk], 1)
+                    self.assertEqual(([], ["fail"]), (rows, labels))
+                    self.assertEqual(is_possessive, worker.is_speech_end_doubtful(analysis))
+
+    def test_the_marks_still_settle_what_they_settle_in_the_american_twin(self):
+        part = "He copied the old motto [We never close.] in blue paint.\n\nThen he looked up: [The shop is shut, my dear.] He left."
+        for style, inner in (*STYLES, ("“”", "‘’")):
+            with self.subTest(style=style):
+                _, rows, labels = self.get_saved([write(STORY, style, inner), write([part], style, inner)], 1)
+                self.assertEqual(["We never close.", "The shop is shut, my dear."], [row["text"] for row in rows if row["type"] == "SPOKEN"])
+                self.assertEqual(["quote_continuation_fallback"], labels)
+
+    def test_the_marks_still_settle_a_speech_that_only_the_chunk_edge_cuts(self):
+        for style, inner in (("‘’", "“”"), ("””", "’’"), ("‚‘", "„“")):
+            with self.subTest(style=style):
+                chunks = [write([part], style, inner) for part in (
+                    write(STORY, "[]", "{}"), "Mara sat down. [We went home and then we", "waited.] The rain went on.")]
+                analysis, rows, _ = self.get_saved(chunks, 1)
+                self.assertEqual(read_rows("-Mara sat down.", "+We went home and then we"), rows)
+                self.assertFalse(worker.is_speech_end_doubtful(analysis))
+                # In a British book the cut speech can also be a passage that the narrator quotes, so the model is asked first.
+                self.assertEqual(style == "‘’", worker.quote_regions_decision("auto", chunks[1], analysis) == (None, None))
 
 
 WORDS = ("Good morning,", "The boats are out.", "Who took it?", "No!", "I said {go home} twice.", "Then we wait.")

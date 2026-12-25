@@ -5390,7 +5390,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             if not spans or literal.get("auto_quote_unverified"):
                 return literal
         reading = {"auto_quote_spans": spans}
-        if soft_hints or is_copy:
+        if soft_hints:
             reading["auto_quote_marks_agree"] = True
         if defaults:
             reading["auto_quote_defaults"] = tuple(defaults)
@@ -5462,6 +5462,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     `default_sink` receives `(open, close, role)`
     for each span whose role no rule decided: the quote mark's default, or
     None where Auto leaves a term-shaped guess to the model (#2759).
+    In a copy it also receives what a rule calls narration, because the reply may still voice that.
     """
     outer = _get_outer_quote_intervals(paired + [(start, stop - 1) for start, stop, _ in open_ranges], single_spans)
     if outer is None:
@@ -5561,6 +5562,8 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                         default_sink.append((start, end, role))
         if is_copy and role == "NARRATOR":
             role = None  # Main left it to the reply, and it can be right: a letter that somebody reads aloud.
+            if default_sink is not None:
+                default_sink.append((start, end, "NARRATOR"))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     if soft_hints and not changed:
@@ -6042,13 +6045,13 @@ def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
     The reply decides guesses except a character's pause (#2791, #3292).
     Rule decisions and older plans retain their roles. Track which
     spans changed so saved SYSTEM rows keep the original hint policy.
-    Where only a hint of #2928 sends the chunk to the model, the marks
-    still settle its other speeches.
+    Where only a hint of #2928 sends the chunk to the model, and in an
+    American copy, the marks still settle its other speeches.
     """
     spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
     if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
         return spans, ()
-    marks_agree = analysis.get("auto_quote_marks_agree")
+    marks_agree = analysis.get("auto_quote_marks_agree") or analysis.get("chunk_quote_context", {}).get("is_copy")
     defaults = {(start, end) for start, end, role in analysis["auto_quote_defaults"]
                 if not (marks_agree and role == "SPOKEN") and not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
     freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}

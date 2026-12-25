@@ -2141,6 +2141,19 @@ def has_quote_boundaries(analysis):
                      or analysis.get("final_depth")))
 
 
+def is_speech_end_doubtful(analysis):
+    """True when the book's marks allow more than one end for a speech of the chunk. Only a reply can settle that."""
+    marks = analysis.get("marks")
+    return marks is not None and any(doubt.ends or doubt.is_lost for doubt in marks.doubts)
+
+
+def has_voiced_label(analysis):
+    """True when the split of a chunk in the book's marks has a quotation as speech that a rule calls narration (a motto)."""
+    marks = analysis.get("marks")
+    return marks is not None and any(role == "NARRATOR" and marks.copy[start] == "“"
+                                     for start, _, role in analysis.get("auto_quote_defaults", ()))
+
+
 def is_marks_split_unvouched(analysis):
     """True when Skip may not save the marks' own split of a failed chunk
     (#2700), whatever the quote controls say: "quotes" mode keeps it
@@ -2519,6 +2532,8 @@ def _repair_split_join(parts, pieces, analysis, findings):
 
 def _get_marks_split(chunk, analysis, params):
     """-> the rows that the quote marks give a chunk without the model, or [] when they can't stand."""
+    if is_speech_end_doubtful(analysis):
+        return []
     if params.segmentation == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis)
     elif analysis.get("auto_quote_marks_agree"):
@@ -2545,7 +2560,8 @@ def _get_unasked_marks_split(chunk, analysis, params):
 
     Earlier builds never asked about such a chunk, so its length was never a reason to refuse a book. The cuts still
     don't count it. The forecast sizes the chunk with these rows. The run first asks about its halves."""
-    if get_segment_auto_quote_policy(params) is not True or _does_segment_request_fit(chunk, analysis, params):
+    if (get_segment_auto_quote_policy(params) is not True or is_speech_end_doubtful(analysis)
+            or _does_segment_request_fit(chunk, analysis, params)):
         return []
     return quote_regions_decision(
         params.segmentation, chunk, get_earlier_quote_analysis(chunk, analysis),
