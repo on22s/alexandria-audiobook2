@@ -6,14 +6,17 @@ Keep that configuration in one wrapper so every generation path gets the same
 profile settings, while a call's explicit options still take precedence.
 """
 
+import errno
 import json
 import logging
+import math
 import os
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 import random
 import re
+import stat
 import threading
 import time
 from types import SimpleNamespace
@@ -31,6 +34,32 @@ from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellatio
 
 _ENV_REF = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _OPENAI_API_HOST = "api.openai.com"
+_MAX_JSON_DEPTH = 100
+# No escapes in here: a repeated group costs about 77 bytes of memory for each one.
+_JSON_DEPTH_TOKEN_RE = re.compile(r'"[^"]*(?:"|\Z)|[\[\]{}]')
+
+
+def _is_json_nesting_deeper_than(text, limit=None):
+    """Iteratively test JSON container nesting depth while skipping string literals."""
+    if limit is None:
+        limit = _MAX_JSON_DEPTH
+    depth = 0
+    # Escaped backslashes go first, so that every \" left is an escaped quote.
+    text = text.replace("\\\\", "").replace('\\"', "")
+    for match in _JSON_DEPTH_TOKEN_RE.finditer(text):
+        token = match.group(0)[0]
+        if token in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif token in "]}":
+            if depth > 0:
+                depth -= 1
+    return False
+
+
+def _is_deep_json_document(text):
+    return text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) and _is_json_nesting_deeper_than(text)
 
 
 class MissingAPIKeyError(ValueError):
@@ -84,12 +113,17 @@ def get_reasoning_effort_error(error):
             # Decode strictly before parsing. json.loads(bytes) accepts
             # surrogate bytes that are invalid in UTF-8.
             try:
+                text = raw.decode(json.detect_encoding(raw))
+                if _is_deep_json_document(text):
+                    return None
                 body = json.loads(
-                    raw.decode(json.detect_encoding(raw)),
+                    text,
                     object_pairs_hook=get_unique_json_object,
                 )
             except (UnicodeDecodeError, json.JSONDecodeError):
                 text = raw.decode(charset)
+                if _is_deep_json_document(text):
+                    return None
                 try:
                     body = json.loads(text, object_pairs_hook=get_unique_json_object)
                 except json.JSONDecodeError:
@@ -211,8 +245,11 @@ def _can_read_script_refusal(status, headers):
 
 def _decode_script_json_bytes(raw):
     with suppress(UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
+        text = raw.decode(json.detect_encoding(raw))
+        if _is_json_nesting_deeper_than(text):
+            return None
         return json.loads(
-            raw.decode(json.detect_encoding(raw)),
+            text,
             object_pairs_hook=get_unique_json_object,
         )
     return None
@@ -1260,8 +1297,101 @@ MANUAL_DIR_NAME = "manual_llm"
 # A child that runs with a private ALEXANDRIA_DATA_DIR (the book test, #1920)
 # still asks its manual-transport questions where the page reads and answers them.
 MANUAL_DATA_DIR_ENV = "ALEXANDRIA_MANUAL_LLM_DATA_DIR"
+_MAX_MANUAL_JSON_DEPTH = _MAX_JSON_DEPTH
+_MAX_MANUAL_JSON_BYTES = 64 * 1024 * 1024
 _manual_request_owners = {}
 _manual_request_owners_lock = threading.Lock()
+
+
+class _RejectedManualJsonError(ValueError):
+    """Manual queue JSON exceeded depth, size, or finite-number bounds."""
+
+
+class _IrregularManualFileError(OSError):
+    """A link, pipe or folder stands where a manual queue file belongs."""
+
+
+def _reject_manual_json_constant(value):
+    raise _RejectedManualJsonError(f"Non-finite JSON constant is not allowed: {value}")
+
+
+def _parse_manual_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise _RejectedManualJsonError(f"Non-finite JSON float is not allowed: {value}")
+    return parsed
+
+
+def _parse_manual_json_int(value):
+    try:
+        return int(value)
+    except ValueError as error:
+        raise _RejectedManualJsonError("JSON integer has too many digits") from error
+
+
+def _parse_manual_json_object(pairs):
+    try:
+        return get_unique_json_object(pairs)
+    except ValueError as error:
+        raise _RejectedManualJsonError("Duplicate JSON fields are not allowed") from error
+
+
+def _open_manual_json_nofollow(path, flags):
+    """Open one bounded regular manual-queue file without following leaf symlinks or blocking."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    before = None
+    if not nofollow:
+        before = os.lstat(path)
+        if not stat.S_ISREG(before.st_mode):
+            raise _IrregularManualFileError(errno.EINVAL, "Manual LLM queue file must be a regular file")
+    open_flags = flags | nofollow | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, open_flags)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise _IrregularManualFileError(errno.ELOOP, "Manual LLM queue file must be a regular file") from error
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise _IrregularManualFileError(errno.EINVAL, "Manual LLM queue file must be a regular file")
+        # Cloud, WebDAV and FUSE drives report no file IDs (0): both calls then agree,
+        # and the two regular-file checks are what is left.
+        if before is not None and (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino):
+            raise BlockingIOError(errno.EAGAIN, "Manual LLM queue file changed while opening")
+        if info.st_size > _MAX_MANUAL_JSON_BYTES:
+            raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_manual_json_locked(path):
+    """Read and parse one manual-queue JSON file with bounded depth, size, and finite numbers."""
+    try:
+        with open(path, "r", encoding="utf-8", opener=_open_manual_json_nofollow) as handle:
+            buffer = getattr(handle, "buffer", None)
+            if buffer is not None:
+                raw_bytes = buffer.read(_MAX_MANUAL_JSON_BYTES + 1)
+                if len(raw_bytes) > _MAX_MANUAL_JSON_BYTES:
+                    raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
+                raw = raw_bytes.decode("utf-8")
+            else:
+                raw = handle.read(_MAX_MANUAL_JSON_BYTES + 1)
+                if len(raw.encode("utf-8")) > _MAX_MANUAL_JSON_BYTES:
+                    raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
+        if _is_json_nesting_deeper_than(raw, _MAX_MANUAL_JSON_DEPTH):
+            raise _RejectedManualJsonError("Manual LLM queue file exceeds nesting depth limit")
+        return json.loads(
+            raw,
+            object_pairs_hook=_parse_manual_json_object,
+            parse_float=_parse_manual_json_float,
+            parse_int=_parse_manual_json_int,
+            parse_constant=_reject_manual_json_constant,
+        )
+    except RecursionError as error:
+        raise _RejectedManualJsonError("Manual LLM queue file exceeds recursion limit") from error
 
 
 def manual_llm_dir(data_dir):
@@ -1270,10 +1400,8 @@ def manual_llm_dir(data_dir):
 
 def read_manual_pending_locked(path):
     """Read an occupied slot strictly while the caller holds its file lock."""
-    import json
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            pending = json.load(handle)
+        pending = _read_manual_json_locked(path)
         if not isinstance(pending, dict) or not isinstance(pending.get("id"), str) or not pending["id"]:
             raise ValueError("Invalid manual LLM pending request")
         return pending
@@ -1409,7 +1537,6 @@ class ManualClient:
         pass
 
     def create(self, **kwargs):
-        import json
         import uuid
         from types import SimpleNamespace
         from utils import atomic_json_write, file_lock
@@ -1453,9 +1580,12 @@ class ManualClient:
                 ensure_manual_request_active()
                 with file_lock(self.pending_path):
                     try:
-                        with open(self.response_path, "r", encoding="utf-8") as handle:
-                            response = json.load(handle)
-                    except (FileNotFoundError, ValueError):
+                        response = _read_manual_json_locked(self.response_path)
+                    except (_RejectedManualJsonError, _IrregularManualFileError):
+                        print("Warning: manual LLM response is invalid or exceeds limits; waiting for a valid reply.")
+                        with suppress(FileNotFoundError):
+                            os.remove(self.response_path)
+                    except (FileNotFoundError, BlockingIOError, ValueError):
                         pass
                     else:
                         if not isinstance(response, dict):

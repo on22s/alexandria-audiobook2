@@ -272,6 +272,257 @@ class AdapterTransportTest(unittest.TestCase):
         self.assertEqual([('/lora-adapters','Bearer fixture-private-key')],source_requests)
         self.assertEqual([],target_requests)
 
+    def test_file_url_cannot_read_local_lora_adapters_file(self):
+        import json, tempfile
+        from pathlib import Path
+        from attribution_adapter import served_adapters
+        entries = [{'path': '/m/adapter_mixed.gguf', 'scale': 1.0}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'lora-adapters').write_text(json.dumps(entries), encoding='utf-8')
+            file_url = root.as_uri()
+            localhost_file_url = file_url.replace('file:///', 'file://localhost/', 1)
+            upper_file_url = 'FILE' + file_url[4:]
+            self.assertIsNone(served_adapters(file_url))
+            self.assertIsNone(served_adapters(localhost_file_url))
+            self.assertIsNone(served_adapters(upper_file_url))
+            with self.assertRaises(AdapterError):
+                check_adapter(CFG, file_url, require=True)
+            with self.assertRaises(AdapterError):
+                check_adapter(CFG, localhost_file_url, require=True)
+
+    def test_rejects_non_http_schemes_invalid_hosts_ports_and_control_chars(self):
+        from attribution_adapter import served_adapters
+        invalid_urls = (
+            '',
+            None,
+            123,
+            'file:///tmp/dir',
+            'FILE:///tmp/dir',
+            'ftp://127.0.0.1/v1',
+            'FTP://127.0.0.1:21/v1',
+            'data://text/plain,[]',
+            'data:application/json,[]',
+            'http://',
+            'https://',
+            'http:///v1',
+            'http://:8080/v1',
+            'http:127.0.0.1:8080/v1',
+            'http://127.0.0.1:0/v1',
+            'http://127.0.0.1:99999/v1',
+            'http://127.0.0.1:abc/v1',
+            'http://[::1/v1',
+            'http://user:pass@127.0.0.1:8080/v1',
+            'http://127.0.0.1\\@evil.invalid/v1',
+            'http://127.0.0.1\\evil.invalid/v1',
+            'http://127.0.0.1%0d%0a:8080/v1',
+            'http://127.0.0.1%20:8080/v1',
+            'http://127.0.0.1%3a0/v1',
+            'http://127.0.0.1%3a8080/v1',
+            'http://127.0.0.1%40evil.invalid:8080/v1',
+            'http://127.0.0.1%5cevil.invalid:8080/v1',
+            'http://127.0.0.1:8080\r\n/v1',
+            'http://127.0.0.1:8080/v1\nX-Injected: 1',
+            'http://127.0.0.1:8080\t/v1',
+            'http://127.0.0.1:8080/\x00v1',
+            'http://127.0.0.1:8080/\x07v1',
+            'http://127.0.0.1:8080/\x7fv1',
+            'http://127.0.0.1:8080/\x9fv1',
+            'http://127.0.0.1:8080/v1\u00a0',
+            'http://bad host:8080/v1',
+            ' http://127.0.0.1:8080/v1',
+            'http://127.0.0.1:8080/v1 ',
+        )
+        with patch('urllib.request.build_opener') as build_opener:
+            for bad_url in invalid_urls:
+                with self.subTest(bad_url=bad_url):
+                    self.assertIsNone(served_adapters(bad_url))
+        build_opener.assert_not_called()
+        self.assertIsNone(served_adapters('http://127.0.0.1%0d%0a:8080/v1'))
+        self.assertFalse(check_adapter(CFG, 'http://127.0.0.1%0d%0a:8080/v1')[0])
+
+    def test_strips_trailing_v1_only_on_path_and_normalizes_uppercase_scheme(self):
+        import io, json
+        from attribution_adapter import served_adapters
+        entries = [{'path': '/m/adapter_mixed.gguf', 'scale': 1.0}]
+        cases = (
+            ('http://v1.example.com:8080', 'http://v1.example.com:8080/lora-adapters'),
+            ('http://v1.example.com:8080/v1', 'http://v1.example.com:8080/lora-adapters'),
+            ('http://v1.example.com:8080/v1/', 'http://v1.example.com:8080/lora-adapters'),
+            ('http://127.0.0.1:8080/api/v1', 'http://127.0.0.1:8080/api/lora-adapters'),
+            ('http://127.0.0.1:8080/api/v1/', 'http://127.0.0.1:8080/api/lora-adapters'),
+            ('http://127.0.0.1:8080/myv1', 'http://127.0.0.1:8080/myv1/lora-adapters'),
+            ('http://127.0.0.1:8080/v1/extra', 'http://127.0.0.1:8080/v1/extra/lora-adapters'),
+            ('HTTP://v1.example.com:8080/v1', 'http://v1.example.com:8080/lora-adapters'),
+            ('HTTPS://v1.example.com:8443/v1/?q=1#frag', 'https://v1.example.com:8443/lora-adapters'),
+            ('http://[::1]:8080/v1', 'http://[::1]:8080/lora-adapters'),
+        )
+        class _Resp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+        seen = []
+        class _Opener:
+            def open(self, request, timeout=None):
+                seen.append(request.full_url)
+                return _Resp(json.dumps(entries).encode())
+        for base_url, expected_url in cases:
+            with self.subTest(base_url=base_url):
+                seen.clear()
+                with patch('urllib.request.build_opener', return_value=_Opener()):
+                    self.assertEqual(entries, served_adapters(base_url))
+                self.assertEqual([expected_url], seen)
+
+    def test_redirect_handler_rejects_unsafe_targets_and_allows_valid_same_origin_http(self):
+        import json, tempfile, threading, urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from pathlib import Path
+        from attribution_adapter import _AdapterRedirectHandler, served_adapters
+        entries = [{'path': '/m/adapter_mixed.gguf', 'scale': 1.0}]
+        with tempfile.TemporaryDirectory() as tmp:
+            local_file = Path(tmp) / 'lora-adapters'
+            local_file.write_text(json.dumps(entries), encoding='utf-8')
+            file_target = local_file.as_uri()
+
+            handler = _AdapterRedirectHandler()
+            req = urllib.request.Request('http://127.0.0.1:8080/lora-adapters')
+            auth_req = urllib.request.Request(
+                'http://127.0.0.1:8080/lora-adapters',
+                headers={'Authorization': 'Bearer fixture-key'},
+            )
+            unsafe_targets = (
+                file_target,
+                file_target.replace('file:///', 'file://localhost/', 1),
+                'FILE' + file_target[4:],
+                'ftp://127.0.0.1/lora-adapters',
+                'data:application/json,[]',
+                'http:///lora-adapters',
+                'http://127.0.0.1:0/lora-adapters',
+                'http://127.0.0.1:99999/lora-adapters',
+                'http://127.0.0.1:abc/lora-adapters',
+                'http://127.0.0.1:8080/lora\r\n',
+                'http://127.0.0.1:8080/lora\t',
+                'http://bad host/lora-adapters',
+            )
+            unsafe_targets = unsafe_targets + (
+                'http://127.0.0.1%0d%0a:8080/lora-adapters',
+                'http://127.0.0.1%3a8080/lora-adapters',
+            )
+            for target in unsafe_targets:
+                with self.subTest(direct_target=target):
+                    self.assertIsNone(handler.redirect_request(req, None, 302, 'Found', {}, target))
+                    self.assertIsNone(handler.redirect_request(auth_req, None, 302, 'Found', {}, target))
+            invalid_source_req = urllib.request.Request(
+                'file:///tmp/lora-adapters',
+                headers={'Authorization': 'Bearer fixture-key'},
+            )
+            self.assertIsNone(handler.redirect_request(
+                invalid_source_req, None, 302, 'Found', {}, 'http://127.0.0.1:8080/alt'))
+            https_req = urllib.request.Request(
+                'https://example.com/lora-adapters',
+                headers={'Authorization': 'Bearer fixture-key'},
+            )
+            same_https = handler.redirect_request(
+                https_req, None, 302, 'Found', {}, 'https://EXAMPLE.COM:443/alt?q=1')
+            self.assertIsNotNone(same_https)
+            self.assertEqual('https://EXAMPLE.COM:443/alt?q=1', same_https.full_url)
+            self.assertEqual('Bearer fixture-key', same_https.get_header('Authorization'))
+
+            for location in (
+                file_target,
+                'ftp://127.0.0.1:21/lora-adapters',
+                'data:application/json,[]',
+                'http:///lora-adapters',
+                'http://127.0.0.1:0/lora-adapters',
+                'http://127.0.0.1:99999/lora-adapters',
+                'http://127.0.0.1%0d%0a:8080/lora-adapters',
+            ):
+                with self.subTest(http_redirect=location):
+                    source, _ = self.start_server(b'', redirect=location)
+                    self.assertIsNone(served_adapters(source))
+                    self.assertIsNone(served_adapters(source, api_key='fixture-key'))
+
+        body = json.dumps(entries).encode()
+        requests = []
+
+        class SameOriginHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get('Authorization')))
+                if self.path == '/lora-adapters':
+                    self.send_response(302)
+                    self.send_header('Location', f'HTTP://127.0.0.1:{self.server.server_port}/alt/lora-adapters')
+                    self.end_headers()
+                    return
+                if self.path == '/alt/lora-adapters':
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), SameOriginHandler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        def close():
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.addCleanup(close)
+        self.assertEqual(entries, served_adapters(f'http://127.0.0.1:{server.server_port}/v1', api_key='fixture-key'))
+        self.assertEqual([('/lora-adapters', 'Bearer fixture-key'),
+                          ('/alt/lora-adapters', 'Bearer fixture-key')], requests)
+
+    def test_valid_local_http_parity_for_v1_trailing_slash_prefix_and_uppercase_scheme(self):
+        import json, threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from attribution_adapter import served_adapters
+        entries = [{'path': '/m/adapter_mixed.gguf', 'scale': 1.0}]
+        body = json.dumps(entries).encode()
+        seen_paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen_paths.append(self.path)
+                if self.path in ('/lora-adapters', '/api/lora-adapters'):
+                    self.send_response(200)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        def close():
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.addCleanup(close)
+
+        port = server.server_port
+        cases = (
+            (f'http://127.0.0.1:{port}', '/lora-adapters'),
+            (f'http://127.0.0.1:{port}/v1', '/lora-adapters'),
+            (f'http://127.0.0.1:{port}/v1/', '/lora-adapters'),
+            (f'HTTP://127.0.0.1:{port}/v1', '/lora-adapters'),
+            (f'http://127.0.0.1:{port}/v1?q=1#frag', '/lora-adapters'),
+            (f'http://127.0.0.1:{port}/api/v1', '/api/lora-adapters'),
+        )
+        for base_url, expected_path in cases:
+            with self.subTest(base_url=base_url):
+                seen_paths.clear()
+                self.assertEqual(entries, served_adapters(base_url))
+                self.assertEqual([expected_path], seen_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

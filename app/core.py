@@ -6,6 +6,7 @@ import functools
 import logging
 import math
 import os
+from pathlib import PureWindowsPath
 import queue
 import re
 import signal
@@ -718,14 +719,28 @@ _VOICELAB_FORBIDDEN_DIRS = [
 ]
 
 
+def _get_safe_voicelab_path_label(path: str, fallback: str) -> str:
+    """Return a path's safe display basename without parent directories or drive roots."""
+    raw = str(path or "").strip()
+    if not raw:
+        return fallback
+    name = PureWindowsPath(raw).name
+    name = PureWindowsPath(name).name.strip()
+    if not name or name in (".", "..") or "/" in name or "\\" in name or re.match(r"^[A-Za-z]:", name):
+        return fallback
+    safe = get_safe_file_name(name)
+    return fallback if safe == "<redacted>" else safe
+
+
 def _validate_voicelab_path(path: str, what: str) -> None:
     """Raise HTTPException 400 if `path` resolves inside a directory this app
     writes uploaded/generated content into - see _VOICELAB_FORBIDDEN_DIRS."""
     for forbidden in _VOICELAB_FORBIDDEN_DIRS:
         if is_path_inside(path, forbidden):
+            directory_label = _get_safe_voicelab_path_label(forbidden, "a restricted app directory")
             raise HTTPException(
                 status_code=400,
-                detail=f"{what} cannot be inside {forbidden} - that directory holds "
+                detail=f"{what} cannot be inside {directory_label} - that directory holds "
                        f"uploaded/generated content, not trusted pipeline code.")
 
 

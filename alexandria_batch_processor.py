@@ -284,9 +284,11 @@ def save_batch_receipt(path, data):
 
 def get_output_name(audio_file):
     """Keep dataset names distinct for same-stem audio at different paths."""
+    # Local import keeps build_test_corpus.sh's AST-extracted get_output_name self-contained.
+    from alexandria_run_manifest import bound_zip_output_path
     audio_path = Path(audio_file)
     source_id = hashlib.sha256(os.fsencode(os.path.realpath(audio_path))).hexdigest()[:12]
-    return f"alexandria_dataset_{audio_path.stem}_{source_id}.zip"
+    return bound_zip_output_path(f"alexandria_dataset_{audio_path.stem}_{source_id}.zip")
 
 
 def _get_source_metadata(path):

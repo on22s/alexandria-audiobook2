@@ -306,6 +306,116 @@ class AmbiguousQuoteTests(unittest.TestCase):
                     result = tp.validate_segment_for_params(source, reply, params, quote_analysis=analysis)
                     self.assertEqual(expected, result["passed"], result["findings"])
 
+    def _assert_inner_term_blocked(self, source, expected, merged=None):
+        analysis = pq.analyze_outer_quote_regions(source)
+        self.assertNotIn("inner_quote_terms", analysis)
+        self.assertEqual(expected, analysis["regions"])
+        self.assertEqual((expected, "quote_forced"), tp.quote_regions_decision("quotes", source, analysis))
+        self.assert_deferred(source)
+        if merged is not None:
+            params = tp.LLMGenParams(segmentation="auto")
+            self.assertTrue(tp.validate_segment_for_params(source, expected, params, quote_analysis=analysis)["passed"])
+            self.assertFalse(tp.validate_segment_for_params(source, merged, params, quote_analysis=analysis)["passed"])
+
+    def test_inner_term_branch_keeps_same_paragraph_name_title_in_speech(self):
+        # Positive control (#3082): every guard in the #3017 inner-term branch holds.
+        params = tp.LLMGenParams(segmentation="auto")
+        for lead, name in (("Then ", "Big Wojna"), ("Then—", "Big Wojna"),
+                           ("Then ", "Émile"), ("Then ", "Old Man River")):
+            source = f"„{lead}“{name} “Home.” Ma said."
+            with self.subTest(source=source):
+                first = source.index("“")
+                second = source.index("“", first + 1)
+                analysis = pq.analyze_outer_quote_regions(source)
+                expected = rows(f"{lead}“{name} “Home.", "Ma said.")
+                self.assertEqual([(first, second + 1)], analysis.get("inner_quote_terms"))
+                self.assertEqual(expected, analysis["regions"])
+                self.assertEqual((expected, "quote_forced"), tp.quote_regions_decision("quotes", source, analysis))
+                self.assert_deferred(source)
+                self.assertTrue(
+                    tp.validate_segment_for_params(source, expected, params, quote_analysis=analysis)["passed"])
+                split_reply = rows(lead.strip(), name, "Home.", "Ma said.")
+                self.assertFalse(
+                    tp.validate_segment_for_params(source, split_reply, params, quote_analysis=analysis)["passed"])
+
+    def test_inner_term_branch_requires_opener_shaped_second_left_quote(self):
+        # Guard 1 (#3082): after is not None, text[after] == "“", _is_straight_opener_shaped(text, after).
+        self._assert_inner_term_blocked("„Then “Big Wojna.", rows("Then", "Big Wojna."))
+        for source, merged in (
+                ("„Then “Big Wojna 「Home.” Ma said.", rows("Then “Big Wojna 「Home.", "Ma said.")),
+                ("„Then “Big Wojna“Home.” Ma said.", rows("Then “Big Wojna“Home.", "Ma said.")),
+                ("„Then “Big Wojna “ Home.” Ma said.", rows("Then “Big Wojna “ Home.", "Ma said."))):
+            with self.subTest(source=source):
+                self._assert_inner_term_blocked(source, rows("Then", "Big Wojna", "Home.", "Ma said."), merged)
+
+    def test_inner_term_branch_requires_right_double_quote_closer(self):
+        # Guard 2 (#3082): close := next_quote_after(after) exists and text[close] == "”".
+        for source, expected, merged in (
+                ("„Then “Big Wojna “Home. Ma said.", rows("Then", "Big Wojna", "Home. Ma said."),
+                 rows("Then “Big Wojna “Home. Ma said.")),
+                ("„Then “Big Wojna “Home.“ Ma said.", rows("Then", "Big Wojna", "Home. Ma said."),
+                 rows("Then “Big Wojna “Home.", "Ma said.")),
+                ('„Then “Big Wojna “Home." Ma said.', rows("Then", "Big Wojna", "Home.", "Ma said."),
+                 rows("Then “Big Wojna “Home.", "Ma said."))):
+            with self.subTest(source=source):
+                self._assert_inner_term_blocked(source, expected, merged)
+
+    def test_inner_term_branch_stops_at_paragraph_break(self):
+        # Guard 3 (#3082): close < paragraph_end_after(index + 1), both before after and before close.
+        for source, expected, merged in (
+                ("„Then “Big Wojna\n\n“Home.” Ma said.", rows("Then", "Big Wojna", "Home.", "Ma said."),
+                 rows("Then “Big Wojna\n\n“Home.", "Ma said.")),
+                ("„Then “Big Wojna “Home.\n\nEnd.” Ma said.",
+                 rows("Then", "Big Wojna", "Home.") + rows("End.", "Ma said."),
+                 rows("Then “Big Wojna “Home.\n\nEnd.", "Ma said."))):
+            with self.subTest(source=source):
+                self._assert_inner_term_blocked(source, expected, merged)
+
+    def test_inner_term_branch_rejects_colon_cue_and_non_name_lead(self):
+        # Guards 4a & 4b (#3082): ASCII/full-width colon cues and non-name leads stay outside speech.
+        for lead in ("Big Wojna: ", "Big Wojna： ", "Big Wojna:", "we read ", "The ", "Big, Wojna "):
+            source = f"„Then “{lead}“Home.” Ma said."
+            with self.subTest(source=source):
+                self._assert_inner_term_blocked(
+                    source, rows("Then", lead.strip(), "Home.", "Ma said."),
+                    rows(f"Then “{lead}“Home.", "Ma said."))
+        self._assert_inner_term_blocked(
+            "„Hallo “sagte er “Nein.”", rows("Hallo", "sagte er", "Nein."), rows("Hallo “sagte er “Nein."))
+
+    def test_inner_term_outer_and_flush_guards(self):
+        # Outer guard (#3082): depth == 1, index in german_closes, next char isalnum, opener-shaped index.
+        for source, label in (("„Then “??? “Home.” Ma said.", "???"),
+                              ("„Then“Big Wojna “Home.” Ma said.", "Big Wojna")):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source)
+                expected = [{"type": "SPOKEN", "text": "Then"},
+                            {"type": "SPOKEN", "text": "Home.", "source_label": label},
+                            {"type": "NARRATOR", "text": "Ma said."}]
+                self.assertNotIn("inner_quote_terms", analysis)
+                self.assertEqual(expected, analysis["regions"])
+                self.assertEqual((expected, "quote_presegmented"), tp.quote_regions_decision("auto", source, analysis))
+        nested = pq.analyze_outer_quote_regions("«We said „Then “Big Wojna “Home.” Ma said.»")
+        self.assertNotIn("inner_quote_terms", nested)
+        self.assertFalse(nested.get("unverified_quote_split"))
+        self.assertEqual(rows("We said Then Big Wojna Home. Ma said."), nested["regions"])
+        digit_skip = pq.analyze_outer_quote_regions("„It is 6“” “Big Wojna “Home.” Ma said.")
+        self.assertNotIn("inner_quote_terms", digit_skip)
+        self.assertEqual([{"type": "SPOKEN", "text": "It is 6"},
+                          {"type": "SPOKEN", "text": "Home.", "source_label": "Big Wojna"},
+                          {"type": "NARRATOR", "text": "Ma said."}], digit_skip["regions"])
+        # Flush guard (#3017, pass_quality.py:2590): doubtful_close blocks only its own unseparated run.
+        self.assertEqual("Big Wojna",
+                         pq.analyze_outer_quote_regions("Big Wojna “Home.” Ma said.")["regions"][0].get("source_label"))
+        for sep in ("\n\n", "\u2029"):
+            with self.subTest(sep=sep):
+                self.assertEqual(
+                    "Big Wojna",
+                    pq.analyze_outer_quote_regions(
+                        f"„Then “First{sep}Big Wojna “Home.” Ma said.")["regions"][2].get("source_label"))
+        later = pq.analyze_outer_quote_regions('„Then “Big Wojna "Home." Ada “Next.” Jo said.')["regions"]
+        self.assertNotIn("source_label", later[2])
+        self.assertEqual("Ada", later[3].get("source_label"))
+
     def test_an_unpunctuated_tag_ends_the_low_quote_continuation(self):
         self.assert_deferred("„That is all he said.\n\n„Then we slept,” he said.")
         self.assert_deferred("„I know what he said.\n\n„Then we slept,” he said.")

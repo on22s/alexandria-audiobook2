@@ -1,6 +1,7 @@
 """Actual channel PCM, prefix bounds, staging lifecycle and run identity."""
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -12,11 +13,13 @@ import wave
 import numpy as np
 import soundfile as sf
 
+import audio_channel_staging
 from audio_channel_preview import render_audio_channel_preview, _PREVIEW_SLOTS
-from audio_channel_staging import AudioChannelStaging, STAGE_SECONDS
+from audio_channel_staging import AudioChannelStaging, MAX_STAGES, STAGE_SECONDS
 from audio_channels import get_validated_audio_channel_filter
 import voice_reference_import as reference
 from tests.test_preparer_run_state import preparer
+from tests.test_support import create_test_symlink_or_skip
 from alexandria_run_manifest import get_run_identity
 
 
@@ -315,3 +318,496 @@ class AudioChannelTests(unittest.TestCase):
         with patch.object(voice_design, 'get_audio_channel_staging', return_value=store), \
                 patch.object(store, 'ensure_stage_metadata', side_effect=delayed):
             asyncio.run(run())
+
+
+class AudioChannelStagingSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def _make_wav_bytes(self):
+        rate = 24000
+        t = np.arange(rate // 4) / rate
+        left = .25 * np.sin(2 * np.pi * 317 * t)
+        right = .25 * np.sin(2 * np.pi * 997 * t)
+        buf = io.BytesIO()
+        sf.write(buf, np.column_stack((left, right)), rate, format='WAV', subtype='PCM_16')
+        return buf.getvalue()
+
+    def test_valid_stage_roundtrip_preserves_metadata_and_bytes(self):
+        store = AudioChannelStaging(self.root)
+        token, path = store.create_stage('sample.WAV', 'clone')
+        payload = b'RIFF-synthetic-audio'
+        path.write_bytes(payload)
+
+        with store.open_stage(token, 'clone') as (opened_path, metadata):
+            self.assertEqual(path, opened_path)
+            self.assertEqual('sample.WAV', metadata['filename'])
+            self.assertEqual('clone', metadata['purpose'])
+            self.assertIsInstance(metadata['created'], float)
+
+        ensured = store.ensure_stage_metadata(token, 'clone')
+        self.assertEqual('sample.WAV', ensured['filename'])
+
+        copied = self.root / 'copied.wav'
+        copy_meta = store.copy_stage(token, copied, 'clone')
+        self.assertEqual('sample.WAV', copy_meta['filename'])
+        self.assertEqual(payload, copied.read_bytes())
+
+        moved = self.root / 'moved.wav'
+        move_meta = store.move_stage(token, moved, 'clone')
+        self.assertEqual('sample.WAV', move_meta['filename'])
+        self.assertEqual(payload, moved.read_bytes())
+        self.assertFalse(path.exists())
+
+        store.remove_stage(token)
+        self.assertFalse(store.get_directory(token).exists())
+
+    def test_open_stage_rejects_corrupt_metadata_without_leaking_paths(self):
+        store = AudioChannelStaging(self.root)
+        token, path = store.create_stage('clip.wav', 'clone')
+        path.write_bytes(b'RIFF-synthetic')
+        meta_path = store.get_directory(token) / 'metadata.json'
+        now = time.time()
+
+        bad_payloads = [
+            ('empty_object', b'{}'),
+            ('array_json', b'[]'),
+            ('null_json', b'null'),
+            ('string_json', b'"clone"'),
+            ('truncated_json', b'{"filename":'),
+            ('invalid_utf8', b'\xff\xfe\xfd'),
+            ('depth_1500_array', ('[' * 1500 + '0' + ']' * 1500).encode('utf-8')),
+            ('depth_1500_object', ('{"a":' * 1500 + '0' + '}' * 1500).encode('utf-8')),
+            ('bad_created_str', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': 'nope'}).encode('utf-8')),
+            ('bad_created_none', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': None}).encode('utf-8')),
+            ('bad_created_bool_true', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': True}).encode('utf-8')),
+            ('bad_created_bool_false', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': False}).encode('utf-8')),
+            ('bad_created_nan', b'{"filename": "clip.wav", "purpose": "clone", "created": NaN}'),
+            ('bad_created_inf', b'{"filename": "clip.wav", "purpose": "clone", "created": Infinity}'),
+            ('bad_created_neg_inf', b'{"filename": "clip.wav", "purpose": "clone", "created": -Infinity}'),
+            ('bad_created_1e309', b'{"filename": "clip.wav", "purpose": "clone", "created": 1e309}'),
+            ('bad_created_neg_1e309', b'{"filename": "clip.wav", "purpose": "clone", "created": -1e309}'),
+            ('bad_created_neg', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': -1}).encode('utf-8')),
+            ('bad_created_far_future', json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': 1e308}).encode('utf-8')),
+            ('bad_extra_nan', ('{"filename": "clip.wav", "purpose": "clone", "created": ' + str(now) + ', "extra": NaN}').encode('utf-8')),
+            ('bad_created_huge_int', ('{"filename": "clip.wav", "purpose": "clone", "created": 1' + '0' * 400 + '}').encode('utf-8')),
+            ('empty_filename', json.dumps({'filename': '', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('whitespace_filename', json.dumps({'filename': '   ', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('non_str_filename', json.dumps({'filename': 123, 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('slash_filename', json.dumps({'filename': '../escape.wav', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('backslash_filename', json.dumps({'filename': 'dir\\escape.wav', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('nul_filename', json.dumps({'filename': 'bad\x00.wav', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('dot_filename', json.dumps({'filename': '.', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('dotdot_filename', json.dumps({'filename': '..', 'purpose': 'clone', 'created': now}).encode('utf-8')),
+            ('surrogate_stem_filename', ('{"filename": "cl\\ud800ip.wav", "purpose": "clone", "created": ' + str(now) + '}').encode('utf-8')),
+            ('surrogate_suffix_filename', ('{"filename": "clip.\\ud800wav", "purpose": "clone", "created": ' + str(now) + '}').encode('utf-8')),
+            ('bad_purpose_type', json.dumps({'filename': 'clip.wav', 'purpose': 42, 'created': now}).encode('utf-8')),
+            ('bad_purpose_value', json.dumps({'filename': 'clip.wav', 'purpose': 'other', 'created': now}).encode('utf-8')),
+            ('oversized_metadata', b' ' * (getattr(audio_channel_staging, 'MAX_METADATA_BYTES', 64 * 1024) + 1) + b'{}'),
+        ]
+
+        for label, raw in bad_payloads:
+            with self.subTest(case=label):
+                meta_path.write_bytes(raw)
+                with self.assertRaises(ValueError) as raised:
+                    with store.open_stage(token, 'clone'):
+                        self.fail('corrupt metadata must not open')
+                self.assertIs(type(raised.exception), ValueError)
+                message = str(raised.exception)
+                self.assertNotIn(str(self.root), message)
+                self.assertNotIn('metadata.json', message)
+                if label in ('dot_filename', 'bad_created_neg', 'bad_created_far_future', 'surrogate_stem_filename', 'surrogate_suffix_filename', 'bad_extra_nan', 'bad_created_1e309', 'bad_created_neg_1e309'):
+                    expected_msg = getattr(
+                        audio_channel_staging,
+                        '_CORRUPT_METADATA_ERROR',
+                        'Audio preview metadata is corrupt or missing. Select the file again.',
+                    )
+                    self.assertEqual(expected_msg, message)
+
+        if hasattr(audio_channel_staging, '_parse_metadata_bytes'):
+            with self.subTest(case='parse_metadata_bytes_rejects_overflow_inf'):
+                with self.assertRaises(ValueError):
+                    audio_channel_staging._parse_metadata_bytes(
+                        b'{"filename": "clip.wav", "purpose": "clone", "created": 1e309}'
+                    )
+
+        with self.subTest(case='bad_purpose_with_purpose_none'):
+            meta_path.write_bytes(json.dumps({'filename': 'clip.wav', 'purpose': 'other', 'created': now}).encode('utf-8'))
+            with self.assertRaises(ValueError):
+                with store.open_stage(token):
+                    self.fail('invalid purpose must not open even when purpose=None')
+
+        with self.subTest(case='ensure_copy_move_on_corrupt'):
+            meta_path.write_bytes(b'{}')
+            for call in (
+                lambda: store.ensure_stage_metadata(token, 'clone'),
+                lambda: store.copy_stage(token, self.root / 'out.wav', 'clone'),
+                lambda: store.move_stage(token, self.root / 'out.wav', 'clone'),
+            ):
+                with self.assertRaises(ValueError) as raised:
+                    call()
+                self.assertNotIn(str(self.root), str(raised.exception))
+
+        with self.subTest(case='missing_metadata'):
+            meta_path.unlink()
+            with self.assertRaises(ValueError) as raised:
+                with store.open_stage(token, 'clone'):
+                    self.fail('missing metadata must not open')
+            self.assertNotIn(str(self.root), str(raised.exception))
+
+        with self.subTest(case='directory_metadata'):
+            meta_path.mkdir()
+            with self.assertRaises(ValueError) as raised:
+                with store.open_stage(token, 'clone'):
+                    self.fail('directory metadata.json must not open')
+            self.assertNotIn(str(self.root), str(raised.exception))
+
+    def test_open_stage_and_remove_stage_reject_symlinks_and_non_regular_files(self):
+        store = AudioChannelStaging(self.root)
+        outside = self.root / 'outside'
+        outside.mkdir()
+        outside_meta = outside / 'metadata.json'
+        outside_meta.write_text(
+            json.dumps({'filename': 'clip.wav', 'purpose': 'clone', 'created': time.time()}),
+            encoding='utf-8',
+        )
+        outside_audio = outside / 'source.wav'
+        outside_audio.write_bytes(b'OUTSIDE-SECRET')
+
+        dir_fd_modes = [False]
+        if getattr(audio_channel_staging, '_USE_DIR_FD', False):
+            dir_fd_modes.insert(0, True)
+
+        for use_dir_fd in dir_fd_modes:
+            with self.subTest(use_dir_fd=use_dir_fd), patch.object(
+                audio_channel_staging, '_USE_DIR_FD', use_dir_fd, create=True
+            ):
+                token, path = store.create_stage('clip.wav', 'clone')
+                path.write_bytes(b'RIFF-local')
+                stage_dir = store.get_directory(token)
+                meta_path = stage_dir / 'metadata.json'
+
+                # Symlinked metadata.json must be refused.
+                original_meta = meta_path.read_bytes()
+                meta_path.unlink()
+                create_test_symlink_or_skip(meta_path, outside_meta)
+                with self.assertRaises(ValueError) as raised:
+                    with store.open_stage(token, 'clone'):
+                        self.fail('symlinked metadata.json must not open')
+                self.assertNotIn(str(self.root), str(raised.exception))
+
+                # Symlinked source.wav must be refused.
+                meta_path.unlink()
+                meta_path.write_bytes(original_meta)
+                path.unlink()
+                create_test_symlink_or_skip(path, outside_audio)
+                with self.assertRaises(ValueError) as raised:
+                    with store.open_stage(token, 'clone'):
+                        self.fail('symlinked source file must not open')
+                self.assertNotIn(str(self.root), str(raised.exception))
+
+                # Directory in place of source.wav must be refused.
+                path.unlink()
+                path.mkdir()
+                with self.assertRaises(ValueError):
+                    with store.open_stage(token, 'clone'):
+                        self.fail('directory source file must not open')
+                store.remove_stage(token)
+
+                # Symlinked stage directory must be refused by open_stage and remove_stage.
+                symlink_token = 'a' * 32
+                symlink_dir = store.get_directory(symlink_token)
+                if symlink_dir.is_symlink():
+                    symlink_dir.unlink()
+                create_test_symlink_or_skip(symlink_dir, outside, target_is_directory=True)
+                with self.assertRaises(ValueError) as raised:
+                    with store.open_stage(symlink_token, 'clone'):
+                        self.fail('symlinked stage dir must not open')
+                self.assertNotIn(str(self.root), str(raised.exception))
+                with self.assertRaises(ValueError):
+                    store.remove_stage(symlink_token)
+                self.assertTrue(outside_audio.exists())
+                symlink_dir.unlink()
+
+                # Regular file in place of a stage directory must be refused by remove_stage.
+                reg_token = 'c' * 32
+                reg_stage = store.get_directory(reg_token)
+                reg_stage.write_text('not a directory', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    store.remove_stage(reg_token)
+                self.assertTrue(reg_stage.exists())
+                reg_stage.unlink()
+
+                # FIFO in place of metadata.json must fail without blocking, even when readable data is buffered.
+                if hasattr(os, 'mkfifo'):
+                    import signal
+                    if hasattr(signal, 'SIGALRM'):
+                        fifo_token, fifo_path = store.create_stage('fifo.wav', 'clone')
+                        fifo_path.write_bytes(b'RIFF-fifo')
+                        fifo_meta = store.get_directory(fifo_token) / 'metadata.json'
+                        fifo_meta.unlink()
+                        os.mkfifo(fifo_meta)
+
+                        class _FifoBlocked(BaseException):
+                            pass
+
+                        def _on_alarm(_signum, _frame):
+                            raise _FifoBlocked('opening FIFO metadata blocked')
+
+                        prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+                        signal.alarm(2)
+                        try:
+                            with self.assertRaises(ValueError):
+                                with store.open_stage(fifo_token, 'clone'):
+                                    self.fail('FIFO metadata.json must not open')
+                            fifo_fd = os.open(fifo_meta, os.O_RDWR | os.O_NONBLOCK)
+                            try:
+                                os.write(
+                                    fifo_fd,
+                                    json.dumps(
+                                        {'filename': 'fifo.wav', 'purpose': 'clone', 'created': time.time()}
+                                    ).encode('utf-8'),
+                                )
+                                with self.assertRaises(ValueError):
+                                    with store.open_stage(fifo_token, 'clone'):
+                                        self.fail('buffered FIFO metadata.json must not open')
+                            finally:
+                                os.close(fifo_fd)
+                        finally:
+                            signal.alarm(0)
+                            signal.signal(signal.SIGALRM, prev_handler)
+                        store.remove_stage(fifo_token)
+
+        # Symlinked staging root itself must be refused even when target holds matching stage token.
+        target_stage = outside / ('b' * 32)
+        target_stage.mkdir()
+        (target_stage / 'metadata.json').write_bytes(outside_meta.read_bytes())
+        (target_stage / 'source.wav').write_bytes(b'OUTSIDE-TARGET')
+        linked_parent = self.root / 'linked_parent'
+        linked_parent.mkdir()
+        linked_store = AudioChannelStaging(linked_parent)
+        create_test_symlink_or_skip(linked_store.root, outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            linked_store.create_stage('clip.wav', 'clone')
+        with self.assertRaises(ValueError):
+            with linked_store.open_stage('b' * 32, 'clone'):
+                self.fail('symlinked root must not open')
+        linked_store.remove_stage('b' * 32)
+        self.assertTrue((target_stage / 'source.wav').exists())
+        self.assertTrue(outside_audio.exists())
+
+    def test_create_stage_writes_metadata_atomically_and_cleans_up_failed_writes(self):
+        store = AudioChannelStaging(self.root)
+
+        def stage_dirs():
+            return [p for p in store.root.iterdir() if p.is_dir()]
+
+        # Atomic publication uses a sibling temp file, fsync, and os.replace.
+        replaces = []
+        fsync_calls = []
+        real_replace = os.replace
+        real_fsync = os.fsync
+
+        def spy_replace(src, dst):
+            replaces.append((Path(src), Path(dst)))
+            return real_replace(src, dst)
+
+        def spy_fsync(fd):
+            fsync_calls.append(fd)
+            return real_fsync(fd)
+
+        with patch('utils.os.replace', side_effect=spy_replace), patch('utils.os.fsync', side_effect=spy_fsync):
+            token, _ = store.create_stage('clip.wav', 'clone')
+        stage_dir = store.get_directory(token)
+        self.assertEqual(1, len(replaces))
+        src_path, dst_path = replaces[0]
+        self.assertEqual(stage_dir / 'metadata.json', dst_path)
+        self.assertEqual(stage_dir, src_path.parent)
+        self.assertNotEqual(src_path, dst_path)
+        self.assertFalse(src_path.exists())
+        self.assertGreaterEqual(len(fsync_calls), 1)
+        store.remove_stage(token)
+        self.assertEqual([], stage_dirs())
+
+        # Failing json.dumps cleans up the new directory and does not exhaust MAX_STAGES.
+        with patch('json.dumps', side_effect=OSError('disk full')):
+            for _ in range(MAX_STAGES + 2):
+                with self.assertRaises(OSError):
+                    store.create_stage('clip.wav', 'clone')
+        self.assertEqual([], stage_dirs())
+
+        # Failing os.fsync cleans up the directory and temp file.
+        with patch('utils.os.fsync', side_effect=OSError('fsync failed')):
+            with self.assertRaises(OSError):
+                store.create_stage('clip.wav', 'clone')
+        self.assertEqual([], stage_dirs())
+
+        # Failing os.replace cleans up the directory and temp file.
+        with patch('utils.os.replace', side_effect=OSError('replace failed')):
+            with self.assertRaises(OSError):
+                store.create_stage('clip.wav', 'clone')
+        self.assertEqual([], stage_dirs())
+
+        # Cross-device rename (EXDEV) must fail instead of falling back to non-atomic copy.
+        import errno
+        with patch('utils.os.replace', side_effect=OSError(errno.EXDEV, 'cross-device link')):
+            with self.assertRaises(OSError):
+                store.create_stage('clip.wav', 'clone')
+        self.assertEqual([], stage_dirs())
+
+        # Invalid filenames fail before creating any directory.
+        oversized_name = 'a' * getattr(audio_channel_staging, 'MAX_METADATA_BYTES', 64 * 1024) + '.wav'
+        for bad_name in ('', '   ', '.', '..', 'a\x00.wav', 'dir\\clip.wav', 'clip\ud800.wav', oversized_name, None):
+            with self.subTest(filename=repr(bad_name)[:40]), self.assertRaises(ValueError) as raised:
+                store.create_stage(bad_name, 'clone')
+            self.assertIs(type(raised.exception), ValueError)
+        self.assertEqual([], stage_dirs())
+
+        # All MAX_STAGES slots remain usable after failed writes.
+        created = []
+        for idx in range(MAX_STAGES):
+            tok, _ = store.create_stage(f'ok_{idx}.wav', 'clone')
+            created.append(tok)
+        self.assertEqual(MAX_STAGES, len(stage_dirs()))
+        with self.assertRaisesRegex(ValueError, 'Too many pending audio uploads'):
+            store.create_stage('overflow.wav', 'clone')
+        for tok in created:
+            store.remove_stage(tok)
+
+    def test_remove_expired_tolerates_corrupt_siblings_and_prunes_stale_entries(self):
+        store = AudioChannelStaging(self.root)
+        outside = self.root / 'outside_old'
+        outside.mkdir()
+        keep_file = outside / 'keep.txt'
+        keep_file.write_text('keep', encoding='utf-8')
+        old_time = time.time() - STAGE_SECONDS - 60
+        os.utime(outside, (old_time, old_time))
+
+        corrupt_tokens = []
+        for payload in (
+            b'{}',
+            b'[]',
+            b'{"filename": "a.wav", "purpose": "clone", "created": "nope"}',
+            b'\xff\xfe',
+            ('[' * 1500 + '0' + ']' * 1500).encode('utf-8'),
+            None,
+        ):
+            tok, _ = store.create_stage('a.wav', 'clone')
+            meta_path = store.get_directory(tok) / 'metadata.json'
+            if payload is None:
+                meta_path.unlink()
+            else:
+                meta_path.write_bytes(payload)
+            corrupt_tokens.append(tok)
+
+        # Also plant a symlinked token dir pointing to an old outside directory.
+        symlink_dir = store.get_directory('f' * 32)
+        create_test_symlink_or_skip(symlink_dir, outside, target_is_directory=True)
+
+        # Also plant an old non-token directory inside store.root; remove_expired must ignore it.
+        non_token_dir = store.root / 'keep_dir'
+        non_token_dir.mkdir()
+        os.utime(non_token_dir, (old_time, old_time))
+
+        # Far-future created timestamp must not defeat expiry once directory mtime ages past STAGE_SECONDS.
+        future_token = 'e' * 32
+        future_dir = store.get_directory(future_token)
+        future_dir.mkdir()
+        (future_dir / 'metadata.json').write_text(
+            json.dumps({'filename': 'future.wav', 'purpose': 'clone', 'created': 1e308}),
+            encoding='utf-8',
+        )
+        os.utime(future_dir, (old_time, old_time))
+
+        # Pruning and creating a fresh stage succeed without crashing on corrupt or symlinked siblings.
+        store.remove_expired()
+        self.assertFalse(future_dir.exists())
+        self.assertTrue(non_token_dir.exists())
+        non_token_dir.rmdir()
+        fresh_token, fresh_path = store.create_stage('fresh.wav', 'clone')
+        fresh_path.write_bytes(b'RIFF-fresh')
+        self.assertTrue(keep_file.exists())
+
+        # Backdate corrupt sibling directories past STAGE_SECONDS and confirm pruning frees them.
+        for tok in corrupt_tokens:
+            stage_dir = store.get_directory(tok)
+            os.utime(stage_dir, (old_time, old_time))
+        store.remove_expired()
+        for tok in corrupt_tokens:
+            self.assertFalse(store.get_directory(tok).exists(), f'stale corrupt stage {tok} was not pruned')
+        self.assertTrue(store.get_directory(fresh_token).exists())
+        self.assertTrue(keep_file.exists())
+        symlink_dir.unlink()
+
+        # Valid stage with expired metadata['created'] is pruned even with fresh directory mtime.
+        stale_meta_dir = store.get_directory(fresh_token)
+        (stale_meta_dir / 'metadata.json').write_text(
+            json.dumps({'filename': 'fresh.wav', 'purpose': 'clone', 'created': old_time}),
+            encoding='utf-8',
+        )
+        store.remove_expired()
+        self.assertFalse(stale_meta_dir.exists())
+
+    def test_http_endpoints_return_400_on_corrupt_stage_metadata(self):
+        from contextlib import ExitStack
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routers import voice_design
+
+        wav_bytes = self._make_wav_bytes()
+        with ExitStack() as stack:
+            uploads = self.root / 'uploads'
+            uploads.mkdir()
+            voices = self.root / 'voices'
+            voices.mkdir()
+            for name, value in [
+                ('UPLOADS_DIR', str(uploads)),
+                ('CLONE_VOICES_DIR', str(voices)),
+                ('CLONE_VOICES_MANIFEST', str(voices / 'manifest.json')),
+            ]:
+                stack.enter_context(patch.object(voice_design, name, value))
+            stack.enter_context(patch.object(voice_design, 'check_disk_space', return_value=(True, 20)))
+            api = FastAPI()
+            api.include_router(voice_design.router)
+            client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
+
+            staged = client.post(
+                '/api/audio_channels/stage',
+                data={'purpose': 'clone'},
+                files={'file': ('stereo.wav', wav_bytes, 'audio/wav')},
+            )
+            self.assertEqual(200, staged.status_code, staged.text)
+            token = staged.json()['token']
+            meta_path = AudioChannelStaging(uploads).get_directory(token) / 'metadata.json'
+
+            for label, payload in (
+                ('empty_object', b'{}'),
+                ('array_json', b'[]'),
+                ('bad_created', b'{"filename": "stereo.wav", "purpose": "clone", "created": "nope"}'),
+                ('invalid_utf8', b'\xff\xfe'),
+                ('depth_1500', ('[' * 1500 + '0' + ']' * 1500).encode('utf-8')),
+                ('surrogate_suffix', ('{"filename": "s.\\ud800wav", "purpose": "clone", "created": ' + str(time.time()) + '}').encode('utf-8')),
+                ('future_1e308', b'{"filename": "stereo.wav", "purpose": "clone", "created": 1e308}'),
+            ):
+                with self.subTest(case=label):
+                    meta_path.write_bytes(payload)
+                    preview = client.get('/api/audio_channels/preview', params={'token': token, 'channel': 'left'})
+                    self.assertEqual(400, preview.status_code, preview.text)
+                    self.assertNotIn(str(self.root), preview.text)
+                    self.assertNotIn('surrogates not allowed', preview.text)
+
+                    upload = client.post(
+                        '/api/clone_voices/upload',
+                        data={
+                            'preview_token': token,
+                            'audio_channel': 'left',
+                            'ref_text': 'Synthetic reference transcript.',
+                            'rights_confirmed': 'true',
+                        },
+                    )
+                    self.assertEqual(400, upload.status_code, upload.text)
+                    self.assertNotIn(str(self.root), upload.text)
+
+            self.assertEqual(200, client.delete('/api/audio_channels/stage/' + token).status_code)
