@@ -1701,7 +1701,7 @@ def is_speech_opener_shaped(text, position):
 
 _CLOSER_SENTENCE_END = frozenset(".!?。！？")
 # Hiragana, Katakana (full/ext/halfwidth), CJK Ideographs (BMP/Ext A/Compat/Ext B-I),
-# and visible Hangul (Syllables, Jamo for NFD, Compatibility Jamo; excludes invisible
+# and Hangul Syllables, Jamo (NFD), and Compatibility Jamo (excludes invisible
 # Hangul fillers U+115F, U+1160, U+3164, and U+FFA0).
 _CJK_OR_HANGUL_FOLLOW = re.compile(
     r"[\u1100-\u115e\u1161-\u11ff\u3040-\u30ff\u3130-\u3163\u3165-\u318f"
@@ -1710,47 +1710,35 @@ _CJK_OR_HANGUL_FOLLOW = re.compile(
 )
 
 
-def _is_balanced_glued_cjk_closer(text, position):
-    """Is `position` a balanced straight closer glued to CJK/Hangul text (#3052)?
+def is_glued_cjk_closer(text, position):
+    """Does the straight mark at `position` close a sentence, with CJK or Hangul glued behind it (#3052)?
 
-    `."CJK` and `。"CJK` look identical to a glued opener after a sentence
-    (`그는 말했다."안녕?"`, `'"사과" ."안녕?"'`), so lookahead callers must not
-    mistake an opener or an unpaired mark for a closer. Require a straight mark
-    at an odd zero-based index within an even-count paragraph of plain marks.
+    `。"林` looks the same when the mark opens a speech after a sentence, so its
+    place decides: the marks of its paragraph are paired, and this one is the
+    second of a pair.
     """
+    if position <= 0 or position >= len(text):
+        return False
     mark = text[position]
-    if mark not in ('"', "＂"):
+    if (mark not in ('"', "＂") or text[position - 1] not in _CLOSER_SENTENCE_END
+            or not _CJK_OR_HANGUL_FOLLOW.match(text, position + 1)):
         return False
-    paragraph_start = _paragraph_start(text, position)
-    paragraph_end = _paragraph_end(text, position)
-    _, plain = _mark_index(text, mark)
-    lo = bisect_left(plain, paragraph_start)
-    hi = bisect_left(plain, paragraph_end)
-    if (hi - lo) % 2 != 0:
-        return False
-    at = bisect_left(plain, position, lo, hi)
-    return at < hi and plain[at] == position and (at - lo) % 2 == 1
+    plain = _mark_index(text, mark)[1]
+    first = bisect_left(plain, _paragraph_start(text, position))
+    end = bisect_left(plain, _paragraph_end(text, position))
+    return (end - first) % 2 == 0 and (bisect_left(plain, position, first, end) - first) % 2 == 1
 
 
-def _is_closer_shaped(text, position, *, allow_glued_cjk=True):
+def _is_closer_shaped(text, position):
     """Does `position` sit after text and before a word boundary?
 
     A self-paired mark (`"`, `＂`) cannot say whether it opens or closes;
-    text before it and a word boundary after it mark a closer. After
-    sentence-ending punctuation, a glued CJK or Hangul character also marks
-    a closer when `allow_glued_cjk` is true and the paragraph's plain marks
-    are balanced at a closing slot (#3052). Shared by both self-paired
-    inside-speech branches in `is_inch_mark` (#2398).
+    text before it and a word boundary after it mark a closer. Shared by
+    both self-paired inside-speech branches in `is_inch_mark` (#2398).
     """
-    if position <= 0 or text[position - 1].isspace():
-        return False
     following = position + 1
-    if following >= len(text) or not text[following].isalnum():
-        return True
-    return (allow_glued_cjk
-            and text[position - 1] in _CLOSER_SENTENCE_END
-            and _CJK_OR_HANGUL_FOLLOW.match(text[following]) is not None
-            and _is_balanced_glued_cjk_closer(text, position))
+    return (position > 0 and not text[position - 1].isspace()
+            and (following >= len(text) or not text[following].isalnum()))
 
 
 def _skip_spaces(text, index):
@@ -3148,7 +3136,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     if not _is_unbroken(narration, start, end):
                         # Every later mark crosses that same break too.
                         index += 1
-                        if (index + 1 < len(positions) and _is_closer_shaped(text, end, allow_glued_cjk=False)
+                        if (index + 1 < len(positions) and _is_closer_shaped(text, end)
                                 and not (by_shape and _is_glued_opener_shaped(text, end))
                                 and is_opener_shaped(text, positions[index + 1])
                                 and text[end + 1:positions[index + 1]].strip()):
@@ -3229,8 +3217,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     return False
                 previous, at, inner, outer = positions[index - 1:index + 3]
                 if not (is_opener_shaped(text, previous) and is_opener_shaped(text, at)
-                        and _is_closer_shaped(text, inner, allow_glued_cjk=False)
-                        and _is_closer_shaped(text, outer, allow_glued_cjk=False)
+                        and _is_closer_shaped(text, inner) and _is_closer_shaped(text, outer)
                         and not _LINE_BREAK_RE.search(text, at, outer)):
                     return False
                 return crlf_wrap or (index + 3 < len(positions)
@@ -3257,7 +3244,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                 # Consecutive line openers after an opener and before a
                 # mid-line closer keep the middle lines spoken (#2947).
                 first = index - len(verse) - 1
-                if (len(verse) >= 2 and first >= 0 and _is_closer_shaped(text, at, allow_glued_cjk=False)
+                if (len(verse) >= 2 and first >= 0 and _is_closer_shaped(text, at)
                         and (is_opener_shaped(text, positions[first])
                              or (by_shape and first >= 2 and is_opener_shaped(text, positions[first - 2])
                                  and not _LINE_BREAK_RE.search(text, positions[first - 2], positions[first])
@@ -3311,7 +3298,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                             continue
                         if damaged == after and not text.startswith("”", after + 1):
                             extra_closers.add(get_marks()[bisect_right(get_marks(), damaged)])
-                        elif (text.startswith("“", after) and _is_closer_shaped(text, damaged, allow_glued_cjk=False)
+                        elif (text.startswith("“", after) and _is_closer_shaped(text, damaged)
                               and get_marks()[bisect_left(get_marks(), damaged) - 1] == after):
                             extra_closers.add(damaged)
                             continued.add(boundary)
