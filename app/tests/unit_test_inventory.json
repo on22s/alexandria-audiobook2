@@ -8714,6 +8714,20 @@
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_weak_dash_space_and_continuation_offsets"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_wrapped_speech_is_not_certified_by_a_dash_tag"
   ]
+  , "test_evaluate_lora_json_safety": [
+    "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_depth_limit_constant_and_nesting_helper_boundaries"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_evaluate_adapter_unobserved_check_rejects_corrupt_deep_nonfinite_and_nondict"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_hypothesis_properties_use_shared_profile"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_is_complete_evaluation_rejects_corrupt_deep_nonfinite_and_nondict_candidates"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_load_json_file_accepts_valid_and_rejects_bad_utf8_depth_nonfinite_and_shape"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_main_rebuilds_corrupt_utf8_deep_nonfinite_and_nondict_evaluation_cache"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_main_rejects_bad_manifest_before_model_init"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_main_skip_and_retained_candidates_guard_malformed_recommendation_fields"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_property_corrupt_or_nondict_evaluation_json_is_safe_in_cleanup_and_loader"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_property_load_json_depth_boundary_and_roundtrip"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_property_valid_probe_cleanup_retains_published_and_removes_unpublished"
+    , "tests.test_evaluate_lora_json_safety.EvaluateLoraJsonSafetyTests.test_remove_unpublished_probe_audio_handles_corrupt_deep_nonfinite_and_valid_reports"
+  ]
   , "test_evaluation_directory_containment": [
     "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_candidate_cleanup_rejects_escape_without_deleting_owned_or_outside_files"
     , "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_containment_module_import_does_not_require_resampling_runtime"
