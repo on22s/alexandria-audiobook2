@@ -1,4 +1,5 @@
 """Live owner leases and chapter set admission have bounded lock behavior."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +33,7 @@ class PublicationTransactionTests(unittest.TestCase):
             for path in paths:
                 path.write_bytes(b'admitted regular file')
             outputs = {path: export_quality.get_export_file_identity(path) for path in paths}
+            before_stat = os.lstat(paths[1])
             with snapshot.ensure_publication_transaction(outputs) as admit:
                 with admit():
                     self.assertTrue(manager._chunks_lock.locked())
@@ -40,7 +42,19 @@ class PublicationTransactionTests(unittest.TestCase):
                     with self.assertRaises(TimeoutError):
                         with admit():
                             self.fail('Contended chunk mutex was admitted')
+                # Same-size rewrite with an explicit mtime shift does not depend on
+                # the filesystem clock advancing between two quick writes (#3900).
+                shifted_mtime_ns = (before_stat.st_mtime_ns - 10_000_000_000
+                                    if before_stat.st_mtime_ns >= 10_000_000_000
+                                    else before_stat.st_mtime_ns + 10_000_000_000)
                 paths[1].write_bytes(b'changed retained file')
+                os.utime(paths[1], ns=(before_stat.st_atime_ns, shifted_mtime_ns))
+                with self.assertRaisesRegex(ValueError, 'Finished export changed'):
+                    with admit():
+                        self.fail('Changed member was admitted')
+                # A different-length rewrite is also refused even if mtime matches.
+                paths[1].write_bytes(b'changed retained file payload')
+                os.utime(paths[1], ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
                 with self.assertRaisesRegex(ValueError, 'Finished export changed'):
                     with admit():
                         self.fail('Changed member was admitted')

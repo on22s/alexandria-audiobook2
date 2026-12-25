@@ -9776,7 +9776,10 @@
     , "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_preserves_ranking"
   ]
   , "test_fuzz_harness_corpus": [
-    "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_checked_in_epub_raw_corpus_keeps_its_synthetic_seeds"
+    "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_every_fuzz_harness_wraps_setup_target_with_disarm_alarm_on_crash"
+    , "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_normal_return_leaves_alarm_timer_armed"
+    , "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_uncaught_exception_disarms_alarm_and_propagates"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_checked_in_epub_raw_corpus_keeps_its_synthetic_seeds"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_empty_corpus_without_checked_in_seeds_warns_about_coverage"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_after_double_dash_still_reaches_the_seeds"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_still_reaches_the_seeds"
