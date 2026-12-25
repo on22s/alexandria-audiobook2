@@ -1,0 +1,686 @@
+"""Safety regression tests for speaker_review file reads and speaker_repair inputs (#4186)."""
+import copy
+import enum
+import errno
+import json
+import os
+from pathlib import Path
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import generation_checkpoint_deltas as delta_ckpt
+import routers.speaker_review as sr_router
+import speaker_repair
+from tests import test_speaker_review_api as review_api
+from tests.test_support import create_test_symlink_or_skip
+from tests.test_windows_file_identity import SimulatedWindows
+
+
+class _IntSubclass(int):
+    pass
+
+
+class _EntryEnum(enum.IntEnum):
+    FIRST = 1
+
+
+def _deep_json_text(depth):
+    return "[" * depth + "0" + "]" * depth
+
+
+def _run_with_timeout(func, timeout=2.0, *, fifo_path=None):
+    """Run func in a daemon thread; unblock FIFO reader on cleanup if it hung."""
+    slot = {}
+
+    def _target():
+        try:
+            slot["value"] = func()
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            slot["exc"] = exc
+
+    worker = threading.Thread(target=_target, daemon=True)
+    worker.start()
+    worker.join(timeout=timeout)
+    hung = worker.is_alive()
+    if hung and fifo_path is not None:
+        # Unblock a hung POSIX O_RDONLY FIFO open so the daemon thread exits cleanly.
+        try:
+            unblock_fd = os.open(fifo_path, os.O_WRONLY | getattr(os, "O_NONBLOCK", 0))
+            os.close(unblock_fd)
+        except OSError:
+            pass
+        worker.join(timeout=1.0)
+    return hung, slot
+
+
+class SpeakerReviewReadBytesSafetyTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_regular_file_and_missing_semantics_and_size_bounds(self):
+        sample = self.root / "sample.json"
+        sample.write_bytes(b'{"ok": true}')
+        self.assertEqual(b'{"ok": true}', sr_router._read_bytes(sample))
+
+        absent = self.root / "absent.json"
+        self.assertIsNone(sr_router._read_bytes(absent, missing=True))
+        with self.assertRaisesRegex(ValueError, "no longer available"):
+            sr_router._read_bytes(absent, missing=False)
+
+        with patch.object(sr_router, "MAX_INPUT_BYTES", 16):
+            exact = self.root / "exact.bin"
+            exact.write_bytes(b"a" * 16)
+            self.assertEqual(b"a" * 16, sr_router._read_bytes(exact))
+
+            too_big = self.root / "too_big.bin"
+            too_big.write_bytes(b"a" * 17)
+            with self.assertRaisesRegex(ValueError, "128 MiB"):
+                sr_router._read_bytes(too_big)
+
+            # Even if lstat/fstat under-report size, reading MAX_INPUT_BYTES + 1 enforces the cap.
+            small_stat = exact.lstat()
+            fake_stat = os.stat_result((small_stat.st_mode, small_stat.st_ino, small_stat.st_dev,
+                                        small_stat.st_nlink, small_stat.st_uid, small_stat.st_gid,
+                                        16, small_stat.st_atime, small_stat.st_mtime, small_stat.st_ctime))
+            real_lstat = sr_router.os.lstat
+            real_fstat = sr_router.os.fstat
+            with patch.object(sr_router.os, "lstat",
+                              side_effect=lambda p: fake_stat if Path(p) == too_big else real_lstat(p)), \
+                 patch.object(sr_router.os, "fstat",
+                              side_effect=lambda fd: fake_stat):
+                with self.assertRaisesRegex(ValueError, "128 MiB"):
+                    sr_router._read_bytes(too_big)
+            _ = real_fstat
+
+    def test_open_uses_nofollow_nonblock_and_binary_flags(self):
+        sample = self.root / "flags.json"
+        sample.write_bytes(b"{}")
+        seen_flags = []
+        real_open = sr_router.os.open
+
+        def spy_open(path, flags, *args, **kwargs):
+            seen_flags.append(flags)
+            return real_open(path, flags, *args, **kwargs)
+
+        expected = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with patch.object(sr_router.os, "open", side_effect=spy_open):
+            self.assertEqual(b"{}", sr_router._read_bytes(sample))
+        self.assertEqual([expected], seen_flags)
+
+        # Explicitly verify O_BINARY is OR'd in when the platform defines it (Windows).
+        binary_bit = 1 << 30
+        seen_binary_flags = []
+
+        def spy_binary_open(path, flags, *args, **kwargs):
+            seen_binary_flags.append(flags)
+            return real_open(path, flags & ~binary_bit, *args, **kwargs)
+
+        with patch.object(sr_router.os, "O_BINARY", binary_bit, create=True), \
+             patch.object(sr_router.os, "open", side_effect=spy_binary_open):
+            self.assertEqual(b"{}", sr_router._read_bytes(sample))
+        self.assertEqual(1, len(seen_binary_flags))
+        self.assertTrue(seen_binary_flags[0] & binary_bit)
+
+    def test_symlinks_and_broken_symlinks_are_rejected(self):
+        target = self.root / "outside.json"
+        target.write_bytes(b'{"secret": 1}')
+        link = self.root / "link.json"
+        create_test_symlink_or_skip(link, target)
+        for missing in (False, True):
+            with self.subTest(kind="existing", missing=missing):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    sr_router._read_bytes(link, missing=missing)
+
+        broken = self.root / "broken.json"
+        create_test_symlink_or_skip(broken, self.root / "missing.json")
+        for missing in (False, True):
+            with self.subTest(kind="broken", missing=missing):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    sr_router._read_bytes(broken, missing=missing)
+
+    def test_windows_reparse_point_and_name_surrogate_rejected_even_if_isreg(self):
+        sample = self.root / "reparse.json"
+        sample.write_bytes(b"{}")
+        real_st = sample.lstat()
+
+        class _FakeStat:
+            def __init__(self, base, **extra):
+                self.st_mode = base.st_mode
+                self.st_ino = base.st_ino
+                self.st_dev = base.st_dev
+                self.st_nlink = base.st_nlink
+                self.st_size = base.st_size
+                self.st_mtime_ns = base.st_mtime_ns
+                self.st_ctime_ns = base.st_ctime_ns
+                for k, v in extra.items():
+                    setattr(self, k, v)
+
+        reparse_stat = _FakeStat(real_st, st_file_attributes=0x400)
+        with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True), \
+             patch.object(sr_router.os, "lstat", return_value=reparse_stat):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                sr_router._read_bytes(sample)
+
+        # Also rejected if reparse bit only appears on fstat.
+        with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True), \
+             patch.object(sr_router.os, "fstat", return_value=reparse_stat):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                sr_router._read_bytes(sample)
+
+        surrogate_stat = _FakeStat(real_st, st_reparse_tag=0xA0000003)
+        with patch.object(sr_router.os, "lstat", return_value=surrogate_stat):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                sr_router._read_bytes(sample)
+
+    def test_directory_and_simulated_and_real_fifo_rejected_without_blocking(self):
+        folder = self.root / "as_dir"
+        folder.mkdir()
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            sr_router._read_bytes(folder)
+
+        sample = self.root / "file.json"
+        sample.write_bytes(b"{}")
+        real_st = sample.lstat()
+        fifo_st = os.stat_result((stat.S_IFIFO | 0o600,) + tuple(real_st)[1:])
+
+        with patch.object(sr_router.os, "lstat", return_value=fifo_st):
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                sr_router._read_bytes(sample)
+
+        with patch.object(sr_router.os, "fstat", return_value=fifo_st):
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                sr_router._read_bytes(sample)
+
+        if hasattr(os, "mkfifo"):
+            fifo = self.root / "pipe.json"
+            os.mkfifo(fifo)
+            hung, slot = _run_with_timeout(lambda: sr_router._read_bytes(fifo), fifo_path=fifo)
+            self.assertFalse(hung, "_read_bytes blocked on a FIFO")
+            self.assertIsInstance(slot.get("exc"), ValueError)
+
+            # Simulate TOCTOU swap: lstat saw regular file, open hits real FIFO.
+            hung_race, slot_race = _run_with_timeout(
+                lambda: self._read_with_swapped_lstat(fifo, real_st),
+                fifo_path=fifo,
+            )
+            self.assertFalse(hung_race, "_read_bytes blocked when FIFO was swapped in after lstat")
+            self.assertIsInstance(slot_race.get("exc"), ValueError)
+
+    def _read_with_swapped_lstat(self, fifo, regular_stat):
+        with patch.object(sr_router.os, "lstat", return_value=regular_stat):
+            return sr_router._read_bytes(fifo)
+
+    def test_open_race_errnos_and_fd_cleanup(self):
+        sample = self.root / "race.json"
+        sample.write_bytes(b"{}")
+
+        for err_no, pattern in (
+            (errno.ELOOP, "symlink"),
+            (getattr(errno, "EMLINK", errno.ELOOP), "symlink"),
+            (errno.EISDIR, "regular file"),
+            (getattr(errno, "ENXIO", errno.EISDIR), "regular file"),
+        ):
+            with self.subTest(err_no=err_no), \
+                 patch.object(sr_router.os, "open", side_effect=OSError(err_no, os.strerror(err_no))):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    sr_router._read_bytes(sample)
+
+        with patch.object(sr_router.os, "open", side_effect=OSError(errno.ENOENT, "gone")):
+            self.assertIsNone(sr_router._read_bytes(sample, missing=True))
+            with self.assertRaisesRegex(ValueError, "no longer available"):
+                sr_router._read_bytes(sample, missing=False)
+
+        with patch.object(sr_router.os, "open", side_effect=PermissionError(errno.EACCES, "denied")):
+            with self.assertRaises(PermissionError):
+                sr_router._read_bytes(sample)
+
+        opened_fds, closed_fds = [], []
+        real_open = sr_router.os.open
+        real_close = sr_router.os.close
+
+        def track_open(path, *args, **kwargs):
+            fd = real_open(path, *args, **kwargs)
+            opened_fds.append(fd)
+            return fd
+
+        def track_close(fd):
+            closed_fds.append(fd)
+            return real_close(fd)
+
+        with patch.object(sr_router.os, "open", side_effect=track_open), \
+             patch.object(sr_router.os, "close", side_effect=track_close), \
+             patch.object(sr_router.os, "fdopen", side_effect=RuntimeError("fdopen boom")):
+            with self.assertRaises(RuntimeError):
+                sr_router._read_bytes(sample)
+        self.assertEqual(opened_fds, closed_fds)
+        self.assertTrue(opened_fds)
+
+    def test_pre_post_fstat_identity_and_windows_zero_inode_compatibility(self):
+        sample = self.root / "id.json"
+        sample.write_bytes(b'{"a":1}')
+        other = self.root / "other.json"
+        other.write_bytes(b'{"b":2}')
+        st_sample = sample.lstat()
+        st_other = other.lstat()
+
+        # Swapped inode between lstat and fstat is rejected.
+        with patch.object(sr_router.os, "fstat", return_value=st_other):
+            with self.assertRaisesRegex(ValueError, "changed while opening"):
+                sr_router._read_bytes(sample)
+
+        # Windows st_ino == 0 drive: unchanged file succeeds.
+        zero_same = os.stat_result(
+            (st_sample.st_mode, 0, st_sample.st_dev) + tuple(st_sample)[3:],
+            {"st_mtime_ns": st_sample.st_mtime_ns, "st_ctime_ns": st_sample.st_ctime_ns},
+        )
+        with patch.object(sr_router.os, "lstat", return_value=zero_same), \
+             patch.object(sr_router.os, "fstat", return_value=zero_same):
+            self.assertEqual(b'{"a":1}', sr_router._read_bytes(sample))
+
+        # Windows lstat fallback (st_dev=0, st_ino=0) paired with handle fstat (vol, ino) succeeds when metadata matches.
+        zero_dev_ino = os.stat_result(
+            (st_sample.st_mode, 0, 0) + tuple(st_sample)[3:],
+            {"st_mtime_ns": st_sample.st_mtime_ns, "st_ctime_ns": st_sample.st_ctime_ns},
+        )
+        with patch.object(sr_router.os, "lstat", return_value=zero_dev_ino), \
+             patch.object(sr_router.os, "fstat", return_value=st_sample):
+            self.assertEqual(b'{"a":1}', sr_router._read_bytes(sample))
+
+        # Windows st_ino == 0 drive with changed mtime_ns is rejected.
+        zero_changed = os.stat_result(
+            (st_sample.st_mode, 0, st_sample.st_dev) + tuple(st_sample)[3:],
+            {"st_mtime_ns": st_sample.st_mtime_ns + 1_000_000_000, "st_ctime_ns": st_sample.st_ctime_ns},
+        )
+        with patch.object(sr_router.os, "lstat", return_value=zero_same), \
+             patch.object(sr_router.os, "fstat", return_value=zero_changed):
+            with self.assertRaisesRegex(ValueError, "changed while opening"):
+                sr_router._read_bytes(sample)
+
+        # Nonzero lstat inode dropping to zero fstat inode is rejected.
+        with patch.object(sr_router.os, "lstat", return_value=st_sample), \
+             patch.object(sr_router.os, "fstat", return_value=zero_same):
+            with self.assertRaisesRegex(ValueError, "changed while opening"):
+                sr_router._read_bytes(sample)
+
+        # Post-read fstat change is rejected.
+        post_changed = os.stat_result(
+            (st_sample.st_mode, st_sample.st_ino, st_sample.st_dev) + tuple(st_sample)[3:],
+            {"st_mtime_ns": st_sample.st_mtime_ns + 5, "st_ctime_ns": st_sample.st_ctime_ns},
+        )
+        fstat_calls = iter([st_sample, post_changed])
+        with patch.object(sr_router.os, "fstat", side_effect=lambda _fd: next(fstat_calls)):
+            with self.assertRaisesRegex(ValueError, "changed while reading"):
+                sr_router._read_bytes(sample)
+
+        # Simulated Windows Python 3.12+ identity rule keeps _read_bytes passing cleanly.
+        with SimulatedWindows():
+            self.assertEqual(b'{"a":1}', sr_router._read_bytes(sample))
+
+
+class SpeakerReviewRouterSiblingSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.app = FastAPI()
+        self.app.include_router(sr_router.router)
+        self.client = TestClient(self.app)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        c = sr_router.core
+        paths = {
+            "DATA_DIR": self.tmp.name,
+            "SCRIPTS_DIR": str(Path(self.tmp.name, "scripts")),
+            "SCRIPT_PATH": str(Path(self.tmp.name, "annotated_script.json")),
+            "CONFIG_PATH": str(Path(self.tmp.name, "config.json")),
+            "CHARACTER_ALIASES_PATH": str(Path(self.tmp.name, "character_aliases.json")),
+            "CHUNKS_PATH": str(Path(self.tmp.name, "chunks.json")),
+            "VOICE_CONFIG_PATH": str(Path(self.tmp.name, "voice_config.json")),
+        }
+        for key, value in paths.items():
+            p = patch.object(c, key, value)
+            p.start()
+            self.addCleanup(p.stop)
+        Path(c.SCRIPTS_DIR).mkdir()
+        for target in ((socket.socket, "connect"), (socket, "create_connection")):
+            guard = patch.object(*target, side_effect=AssertionError("REAL NETWORK FORBIDDEN"))
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def test_deep_json_rejected_cleanly_across_all_review_readers(self):
+        c = sr_router.core
+        for depth in (150, 1500):
+            payload = _deep_json_text(depth)
+            with self.subTest(depth=depth, target="state"):
+                sel = review_api.fixture("deep_state")
+                Path(c.DATA_DIR, "state.json").write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._capture(sel)
+                resp = self.client.post("/api/speaker_review/preview", json=sel)
+                self.assertEqual(409, resp.status_code, resp.text)
+
+            with self.subTest(depth=depth, target="script_in_options"):
+                review_api.fixture("deep_script")
+                (Path(c.DATA_DIR) / ".speaker_review" / "latest.json").unlink(missing_ok=True)
+                Path(c.SCRIPT_PATH).write_text(payload, encoding="utf-8")
+                opts = sr_router._options()
+                current_src = next(item for item in opts["sources"] if item["id"] == "current")
+                self.assertFalse(current_src["available"])
+                self.assertIn("deeply nested", current_src["reason"])
+
+            with self.subTest(depth=depth, target="reference_and_aliases"):
+                sel = review_api.fixture("deep_ref")
+                Path(c.SCRIPTS_DIR, "reference.json").write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._capture(sel)
+                sel = review_api.fixture("deep_aliases")
+                Path(c.CHARACTER_ALIASES_PATH).write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._capture(sel)
+
+            with self.subTest(depth=depth, target="checkpoint"):
+                sel = review_api.fixture("deep_ckpt", checkpoint=True)
+                Path(sr_router._checkpoint_path()).write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._capture(sel)
+
+            with self.subTest(depth=depth, target="run_record_and_latest"):
+                review_api.fixture("deep_run")
+                run_id = "a" * 64
+                run_file = sr_router._runs_dir() / f"{run_id}.json"
+                run_file.write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._read_run(run_id)
+                latest_file = sr_router._runs_dir() / "latest.json"
+                latest_file.write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._is_owned(run_id)
+                with self.assertRaisesRegex(ValueError, "deeply nested"):
+                    sr_router._options()
+                latest_file.unlink(missing_ok=True)
+                run_file.unlink(missing_ok=True)
+
+            with self.subTest(depth=depth, target="stale_and_require_current"):
+                sel = review_api.fixture("deep_stale")
+                captured = sr_router._capture(sel)
+                run_id = captured["public"]["snapshot"]
+                record = {
+                    "schema": sr_router.SCHEMA,
+                    **captured["public"],
+                    "run_id": run_id,
+                    "status": "completed",
+                    "attempts": 0,
+                    "reviews": [],
+                    "cache": {},
+                    "applied": [],
+                    "provenance": captured["provenance"],
+                    "selection": sel,
+                }
+                sr_router._write_run(record)
+                Path(c.SCRIPT_PATH).write_text(payload, encoding="utf-8")
+                pub = sr_router._get_run(run_id)
+                self.assertTrue(pub["stale"])
+                with self.assertRaises(sr_router.ReviewStale):
+                    sr_router._require_current(record)
+                (sr_router._runs_dir() / f"{run_id}.json").unlink(missing_ok=True)
+
+    def test_checkpoint_symlink_fifo_and_delta_shard_guards(self):
+        sel = review_api.fixture("ckpt_guard", checkpoint=True)
+        ckpt_path = Path(sr_router._checkpoint_path())
+
+        # Symlink checkpoint refused.
+        outside = Path(self.tmp.name) / "outside_ckpt.json"
+        outside.write_bytes(ckpt_path.read_bytes())
+        ckpt_path.unlink()
+        create_test_symlink_or_skip(ckpt_path, outside)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sr_router._capture(sel)
+
+        # FIFO checkpoint refused without blocking.
+        if hasattr(os, "mkfifo"):
+            ckpt_path.unlink()
+            os.mkfifo(ckpt_path)
+            hung, slot = _run_with_timeout(lambda: sr_router._capture(sel), fifo_path=ckpt_path)
+            self.assertFalse(hung, "_capture hung on FIFO checkpoint")
+            self.assertIsInstance(slot.get("exc"), ValueError)
+
+        # Valid indexed delta checkpoint works, and deep JSON delta shard is refused.
+        ckpt_path.unlink(missing_ok=True)
+        sel_delta = review_api.fixture("delta_ckpt", checkpoint=True)
+        plain = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        ckpt_path.unlink()
+        writer = delta_ckpt.GenerationCheckpointDeltas(ckpt_path, reset=True)
+        writer.save_checkpoint(plain)
+        updated = copy.deepcopy(plain)
+        updated["chunks_done"] = plain.get("chunks_done", 0) + 1
+        writer.save_checkpoint(updated)
+        captured = sr_router._capture(sel_delta)
+        self.assertEqual("reconciled", captured["public"]["phase"])
+
+        # Corrupt the delta shard with deep JSON -> ValueError, never RecursionError.
+        header = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        shard0 = ckpt_path.parent / header["directory"] / "00000000.json"
+        shard0.write_text(_deep_json_text(1500), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "deeply nested"):
+            sr_router._capture(sel_delta)
+
+    def test_runs_dir_and_cancel_marker_symlinks_and_non_string_state_fields(self):
+        c = sr_router.core
+        review_api.fixture("state_types")
+
+        # _options does not create .speaker_review when absent.
+        runs_root = Path(c.DATA_DIR) / ".speaker_review"
+        self.assertFalse(runs_root.exists())
+        opts = sr_router._options()
+        self.assertEqual("state_types", opts["book_id"])
+        self.assertFalse(runs_root.exists())
+
+        # Symlinked .speaker_review rejected in _options and _runs_dir.
+        real_target = Path(self.tmp.name) / "external_runs"
+        real_target.mkdir()
+        create_test_symlink_or_skip(runs_root, real_target)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sr_router._options()
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sr_router._runs_dir()
+        runs_root.unlink()
+
+        # Non-string input_file_path / active_book_id must not crash TypeError (HTTP 500).
+        for bad_state in (
+            {"active_book_id": None, "input_file_path": 123},
+            {"active_book_id": 456, "input_file_path": True},
+            {"active_book_id": "", "input_file_path": ["bad"]},
+        ):
+            with self.subTest(bad_state=bad_state):
+                sel = review_api.fixture("bad_state", checkpoint=True)
+                Path(c.DATA_DIR, "state.json").write_text(json.dumps(bad_state), encoding="utf-8")
+                resp_opt = self.client.get("/api/speaker_review/options")
+                self.assertEqual(200, resp_opt.status_code, resp_opt.text)
+                self.assertEqual("active_book", resp_opt.json()["book_id"])
+                resp_prev = self.client.post("/api/speaker_review/preview", json=sel)
+                self.assertEqual(409, resp_prev.status_code, resp_prev.text)
+
+        # Non-dict checkpoint fingerprint is rejected cleanly without AttributeError.
+        sel_fp = review_api.fixture("bad_fp", checkpoint=True)
+        ckpt_path = Path(sr_router._checkpoint_path())
+        ckpt_doc = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        ckpt_doc["fingerprint"] = ["not-a-dict"]
+        ckpt_path.write_text(json.dumps(ckpt_doc), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "different or changed source book"):
+            sr_router._capture(sel_fp)
+
+        # Symlinked cancel marker is rejected cleanly without following links.
+        run_id = "b" * 64
+        cancel_marker = sr_router._cancel_path(run_id)
+        cancel_target = Path(self.tmp.name) / "outside_cancel.json"
+        cancel_target.write_text("{}", encoding="utf-8")
+        create_test_symlink_or_skip(cancel_marker, cancel_target)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sr_router._has_cancel_marker(run_id)
+        cancel_marker.unlink()
+
+        # Symlinked or FIFO input_file_path in checkpoint mode is rejected cleanly.
+        sel_cp = review_api.fixture("cp_sym", checkpoint=True)
+        outside = Path(self.tmp.name) / "outside_book.txt"
+        outside.write_text("Synthetic sentence 0.", encoding="utf-8")
+        sym_book = Path(self.tmp.name) / "sym_book.txt"
+        create_test_symlink_or_skip(sym_book, outside)
+        state = json.loads(Path(c.DATA_DIR, "state.json").read_text(encoding="utf-8"))
+        state["input_file_path"] = str(sym_book)
+        Path(c.DATA_DIR, "state.json").write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sr_router._capture(sel_cp)
+
+        if hasattr(os, "mkfifo"):
+            fifo_book = Path(self.tmp.name) / "fifo_book.txt"
+            os.mkfifo(fifo_book)
+            state["input_file_path"] = str(fifo_book)
+            Path(c.DATA_DIR, "state.json").write_text(json.dumps(state), encoding="utf-8")
+            hung, slot = _run_with_timeout(lambda: sr_router._capture(sel_cp), fifo_path=fifo_book)
+            self.assertFalse(hung, "_capture blocked on FIFO input_file_path")
+            self.assertIsInstance(slot.get("exc"), ValueError)
+
+
+class SpeakerRepairInputValidationTests(unittest.TestCase):
+    def test_apply_rejects_bool_float_and_non_int_entry_numbers_without_mutation(self):
+        entries = [
+            {"speaker": "Alice", "text": "Alice walked away."},
+            {"speaker": "Bob", "text": "Hello."},
+        ]
+        snapshot = copy.deepcopy(entries)
+        bad_numbers = (
+            True,
+            False,
+            1.0,
+            1.5,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            "1",
+            None,
+            [1],
+            {"n": 1},
+            _IntSubclass(1),
+            _EntryEnum.FIRST,
+        )
+        for bad_number in bad_numbers:
+            with self.subTest(entry_number=repr(bad_number)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(
+                        entries,
+                        [{"entry_number": bad_number, "expected_speaker": "Alice", "new_speaker": "NARRATOR"}],
+                    )
+                self.assertEqual(snapshot, entries)
+
+    def test_apply_rejects_malformed_containers_missing_keys_and_non_str_speakers(self):
+        valid_entries = [{"speaker": "Alice", "text": "Alice walked away."}]
+        valid_sel = [{"entry_number": 1, "expected_speaker": "Alice", "new_speaker": "NARRATOR"}]
+
+        for bad_entries in (None, 123, True, 1.5, "abc", {"0": {"speaker": "Alice"}}):
+            with self.subTest(bad_entries=repr(bad_entries)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(bad_entries, valid_sel)
+
+        for bad_selections in (None, 123, True, "abc", {"entry_number": 1}):
+            with self.subTest(bad_selections=repr(bad_selections)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(valid_entries, bad_selections)
+
+        for bad_item in (None, 123, True, "bad", [1, "Alice", "NARRATOR"], {}, {"entry_number": 1}):
+            with self.subTest(bad_item=repr(bad_item)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(valid_entries, [bad_item])
+
+        for bad_label in (True, False, 123, 1.0, None, ["NARRATOR"], {"name": "NARRATOR"}):
+            with self.subTest(field="new_speaker", value=repr(bad_label)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(
+                        valid_entries,
+                        [{"entry_number": 1, "expected_speaker": "Alice", "new_speaker": bad_label}],
+                    )
+            coerced_entry = [{"speaker": str(bad_label or "").strip(), "text": "Hi."}]
+            with self.subTest(field="expected_speaker", value=repr(bad_label)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(
+                        coerced_entry,
+                        [{"entry_number": 1, "expected_speaker": bad_label, "new_speaker": "NARRATOR"}],
+                    )
+
+        # Non-string speaker already stored in entry is rejected; None/missing maps to "".
+        for bad_stored in (True, False, 123, 1.5, ["Alice"], {"a": 1}):
+            with self.subTest(stored_speaker=repr(bad_stored)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(
+                        [{"speaker": bad_stored, "text": "Hi."}],
+                        [{"entry_number": 1, "expected_speaker": "", "new_speaker": "NARRATOR"}],
+                    )
+
+        res = speaker_repair.apply_speaker_selections(
+            [{"speaker": None, "text": "Hi."}],
+            [{"entry_number": 1, "expected_speaker": "", "new_speaker": "NARRATOR"}],
+        )
+        self.assertEqual("NARRATOR", res["entries"][0]["speaker"])
+        self.assertEqual([{"entry_number": 1, "before": "", "after": "NARRATOR"}], res["changes"])
+
+    def test_apply_rejects_deeply_nested_entries_cleanly(self):
+        nested = {}
+        cur = nested
+        for _ in range(sys.getrecursionlimit() + 50):
+            nxt = {}
+            cur["a"] = nxt
+            cur = nxt
+        entries = [{"speaker": "Alice", "text": "Hi.", "meta": nested}]
+        with self.assertRaises(ValueError):
+            speaker_repair.apply_speaker_selections(
+                entries,
+                [{"entry_number": 1, "expected_speaker": "Alice", "new_speaker": "NARRATOR"}],
+            )
+
+    def test_build_speaker_review_and_context_handle_malformed_inputs(self):
+        for bad_entries in (None, 123, True, 1.5, "abc", {"speaker": "Alice"}):
+            with self.subTest(bad_entries=repr(bad_entries)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.build_speaker_review(bad_entries)
+
+        # Non-string speaker/text rows are ignored instead of being stringified to "True"/"123".
+        mixed = [
+            None,
+            123,
+            {"speaker": True, "text": "True paused before she said hello."},
+            {"speaker": 123, "text": "123 paused before he said hello."},
+            {"speaker": "Alice", "text": True},
+            {"speaker": "Alice", "text": "Alice paused before she said hello."},
+            {"speaker": 456, "text": ["bad"]},
+        ]
+        candidates = speaker_repair.build_speaker_review(mixed)
+        self.assertEqual(1, len(candidates))
+        self.assertEqual(6, candidates[0]["entry_number"])
+        self.assertEqual("Alice", candidates[0]["current_speaker"])
+        self.assertEqual("NARRATOR", candidates[0]["suggested_speaker"])
+        self.assertEqual({"entry_number": 5, "speaker": "Alice", "text": None}, candidates[0]["previous"])
+        self.assertEqual({"entry_number": 7, "speaker": None, "text": None}, candidates[0]["next"])
+
+        # _context rejects bool/float/str indices even when indices 0 and 1 hold valid dicts.
+        valid_rows = [
+            {"speaker": "Alice", "text": "First."},
+            {"speaker": "Bob", "text": "Second."},
+        ]
+        self.assertIsNone(speaker_repair._context("not-a-list", 0))
+        self.assertIsNone(speaker_repair._context(valid_rows, True))
+        self.assertIsNone(speaker_repair._context(valid_rows, False))
+        self.assertIsNone(speaker_repair._context(valid_rows, 0.0))
+        self.assertIsNone(speaker_repair._context(valid_rows, "0"))
+
+
+if __name__ == "__main__":
+    unittest.main()

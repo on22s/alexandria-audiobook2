@@ -2,11 +2,13 @@
 import asyncio
 import contextlib
 import copy
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import time
 from typing import Literal
 
@@ -17,7 +19,7 @@ import core
 from book_state_transaction import ensure_book_state, ensure_saved_book_state
 from voice_storage import raise_book_fault
 from config_settings import load_app_config
-from generation_checkpoint_deltas import load_generation_delta_checkpoint
+from generation_checkpoint_deltas import STORAGE as CHECKPOINT_STORAGE, _replay_checkpoint
 from lmstudio_settings import get_active_llm_config
 from routers.scripts_library import _build_saved_scripts_list, _require_saved_book_name
 from speaker_identity import (get_accent_fold_alias_review_rows, get_alias_identity_review_rows,
@@ -29,11 +31,14 @@ from speaker_review import (SCHEMA, SOURCE_REVISION, PROMPT, MODES, MAX_PAIRS, M
     validate_verdict, make_reviewer)
 from utils import atomic_json_write, file_lock
 from task_ownership import (acquire_task_slot, ensure_task_ownership_directory, TaskOwnershipBusy)
+from voice_config_store import is_voice_config_depth_exceeded
 
 router = APIRouter(prefix='/api/speaker_review', tags=['speaker_review'])
 TASK = 'speaker_review'
 LIMITS = {'max_pairs': MAX_PAIRS, 'max_attempts': MAX_ATTEMPTS, 'modes': list(MODES)}
 MAX_INPUT_BYTES = 128 * 1024 * 1024
+_READ_CHUNK_BYTES = 1024 * 1024
+_NAME_SURROGATE_TAG_BIT = 0x20000000
 TOKEN_PATTERN = r'^[0-9a-f]{64}$'
 
 
@@ -62,37 +67,170 @@ def _checkpoint_path():
     return core.SCRIPT_PATH + '.threepass_checkpoint.json'
 
 
-def _runs_dir():
-    root = Path(core.DATA_DIR) / '.speaker_review'
+def _lstat_if_exists(path):
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+
+
+def _is_symlink_or_reparse(info):
+    reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+    return bool(
+        stat.S_ISLNK(info.st_mode)
+        or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)
+        or (getattr(info, 'st_reparse_tag', 0) & _NAME_SURROGATE_TAG_BIT)
+    )
+
+
+def _is_plain_regular_file(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return not _is_symlink_or_reparse(info) and stat.S_ISREG(info.st_mode)
+
+
+def _same_file_identity(before, after):
+    if before.st_ino != 0 or after.st_ino != 0:
+        if before.st_ino == 0 and before.st_dev == 0:
+            pass
+        elif (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            return False
+    elif before.st_dev != after.st_dev:
+        return False
+    return (
+        before.st_size == after.st_size
+        and before.st_mtime_ns == after.st_mtime_ns
+        and before.st_ctime_ns == after.st_ctime_ns
+        and stat.S_IFMT(before.st_mode) == stat.S_IFMT(after.st_mode)
+    )
+
+
+def _loads_json(raw):
+    try:
+        parsed = json.loads(raw)
+    except RecursionError:
+        raise ValueError('Review input JSON is too deeply nested') from None
+    if is_voice_config_depth_exceeded(parsed):
+        raise ValueError('Review input JSON is too deeply nested')
+    return parsed
+
+
+def _book_id(state):
+    active = state.get('active_book_id')
+    if isinstance(active, str) and active:
+        return active
+    input_path = state.get('input_file_path')
+    if isinstance(input_path, str) and input_path:
+        return Path(input_path).stem or 'active_book'
+    return 'active_book'
+
+
+def _check_runs_dir(root, *, create):
+    info = _lstat_if_exists(root)
+    if info is not None:
+        if _is_symlink_or_reparse(info):
+            raise ValueError('Review storage must not be a symlink')
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError('Review storage must be a directory')
+        return root
+    if not create:
+        return None
     root.mkdir(mode=0o700, exist_ok=True)
-    if root.is_symlink():
+    info = os.lstat(root)
+    if _is_symlink_or_reparse(info):
         raise ValueError('Review storage must not be a symlink')
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('Review storage must be a directory')
     return root
+
+
+def _runs_dir():
+    return _check_runs_dir(Path(core.DATA_DIR) / '.speaker_review', create=True)
 
 
 def _run_path(run_id):
     if not isinstance(run_id, str) or re.fullmatch(TOKEN_PATTERN, run_id) is None:
         raise HTTPException(status_code=400, detail='Invalid speaker-review run')
     path = _runs_dir() / (run_id + '.json')
-    if path.is_symlink():
+    info = _lstat_if_exists(path)
+    if info is not None and _is_symlink_or_reparse(info):
         raise ValueError('Review artifacts must not be symlinks')
     return path
 
 
 def _read_bytes(path, missing=False):
     path = Path(path)
-    if path.is_symlink():
-        raise ValueError('Review inputs must not be symlinks')
-    try:
-        with path.open('rb') as stream:
-            raw = stream.read(MAX_INPUT_BYTES + 1)
-    except FileNotFoundError:
+    info = _lstat_if_exists(path)
+    if info is None:
         if missing:
             return None
-        raise ValueError('A selected review input is no longer available') from None
-    if len(raw) > MAX_INPUT_BYTES:
+        raise ValueError('A selected review input is no longer available')
+    if _is_symlink_or_reparse(info):
+        raise ValueError('Review inputs must not be symlinks')
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Review inputs must be regular files')
+    if info.st_size > MAX_INPUT_BYTES:
         raise ValueError('Review input exceeds the bounded 128 MiB size')
-    return raw
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        fd = os.open(path, flags)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            if missing:
+                return None
+            raise ValueError('A selected review input is no longer available') from None
+        if error.errno in (errno.ELOOP, getattr(errno, 'EMLINK', -1)):
+            raise ValueError('Review inputs must not be symlinks') from None
+        if error.errno in (errno.EISDIR, getattr(errno, 'ENXIO', -1)):
+            raise ValueError('Review inputs must be regular files') from None
+        raise
+    try:
+        opened = os.fstat(fd)
+        if _is_symlink_or_reparse(opened):
+            raise ValueError('Review inputs must not be symlinks')
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError('Review inputs must be regular files')
+        if not _same_file_identity(info, opened):
+            raise ValueError('Review input changed while opening')
+        if opened.st_size > MAX_INPUT_BYTES:
+            raise ValueError('Review input exceeds the bounded 128 MiB size')
+        stream = os.fdopen(fd, 'rb')
+        fd = None
+        with stream:
+            chunks = []
+            remaining = MAX_INPUT_BYTES + 1
+            while remaining > 0:
+                chunk = stream.read(min(remaining, _READ_CHUNK_BYTES))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b''.join(chunks)
+            if len(raw) > MAX_INPUT_BYTES:
+                raise ValueError('Review input exceeds the bounded 128 MiB size')
+            after = os.fstat(stream.fileno())
+            if len(raw) != opened.st_size or not _same_file_identity(opened, after):
+                raise ValueError('Review input changed while reading')
+            return raw
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _read_checkpoint_locked():
+    path = Path(_checkpoint_path())
+    raw = _read_bytes(path, missing=True)
+    if raw is None:
+        return None
+    header = _loads_json(raw)
+    if not isinstance(header, dict):
+        raise ValueError('Checkpoint must be an object')
+    if header.get('storage') != CHECKPOINT_STORAGE:
+        return header
+    return _replay_checkpoint(path, header, lambda shard: _loads_json(_read_bytes(shard)))[0]
 
 
 def _sha(raw):
@@ -118,9 +256,9 @@ def _inputs_locked(reference_name=None, *, recover=True, pending_detail=None):
             safe = _require_saved_book_name(reference_name)
             paths.append(os.path.join(core.SCRIPTS_DIR, safe + '.json'))
         state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-        state = json.loads(state_raw) if state_raw else {}
+        state = _loads_json(state_raw) if state_raw else {}
         input_path = state.get('input_file_path') if isinstance(state, dict) else None
-        if isinstance(input_path, str) and input_path and Path(input_path).is_file():
+        if isinstance(input_path, str) and input_path and _is_plain_regular_file(input_path):
             paths.append(input_path)
         for path in dict.fromkeys(paths):
             locks.enter_context(file_lock(path))
@@ -131,7 +269,7 @@ def _source_data(source, state, script_raw, checkpoint):
     if source == 'current':
         if script_raw is None:
             raise ValueError('Generate or load an active script first')
-        entries = json.loads(script_raw)
+        entries = _loads_json(script_raw)
         authoritative = (checkpoint.get('segmented') if isinstance(checkpoint, dict)
                          and checkpoint.get('stage') == 'done' else None)
         entries = get_native_entries(entries, authoritative)
@@ -142,10 +280,20 @@ def _source_data(source, state, script_raw, checkpoint):
     if not isinstance(checkpoint, dict):
         raise ValueError('No valid three-pass attribution checkpoint is available')
     input_path = state.get('input_file_path')
-    if not input_path or not Path(input_path).is_file():
+    if not isinstance(input_path, str) or not input_path:
         raise ValueError('Checkpoint source is unavailable; regenerate or use the active script')
+    input_info = _lstat_if_exists(input_path)
+    if input_info is None:
+        raise ValueError('Checkpoint source is unavailable; regenerate or use the active script')
+    if _is_symlink_or_reparse(input_info):
+        raise ValueError('Review inputs must not be symlinks')
+    if not stat.S_ISREG(input_info.st_mode):
+        raise ValueError('Review inputs must be regular files')
+    if input_info.st_size > MAX_INPUT_BYTES:
+        raise ValueError('Review input exceeds the bounded 128 MiB size')
     from three_pass_generate import get_prepared_source
-    expected = (checkpoint.get('fingerprint') or {}).get('source_sha256')
+    fingerprint = checkpoint.get('fingerprint')
+    expected = fingerprint.get('source_sha256') if isinstance(fingerprint, dict) else None
     # Native generation has an explicit strip-front-matter choice; accept either exact
     # native preprocessing identity, never fuzzy text or a different selected book.
     matches = False
@@ -161,16 +309,15 @@ def _source_data(source, state, script_raw, checkpoint):
 
 def _capture_locked(selection):
     state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-    state = json.loads(state_raw) if state_raw is not None else {}
+    state = _loads_json(state_raw) if state_raw is not None else {}
     if not isinstance(state, dict):
         raise ValueError('Book state must be an object')
     script_raw = _read_bytes(core.SCRIPT_PATH, missing=True)
-    checkpoint = (load_generation_delta_checkpoint(_checkpoint_path(), locked=True)
-                  if Path(_checkpoint_path()).exists() else None)
+    checkpoint = _read_checkpoint_locked()
     source, prediction = _source_data(selection['source'], state, script_raw, checkpoint)
     reference_path = os.path.join(core.SCRIPTS_DIR, _require_saved_book_name(selection['reference_name']) + '.json')
     reference_raw = _read_bytes(reference_path)
-    reference = get_native_entries(json.loads(reference_raw))
+    reference = get_native_entries(_loads_json(reference_raw))
     candidates, skipped, complete = get_candidates(source, prediction, reference,
         selection['allow_partial'], selection['max_pairs'])
     config = load_app_config(core.CONFIG_PATH)
@@ -194,7 +341,7 @@ def _capture_locked(selection):
             admitted.append(candidate)
     candidates = admitted
     aliases_raw = _read_bytes(core.CHARACTER_ALIASES_PATH, missing=True)
-    aliases = get_validated_alias_graph(json.loads(aliases_raw) if aliases_raw is not None else {})
+    aliases = get_validated_alias_graph(_loads_json(aliases_raw) if aliases_raw is not None else {})
     # An old registry whose accent spellings now fold to one identity stays
     # readable (main's graph behaviour); show the redundant edge as a review
     # row instead of silently hiding the fold (L2 of #2464).
@@ -211,7 +358,7 @@ def _capture_locked(selection):
         'settings': settings, 'prompt_sha256': digest(PROMPT),
         'evidence_sha256': digest(candidates), 'selection': selection}
     snapshot = digest(provenance)
-    book_id = state.get('active_book_id') or Path(state.get('input_file_path') or '').stem or 'active_book'
+    book_id = _book_id(state)
     public = {'snapshot': snapshot, 'book_id': book_id, **selection,
         'phase': 'reconciled' if complete else 'provisional', 'warning': WARNING + ' This is a stopped-run snapshot review; generation must be idle, and any source or checkpoint changes require a new preview.',
         'candidates': [{**candidate, 'can_apply': False,
@@ -235,14 +382,18 @@ def _capture(selection):
 
 def _read_run(run_id):
     path = _run_path(run_id)
-    if not path.exists():
+    raw = _read_bytes(path, missing=True)
+    if raw is None:
         raise HTTPException(status_code=404, detail='Speaker-review run not found')
-    record = json.loads(_read_bytes(path))
+    record = _loads_json(raw)
     if (not isinstance(record, dict) or record.get('schema') != SCHEMA
             or record.get('run_id') != run_id or record.get('snapshot') != run_id
             or type(record.get('attempts')) is not int or not 0 <= record['attempts'] <= MAX_ATTEMPTS
             or not isinstance(record.get('cache'), dict)
-            or not isinstance(record.get('reviews'), list)):
+            or not isinstance(record.get('reviews'), list)
+            or not isinstance(record.get('selection'), dict)
+            or not isinstance(record['selection'].get('reference_name'), str)
+            or not isinstance(record.get('candidates'), list)):
         raise ValueError('Invalid speaker-review cache; it cannot be resumed or applied')
     for value in record['cache'].values():
         validate_verdict(value)
@@ -258,14 +409,26 @@ def _cancel_path(run_id):
     return _run_path(run_id).with_suffix('.cancel')
 
 
+def _has_cancel_marker(run_id):
+    info = _lstat_if_exists(_cancel_path(run_id))
+    if info is None:
+        return False
+    if _is_symlink_or_reparse(info):
+        raise ValueError('Review artifacts must not be symlinks')
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Review artifacts must be regular files')
+    return True
+
+
 def _is_owned(run_id):
     """Tie the durable latest-run identity to a live kernel task lease, across workers."""
     if core.is_task_running(TASK) and core.process_state[TASK].get('review_run_id') == run_id:
         return True
     index = _runs_dir() / 'latest.json'
-    if not index.exists():
+    raw = _read_bytes(index, missing=True)
+    if raw is None:
         return False
-    latest = json.loads(_read_bytes(index))
+    latest = _loads_json(raw)
     if not isinstance(latest, dict) or latest.get('run_id') != run_id:
         return False
     try:
@@ -287,7 +450,7 @@ def _public_run(record, stale=False, aliases=None):
     if result['status'] == 'running':
         if not _is_owned(record['run_id']):
             result['status'] = 'interrupted'
-        elif _cancel_path(record['run_id']).exists():
+        elif _has_cancel_marker(record['run_id']):
             # Keep polling the live owner until it confirms cancellation.
             result['cancel_requested'] = True
     if result['stale']:
@@ -316,12 +479,11 @@ def _options():
     sources = []
     with _inputs_locked():
         state_raw = _read_bytes(Path(core.DATA_DIR) / 'state.json', missing=True)
-        state = json.loads(state_raw) if state_raw else {}
+        state = _loads_json(state_raw) if state_raw else {}
         if not isinstance(state, dict):
             raise ValueError('Invalid book state')
         script_raw = _read_bytes(core.SCRIPT_PATH, missing=True)
-        checkpoint = (load_generation_delta_checkpoint(_checkpoint_path(), locked=True)
-                      if Path(_checkpoint_path()).exists() else None)
+        checkpoint = _read_checkpoint_locked()
         for source, label in (('current', 'Current script'), ('checkpoint', 'Completed attribution prefix')):
             item = {'id': source, 'label': label, 'available': False, 'reason': None,
                     'entries': 0, 'total': 0, 'complete': False}
@@ -339,21 +501,23 @@ def _options():
             profile.update(available=True, reason=None)
         except ValueError as exc:
             profile = {'model': '', 'endpoint': '', 'available': False, 'reason': str(exc)}
-        result = {'book_id': state.get('active_book_id') or Path(state.get('input_file_path') or '').stem or 'active_book',
+        result = {'book_id': _book_id(state),
                   'sources': sources, 'references': _build_saved_scripts_list(),
                   'profile': profile, 'limits': LIMITS, 'active_run': None, 'recent_run': None}
     live = core.process_state[TASK]
     if core.is_task_running(TASK) and live.get('review_run_id'):
         result['active_run'] = {'run_id': live['review_run_id'], 'book_id': live.get('book_id'), 'status': 'running'}
     # A single compact index gives reload/restart recovery without scanning private reports.
-    index = Path(core.DATA_DIR) / '.speaker_review' / 'latest.json'
-    if index.exists():
-        latest = json.loads(_read_bytes(index))
-        if isinstance(latest, dict):
-            if latest.get('book_id') == result['book_id']:
-                result['recent_run'] = latest
-            if isinstance(latest.get('run_id'), str) and _is_owned(latest['run_id']):
-                result['active_run'] = {**latest, 'status': 'running'}
+    runs_root = _check_runs_dir(Path(core.DATA_DIR) / '.speaker_review', create=False)
+    if runs_root is not None:
+        raw = _read_bytes(runs_root / 'latest.json', missing=True)
+        if raw is not None:
+            latest = _loads_json(raw)
+            if isinstance(latest, dict):
+                if latest.get('book_id') == result['book_id']:
+                    result['recent_run'] = latest
+                if isinstance(latest.get('run_id'), str) and _is_owned(latest['run_id']):
+                    result['active_run'] = {**latest, 'status': 'running'}
     return result
 
 
@@ -377,7 +541,7 @@ def _start(request, background_tasks):
     claim = core.reserve_background_task(TASK)
     try:
         with file_lock(path, timeout=0):
-            if path.exists():
+            if _lstat_if_exists(path) is not None:
                 record = _read_run(run_id)
                 if record.get('applied'):
                     raise HTTPException(status_code=409, detail='An alias was already applied; preview again')
@@ -410,7 +574,7 @@ class ReviewStale(Exception):
 
 
 def _require_current(record):
-    if core.process_state[TASK].get('cancel') or _cancel_path(record['run_id']).exists():
+    if core.process_state[TASK].get('cancel') or _has_cancel_marker(record['run_id']):
         raise ReviewStopped()
     try:
         captured = _capture(record['selection'])
