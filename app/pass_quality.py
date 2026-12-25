@@ -6193,6 +6193,124 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
     return stop, begin, set(marks).difference(ended, opened, silent)
 
 
+def _match_source_slice(source, text, cursor):
+    """-> (start, end) of `text` in `source` from `cursor` (exact or collapsed whitespace), else None."""
+    if not text:
+        return None
+    at = source.find(text, cursor)
+    if at >= 0:
+        return at, at + len(text)
+    parts = text.split()
+    if not parts:
+        return None
+    pattern = r"\s+".join(re.escape(part) for part in parts)
+    match = re.search(pattern, source[cursor:])
+    if match is None:
+        return None
+    return cursor + match.start(), cursor + match.end()
+
+
+def _get_german_cut_boundary_marks(source, analysis):
+    """-> (carried_close, open_marks) offsets of cut German „…“ boundary marks in `source` (#3790)."""
+    if not isinstance(source, str) or not source or not isinstance(analysis, dict):
+        return None, ()
+    has_initial = bool(analysis.get("initial_depth")) and analysis.get("initial_outer_opener") == "„"
+    has_final = bool(analysis.get("final_depth")) and analysis.get("final_outer_opener") == "„"
+    if not (has_initial or has_final):
+        return None, ()
+    quote_source = analysis.get("system_masked_source", source)
+    if len(quote_source) != len(source):
+        quote_source = source
+    info = analysis
+    if has_initial and "outer_quote_closers" not in analysis and "“" in quote_source:
+        info = analyze_outer_quote_regions(
+            quote_source,
+            initial_depth=analysis["initial_depth"],
+            initial_outer_opener="„",
+            allow_open_end=bool(analysis.get("final_depth")),
+            earlier_reading=False,
+        )
+    pairs = info.get("outer_quote_pairs") or ()
+    paired_closers = {right for _, right, *_ in pairs}
+    carried_close = None
+    if has_initial:
+        carried_close = next(
+            (pos for pos in info.get("outer_quote_closers") or ()
+             if pos not in paired_closers and 0 < pos < len(source) and quote_source[pos] == "“"),
+            None,
+        )
+    open_marks = []
+    if has_initial:
+        limit = carried_close if carried_close is not None else len(source)
+        first_non_ws = len(quote_source) - len(quote_source.lstrip(" \t"))
+        if first_non_ws + 1 < limit and quote_source[first_non_ws] == "„":
+            open_marks.append(first_non_ws)
+        for blank in _BLANK_LINE.finditer(quote_source, 0, limit):
+            at = blank.end()
+            while at < limit and quote_source[at] in " \t":
+                at += 1
+            if at + 1 < limit and quote_source[at] == "„":
+                open_marks.append(at)
+    if has_final and (not has_initial or carried_close is not None):
+        floor = max(
+            carried_close if carried_close is not None else -1,
+            max(paired_closers, default=-1),
+        ) + 1
+        first_open = quote_source.find("„", floor)
+        if first_open >= 0 and first_open + 1 < len(source):
+            open_marks.append(first_open)
+            for blank in _BLANK_LINE.finditer(quote_source, first_open + 1):
+                at = blank.end()
+                while at < len(source) and quote_source[at] in " \t":
+                    at += 1
+                if at + 1 < len(source) and quote_source[at] == "„":
+                    open_marks.append(at)
+    return carried_close, tuple(sorted(set(open_marks)))
+
+
+def _get_german_cut_stripped_rows(source, entries, analysis):
+    """-> copy of `entries` without verified cut German „…“ edge marks, or `entries` unchanged (#3790)."""
+    if not isinstance(entries, list) or not entries:
+        return entries
+    carried_close, open_marks = _get_german_cut_boundary_marks(source, analysis)
+    if carried_close is None and not open_marks:
+        return entries
+    unused_opens = set(open_marks)
+    cursor = 0
+    changed = False
+    result = []
+    for row in entries:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            result.append(row)
+            continue
+        raw_text = row["text"]
+        text = raw_text.strip()
+        placed = _match_source_slice(source, text, cursor)
+        if placed is not None:
+            start, end = placed
+            cursor = end
+        if row.get("type") != "SPOKEN" or placed is None:
+            result.append(row)
+            continue
+        new_text = text
+        if new_text.startswith("„") and start in unused_opens:
+            candidate = new_text[1:]
+            if candidate.strip():
+                unused_opens.discard(start)
+                new_text = candidate
+        if carried_close is not None and new_text.endswith("“") and end - 1 == carried_close:
+            candidate = new_text[:-1]
+            if candidate.strip():
+                carried_close = None
+                new_text = candidate
+        if new_text != text:
+            changed = True
+            result.append({**row, "text": new_text})
+        else:
+            result.append(row)
+    return result if changed else entries
+
+
 def get_book_spelled_rows(source, entries, analysis):
     """-> `entries` in the spelling of the book, or as they are if they have other words or signs than `source` (#3784).
 
@@ -6201,12 +6319,15 @@ def get_book_spelled_rows(source, entries, analysis):
     has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
     Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
     """
+    if not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+        return entries
+    entries = _get_german_cut_stripped_rows(source, entries, analysis)
     spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
     is_copy = analysis.get("chunk_quote_context", {}).get("is_copy")
     if is_copy:
         # The reply can make narration of the only mark, and then the copy has no speech.
         spans = [(match.start(), match.end(1), None) for match in _COPY_SPEECH.finditer(source)]
-    if not (spans or is_copy) or not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
+    if not (spans or is_copy):
         return entries
     book, rows = _get_spelling_words(source), [_get_spelling_words(row["text"]) for row in entries]
     if [word for word, *_ in book] != [word for row in rows for word, *_ in row]:
@@ -6292,7 +6413,8 @@ def get_book_spelled_rows(source, entries, analysis):
             text = re.sub(r"\s+", " ", text)
         is_same = is_model_system_row(entry, True) or read_words(text) == read_words(entry["text"])
         spelled.append(entry if is_same else {**entry, "text": text})
-    return entries if all(map(operator.is_, spelled, entries)) else spelled
+    spelled = entries if all(map(operator.is_, spelled, entries)) else spelled
+    return _get_german_cut_stripped_rows(source, spelled, analysis)
 
 
 def _split_quote_regions(source_text):
@@ -10423,12 +10545,28 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         return {**report, "passed": False, "findings": [*report["findings"], {
             "code": "quote_region_misclassified", "entry_number": wrong,
             "message": "the row ends or goes on with a speech where the quotation marks do not allow it"}]}
-    if (report["passed"] or not entries
-            or get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True):
+    if report["passed"] or not entries:
+        return report
+    raw_analysis = quote_analysis
+    if (raw_analysis is not None
+            and ((bool(raw_analysis.get("initial_depth")) and raw_analysis.get("initial_outer_opener") == "„")
+                 or (bool(raw_analysis.get("final_depth")) and raw_analysis.get("final_outer_opener") == "„"))):
+        cut_analysis = raw_analysis
+        if model_system and isinstance(entries, list) and any(is_model_system_row(row, True) for row in entries):
+            cut_analysis = get_system_quote_analysis(
+                source_text, entries, raw_analysis, auto_quote_roles=(auto_quote_roles is True))
+        cut_stripped = _get_german_cut_stripped_rows(source_text, entries, cut_analysis)
+        if cut_stripped is not entries:
+            cut_report = _validate_typed_segment_quality(source_text, cut_stripped, quote_analysis, **options)
+            if cut_report["passed"]:
+                return cut_report
+    else:
+        cut_stripped = entries
+    if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
     spelled = get_book_spelled_rows(
-        source_text, entries, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
-    if spelled is entries:
+        source_text, cut_stripped, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+    if spelled is entries or spelled is cut_stripped:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
     return spelled_report if spelled_report["passed"] else report

@@ -12944,6 +12944,15 @@
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_marks_of_a_pause_stay_with_it"
     , "tests.test_issue_3786_kept_single_marks.KeptSingleMarksTests.test_the_run_records_the_marks_it_removes"
   ]
+  , "test_issue_3790_german_cut_closing_mark": [
+    "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_english_and_non_german_opening_mark_never_treated_as_closer"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_accepted_across_auto_llm_lexical_and_direct_gate"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_closing_mark_variants_split_trailing_comma_reopened_system_and_multiline"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_cut_opening_mark_at_chunk_end_is_stripped_and_accepted"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_german_inch_mark_inside_carried_speech_is_preserved_not_stripped"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_issue_3790_repro_all_five_conventions_accept_in_one_request"
+    , "tests.test_issue_3790_german_cut_closing_mark.GermanCutClosingMarkTests.test_negative_cases_mixed_narration_wrong_role_later_quote_mid_speech_and_empty_body"
+  ]
   , "test_issue_3803_turn_after_a_pause": [
     "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_book_that_stopped_before_this_change_resumes"
     , "tests.test_issue_3803_turn_after_a_pause.TurnAfterAPauseTests.test_a_double_quoted_speech_after_the_pause_ends_the_search"
@@ -18146,6 +18155,12 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3790_german_cut": [
+    "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_english_speech_never_accepts_opening_mark_as_closer"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_german_closing_mark_kept_on_spoken_row_passes_and_restores_clean_text"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_cut_german_opening_mark_kept_on_spoken_row_passes_and_restores_clean_text"
+    , "tests.test_property_issue_3790_german_cut.GermanCutQuotePropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"
