@@ -19,5 +19,37 @@
       "correct": 72,
       "accuracy_pct": 72.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "context_width_production",
+    "model": "llama-3.3-70b",
+    "env_tag": "cloud-a6000-llamacpp-cuda",
+    "host": "thunder-a6000",
+    "backend": "llama.cpp-cuda on-instance",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "elapsed_s": "4411.0",
+    "finished": "07-29 22:00",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "w1": {
+      "n": 99,
+      "correct": 70,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7070707070707071,
+      "conditional": 0.0
+    },
+    "w4": {
+      "n": 99,
+      "correct": 72,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7272727272727273,
+      "conditional": 0.0
+    }
+  }
 }

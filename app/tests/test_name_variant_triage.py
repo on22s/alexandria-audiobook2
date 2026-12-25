@@ -1,9 +1,9 @@
 """Which of 5.2's "inconsistent names" the lexicon could actually help.
 
 Four variant groups back that goal's 5.07% baseline. Two are not name variants:
-`Knights` is a common noun from a chapter title, and `Ferri's` is the character
-Ferris calling himself Ferri and contracting "is". The other two - `Vu-na-ro`
-and `R-e-m` - are the author drawing a name out, six occurrences in total, and
+`Knights` is a common noun from a chapter title, and `Fenni's` is the character
+Fennick calling himself Fenni and contracting "is". The other two - `Vu-na-ro`
+and `L-i-o` - are the author drawing a name out, six occurrences in total, and
 an engine voicing separate syllables may be doing what the page asks.
 
 Three bugs were found writing this, all of the same kind: a confident answer
@@ -13,30 +13,30 @@ built on a silent absence.
   untracked so a worktree has none, and the result looked entirely plausible.
   It is now fatal.
 - The stretch pattern required a single leading character, so it matched
-  `R-e-m` and missed `Vu-na-ro`, splitting a matched pair of identical cases.
+  `L-i-o` and missed `Vu-na-ro`, splitting a matched pair of identical cases.
 - The verdict was called `not_a_character` when the check can only see whether
-  a name is in the SUPPLIED cast list. Ferris is a real character absent from
+  a name is in the SUPPLIED cast list. Fennick is a real character absent from
   voice_config. Renamed to say what it knows.
 """
 import unittest
 
 from experiments.name_variant_triage import STRETCHED, classify, load_roster
 
-ROSTER = {"vunaro", "rem", "nelora"}
+ROSTER = {"vunaro", "lio", "nelora"}
 
 
 class StretchPatternTest(unittest.TestCase):
     def test_both_real_stretches_match(self):
-        """The bug: `\\w` matched R-e-m and missed Vu-na-ro."""
+        """The bug: `\\w` matched L-i-o and missed Vu-na-ro."""
         self.assertTrue(STRETCHED.match("Vu-na-ro"))
-        self.assertTrue(STRETCHED.match("R-e-m"))
+        self.assertTrue(STRETCHED.match("L-i-o"))
 
     def test_a_plain_name_does_not_match(self):
         self.assertFalse(STRETCHED.match("Vunaro"))
-        self.assertFalse(STRETCHED.match("Rem"))
+        self.assertFalse(STRETCHED.match("Lio"))
 
     def test_an_apostrophe_form_is_not_a_stretch(self):
-        self.assertFalse(STRETCHED.match("Ferri’s"))
+        self.assertFalse(STRETCHED.match("Fenni’s"))
 
 
 class ClassifyTest(unittest.TestCase):
@@ -52,7 +52,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertNotEqual("deliberate_stretch", verdict)
 
     def test_an_apostrophe_form_is_reported_as_such(self):
-        verdict, why = classify({"Rem": 890, "Rem’s": 40}, ROSTER)
+        verdict, why = classify({"Lio": 890, "Lio’s": 40}, ROSTER)
         self.assertEqual("contraction_or_possessive", verdict)
         self.assertIn("apostrophe", why)
 

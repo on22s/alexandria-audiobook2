@@ -12,7 +12,7 @@ Van der Luydens - six of twenty-eight books in the PDNC set. Nothing failed;
 the audiobook simply had the wrong voice.
 
 Case folding is NOT the same hazard and must keep working: the live config has
-eleven pairs like EMILIA/Emilia and NOT-SATELLA/Not-Satella that are one
+eleven pairs like NELORA/Nelora and NOT-VESTARA/Not-Vestara that are one
 character each and rely on being merged.
 """
 from tests.test_support import HANG_SECONDS, assert_file_lock_released, use_private_cpu_fixture_lock
@@ -147,12 +147,12 @@ class NormalizationTest(unittest.TestCase):
         self.assertIn("No nearby narrator", intro)
 
     def test_case_and_punctuation_always_fold(self):
-        """The live config depends on this: EMILIA and Emilia are one
-        character, as are NOT-SATELLA and Not-Satella."""
-        self.assertEqual(normalize_speaker_name("EMILIA"),
-                         normalize_speaker_name("Emilia"))
-        self.assertEqual(normalize_speaker_name("NOT-SATELLA"),
-                         normalize_speaker_name("Not-Satella"))
+        """The live config depends on this: NELORA and Nelora are one
+        character, as are NOT-VESTARA and Not-Vestara."""
+        self.assertEqual(normalize_speaker_name("NELORA"),
+                         normalize_speaker_name("Nelora"))
+        self.assertEqual(normalize_speaker_name("NOT-VESTARA"),
+                         normalize_speaker_name("Not-Vestara"))
         self.assertEqual(normalize_speaker_name("  Man 1  "),
                          normalize_speaker_name("MAN 1"))
 
@@ -167,8 +167,8 @@ class NormalizationTest(unittest.TestCase):
             self.assertEqual(normalize_speaker_name(bad), "")
 
     def test_automatic_aliases_accept_case_but_not_relationships(self):
-        names = ["NITA'S DAD", "KIT'S MOTHER", "ROSHAUN'S FATHER", "Emilia"]
-        self.assertEqual("Emilia", get_exact_alias_match("EMILIA", names))
+        names = ["NITA'S DAD", "KIT'S MOTHER", "ROSHAUN'S FATHER", "Nelora"]
+        self.assertEqual("Nelora", get_exact_alias_match("NELORA", names))
         self.assertIsNone(get_exact_alias_match("NITA", names))
         self.assertIsNone(get_exact_alias_match("KIT", names))
         self.assertIsNone(get_exact_alias_match("ROSHAUN", names))
@@ -185,7 +185,7 @@ class RosterAmbiguityTest(unittest.TestCase):
 
     def test_an_ordinary_roster_is_not(self):
         self.assertFalse(honorifics_are_distinguishing(
-            ["EMILIA", "SUBARU", "MR. DARCY"]))
+            ["NELORA", "VUNARO", "MR. DARCY"]))
 
     def test_empty_and_none_are_safe(self):
         self.assertFalse(honorifics_are_distinguishing([]))
@@ -216,10 +216,10 @@ class ResolutionTest(unittest.TestCase):
             self.assertEqual(_resolve_to_canonical(raw, ["DARCY"]), "DARCY")
 
     def test_case_variants_still_resolve(self):
-        self.assertEqual(_resolve_to_canonical("Emilia", ["EMILIA"]), "EMILIA")
+        self.assertEqual(_resolve_to_canonical("Nelora", ["NELORA"]), "NELORA")
         self.assertEqual(
-            _resolve_to_canonical("NOT-SATELLA", ["Not-Satella"]),
-            "Not-Satella")
+            _resolve_to_canonical("NOT-VESTARA", ["Not-Vestara"]),
+            "Not-Vestara")
 
     def test_a_bare_surname_is_unresolved_on_an_ambiguous_roster(self):
         for roster in (self.COUPLE, list(reversed(self.COUPLE))):
@@ -228,13 +228,13 @@ class ResolutionTest(unittest.TestCase):
     def test_ambiguous_matching_tiers_are_order_independent(self):
         for raw, roster in (("Ann", ["ANNA", "ANNE"]),
                             ("Alice Grey", ["ALICE ROSE GREY", "ALICE MAY GREY"]),
-                            ("Emilia", ["EMILIA", "Emilia"])):
+                            ("Nelora", ["NELORA", "Nelora"])):
             with self.subTest(raw=raw):
                 forward = _resolve_to_canonical(raw, roster)
                 backward = _resolve_to_canonical(raw, list(reversed(roster)))
                 self.assertEqual(forward, backward)
-                if raw == "Emilia":
-                    self.assertEqual(forward, "EMILIA")
+                if raw == "Nelora":
+                    self.assertEqual(forward, "NELORA")
                 else:
                     self.assertIsNone(forward)
 
@@ -249,7 +249,7 @@ class ResolutionTest(unittest.TestCase):
                 self.assertEqual(expected, _resolve_to_canonical(raw, list(reversed(roster))))
 
     def test_unrelated_names_do_not_match(self):
-        self.assertIsNone(_resolve_to_canonical("Subaru", ["EMILIA", "FELT"]))
+        self.assertIsNone(_resolve_to_canonical("Vunaro", ["NELORA", "TILDE"]))
 
     def test_short_names_do_not_match_longer_ones(self):
         """'al' must not resolve to 'allan' - initials would collide with
@@ -257,8 +257,8 @@ class ResolutionTest(unittest.TestCase):
         self.assertIsNone(_resolve_to_canonical("al", ["ALLAN", "JONATHAN"]))
 
     def test_empty_input_is_none(self):
-        self.assertIsNone(_resolve_to_canonical("", ["EMILIA"]))
-        self.assertIsNone(_resolve_to_canonical(None, ["EMILIA"]))
+        self.assertIsNone(_resolve_to_canonical("", ["NELORA"]))
+        self.assertIsNone(_resolve_to_canonical(None, ["NELORA"]))
 
 
 class JaccardTest(unittest.TestCase):
@@ -273,8 +273,8 @@ class JaccardTest(unittest.TestCase):
             0.4)
 
     def test_empty_names_score_zero(self):
-        self.assertEqual(_token_jaccard("", "EMILIA"), 0.0)
-        self.assertEqual(_token_jaccard("EMILIA", ""), 0.0)
+        self.assertEqual(_token_jaccard("", "NELORA"), 0.0)
+        self.assertEqual(_token_jaccard("NELORA", ""), 0.0)
 
 
 class RefTextTest(unittest.TestCase):
@@ -298,8 +298,8 @@ class RealRosterShapeTest(unittest.TestCase):
     cases state the invariant instead.
     """
 
-    LIVE_SHAPE = ["EMILIA", "Emilia", "NOT-SATELLA", "Not-Satella", "SUBARU",
-                  "FELT", "Narrator"]
+    LIVE_SHAPE = ["NELORA", "Nelora", "NOT-VESTARA", "Not-Vestara", "VUNARO",
+                  "TILDE", "Narrator"]
 
     def test_a_case_variant_roster_is_not_treated_as_ambiguous(self):
         """The live book's collisions are all case variants, which SHOULD
@@ -766,7 +766,7 @@ class PersonaProtectedGroupTests(unittest.TestCase):
     def test_groups_never_resolve_to_a_component_or_a_different_group(self):
         cases = [('A AND B', ['A']), ('TWINS', ['TWIN']), ('CROWD', ['CROW']),
                  ('ALICE', ['ALICE AND BETTY']), ('A/B', ['AB']),
-                 ('RAM AND REM', ['RAM AND EMILIA'])]
+                 ('LIO AND LEA', ['LIO AND NELORA'])]
         for raw, roster in cases:
             with self.subTest(raw=raw, roster=roster):
                 before = list(roster)

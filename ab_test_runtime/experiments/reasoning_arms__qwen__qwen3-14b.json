@@ -40,5 +40,62 @@
       "correct": 58,
       "accuracy_pct": 41.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "reasoning_arms",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "d9f09844",
+    "elapsed_s": "5021.5",
+    "finished": "07-27 05:13",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "baseline": {
+      "n": 139,
+      "correct": 55,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.39568345323741005,
+      "conditional": 0.0
+    },
+    "because": {
+      "n": 139,
+      "correct": 70,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5035971223021583,
+      "conditional": 0.0
+    },
+    "scaffold": {
+      "n": 139,
+      "correct": 57,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.41007194244604317,
+      "conditional": 0.0
+    },
+    "thinking": {
+      "n": 139,
+      "correct": 58,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.4172661870503597,
+      "conditional": 0.0
+    },
+    "scaffold_thinking": {
+      "n": 139,
+      "correct": 67,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.48201438848920863,
+      "conditional": 0.0
+    }
+  }
 }

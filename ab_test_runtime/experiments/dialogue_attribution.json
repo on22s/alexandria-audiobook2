@@ -1,5 +1,7 @@
 {
   "counts": {
     "results": 1
-  }
+  },
+  "candidates_considered": 1,
+  "spoken_line_threshold": 0.85
 }

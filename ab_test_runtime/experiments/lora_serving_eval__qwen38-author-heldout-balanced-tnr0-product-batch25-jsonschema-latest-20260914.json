@@ -61,5 +61,57 @@
       "correct": 69,
       "accuracy_pct": 78.4
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen38-27b-q4km",
+    "env_tag": "local-CUDA",
+    "host": "tnr-0",
+    "backend": "CUDA",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "9071.5",
+    "finished": "09-14 12:00",
+    "endpoint": "http://127.0.0.1:8094/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 768,
+      "correct": 625,
+      "available": 721,
+      "cond": 604,
+      "accuracy": 0.8138020833333334,
+      "conditional": 0.8377253814147018
+    },
+    "lora": {
+      "n": 768,
+      "correct": 634,
+      "available": 721,
+      "cond": 614,
+      "accuracy": 0.8255208333333334,
+      "conditional": 0.8515950069348127
+    }
+  },
+  "strict": {
+    "arms": {
+      "base": {
+        "n": 768,
+        "correct": 625,
+        "accuracy": 0.8138020833333334
+      },
+      "lora": {
+        "n": 768,
+        "correct": 634,
+        "accuracy": 0.8255208333333334
+      }
+    },
+    "shared_ids": 768,
+    "paired": {
+      "improved": 37,
+      "regressed": 28,
+      "p": 0.3210841356850029
+    }
+  }
 }

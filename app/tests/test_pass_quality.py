@@ -1661,16 +1661,16 @@ class IndexHeadCheckTests(unittest.TestCase):
         # head + speaker, so a correct head/speaker validates regardless of what
         # it would have done to the body.
         frozen = [{"type": "NARRATOR",
-                   "text": "The strength in those clinging fingers was weak, and not "
-                           "even Beatrice knew what she was trying to do with this touch."}]
-        resp = [{"n": 0, "head": "The strength in those", "speaker": "NARRATOR"}]
+                   "text": "The lantern on the long table had burned down, and not "
+                           "even the old steward knew who had carried it in from the yard."}]
+        resp = [{"n": 0, "head": "The lantern on the", "speaker": "NARRATOR"}]
         ok, reason, ordered = index_head_check(frozen, resp)
         self.assertTrue(ok, reason)
         self.assertEqual(0, ordered[0]["n"])
 
     def test_punctuation_only_line_needs_no_head(self):
         frozen = [{"type": "SPOKEN", "text": "――――."}]
-        ok, _, _ = index_head_check(frozen, [{"n": 0, "head": "", "speaker": "RYUZU"}])
+        ok, _, _ = index_head_check(frozen, [{"n": 0, "head": "", "speaker": "TALVI"}])
         self.assertTrue(ok)
 
     def test_head_is_ignored_when_immutable_indexes_are_complete(self):

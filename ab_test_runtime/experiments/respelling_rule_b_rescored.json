@@ -1,5 +1,19 @@
 {
   "counts": {
     "results": 1657
+  },
+  "candidates_considered": 1657,
+  "summary": {
+    "scored": 268,
+    "plain_recovered": 8,
+    "respelled_recovered": 11,
+    "helps": 7,
+    "hurts": 4,
+    "help_rate": 0.0261,
+    "legacy_helps": 56,
+    "legacy_help_rate": 0.209,
+    "legacy_helps_where_word_never_appeared": 51,
+    "mean_closeness_plain": 0.2958,
+    "mean_closeness_respelled": 0.3286
   }
 }

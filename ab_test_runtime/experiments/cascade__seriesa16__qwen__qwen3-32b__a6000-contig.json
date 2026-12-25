@@ -19,5 +19,36 @@
       "correct": 66,
       "accuracy_pct": 47.5
     }
-  ]
+  ],
+  "run": {
+    "experiment": "cascade",
+    "model": "qwen/qwen3-14b + qwen/qwen3-32b",
+    "env_tag": "cloud-a6000-LM",
+    "host": "thunder-a6000",
+    "backend": "LM Studio loopback",
+    "ctx": "16384",
+    "parallel": "1",
+    "dirty": "False",
+    "elapsed_s": "0.1",
+    "finished": "07-29 00:58",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "cheap-w1": {
+      "n": 139,
+      "correct": 66,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.4748201438848921,
+      "conditional": 0.0
+    },
+    "cascade": {
+      "n": 139,
+      "correct": 63,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.45323741007194246,
+      "conditional": 0.0
+    }
+  }
 }

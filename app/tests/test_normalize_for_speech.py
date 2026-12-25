@@ -73,14 +73,14 @@ class TestSpokenSymbols(unittest.TestCase):
     """Some symbols are words the writer expects read aloud."""
 
     def test_copyright_sign_is_spoken(self):
-        self.assertIn("copyright", normalize_for_speech("© 2016 Tappei").lower())
+        self.assertIn("copyright", normalize_for_speech("© 2016 Holloway").lower())
 
     def test_ampersand_is_spoken(self):
         self.assertIn("and", normalize_for_speech("Tom & Jerry"))
 
     def test_already_spelled_word_is_not_doubled(self):
         # "Copyright © 2016" must not read "copyright copyright 2016".
-        out = normalize_for_speech("Copyright © 2016 Tappei")
+        out = normalize_for_speech("Copyright © 2016 Holloway")
         self.assertEqual(out.lower().count("copyright"), 1)
 
     def test_copyright_symbol_does_not_erase_authored_repetition(self):

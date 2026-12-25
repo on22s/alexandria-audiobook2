@@ -40,5 +40,62 @@
       "correct": 265,
       "accuracy_pct": 66.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "reasoning_arms",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "33ceeccd",
+    "elapsed_s": "8588.7",
+    "finished": "07-27 16:29",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "baseline": {
+      "n": 400,
+      "correct": 226,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.565,
+      "conditional": 0.0
+    },
+    "because": {
+      "n": 400,
+      "correct": 219,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5475,
+      "conditional": 0.0
+    },
+    "scaffold": {
+      "n": 400,
+      "correct": 210,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.525,
+      "conditional": 0.0
+    },
+    "thinking": {
+      "n": 400,
+      "correct": 265,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6625,
+      "conditional": 0.0
+    },
+    "scaffold_thinking": {
+      "n": 400,
+      "correct": 226,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.565,
+      "conditional": 0.0
+    }
+  }
 }

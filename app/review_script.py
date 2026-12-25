@@ -1464,7 +1464,7 @@ SPEAKER_DEDUPE_SYSTEM_PROMPT = (
     "- Only merge labels you are confident are the same individual. When in doubt, keep them separate.\n"
     "- NEVER merge distinct characters just because their names are similar.\n"
     "- NEVER merge a label that denotes MULTIPLE characters speaking together "
-    "(e.g. 'RAM AND REM', 'THE TWINS', 'NELORA/PUCK (DUAL)', 'CROWD', 'CHORUS') into a single "
+    "(e.g. 'LIO AND LEA', 'THE TWINS', 'NELORA/TIBBO (DUAL)', 'CROWD', 'CHORUS') into a single "
     "character. Leave any such combined/group label exactly as-is.\n"
     "- Disguises, nicknames, internal monologue, and alternate forms of ONE character DO merge "
     "(e.g. 'VUNARO (INTERNAL)'->'VUNARO', a nickname->the real name).\n"

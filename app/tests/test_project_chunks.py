@@ -116,7 +116,7 @@ class UnspeakablePassthroughTest(unittest.TestCase):
     def test_embedded_scene_break_becomes_a_pause(self):
         from project import get_speakable_entries
         entries = [{"speaker": "NARRATOR", "instruct": "",
-                    "text": "I wonder if she hates mice\n\n\u25a0\n\nIt seems that a cat"}]
+                    "text": "The boats came back at dusk\n\n\u25a0\n\nBy morning the pier"}]
         out = get_speakable_entries(entries)
         self.assertEqual(len(out), 2)
         self.assertNotIn("\u25a0", out[0]["text"])

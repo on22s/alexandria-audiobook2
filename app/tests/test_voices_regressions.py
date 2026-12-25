@@ -548,7 +548,7 @@ class VoicesTests(unittest.TestCase):
                 script_path = os.path.join(tmp, "script.json")
                 # The speaker LABEL carries the trait, not the dialogue. This
                 # test used to give "Hero" the line "She was an old woman who
-                # entered quietly" and assert Hero was therefore female and
+                # kept a shop" and assert Hero was therefore female and
                 # elderly - encoding the inverted inference as correct. A
                 # character's words describe whoever they are talking about, so
                 # dialogue was removed as a trait source; the label is a
@@ -838,21 +838,21 @@ class VoicesTests(unittest.TestCase):
         lib = {"shared": {}, "casts": {"series": {"members": {
             "ventari vunaro": {"name": "VENTARI VUNARO", "known_as": ["VENTARI VUNARO", "Vunaro"],
                                "config": {"type": "lora", "adapter_id": "v1"}},
-            "rem": {"name": "REM", "config": {"type": "lora", "adapter_id": "v2"}},
+            "lea": {"name": "LEA", "config": {"type": "lora", "adapter_id": "v2"}},
         }}}}
-        aliases = {"BARUSU": "VENTARI VUNARO"}
+        aliases = {"VENTO": "VENTARI VUNARO"}
         pool = voice_library_module._cast_match_pool(lib, "series", "b2", aliases=aliases)
-        self.assertEqual(pool["ventari vunaro"]["labels"], ["VENTARI VUNARO", "Vunaro", "BARUSU"])
+        self.assertEqual(pool["ventari vunaro"]["labels"], ["VENTARI VUNARO", "Vunaro", "VENTO"])
         # A legacy member without known_as answers to its name only.
-        self.assertEqual(pool["rem"]["labels"], ["REM"])
+        self.assertEqual(pool["lea"]["labels"], ["LEA"])
         by_char = {p["character"]: p["match"] for p in voice_library_module._build_match_proposals(
-            {"VUNARO": 50, "Barusu": 3, "Remu": 2, "NELORA": 9}, pool)}
+            {"VUNARO": 50, "Vento": 3, "Leau": 2, "NELORA": 9}, pool)}
         self.assertEqual((by_char["VUNARO"]["key"], by_char["VUNARO"]["score"], by_char["VUNARO"]["via"]),
                          ("ventari vunaro", 1.0, "known_as"))
         self.assertTrue(by_char["VUNARO"]["exact"])
-        self.assertEqual((by_char["Barusu"]["key"], by_char["Barusu"]["via"]), ("ventari vunaro", "alias"))
-        self.assertEqual((by_char["Remu"]["key"], by_char["Remu"]["via"]), ("rem", "name"))
-        self.assertFalse(by_char["Remu"]["exact"])
+        self.assertEqual((by_char["Vento"]["key"], by_char["Vento"]["via"]), ("ventari vunaro", "alias"))
+        self.assertEqual((by_char["Leau"]["key"], by_char["Leau"]["via"]), ("lea", "name"))
+        self.assertFalse(by_char["Leau"]["exact"])
         self.assertIsNone(by_char["NELORA"])
 
     def test_applying_a_cast_remembers_the_new_label(self):

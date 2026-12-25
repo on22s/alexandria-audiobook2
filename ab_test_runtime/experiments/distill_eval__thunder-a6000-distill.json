@@ -61,5 +61,37 @@
       "correct": 69,
       "accuracy_pct": 75.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "distill_eval",
+    "model": "Qwen/Qwen3-14B",
+    "env_tag": "local-lmstudio",
+    "host": "instance-wa5dh8u3-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "50138.1",
+    "finished": "08-01 02:49",
+    "endpoint": "peft:/home/fakemitch/pinokio/api/alexandria-audiobook2.git/ab_test_runtime/distill/adapter"
+  },
+  "summary": {
+    "base": {
+      "n": 772,
+      "correct": 463,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5997409326424871,
+      "conditional": 0.0
+    },
+    "tuned": {
+      "n": 772,
+      "correct": 553,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.716321243523316,
+      "conditional": 0.0
+    }
+  }
 }

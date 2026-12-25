@@ -1,5 +1,11 @@
 {
   "counts": {
     "keys": 10
-  }
+  },
+  "elapsed_s": 1223.0,
+  "failures": {
+    "w1": 0,
+    "w4": 88
+  },
+  "cheap_windows": 65
 }

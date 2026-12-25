@@ -2,5 +2,12 @@
   "counts": {
     "clips": 20,
     "requested": 20
-  }
+  },
+  "source_volumes": 20,
+  "voices_in_book": 1,
+  "trained_clips": 200,
+  "unseen_pool": 3770,
+  "requested": 20,
+  "written": 20,
+  "seed": 20260904
 }

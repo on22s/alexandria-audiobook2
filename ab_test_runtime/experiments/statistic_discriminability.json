@@ -1,5 +1,7 @@
 {
   "counts": {
     "keys": 8
-  }
+  },
+  "characters": 5,
+  "clips_unmatched_to_a_chunk": 0
 }

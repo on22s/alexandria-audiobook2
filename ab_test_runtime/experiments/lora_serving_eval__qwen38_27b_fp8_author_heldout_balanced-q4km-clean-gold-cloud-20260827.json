@@ -47,5 +47,37 @@
       "correct": 64,
       "accuracy_pct": 72.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen38-27b-q4km",
+    "env_tag": "local-CUDA",
+    "host": "tnr-1",
+    "backend": "CUDA",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "7080.7",
+    "finished": "08-28 09:57",
+    "endpoint": "http://127.0.0.1:8094/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 383,
+      "correct": 268,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6997389033942559,
+      "conditional": 0.0
+    },
+    "lora": {
+      "n": 383,
+      "correct": 254,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6631853785900783,
+      "conditional": 0.0
+    }
+  }
 }

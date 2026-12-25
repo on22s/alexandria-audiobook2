@@ -26,5 +26,19 @@
       "correct": 276,
       "accuracy_pct": 69.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "batch_size",
+    "model": "llama-3.3-70b",
+    "env_tag": "cloud-a6000-llamacpp-cuda",
+    "host": "thunder-a6000",
+    "backend": "llama.cpp-cuda on-instance",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "elapsed_s": "3853.3",
+    "finished": "07-28 17:32",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  }
 }

@@ -4,11 +4,11 @@
 Enforces Rule 27 structurally without embedding private book titles or names:
 1. Forbidden private-data paths (distill training/routing dumps, listening HTML
    views, local-only scratch folders, raw corpora) must never be tracked.
-2. Tracked JSON/JSONL files under data/artifact directories must either come
-   from a recorded public-domain/permissively-licensed corpus, belong to the
-   closed pending-owner licence manifest, carry ``"synthetic": true`` (with
-   valid digests where required), or contain counts/metadata only (no raw text,
-   transcripts, prompts, reasoning, or per-line speaker/alias rows).
+2. A data file (any format) in a data folder that holds prose or speaker labels
+   needs a record: its source and licence in ``tracked_text_sources.json``, the
+   closed pending-owner licence list, or ``"synthetic": true``. Files checked by
+   hand are listed there with their hash, so a later change is checked again.
+   Everything else may hold numbers, codes and our own notes only.
 3. ``pronunciation.json`` may not ship empty placeholder names.
 4. ``ab_test_runtime/audit/alias_correction_rescore*.json`` may hold counts and
    relative paths only.
@@ -21,6 +21,7 @@ Run as:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 PENDING_MANIFEST_PATH = Path(__file__).resolve().parent / "pending_licence_files.json"
+SOURCE_REGISTER = "tools/audit/tracked_text_sources.json"
 
 DATA_PREFIXES = (
     "ab_test_runtime/",
@@ -39,6 +41,15 @@ DATA_PREFIXES = (
     "app/experiments/",
     "docs/benchmarks/raw/",
 )
+
+# The app's own working files hold the text of the book in use.
+FORBIDDEN_BOOK_FILES = ("scripts/*.json", "annotated_script.json", "voice_config.json", "chunks.json",
+                        "character_aliases.json", "voice_library.json")
+
+# Code, notes for people, and sound or picture files are read by other checks.
+UNREAD_SUFFIXES = frozenset(
+    ".py .sh .js .c .h .cpp .patch .md .jinja .toml .yml .yaml .cfg .wav .mp3 .m4b .flac .png .jpg .svg "
+    ".gitkeep .gitignore".split())
 
 FORBIDDEN_EXACT_PREFIXES = (
     "ab_test_runtime/distill/train__",
@@ -58,43 +69,14 @@ PRIVATE_LOG_PREFIXES = (
     "ab_test_runtime/judgements/",
 )
 
-# Public-domain, permissively licensed, or synthetic data sources documented in
-# THIRD_PARTY_NOTICES.md and ab_test_runtime/corpora/PROVENANCE.md.
-PUBLIC_OR_SYNTHETIC_EXACT_PATHS = frozenset({
-    "app/fixtures/alice_pd_listening.json",
-    "app/fixtures/voice_presentation_733.json",
-    "app/experiments/crossbook_normalization_fixture.json",
-    "app/experiments/homograph_words.json",
-    "app/experiments/fixtures/dialogue_continuity_drift.json",
-    "app/experiments/fixtures/dialogue_continuity_dry_config.json",
-    "app/experiments/fixtures/dialogue_continuity_dry_voices.json",
-    "app/experiments/fixtures/dialogue_continuity_passage.json",
-    "ab_test_runtime/experiments/clone_vs_lora_seeded.json",
-    "ab_test_runtime/experiments/crossbook_normalization.json",
-    "ab_test_runtime/experiments/crossbook_normalization_pilot.json",
-    "ab_test_runtime/experiments/duration_outlier_analysis.json",
-    "ab_test_runtime/experiments/homograph_probe.json",
-    "ab_test_runtime/experiments/voice_data_saturation.json",
-    "ab_test_runtime/experiments/voice_data_saturation_seeded.json",
-    "ab_test_runtime/evidence/thunder_20260929/tts_verified_20260929_1832.json",
-    "docs/benchmarks/raw/speech-verification-1434-20261024/results.jsonl",
-})
-
-PUBLIC_OR_SYNTHETIC_PREFIXES = (
-    "docs/benchmarks/raw/cpu-speaker-windows-20261022/",
-    "ab_test_runtime/experiments/reference_spread__",
-    "ab_test_runtime/experiments/ljspeech_",
-    "ab_test_runtime/experiments/kokoro_",
-    "ab_test_runtime/experiments/aishell3_",
-    "ab_test_runtime/experiments/hifitts_",
-    "ab_test_runtime/experiments/dracor_",
-    "ab_test_runtime/experiments/aozora_",
-    "ab_test_runtime/experiments/libritts_",
-    "ab_test_runtime/experiments/alice_",
-    "ab_test_runtime/experiments/chinese_attribution",
-    "ab_test_runtime/experiments/expected_prosody",
-    "ab_test_runtime/experiments/longref__",
-)
+# Keys under which this project writes its own notes.
+OWN_TEXT_KEYS = frozenset("""
+    provenance note notes description scope selection_rule limitations limits verdict registered_prediction what
+    why why_it_matters contamination instrument instruments ecapa_error error errors status caveat caveats method
+    metric rule reason hypothesis model_format trained_on rater licence license dispute_note calibration_rule
+    primary_go_rule purpose decision conclusion warning warnings warnings_text finding findings_note validation
+    environment command argv
+""".split())
 
 # Keys whose non-empty string values represent source text, transcripts, model
 # outputs, or per-line speaker labels when present in data rows/records.
@@ -119,7 +101,23 @@ RAW_TEXT_STR_KEYS = frozenset({
     "reference_text",
     "utterance",
     "sentence",
+    "content",
+    "instruct",
+    "hyp",
+    "gold",
+    "pred",
+    "before",
+    "after",
+    "window",
+    "response",
+    "reference",
 })
+LABEL_KEYS = frozenset({"speaker", "expected", "predicted", "gold", "pred", "line", "context",
+                        "window", "reference", "before", "after", "response", "prompt"})
+# A code, not a name or a sentence: michel2, af_heart, L12, 0.42, NARRATOR.
+HARMLESS_LABEL_RE = re.compile(r"[a-z0-9_.:/+=-]*|[A-Z]{1,3}[0-9]+|NARRATOR|UNKNOWN|UNNAMED|SYSTEM|NOT_DIALOGUE|PASS|FAIL|NONE")
+WORD_RE = re.compile(r"[^\W\d_]{2,}")
+CJK_RE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
 
 RAW_NONEMPTY_COLLECTION_KEYS = frozenset({
     "aliases",
@@ -127,48 +125,8 @@ RAW_NONEMPTY_COLLECTION_KEYS = frozenset({
     "previews",
 })
 
-ROW_CONTAINER_KEYS = frozenset({
-    "rows",
-    "entries",
-    "results",
-    "segments",
-    "messages",
-    "passages",
-    "clips",
-    "samples",
-    "cases",
-    "items",
-    "chapters",
-    "sets",
-    "pairs",
-    "probes",
-    "chunks",
-    "utterances",
-    "records",
-    "comparisons",
-})
-
-METADATA_SKIP_KEYS = frozenset({
-    "provenance",
-    "meta",
-    "summary",
-    "counts",
-    "score_groups",
-    "strict",
-    "note",
-    "notes",
-    "description",
-    "scope",
-    "selection_rule",
-    "limitations",
-    "verdict",
-    "registered_prediction",
-    "what",
-    "why_it_matters",
-})
-
 LOCAL_HOME_PATH_RE = re.compile(
-    r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/run/media/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\](?:books|gold lns))",
+    r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/run/media/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\])",
     re.IGNORECASE,
 )
 
@@ -185,43 +143,74 @@ def load_pending_licence_files(manifest_path: Path = PENDING_MANIFEST_PATH) -> f
     return frozenset(out)
 
 
-def is_public_or_licensed_path(rel_posix: str) -> bool:
-    if rel_posix in PUBLIC_OR_SYNTHETIC_EXACT_PATHS:
-        return True
-    if rel_posix.startswith(PUBLIC_OR_SYNTHETIC_PREFIXES):
-        return True
-    if rel_posix.startswith("ab_test_runtime/experiments/"):
-        low = PurePosixPath(rel_posix).name.lower()
-        if any(
-            tok in low
-            for tok in ("ljspeech", "kokoro", "aishell", "hifitts", "dracor", "aozora", "libritts", "alice_pd")
-        ):
+class SourceRegister:
+    """The recorded sources, and the files compared with the private books, with their hash."""
+
+    def __init__(self, repo: Path = REPO):
+        target = repo / SOURCE_REGISTER
+        document = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}
+        self.patterns = [p for entry in (document.get("sources") or {}).values() for p in entry.get("paths") or ()]
+        self.exact = frozenset(self.patterns)
+        self.globs = [p for p in self.patterns if "*" in p]
+        self.reviewed = document.get("reviewed") or {}
+
+    def allows(self, rel_posix: str, raw_bytes: bytes | None = None) -> bool:
+        if rel_posix in self.exact or any(fnmatch.fnmatchcase(rel_posix, p) for p in self.globs):
             return True
-    return False
+        expected = self.reviewed.get(rel_posix)
+        return (expected is not None and raw_bytes is not None
+                and hashlib.sha256(raw_bytes).hexdigest().startswith(expected))
+
+
+def is_prose(value: str) -> bool:
+    """Five words with a lower-case letter, or six characters of a script without spaces."""
+    if len(value) < 6:
+        return False
+    if not value.isascii() and len(CJK_RE.findall(value)) >= 6:
+        return True
+    if value.count(" ") + value.count("\n") < 4:
+        return False
+    plain = " ".join(word for word in value.split() if "/" not in word and "_" not in word and "=" not in word)
+    return sum(1 for word in WORD_RE.findall(plain) if not word.isupper()) >= 5
 
 
 def find_raw_source_field(document: Any, _path_keys: tuple[str, ...] = ()) -> str | None:
-    """Return the first offending raw-text or label field path in *document*, or None."""
+    """Return the first field path in *document* that holds prose or a speaker label, or None."""
     if isinstance(document, dict):
         for key, value in document.items():
-            if key in METADATA_SKIP_KEYS:
+            path = (*_path_keys, str(key))
+            if key in OWN_TEXT_KEYS:
                 continue
-            if key in RAW_TEXT_STR_KEYS and isinstance(value, str) and value.strip():
-                if key == "speaker" and value.strip().upper() == "NARRATOR":
-                    continue
-                if not _path_keys or any(pk in ROW_CONTAINER_KEYS for pk in _path_keys):
-                    return ".".join((*_path_keys, key))
+            if is_prose(str(key)):
+                return ".".join((*_path_keys, "<key>"))
             if key in RAW_NONEMPTY_COLLECTION_KEYS and isinstance(value, (list, dict)) and value:
-                return ".".join((*_path_keys, key))
-            if isinstance(value, (dict, list)):
-                found = find_raw_source_field(value, (*_path_keys, key))
-                if found is not None:
-                    return found
+                return ".".join(path)
+            for item in value if isinstance(value, list) else (value,):
+                if isinstance(item, str) and key in RAW_TEXT_STR_KEYS and item.strip():
+                    if key not in LABEL_KEYS or not HARMLESS_LABEL_RE.fullmatch(item.strip()):
+                        return ".".join(path)
+            found = find_raw_source_field(value, path)
+            if found is not None:
+                return found
     elif isinstance(document, list):
         for item in document:
             found = find_raw_source_field(item, _path_keys)
             if found is not None:
                 return found
+    elif isinstance(document, str) and is_prose(document):
+        return ".".join(_path_keys) or "<text>"
+    return None
+
+
+def find_raw_text_line(text: str) -> str | None:
+    """The same question for a file that is not one JSON document."""
+    for number, line in enumerate(text.splitlines(), 1):
+        try:
+            found = find_raw_source_field(json.loads(line)) if line[:1] in "{[" else None
+        except ValueError:
+            found = None
+        if found is not None or is_prose(line):
+            return f"line {number}"
     return None
 
 
@@ -295,6 +284,7 @@ def inspect_json_document(
     document: Any,
     *,
     pending_licence_files: frozenset[str] = frozenset(),
+    register: SourceRegister | None = None,
 ) -> list[str]:
     """Validate one parsed JSON document at *rel_posix* against Rule 27."""
     problems: list[str] = []
@@ -349,7 +339,7 @@ def inspect_json_document(
     if rel_posix in pending_licence_files:
         return []
 
-    if is_public_or_licensed_path(rel_posix):
+    if (register or SourceRegister()).allows(rel_posix):
         return []
 
     if rel_posix.startswith(("ab_test_runtime/audit/", "app/fixtures/", "app/experiments/", "docs/benchmarks/raw/")):
@@ -390,8 +380,9 @@ def inspect_json_document(
     found = find_raw_source_field(document)
     if found is not None:
         problems.append(
-            f"{rel_posix}: tracked file contains raw source/label field {found!r} "
-            "without a recorded public-domain/licensed source or synthetic=true marker"
+            f"{rel_posix}: raw source/label field {found!r} holds text or a name. If the text is public, add the file "
+            f"with its source and licence to {SOURCE_REGISTER}; if it is made up, add \"synthetic\": true; "
+            "if it is from a private book, keep it in ab_test_runtime/local_only/ and commit counts"
         )
     return problems
 
@@ -401,8 +392,13 @@ def inspect_path_bytes(
     raw_bytes: bytes | None,
     *,
     pending_licence_files: frozenset[str] = frozenset(),
+    register: SourceRegister | None = None,
 ) -> list[str]:
     """Validate one tracked/staged file path and its bytes."""
+    register = register or SourceRegister()
+    if any(fnmatch.fnmatchcase(rel_posix, pattern) for pattern in FORBIDDEN_BOOK_FILES):
+        return [f"{rel_posix}: the app's own book files must stay untracked"]
+
     if rel_posix.startswith(FORBIDDEN_EXACT_PREFIXES):
         return [f"{rel_posix}: forbidden private-data path must stay untracked and gitignored"]
 
@@ -428,22 +424,30 @@ def inspect_path_bytes(
             ]
         return []
 
-    if rel_posix == "pronunciation.json" or rel_posix.startswith(DATA_PREFIXES):
-        if rel_posix.endswith(".jsonl"):
-            if is_public_or_licensed_path(rel_posix) or rel_posix in pending_licence_files:
-                return []
-            return [f"{rel_posix}: tracked JSONL in data directory must be a recorded public/licensed corpus"]
-        if rel_posix.endswith(".json"):
-            try:
-                document = json.loads(raw_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                return []
-            return inspect_json_document(
-                rel_posix,
-                document,
-                pending_licence_files=pending_licence_files,
-            )
-    return []
+    if rel_posix != "pronunciation.json" and not rel_posix.startswith(DATA_PREFIXES):
+        return []
+    suffix = PurePosixPath(rel_posix).suffix.lower()
+    if suffix in UNREAD_SUFFIXES or rel_posix in pending_licence_files or register.allows(rel_posix, raw_bytes):
+        return []
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+        if "\0" in text:
+            raise ValueError("binary")
+    except ValueError:
+        return [f"{rel_posix}: this data file cannot be read as text; record it in {SOURCE_REGISTER}"]
+    if suffix == ".json":
+        try:
+            document = json.loads(text)
+        except ValueError:
+            pass  # a damaged file is read line by line
+        else:
+            return inspect_json_document(rel_posix, document, pending_licence_files=pending_licence_files,
+                                         register=register)
+    found = find_raw_text_line(text)
+    if found is None:
+        return []
+    return [f"{rel_posix}: {found} holds text. Record its source and licence in {SOURCE_REGISTER}, or keep the "
+            "file in ab_test_runtime/local_only/"]
 
 
 def _git_clean_env(*, keep_index: bool = False) -> dict[str, str]:
@@ -462,6 +466,7 @@ def _is_relevant_path(rel_posix: str) -> bool:
         or rel_posix.startswith(DATA_PREFIXES)
         or rel_posix.startswith(FORBIDDEN_EXACT_PREFIXES)
         or rel_posix.lower().endswith(".epub")
+        or any(fnmatch.fnmatchcase(rel_posix, pattern) for pattern in FORBIDDEN_BOOK_FILES)
     )
 
 
@@ -469,6 +474,7 @@ def check_repository(repo: Path = REPO, *, manifest_path: Path | None = None) ->
     """Scan every tracked file in *repo* and return all Rule 27 violations."""
     mpath = manifest_path if manifest_path is not None else (repo / "tools/audit/pending_licence_files.json")
     pending = load_pending_licence_files(mpath)
+    register = SourceRegister(repo)
     res = subprocess.run(
         ["git", "ls-files", "-z"],
         cwd=repo,
@@ -486,10 +492,10 @@ def check_repository(repo: Path = REPO, *, manifest_path: Path | None = None) ->
         full = repo / rel_posix
         if full.is_symlink() or not full.is_file():
             # Still check forbidden path rules for symlinks, but skip reading bytes.
-            problems.extend(inspect_path_bytes(rel_posix, None, pending_licence_files=pending))
+            problems.extend(inspect_path_bytes(rel_posix, None, pending_licence_files=pending, register=register))
             continue
         raw_bytes = full.read_bytes()
-        problems.extend(inspect_path_bytes(rel_posix, raw_bytes, pending_licence_files=pending))
+        problems.extend(inspect_path_bytes(rel_posix, raw_bytes, pending_licence_files=pending, register=register))
     return problems
 
 
@@ -497,41 +503,40 @@ def check_staged(repo: Path = REPO, *, manifest_path: Path | None = None) -> lis
     """Scan every staged (added/copied/modified/renamed) blob in Git's index."""
     mpath = manifest_path if manifest_path is not None else (repo / "tools/audit/pending_licence_files.json")
     pending = load_pending_licence_files(mpath)
+    register = SourceRegister(repo)
     env = _git_clean_env(keep_index=True)
     res = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        ["git", "diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=ACMT", "-z"],
         cwd=repo,
         check=True,
         capture_output=True,
         env=env,
     )
-    problems: list[str] = []
-    for raw_name in res.stdout.split(b"\0"):
-        if not raw_name:
-            continue
+    fields = res.stdout.split(b"\0")
+    staged = []
+    for header, raw_name in zip(fields[::2], fields[1::2], strict=False):
+        _old_mode, mode, _old_id, blob_id, _status = header.split()
         rel_posix = raw_name.decode("utf-8", errors="surrogateescape")
-        if not _is_relevant_path(rel_posix):
-            continue
-        # Check staged mode to skip symlinks (120000).
-        ls = subprocess.run(
-            ["git", "ls-files", "--stage", "--", rel_posix],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            env=env,
-        )
-        mode = ls.stdout.decode("utf-8", errors="replace").split(" ", 1)[0]
-        if mode == "120000":
-            problems.extend(inspect_path_bytes(rel_posix, None, pending_licence_files=pending))
-            continue
-        blob = subprocess.run(
-            ["git", "show", f":{rel_posix}"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            env=env,
-        ).stdout
-        problems.extend(inspect_path_bytes(rel_posix, blob, pending_licence_files=pending))
+        if _is_relevant_path(rel_posix):
+            staged.append((rel_posix, mode, blob_id))
+    blobs = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env=env,
+        input=b"".join(blob_id + b"\n" for _rel, mode, blob_id in staged if mode.startswith(b"100")),
+    ).stdout
+    problems: list[str] = []
+    position = 0
+    for rel_posix, mode, _blob_id in staged:
+        raw_bytes = None
+        if mode.startswith(b"100"):  # a link or a submodule has no text to read
+            end = blobs.index(b"\n", position)
+            size = int(blobs[position:end].split()[2])
+            raw_bytes = blobs[end + 1:end + 1 + size]
+            position = end + 2 + size
+        problems.extend(inspect_path_bytes(rel_posix, raw_bytes, pending_licence_files=pending, register=register))
     return problems
 
 

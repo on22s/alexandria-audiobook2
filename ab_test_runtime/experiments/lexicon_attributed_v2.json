@@ -1,5 +1,9 @@
 {
   "counts": {
     "keys": 5
+  },
+  "resolved_by_back_matter": {
+    "zh": 45,
+    "ja": 52
   }
 }

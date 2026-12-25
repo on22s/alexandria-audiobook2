@@ -140,7 +140,7 @@ class TestInterveningName(unittest.TestCase):
         text = "Vunaro scratched his head. " * 3
         self.assertEqual(
             gender_from_narration(text, "Vunaro",
-                                  roster=["Tervalin", "Felt"])[0], "male")
+                                  roster=["Tervalin", "Tilde"])[0], "male")
 
     def test_reflexive_is_blocked_too(self):
         text = "Vunaro watched Nelora steady herself. " * 3
@@ -159,9 +159,9 @@ class TestAbstention(unittest.TestCase):
     def test_mixed_evidence_is_unknown_not_forced(self):
         # An androgynous or non-human character SHOULD land here. Forcing a
         # majority verdict would invent a fact.
-        text = ("Puck raised his hand. Puck lowered her head. "
-                "Puck shook his head. Puck closed her eyes.")
-        gender, _, ev = gender_from_narration(text, "Puck")
+        text = ("Tibbo raised his hand. Tibbo lowered her head. "
+                "Tibbo shook his head. Tibbo closed her eyes.")
+        gender, _, ev = gender_from_narration(text, "Tibbo")
         self.assertEqual(gender, "unknown")
         self.assertEqual(ev["total"], 4)
 

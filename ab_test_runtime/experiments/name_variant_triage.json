@@ -1,5 +1,10 @@
 {
   "counts": {
     "keys": 7
-  }
+  },
+  "by_verdict": {
+    "deliberate_stretch": 2,
+    "not_in_cast_list": 2
+  },
+  "occurrences_needing_a_decision": 6
 }

@@ -1,5 +1,41 @@
 {
   "counts": {
     "rows": 162
+  },
+  "rows_scored": 162,
+  "rows_unmatched_to_gold": 0,
+  "model_accuracy": 0.4753,
+  "combined_accuracy": 0.4753,
+  "delta_points": 0.0,
+  "rule": {
+    "fired": 3,
+    "fire_rate": 0.0185,
+    "accuracy_where_it_fired": 1.0,
+    "model_accuracy_on_those_rows": 1.0,
+    "fixed": 0,
+    "broke": 0,
+    "mcnemar_p": 1.0
+  },
+  "context_source": {
+    "located": 146,
+    "too_short": 11,
+    "ambiguous": 5
+  },
+  "by_category": {
+    "no_pattern": {
+      "n": 158,
+      "rule_correct": 0,
+      "model_correct": 73
+    },
+    "quote_said_person": {
+      "n": 3,
+      "rule_correct": 3,
+      "model_correct": 3
+    },
+    "quote_person_said": {
+      "n": 1,
+      "rule_correct": 1,
+      "model_correct": 1
+    }
   }
 }

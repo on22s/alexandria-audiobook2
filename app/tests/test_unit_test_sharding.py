@@ -397,7 +397,7 @@ class VerifierShardTests(unittest.TestCase):
         return code, names, commands, report
 
     def test_unsharded_and_first_shard_run_every_gate_later_shards_only_the_unit_gate(self):
-        everything = ["compile_python", "test_inventory", "evidence_index", "legacy_audit",
+        everything = ["compile_python", "test_inventory", "tracked_source_text", "evidence_index", "legacy_audit",
                       "results_index", "goal_evidence", "unit_tests", "api_contract", "api_tests"]
         for args in ((), ("--shard", "1/3")):
             with self.subTest(args=args):
@@ -422,14 +422,14 @@ class VerifierShardTests(unittest.TestCase):
 
         # ready.sh regenerated these files already; skip the duplicate recheck.
         code, names, _, report = self.run_main("--skip-evidence-recheck")
-        self.assertEqual((0, ["compile_python", "test_inventory", "unit_tests",
+        self.assertEqual((0, ["compile_python", "test_inventory", "tracked_source_text", "unit_tests",
                               "api_contract", "api_tests"]), (code, names))
         self.assertEqual(["skipped", "skipped", "skipped", "skipped"],
                          [gate["status"] for gate in report["gates"]
                           if gate["name"] in {"evidence_index", "legacy_audit",
                                               "results_index", "goal_evidence"}])
         code, names, _, _ = self.run_main("--skip-evidence-recheck", "--check-evidence")
-        self.assertEqual((0, ["compile_python", "test_inventory", "evidence_index",
+        self.assertEqual((0, ["compile_python", "test_inventory", "tracked_source_text", "evidence_index",
                               "legacy_audit", "results_index", "goal_evidence",
                               "unit_tests", "api_contract", "api_tests"]), (code, names))
         code, names, _, _ = self.run_main("--skip-evidence-recheck", "--shard", "2/3")

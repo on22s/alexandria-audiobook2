@@ -47,5 +47,37 @@
       "correct": 62,
       "accuracy_pct": 70.5
     }
-  ]
+  ],
+  "run": {
+    "experiment": "distill_eval",
+    "model": "/home/ubuntu/models/Qwen3.8-27B-BF16",
+    "env_tag": "local-lmstudio",
+    "host": "instance-vrlak8vr-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "15987.6",
+    "finished": "09-02 12:54",
+    "endpoint": "peft:/home/ubuntu/alexandria-training-20260823/output_qwen38/qwen38_27b_bf16_hybrid_r16_lr2e5_2epoch"
+  },
+  "summary": {
+    "base": {
+      "n": 383,
+      "correct": 269,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7023498694516971,
+      "conditional": 0.0
+    },
+    "tuned": {
+      "n": 383,
+      "correct": 269,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7023498694516971,
+      "conditional": 0.0
+    }
+  }
 }

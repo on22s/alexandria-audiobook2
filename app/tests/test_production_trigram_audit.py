@@ -15,10 +15,10 @@ from experiments.production_trigram_audit import (audit_script, is_spoken,
 SOURCE = (
     'The hall was cold.\n\n'
     '"The opposite?" said Vunaro, confused.\n\n'
-    '"Yes, the opposite," Puck said with a nod.\n'
+    '"Yes, the opposite," Tibbo said with a nod.\n'
 )
 START = SOURCE.index("The opposite?")
-ROSTER = ["VUNARO", "PUCK", "LODVERA"]
+ROSTER = ["VUNARO", "TIBBO", "LODVERA"]
 
 
 def entry(text, speaker, start, end, spoken=True):

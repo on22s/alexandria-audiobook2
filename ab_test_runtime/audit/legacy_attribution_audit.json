@@ -1,6 +1,6 @@
 {
   "scope": "legacy ExperimentRecord artifacts; integrity and current-gold compatibility, not perceptual evidence",
-  "source_structural_sha256": "023ba5c8c705f334d18d835195eb2a5a34d41656edd88da7aaab2a6393383c16",
+  "source_structural_sha256": "8b7217a44d2db394b77f52ef13d591b77bb4115c2e3351e51f7bbefd8165f5d6",
   "summary": {
     "exploratory": 83,
     "historical_only": 22,

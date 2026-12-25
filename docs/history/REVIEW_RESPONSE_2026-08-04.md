@@ -172,7 +172,7 @@ narration contains. Both directions verified.
 3. `test_llm_traits_replace_local_traits_only_with_stronger_authority` did not
    merely hold a stale expectation — **it encoded the defect as correct
    behaviour.** It gave a character named "Hero" the line *"She was an old woman
-   who entered quietly"* and asserted Hero was therefore female and elderly,
+   who kept a shop"* and asserted Hero was therefore female and elderly,
    which is precisely the inverted dialogue inference removed in `88d3ac7`.
    Rewritten around a neutral label so local traits are `unknown`, preserving
    the test's real subject — the authority ordering between local and LLM

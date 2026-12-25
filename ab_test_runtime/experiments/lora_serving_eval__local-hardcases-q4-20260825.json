@@ -47,5 +47,38 @@
       "correct": 71,
       "accuracy_pct": 43.8
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-ROCm",
+    "host": "local-rx9070xt",
+    "backend": "ROCm",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "8efa4ff1",
+    "elapsed_s": "6000.3",
+    "finished": "08-25 13:46",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 680,
+      "correct": 380,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5588235294117647,
+      "conditional": 0.0
+    },
+    "lora": {
+      "n": 680,
+      "correct": 433,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6367647058823529,
+      "conditional": 0.0
+    }
+  }
 }

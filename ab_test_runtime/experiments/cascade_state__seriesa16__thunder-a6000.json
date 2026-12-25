@@ -1,5 +1,10 @@
 {
   "counts": {
     "keys": 8
+  },
+  "elapsed_s": 424.1,
+  "failures": {
+    "w1": 25,
+    "w4": 50
   }
 }

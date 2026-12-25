@@ -18,14 +18,18 @@ This module centralizes both boundaries:
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 PRIVATE_OUTPUT_SUBDIR = Path("ab_test_runtime") / "local_only"
+SOURCE_REGISTER = Path("tools") / "audit" / "tracked_text_sources.json"
+PENDING_REGISTER = Path("tools") / "audit" / "pending_licence_files.json"
 
 
 class PrivateOutputPathError(ValueError):
@@ -51,6 +55,44 @@ def is_counts_only_summary(document: Any) -> bool:
     return False
 
 
+def load_source_patterns(repo: str | Path = REPO) -> tuple[str, ...]:
+    """Repository paths and globs whose text has a recorded source and licence."""
+    patterns: list[str] = []
+    for register, group, key in ((SOURCE_REGISTER, "sources", "paths"),
+                                 (PENDING_REGISTER, "corpora", "files")):
+        target = Path(repo) / register
+        if target.is_file():
+            document = json.loads(target.read_text(encoding="utf-8"))
+            for entry in (document.get(group) or {}).values():
+                patterns.extend(entry.get(key) or ())
+    return tuple(patterns)
+
+
+def is_registered_path(rel_posix: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatchcase(rel_posix, pattern) for pattern in patterns)
+
+
+def is_public_input(path: str | Path, *, repo: str | Path = REPO) -> bool:
+    """True when *path* is in the source register or its JSON says ``"synthetic": true``.
+
+    A word in a file name proves nothing, so the name is never read.
+    """
+    target = Path(path)
+    for candidate in (target,) if target.is_absolute() else (target, Path(repo) / target, Path(repo) / "app" / target):
+        resolved = candidate.resolve()
+        if not resolved.is_file():
+            continue
+        if _is_within(resolved, Path(repo).resolve()) and is_registered_path(
+                resolved.relative_to(Path(repo).resolve()).as_posix(), load_source_patterns(repo)):
+            return True
+        try:
+            document = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(document, dict) and document.get("synthetic") is True
+    return False
+
+
 def _find_git_root(start: Path) -> Path | None:
     """Locate the enclosing Git checkout root for *start*, if any."""
     probe = start if start.is_dir() else start.parent
@@ -72,13 +114,14 @@ def _git_clean_env() -> dict[str, str]:
     env = os.environ.copy()
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
         env.pop(key, None)
+    env["LC_ALL"] = "C"  # Git translates its messages
     return env
 
 
 def _is_git_tracked(repo_root: Path, rel_posix: str) -> bool:
     try:
         res = subprocess.run(
-            ["git", "ls-files", "--error-unmatch", "--", rel_posix],
+            ["git", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel_posix],
             cwd=repo_root,
             capture_output=True,
             timeout=10,
@@ -90,23 +133,33 @@ def _is_git_tracked(repo_root: Path, rel_posix: str) -> bool:
         ) from exc
     if res.returncode == 0:
         return True
-    stderr = res.stderr.decode("utf-8", errors="replace").lower()
-    if "did not match any file" in stderr:
+    if res.returncode == 1:
         return False
+    stderr = res.stderr.decode("utf-8", errors="replace").lower()
     raise PrivateOutputPathError(
         f"Cannot verify tracked state of {rel_posix!r}: {stderr.strip() or f'exit {res.returncode}'}"
     )
 
 
 def _is_git_ignored(repo_root: Path, rel_posix: str) -> bool:
+    """True when the repository's own .gitignore covers the path.
+
+    A rule in .git/info/exclude or in the user's global ignore file holds on one
+    PC only, and ``git add -f`` commits results over it. An empty
+    Git folder beside the real files leaves the tracked rules alone.
+    """
     try:
-        res = subprocess.run(
-            ["git", "check-ignore", "--no-index", "-q", "--", rel_posix],
-            cwd=repo_root,
-            capture_output=True,
-            timeout=10,
-            env=_git_clean_env(),
-        )
+        with tempfile.TemporaryDirectory(prefix="aa2-ignore-") as empty:
+            subprocess.run(["git", "init", "-q", "--bare", "--template=", empty],
+                           check=True, capture_output=True, timeout=10, env=_git_clean_env())
+            res = subprocess.run(
+                ["git", f"--git-dir={empty}", f"--work-tree={repo_root}", "-c", f"core.excludesFile={os.devnull}",
+                 "check-ignore", "--no-index", "-q", "--", rel_posix],
+                cwd=repo_root,
+                capture_output=True,
+                timeout=10,
+                env=_git_clean_env(),
+            )
     except (OSError, subprocess.SubprocessError) as exc:
         raise PrivateOutputPathError(
             f"Cannot verify whether {rel_posix!r} is gitignored: {exc}"
@@ -146,9 +199,8 @@ def ensure_private_output_path(
     Rules:
     - Paths outside any Git checkout (for example temporary directories or an
       external private folder) are allowed.
-    - Inside a Git checkout, any tracked file (directly or through a symlink)
-      is always refused.
-    - Inside a Git checkout, a non-ignored path is refused unless
+    - Inside a Git checkout, a tracked file (directly, through a symlink or
+      through a hard link) or a non-ignored path is refused unless
       ``allow_public_source=True`` (explicitly marked public-domain/licensed or
       synthetic output).
     """
@@ -158,6 +210,8 @@ def ensure_private_output_path(
     # the symlink path itself and its resolved target.
     logical_norm = Path(os.path.normpath(str(logical)))
     resolved = logical_norm.resolve()
+    if allow_public_source:
+        return logical_norm
 
     candidates: list[tuple[Path, Path]] = []
     explicit_repo = Path(repo).resolve() if repo is not None else None
@@ -177,17 +231,24 @@ def ensure_private_output_path(
         if key in seen:
             continue
         seen.add(key)
+        if candidate.is_file() and candidate.stat().st_nlink > 1:
+            raise PrivateOutputPathError(
+                f"Refusing to write raw private output to {rel_posix!r}: the file has a second "
+                "hard link, which can be a tracked file. Delete it or choose another name."
+            )
         if _is_git_tracked(root, rel_posix):
             raise PrivateOutputPathError(
                 f"Refusing to write raw private output to Git-tracked path {rel_posix!r}. "
                 f"Write to a gitignored path under {PRIVATE_OUTPUT_SUBDIR.as_posix()}/ "
-                "or outside the repository."
+                "or outside the repository. For public text, record the input file and its "
+                f"licence in {SOURCE_REGISTER.as_posix()} or mark it \"synthetic\": true."
             )
-        if not allow_public_source and not _is_git_ignored(root, rel_posix):
+        if not _is_git_ignored(root, rel_posix):
             raise PrivateOutputPathError(
                 f"Refusing to write raw private output to non-ignored repository path {rel_posix!r}. "
                 f"Write to a gitignored path under {PRIVATE_OUTPUT_SUBDIR.as_posix()}/ "
-                "or outside the repository."
+                "or outside the repository. For public text, record the input file and its "
+                f"licence in {SOURCE_REGISTER.as_posix()} or mark it \"synthetic\": true."
             )
     return logical_norm
 

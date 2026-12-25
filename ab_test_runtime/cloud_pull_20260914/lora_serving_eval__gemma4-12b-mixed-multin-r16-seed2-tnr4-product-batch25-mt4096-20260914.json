@@ -3,5 +3,23 @@
     "rows": 1544,
     "correct": 1032,
     "answered": 1503
+  },
+  "summary": {
+    "base": {
+      "n": 772,
+      "correct": 530,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6865284974093264,
+      "conditional": 0.0
+    },
+    "lora": {
+      "n": 772,
+      "correct": 502,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6502590673575129,
+      "conditional": 0.0
+    }
   }
 }

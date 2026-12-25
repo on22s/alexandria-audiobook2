@@ -1025,11 +1025,11 @@ class ReviewDiffAlignmentTests(unittest.TestCase):
         self.assertEqual(highlights["text"][0]["after"], "new wording")
 
     def test_insertion_does_not_pair_adjacent_july_report_lines(self):
-        spirit_explanation = "That’s the tricky thing about spirit mages."
-        old_man_question = "By the way, old man, what is it you’re planning on doing?"
-        original = [self.entry(old_man_question), self.entry("following line")]
+        boat_explanation = "That’s the awkward thing about borrowed boats."
+        captain_question = "Before you go, captain, which harbour are you hoping to reach?"
+        original = [self.entry(captain_question), self.entry("following line")]
         corrected = [
-            self.entry(spirit_explanation), self.entry(old_man_question),
+            self.entry(boat_explanation), self.entry(captain_question),
             self.entry("following line"),
         ]
         highlights = {"text": [], "speaker": []}
@@ -1542,11 +1542,11 @@ class DedupeSpeakersResolverTests(unittest.TestCase):
 
     def test_group_and_unknown_targets_are_rejected_for_model_and_registry(self):
         entries = [{"speaker": name, "text": "A line of dialogue."}
-                   for name in ("ALICE", "BETTY", "TWINS", "CROWD", "RAM AND REM")]
+                   for name in ("ALICE", "BETTY", "TWINS", "CROWD", "LIO AND LEA")]
         before = json.loads(json.dumps(entries))
         for source in ("model", "registry"):
             for proposal in ({"ALICE": "TWINS"}, {"TWINS": "CROWD"},
-                             {"RAM AND REM": "ALICE"}, {"ALICE": "UNKNOWN"}):
+                             {"LIO AND LEA": "ALICE"}, {"ALICE": "UNKNOWN"}):
                 with self.subTest(source=source, proposal=proposal), tempfile.TemporaryDirectory() as tmp:
                     registry_path = os.path.join(tmp, "aliases.json")
                     with open(registry_path, "w", encoding="utf-8") as f:

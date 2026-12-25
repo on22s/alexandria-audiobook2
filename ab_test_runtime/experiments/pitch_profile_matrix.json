@@ -1,5 +1,17 @@
 {
   "counts": {
     "rows": 1350
+  },
+  "summary": {
+    "adapters_requested": 75,
+    "adapters_measured": 75,
+    "tracker_failure_rows": 0,
+    "likely_octave_rows": 470,
+    "typical_within_adapter_p90_p10_hz": 55.56530718426772,
+    "voice_pairs": 2775,
+    "pairs_beyond_typical_dispersion": 1170,
+    "separable_pair_fraction": 0.42162162162162165,
+    "declared_vs_measured_165hz_side_disagreements": 10,
+    "production_threshold_hz": 165
   }
 }

@@ -33,5 +33,53 @@
       "correct": 110,
       "accuracy_pct": 79.1
     }
-  ]
+  ],
+  "run": {
+    "experiment": "grammar_constraint",
+    "model": "qwen/qwen3.8-27b",
+    "env_tag": "local-lmstudio",
+    "host": "instance-vrlak8vr-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "1382.5",
+    "finished": "08-30 21:07",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "open-free": {
+      "n": 139,
+      "correct": 85,
+      "available": 118,
+      "cond": 82,
+      "accuracy": 0.6115107913669064,
+      "conditional": 0.6949152542372882
+    },
+    "open-grammar": {
+      "n": 139,
+      "correct": 82,
+      "available": 118,
+      "cond": 82,
+      "accuracy": 0.5899280575539568,
+      "conditional": 0.6949152542372882
+    },
+    "oracle-free": {
+      "n": 139,
+      "correct": 107,
+      "available": 139,
+      "cond": 107,
+      "accuracy": 0.7697841726618705,
+      "conditional": 0.7697841726618705
+    },
+    "oracle-grammar": {
+      "n": 139,
+      "correct": 110,
+      "available": 139,
+      "cond": 110,
+      "accuracy": 0.7913669064748201,
+      "conditional": 0.7913669064748201
+    }
+  }
 }

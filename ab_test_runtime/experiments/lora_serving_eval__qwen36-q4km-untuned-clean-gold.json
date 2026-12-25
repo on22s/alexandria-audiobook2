@@ -26,5 +26,29 @@
       "correct": 65,
       "accuracy_pct": 73.9
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen/qwen3.6-27b",
+    "env_tag": "local-CUDA",
+    "host": "instance-vrlak8vr-main",
+    "backend": "CUDA",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "2690.7",
+    "finished": "08-27 00:30",
+    "endpoint": "http://127.0.0.1:8091/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 383,
+      "correct": 265,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6919060052219321,
+      "conditional": 0.0
+    }
+  }
 }

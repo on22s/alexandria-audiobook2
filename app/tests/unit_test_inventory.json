@@ -3839,9 +3839,9 @@
     "tests.test_chapter_cold_memory.ColdChapterMemoryTests.test_selected_cold_chapter_releases_prior_decoded_pcm_and_preserves_samples_offsets_sources"
   ]
   , "test_chapter_cuts": [
-    "tests.test_chapter_cuts.Headings.test_control_has_same_count_and_avoids_headings"
+    "tests.test_chapter_cuts.Headings.test_a_volume_line_needs_a_numbered_title_after_it"
+    , "tests.test_chapter_cuts.Headings.test_control_has_same_count_and_avoids_headings"
     , "tests.test_chapter_cuts.Headings.test_seriesa_separators_match_only_whole_line_marks"
-    , "tests.test_chapter_cuts.Headings.test_seriesb_needs_the_volume_line_then_a_numbered_title"
     , "tests.test_chapter_cuts.MakeWindows.test_cut_restarts_the_stride_and_shortens_the_window_before_it"
     , "tests.test_chapter_cuts.MakeWindows.test_cuts_outside_range_or_duplicated_are_ignored"
     , "tests.test_chapter_cuts.MakeWindows.test_no_cuts_is_fixed_stride"
@@ -25067,7 +25067,17 @@
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_titled_heading_rule"
   ]
   , "test_tracked_source_text_gate": [
-    "tests.test_tracked_source_text_gate.NonProseSyntheticProbeQualityTests.test_nonprose_probes_have_valid_digests_and_discriminate_from_prose"
+    "tests.test_tracked_source_text_gate.HookTests.test_clean_merge_of_an_old_branch_with_a_private_file_is_refused"
+    , "tests.test_tracked_source_text_gate.HookTests.test_commit_in_a_linked_worktree_is_refused_without_an_app_environment"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_a_file_checked_by_hand_is_checked_again_after_a_change"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_guard_works_with_a_translated_git_and_refuses_a_hard_link"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_labelling_steps_share_one_ignored_folder"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_ordinary_results_pass_and_public_text_needs_one_register_line"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_public_input_is_decided_by_the_register_and_not_by_a_word_in_the_name"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_score_summary_keeps_run_details_and_refuses_text_in_them"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_text_is_refused_in_any_key_container_and_format"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_writers_that_put_rows_back_refuse_a_path_that_git_would_take"
+    , "tests.test_tracked_source_text_gate.NonProseSyntheticProbeQualityTests.test_nonprose_probes_have_valid_digests_and_discriminate_from_prose"
     , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_ensure_private_output_path_rules_in_git_repo"
     , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_experiment_record_refuses_tracked_path_and_allows_local_only"
     , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_get_private_output_path_stays_under_local_only_and_rejects_escape"
@@ -25080,7 +25090,7 @@
     , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_pronunciation_lexicon_and_ledgers_follow_policy"
     , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_staged_gate_blocks_private_rows_and_allows_counts_only"
     , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_gate_always_accepts_numeric_counts_only_summaries"
-    , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_gate_always_rejects_raw_text_in_any_row_container"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_gate_always_rejects_raw_text_in_any_container"
     , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_literal_name_pattern_handles_regex_metacharacters"
   ]
   , "test_train_split": [

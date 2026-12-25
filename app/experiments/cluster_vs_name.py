@@ -60,7 +60,7 @@ SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE", ""}
 
 
 def canonical(name, groups):
-    """Collapse aliases so KUZAK and KUZAKU are one gold speaker, not two."""
+    """Collapse aliases so TORVAK and TORVAKU are one gold speaker, not two."""
     up = (name or "").upper()
     for group in groups:
         if any(same_speaker(up, member, groups) for member in group):

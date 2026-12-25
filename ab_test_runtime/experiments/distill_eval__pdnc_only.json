@@ -61,5 +61,37 @@
       "correct": 69,
       "accuracy_pct": 75.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "distill_eval",
+    "model": "Qwen/Qwen3-14B",
+    "env_tag": "local-lmstudio",
+    "host": "instance-ycl36zlz-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "40991.3",
+    "finished": "08-05 11:36",
+    "endpoint": "peft:ab_test_runtime/distill/adapter_pdnc_only"
+  },
+  "summary": {
+    "base": {
+      "n": 772,
+      "correct": 463,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5997409326424871,
+      "conditional": 0.0
+    },
+    "tuned": {
+      "n": 772,
+      "correct": 539,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6981865284974094,
+      "conditional": 0.0
+    }
+  }
 }

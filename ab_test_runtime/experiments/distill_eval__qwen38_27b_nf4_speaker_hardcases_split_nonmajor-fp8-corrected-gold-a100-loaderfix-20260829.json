@@ -47,5 +47,37 @@
       "correct": 63,
       "accuracy_pct": 71.6
     }
-  ]
+  ],
+  "run": {
+    "experiment": "distill_eval",
+    "model": "/home/ubuntu/models/Qwen3.8-27B-FP8",
+    "env_tag": "local-lmstudio",
+    "host": "instance-vrlak8vr-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "16723.5",
+    "finished": "08-30 00:14",
+    "endpoint": "peft:/home/ubuntu/alexandria-training-20260823/output_qwen38/qwen38_27b_nf4_speaker_hardcases_split_nonmajor"
+  },
+  "summary": {
+    "base": {
+      "n": 383,
+      "correct": 272,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7101827676240209,
+      "conditional": 0.0
+    },
+    "tuned": {
+      "n": 383,
+      "correct": 263,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6866840731070496,
+      "conditional": 0.0
+    }
+  }
 }

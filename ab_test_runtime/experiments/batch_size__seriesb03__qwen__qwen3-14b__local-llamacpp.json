@@ -33,5 +33,20 @@
       "correct": 216,
       "accuracy_pct": 54.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "batch_size",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-llamacpp-hip",
+    "host": "local-9070xt",
+    "backend": "llama.cpp-hip",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "commit": "6cb900aa",
+    "elapsed_s": "2298.0",
+    "finished": "07-28 16:52",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  }
 }

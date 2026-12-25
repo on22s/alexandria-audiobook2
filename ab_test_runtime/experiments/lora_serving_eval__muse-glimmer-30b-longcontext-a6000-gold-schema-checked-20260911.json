@@ -61,5 +61,37 @@
       "correct": 59,
       "accuracy_pct": 67.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "muse-glimmer-30b",
+    "env_tag": "local-lmstudio",
+    "host": "instance-d2ijtkhu-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "1237.3",
+    "finished": "09-11 22:36",
+    "endpoint": "http://127.0.0.1:8103/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 768,
+      "correct": 427,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5559895833333334,
+      "conditional": 0.0
+    },
+    "lora": {
+      "n": 768,
+      "correct": 478,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6223958333333334,
+      "conditional": 0.0
+    }
+  }
 }

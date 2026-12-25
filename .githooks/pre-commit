@@ -31,6 +31,12 @@ with_commit_index() {
   fi
 }
 
+# PRIVATE TEXT FIRST. This check needs no app venv, so a clone without one is
+# covered too: a public commit cannot be taken back, so CI would be too late.
+if [ -f "$ROOT/tools/check_staged_source_text.sh" ]; then
+  with_commit_index "$ROOT/tools/check_staged_source_text.sh" "$ROOT"
+fi
+
 # The regeneration takes ~9s, which is too much to spend on every commit. Only
 # these inputs can move a derived file, so only they trigger it. The gate is
 # deliberately generous - ready.sh and CI both still check, so a miss here
@@ -114,12 +120,6 @@ cd "$ROOT/app"
 if ! "$PY" update_api_contract_snapshots.py --check; then
   echo "pre-commit: API contract drift. Run: python update_api_contract_snapshots.py" >&2
   exit 1
-fi
-if [ -f "$ROOT/tools/audit/check_tracked_source_text.py" ]; then
-  if ! with_commit_index "$PY" "$ROOT/tools/audit/check_tracked_source_text.py" --staged --repo "$ROOT"; then
-    echo "pre-commit: private source text or raw private rows detected in staged files." >&2
-    exit 1
-  fi
 fi
 if "$PY" update_test_inventory.py --check; then
   :

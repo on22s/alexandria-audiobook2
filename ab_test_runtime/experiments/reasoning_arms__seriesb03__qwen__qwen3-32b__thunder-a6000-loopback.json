@@ -40,5 +40,61 @@
       "correct": 289,
       "accuracy_pct": 72.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "reasoning_arms",
+    "model": "qwen/qwen3-32b",
+    "env_tag": "cloud-a6000-lmstudio",
+    "host": "thunder-a6000",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "21565.9",
+    "finished": "07-28 05:45",
+    "endpoint": "http://127.0.0.1:1234/v1"
+  },
+  "summary": {
+    "baseline": {
+      "n": 400,
+      "correct": 269,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6725,
+      "conditional": 0.0
+    },
+    "because": {
+      "n": 400,
+      "correct": 270,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.675,
+      "conditional": 0.0
+    },
+    "scaffold": {
+      "n": 400,
+      "correct": 231,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5775,
+      "conditional": 0.0
+    },
+    "thinking": {
+      "n": 400,
+      "correct": 289,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7225,
+      "conditional": 0.0
+    },
+    "scaffold_thinking": {
+      "n": 400,
+      "correct": 274,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.685,
+      "conditional": 0.0
+    }
+  }
 }

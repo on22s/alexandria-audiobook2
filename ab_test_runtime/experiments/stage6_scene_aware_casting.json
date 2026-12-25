@@ -1,5 +1,17 @@
 {
   "counts": {
     "keys": 6
+  },
+  "window": 20,
+  "characters": 23,
+  "current": {
+    "adapters": 6,
+    "conflicts": 7,
+    "min_pitch_gap": 0.0
+  },
+  "scene_aware": {
+    "adapters": 8,
+    "conflicts": 0,
+    "min_pitch_gap": 17.099999999999994
   }
 }

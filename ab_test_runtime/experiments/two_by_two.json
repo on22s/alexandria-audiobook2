@@ -33,5 +33,18 @@
       "correct": 26,
       "accuracy_pct": 18.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "two_by_two",
+    "model": "qwen3.5-9b-uncensored-hauhaucs-aggressive",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "8e457d6a",
+    "elapsed_s": "698.2",
+    "finished": "07-26 17:00",
+    "endpoint": "http://localhost:1234/v1"
+  }
 }

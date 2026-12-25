@@ -27,10 +27,10 @@ from routers.voices import _infer_character_traits, _infer_character_gender
 # A male character talking about female characters, which is the real shape of
 # the bug rather than a contrived string.
 VUNARO_LINES = [
-    "Nelora, are you all right? She looked like she was about to collapse.",
-    "That girl saved me. I owe her everything.",
-    "Felt! Give her back the insignia, she needs it!",
-    "She's the one who healed me. Her magic is incredible.",
+    "Nelora, sit down for a moment. She looked pale after the long climb.",
+    "That woman found my boat. I owe her a dinner.",
+    "Tilde! Give her back the compass, she needs it!",
+    "She's the one who drew the map. Her memory is remarkable.",
 ]
 
 

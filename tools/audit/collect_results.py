@@ -178,7 +178,7 @@ def main(argv=None):
     # compared against the committed copy, so if they disagreed about untracked
     # artifacts, one of the two --check gates would fail on every machine that had
     # run anything. They did disagree, and it broke PR #340.
-    from tools.audit.audit_experiment_artifacts import get_score_groups, indexable_artifacts  # noqa: E402
+    from tools.audit.audit_experiment_artifacts import SCORE_RUN_FIELDS, get_score_groups, indexable_artifacts  # noqa: E402
 
     files, _untracked = indexable_artifacts(E)
     rows = []
@@ -211,7 +211,8 @@ def main(argv=None):
         groups = get_score_groups(d)
         if groups:
             for group in groups:
-                rows.append({"artifact": name, **group, "evidence_status": "exploratory",
+                rows.append({"artifact": name, **dict.fromkeys(SCORE_RUN_FIELDS, ""), **d.get("run", {}),
+                             **group, "evidence_status": "exploratory",
                              "validation": "counts only", "replayable": "no"})
             continue
         if isinstance(d.get("provenance"), dict) and not isinstance(d.get("meta"), dict):
@@ -511,6 +512,8 @@ def main(argv=None):
           "internally consistent, but the runs are not comparable to artifacts "
           "that record an environment: inspectable, not citable.\n"]
 
+    md.append("**`valid` = `counts only`:** the source rows are private and are not in this "
+              "repository. These scores cannot be checked again here.\n")
     rows_by_experiment = collections.defaultdict(list)
     for row in rows:
         if row.get("experiment"):
@@ -527,7 +530,7 @@ def main(argv=None):
                       f"{r['evidence_status']} | "
                       f"{r['validation']} | {r['dirty']} | {r['elapsed_s']}s |")
 
-    historical = [r for r in rows if r.get("validation") == "counts only"]
+    historical = [r for r in rows if r.get("validation") == "counts only" and not r["experiment"]]
     if historical:
         md.append("\n## Historical counts\n")
         md.append("The source rows are private. These scores cannot be revalidated here.\n")

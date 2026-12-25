@@ -33,5 +33,54 @@
       "correct": 92,
       "accuracy_pct": 66.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "grammar_constraint",
+    "model": "mistralai/magistral-small",
+    "env_tag": "local-llamacpp-hip",
+    "host": "local-9070xt",
+    "backend": "llama.cpp-hip b10121",
+    "ctx": "8192",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "commit": "1bc7ec17",
+    "elapsed_s": "114.0",
+    "finished": "07-27 21:58",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "open-free": {
+      "n": 139,
+      "correct": 74,
+      "available": 118,
+      "cond": 72,
+      "accuracy": 0.5323741007194245,
+      "conditional": 0.6101694915254238
+    },
+    "open-grammar": {
+      "n": 139,
+      "correct": 72,
+      "available": 118,
+      "cond": 72,
+      "accuracy": 0.5179856115107914,
+      "conditional": 0.6101694915254238
+    },
+    "oracle-free": {
+      "n": 139,
+      "correct": 81,
+      "available": 139,
+      "cond": 81,
+      "accuracy": 0.5827338129496403,
+      "conditional": 0.5827338129496403
+    },
+    "oracle-grammar": {
+      "n": 139,
+      "correct": 92,
+      "available": 139,
+      "cond": 92,
+      "accuracy": 0.6618705035971223,
+      "conditional": 0.6618705035971223
+    }
+  }
 }

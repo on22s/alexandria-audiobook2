@@ -26,5 +26,46 @@
       "correct": 245,
       "accuracy_pct": 61.3
     }
-  ]
+  ],
+  "run": {
+    "experiment": "closed_set",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "cloud-a6000-lmstudio",
+    "host": "thunder-a6000",
+    "backend": "lmstudio",
+    "ctx": "98304",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "da9f2b7c",
+    "elapsed_s": "915.3",
+    "finished": "07-27 15:33",
+    "endpoint": "https://lho3lk5l-1234.thundercompute.net/v1"
+  },
+  "summary": {
+    "open": {
+      "n": 400,
+      "correct": 245,
+      "available": 351,
+      "cond": 240,
+      "accuracy": 0.6125,
+      "conditional": 0.6837606837606838
+    },
+    "closed-6": {
+      "n": 400,
+      "correct": 243,
+      "available": 343,
+      "cond": 237,
+      "accuracy": 0.6075,
+      "conditional": 0.6909620991253644
+    },
+    "closed-oracle": {
+      "n": 400,
+      "correct": 291,
+      "available": 400,
+      "cond": 291,
+      "accuracy": 0.7275,
+      "conditional": 0.7275
+    }
+  }
 }

@@ -1,5 +1,17 @@
 {
   "counts": {
     "rows": 75
+  },
+  "finished": 1789242916.0129137,
+  "summary": {
+    "adapters": 75,
+    "measured": 75,
+    "starts_abrupt": 22,
+    "ends_abrupt": 27,
+    "either": 40,
+    "transcript_starts_fragment": 21,
+    "transcript_ends_fragment": 6,
+    "threshold": 0.5,
+    "edge_seconds": 0.05
   }
 }

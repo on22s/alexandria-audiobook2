@@ -1,5 +1,11 @@
 {
   "counts": {
     "keys": 9
+  },
+  "chunks_done": 241,
+  "elapsed_s": {
+    "segment": 103.20580172538757,
+    "attribute": 2431.6606318950653,
+    "instruct": 2934.9196317195892
   }
 }

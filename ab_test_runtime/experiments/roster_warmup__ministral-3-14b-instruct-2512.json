@@ -26,5 +26,46 @@
       "correct": 62,
       "accuracy_pct": 44.6
     }
-  ]
+  ],
+  "run": {
+    "experiment": "roster_warmup",
+    "model": "ministral-3-14b-instruct-2512",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "98162140",
+    "elapsed_s": "8408.8",
+    "finished": "07-26 23:01",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "incremental": {
+      "n": 139,
+      "correct": 57,
+      "available": 75,
+      "cond": 31,
+      "accuracy": 0.41007194244604317,
+      "conditional": 0.41333333333333333
+    },
+    "warm": {
+      "n": 139,
+      "correct": 62,
+      "available": 118,
+      "cond": 58,
+      "accuracy": 0.4460431654676259,
+      "conditional": 0.4915254237288136
+    },
+    "oracle": {
+      "n": 139,
+      "correct": 65,
+      "available": 139,
+      "cond": 65,
+      "accuracy": 0.4676258992805755,
+      "conditional": 0.4676258992805755
+    }
+  }
 }

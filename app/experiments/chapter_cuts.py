@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 # Verified against the segmented entries on 2026-09-14: setcx18's "Chapter N:"
 # lines survive segmentation only on the copyright page; its real chapter
 # starts are absorbed into narration entries, so it contributes no cut.
-# Book-specific heading regexes for private volumes are passed via --headings-json.
+# Heading patterns of private volumes are passed with --headings-json.
 HEADINGS = {
     "setcx18": r"^Chapter \d+:",
     "seriesa16": r"^(■|-{5,})[ \t]*(\n|$)",

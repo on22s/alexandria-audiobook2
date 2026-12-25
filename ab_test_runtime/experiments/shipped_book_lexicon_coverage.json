@@ -1,5 +1,14 @@
 {
   "counts": {
     "keys": 16
-  }
+  },
+  "shipped_books": 29,
+  "terms_measured_total": 7612,
+  "terms_present_in_shipped_books": 82,
+  "present_with_entry": 10,
+  "present_recorded_unfixable": 60,
+  "present_plain_already_works": 12,
+  "third_state_available": true,
+  "present_in_neither_state": 0,
+  "coverage_percent": 100.0
 }

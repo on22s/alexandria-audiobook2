@@ -26,5 +26,46 @@
       "correct": 74,
       "accuracy_pct": 45.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "joint_scene",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-llamacpp-hip",
+    "host": "local-9070xt",
+    "backend": "llama.cpp-hip",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "commit": "3e1f986d",
+    "elapsed_s": "538.3",
+    "finished": "07-29 04:37",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "independent": {
+      "n": 162,
+      "correct": 79,
+      "available": 145,
+      "cond": 78,
+      "accuracy": 0.4876543209876543,
+      "conditional": 0.5379310344827586
+    },
+    "joint-chrono": {
+      "n": 162,
+      "correct": 74,
+      "available": 145,
+      "cond": 74,
+      "accuracy": 0.4567901234567901,
+      "conditional": 0.5103448275862069
+    },
+    "joint-shuffled": {
+      "n": 162,
+      "correct": 74,
+      "available": 145,
+      "cond": 72,
+      "accuracy": 0.4567901234567901,
+      "conditional": 0.496551724137931
+    }
+  }
 }

@@ -67,8 +67,8 @@ class ChainSkipGuardTest(unittest.TestCase):
         partial = os.path.join(REPO, "ab_test_runtime", "experiments",
                                "respelling_e_row__ay_n1200.json")
         with open(partial, encoding="utf-8") as handle:
-            counts = json.load(handle)["counts"]
-        finished, considered = counts["results"], counts["candidates_considered"]
+            published = json.load(handle)
+        finished, considered = published["counts"]["results"], published["candidates_considered"]
         self.assertEqual((1129, 1200), (finished, considered))
         rows = [{"term": f"T{i}"} for i in range(considered)]
         document = {"results": rows[:finished], "candidates_considered": considered}

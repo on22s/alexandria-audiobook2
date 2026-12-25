@@ -6,5 +6,10 @@
   "failed": 1,
   "min_books": 2,
   "candidates": 122
- }
+ },
+ "epubs_found": 40,
+ "books_scanned": 39,
+ "duplicates_skipped": 0,
+ "failed": 1,
+ "min_books": 2
 }

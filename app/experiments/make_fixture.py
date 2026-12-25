@@ -144,7 +144,7 @@ def main() -> int:
     context = int(os.environ.get("EXPERIMENT_CONTEXT", "12"))
     out = os.environ.get(
         "EXPERIMENT_OUT",
-        str(get_private_output_path(f"fixtures_draft/labelling_bundle__{book}.json", repo=REPO)),
+        str(Path(REPO) / "ab_test_runtime" / "fixtures_draft" / f"labelling_bundle__{book}.json"),
     )
     checkpoint_path = matrix_dir / input_run / book / "result.json.threepass_checkpoint.json"
     source_path = matrix_dir / "inputs" / f"{book}.txt"

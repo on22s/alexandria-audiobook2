@@ -40,5 +40,62 @@
       "correct": 68,
       "accuracy_pct": 68.7
     }
-  ]
+  ],
+  "run": {
+    "experiment": "reasoning_arms",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-llamacpp-hip",
+    "host": "local-9070xt",
+    "backend": "llama.cpp-hip",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0",
+    "dirty": "False",
+    "commit": "a821d532",
+    "elapsed_s": "8280.2",
+    "finished": "07-29 11:42",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  },
+  "summary": {
+    "baseline": {
+      "n": 99,
+      "correct": 61,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6161616161616161,
+      "conditional": 0.0
+    },
+    "because": {
+      "n": 99,
+      "correct": 62,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6262626262626263,
+      "conditional": 0.0
+    },
+    "scaffold": {
+      "n": 99,
+      "correct": 56,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.5656565656565656,
+      "conditional": 0.0
+    },
+    "thinking": {
+      "n": 99,
+      "correct": 68,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6868686868686869,
+      "conditional": 0.0
+    },
+    "scaffold_thinking": {
+      "n": 99,
+      "correct": 68,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6868686868686869,
+      "conditional": 0.0
+    }
+  }
 }

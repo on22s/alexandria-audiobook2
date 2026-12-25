@@ -4,5 +4,21 @@
     "entry_count": 57,
     "total_chunks": 70,
     "chunk": 25
-  }
+  },
+  "seed": 4009,
+  "chunk": 25,
+  "total_chunks": 70,
+  "passed": false,
+  "entry_count": 57,
+  "quality": {
+    "passed": false,
+    "metrics": {
+      "source_tokens": 1093,
+      "output_tokens": 938,
+      "source_token_recall": 0.8582,
+      "ordered_trigram_recall": 0.8231,
+      "output_source_ratio": 0.8582
+    }
+  },
+  "seconds": 58.2
 }

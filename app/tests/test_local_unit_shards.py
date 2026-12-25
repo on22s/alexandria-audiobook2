@@ -1539,7 +1539,8 @@ class LocalVerifierRouteTests(unittest.TestCase):
         compiler.assert_called_once()
         units.assert_called_once()
         api.assert_called_once()
-        self.assertEqual(6, len(commands))
+        self.assertEqual(7, len(commands))
+        self.assertIn("Tracked source-text hygiene gate", commands)
         self.assertEqual(len(commands), len(set(commands)))
 
     def test_local_discovery_runs_nonunit_gates_once_and_preserves_failed_counts(self):
@@ -1558,7 +1559,7 @@ class LocalVerifierRouteTests(unittest.TestCase):
             saved = json.loads(destination.read_text(encoding='utf-8'))
         self.assertEqual(1, code)
         self.assertEqual(len(commands), len(set(commands)))
-        self.assertEqual(5, len(commands))
+        self.assertEqual(6, len(commands))
         self.assertEqual(2, units.call_args.kwargs['workers'])
         self.assertEqual(verify_release.MINIMUM_UNIT_TESTS, units.call_args.kwargs['minimum_tests'])
         self.assertEqual('unit_tests', saved['failure']['gate'])

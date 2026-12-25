@@ -27,13 +27,30 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+# What a counts-only summary may still say about the run behind its scores.
+SCORE_RUN_FIELDS = ("experiment", "model", "env_tag", "host", "backend", "ctx", "parallel", "kv",
+                    "seed", "dirty", "commit", "elapsed_s", "finished", "endpoint")
+
+
+def _is_numbers_only(value):
+    if isinstance(value, dict):
+        return all(_is_numbers_only(item) for item in value.values())
+    return type(value) in (int, float, bool)
+
+
 def get_score_groups(doc):
     """Validate and return historical count-only score groups, or None."""
     if not isinstance(doc, dict) or "score_groups" not in doc:
         return None
     counts = doc.get("counts")
     groups = doc.get("score_groups")
-    if (set(doc) != {"counts", "score_groups"} or not isinstance(groups, list)
+    run = doc.get("run", {})
+    if (not isinstance(run, dict) or not set(run) <= set(SCORE_RUN_FIELDS)
+            or any(not isinstance(v, str) or len(v.split()) > 4 or len(v) > 200 for v in run.values())):
+        raise ValueError("invalid run details")
+    if not all(_is_numbers_only(doc.get(key, {})) for key in ("summary", "strict")):
+        raise ValueError("invalid summary numbers")
+    if (set(doc) - {"run", "summary", "strict"} != {"counts", "score_groups"} or not isinstance(groups, list)
             or not groups or not isinstance(counts, dict)
             or set(counts) != {"rows", "correct", "answered"}
             or any(type(v) is not int or v < 0 for v in counts.values())

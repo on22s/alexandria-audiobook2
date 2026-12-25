@@ -99,10 +99,10 @@ class ScoringTest(unittest.TestCase):
 
     def test_aliases_apply_in_both_directions(self):
         groups = self.scoring.alias_groups(
-            {"aliases": [["KUZAKU", "KUZAK"], ["NALLY", "MERIYA"]]})
-        self.assertTrue(self.scoring.same_speaker("KUZAKU", "KUZAK", groups))
-        self.assertTrue(self.scoring.same_speaker("KUZAK", "KUZAKU", groups))
-        self.assertFalse(self.scoring.same_speaker("KUZAKU", "NALLY", groups))
+            {"aliases": [["TORVAKU", "TORVAK"], ["NALLY", "MERIYA"]]})
+        self.assertTrue(self.scoring.same_speaker("TORVAKU", "TORVAK", groups))
+        self.assertTrue(self.scoring.same_speaker("TORVAK", "TORVAKU", groups))
+        self.assertFalse(self.scoring.same_speaker("TORVAKU", "NALLY", groups))
 
     def test_single_member_alias_groups_are_ignored(self):
         """A one-name group can only create false matches."""

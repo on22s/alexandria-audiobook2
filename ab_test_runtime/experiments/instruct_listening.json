@@ -4,5 +4,7 @@
   "arms": 3,
   "all_arms_rendered": true,
   "seed": 1234
- }
+ },
+ "seed": 1234,
+ "all_arms_rendered": true
 }

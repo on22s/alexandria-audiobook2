@@ -1,5 +1,17 @@
 {
   "counts": {
     "keys": 9
-  }
+  },
+  "books": 29,
+  "totals": {
+    "entries": 98159,
+    "spoken": 36642,
+    "with_span": 36642,
+    "fired": 273,
+    "agree": 257,
+    "disagree": 16,
+    "fired_on_unattributed": 0
+  },
+  "fire_rate_on_spoken": 0.0075,
+  "disagreement_rate_where_fired": 0.0586
 }

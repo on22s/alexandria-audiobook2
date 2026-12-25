@@ -42,7 +42,7 @@ ENTRIES = [
     {"speaker": "NARRATOR", "text": "Rain traced the window.", "instruct": ""},
     {"speaker": "NELORA", "text": "Only me.", "instruct": ""},
     {"speaker": "NARRATOR", "text": "The candle guttered.", "instruct": ""},
-    {"speaker": "PUCK", "text": "And me, obviously.", "instruct": ""},
+    {"speaker": "TIBBO", "text": "And me, obviously.", "instruct": ""},
     {"speaker": "NARRATOR", "text": "the cat replied from the shelf.",
      "instruct": ""},
 ]
@@ -74,12 +74,12 @@ class AdjacentTagFieldTests(unittest.TestCase):
         self.assertEqual(sum(adjacent_tag(ENTRIES, i, "type") for i in spoken), 0)
 
     def test_gating_on_speaker_finds_the_tags(self):
-        """VUNARO and PUCK each sit beside a narrator line with a speech verb;
+        """VUNARO and TIBBO each sit beside a narrator line with a speech verb;
         NELORA's neighbours carry none, so exactly two must be found."""
         spoken = spoken_indices(ENTRIES)
         found = [ENTRIES[i]["speaker"]
                  for i in spoken if adjacent_tag(ENTRIES, i, "speaker")]
-        self.assertEqual(sorted(found), ["PUCK", "VUNARO"])
+        self.assertEqual(sorted(found), ["TIBBO", "VUNARO"])
 
     def test_a_neighbour_without_a_speech_verb_is_not_a_tag(self):
         # Guards against the opposite failure: counting every adjacent

@@ -33,5 +33,18 @@
       "correct": 208,
       "accuracy_pct": 52.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "batch_size",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "cloud-a6000-LM",
+    "host": "thunder-a6000",
+    "backend": "LM Studio loopback",
+    "ctx": "16384",
+    "parallel": "1",
+    "dirty": "False",
+    "elapsed_s": "2647.3",
+    "finished": "07-28 16:02",
+    "endpoint": "http://localhost:1234/v1"
+  }
 }

@@ -1,5 +1,20 @@
 {
   "counts": {
     "rows": 115
+  },
+  "summary": {
+    "base": {
+      "artifacts": 74,
+      "artifacts_with_30plus_descriptive_rows": 10,
+      "share_of_wrong_answers_that_name_someone": {
+        "min": 0.0,
+        "median": 0.333,
+        "max": 0.812
+      }
+    },
+    "lora": {
+      "artifacts": 41,
+      "artifacts_with_30plus_descriptive_rows": 0
+    }
   }
 }

@@ -47,5 +47,38 @@
       "correct": 47,
       "accuracy_pct": 53.4
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen35-9b-q4km+qwen35_9b_bf16_speaker_longcontext_tophalf_5epoch",
+    "env_tag": "local-Vulkan",
+    "host": "mitch-linux",
+    "backend": "Vulkan",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "a3d03d16",
+    "elapsed_s": "2348.9",
+    "finished": "08-27 10:18",
+    "endpoint": "http://127.0.0.1:8092/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 383,
+      "correct": 158,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.412532637075718,
+      "conditional": 0.0
+    },
+    "lora": {
+      "n": 383,
+      "correct": 172,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.4490861618798956,
+      "conditional": 0.0
+    }
+  }
 }

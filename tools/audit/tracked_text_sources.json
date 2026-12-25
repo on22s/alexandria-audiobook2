@@ -1,0 +1,202 @@
+{
+ "note": "Data files that may hold prose or speaker labels. sources: the text is public or our own; name the source and its licence (see THIRD_PARTY_NOTICES.md). reviewed: compared with the private books on the owner's PC, no match beyond our own prompts and stock phrases; the value is the start of the file's SHA-256, so a changed file is checked again. Text from a private book never belongs here: keep that file in ab_test_runtime/local_only/.",
+ "sources": {
+  "ljspeech": {
+   "licence": "public domain",
+   "paths": [
+    "ab_test_runtime/experiments/ljspeech_*",
+    "ab_test_runtime/experiments/expected_prosody*",
+    "ab_test_runtime/experiments/reference_spread__*"
+   ]
+  },
+  "libritts": {
+   "licence": "CC BY 4.0",
+   "paths": [
+    "ab_test_runtime/experiments/libritts_*"
+   ]
+  },
+  "hifitts": {
+   "licence": "CC BY 4.0",
+   "paths": [
+    "ab_test_runtime/experiments/hifitts_*"
+   ]
+  },
+  "aishell3": {
+   "licence": "Apache-2.0",
+   "paths": [
+    "ab_test_runtime/experiments/aishell3_*"
+   ]
+  },
+  "kokoro_and_aozora": {
+   "licence": "public domain",
+   "paths": [
+    "ab_test_runtime/experiments/kokoro_*",
+    "ab_test_runtime/experiments/aozora_*",
+    "ab_test_runtime/experiments/longref__*",
+    "ab_test_runtime/experiments/asr_ja_*"
+   ]
+  },
+  "wp_and_jy": {
+   "licence": "Apache-2.0",
+   "paths": [
+    "ab_test_runtime/experiments/chinese_attribution*"
+   ]
+  },
+  "dracor": {
+   "licence": "CC0, public domain or CC BY(-SA), per play",
+   "paths": [
+    "ab_test_runtime/experiments/dracor_*"
+   ]
+  },
+  "gutenberg": {
+   "licence": "public domain",
+   "paths": [
+    "app/fixtures/alice_pd_listening.json",
+    "app/experiments/crossbook_normalization_fixture.json",
+    "ab_test_runtime/experiments/alice_*",
+    "ab_test_runtime/experiments/crossbook_normalization*.json"
+   ]
+  },
+  "made_up_text": {
+   "licence": "written for this project",
+   "paths": [
+    "app/fixtures/voice_presentation_733.json",
+    "app/experiments/homograph_words.json",
+    "app/experiments/fixtures/dialogue_continuity_*.json",
+    "ab_test_runtime/experiments/homograph_probe.json",
+    "docs/benchmarks/raw/cpu-speaker-windows-20261022/*",
+    "docs/benchmarks/raw/speech-verification-1434-20261024/results.jsonl"
+   ]
+  },
+  "audit_reports": {
+   "licence": "written by our own audit scripts",
+   "paths": [
+    "ab_test_runtime/audit/goal_evidence_audit.json",
+    "ab_test_runtime/audit/legacy_attribution_audit.json",
+    "ab_test_runtime/audit/artifact_structural_audit.json"
+   ]
+  }
+ },
+ "reviewed": {
+  "ab_test_runtime/audit/muse_release_provenance_20260913.json": "bc1b05b92a738236",
+  "ab_test_runtime/evidence/thunder_20260929/qwen3_8b_seed3_tnr2_20260929.log": "63e70842c5e89d70",
+  "ab_test_runtime/evidence/thunder_20260929/qwen3_8b_seed3_tnr2_20260929.sh.gz": "abb31485120b2228",
+  "ab_test_runtime/evidence/thunder_20260929/tts_batch_quality_tnr0_20260929.log.gz": "bd7b8cef7a331b67",
+  "ab_test_runtime/evidence/thunder_20260929/tts_ctl_chain_20260929.sh.gz": "023fca48636d0a90",
+  "ab_test_runtime/evidence/thunder_20260929/tts_ctl_w1_seed42_20260929.json": "bbe013bb803046a6",
+  "ab_test_runtime/evidence/thunder_20260929/tts_ctl_w1_seed42_20260929.log.gz": "56cd94b5b6162012",
+  "ab_test_runtime/evidence/thunder_20260929/tts_ctl_w1_seed43_20260929.json": "2f4ab6265dfccb52",
+  "ab_test_runtime/evidence/thunder_20260929/tts_ctl_w1_seed43_20260929.log.gz": "1e2f0b396a2b8e52",
+  "ab_test_runtime/evidence/thunder_20260929/tts_verified_20260929_1832.json": "91a3690edce0984d",
+  "ab_test_runtime/evidence/thunder_20260929/tts_verify_20260929_1832.py.gz": "10db2f9ae0577d48",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/build_window25_michel2_full_20260924.py.gz": "9c4a528251f9eee4",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/download_audio_models.py.gz": "67ba0eae4ecc646d",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/fold_evaluation_manifest.json": "d8e04754dcb2c65f",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/fold_training_manifest.json": "97eac3b511f3934a",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/launch_chapter_20260929.sh.gz": "b7443801a84ad5a5",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/launch_fold_20260929.sh.gz": "a353269ad57203cc",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/launch_voices_20260929.sh.gz": "face2b314ec79f2c",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/run_fold_20260929.sh.gz": "d1fab49e5d63682c",
+  "ab_test_runtime/evidence/thunder_campaign_20260929/score_voices_20260929.py.gz": "0b3ae4ec4b65ac67",
+  "ab_test_runtime/evidence/thunder_results_20260930/release_validation.json": "885b306d0355a746",
+  "ab_test_runtime/evidence/thunder_results_20260930/verification_environment.json": "7677ac9fdab807ce",
+  "ab_test_runtime/evidence/thunder_results_20260930/verify_audio_initial.py.gz": "45b904b89bdd6df5",
+  "ab_test_runtime/evidence_20260907/qwen38-multientry-thinking-low-8k-n10-h100-20260904.log": "55158820c6cee85c",
+  "ab_test_runtime/experiments/adapter_listening_ratings.json": "c9571fa50cb0d4ba",
+  "ab_test_runtime/experiments/adapter_listening_v2_ratings.json": "66bc1654a1b42898",
+  "ab_test_runtime/experiments/blinded_listening_ratings.json": "36e93aff23c769ac",
+  "ab_test_runtime/experiments/booknlp_pdnc_prideandprejudice/PrideAndPrejudice.book": "a18d9041180fc15a",
+  "ab_test_runtime/experiments/booknlp_pdnc_prideandprejudice/PrideAndPrejudice.book.html": "f433fa42b0302873",
+  "ab_test_runtime/experiments/booknlp_pdnc_prideandprejudice/PrideAndPrejudice.entities": "3622260b706f97d8",
+  "ab_test_runtime/experiments/booknlp_pdnc_prideandprejudice/PrideAndPrejudice.quotes": "6bb052bc0c99e084",
+  "ab_test_runtime/experiments/booknlp_pdnc_prideandprejudice/PrideAndPrejudice.supersense": "a3ad29145fee0a0b",
+  "ab_test_runtime/experiments/candidate_scoring_feasibility.json": "296bbe97ba793675",
+  "ab_test_runtime/experiments/candidate_scoring_feasibility__endpoint.json": "bd68991ecc1e327d",
+  "ab_test_runtime/experiments/clone_vs_lora_seeded.json": "996b65ea49814b74",
+  "ab_test_runtime/experiments/cpu_chain_release.json": "832d84453a7976e2",
+  "ab_test_runtime/experiments/custom_voice_instruct_drift__ryan_arc1_20260918.json": "5652a5c6d49e3caa",
+  "ab_test_runtime/experiments/dataset_prosodic_spread.json": "7751852ebc644434",
+  "ab_test_runtime/experiments/distill_eval__qwen35_35b_a3b_bf16_speaker_longcontext_tophalf_5epoch-corrected-gold-a100-loaderfix-20260828.INVALID.json": "b7edfe499343dbba",
+  "ab_test_runtime/experiments/distill_eval__qwen38_27b_fp8_author_heldout_balanced-fp8-corrected-gold-a100-loaderfix-20260829.CORRECTION.json": "f1e7c2bfb7758506",
+  "ab_test_runtime/experiments/distill_eval__qwen38_27b_fp8_author_heldout_balanced_lr2e5_1epoch-fp8-corrected-gold-a100-20260830.CORRECTION.json": "66aeaa26f6398d72",
+  "ab_test_runtime/experiments/distill_eval__qwen38_27b_nf4_author_heldout_balanced-corrected-gold-a6000-loaderfix-20260829.CORRECTION.json": "65e83352d960bd8e",
+  "ab_test_runtime/experiments/duration_length_intervention.json": "98b10bb43674e89f",
+  "ab_test_runtime/experiments/duration_outlier_analysis.json": "885108baf37b6aea",
+  "ab_test_runtime/experiments/external_comparability.json": "04828aad7be8ea22",
+  "ab_test_runtime/experiments/frontend_exposure.json": "982885e19d68250a",
+  "ab_test_runtime/experiments/full_sequence_scoring__llamacpp_calibration.json": "aab43b4801bda83a",
+  "ab_test_runtime/experiments/generation_state_10h_20260814/logs/campaign.log": "c6f630b8a28f7a4a",
+  "ab_test_runtime/experiments/generation_state_10h_20260814/logs/llama-server.log": "33f6357d3d7cd192",
+  "ab_test_runtime/experiments/homograph_listening_ratings.json": "a7267cc99eda002a",
+  "ab_test_runtime/experiments/japanese_quote_robustness.json": "e81fe6b7d5d7c0b4",
+  "ab_test_runtime/experiments/lexicon_backmatter_probe.json": "341c0f362c455f82",
+  "ab_test_runtime/experiments/lora_merge_speed_probe__9070xt-20260912-fixed.json": "ffdc49cf9acdf1d3",
+  "ab_test_runtime/experiments/lora_merge_speed_probe__9070xt-20260912.json": "a04f06c2a16f2016",
+  "ab_test_runtime/experiments/lora_serving_eval__llama33-q4km-corrected-gold-a100-20260830.CORRECTION.json": "406c87112d085f96",
+  "ab_test_runtime/experiments/lora_serving_eval__muse-glimmer-30b-author-balanced-tplfix-a6000-gold-schema-checked-20260911.ARM_INVALID.json": "8925d6861a5d398c",
+  "ab_test_runtime/experiments/lora_serving_eval__muse-glimmer-30b-hardcases-a6000-gold-schema-checked-20260911.ARM_INVALID.json": "a31bb44ff2b4d355",
+  "ab_test_runtime/experiments/lora_serving_eval__muse-glimmer-30b-task4k-a6000-gold-schema-checked-20260911.ARM_INVALID.json": "b3e6566ff2c2a95d",
+  "ab_test_runtime/experiments/lora_serving_eval__qwen35-9b-q4km-clean-gold-local-20260827.CORRECTION.json": "7bdb98b34643fbbc",
+  "ab_test_runtime/experiments/lora_serving_eval__qwen35-9b-q6k-baseline-clean-gold-local-20260827.CORRECTION.json": "2c40a585f12f75fa",
+  "ab_test_runtime/experiments/lora_serving_eval__qwen35-9b-q8-baseline-clean-gold-local-20260827.CORRECTION.json": "0bc6d33a29c2c0a1",
+  "ab_test_runtime/experiments/lora_serving_eval__qwen38-author-balanced-refusal-scale-contract-a6000-20260901d.ARM_INVALID.json": "47c504eb3f23a136",
+  "ab_test_runtime/experiments/lora_serving_eval__scout-q4km-corrected-gold-a100-20260830.CORRECTION.json": "2c5871c404769481",
+  "ab_test_runtime/experiments/overnight_release.json": "3da5bfc3bcfa25f2",
+  "ab_test_runtime/experiments/pdnc_context_evidence_20260816/llama-server.log": "9ba7601cc4b2d569",
+  "ab_test_runtime/experiments/pdnc_context_evidence_20260816/pilot.log": "28efa1dbb3104ed2",
+  "ab_test_runtime/experiments/pdnc_context_evidence_20260816/run.log": "046f9c5ee62d6fec",
+  "ab_test_runtime/experiments/pdnc_evidence_20260816/llama-server.log": "ff7ba4b20d13dea9",
+  "ab_test_runtime/experiments/pdnc_evidence_20260816/pilot.log": "f018708fe4efbe05",
+  "ab_test_runtime/experiments/pdnc_evidence_20260816/run.log": "32eb1422c8a30ce6",
+  "ab_test_runtime/experiments/pdnc_sequence_20260816/llama-server.log": "99cd43913f106000",
+  "ab_test_runtime/experiments/pdnc_sequence_20260816/pilot.log": "2c47f7daa3776b84",
+  "ab_test_runtime/experiments/pdnc_sequence_20260816/run.log": "e1fa0f9f17731563",
+  "ab_test_runtime/experiments/pdnc_targeted_sequence_20260816/llama-server.log": "157eae0b6b681588",
+  "ab_test_runtime/experiments/pdnc_targeted_sequence_20260816/run.log": "dad4128ecbcc834a",
+  "ab_test_runtime/experiments/pitch_quality_longref.json": "72cfb033e8ed5b3f",
+  "ab_test_runtime/experiments/quote_segmenter_pdnc_20260918.json": "10fcd4a2aa1aafd7",
+  "ab_test_runtime/experiments/respelling_earcheck.json": "d240e893d7553351",
+  "ab_test_runtime/experiments/respelling_five_terms_ja.json": "9d6e93aa8e1e77e8",
+  "ab_test_runtime/experiments/respelling_five_terms_unattributed.json": "645d0aeffb992409",
+  "ab_test_runtime/experiments/respelling_measure_shipped_neither_20260913.json": "d4f9fef5bc1f71ad",
+  "ab_test_runtime/experiments/riqua_coverage.json": "72979684e1afb308",
+  "ab_test_runtime/experiments/script_text_fidelity.json": "2d5797a1961de5cd",
+  "ab_test_runtime/experiments/script_text_fidelity_fresh.json": "a51d6769f1c80c92",
+  "ab_test_runtime/experiments/second_rater_ratings.json": "cd82c5aea15f9a8a",
+  "ab_test_runtime/experiments/shipping_voices_listening_20260912.json": "33bcffee3be06d9d",
+  "ab_test_runtime/experiments/simd_benchmark.json": "c12a1aafec11916c",
+  "ab_test_runtime/experiments/source_span_16h_20260812/FINAL_REPORT.txt": "d4afb7834e6c5644",
+  "ab_test_runtime/experiments/split_quote_evidence.json": "daa685ad66621aa4",
+  "ab_test_runtime/experiments/thunder_completed_followups_verification__20260930.json": "ddde2791cca9e468",
+  "ab_test_runtime/experiments/thunder_fullchapter_speed_verification__20260930.json": "83e813bf45ce086a",
+  "ab_test_runtime/experiments/thunder_japanese_development_verification__20260930.json": "9362dbae51c42b10",
+  "ab_test_runtime/experiments/thunder_listening_followup_verification__20260930.json": "30d6be92ab8ce01d",
+  "ab_test_runtime/experiments/tts_batch_quality__tnr0-a6000-20260929.json": "70f2a0c5b66eb2ec",
+  "ab_test_runtime/experiments/voice_data_saturation.json": "806f394fd1a07221",
+  "ab_test_runtime/experiments/voice_data_saturation_seeded.json": "34a0a71b16ad6235",
+  "ab_test_runtime/experiments/wp2021_coverage.json": "16405e9386b6b93a",
+  "ab_test_runtime/five_terms_candidates.json": "d2ed3ec3117baf99",
+  "ab_test_runtime/judgements/seriesa16_wide/claude_topup_meta.json": "fd09c3ccca0f8138",
+  "ab_test_runtime/lineformat_ab_20260902/comparison.txt": "6cfea3cdbe390aed",
+  "ab_test_runtime/lineformat_tail_20260903/AHandfulOfDust_json.log": "43ad48e40c8bbc33",
+  "ab_test_runtime/lineformat_tail_20260903/AHandfulOfDust_lines.log": "7cddf61cc1dd9456",
+  "ab_test_runtime/lineformat_tail_20260903/ARoomWithAView_json.log": "31b0f32afda1b25c",
+  "ab_test_runtime/lineformat_tail_20260903/ARoomWithAView_lines.log": "113e7c47d262a013",
+  "ab_test_runtime/lineformat_tail_20260903/AnneOfGreenGables_json.log": "4bd013645a85304b",
+  "ab_test_runtime/lineformat_tail_20260903/AnneOfGreenGables_lines.log": "2143750f9aa05b58",
+  "ab_test_runtime/lineformat_tail_20260903/DaisyMiller_json.log": "816b2581a8dbfd41",
+  "ab_test_runtime/lineformat_tail_20260903/DaisyMiller_lines.log": "7e605112c6338501",
+  "ab_test_runtime/lineformat_tail_20260903/HardTimes_json.log": "8da6740f48a13d34",
+  "ab_test_runtime/lineformat_tail_20260903/HardTimes_lines.log": "5e078b48294afecb",
+  "ab_test_runtime/lineformat_tail_20260903/SUMMARY.txt": "4ba2def310aa3b58",
+  "ab_test_runtime/lineformat_tail_20260903/TheInvisibleMan_json.log": "046a125b5b595a10",
+  "ab_test_runtime/lineformat_tail_20260903/TheInvisibleMan_lines.log": "bafcc30dfd216405",
+  "ab_test_runtime/logs/gpu_jobq_home_archive_20260819.log": "df87483d98d79087",
+  "ab_test_runtime/pipeline_repeats/config.json": "9fdf126370e071d3",
+  "ab_test_runtime/qualification_corpus.txt": "91ecc5dfc1846376",
+  "ab_test_runtime/tight_selection_books.json": "4b8bba21336d8034",
+  "app/experiments/data/improvement_cpu_preflight_20261002.json": "ece4cae1ded82b76",
+  "app/experiments/data/improvement_drift_uid_20261002.json": "c57bc641bc119e28",
+  "app/experiments/fixtures/scene_context_scenes.json": "1b6f858c299deeea"
+ }
+}

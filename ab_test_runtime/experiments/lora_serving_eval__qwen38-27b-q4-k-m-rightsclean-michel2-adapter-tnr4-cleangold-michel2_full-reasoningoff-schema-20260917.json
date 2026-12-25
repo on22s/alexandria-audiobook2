@@ -61,5 +61,58 @@
       "correct": 70,
       "accuracy_pct": 79.5
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen3.8-27b",
+    "env_tag": "local-lmstudio",
+    "host": "instance-dlgr5prk-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "447f36fa",
+    "elapsed_s": "9660.9",
+    "finished": "09-19 10:08",
+    "endpoint": "http://127.0.0.1:8136/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 768,
+      "correct": 671,
+      "available": 728,
+      "cond": 648,
+      "accuracy": 0.8736979166666666,
+      "conditional": 0.8901098901098901
+    },
+    "lora": {
+      "n": 768,
+      "correct": 678,
+      "available": 728,
+      "cond": 655,
+      "accuracy": 0.8828125,
+      "conditional": 0.8997252747252747
+    }
+  },
+  "strict": {
+    "arms": {
+      "base": {
+        "n": 768,
+        "correct": 671,
+        "accuracy": 0.8736979166666666
+      },
+      "lora": {
+        "n": 768,
+        "correct": 678,
+        "accuracy": 0.8828125
+      }
+    },
+    "shared_ids": 768,
+    "paired": {
+      "improved": 21,
+      "regressed": 14,
+      "p": 0.31050465907901603
+    }
+  }
 }

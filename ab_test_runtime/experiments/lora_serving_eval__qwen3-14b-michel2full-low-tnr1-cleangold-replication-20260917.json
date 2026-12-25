@@ -33,5 +33,30 @@
       "correct": 72,
       "accuracy_pct": 81.8
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-lmstudio",
+    "host": "instance-vrlak8vr-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "447f36fa",
+    "elapsed_s": "7886.9",
+    "finished": "09-18 09:14",
+    "endpoint": "http://127.0.0.1:8097/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 768,
+      "correct": 630,
+      "available": 728,
+      "cond": 602,
+      "accuracy": 0.8203125,
+      "conditional": 0.8269230769230769
+    }
+  }
 }

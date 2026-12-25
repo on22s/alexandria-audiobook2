@@ -2,5 +2,12 @@
   "counts": {
     "rows": 1417,
     "failed": 42
-  }
+  },
+  "n": 1417,
+  "selected": 1417,
+  "generation_failures": 0,
+  "failed": 42,
+  "truncation": 4,
+  "non_speech": 0,
+  "wer": 0.02510394847906962
 }

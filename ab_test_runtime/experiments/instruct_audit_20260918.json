@@ -1,5 +1,85 @@
 {
   "counts": {
     "keys": 8
-  }
+  },
+  "by_source": {
+    "library": {
+      "files": 29,
+      "instructs": 98159,
+      "share": {
+        "action": 0.0196,
+        "conformant": 0.433,
+        "long": 0.1441,
+        "no_delivery": 0.3272,
+        "over_specified": 0.0762,
+        "punctuation": 0.1004,
+        "scene": 0.0799,
+        "speaker_name": 0.0,
+        "timbre": 0.0415
+      }
+    },
+    "active": {
+      "files": 1,
+      "instructs": 2617,
+      "share": {
+        "action": 0.0176,
+        "conformant": 0.5705,
+        "long": 0.0688,
+        "no_delivery": 0.2805,
+        "over_specified": 0.0413,
+        "punctuation": 0.0711,
+        "scene": 0.0355,
+        "speaker_name": 0.0004,
+        "timbre": 0.0405
+      }
+    },
+    "three_pass_artifacts": {
+      "files": 11,
+      "instructs": 28784,
+      "share": {
+        "action": 0.0022,
+        "conformant": 0.4978,
+        "long": 0.1064,
+        "no_delivery": 0.3882,
+        "over_specified": 0.0047,
+        "punctuation": 0.1325,
+        "scene": 0.026,
+        "speaker_name": 0.0033,
+        "timbre": 0.0114
+      }
+    }
+  },
+  "by_model": {
+    "gemma-4-e4b-uncensored-hauhaucs-aggressive": {
+      "files": 19,
+      "instructs": 73056,
+      "share": {
+        "action": 0.0203,
+        "conformant": 0.4239,
+        "long": 0.1512,
+        "no_delivery": 0.3304,
+        "over_specified": 0.0804,
+        "punctuation": 0.102,
+        "scene": 0.0833,
+        "speaker_name": 0.0,
+        "timbre": 0.0426
+      }
+    },
+    "unknown": {
+      "files": 22,
+      "instructs": 56504,
+      "share": {
+        "action": 0.0098,
+        "conformant": 0.4841,
+        "long": 0.1123,
+        "no_delivery": 0.3519,
+        "over_specified": 0.0328,
+        "punctuation": 0.1133,
+        "scene": 0.0461,
+        "speaker_name": 0.0017,
+        "timbre": 0.0247
+      }
+    }
+  },
+  "total_instructs": 129560
 }

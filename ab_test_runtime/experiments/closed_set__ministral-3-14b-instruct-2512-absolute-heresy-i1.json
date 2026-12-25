@@ -26,5 +26,46 @@
       "correct": 69,
       "accuracy_pct": 46.9
     }
-  ]
+  ],
+  "run": {
+    "experiment": "closed_set",
+    "model": "ministral-3-14b-instruct-2512-absolute-heresy-i1",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "b4573176",
+    "elapsed_s": "84.9",
+    "finished": "07-26 18:06",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "open": {
+      "n": 147,
+      "correct": 69,
+      "available": 125,
+      "cond": 66,
+      "accuracy": 0.46938775510204084,
+      "conditional": 0.528
+    },
+    "closed-6": {
+      "n": 147,
+      "correct": 60,
+      "available": 88,
+      "cond": 45,
+      "accuracy": 0.40816326530612246,
+      "conditional": 0.5113636363636364
+    },
+    "closed-oracle": {
+      "n": 147,
+      "correct": 87,
+      "available": 147,
+      "cond": 87,
+      "accuracy": 0.5918367346938775,
+      "conditional": 0.5918367346938775
+    }
+  }
 }

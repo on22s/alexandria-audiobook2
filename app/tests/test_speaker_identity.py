@@ -84,12 +84,12 @@ class SpeakerIdentityTests(unittest.TestCase):
 
 
     def test_consistency_report_counts_usage_and_deduplicates_suggestions(self):
-        entries = [{"speaker": "ROSWAAL"}, {"speaker": "ROSWAL"},
-                   {"speaker": "ROSWAAL"}]
-        review = [{"entry_number": 2, "speaker": "ROSWAL",
-                   "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]},
-                  {"entry_number": 3, "speaker": "ROSWAL",
-                   "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]}]
+        entries = [{"speaker": "MORVEEN"}, {"speaker": "MORVEN"},
+                   {"speaker": "MORVEEN"}]
+        review = [{"entry_number": 2, "speaker": "MORVEN",
+                   "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]},
+                  {"entry_number": 3, "speaker": "MORVEN",
+                   "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]}]
 
         report = build_speaker_consistency_report(entries, review)
 
@@ -97,25 +97,25 @@ class SpeakerIdentityTests(unittest.TestCase):
         self.assertEqual(2, report["speakers"][0]["entry_count"])
         self.assertEqual(1, len(report["review_suggestions"]))
     def test_safe_variants_reuse_first_established_spelling_without_mutation(self):
-        entries = [_entry(" roswaal "), _entry("ROSWAAL"), _entry("Voice O.S.")]
+        entries = [_entry(" morveen "), _entry("MORVEEN"), _entry("Voice O.S.")]
         original = copy.deepcopy(entries)
 
-        result = stabilize_speaker_identities(entries, ["ROSWAAL", "VOICE (O.S.)"])
+        result = stabilize_speaker_identities(entries, ["MORVEEN", "VOICE (O.S.)"])
 
-        self.assertEqual(["ROSWAAL", "ROSWAAL", "VOICE (O.S.)"],
+        self.assertEqual(["MORVEEN", "MORVEEN", "VOICE (O.S.)"],
                          [entry["speaker"] for entry in result["entries"]])
         self.assertEqual(original, entries)
 
     def test_uncertain_typo_and_extended_name_are_reported_not_merged(self):
-        entries = [_entry("ROSWAL"), _entry("OTTO SUWEN")]
+        entries = [_entry("MORVEN"), _entry("PELL HARROW")]
 
-        result = stabilize_speaker_identities(entries, ["ROSWAAL", "OTTO"])
+        result = stabilize_speaker_identities(entries, ["MORVEEN", "PELL"])
 
-        self.assertEqual(["ROSWAL", "OTTO SUWEN"],
+        self.assertEqual(["MORVEN", "PELL HARROW"],
                          [entry["speaker"] for entry in result["entries"]])
-        self.assertEqual(["ROSWAAL"],
+        self.assertEqual(["MORVEEN"],
                          [item["speaker"] for item in result["review"][0]["candidates"]])
-        self.assertEqual(["OTTO"],
+        self.assertEqual(["PELL"],
                          [item["speaker"] for item in result["review"][1]["candidates"]])
 
     def test_distinct_names_are_not_reported(self):
@@ -567,7 +567,7 @@ class CombiningMarkIdentityTests(unittest.TestCase):
     def test_controls_and_latin_keys_are_unchanged(self):
         """Representative keys keep their contract, with Latin accents folded."""
         expected = {
-            "Ram": "ram", "Rama": "rama",
+            "Lio": "lio", "Rama": "rama",
             "MR SMITH": "mrsmith", "MRS SMITH": "mrssmith",
             "김민수": "김민수", "김민소": "김민소",
             "สมชาย": "สมชาย", "สมชย": "สมชย",
@@ -814,13 +814,13 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
     def test_stabilization_continues_past_non_dict_and_non_matching_entries(self):
         # First loop: non-dict entry before a variant that must be canonicalized.
         out_id = stabilize_speaker_identities(
-            ["not-a-dict", {"speaker": " roswaal ", "text": "hello"}],
-            established_speakers=["ROSWAAL"],
+            ["not-a-dict", {"speaker": " morveen ", "text": "hello"}],
+            established_speakers=["MORVEEN"],
         )
-        self.assertEqual("ROSWAAL", out_id["entries"][1]["speaker"])
+        self.assertEqual("MORVEEN", out_id["entries"][1]["speaker"])
         self.assertEqual(
             [{"type": "speaker_identity", "entry_number": 2,
-              "before": " roswaal ", "after": "ROSWAAL"}],
+              "before": " morveen ", "after": "MORVEEN"}],
             out_id["changes"],
         )
 
@@ -859,16 +859,16 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
             {"speaker": "Z AVION", "text": "a"},
             {"speaker": "ALICE", "text": "b"},
             {"speaker": "ZAVION", "text": "c"},
-            {"speaker": "ROSWAL", "text": "d"},
-        ], established_speakers=["ROSWAAL"])
+            {"speaker": "MORVEN", "text": "d"},
+        ], established_speakers=["MORVEEN"])
 
-        self.assertEqual(["ROSWAAL", "BOB", "ALICE", "ROSWAL", "ZAVION"],
+        self.assertEqual(["MORVEEN", "BOB", "ALICE", "MORVEN", "ZAVION"],
                          out["speakers"])
         # 0.9231 (and 0.9524/0.90 below) are the review payload's SequenceMatcher
         # similarity values shown by the UI, pinned as a contract, not an internal detail.
         self.assertEqual(
-            [{"entry_number": 5, "speaker": "ROSWAL",
-              "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]}],
+            [{"entry_number": 5, "speaker": "MORVEN",
+              "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]}],
             out["review"],
         )
         self.assertIn(
@@ -890,13 +890,13 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
     def test_consistency_report_entry_index_cap_and_suggestion_deduplication(self):
         entries = [{"speaker": "ALICE"} for _ in range(7)]
         review = [
-            {"entry_number": 2, "speaker": "ROSWAL",
-             "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]},
-            {"entry_number": 4, "speaker": "ROSWAL",
-             "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]},
-            {"entry_number": 5, "speaker": "ROSWAA",
-             "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}]},
-            {"entry_number": 6, "speaker": "ROSWAL",
+            {"entry_number": 2, "speaker": "MORVEN",
+             "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]},
+            {"entry_number": 4, "speaker": "MORVEN",
+             "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]},
+            {"entry_number": 5, "speaker": "MORVEE",
+             "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}]},
+            {"entry_number": 6, "speaker": "MORVEN",
              "candidates": [{"speaker": "ROSWEL", "similarity": 0.90}]},
         ]
         report = build_speaker_consistency_report(entries, review)
@@ -907,13 +907,13 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
         )
         self.assertEqual(
             [
-                {"speaker": "ROSWAL",
-                 "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}],
+                {"speaker": "MORVEN",
+                 "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}],
                  "example_entry_number": 2},
-                {"speaker": "ROSWAA",
-                 "candidates": [{"speaker": "ROSWAAL", "similarity": 0.9231}],
+                {"speaker": "MORVEE",
+                 "candidates": [{"speaker": "MORVEEN", "similarity": 0.9231}],
                  "example_entry_number": 5},
-                {"speaker": "ROSWAL",
+                {"speaker": "MORVEN",
                  "candidates": [{"speaker": "ROSWEL", "similarity": 0.90}],
                  "example_entry_number": 6},
             ],
@@ -1060,9 +1060,9 @@ class SpeakerIdentityEdgeAndAuditTests(unittest.TestCase):
     def test_merge_allowed_removes_silent_characters_before_collapsing(self):
         # A silent character next to a space used to leave a stray double space,
         # so the same group label was refused as a merge (review finding 4c).
-        self.assertTrue(is_speaker_merge_allowed("RAM AND \u00ad REM", "RAM AND REM"))
-        self.assertTrue(is_speaker_merge_allowed("RAM AND REM", "RAM AND \u00ad REM"))
-        self.assertFalse(is_speaker_merge_allowed("RAM AND \u00ad REM", "RAM AND REMO"))
+        self.assertTrue(is_speaker_merge_allowed("LIO AND \u00ad LEA", "LIO AND LEA"))
+        self.assertTrue(is_speaker_merge_allowed("LIO AND LEA", "LIO AND \u00ad LEA"))
+        self.assertFalse(is_speaker_merge_allowed("LIO AND \u00ad LEA", "LIO AND REMO"))
 
 
 class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
@@ -1152,8 +1152,8 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
     def test_uncertain_candidates_threshold_rounding_and_tie_break_order(self):
         # Default identity_keys=None path and 4-decimal rounding (12/13 -> 0.9231).
         self.assertEqual(
-            [{"speaker": "ROSWAAL", "similarity": 0.9231}],
-            _uncertain_candidates("ROSWAL", ["ROSWAAL"]),
+            [{"speaker": "MORVEEN", "similarity": 0.9231}],
+            _uncertain_candidates("MORVEN", ["MORVEEN"]),
         )
         # Exact 0.90 boundary (18/20) is included; lower similarity is excluded;
         # candidates are ordered by descending similarity then speaker name.
@@ -1172,7 +1172,7 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
 
     def test_group_labels_and_protected_narration_merge_rules(self):
         for label in ("ALICE/BOB", "ALICE & BOB", "ALICE + BOB",
-                      "RAM AND REM", "TWINS", "NELORA (DUAL)", "CROWD"):
+                      "LIO AND LEA", "TWINS", "NELORA (DUAL)", "CROWD"):
             with self.subTest(group_label=label):
                 self.assertTrue(is_group_speaker_label(label))
         for label in ("ALICE", "ANDREW", "", None):
@@ -1186,11 +1186,11 @@ class UnicodeScriptTableAndProtectionTests(unittest.TestCase):
 
         # Group-to-single is refused on both sides; same-group spelling/NFC/spacing
         # variants are allowed; distinct group labels are refused.
-        self.assertFalse(is_speaker_merge_allowed("RAM AND REM", "RAM"))
-        self.assertFalse(is_speaker_merge_allowed("RAM", "RAM AND REM"))
-        self.assertTrue(is_speaker_merge_allowed("RAM  AND  REM", "ram and rem"))
+        self.assertFalse(is_speaker_merge_allowed("LIO AND LEA", "LIO"))
+        self.assertFalse(is_speaker_merge_allowed("LIO", "LIO AND LEA"))
+        self.assertTrue(is_speaker_merge_allowed("LIO  AND  LEA", "lio and lea"))
         self.assertTrue(is_speaker_merge_allowed("JOSÉ & ANA", "JOSE\u0301  &  ANA"))
-        self.assertFalse(is_speaker_merge_allowed("RAM AND REM", "NELORA AND PUCK"))
+        self.assertFalse(is_speaker_merge_allowed("LIO AND LEA", "NELORA AND TIBBO"))
 
 
 class AliasGraphAndProposalTests(unittest.TestCase):
@@ -1239,7 +1239,7 @@ class AliasGraphAndProposalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             get_saveable_alias_graph({"A": "NARRATOR"})
         with self.assertRaises(ValueError):
-            get_saveable_alias_graph({"RAM AND REM": "RAM"})
+            get_saveable_alias_graph({"LIO AND LEA": "LIO"})
 
     def test_resolved_speaker_merge_map_flattens_chains_and_skips_cycles_and_protected_edges(self):
         with contextlib.redirect_stdout(io.StringIO()):

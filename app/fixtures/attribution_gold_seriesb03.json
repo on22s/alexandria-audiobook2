@@ -1,6 +1,7 @@
 {
   "description": "Synthetic fixture for offline tests. Historical measurements require private inputs.",
   "synthetic": true,
+  "measured_entry_count": 396,
   "book": "seriesb03",
   "aliases": [
     [

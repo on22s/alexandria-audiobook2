@@ -3,5 +3,13 @@
     "results": 6,
     "completed": 6,
     "requested": 6
-  }
+  },
+  "epochs": 6,
+  "lora_r": 64,
+  "seed": 1234,
+  "reference_rank": 2,
+  "eval_lines": 8,
+  "requested": 6,
+  "completed": 6,
+  "complete": true
 }

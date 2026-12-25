@@ -19,5 +19,38 @@
       "correct": 79,
       "accuracy_pct": 59.4
     }
-  ]
+  ],
+  "run": {
+    "experiment": "distill_eval",
+    "model": "/home/ubuntu/models/Qwen3-14B",
+    "env_tag": "local-lmstudio",
+    "host": "instance-ux8f6tfp-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "8cd5970d",
+    "elapsed_s": "6444.6",
+    "finished": "09-05 10:25",
+    "endpoint": "peft:/home/ubuntu/output_ladder_20260901/lr5e5_r16"
+  },
+  "summary": {
+    "base": {
+      "n": 133,
+      "correct": 66,
+      "available": 129,
+      "cond": 63,
+      "accuracy": 0.49624060150375937,
+      "conditional": 0.4883720930232558
+    },
+    "tuned": {
+      "n": 133,
+      "correct": 79,
+      "available": 129,
+      "cond": 79,
+      "accuracy": 0.5939849624060151,
+      "conditional": 0.6124031007751938
+    }
+  }
 }

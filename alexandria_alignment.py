@@ -5556,9 +5556,9 @@ def _token_looks_numeric(w: str) -> bool:
 
 
 # ── 1↔N fuzzy + lookahead anchor (handles ASR-mashed compound names) ─────────
-# Pattern: chunk has a single mashup word ("Sagerasoske") that the audiobook
-# narrator collapsed from a multi-word source phrase ("the boy in the
-# high-collared uniform—Sagara Sousuke"). The 1↔1 / 1↔2 / 2↔1 alignment can't
+# Pattern: chunk has a single mashup word ("Marentolvas") that the audiobook
+# narrator collapsed from a multi-word source phrase ("the woman in the
+# long grey raincoat—Maren Tolvas"). The 1↔1 / 1↔2 / 2↔1 alignment can't
 # bridge this gap because the source has too many words for one chunk token.
 # Two fallbacks, tried in order:
 #   1. 1↔N fuzzy: concatenate N=3..5 source words and fuzzy-match against

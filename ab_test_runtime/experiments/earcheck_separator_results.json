@@ -1,5 +1,10 @@
 {
   "counts": {
     "rows": 9
+  },
+  "tally": {
+    "plain": 5,
+    "none": 3,
+    "hyphen": 1
   }
 }

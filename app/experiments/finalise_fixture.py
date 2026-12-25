@@ -30,7 +30,7 @@ from utils import atomic_json_write  # noqa: E402
 
 
 def get_default_bundle_path(book: str, *, repo: Path = REPO) -> Path:
-    return get_private_output_path(f"fixtures_draft/labelling_bundle__{book}.json", repo=repo)
+    return Path(repo) / "ab_test_runtime" / "fixtures_draft" / f"labelling_bundle__{book}.json"
 
 
 def get_default_output_path(book: str, *, repo: Path = REPO) -> Path:

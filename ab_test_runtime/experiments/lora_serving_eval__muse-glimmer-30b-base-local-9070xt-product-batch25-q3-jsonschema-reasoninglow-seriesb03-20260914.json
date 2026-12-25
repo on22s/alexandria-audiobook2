@@ -12,5 +12,30 @@
       "correct": 332,
       "accuracy_pct": 86.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "muse-glimmer-30b",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "q8_0/q8_0",
+    "dirty": "False",
+    "commit": "c6bc3a74",
+    "elapsed_s": "4501.0",
+    "finished": "09-14 22:53",
+    "endpoint": "http://127.0.0.1:8097/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 385,
+      "correct": 332,
+      "available": 363,
+      "cond": 313,
+      "accuracy": 0.8623376623376623,
+      "conditional": 0.8622589531680441
+    }
+  }
 }

@@ -1,5 +1,17 @@
 {
   "counts": {
     "rows": 4000
-  }
+  },
+  "n_scored": 7245,
+  "lf_accuracy": {
+    "lf_unterminated": 0.8636363636363636,
+    "lf_third_person_past": 0.95,
+    "lf_island": 0.95,
+    "lf_quoted": 0.5,
+    "lf_first_person_address": 0.95,
+    "lf_speech_verb_neighbour": 0.8592337494619027,
+    "lf_exclamatory": 0.95,
+    "lf_long_prose": 0.5
+  },
+  "confident_narration": 792
 }

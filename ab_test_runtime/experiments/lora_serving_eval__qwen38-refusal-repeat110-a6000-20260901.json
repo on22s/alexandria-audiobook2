@@ -152,5 +152,19 @@
       "correct": 60,
       "accuracy_pct": 68.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "qwen/qwen3.8-27b",
+    "env_tag": "local-lmstudio",
+    "host": "instance-d2ijtkhu-main",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "elapsed_s": "24066.6",
+    "finished": "09-02 06:23",
+    "endpoint": "http://127.0.0.1:8090/v1"
+  }
 }

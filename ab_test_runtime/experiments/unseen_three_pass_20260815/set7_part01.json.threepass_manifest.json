@@ -1,5 +1,40 @@
 {
   "counts": {
     "keys": 9
+  },
+  "passes": {
+    "segment": {
+      "elapsed_s": 5.416
+    },
+    "attribute": {
+      "elapsed_s": 261.494
+    },
+    "instruct": {
+      "elapsed_s": 3923.168
+    }
+  },
+  "legacy_resume": false,
+  "progress": {
+    "source_words": 157920,
+    "source_words_total": 157920,
+    "source_words_completed": 157920,
+    "chunks_total": 314,
+    "chunks_attempted": 314,
+    "chunks_completed": 314,
+    "segmented_entries": 5219,
+    "attributed_entries": 5219,
+    "instructed_entries": 5219,
+    "llm_calls": 374,
+    "repeated_responses": 0,
+    "completion_tokens": 160290,
+    "response_fingerprints": 297
+  },
+  "telemetry": {
+    "unicode": {
+      "repaired": 0,
+      "residual": 0,
+      "is_nfc": true
+    },
+    "truncations": 0
   }
 }

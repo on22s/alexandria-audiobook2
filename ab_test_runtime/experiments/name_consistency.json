@@ -1,5 +1,10 @@
 {
   "counts": {
     "keys": 7
-  }
+  },
+  "books": 48,
+  "distinct_characters": 454,
+  "characters_with_multiple_spellings": 23,
+  "inconsistency_pct": 5.07,
+  "lexicon_entries": 5
 }

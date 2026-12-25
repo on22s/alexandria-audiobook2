@@ -145,5 +145,20 @@
       "correct": 232,
       "accuracy_pct": 58.1
     }
-  ]
+  ],
+  "run": {
+    "experiment": "segmentation_crossover",
+    "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive|qwen/qwen3-14b",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "6ceaf07b",
+    "elapsed_s": "1832.5",
+    "finished": "07-27 20:37",
+    "endpoint": "http://localhost:1234/v1"
+  }
 }

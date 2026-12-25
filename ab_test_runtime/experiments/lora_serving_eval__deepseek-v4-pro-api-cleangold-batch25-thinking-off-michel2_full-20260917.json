@@ -33,5 +33,30 @@
       "correct": 74,
       "accuracy_pct": 84.1
     }
-  ]
+  ],
+  "run": {
+    "experiment": "lora_serving_eval",
+    "model": "deepseek-v4-pro",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "131072",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "True",
+    "commit": "447f36fa",
+    "elapsed_s": "1327.3",
+    "finished": "09-17 13:09",
+    "endpoint": "https://api.deepseek.com/v1"
+  },
+  "summary": {
+    "base": {
+      "n": 768,
+      "correct": 729,
+      "available": 728,
+      "cond": 705,
+      "accuracy": 0.94921875,
+      "conditional": 0.9684065934065934
+    }
+  }
 }

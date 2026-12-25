@@ -10,6 +10,7 @@ Covers #3230 and #3231 using synthetic inputs only:
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -94,11 +95,18 @@ class PrivateDataGuardTests(unittest.TestCase):
             self.assertEqual(ext_out, ensure_private_output_path(ext_out))
             self.assertEqual(ignored, ensure_private_output_path(ignored, repo=repo))
 
-            # Tracked file is always refused.
+            # Private rows never go into a tracked file. A public result may be measured again.
             with self.assertRaises(PrivateOutputPathError):
                 ensure_private_output_path(tracked, repo=repo)
+            self.assertEqual(tracked, ensure_private_output_path(tracked, repo=repo, allow_public_source=True))
+
+            # An ignore rule of this one PC does not make a results folder private.
+            exclude = repo / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text("/ab_test_runtime/\n", encoding="utf-8")
             with self.assertRaises(PrivateOutputPathError):
-                ensure_private_output_path(tracked, repo=repo, allow_public_source=True)
+                ensure_private_output_path(untracked_visible, repo=repo)
+            self.assertEqual(ignored, ensure_private_output_path(ignored, repo=repo))
 
             # Non-ignored untracked in-repo file is refused for private outputs,
             # but allowed when explicitly marked public/synthetic.
@@ -279,6 +287,211 @@ class TrackedSourceTextGateTests(unittest.TestCase):
             self.assertEqual(1, gate.main(["--staged", "--repo", str(repo)]))
 
 
+class NoWayBackTests(unittest.TestCase):
+    """Every shape in which book text came back, or could come back, into a commit."""
+
+    LINE = "The lantern on the pier went out before anyone reached the boat."
+    ROOT = "ab_test_runtime/experiments/"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def problems(self, name, document, register=None):
+        raw = document if isinstance(document, bytes) else json.dumps(document, ensure_ascii=False).encode()
+        return gate.inspect_path_bytes(name, raw, register=register or gate.SourceRegister(self.root))
+
+    def test_text_is_refused_in_any_key_container_and_format(self):
+        line = self.LINE
+        leaks = {
+            "chat.json": {"messages": [{"role": "user", "content": line}]},
+            "nested.json": {"books": [{"arms": {"a": [{"text": line}]}}]},
+            "summary.json": {"summary": {"worst": [{"heard": line}]}},
+            "meta.json": {"meta": {"sample": line}},
+            "list.json": {"rows": [{"text": [line, line]}]},
+            "keys.json": {"by_line": {line: 3}},
+            "label.json": {"rows": [{"speaker": "MARA VANCE", "correct": True}]},
+            "answer.json": {"arms": [{"gold": "Mara", "pred": "Ilya"}]},
+            "japanese.json": {"rows": [{"heard": "\u6e2f\u306e\u706f\u308a\u304c\u6d88\u3048\u305f\u3002"}]},
+            "named_dracor_kokoro.json": {"rows": [{"text": line}]},
+            "UPPER.JSON": {"rows": [{"text": line}]},
+            "bom.json": b"\xef\xbb\xbf" + json.dumps({"rows": [{"text": line}]}).encode(),
+            "broken.json": json.dumps({"rows": [{"text": line}]}).encode()[:-2],
+            "rows.jsonl": json.dumps({"i": 1, "text": line}).encode() + b"\n",
+            "rows.csv": f"id,text\n1,{line}\n".encode(),
+            "notes.txt": line.encode(),
+            "run.partial_ckpt": line.encode(),
+            "new_campaign/run.log": f"12:01 heard: {line}\n".encode(),
+            "rows.json.gz": b"\x1f\x8b\x08\x00binary",
+        }
+        for name, document in leaks.items():
+            with self.subTest(name=name):
+                self.assertTrue(self.problems(self.ROOT + name, document), f"{name} got through")
+        for name in ("scripts/my_book.json", "annotated_script.json", "voice_config.json"):
+            with self.subTest(name=name):
+                self.assertTrue(gate.inspect_path_bytes(name, b"{}", register=gate.SourceRegister(self.root)))
+
+    def test_ordinary_results_pass_and_public_text_needs_one_register_line(self):
+        for name, document in {
+            "scores.json": {"rows": [{"id": "b1:L12", "line": "L12", "predicted": "pass", "correct": True}],
+                            "prompt": "michel2", "verdict": "The second arm was slower on every one of the books."},
+            "voices.json": {"rows": [{"speaker": "af_heart", "wer": 0.02}, {"speaker": "NARRATOR", "wer": 0.1}]},
+            "made_up.json": {"synthetic": True, "rows": [{"speaker": "MARA", "text": self.LINE}]},
+            "numbers.csv": b"id,arm,n\n1,base,20\n",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual([], self.problems(self.ROOT + name, document))
+        name = "app/fixtures/attribution_gold_public_novel.json"
+        document = {"entries": [{"line": self.LINE, "expected_speaker": "MARA"}]}
+        self.assertTrue(self.problems(name, document))
+        register = self.root / gate.SOURCE_REGISTER
+        register.parent.mkdir(parents=True)
+        register.write_text(json.dumps({"sources": {"gutenberg": {"licence": "public domain", "paths": [name]}}}))
+        self.assertEqual([], [p for p in self.problems(name, document) if "holds text" in p])
+
+    def test_a_file_checked_by_hand_is_checked_again_after_a_change(self):
+        name = self.ROOT + "ratings.json"
+        raw = json.dumps({"rows": [{"text": self.LINE}]}).encode()
+        register = self.root / gate.SOURCE_REGISTER
+        register.parent.mkdir(parents=True)
+        register.write_text(json.dumps({"reviewed": {name: hashlib.sha256(raw).hexdigest()[:16]}}))
+        self.assertEqual([], self.problems(name, raw))
+        self.assertTrue(self.problems(name, raw + b" "))
+
+    def test_guard_works_with_a_translated_git_and_refuses_a_hard_link(self):
+        from experiments import private_data_guard as guard
+        repo = _init_scratch_repo(self.root)
+        with patch.dict(os.environ, {"LC_ALL": "de_DE.UTF-8"}):
+            self.assertEqual("C", guard._git_clean_env()["LC_ALL"])
+        # Brackets in a file name are letters, not a pattern that finds tracked_summary.json.
+        self.assertFalse(guard._is_git_tracked(repo, f"{self.ROOT}/[t]racked_summary.json"))
+        german = subprocess.CompletedProcess([], 1, b"", "Fehler: Pfad stimmt mit keiner Datei \u00fcberein".encode())
+        with patch.object(guard.subprocess, "run", return_value=german):
+            self.assertFalse(guard._is_git_tracked(repo, "ab_test_runtime/local_only/new.json"))
+        tracked = repo / self.ROOT / "tracked_summary.json"
+        link = repo / "ab_test_runtime" / "local_only" / "link.json"
+        link.parent.mkdir(parents=True)
+        os.link(tracked, link)
+        with self.assertRaisesRegex(PrivateOutputPathError, "hard link"):
+            ensure_private_output_path(link)
+
+    def test_public_input_is_decided_by_the_register_and_not_by_a_word_in_the_name(self):
+        from experiments.private_data_guard import is_public_input
+        for name in ("pdnc_emma", "setcx18"):  # a public novel, and a made-up fixture
+            self.assertTrue(is_public_input(f"app/fixtures/attribution_gold_{name}.json"), name)
+        repo = _init_scratch_repo(self.root)
+        rows = {"entries": [{"id": "1", "line": self.LINE, "expected_speaker": "ROWAN"}]}
+        private = repo / "attribution_gold_kokoro_dracor.json"
+        private.write_text(json.dumps(rows))
+        public = repo / "attribution_gold_made_up.json"
+        public.write_text(json.dumps({"synthetic": True, **rows}))
+        self.assertFalse(is_public_input(private, repo=repo))
+        out = repo / self.ROOT / "tracked_summary.json"
+        for golds, allowed in ((public, True), ([public, private], False), (private, False)):
+            record = ExperimentRecord("demo", str(repo), "demo", "http://127.0.0.1:1/v1",
+                                      [str(g) for g in golds] if isinstance(golds, list) else str(golds),
+                                      {"temperature": 0.0}, environment={"loaded": True})
+            with self.subTest(golds=golds):
+                if allowed:
+                    record.enable_checkpoint(str(out) + ".ckpt")
+                else:
+                    with self.assertRaises(PrivateOutputPathError):
+                        record.enable_checkpoint(str(out) + ".ckpt")
+
+    def test_writers_that_put_rows_back_refuse_a_path_that_git_would_take(self):
+        out = ["--out", str(REPO / self.ROOT / "zz_guard_demo.json")]
+        for script, extra in (("instruct_audit", []), ("reference_intervention", []),
+                              ("production_trigram_audit", ["--scripts", "x", "--sources", "x"]),
+                              ("elson_trigram", ["--artifact", "x"]),
+                              ("custom_voice_instruct_drift", ["--script", "x"])):
+            with self.subTest(script=script):
+                result = subprocess.run([sys.executable, str(APP / "experiments" / f"{script}.py"), *extra, *out],
+                                        capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(0, result.returncode)
+                self.assertRegex(result.stderr, "Refusing to write raw private output")
+
+    def test_labelling_steps_share_one_ignored_folder(self):
+        from experiments.finalise_fixture import get_default_bundle_path
+        expected = REPO / "ab_test_runtime" / "fixtures_draft" / "labelling_bundle__demo.json"
+        self.assertEqual(expected, get_default_bundle_path("demo"))
+        self.assertEqual(expected, ensure_private_output_path(expected))
+        for script in ("make_fixture", "ingest_judgements", "judge_prompts"):
+            source = (APP / "experiments" / f"{script}.py").read_text(encoding="utf-8")
+            self.assertRegex(source, r'"ab_test_runtime"(?:,| /) "fixtures_draft"(?:,| /) f"labelling_bundle__', script)
+
+    def test_score_summary_keeps_run_details_and_refuses_text_in_them(self):
+        from tools.audit.audit_experiment_artifacts import get_score_groups
+        document = {"counts": {"rows": 4, "correct": 2, "answered": 4},
+                    "score_groups": [{"book": "b1", "arm": "base", "n": 4, "correct": 2, "accuracy_pct": 50.0}],
+                    "run": {"model": "demo/model-8b", "ctx": "4096"}, "summary": {"base": {"n": 4}}}
+        self.assertEqual(document["score_groups"], get_score_groups(document))
+        for change in ({"run": {"model": self.LINE}}, {"run": {"heard": "x"}}, {"summary": {"base": self.LINE}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                get_score_groups({**document, **change})
+        with open(REPO / "results_index.csv", encoding="utf-8", newline="") as handle:
+            counted = [row for row in csv.DictReader(handle) if row["validation"] == "counts only"]
+        self.assertGreater(len(counted), 1000)
+        self.assertEqual([], [row["artifact"] for row in counted if not row["experiment"]])
+
+
+@unittest.skipIf(os.name == "nt", "the hooks need bash")
+class HookTests(unittest.TestCase):
+    """The real hooks, in a clone that has no app environment."""
+
+    LEAK = "ab_test_runtime/experiments/leak.json"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name) / "repo with space"
+        self.repo.mkdir()
+        _init_scratch_repo(self.repo)
+        for relative in (".githooks/pre-merge-commit", "tools/check_staged_source_text.sh", "tools/regen_derived.sh",
+                         "tools/audit/check_tracked_source_text.py", "tools/audit/tracked_text_sources.json",
+                         "tools/audit/pending_licence_files.json"):
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((REPO / relative).read_bytes())
+            target.chmod(0o755)
+        # Only the first step of pre-commit: the rest needs the whole project.
+        first = (REPO / ".githooks/pre-commit").read_text(encoding="utf-8").split("# The regeneration takes")[0]
+        self.assertIn("check_staged_source_text.sh", first)
+        (self.repo / ".githooks/pre-commit").write_text(first, encoding="utf-8")
+        (self.repo / ".githooks/pre-commit").chmod(0o755)
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "hooks")
+        _git(self.repo, "branch", "old")
+        _git(self.repo, "config", "core.hooksPath", ".githooks")
+
+    def write_leak(self, root):
+        (root / self.LEAK).write_text(json.dumps({"rows": [{"text": NoWayBackTests.LINE}]}), encoding="utf-8")
+        _git(root, "add", self.LEAK)
+
+    def test_commit_in_a_linked_worktree_is_refused_without_an_app_environment(self):
+        linked = self.repo.parent / "linked"
+        _git(self.repo, "worktree", "add", "-q", str(linked), "old")
+        for root in (self.repo, linked):
+            for extra in ((), ("--", self.LEAK)):
+                with self.subTest(root=root.name, extra=extra):
+                    self.write_leak(root)
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        _git(root, "commit", "-q", "-m", "leak", *extra)
+                    self.assertIn(b"leak.json", caught.exception.stderr)
+
+    def test_clean_merge_of_an_old_branch_with_a_private_file_is_refused(self):
+        _git(self.repo, "checkout", "-q", "old")
+        self.write_leak(self.repo)
+        _git(self.repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "before the cleanup")
+        _git(self.repo, "checkout", "-q", "-")
+        (self.repo / "other.txt").write_text("x", encoding="utf-8")
+        _git(self.repo, "add", "other.txt")
+        _git(self.repo, "commit", "-q", "-m", "main moved")
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            _git(self.repo, "merge", "-q", "--no-edit", "old")
+        self.assertIn(b"leak.json", caught.exception.stderr)
+
+
 class ScriptGuardsAndRegressionTests(unittest.TestCase):
     def test_proper_noun_pronunciation_literal_pattern_and_tracked_refusal(self):
         # Parenthesized character names must be matched literally, never as regex groups.
@@ -409,12 +622,13 @@ class NonProseSyntheticProbeQualityTests(unittest.TestCase):
 
 class TrackedSourceTextPropertyTests(unittest.TestCase):
     @given(
-        container=st.sampled_from(sorted(gate.ROW_CONTAINER_KEYS)),
-        field=st.sampled_from(["line", "text", "raw_response", "reasoning", "expected_speaker", "transcript"]),
+        container=st.text(alphabet="abcdefghijklmnopqrstuvwxyz_", min_size=1, max_size=16).filter(
+            lambda key: key not in gate.OWN_TEXT_KEYS),
+        field=st.sampled_from(["text", "raw_response", "reasoning", "expected_speaker", "transcript"]),
         value=st.text(alphabet=st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=40),
     )
     @example(container="comparisons", field="text", value="Sample line.")
-    def test_property_gate_always_rejects_raw_text_in_any_row_container(
+    def test_property_gate_always_rejects_raw_text_in_any_container(
         self, container: str, field: str, value: str,
     ):
         doc = {container: [{field: value}]}

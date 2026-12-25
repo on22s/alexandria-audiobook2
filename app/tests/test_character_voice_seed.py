@@ -36,7 +36,7 @@ class TestSeedDerivation(unittest.TestCase):
     def test_different_characters_get_different_seeds(self):
         """A single global seed would be reproducible AND wrong - every
         character would share one draw of the voice."""
-        names = ["NARRATOR", "NELORA", "VUNARO", "TERVALIN", "FELT", "ROM"]
+        names = ["NARRATOR", "NELORA", "VUNARO", "TERVALIN", "TILDE", "ROM"]
         self.assertEqual(len({character_voice_seed(n) for n in names}),
                          len(names))
 

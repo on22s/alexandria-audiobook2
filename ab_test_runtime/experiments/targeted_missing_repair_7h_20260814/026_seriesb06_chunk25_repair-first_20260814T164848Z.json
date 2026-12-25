@@ -2,5 +2,7 @@
   "counts": {
     "total_chunks": 70,
     "chunk": 25
-  }
+  },
+  "chunk": 25,
+  "total_chunks": 70
 }

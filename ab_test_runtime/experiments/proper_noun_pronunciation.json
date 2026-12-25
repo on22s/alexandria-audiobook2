@@ -1,5 +1,23 @@
 {
   "counts": {
     "rows": 24
+  },
+  "seed": 1234,
+  "summary": {
+    "with_name": {
+      "failed": 0,
+      "n": 24,
+      "wer": 0.0
+    },
+    "substituted": {
+      "failed": 0,
+      "n": 24,
+      "wer": 0.0014367816091954023
+    }
+  },
+  "fails_only_with_name": 0,
+  "fails_only_with_substitute": 0,
+  "consistency": {
+    "lines": 6
   }
 }

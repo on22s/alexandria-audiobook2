@@ -1,5 +1,9 @@
 {
   "counts": {
     "keys": 14
-  }
+  },
+  "books": 7,
+  "coverage_min": 0.9692,
+  "coverage_max": 0.9929,
+  "coverage_mean": 0.9833
 }

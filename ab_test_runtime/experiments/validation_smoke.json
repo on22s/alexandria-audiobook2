@@ -2,5 +2,10 @@
   "counts": {
     "rows": 21,
     "failed": 5
-  }
+  },
+  "n": 21,
+  "failed": 5,
+  "truncation": 1,
+  "non_speech": 1,
+  "wer": 0.14971209213051823
 }

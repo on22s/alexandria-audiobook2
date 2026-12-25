@@ -1,5 +1,10 @@
 {
   "counts": {
     "failed": 5
-  }
+  },
+  "epubs_found": 6501,
+  "books_scanned": 5224,
+  "duplicates_skipped": 1272,
+  "failed": 5,
+  "min_books": 3
 }

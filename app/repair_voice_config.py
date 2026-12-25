@@ -16,7 +16,7 @@ WHICH ENTRY WINS. The more deliberately configured one: a `lora`, `clone` or
 `design` voice was made for that character on purpose, while the losing entries
 here are all the same `custom` fallback voice at seed -1, i.e. auto-created.
 Line count breaks ties only. Ranking by lines FIRST was tried and is wrong - it
-gave PUCK the auto-created custom voice over a character LoRA on a 1-vs-0 count.
+gave TIBBO the auto-created custom voice over a character LoRA on a 1-vs-0 count.
 
 Where the two rules disagree the choice is genuinely arguable, so those merges
 are flagged as disputed and listed at the end rather than buried in a sort key.

@@ -26,5 +26,46 @@
       "correct": 58,
       "accuracy_pct": 39.5
     }
-  ]
+  ],
+  "run": {
+    "experiment": "closed_set",
+    "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "32768",
+    "parallel": "2",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "b4573176",
+    "elapsed_s": "81.9",
+    "finished": "07-26 18:04",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "open": {
+      "n": 147,
+      "correct": 58,
+      "available": 125,
+      "cond": 57,
+      "accuracy": 0.3945578231292517,
+      "conditional": 0.456
+    },
+    "closed-6": {
+      "n": 147,
+      "correct": 57,
+      "available": 88,
+      "cond": 47,
+      "accuracy": 0.3877551020408163,
+      "conditional": 0.5340909090909091
+    },
+    "closed-oracle": {
+      "n": 147,
+      "correct": 73,
+      "available": 147,
+      "cond": 73,
+      "accuracy": 0.4965986394557823,
+      "conditional": 0.4965986394557823
+    }
+  }
 }

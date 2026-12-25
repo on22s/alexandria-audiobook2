@@ -1,5 +1,25 @@
 {
   "counts": {
     "rows": 18
+  },
+  "summary": {
+    "per_line": {
+      "n": 18,
+      "wer": 0.002036659877800407,
+      "failed": 0,
+      "non_speech": 0
+    },
+    "per_char": {
+      "n": 18,
+      "wer": 0.002036659877800407,
+      "failed": 0,
+      "non_speech": 0
+    },
+    "none": {
+      "n": 18,
+      "wer": 0.004073319755600814,
+      "failed": 0,
+      "non_speech": 0
+    }
   }
 }

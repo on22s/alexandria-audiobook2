@@ -143,11 +143,11 @@ def main() -> int:
     book = os.environ.get("EXPERIMENT_BOOK", "setcx18")
     bundle = os.environ.get(
         "EXPERIMENT_BUNDLE",
-        str(get_private_output_path(f"fixtures_draft/labelling_bundle__{book}.json", repo=REPO)),
+        str(Path(REPO) / "ab_test_runtime" / "fixtures_draft" / f"labelling_bundle__{book}.json"),
     )
     replies = os.environ.get(
         "EXPERIMENT_REPLIES",
-        str(get_private_output_path(f"fixtures_draft/judge_prompts__{book}", repo=REPO)),
+        str(Path(REPO) / "ab_test_runtime" / "fixtures_draft" / f"judge_prompts__{book}"),
     )
     out = os.environ.get("EXPERIMENT_OUT")
     ingest(book, bundle, replies, out_path=out)

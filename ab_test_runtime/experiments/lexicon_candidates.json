@@ -1,5 +1,19 @@
 {
   "counts": {
     "keys": 14
-  }
+  },
+  "terms_measured": 7612,
+  "plain_already_says_the_word": 932,
+  "entries_measured_to_help": 1057,
+  "entries_corroborated_by_more_than_one_arm": 101,
+  "entries_from_a_single_reading": 956,
+  "corroboration": {
+    "terms_measured_by_more_than_one_arm": 380,
+    "rescued_by_more_than_one": 101,
+    "rescued_by_exactly_one": 279,
+    "agreement_pct": 26.6,
+    "terms_measured_once_only": 677
+  },
+  "recorded_as_unfixable": 5623,
+  "coverage_of_the_failing_band": 87.8
 }

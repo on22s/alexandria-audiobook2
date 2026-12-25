@@ -2,5 +2,13 @@
   "counts": {
     "clips": 20,
     "requested": 20
-  }
+  },
+  "source_volumes": 52,
+  "voices_in_book_recorded_not_gated": 1,
+  "min_voice_similarity": 0.85,
+  "trained_clips": 200,
+  "unseen_pool": 10147,
+  "requested": 20,
+  "written": 20,
+  "seed": 20260904
 }

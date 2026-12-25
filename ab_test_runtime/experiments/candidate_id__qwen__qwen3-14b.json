@@ -19,5 +19,38 @@
       "correct": 72,
       "accuracy_pct": 49.0
     }
-  ]
+  ],
+  "run": {
+    "experiment": "candidate_id",
+    "model": "qwen/qwen3-14b",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "c0232519",
+    "elapsed_s": "68.3",
+    "finished": "07-26 20:39",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "name": {
+      "n": 147,
+      "correct": 72,
+      "available": 125,
+      "cond": 69,
+      "accuracy": 0.4897959183673469,
+      "conditional": 0.552
+    },
+    "id": {
+      "n": 147,
+      "correct": 52,
+      "available": 125,
+      "cond": 52,
+      "accuracy": 0.35374149659863946,
+      "conditional": 0.416
+    }
+  }
 }

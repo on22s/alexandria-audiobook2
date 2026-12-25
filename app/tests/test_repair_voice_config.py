@@ -10,7 +10,7 @@ because both spellings resolved exactly through `voice_config.get(speaker)`.
                             reason the split existed.
   same-voice not flagged    Two spellings sharing a voice are harmless.
                             Reporting them would bury the ones that matter.
-  type outranks lines       Ranking by line count first gave PUCK an
+  type outranks lines       Ranking by line count first gave TIBBO an
                             auto-created custom voice over a character LoRA on
                             a 1-vs-0 count.
   disputed surfaced         Where the two rules disagree the answer is
@@ -148,10 +148,10 @@ class TestFindSplits(unittest.TestCase):
         self.assertEqual(splits[0]["winner"], "Anastasia")
 
     def test_voice_type_outranks_line_count(self):
-        # PUCK: the LoRA has zero lines and must still win.
-        config = {"Puck": dict(LORA), "PUCK": dict(CUSTOM)}
-        splits = find_splits(config, {}, {"PUCK": 1, "Puck": 0})
-        self.assertEqual(splits[0]["winner"], "Puck")
+        # TIBBO: the LoRA has zero lines and must still win.
+        config = {"Tibbo": dict(LORA), "TIBBO": dict(CUSTOM)}
+        splits = find_splits(config, {}, {"TIBBO": 1, "Tibbo": 0})
+        self.assertEqual(splits[0]["winner"], "Tibbo")
 
     def test_clone_outranks_custom(self):
         config = {"New Voice": dict(CLONE), "NEW VOICE": dict(CUSTOM)}

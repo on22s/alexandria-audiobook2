@@ -26,5 +26,46 @@
       "correct": 67,
       "accuracy_pct": 45.6
     }
-  ]
+  ],
+  "run": {
+    "experiment": "closed_set",
+    "model": "microsoft/phi-4",
+    "env_tag": "local-lmstudio",
+    "host": "mitch-linux",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "26f656e5",
+    "elapsed_s": "112.6",
+    "finished": "07-26 20:08",
+    "endpoint": "http://localhost:1234/v1"
+  },
+  "summary": {
+    "open": {
+      "n": 147,
+      "correct": 67,
+      "available": 125,
+      "cond": 66,
+      "accuracy": 0.4557823129251701,
+      "conditional": 0.528
+    },
+    "closed-6": {
+      "n": 147,
+      "correct": 48,
+      "available": 88,
+      "cond": 36,
+      "accuracy": 0.32653061224489793,
+      "conditional": 0.4090909090909091
+    },
+    "closed-oracle": {
+      "n": 147,
+      "correct": 87,
+      "available": 147,
+      "cond": 87,
+      "accuracy": 0.5918367346938775,
+      "conditional": 0.5918367346938775
+    }
+  }
 }

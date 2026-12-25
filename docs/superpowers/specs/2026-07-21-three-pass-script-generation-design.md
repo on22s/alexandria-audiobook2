@@ -11,8 +11,8 @@ over a 6000-char chunk: segment narrator-vs-dialogue, attribute speakers,
 extract actions from attribution tags, **reproduce the author's text
 near-verbatim** (the trigram gate at 0.90), TTS-normalize, invent a 1–2 sentence
 emotional `instruct` per line, and emit valid JSON. On hard chunks (dense
-stylized dialogue with intentional misspellings, e.g. Roswaal's "Iii"/"buuut" or
-rapid `Vunaro "Gu… Gul…"` exchanges) the model collapses or truncates partway,
+stylized dialogue with intentional misspellings, stretched vowels or rapid
+stammered exchanges) the model collapses or truncates partway,
 failing the whole chunk — and because completion needs a gapless accepted
 prefix, one unrecoverable chunk fails the entire book.
 

@@ -406,17 +406,17 @@ def repair(text, last_resort=True):
     if last_resort:
         # Close the speech first. A dialogue line that opens a quote and ends
         # in a damaged run ended with a dash AND a closing quote - cut-off
-        # speech, "...my Florice-". Replacing both with dashes leaves the
+        # speech, "...my dear Tilde-". Replacing both with dashes leaves the
         # quote open, and 69 lines in setcx18 came out that way: the model
         # then generated until it hit the 16k token ceiling, failed coverage,
         # and retried for 6.5 minutes a time. Structure the reader depends on
         # has to survive a substitution that cannot recover the character.
         lines = text.split("\n")
         # Pair an unmatched closing quote with an opener earlier in the SAME
-        # line. "dodging one or two ?cannon shots,? he couldn't" is a quoted
+        # line. "passing three or four ?paper boats,? he couldn't" is a quoted
         # phrase mid-sentence, not speech at a line boundary, so none of the
         # positional rules above match it and the marker fell through to a
-        # dash - leaving "—cannon shots,”", which combines a quote delimiter
+        # dash - leaving "—paper boats,”", which combines a quote delimiter
         # with narration and is exactly what the segment gate rejects. 45
         # lines in setcx18 had this shape and it failed pass 1 on chunk 98.
         paired = 0

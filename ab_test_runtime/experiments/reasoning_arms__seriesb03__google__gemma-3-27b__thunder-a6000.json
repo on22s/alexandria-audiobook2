@@ -40,5 +40,62 @@
       "correct": 285,
       "accuracy_pct": 71.2
     }
-  ]
+  ],
+  "run": {
+    "experiment": "reasoning_arms",
+    "model": "google/gemma-3-27b",
+    "env_tag": "cloud-a6000-lmstudio",
+    "host": "thunder-a6000",
+    "backend": "lmstudio",
+    "ctx": "16384",
+    "parallel": "1",
+    "kv": "f16?",
+    "dirty": "False",
+    "commit": "64bdbe6b",
+    "elapsed_s": "9454.9",
+    "finished": "07-27 19:33",
+    "endpoint": "https://lho3lk5l-1234.thundercompute.net/v1"
+  },
+  "summary": {
+    "baseline": {
+      "n": 400,
+      "correct": 286,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.715,
+      "conditional": 0.0
+    },
+    "because": {
+      "n": 400,
+      "correct": 289,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7225,
+      "conditional": 0.0
+    },
+    "scaffold": {
+      "n": 400,
+      "correct": 273,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6825,
+      "conditional": 0.0
+    },
+    "thinking": {
+      "n": 400,
+      "correct": 285,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.7125,
+      "conditional": 0.0
+    },
+    "scaffold_thinking": {
+      "n": 400,
+      "correct": 273,
+      "available": 0,
+      "cond": 0,
+      "accuracy": 0.6825,
+      "conditional": 0.0
+    }
+  }
 }

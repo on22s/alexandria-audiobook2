@@ -310,7 +310,7 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_all_caps_heading_is_not_treated_as_source_speaker_label(self):
-        source = 'THE SELF-DECLARED KNIGHT AND “THE FINEST OF KNIGHTS”'
+        source = 'THE HALF-FINISHED BRIDGE AND “THE KINDEST OF FERRIES”'
         self.assertNotIn("source_label", tp.split_outer_quote_regions(source)[0])
 
     def test_explicit_label_and_narration_bypass_attribution(self):
@@ -341,12 +341,12 @@ class PassHelperTests(unittest.TestCase):
         self.assertFalse(tp.does_instruct_batch_fit_context(large, params))
 
     def test_missing_open_quote_after_reporting_verb_is_recovered(self):
-        source = 'She quietly murmured I see…”, keeping her eyes lowered.'
+        source = 'She quietly murmured Of course…”, folding the map again.'
         analysis = tp.analyze_outer_quote_regions(source)
         self.assertEqual(
             [{"type": "NARRATOR", "text": "She quietly murmured"},
-             {"type": "SPOKEN", "text": "I see…"},
-             {"type": "NARRATOR", "text": ", keeping her eyes lowered."}],
+             {"type": "SPOKEN", "text": "Of course…"},
+             {"type": "NARRATOR", "text": ", folding the map again."}],
             analysis["regions"])
         self.assertEqual("inferred_missing_open_quote",
                          analysis["repairs"][0]["code"])
@@ -354,9 +354,9 @@ class PassHelperTests(unittest.TestCase):
             source, analysis["regions"])["passed"])
 
     def test_missing_open_quote_after_comma_reporting_verb_is_recovered(self):
-        source = 'He quietly whispered, Echidna”, then looked away.'
+        source = 'He quietly whispered, Marigold”, then looked away.'
         analysis = tp.analyze_outer_quote_regions(source)
-        self.assertEqual("Echidna", analysis["repairs"][0]["text"])
+        self.assertEqual("Marigold", analysis["repairs"][0]["text"])
         self.assertTrue(tp.validate_segment_quality(
             source, analysis["regions"])["passed"])
 
@@ -404,7 +404,7 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_multi_paragraph_dialogue_supports_unquoted_continuations(self):
-        source = '"There are two tasks.\n\nFind Gisu.\n\nFind Ruijerd.\n\nUnderstood?" Tail.'
+        source = '"There are two tasks.\n\nFind the oar.\n\nFind the lamp.\n\nUnderstood?" Tail.'
         entries = tp.split_outer_quote_regions(source)
         self.assertEqual(["SPOKEN", "SPOKEN", "SPOKEN", "SPOKEN", "NARRATOR"],
                          [entry["type"] for entry in entries])
@@ -1273,16 +1273,16 @@ class FreezeEnforcementTests(unittest.TestCase):
         # only echoes the head + speaker, so the batch validates and the frozen
         # text is preserved byte-exact - no more "entry N text changed" abort.
         frozen = [{"type": "NARRATOR",
-                   "text": "The strength in those clinging fingers was weak, and not "
-                           "even Beatrice knew what she was trying to do."},
-                  {"type": "SPOKEN", "text": "Thank you―― Goodbye, Betty."}]
-        resp = [{"n": 0, "head": "The strength in those", "speaker": "NARRATOR"},
-                {"n": 1, "head": "Thank you―― Goodbye,", "speaker": "RYUZU"}]
+                   "text": "The lantern on the long table had burned down, and not "
+                           "even the old steward knew who had carried it."},
+                  {"type": "SPOKEN", "text": "Good night―― Sleep well, Mara."}]
+        resp = [{"n": 0, "head": "The lantern on the", "speaker": "NARRATOR"},
+                {"n": 1, "head": "Good night―― Sleep well,", "speaker": "TALVI"}]
         p = LLMGenParams(system_prompt="s", user_prompt_template="{roster}{batch}",
                          max_tokens=800, temperature=0.1)
         out = tp.attribute_batch(_client_returning([resp]), "m", frozen, p, roster=[])
         self.assertEqual(frozen[0]["text"], out[0]["text"])
-        self.assertEqual("RYUZU", out[1]["speaker"])
+        self.assertEqual("TALVI", out[1]["speaker"])
 
     def test_attribute_preserves_pause_after_and_drops_type(self):
         frozen = [{"type": "NARRATOR", "text": "The room was cold.", "pause_after": 1000}]
