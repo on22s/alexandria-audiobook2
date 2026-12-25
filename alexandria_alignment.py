@@ -2033,10 +2033,9 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     their sum: a mark in a head ``<title>`` and the same text in an ``<h1>``
     count once. Text the decision cannot resolve (an unresolved entity value,
     a literal mark, a page extraction cannot cut) counts as reaching any
-    ``at_least``. ``unresolved_is_narrated`` False (the contradicted-
-    declaration refusal of a whole member, which prefers reading) lets the
-    HTML readers' tokenizers decide a page Expat cannot resolve instead: the
-    XML readers refuse such a page anyway.
+    ``at_least``. With ``unresolved_is_narrated`` False, the HTML readers
+    decide when Expat rejects the page. Hitting our entity limits always
+    counts as damage because XML readers may still expand the references.
     """
     # A numeric reference to the mark is the document's own text, not damage:
     # point it at another noncharacter so no reader's output confuses the two.
@@ -2112,7 +2111,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         entity_work_steps[0] += 1
         if entity_work_steps[0] > _MAX_ENTITY_WORK:
             raise _EntityAnalysisLimitError()
-        while frames:
+        while True:
             frame = frames[-1]
             key, children, idx, pending_mult, total, hit_cycle = frame
             if idx < len(children):
@@ -2153,7 +2152,6 @@ def _is_marked_damage_narrated(marked, *, partial=False,
                 parent[4] += total * pending_mult
                 if hit_cycle:
                     parent[5] = True
-        return 0  # pragma: no cover
 
     def start_element(name, attrs):
         state, namespace, _parent = stack[-1]
@@ -2216,7 +2214,10 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     parser.EntityDeclHandler = declare_entity
     try:
         parser.Parse(encoded, not partial)
-    except (expat.ExpatError, _EntityAnalysisLimitError):
+    except _EntityAnalysisLimitError:
+        # Expat may still read the text we could not count.
+        return True
+    except expat.ExpatError:
         if unresolved_is_narrated or narrated[0] >= at_least:
             return True
         if xhtml_cut and not HTML_SKIP_OPEN_RE.search(marked):
@@ -2908,7 +2909,7 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     marked = _UTF8_SEQUENCE_RE.sub(_DECODE_DAMAGE_MARK, text)
     if mixed:
         marked = _INVALID_UTF8_BYTE_RE.sub(_INVALID_UTF8_BYTE_MARK, marked)
-    # A whole page Expat cannot resolve is decided by the HTML readers. A
+    # The HTML readers decide when Expat rejects a whole page. A
     # bounded slice is the streaming SVG probe's, whose XML parse refuses a
     # malformed document anyway, so its malformed structure stays narrated.
     if not _is_marked_damage_narrated(marked, partial=partial,
@@ -3493,11 +3494,31 @@ def _get_visible_navigation_text(node):
     return ''.join(parts)
 
 
+# Each enclosing label reads the same descendants again. Bound those repeated
+# reads without limiting the depth of ordinary navigation markup (#4162).
+_NAVIGATION_LABEL_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
+                                    'docTitle', 'docAuthor', 'text'})
+_MAX_NAVIGATION_LABEL_NESTING = 8
+
+
+def _check_navigation_label_nesting(root):
+    """Raise ``ValueError`` when labels nest deeper than a reader may repeat them."""
+    stack = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if node.tag.rsplit('}', 1)[-1] in _NAVIGATION_LABEL_TAGS:
+            depth += 1
+            if depth > _MAX_NAVIGATION_LABEL_NESTING:
+                raise ValueError('EPUB navigation nests its labels too deeply')
+        stack.extend((child, depth) for child in node)
+
+
 def _get_navigation_headings_and_labels(text):
     """Return visible headings and label/target pairs in document order."""
     visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=True).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
     root = ET.fromstring(visible)  # nosec B314
+    _check_navigation_label_nesting(root)
     nav = get_toc_navigation(root)
     if nav is not None:
         headings = [_get_visible_navigation_text(node) for node in _iter_visible_navigation_elements(root)

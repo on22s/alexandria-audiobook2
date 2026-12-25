@@ -97,8 +97,8 @@ class EntityExpansionDosTests(unittest.TestCase):
         doc = _make_chain_entity_doc(1200, leaf_value='x')
         # Fail-closed when unresolved_is_narrated=True (default).
         self.assertTrue(alignment._is_marked_damage_narrated(doc))
-        # Falls back to HTML readers when unresolved_is_narrated=False.
-        self.assertFalse(
+        # The limit applies even when malformed XML can fall back to HTML.
+        self.assertTrue(
             alignment._is_marked_damage_narrated(
                 doc, unresolved_is_narrated=False))
 
@@ -133,7 +133,7 @@ class EntityExpansionDosTests(unittest.TestCase):
         dt = time.perf_counter() - t0
         self.assertTrue(res_closed)
         self.assertLess(dt, 1.0)
-        self.assertFalse(
+        self.assertTrue(
             alignment._is_marked_damage_narrated(
                 cyclic_bomb, unresolved_is_narrated=False))
 
@@ -148,20 +148,54 @@ class EntityExpansionDosTests(unittest.TestCase):
         # One deeper (depth == limit + 1): hits depth cap -> unresolved.
         over_limit_clean = _make_chain_entity_doc(limit, leaf_value='x')
         self.assertTrue(alignment._is_marked_damage_narrated(over_limit_clean))
-        self.assertFalse(
+        self.assertTrue(
             alignment._is_marked_damage_narrated(
                 over_limit_clean, unresolved_is_narrated=False))
 
+    def test_wrong_declaration_is_refused_past_the_depth_limit(self):
+        # The XML reader can expand references that the HTML readers ignore.
+        for steps in (10, 63, 64, 70, 1200):
+            with self.subTest(steps=steps):
+                raw = ('<?xml version="1.0" encoding="windows-1251"?>'
+                       + _make_chain_entity_doc(steps, leaf_value='café crème')).encode()
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'declares windows-1251'):
+                    alignment.decode_epub_markup(raw, errors='strict')
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    raw.replace(b'windows-1251', b'utf-8')))
+
+    def test_two_child_entity_graph_resolves_exactly(self):
+        # Each level names two different entities, so only the memo keeps it linear.
+        for leaf, expected in (('x', False), (alignment._DECODE_DAMAGE_MARK, True)):
+            decls = [f'<!ENTITY a0 "{leaf}"><!ENTITY b0 "{leaf}">']
+            for i in range(1, 31):
+                decls.append(f'<!ENTITY a{i} "&a{i - 1};&b{i - 1};"><!ENTITY b{i} "&b{i - 1};&a{i - 1};">')
+            doc = f'<!DOCTYPE p [{"".join(decls)}]><p>&a30;</p>'
+            self.assertIs(expected, alignment._is_marked_damage_narrated(doc, at_least=2**30))
+            self.assertFalse(alignment._is_marked_damage_narrated(doc, at_least=2**30 + 1))
+
+    def test_entity_declared_after_a_parameter_reference_is_counted(self):
+        mark = alignment._DECODE_DAMAGE_MARK
+        self.assertTrue(alignment._is_marked_damage_narrated(
+            '<?xml version="1.0" standalone="yes"?><!DOCTYPE p [<!ENTITY a "&b;">'
+            f'<!ENTITY % p "&a;"> %p; <!ENTITY b "{mark}">]><p>&a;</p>'))
+
     def test_repeated_unclosed_comment_and_pi_in_entity_are_linear(self):
+        class SearchText(str):
+            searches = 0
+
+            def find(self, sub, *args):
+                if sub in ('-->', '?>', ']]>'):
+                    self.searches += 1
+                return super().find(sub, *args)
+
         for prefix in ('<!-- ', '<? ', '<![CDATA[ '):
             with self.subTest(prefix=prefix):
-                payload = prefix * 40000
+                # Once the end is missing, no later opener can find it either.
+                payload = SearchText(prefix * 40000)
+                self.assertEqual(payload, alignment._strip_entity_unspoken(payload))
+                self.assertEqual(1, payload.searches)
                 doc = f'<!DOCTYPE html [<!ENTITY r "{payload}">]><p>&r;</p>'
-                t0 = time.perf_counter()
-                res = alignment._is_marked_damage_narrated(doc)
-                dt = time.perf_counter() - t0
-                self.assertFalse(res)
-                self.assertLess(dt, 0.5, f'{prefix!r} took {dt:.3f}s (quadratic?)')
+                self.assertFalse(alignment._is_marked_damage_narrated(doc))
 
     def test_entity_unspoken_preserves_cdata_and_strips_comments_and_pis(self):
         mark = alignment._DECODE_DAMAGE_MARK
@@ -282,6 +316,23 @@ class NavigationRecursionDosTests(unittest.TestCase):
         headings, labels = alignment._get_navigation_headings_and_labels(nav)
         self.assertEqual(['Café'], headings)
         self.assertEqual([('Café', 'c1.xhtml', True)], labels)
+
+    def test_nested_labels_are_refused_before_they_are_read_again(self):
+        def nav(tag, depth):
+            opens = f'<{tag} href="c1.xhtml">a' * depth
+            return _make_deep_nav_xhtml(1).replace(
+                '<ol>', f'<ol><li>{opens}{f"</{tag}>" * depth}</li>')
+
+        limit = alignment._MAX_NAVIGATION_LABEL_NESTING
+        for tag in ('h1', 'a'):
+            with self.subTest(tag=tag):
+                headings, labels = alignment._get_navigation_headings_and_labels(nav(tag, limit))
+                self.assertIn('a' * limit, headings if tag == 'h1' else [row[0] for row in labels])
+                with self.assertRaisesRegex(ValueError, 'too deeply'):
+                    alignment._get_navigation_headings_and_labels(nav(tag, limit + 1))
+                raw = nav(tag, 5000).encode()
+                self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(
+                    raw, 'nav.xhtml'))
 
     def test_iterative_navigation_helpers_match_visibility_and_tail_rules(self):
         xml = (

@@ -179,6 +179,24 @@ class AlignmentDosPropertyTests(unittest.TestCase):
             _ref_visible_nav_text(root),
             alignment._get_visible_navigation_text(root))
 
+    @given(tags=st.lists(st.sampled_from(['div', 'span', 'h1', 'h6', 'a']), max_size=24))
+    @example(tags=['h1'] * 9)
+    @example(tags=['a', 'div', 'h6'] * 4)
+    @example(tags=['span', 'a', 'h1'] * 4 + ['a'])
+    def test_navigation_limits_labels_per_branch(self, tags):
+        inner = 'chapter'
+        for tag in tags:
+            attr = ' href="one.xhtml"' if tag == 'a' else ''
+            inner = f'<{tag}{attr}>{inner}</{tag}>'
+        nav = f'<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">{inner}{inner}</nav>'
+        if sum(tag in ('a', 'h1', 'h6') for tag in tags) > 8:
+            with self.assertRaisesRegex(ValueError, 'too deeply'):
+                alignment._get_navigation_headings_and_labels(nav)
+        else:
+            headings, labels = alignment._get_navigation_headings_and_labels(nav)
+            self.assertEqual(['chapter'] * (2 * (tags.count('h1') + tags.count('h6'))), headings)
+            self.assertEqual([('chapter', 'one.xhtml', True)] * (2 * tags.count('a')), labels)
+
     @given(spec=_XML_NODES)
     @example(spec=(
         'div', {'xmlns': 'http://www.w3.org/1999/xhtml', 'xmlns:p': 'urn:a'}, False, 'a',
