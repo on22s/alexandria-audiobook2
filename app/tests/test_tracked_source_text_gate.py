@@ -670,5 +670,146 @@ class TrackedSourceTextPropertyTests(unittest.TestCase):
         self.assertIsNone(pattern.search(f"Look at {stripped} now."))
 
 
+class CountsOnlyReaderFailFastTests(unittest.TestCase):
+    """Readers of now-counts-only artifacts must fail fast with local-data guidance."""
+
+    def test_stage4_and_stage7_validators_refuse_counts_only_artifacts(self):
+        import run_stage4_checkpoint as stage4
+        import run_stage7_pitch as stage7
+        from experiments import pitch_profile_matrix as pitch
+
+        stage4_path = REPO / "ab_test_runtime/experiments/nonprose_replication_pilot.json"
+        with self.assertRaisesRegex(stage4.ArtifactValidationError, "counts only"):
+            stage4.validate_stage4_artifact(str(stage4_path), 4)
+
+        pitch_path = REPO / "ab_test_runtime/experiments/pitch_profile_matrix_pilot.json"
+        with self.assertRaisesRegex(pitch.PitchProfileError, "counts only"):
+            pitch.validate_artifact(str(pitch_path), expected_count=4)
+        pitch_doc = json.loads(pitch_path.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(RuntimeError, "counts only"):
+            stage7.require_pilot_gate(pitch_doc)
+
+    def test_respelling_completion_and_measure_respellings_fail_fast_on_counts_only(self):
+        from experiments import measure_respellings as mr
+        from experiments import respelling_completion as rc
+
+        partial_path = REPO / "ab_test_runtime/experiments/respelling_e_row__ay_n1200.json"
+        state, err = rc.get_respelling_completion_state(str(partial_path), 1200)
+        self.assertEqual(2, state)
+        self.assertIsNotNone(err)
+        self.assertIn("counts only", err)
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "app/experiments/respelling_completion.py"),
+             str(partial_path), "1200", "--refuse-unreadable"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(2, proc.returncode, proc.stderr)
+        self.assertIn("counts only", proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidates = root / "candidates.json"
+            candidates.write_text(json.dumps({
+                "candidates": [{"term": "demo", "kana": "ケケ", "books": 10, "series": 2, "verdict": "ja"}],
+            }), encoding="utf-8")
+            out = root / "out.json"
+
+            # --only-failed pointing at checked-in counts-only respelling_measure.json
+            only_failed_path = REPO / "ab_test_runtime/experiments/respelling_measure.json"
+            argv = [
+                "measure_respellings.py",
+                "--candidates", str(candidates),
+                "--only-failed", str(only_failed_path),
+                "--out", str(out),
+            ]
+            with patch.object(sys, "argv", argv), \
+                 patch("experiments.asr_backends.to_reading", return_value="keke"):
+                with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
+                    mr.main()
+
+            # --term-books pointing at checked-in counts-only shipped_book_lexicon_coverage.json
+            term_books_path = REPO / "ab_test_runtime/experiments/shipped_book_lexicon_coverage.json"
+            argv_tb = [
+                "measure_respellings.py",
+                "--candidates", str(candidates),
+                "--terms", "demo",
+                "--term-books", str(term_books_path),
+                "--out", str(out),
+            ]
+            with patch.object(sys, "argv", argv_tb), \
+                 patch("experiments.asr_backends.to_reading", return_value="keke"):
+                with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
+                    mr.main()
+
+    def test_retrain_serving_and_listening_readers_fail_fast_on_counts_only_or_missing(self):
+        import types
+        from experiments import adapter_listening as al
+        from experiments import retrain_honest as rh
+        from experiments import second_rater_package as srp
+        from experiments import serving_results as sr
+
+        retrain_path = REPO / "ab_test_runtime/experiments/reference_rank1_pilot.json"
+        dummy_args = types.SimpleNamespace(
+            epochs=6, lora_r=64, lora_alpha=128, seed=1234,
+            reference_rank=1, eval_lines=8, use_medoid=True, medoid_clips=14,
+            adapters=["demo"], controls=[],
+        )
+        with self.assertRaisesRegex(ValueError, "counts only"):
+            rh.get_completed_retrain_result(str(retrain_path), dummy_args)
+        with self.assertRaisesRegex(ValueError, "counts only"):
+            rh.load_resumed_results(str(retrain_path), True, 1234, 1, 8, dummy_args)
+
+        with self.assertRaisesRegex(ValueError, "counts only"):
+            sr.get_complete_serving_rows({"counts": {"rows": 2}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(al, "HOLDOUT", tmp):
+                with self.assertRaisesRegex(PrivateInputUnavailableError, "holdout metadata"):
+                    al._text("demo_adapter", 0)
+            out_dir = Path(tmp) / "pkg"
+            with self.assertRaises(srp.PackageError):
+                srp.build(
+                    str(out_dir),
+                    str(Path(tmp) / "pub.json"),
+                    str(Path(tmp) / "key.json"),
+                    seed=1, lines=1, data_root=tmp,
+                )
+            # When WAV clips exist but holdout metadata.jsonl is absent, fail fast clearly.
+            import wave
+            adapter = srp.PAIRS[0][0]
+            wav_targets = [
+                Path(tmp) / "ab_test_runtime/guarded_holdout" / adapter / "val/unseen_000.wav",
+                Path(tmp) / "lora_models" / adapter / "identity_check/check_0.wav",
+                Path(tmp) / "ab_test_runtime/tight_rebuild" / adapter / "tight/adapter/identity_check/check_0.wav",
+            ]
+            for wav_path in wav_targets:
+                wav_path.parent.mkdir(parents=True, exist_ok=True)
+                with wave.open(str(wav_path), "wb") as fh:
+                    fh.setnchannels(1)
+                    fh.setsampwidth(2)
+                    fh.setframerate(16000)
+                    fh.writeframes(b"\0\0" * 600)
+            with self.assertRaisesRegex(PrivateInputUnavailableError, "holdout metadata"):
+                srp.build(
+                    str(Path(tmp) / "pkg2"),
+                    str(Path(tmp) / "pub2.json"),
+                    str(Path(tmp) / "key2.json"),
+                    seed=1, lines=1, data_root=tmp,
+                )
+
+            # shipped_book_lexicon_coverage refuses counts-only triage file instead of silently ignoring it.
+            from experiments import shipped_book_lexicon_coverage as sblc
+            triage_path = REPO / "ab_test_runtime/experiments/shipped_term_triage.json"
+            argv = [
+                "shipped_book_lexicon_coverage.py",
+                "--triage", str(triage_path),
+                "--out", str(Path(tmp) / "cov.json"),
+            ]
+            fake_scan = (set(), set(), set(), ["Book.json"], {"Book": 1}, {"demo": {"Book"}}, True)
+            with patch.object(sys, "argv", argv), patch.object(sblc, "scan", return_value=fake_scan):
+                with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
+                    sblc.main()
+
+
 if __name__ == "__main__":
     unittest.main()

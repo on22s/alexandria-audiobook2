@@ -25067,7 +25067,10 @@
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_titled_heading_rule"
   ]
   , "test_tracked_source_text_gate": [
-    "tests.test_tracked_source_text_gate.HookTests.test_clean_merge_of_an_old_branch_with_a_private_file_is_refused"
+    "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_respelling_completion_and_measure_respellings_fail_fast_on_counts_only"
+    , "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_retrain_serving_and_listening_readers_fail_fast_on_counts_only_or_missing"
+    , "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_stage4_and_stage7_validators_refuse_counts_only_artifacts"
+    , "tests.test_tracked_source_text_gate.HookTests.test_clean_merge_of_an_old_branch_with_a_private_file_is_refused"
     , "tests.test_tracked_source_text_gate.HookTests.test_commit_in_a_linked_worktree_is_refused_without_an_app_environment"
     , "tests.test_tracked_source_text_gate.NoWayBackTests.test_a_file_checked_by_hand_is_checked_again_after_a_change"
     , "tests.test_tracked_source_text_gate.NoWayBackTests.test_guard_works_with_a_translated_git_and_refuses_a_hard_link"

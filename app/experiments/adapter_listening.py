@@ -50,7 +50,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
 from experiments.private_data_guard import (  # noqa: E402
-    ensure_private_output_path, get_private_output_path,
+    ensure_private_output_path, get_private_output_path, require_private_file,
 )
 from experiments.provenance import file_sha256, provenance  # noqa: E402
 
@@ -132,7 +132,10 @@ def _reference(adapter, index):
 
 
 def _text(adapter, index):
-    meta = os.path.join(HOLDOUT, adapter, "val", "metadata.jsonl")
+    meta = require_private_file(
+        os.path.join(HOLDOUT, adapter, "val", "metadata.jsonl"),
+        label="holdout metadata",
+    )
     with open(meta, encoding="utf-8") as handle:
         rows = [json.loads(line) for line in handle if line.strip()]
     return rows[index].get("text") or ""

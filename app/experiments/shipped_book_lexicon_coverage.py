@@ -173,8 +173,7 @@ def main():
     # alongside, and the reader can see which is which.
     triaged = {}
     if os.path.exists(args.triage):
-        with open(args.triage, encoding="utf-8") as handle:
-            tdoc = json.load(handle)
+        tdoc = require_private_json(args.triage, label="shipped term triage artifact")
         for kind, rows in (tdoc.get("classified") or {}).items():
             for row in rows:
                 term = (row.get("term") or "").lower()

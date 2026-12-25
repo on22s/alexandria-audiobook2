@@ -337,6 +337,12 @@ def expected_rows(adapters, seeds, passages, out_dir):
 def validate_artifact(path, expected_count=None, recompute=True):
     with open(path, encoding="utf-8") as handle:
         doc = json.load(handle)
+    from experiments.private_data_guard import is_counts_only_summary
+    if is_counts_only_summary(doc):
+        raise PitchProfileError(
+            f"{path} holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     if doc.get("status") != "complete" or not isinstance(doc.get("rows"), list):
         raise PitchProfileError("pitch artifact is incomplete")
     provenance = doc.get("provenance") or {}

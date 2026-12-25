@@ -460,8 +460,11 @@ def main():
     if args.terms:
         term_books = {}
         if args.term_books:
-            with open(args.term_books, encoding="utf-8") as handle:
-                term_books = json.load(handle).get("term_to_books", {})
+            term_books = require_private_json(
+                args.term_books,
+                required_keys=("term_to_books",),
+                label="shipped book lexicon coverage",
+            )["term_to_books"]
         terms = rows_for_terms(candidates, args.terms, term_books, args.verdict)
     else:
         terms = [c for c in candidates
@@ -470,9 +473,13 @@ def main():
         e_kana = {k for k, v in MORA_SPELLING.items() if v.endswith("eh")}
         terms = [c for c in terms if any(ch in e_kana for ch in c["kana"])]
     terms.sort(key=lambda c: -c["books"])
-    if args.only_failed and os.path.exists(args.only_failed):
-        with open(args.only_failed, encoding="utf-8") as handle:
-            prior = {r["term"]: r for r in json.load(handle)["results"]}
+    if args.only_failed:
+        prior_rows = require_private_json(
+            args.only_failed,
+            require_list_key="results",
+            label="prior respelling result",
+        )["results"]
+        prior = {r["term"]: r for r in prior_rows}
         # "Failed" means the WORD DID NOT COME OUT, not that a per-character
         # score fell under a threshold. The old filter used
         # `plain_kana_overlap < 0.2`, which both admitted terms the plain
