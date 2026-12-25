@@ -1373,11 +1373,27 @@ class SimilarLabelResolutionTest(unittest.TestCase):
             ("A GUARD FOR THE KING", "A BAKER FOR THE KING"),
             ("EL HOMBRE EN EL PATIO", "LA MUJER EN EL PATIO"),
             ("EL PADRE DE LOS NIÑOS", "LA MADRE DE LOS NIÑOS"),
+            ("FIRST GUARD", "THE GUARD"),
+            ("A MAN", "THE OLD MAN"),
+            ("A. SMITH", "B. SMITH"),
+            ("THE OLD MAN IN THE YARD", "THE OLD MEN IN THE YARD"),
+            ("A YOUNG WOMAN AT THE GATE", "THE YOUNG WOMEN AT THE GATE"),
+            ("AN OLD MAN'S VOICE", "AN OLD WOMAN'S VOICE"),
+            ("AN OLD MAN\u2019S VOICE", "AN OLD WOMAN\u2019S VOICE"),
+            ("THE OLD LORD'S SERVANT", "THE OLD LADY'S SERVANT"),
+            ("THE OLD PRINCE'S SERVANT", "THE OLD PRINCESS'S SERVANT"),
+            ("THE ELDEST SON OF THE KING", "THE YOUNGEST SON OF THE KING"),
+            ("THE SECOND SOLDIER AT THE GATE", "THE OTHER SOLDIER AT THE GATE"),
+            ("THE TALL HUSBAND OF ANNA", "THE TALL BROTHER OF ANNA"),
+            ("THE TALL WIFE OF JOHN", "THE TALL SISTER OF JOHN"),
+            ("THE TALL PRIEST AT THE GATE", "THE TALL NUN AT THE GATE"),
+            ("GUARD \u00b2 AT GATE", "GUARD \u00b3 AT GATE"),
         )
         for raw, canonical in rejected_pairs:
             with self.subTest(raw=raw, canonical=canonical):
                 self.assertIsNone(_resolve_to_canonical(raw, [canonical]))
                 self.assertIsNone(_resolve_to_canonical(canonical, [raw]))
+        self.assertEqual(0.5, _token_jaccard("FIRST GUARD", "THE GUARD"))
         self.assertEqual(0.0, _token_jaccard("Miss Darcy of Pemberley", "MRS DARCY OF PEMBERLEY", strip_honorifics=False))
         self.assertIsNone(_resolve_to_canonical("A MAN IN THE YARD", ["A WOMAN IN THE YARD"], threshold=0.0))
 
@@ -1404,6 +1420,8 @@ class SimilarLabelResolutionTest(unittest.TestCase):
             ("THE FATHER OF THE GIRL", ["FATHER OF THE GIRL IN RED"], "FATHER OF THE GIRL IN RED"),
             ("FIRST GUARD AT THE GATE", ["1ST GUARD AT THE GATE"], "1ST GUARD AT THE GATE"),
             ("GUARD 01 AT THE NORTH GATE", ["GUARD 1 AT THE NORTH GATE"], "GUARD 1 AT THE NORTH GATE"),
+            ("GUARD \u00b2 AT THE GATE", ["GUARD 2 AT THE GATE"], "GUARD 2 AT THE GATE"),
+            ("THE OLD MAN'S LOUD VOICE", ["OLD MAN'S VOICE"], "OLD MAN'S VOICE"),
             ("Capt. Ben", ["BEN"], "BEN"),
             ("Capt. Ben Smith", ["CAPTAIN BEN SMITH"], "CAPTAIN BEN SMITH"),
             ("CAPTAIN OF THE GUARD", ["CAPTAIN OF GUARD"], "CAPTAIN OF GUARD"),
@@ -1414,7 +1432,7 @@ class SimilarLabelResolutionTest(unittest.TestCase):
             ("門の番人", ["門の番人"], "門の番人"),
             ("ヤードの男", ["ヤードの女"], None),
             ("小明", ["小红"], None),
-            ("GUARD ² AT GATE", ["GUARD ³ AT GATE"], "GUARD ³ AT GATE"),
+            ("GUARD \u00b2 AT GATE", ["GUARD \u00b3 AT GATE"], None),
         )
         for raw, roster, expected in cases:
             with self.subTest(raw=raw, roster=roster):
@@ -1427,17 +1445,26 @@ _PROP_STOPWORDS = ("A", "AN", "THE", "OF", "IN", "ON", "AT", "BY", "FOR", "WITH"
 _PROP_NEUTRAL = ("YARD", "GATE", "NORTH", "TOWER", "HARBOR", "BRIDGE", "LANTERN", "GARDEN", "TALL", "CLOAK", "MARKET", "HALL")
 _PROP_CONFLICTS = (
     ("MAN", "WOMAN"),
+    ("MAN", "MEN"),
+    ("WOMAN", "WOMEN"),
+    ("GUARD", "GUARDS"),
     ("FATHER", "MOTHER"),
     ("BOY", "GIRL"),
     ("OLD", "YOUNG"),
     ("ELDER", "YOUNGER"),
+    ("ELDEST", "YOUNGEST"),
     ("SENIOR", "JUNIOR"),
     ("FIRST", "SECOND"),
+    ("SECOND", "OTHER"),
     ("THIRD", "FOURTH"),
     ("1", "2"),
+    ("\u00b2", "\u00b3"),
     ("FATHER", "SON"),
     ("FATHER", "UNCLE"),
-    ("LORD", "LADY"),
+    ("HUSBAND", "BROTHER"),
+    ("WIFE", "SISTER"),
+    ("PRIEST", "NUN"),
+    ("KING", "QUEEN"),
     ("HOMBRE", "MUJER"),
 )
 
@@ -1458,6 +1485,8 @@ class SimilarLabelPropertyTest(unittest.TestCase):
     @example(pair=("OLD", "YOUNG"), shared=("GUARD", "GATE"), stops=("THE", "AT", "THE"))
     @example(pair=("FIRST", "SECOND"), shared=("GUARD", "NORTH", "GATE"), stops=("THE", "AT", "THE"))
     @example(pair=("1", "2"), shared=("SOLDIER", "TOWER"), stops=("IN", "THE"))
+    @example(pair=("MAN", "MEN"), shared=("OLD", "YARD"), stops=("THE", "IN", "THE"))
+    @example(pair=("\u00b2", "\u00b3"), shared=("GUARD", "GATE"), stops=("AT",))
     @given(
         pair=st.sampled_from(_PROP_CONFLICTS),
         shared=st.lists(st.sampled_from(_PROP_NEUTRAL), min_size=1, max_size=4, unique=True),
@@ -1467,6 +1496,21 @@ class SimilarLabelPropertyTest(unittest.TestCase):
         left = _interleave_stopwords([pair[0], *shared], stops)
         right = _interleave_stopwords([pair[1], *shared], stops)
         self.assertEqual(0.0, _token_jaccard(left, right))
+        self.assertIsNone(_resolve_to_canonical(left, [right]))
+        self.assertIsNone(_resolve_to_canonical(right, [left]))
+
+    @example(pair=("TALL", "GUARD"), stop_a="THE", stop_b="THE")
+    @example(pair=("OLD", "MAN"), stop_a="THE", stop_b="A")
+    @example(pair=("FIRST", "GUARD"), stop_a="A", stop_b="THE")
+    @given(
+        pair=st.lists(st.sampled_from(_PROP_NEUTRAL), min_size=2, max_size=2, unique=True),
+        stop_a=st.sampled_from(_PROP_STOPWORDS),
+        stop_b=st.sampled_from(_PROP_STOPWORDS),
+    )
+    def test_single_shared_content_token_below_exact_match_never_resolves(self, pair, stop_a, stop_b):
+        left_mod, shared_head = pair
+        left = f"{stop_a} {left_mod} {shared_head}"
+        right = f"{stop_b} {shared_head}"
         self.assertIsNone(_resolve_to_canonical(left, [right]))
         self.assertIsNone(_resolve_to_canonical(right, [left]))
 
@@ -1495,7 +1539,7 @@ class SimilarLabelPropertyTest(unittest.TestCase):
 
     def test_the_shared_profile_is_in_force(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(3, len(configured))
+        self.assertEqual(4, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

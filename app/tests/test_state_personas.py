@@ -378,6 +378,9 @@ class StatePersonaPipelineTests(unittest.TestCase):
         for raw, selected, line in (
             ('A MAN IN THE YARD', 'A WOMAN IN THE YARD', 'Hand me the rope.'),
             ('THE FATHER OF THE BOYS', 'THE MOTHER OF THE BOYS', 'Come inside.'),
+            ('FIRST GUARD', 'THE GUARD', 'Check the latch.'),
+            ('THE OLD MAN IN THE YARD', 'THE OLD MEN IN THE YARD', 'Hold steady.'),
+            ("AN OLD MAN'S VOICE", "AN OLD WOMAN'S VOICE", 'Step back now.'),
         ):
             with self.subTest(raw=raw, selected=selected):
                 chars = [{'name': raw, 'sample_lines': [line], 'evidence': [{'entry_index': 0, 'quote': line}]}]

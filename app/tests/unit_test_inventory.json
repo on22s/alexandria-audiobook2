@@ -9887,6 +9887,7 @@
     , "tests.test_generate_personas.RosterAmbiguityTest.test_an_ordinary_roster_is_not"
     , "tests.test_generate_personas.RosterAmbiguityTest.test_empty_and_none_are_safe"
     , "tests.test_generate_personas.SimilarLabelPropertyTest.test_conflicting_headword_pairs_never_resolve_to_each_other"
+    , "tests.test_generate_personas.SimilarLabelPropertyTest.test_single_shared_content_token_below_exact_match_never_resolves"
     , "tests.test_generate_personas.SimilarLabelPropertyTest.test_stopword_invariance_preserves_jaccard_and_resolution"
     , "tests.test_generate_personas.SimilarLabelPropertyTest.test_stopword_only_labels_never_score_positive_in_jaccard"
     , "tests.test_generate_personas.SimilarLabelPropertyTest.test_the_shared_profile_is_in_force"

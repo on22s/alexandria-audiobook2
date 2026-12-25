@@ -447,14 +447,14 @@ _CONFLICTING_HEADWORD_PAIRS = (
             "man men male boy boys lad lads gentleman gentlemen father fathers dad daddy papa "
             "son sons brother brothers husband husbands uncle uncles nephew nephews "
             "grandfather grandpa grandson king kings prince princes duke dukes lord lords "
-            "baron emperor sir mr mister master landlord widower bridegroom monk he him his "
+            "baron emperor sir mr mister master landlord widower bridegroom monk monks priest priests he him his "
             "hombre padre niño chico señor hermano hijo abuelo".split()
         ),
         frozenset(
             "woman women female girl girls lass lasses lady ladies mother mothers mom mommy "
             "mum mummy mama daughter daughters sister sisters wife wives aunt aunts niece nieces "
             "grandmother grandma granddaughter queen queens princess princesses duchess duchesses "
-            "baroness empress madam maam mrs ms miss mistress landlady widow bride nun she her hers "
+            "baroness empress madam maam mrs ms miss mistress landlady widow bride nun nuns priestess priestesses she her hers "
             "mujer madre niña chica señora señorita hermana hija abuela".split()
         ),
     ),
@@ -462,11 +462,19 @@ _CONFLICTING_HEADWORD_PAIRS = (
     (frozenset({"miss"}), frozenset({"mrs"})),
     # Age oppositions
     (
-        frozenset("old older oldest elder elderly senior aged".split()),
+        frozenset("old older oldest eldest elder elderly senior aged".split()),
         frozenset("young younger youngest junior youth child children kid boy boys girl girls lad lass infant baby".split()),
     ),
-    # First vs last / other
-    (frozenset("first 1st one".split()), frozenset("last final other another".split())),
+    # Singular vs plural on core headwords (prevents 1-person / group merges on longer labels)
+    *(
+        (frozenset({s}), frozenset({p}))
+        for s, p in (
+            ("man", "men"), ("woman", "women"), ("boy", "boys"), ("girl", "girls"),
+            ("father", "fathers"), ("mother", "mothers"), ("brother", "brothers"),
+            ("sister", "sisters"), ("son", "sons"), ("daughter", "daughters"),
+            ("guard", "guards"),
+        )
+    ),
 )
 
 _KINSHIP_ROLES = {
@@ -477,6 +485,7 @@ _KINSHIP_ROLES = {
     **dict.fromkeys("nephew nephews niece nieces".split(), "niece_nephew"),
     **dict.fromkeys("grandfather grandpa grandmother grandma".split(), "grandparent"),
     **dict.fromkeys("grandson granddaughter".split(), "grandchild"),
+    **dict.fromkeys("husband husbands wife wives spouse".split(), "spouse"),
     **dict.fromkeys("cousin cousins".split(), "cousin"),
 }
 
@@ -488,6 +497,8 @@ _ORDINAL_RANKS = {
     ), start=1)
     for word in words.split()
 }
+_SEQUENTIAL_OTHER_TERMS = frozenset("last final other another".split())
+_POSSESSIVE_SUFFIX_RE = re.compile(r"['\u2019]s\b", re.IGNORECASE)
 
 
 def _get_jaccard_tokens(name: str, strip_honorifics: bool = True) -> frozenset[str]:
@@ -498,8 +509,13 @@ def _get_jaccard_tokens(name: str, strip_honorifics: bool = True) -> frozenset[s
 
 
 def _get_ordinal_rank(token: str) -> str | None:
-    if token.isascii() and token.isdigit():
-        return token.lstrip("0") or "0"
+    if token.isdigit():
+        if token.isascii():
+            return token.lstrip("0") or "0"
+        try:
+            return "".join(str(unicodedata.digit(ch)) for ch in token).lstrip("0") or "0"
+        except ValueError:
+            return None
     return _ORDINAL_RANKS.get(token)
 
 
@@ -517,6 +533,8 @@ def _is_conflicting_token_pair(tokens_a: frozenset[str], tokens_b: frozenset[str
         return True
     ranks_a = {rank for tok in only_a if (rank := _get_ordinal_rank(tok)) is not None}
     ranks_b = {rank for tok in only_b if (rank := _get_ordinal_rank(tok)) is not None}
+    if (ranks_a and (only_b & _SEQUENTIAL_OTHER_TERMS)) or (ranks_b and (only_a & _SEQUENTIAL_OTHER_TERMS)):
+        return True
     return bool(ranks_a and ranks_b and ranks_a.isdisjoint(ranks_b))
 
 
@@ -535,6 +553,10 @@ def _token_jaccard(a: str, b: str, strip_honorifics=True) -> float:
     if not tokens_a or not tokens_b:
         return 0.0
     if _is_conflicting_token_pair(tokens_a, tokens_b):
+        return 0.0
+    conflict_a = _get_jaccard_tokens(_POSSESSIVE_SUFFIX_RE.sub("", a), strip_honorifics=strip_honorifics)
+    conflict_b = _get_jaccard_tokens(_POSSESSIVE_SUFFIX_RE.sub("", b), strip_honorifics=strip_honorifics)
+    if (conflict_a != tokens_a or conflict_b != tokens_b) and _is_conflicting_token_pair(conflict_a, conflict_b):
         return 0.0
     intersection = tokens_a.intersection(tokens_b)
     union = tokens_a.union(tokens_b)
@@ -600,12 +622,19 @@ def _resolve_to_canonical(raw_name: str, allowed: list, threshold=0.4) -> str | 
         return unique_identity(matches)
 
     # Step 3: Token Jaccard similarity with higher threshold
+    tokens_raw = _get_jaccard_tokens(raw_name, strip_honorifics=not keep)
+    if not tokens_raw:
+        return None
     matches = []
     best_score = 0.0
     for name in allowed:
         score = _token_jaccard(raw_name, name, strip_honorifics=not keep)
         if score <= 0.0:
             continue
+        if score < 1.0:
+            tokens_cand = _get_jaccard_tokens(name, strip_honorifics=not keep)
+            if len(tokens_raw & tokens_cand) < 2:
+                continue
         if score > best_score:
             best_score = score
             matches = [name]
