@@ -595,6 +595,10 @@ class EpubPackageHardeningTests(unittest.TestCase):
             with self.subTest(case='encrypted', target=label), zipfile.ZipFile(io.BytesIO(enc)) as zf:
                 with self.assertRaisesRegex(ValueError, 'encrypted'):
                     get_epub_package(zf)
+            enc_strong = _patch_zip_entry_header(base, idx, flag_or=0x40)
+            with self.subTest(case='strong_encrypted', target=label), zipfile.ZipFile(io.BytesIO(enc_strong)) as zf:
+                with self.assertRaisesRegex(ValueError, 'encrypted'):
+                    get_epub_package(zf)
             u99 = _patch_zip_entry_header(base, idx, compress_type=99)
             with self.subTest(case='compress99', target=label), zipfile.ZipFile(io.BytesIO(u99)) as zf:
                 with self.assertRaisesRegex(ValueError, 'unsupported compression'):
@@ -647,11 +651,21 @@ class EpubPackageHardeningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed'):
                 get_epub_package(zf)
 
-        # Negative declared size is refused cleanly.
+        # Negative declared size (file_size or compress_size) is refused cleanly.
         with zipfile.ZipFile(io.BytesIO(base)) as zf:
             zf.getinfo('OEBPS/book.opf').file_size = -1
             with self.assertRaisesRegex(ValueError, 'invalid size'):
                 get_epub_package(zf)
+        with zipfile.ZipFile(io.BytesIO(base)) as zf:
+            zf.getinfo('OEBPS/book.opf').compress_size = -1
+            with self.assertRaisesRegex(ValueError, 'invalid size'):
+                get_epub_package(zf)
+
+        # NotImplementedError from archive.open maps to unsupported-compression ValueError.
+        with zipfile.ZipFile(io.BytesIO(base)) as zf:
+            with patch.object(zf, 'open', side_effect=NotImplementedError('method')):
+                with self.assertRaisesRegex(ValueError, 'unsupported compression'):
+                    get_epub_package(zf)
 
     def test_toc_fallback_readers_enforce_bounds_and_member_checks(self):
         nav = (
@@ -779,19 +793,41 @@ class EpubPackageHardeningTests(unittest.TestCase):
             preflight_retained_members([exact_total, extra_one])
 
         # Member count enforces the tighter of archive_utils and alexandria_alignment limits.
-        three = [zipfile.ZipInfo(f'OEBPS/f{i}.xhtml') for i in range(3)]
+        two = [zipfile.ZipInfo(f'OEBPS/f{i}.xhtml') for i in range(2)]
+        three = two + [zipfile.ZipInfo('OEBPS/f2.xhtml')]
         with patch.object(alexandria_alignment, 'EPUB_MAX_MEMBERS', 2):
+            self.assertEqual([], preflight_retained_members(two))
             with self.assertRaisesRegex(ValueError, 'too many members'):
                 preflight_retained_members(three)
         with patch.object(archive_utils, 'MAX_ARCHIVE_MEMBERS', 2):
+            self.assertEqual([], preflight_retained_members(two))
             with self.assertRaisesRegex(ValueError, 'too many members'):
                 preflight_retained_members(three)
 
-        # Negative size, empty filename, and unsupported compression are refused cleanly.
+        # Negative size (file_size or compress_size), empty filename, encryption,
+        # special Unix modes, and unsupported compression are refused cleanly.
         neg = zipfile.ZipInfo('OEBPS/neg.xhtml')
         neg.file_size = -10
         with self.assertRaisesRegex(ValueError, 'invalid size'):
             preflight_retained_members([neg])
+        neg_comp = zipfile.ZipInfo('OEBPS/negc.xhtml')
+        neg_comp.compress_size = -1
+        with self.assertRaisesRegex(ValueError, 'invalid size'):
+            preflight_retained_members([neg_comp])
+        for enc_flag in (0x1, 0x40):
+            enc_info = zipfile.ZipInfo('OEBPS/enc.xhtml')
+            enc_info.flag_bits = enc_flag
+            with self.subTest(enc_flag=hex(enc_flag)), self.assertRaisesRegex(ValueError, 'encrypted'):
+                preflight_retained_members([enc_info])
+        for ok_mode in (stat.S_IFREG | 0o644, stat.S_IFDIR | 0o755):
+            ok_info = zipfile.ZipInfo('OEBPS/ok.xhtml')
+            ok_info.external_attr = ok_mode << 16
+            self.assertEqual([], preflight_retained_members([ok_info]))
+        for bad_mode in (stat.S_IFIFO, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFSOCK):
+            bad_info = zipfile.ZipInfo('OEBPS/sp.xhtml')
+            bad_info.external_attr = (bad_mode | 0o600) << 16
+            with self.subTest(bad_mode=oct(bad_mode)), self.assertRaisesRegex(ValueError, 'regular file or directory'):
+                preflight_retained_members([bad_info])
         empty_name = zipfile.ZipInfo('')
         with self.assertRaisesRegex(ValueError, 'Invalid EPUB archive member'):
             preflight_retained_members([empty_name], omitted_nav={''})
@@ -925,9 +961,47 @@ class EpubPackageHardeningTests(unittest.TestCase):
             (('甲乙丙丁戊己庚!', 'ch1.xhtml', True), ('壬癸子丑寅卯!!', 'ch1.xhtml', True)),
         ]
         self.assertEqual('utf-8', ev_budget.get_heading_choice('OEBPS/nav.xhtml', asym_pairs))
-        with patch.object(epub_package, '_MAX_FUZZY_HEADING_COMPARISONS', 1):
-            self.assertIsNone(ev_budget.get_heading_choice('OEBPS/nav.xhtml', asym_pairs))
+        for attr, limit in (
+            ('_MAX_FUZZY_HEADING_COMPARISONS', 1),
+            ('_MAX_FUZZY_HEADING_CHECKS', 2),
+            ('_MAX_FUZZY_HEADING_CHECK_WORK', 14),
+            ('_MAX_FUZZY_HEADING_WORK', 1),
+        ):
+            with self.subTest(budget=attr), patch.object(epub_package, attr, limit):
+                self.assertIsNone(ev_budget.get_heading_choice('OEBPS/nav.xhtml', asym_pairs))
         self.assertIsNone(ev_budget.get_heading_choice('OEBPS/nav.xhtml', budget_pairs))
+
+        # Multiset upper bound caps overlap by min(count, other), avoiding wasted SequenceMatcher calls.
+        ch_bag = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>甲丁戊己</h2></body></html>'
+        ).encode('utf-8')
+        ev_bag = self._make_evidence({'OEBPS/ch1.xhtml': ch_bag})
+        with patch.object(epub_package.difflib, 'SequenceMatcher',
+                          side_effect=AssertionError('multiset upper bound should skip')):
+            self.assertIsNone(ev_bag.get_heading_choice(
+                'OEBPS/nav.xhtml',
+                [(('甲甲甲丙', 'ch1.xhtml', True), ('壬癸子丑', 'ch1.xhtml', True))],
+            ))
+
+        # Legitimate 100-section single-file EPUB with fuzzy UTF-8 labels keeps base parity.
+        rng = random.Random(20261225)
+        cjk = list('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥第一章第二节终序幕尾聲前後外傳')
+        sec_tags = []
+        sec_pairs = []
+        for idx in range(100):
+            title = f'第{cjk[idx % 10]}{cjk[(idx // 10) % 10]}章' + ''.join(rng.choice(cjk) for _ in range(8))
+            sec_tags.append(f'<h2 id="s{idx}">{title}</h2>')
+            sec_pairs.append((
+                (f'Part {idx} {title[:-1]}', f'ch1.xhtml#s{idx}', True),
+                ('乱码' + ''.join(rng.choice(cjk) for _ in range(10)), f'ch1.xhtml#s{idx}', True),
+            ))
+        ch_single = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{"".join(sec_tags)}</body></html>'
+        ).encode('utf-8')
+        ev_single = self._make_evidence({'OEBPS/ch1.xhtml': ch_single})
+        self.assertEqual('utf-8', ev_single.get_heading_choice('OEBPS/nav.xhtml', sec_pairs))
 
 
 if __name__ == '__main__':

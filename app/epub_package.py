@@ -345,7 +345,7 @@ def _validate_zip_member_entry(info, *, allow_directory=False,
                                invalid_prefix='Invalid EPUB package member',
                                retained=False):
     """Reject encrypted, unsupported-compression, symlink or special ZIP entries."""
-    if info.flag_bits & 0x1:
+    if info.flag_bits & 0x41:
         if retained:
             raise ValueError("Retained EPUB member is encrypted.")
         raise ValueError(f'{unsafe_prefix}: encrypted')
@@ -976,7 +976,8 @@ _TITLE_PRESENT_RATIO = 0.75
 # Bound fuzzy heading comparisons on adversarial dual-valid navigation files.
 # Short dual-valid TOCs compare a handful of short headings and stay far below
 # these limits; pathological inputs fall back to None without a biased score.
-_MAX_FUZZY_HEADING_CHECKS = 4_096
+_MAX_FUZZY_HEADING_CHECKS = 65_536
+_MAX_FUZZY_HEADING_CHECK_WORK = 1_000_000
 _MAX_FUZZY_HEADING_COMPARISONS = 256
 _MAX_FUZZY_HEADING_WORK = 500_000
 
@@ -1139,6 +1140,7 @@ class EpubNavigationEvidence:
 
         best = {'utf-8': 0.0, 'declared': 0.0}
         checks = 0
+        check_work = 0
         comparisons = 0
         work = 0
         for headings, anchors, chapter_fuzzy in fuzzy_chapters:
@@ -1203,7 +1205,9 @@ class EpubNavigationEvidence:
                     for idx in range(start_idx, end_idx):
                         target_entry = heading_entries[idx]
                         checks += 1
-                        if checks > _MAX_FUZZY_HEADING_CHECKS:
+                        check_work += min(len(label_entry[2]), len(target_entry[2]))
+                        if (checks > _MAX_FUZZY_HEADING_CHECKS
+                                or check_work > _MAX_FUZZY_HEADING_CHECK_WORK):
                             return None
                         if not _can_improve_fuzzy_heading(label_entry, target_entry, best[choice]):
                             continue
@@ -1238,7 +1242,9 @@ class EpubNavigationEvidence:
                                         Counter(anchor_text), frozenset(anchor_text))
                                     anchor_entry_cache[anchor_text] = anchor_entry
                                 checks += 1
-                                if checks > _MAX_FUZZY_HEADING_CHECKS:
+                                check_work += min(len(label_entry[2]), len(anchor_entry[2]))
+                                if (checks > _MAX_FUZZY_HEADING_CHECKS
+                                        or check_work > _MAX_FUZZY_HEADING_CHECK_WORK):
                                     return None
                                 if _can_improve_fuzzy_heading(
                                         label_entry, anchor_entry, best[choice]):
