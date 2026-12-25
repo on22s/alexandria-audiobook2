@@ -7,6 +7,7 @@ import gc
 import json
 import logging
 import lzma
+import ntpath
 import os
 import re
 import shutil
@@ -57,7 +58,7 @@ from core import (
     _save_manifest,
     _save_upload_limited,
     check_global_gpu_lock,
-    claim_gpu_task, schedule_claimed_background_task, release_gpu_task_claim, run_claimed_task_worker,
+    claim_gpu_task, get_app_error_with_status, schedule_claimed_background_task, release_gpu_task_claim, run_claimed_task_worker,
     process_state,
     project_manager,
     run_process,
@@ -1070,19 +1071,58 @@ def get_lora_dataset_path(dataset_id):
     return dataset_dir
 
 
+def _get_lora_delete_target(dataset_id: str) -> str:
+    """Resolve and validate a LoRA dataset directory for deletion without following links."""
+    if (
+        not isinstance(dataset_id, str)
+        or not dataset_id
+        or "\x00" in dataset_id
+        or "/" in dataset_id
+        or "\\" in dataset_id
+        or dataset_id.lstrip().startswith(".")
+        or os.path.isabs(dataset_id)
+        or ntpath.splitdrive(dataset_id)[0]
+    ):
+        _require_safe_filename("", "Invalid dataset name")
+    base_real = os.path.realpath(LORA_DATASETS_DIR)
+    raw_dir = os.path.normpath(os.path.join(base_real, dataset_id))
+    if raw_dir == base_real or os.path.islink(raw_dir) or is_link_or_junction(raw_dir):
+        _require_safe_filename("", "Invalid dataset name")
+    dataset_dir = get_lora_dataset_path(dataset_id)
+    relative = os.path.relpath(dataset_dir, base_real)
+    parts = relative.split(os.sep)
+    if (
+        len(parts) != 1
+        or parts[0].lstrip().startswith(".")
+        or os.path.normcase(parts[0]) != os.path.normcase(dataset_id)
+    ):
+        _require_safe_filename("", "Invalid dataset name")
+    return dataset_dir
+
+
 @router.delete("/api/lora/datasets/{dataset_id}")
 async def lora_delete_dataset(dataset_id: str):
     """Delete an uploaded dataset."""
-    dataset_dir = get_lora_dataset_path(dataset_id)
+    dataset_dir = _get_lora_delete_target(dataset_id)
     # Voice Lab also reads these datasets.  Claim atomically rather than only
     # inspecting this process's LoRA flag; foreign server leases count too.
     try:
         claim_id = claim_gpu_task("lora_training")
     except HTTPException as exc:
         if exc.status_code == 400:
+            if isinstance(exc, AppError):
+                raise get_app_error_with_status(exc, 409) from exc
             raise HTTPException(status_code=409, detail=exc.detail) from exc
         raise
     try:
+        norm_dataset_dir = os.path.normpath(dataset_dir)
+        if (
+            os.path.normcase(os.path.realpath(LORA_DATASETS_DIR)) != os.path.normcase(os.path.dirname(norm_dataset_dir))
+            or os.path.islink(dataset_dir)
+            or is_link_or_junction(dataset_dir)
+            or os.path.normcase(os.path.realpath(dataset_dir)) != os.path.normcase(norm_dataset_dir)
+        ):
+            _require_safe_filename("", "Invalid dataset name")
         if not os.path.isdir(dataset_dir):
             raise HTTPException(status_code=404, detail="Dataset not found")
         shutil.rmtree(dataset_dir)
