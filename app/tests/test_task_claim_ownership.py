@@ -16,7 +16,8 @@ class TaskClaimOwnershipTests(unittest.TestCase):
     def setUp(self):
         self.state=copy.deepcopy(core.process_state)
         for state in self.state.values():state['running']=False
-        self.patches=[patch.object(core,'process_state',self.state),patch.object(core,'_task_claims',{}),
+        self._data_dir=tempfile.TemporaryDirectory();self.addCleanup(self._data_dir.cleanup)
+        self.patches=[patch.object(core,'DATA_DIR',self._data_dir.name),patch.object(core,'process_state',self.state),patch.object(core,'_task_claims',{}),
             patch.object(core,'_gpu_leases',{}),patch.object(core,'acquire_gpu_lock',return_value=None),
             patch.object(core,'llm_is_on_this_gpu',return_value=True)]
         for p in self.patches:p.start();self.addCleanup(p.stop)

@@ -621,7 +621,8 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
                     return 0, []
 
                 request = voicelab.VoiceLabRequest(stages=[stage], preflight_id="test-ready")
-                with patch.object(voicelab, "check_global_gpu_lock"), \
+                with patch.object(core, "DATA_DIR", tmp), \
+                     patch.object(voicelab, "check_global_gpu_lock"), \
                      patch.object(voicelab, "claim_gpu_task"), \
                      patch.object(voicelab, "_load_voicelab_config", return_value=cfg), \
                      patch.object(voicelab, "_validate_voicelab_path"), \
