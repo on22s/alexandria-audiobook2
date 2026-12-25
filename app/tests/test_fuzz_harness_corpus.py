@@ -6,10 +6,12 @@ bytes almost never parse as a ZIP container, so the run silently measured a
 fraction of the real importer coverage. These tests pin the seed fallback and
 its truthful warning, without importing Atheris.
 """
+import ast
 import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -99,6 +101,80 @@ class FuzzCorpusArgvTests(unittest.TestCase):
         self.assertNotIn(str(SEED_DIR), argv)
         self.assertIn("WARNING", err)
         self.assertIn("coverage will be limited", err)
+
+
+class FuzzAlarmDisarmTests(unittest.TestCase):
+    def test_normal_return_leaves_alarm_timer_armed(self):
+        seen = []
+
+        def target(data: bytes) -> None:
+            seen.append(data)
+
+        wrapped = common.disarm_alarm_on_crash(target)
+        with patch.object(common.signal, "setitimer", create=True) as setitimer, \
+                patch.object(common.signal, "ITIMER_REAL", 0, create=True):
+            wrapped(b"ok")
+        self.assertEqual([b"ok"], seen)
+        setitimer.assert_not_called()
+
+        if hasattr(signal, "setitimer") and hasattr(signal, "ITIMER_REAL"):
+            prev_rem, prev_iv = signal.setitimer(signal.ITIMER_REAL, 60.0, 3.0)
+            try:
+                wrapped(b"still-armed")
+                rem, iv = signal.getitimer(signal.ITIMER_REAL)
+                self.assertGreater(rem, 0.0)
+                self.assertEqual(3.0, iv)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, prev_rem, prev_iv)
+
+    def test_uncaught_exception_disarms_alarm_and_propagates(self):
+        for exc_cls, msg in (
+                (RuntimeError, "planted crash"),
+                (AssertionError, "invariant broken"),
+                (KeyboardInterrupt, "interrupted")):
+            with self.subTest(exc=exc_cls.__name__):
+                def boom(_data: bytes, cls=exc_cls, text=msg) -> None:
+                    raise cls(text)
+
+                wrapped = common.disarm_alarm_on_crash(boom)
+                with patch.object(common.signal, "setitimer", create=True) as setitimer, \
+                        patch.object(common.signal, "ITIMER_REAL", 42, create=True):
+                    with self.assertRaises(exc_cls) as raised:
+                        wrapped(b"crash-input")
+                self.assertEqual((msg,), raised.exception.args)
+                setitimer.assert_called_once_with(42, 0)
+
+                if hasattr(signal, "setitimer") and hasattr(signal, "ITIMER_REAL"):
+                    prev_rem, prev_iv = signal.setitimer(signal.ITIMER_REAL, 60.0, 3.0)
+                    try:
+                        with self.assertRaises(exc_cls):
+                            wrapped(b"crash-input")
+                        self.assertEqual((0.0, 0.0), signal.getitimer(signal.ITIMER_REAL))
+                    finally:
+                        signal.setitimer(signal.ITIMER_REAL, prev_rem, prev_iv)
+
+    def test_every_fuzz_harness_wraps_setup_target_with_disarm_alarm_on_crash(self):
+        fuzz_dir = COMMON_PATH.parent
+        harnesses = sorted(fuzz_dir.glob("fuzz_*.py"))
+        self.assertGreaterEqual(len(harnesses), 4, harnesses)
+        for path in harnesses:
+            with self.subTest(harness=path.name):
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                setup_calls = [
+                    node for node in ast.walk(tree)
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "Setup"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "atheris"
+                ]
+                self.assertEqual(1, len(setup_calls), path.name)
+                call = setup_calls[0]
+                self.assertGreaterEqual(len(call.args), 2, path.name)
+                target_arg = call.args[1]
+                self.assertIsInstance(target_arg, ast.Call, path.name)
+                self.assertIsInstance(target_arg.func, ast.Name, path.name)
+                self.assertEqual("disarm_alarm_on_crash", target_arg.func.id, path.name)
 
 
 if __name__ == "__main__":

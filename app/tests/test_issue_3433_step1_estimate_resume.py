@@ -316,14 +316,17 @@ class Step1EstimateResumeTests(unittest.TestCase):
         settings = {"chunk_size": 4500}
         saved = {"relocate_source_cuts": "auto_quote_roles_bounded_splits",
                  worker.OUTPUT_ESTIMATE_KEY: worker.UNSPACED_OUTPUT_ESTIMATE}
-        for receipt, checkpoint_identity, expected in (
-                ({"spec": saved}, {}, True), ({"spec": {}}, saved, False),
-                (None, saved, True), (None, {}, False)):
+        # A run without a saved quotation style keeps the reading without one.
+        for receipt, checkpoint_identity, expected, style in (
+                ({"spec": saved}, {}, True, ""), ({"spec": {}}, saved, False, ""),
+                (None, saved, True, ""), (None, {}, False, ""),
+                ({"spec": dict(saved, quotation_style="‘’")}, {}, True, "‘’"),
+                (None, dict(saved, quotation_style="‘’"), True, "‘’")):
             with self.subTest(receipt=receipt is not None, identity=checkpoint_identity):
                 sized = script.get_resume_sizing_settings(
                     settings, receipt, {"chunks_done": 3, "fingerprint": checkpoint_identity})
                 self.assertEqual({"chunk_size": 4500, "relocate_source_cuts": sized["relocate_source_cuts"],
-                                  "count_unspaced_scripts": expected}, sized)
+                                  "count_unspaced_scripts": expected, "quotation_style": style}, sized)
 
 
 class CliStep1EstimateResumeTests(unittest.TestCase):

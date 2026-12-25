@@ -71,6 +71,7 @@ class BatchPathIdentityTests(unittest.TestCase):
                     paths.append(command[command.index('--input')+1])
                     return 0,['Review complete: 1 -> 1 entries','Total changes: 0']
                 for owner,name,value in ((script,'process_state',states),(core,'process_state',states),
+                                         (core,'DATA_DIR',tmp),
                                          (core,'_task_claims',{}),(core,'_gpu_leases',{}),
                                          (script,'SCRIPTS_DIR',str(library)),(script,'REPORTS_DIR',str(reports)),
                                          (script,'ROOT_DIR',tmp),(script,'CHARACTER_ALIASES_PATH',str(root/'aliases.json'))):

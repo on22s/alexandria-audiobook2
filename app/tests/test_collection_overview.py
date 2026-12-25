@@ -219,6 +219,7 @@ class CollectionOverviewTests(unittest.TestCase):
                                ('AUDIOBOOK_PATH', str(self.root / 'out.mp3')),
                                ('M4B_PATH', str(self.root / 'out.m4b'))]:
                 stack.enter_context(patch.object(scripts_library, key, value))
+            stack.enter_context(patch('core.DATA_DIR', str(self.root)))
             stack.enter_context(patch('core.project_manager', self.manager))
             with TestClient(application) as client:
                 response = client.post('/api/collection/overview', json={'names': ['Good']})
@@ -579,6 +580,7 @@ class CollectionOverviewEvidenceTests(unittest.TestCase):
                                ('VOICE_CONFIG_PATH', str(self.root / 'voice_config.json')),
                                ('CHUNKS_PATH', str(self.root / 'chunks.json'))]:
                 stack.enter_context(patch.object(scripts_library, key, value))
+            stack.enter_context(patch('core.DATA_DIR', str(self.root)))
             stack.enter_context(patch('core.project_manager', self.manager))
             with TestClient(application) as client:
                 response = client.post('/api/collection/overview', json={'names': ['Routed']})
@@ -967,6 +969,7 @@ class CollectionOverviewCompletionTests(unittest.TestCase):
                                ('VOICE_CONFIG_PATH', str(self.root / 'voice_config.json')),
                                ('CHUNKS_PATH', str(self.root / 'chunks.json'))]:
                 stack.enter_context(patch.object(scripts_library, key, value))
+            stack.enter_context(patch('core.DATA_DIR', str(self.root)))
             stack.enter_context(patch('core.project_manager', self.manager))
             with patch.object(scripts_library, 'apply_book_state_locked') as apply_spy:
                 with TestClient(application) as client:

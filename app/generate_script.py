@@ -1184,6 +1184,9 @@ class LLMGenParams:
     # review never sets it (#2808).
     bracket_roles: dict | None = field(default=None, compare=False)
     model_system: bool = field(default=False, compare=False)
+    # How Step 1 reads the quotation marks of the book (quotation_style.get_book_style). "" is a book without a clear style
+    # or a run saved without one. With None the reader looks for the style itself.
+    quotation_style: str | None = field(default=None, compare=False)
 
 
 
