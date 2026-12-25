@@ -26856,7 +26856,15 @@
     , "tests.test_voice_candidate_trace.TraceTests.test_untrusted_lines_cannot_add_fields_or_inject_known_fields"
   ]
   , "test_voice_candidates": [
-    "tests.test_voice_candidates.CandidateBoundaryTests.test_add_refuses_control_fields_and_malformed_values"
+    "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_atomic_write_bytes_cleans_up_temp_file_on_write_fsync_and_replace_errors"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_atomic_write_bytes_degrades_directory_sync_safely_on_windows"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_atomic_write_bytes_flushes_fsyncs_replaces_and_syncs_directory_in_order"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_atomic_write_bytes_refuses_non_regular_files_and_symlinks"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_empty_seq_file_recovers_from_valid_hwm_and_fails_closed_otherwise"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_property_atomic_write_bytes_persists_exact_payload_and_leaves_no_temp_files"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_property_empty_seq_recovery_never_regresses_below_watermarks"
+    , "tests.test_voice_candidates.AtomicWriteAndSeqRecoveryTests.test_property_non_empty_malformed_seq_fails_closed_despite_valid_hwm"
+    , "tests.test_voice_candidates.CandidateBoundaryTests.test_add_refuses_control_fields_and_malformed_values"
     , "tests.test_voice_candidates.CandidateBoundaryTests.test_select_never_installs_stored_control_fields"
     , "tests.test_voice_candidates.CandidateBoundaryTests.test_select_refuses_a_stored_malformed_value"
     , "tests.test_voice_candidates.CandidatePlaybackTests.test_play_stop_switches_and_only_one_candidate_plays"

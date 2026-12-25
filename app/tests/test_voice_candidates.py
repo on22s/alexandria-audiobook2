@@ -5,15 +5,20 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from hypothesis import example, given, strategies as st
 
+import adapter_publication
 import generate_personas
 import routers.voices as voices_module
+from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests.test_voice_design_text_range import FakeEngine
 import tts
 import voice_candidates
@@ -525,6 +530,343 @@ vm.runInContext(s.slice(s.indexOf('function getVoiceCandidateMarkup('),s.indexOf
         result = subprocess.run(["node", "-e", code, str(core)], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "ok")
+
+def _is_valid_seq_bytes(raw):
+    if len(raw) > voice_candidates._SEQ_BYTES:
+        return False
+    try:
+        text = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return False
+    return bool(text) and text.isascii() and text.isdigit()
+
+
+class AtomicWriteAndSeqRecoveryTests(unittest.TestCase):
+    """#4062: durable atomic byte writes and empty-counter recovery from hwm."""
+
+    def test_atomic_write_bytes_flushes_fsyncs_replaces_and_syncs_directory_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root_stat = os.stat(root)
+            target = root / "voice_candidate_seq"
+            payload = b"42\n"
+            steps = []
+            real_fsync = os.fsync
+            real_replace = os.replace
+
+            def tracked_fsync(fd):
+                info = os.fstat(fd)
+                if stat.S_ISREG(info.st_mode):
+                    # Without flush() before os.fsync(), BufferedRandom still holds the bytes.
+                    self.assertEqual(len(payload), info.st_size)
+                    steps.append("file_fsync")
+                elif stat.S_ISDIR(info.st_mode):
+                    self.assertTrue(os.path.samestat(info, root_stat))
+                    steps.append("dir_fsync")
+                return real_fsync(fd)
+
+            def tracked_replace(src, dst):
+                steps.append("replace")
+                return real_replace(src, dst)
+
+            with patch.object(os, "fsync", side_effect=tracked_fsync), \
+                 patch.object(os, "replace", side_effect=tracked_replace):
+                voice_candidates._atomic_write_bytes(root, target, payload)
+
+            expected = ["file_fsync", "replace"] if os.name == "nt" else ["file_fsync", "replace", "dir_fsync"]
+            self.assertEqual(expected, steps)
+            self.assertEqual(payload, target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
+    def test_atomic_write_bytes_degrades_directory_sync_safely_on_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "voice_candidate_seq"
+            payload = b"7\n"
+            file_fsyncs = []
+            real_fsync = os.fsync
+
+            def tracked_fsync(fd):
+                file_fsyncs.append(os.fstat(fd).st_size)
+                return real_fsync(fd)
+
+            windows_os = SimpleNamespace(
+                name="nt",
+                open=lambda *args, **kwargs: self.fail("Windows must not open directories for fsync"),
+                fsync=os.fsync,
+                close=os.close,
+            )
+            with patch.object(adapter_publication, "os", windows_os), \
+                 patch.object(os, "fsync", side_effect=tracked_fsync):
+                voice_candidates._atomic_write_bytes(root, target, payload)
+
+            self.assertEqual([len(payload)], file_fsyncs)
+            self.assertEqual(payload, target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
+    def test_atomic_write_bytes_cleans_up_temp_file_on_write_fsync_and_replace_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "voice_candidate_seq"
+            target.write_bytes(b"5\n")
+
+            # Fault during fsync must clean up temp file and never call replace.
+            with patch.object(os, "fsync", side_effect=OSError("fsync failed")), \
+                 patch.object(os, "replace") as replace_mock:
+                with self.assertRaisesRegex(OSError, "fsync failed"):
+                    voice_candidates._atomic_write_bytes(root, target, b"6\n")
+            replace_mock.assert_not_called()
+            self.assertEqual(b"5\n", target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
+            # Fault during replace must clean up temp file and never fsync the directory.
+            dir_fsyncs = []
+            real_fsync = os.fsync
+
+            def track_dir_fsync(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    dir_fsyncs.append(fd)
+                return real_fsync(fd)
+
+            with patch.object(os, "fsync", side_effect=track_dir_fsync), \
+                 patch.object(os, "replace", side_effect=OSError("replace failed")):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    voice_candidates._atomic_write_bytes(root, target, b"6\n")
+            self.assertEqual([], dir_fsyncs)
+            self.assertEqual(b"5\n", target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
+            # Fault during write must close and remove the temp file without touching target.
+            real_ntf = tempfile.NamedTemporaryFile
+
+            def failing_temp(*args, **kwargs):
+                handle = real_ntf(*args, **kwargs)
+                orig_write = handle.write
+
+                def boom(data):
+                    orig_write(data[:1])
+                    raise OSError("disk full")
+
+                handle.write = boom
+                return handle
+
+            with patch.object(voice_candidates.tempfile, "NamedTemporaryFile", side_effect=failing_temp):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    voice_candidates._atomic_write_bytes(root, target, b"6\n")
+            self.assertEqual(b"5\n", target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
+    def test_atomic_write_bytes_refuses_non_regular_files_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subdir = root / "not_a_file"
+            subdir.mkdir()
+            with self.assertRaisesRegex(OSError, "Expected a regular file"):
+                voice_candidates._atomic_write_bytes(root, subdir, b"1\n")
+            self.assertTrue(subdir.is_dir())
+            self.assertEqual([subdir], list(root.iterdir()))
+
+            if os.name != "nt":
+                real_target = root / "real_target"
+                real_target.write_bytes(b"keep\n")
+                link = root / "link_target"
+                link.symlink_to(real_target)
+                with self.assertRaisesRegex(OSError, "Expected a regular file"):
+                    voice_candidates._atomic_write_bytes(root, link, b"overwrite\n")
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(b"keep\n", real_target.read_bytes())
+
+                dangling = root / "dangling_link"
+                dangling.symlink_to(root / "missing_target")
+                with self.assertRaisesRegex(OSError, "Expected a regular file"):
+                    voice_candidates._atomic_write_bytes(root, dangling, b"overwrite\n")
+                self.assertTrue(dangling.is_symlink())
+                self.assertFalse((root / "missing_target").exists())
+                self.assertEqual({subdir, real_target, link, dangling}, set(root.iterdir()))
+
+    def test_empty_seq_file_recovers_from_valid_hwm_and_fails_closed_otherwise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seq_path = root / voice_candidates._SEQ_FILE
+            hwm_path = root / voice_candidates._SEQ_HWM_FILE
+            seq_path.write_bytes(b"")
+            hwm_path.write_bytes(b"10\n")
+            self.assertEqual(11, voice_candidates.reserve_candidate_event_seqs(root, 1))
+            self.assertEqual(b"11\n", seq_path.read_bytes())
+            self.assertEqual(b"11\n", hwm_path.read_bytes())
+            self.assertEqual(12, voice_candidates.reserve_candidate_event_seqs(root, 2))
+            self.assertEqual(b"13\n", seq_path.read_bytes())
+            self.assertEqual(b"13\n", hwm_path.read_bytes())
+
+        # Valid hwm == 0 still recovers cleanly to 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / voice_candidates._SEQ_FILE).write_bytes(b"")
+            (root / voice_candidates._SEQ_HWM_FILE).write_bytes(b"0\n")
+            self.assertEqual(1, voice_candidates.reserve_candidate_event_seqs(root, 1))
+            self.assertEqual(b"1\n", (root / voice_candidates._SEQ_FILE).read_bytes())
+
+        # Valid hwm at _SEQ_LIMIT refuses overflow without rewriting empty seq.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seq_path = root / voice_candidates._SEQ_FILE
+            seq_path.write_bytes(b"")
+            (root / voice_candidates._SEQ_HWM_FILE).write_bytes(f"{voice_candidates._SEQ_LIMIT}\n".encode("ascii"))
+            self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+            self.assertEqual(b"", seq_path.read_bytes())
+
+        # Empty seq with missing or invalid hwm fails closed and leaves files untouched.
+        invalid_hwms = (
+            None,
+            b"",
+            b" \n",
+            b"corrupt\n",
+            b"-1\n",
+            b"\xff\n",
+            f"{voice_candidates._SEQ_LIMIT + 1}\n".encode("ascii"),
+            b"9" * (voice_candidates._SEQ_BYTES + 1),
+        )
+        for bad_hwm in invalid_hwms:
+            with self.subTest(bad_hwm=bad_hwm), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                seq_path = root / voice_candidates._SEQ_FILE
+                hwm_path = root / voice_candidates._SEQ_HWM_FILE
+                seq_path.write_bytes(b"")
+                if bad_hwm is not None:
+                    hwm_path.write_bytes(bad_hwm)
+                self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+                self.assertEqual(b"", seq_path.read_bytes())
+                if bad_hwm is None:
+                    self.assertFalse(hwm_path.exists())
+                else:
+                    self.assertEqual(bad_hwm, hwm_path.read_bytes())
+
+        # Whitespace-only or malformed seq stays fail-closed even beside a valid hwm.
+        for bad_seq in (b" ", b"\n", b"  \r\n", b"\t", b"\x00", b"abc\n", b"-5\n", b"\xff\n",
+                        b"1" * (voice_candidates._SEQ_BYTES + 1)):
+            with self.subTest(bad_seq=bad_seq), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                seq_path = root / voice_candidates._SEQ_FILE
+                hwm_path = root / voice_candidates._SEQ_HWM_FILE
+                seq_path.write_bytes(bad_seq)
+                hwm_path.write_bytes(b"10\n")
+                self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+                self.assertEqual(bad_seq, seq_path.read_bytes())
+                self.assertEqual(b"10\n", hwm_path.read_bytes())
+
+        # Symlinked seq or symlinked hwm stays fail-closed even when seq is empty.
+        if os.name != "nt":
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                empty_target = root / "empty_target"
+                empty_target.write_bytes(b"")
+                seq_link = root / voice_candidates._SEQ_FILE
+                seq_link.symlink_to(empty_target)
+                (root / voice_candidates._SEQ_HWM_FILE).write_bytes(b"10\n")
+                self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+                self.assertTrue(seq_link.is_symlink())
+                self.assertEqual(b"", empty_target.read_bytes())
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                hwm_target = root / "hwm_target"
+                hwm_target.write_bytes(b"10\n")
+                seq_path = root / voice_candidates._SEQ_FILE
+                seq_path.write_bytes(b"")
+                hwm_link = root / voice_candidates._SEQ_HWM_FILE
+                hwm_link.symlink_to(hwm_target)
+                self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+                self.assertTrue(hwm_link.is_symlink())
+                self.assertEqual(b"", seq_path.read_bytes())
+                self.assertEqual(b"10\n", hwm_target.read_bytes())
+
+    @given(
+        hwm=st.integers(min_value=0, max_value=10_000),
+        event_seq=st.integers(min_value=0, max_value=10_000),
+        mem_wm=st.integers(min_value=0, max_value=10_000),
+        count=st.integers(min_value=1, max_value=25),
+    )
+    @example(hwm=10, event_seq=0, mem_wm=0, count=1)
+    @example(hwm=0, event_seq=0, mem_wm=0, count=1)
+    @example(hwm=10, event_seq=25, mem_wm=5, count=3)
+    def test_property_empty_seq_recovery_never_regresses_below_watermarks(self, hwm, event_seq, mem_wm, count):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            book_key = os.path.realpath(str(root))
+            seq_path = root / voice_candidates._SEQ_FILE
+            hwm_path = root / voice_candidates._SEQ_HWM_FILE
+            seq_path.write_bytes(b"")
+            hwm_path.write_bytes(f"{hwm}\n".encode("ascii"))
+            if event_seq > 0:
+                event = voice_candidates.describe_candidate_transition("add", {}, {}, seq=event_seq)
+                (root / voice_candidates._EVENT_FILE).write_text(json.dumps(event) + "\n", encoding="ascii")
+            try:
+                if mem_wm > 0:
+                    with voice_candidates._RESERVED_WATERMARKS_LOCK:
+                        voice_candidates._RESERVED_WATERMARKS[book_key] = mem_wm
+                expected_floor = max(hwm, event_seq, mem_wm)
+                first = voice_candidates.reserve_candidate_event_seqs(root, count)
+                self.assertEqual(expected_floor + 1, first)
+                expected_last = expected_floor + count
+                self.assertEqual(f"{expected_last}\n".encode("ascii"), seq_path.read_bytes())
+                self.assertEqual(f"{expected_last}\n".encode("ascii"), hwm_path.read_bytes())
+                second = voice_candidates.reserve_candidate_event_seqs(root, 1)
+                self.assertEqual(expected_last + 1, second)
+                self.assertGreater(second, hwm)
+            finally:
+                with voice_candidates._RESERVED_WATERMARKS_LOCK:
+                    voice_candidates._RESERVED_WATERMARKS.pop(book_key, None)
+
+    @given(
+        bad_seq=st.one_of(
+            st.text(alphabet=" \t\r\n", min_size=1, max_size=8).map(lambda s: s.encode("ascii")),
+            st.binary(min_size=1, max_size=40).filter(lambda b: not _is_valid_seq_bytes(b)),
+        ),
+        hwm=st.integers(min_value=1, max_value=10_000),
+    )
+    @example(bad_seq=b" \n", hwm=10)
+    @example(bad_seq=b"-1\n", hwm=10)
+    @example(bad_seq=b"\x00", hwm=10)
+    def test_property_non_empty_malformed_seq_fails_closed_despite_valid_hwm(self, bad_seq, hwm):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seq_path = root / voice_candidates._SEQ_FILE
+            hwm_path = root / voice_candidates._SEQ_HWM_FILE
+            seq_path.write_bytes(bad_seq)
+            hwm_path.write_bytes(f"{hwm}\n".encode("ascii"))
+            self.assertIsNone(voice_candidates.reserve_candidate_event_seqs(root, 1))
+            self.assertEqual(bad_seq, seq_path.read_bytes())
+            self.assertEqual(f"{hwm}\n".encode("ascii"), hwm_path.read_bytes())
+
+    @given(payload=st.binary(min_size=0, max_size=4096))
+    @example(payload=b"")
+    @example(payload=b"10\n")
+    def test_property_atomic_write_bytes_persists_exact_payload_and_leaves_no_temp_files(self, payload):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root_stat = os.stat(root)
+            target = root / "artifact.bin"
+            dir_fsyncs = 0
+            fsync_sizes = []
+            real_fsync = os.fsync
+
+            def spy_fsync(fd):
+                nonlocal dir_fsyncs
+                info = os.fstat(fd)
+                if stat.S_ISREG(info.st_mode):
+                    fsync_sizes.append(info.st_size)
+                elif stat.S_ISDIR(info.st_mode) and os.path.samestat(info, root_stat):
+                    dir_fsyncs += 1
+                return real_fsync(fd)
+
+            with patch.object(os, "fsync", side_effect=spy_fsync):
+                voice_candidates._atomic_write_bytes(root, target, payload)
+
+            self.assertEqual([len(payload)], fsync_sizes)
+            self.assertEqual(0 if os.name == "nt" else 1, dir_fsyncs)
+            self.assertEqual(payload, target.read_bytes())
+            self.assertEqual([target], list(root.iterdir()))
+
 
 if __name__ == "__main__":
     unittest.main()
