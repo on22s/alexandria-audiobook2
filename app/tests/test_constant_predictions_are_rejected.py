@@ -6,8 +6,8 @@ answered UNKNOWN on all 88 lines of BOTH arms - every batch accepted, every
 row carrying a "prediction", `meta.validation` of "ok", and a diagnostic that
 answered nothing while reporting a clean 0.0-point tie.
 
-The model had emitted clean JSON, `[{"n": 0, "speaker": "CARISSA"}, ...]`. The
-serialiser looked for `ENTRY 0: CARISSA`, found nothing, and fell through to a
+The model had emitted clean JSON, `[{"n": 0, "speaker": "TAGAL"}, ...]`. The
+serialiser looked for `ENTRY 0: TAGAL`, found nothing, and fell through to a
 constant.
 """
 import unittest

@@ -91,7 +91,7 @@ while IFS='|' read -r name adapter_rel score; do
         "$python" -u "$REPO/app/experiments/ljspeech_generate.py" \
         --build "$build" --adapter "$REPO/$adapter_rel/adapter" \
         --out-dir "$work/$name" --limit 0 --arms lora clone \
-        --out "$runtime/experiments/second_english__${name}_generate.json"
+        --out "$runtime/local_only/experiments/second_english__${name}_generate.json"
 
 done < "$selection"
 
@@ -99,14 +99,13 @@ done < "$selection"
 while IFS='|' read -r name adapter_rel score; do
     run_stage "prosody_$name" 1h --requires-ok "gen_$name" -- \
         "$python" -u "$REPO/app/experiments/prosody_fidelity.py" \
-        --generated "$runtime/experiments/second_english__${name}_generate.json" \
+        --generated "$runtime/local_only/experiments/second_english__${name}_generate.json" \
         --limit 0 \
         --out "$runtime/experiments/prosody_second_english__${name}.json"
     if ! is_stage_successful "prosody_$name"; then
         continue
     fi
     stage_commit_artifacts "second_english_$name" "$REPO" \
-        "$runtime/experiments/second_english__${name}_generate.json" \
         "$runtime/experiments/prosody_second_english__${name}.json"
 done < "$selection"
 

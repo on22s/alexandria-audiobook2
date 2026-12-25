@@ -31,6 +31,12 @@ with_commit_index() {
   fi
 }
 
+# PRIVATE TEXT FIRST. This check needs no app venv, so a clone without one is
+# covered too: a public commit cannot be taken back, so CI would be too late.
+if [ -f "$ROOT/tools/check_staged_source_text.sh" ]; then
+  with_commit_index "$ROOT/tools/check_staged_source_text.sh" "$ROOT"
+fi
+
 # The regeneration takes ~9s, which is too much to spend on every commit. Only
 # these inputs can move a derived file, so only they trigger it. The gate is
 # deliberately generous - ready.sh and CI both still check, so a miss here

@@ -205,8 +205,8 @@ class NicknameRegressionTests(unittest.TestCase):
                 scan.assert_not_called()
 
     def test_groups_on_either_side_are_rejected(self):
-        speakers = ["ALICE", "BETTY", "TWINS", "RAM AND REM", "CROWD"]
-        for aliases in ({"ALICE": "TWINS"}, {"ALICE": "RAM AND REM"},
+        speakers = ["ALICE", "BETTY", "TWINS", "LIO AND LEA", "CROWD"]
+        for aliases in ({"ALICE": "TWINS"}, {"ALICE": "LIO AND LEA"},
                         {"TWINS": "ALICE"}, {"TWINS": "CROWD"}):
             with self.subTest(aliases=aliases), redirect_stdout(io.StringIO()):
                 actual, _ = find_nicknames._parse_alias_response(json.dumps({"aliases": aliases}), speakers)
@@ -420,7 +420,7 @@ class NicknameAliasGraphSafetyTests(unittest.TestCase):
     def test_protected_intermediate_cannot_be_flattened_away(self):
         # #1801 A: every edge of a chain is checked, not just its endpoints.
         from speaker_identity import get_resolved_speaker_merge_map
-        for protected in ("NARRATOR", "RAM AND REM"):
+        for protected in ("NARRATOR", "LIO AND LEA"):
             with self.subTest(protected=protected):
                 self.assertEqual({}, get_resolved_speaker_merge_map({"A": protected, protected: "ALICE"}))
                 # A legitimate prefix survives; resolution stops before the protected edge.
@@ -434,14 +434,14 @@ class NicknameAliasGraphSafetyTests(unittest.TestCase):
         # #1801 B: a protected narrator/group alias never becomes a member label.
         import core
         from routers import voice_library
-        aliases = {"NARRATOR": "ALICE", "RAM AND REM": "ALICE", "ALLY": "ALICE"}
+        aliases = {"NARRATOR": "ALICE", "LIO AND LEA": "ALICE", "ALLY": "ALICE"}
         labels = core.get_member_labels({"name": "ALICE"}, aliases)
         self.assertEqual(["ALICE", "ALLY"], labels)
         pool = {"alice": {"key": "alice", "name": "ALICE", "source": "cast", "type": "lora",
                           "labels": labels, "known_as": []}}
         proposals = {p["character"]: p["match"] for p in voice_library._build_match_proposals(
-            {"NARRATOR": 9, "RAM AND REM": 5, "ALLY": 3}, pool)}
-        for protected in ("NARRATOR", "RAM AND REM"):
+            {"NARRATOR": 9, "LIO AND LEA": 5, "ALLY": 3}, pool)}
+        for protected in ("NARRATOR", "LIO AND LEA"):
             match = proposals[protected]
             self.assertFalse(match and match["exact"], f"{protected} was an exact match: {match}")
         self.assertEqual((True, "alias"), (proposals["ALLY"]["exact"], proposals["ALLY"]["via"]))

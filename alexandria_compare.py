@@ -966,7 +966,7 @@ def main():
                         help="Manually start at source word N (skip auto-anchor)")
     parser.add_argument("--source-start-text", metavar="TEXT",
                         help="Fuzzy-search for TEXT in the source and start there "
-                             "(e.g. --source-start-text \"It was a warm Saturday\")")
+                             "(e.g. --source-start-text \"The last tram had left\")")
     parser.add_argument("--no-auto-anchor", action="store_true",
                         help="Disable automatic anchor detection (start at source word 0)")
     parser.add_argument("--review-preanchor", action="store_true",
@@ -1013,8 +1013,8 @@ def main():
         # (#2448). Exit non-zero with the named refusal.
         sys.exit(f"Cannot read source {get_terminal_text(args.source)}: "
                  f"{get_terminal_text(str(error))}")
-    # Strip EPUB OCR digit-in-word glitches ('thos1e' → 'those', 'Kars1a' →
-    # 'Karsa') before tokenisation. The ASR-derived chunks never have these
+    # Strip EPUB OCR digit-in-word glitches ('thos1e' → 'those', 'Mirt1a' →
+    # 'Mirta') before tokenisation. The ASR-derived chunks never have these
     # digits, so leaving them in source produces visibly-wrong merged output.
     source_text = _OCR_DIGIT_GLITCH.sub('', source_text)
     # Rejoin precomposed Latin diacritics that got split from their stem

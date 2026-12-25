@@ -21,16 +21,17 @@ class MakeWindows(unittest.TestCase):
 class Headings(unittest.TestCase):
     def test_seriesa_separators_match_only_whole_line_marks(self):
         seg = [{"text": "■"}, {"text": "-----"}, {"text": "■ not a heading"},
-               {"text": "-----\n\nThe diary stops there."}, {"text": "He said ■"},
+               {"text": "-----\n\nThe ledger ends here."}, {"text": "He said ■"},
                {"text": "She left.\n\n■\n\nMorning came."}]
         # index 0 is never a cut (a window already starts there); a mark in
         # the middle of an entry (5) cannot start a window
         self.assertEqual(heading_indices(seg, HEADINGS["seriesa16"]), [1, 3])
 
-    def test_seriesb_needs_the_volume_line_then_a_numbered_title(self):
-        seg = [{"text": "x"}, {"text": "seriesb of Fantasy and Ash: Volume 3\n\n6. The Vote"},
-               {"text": "seriesb of Fantasy and Ash: Volume 3"}, {"text": "6. The Vote"}]
-        self.assertEqual(heading_indices(seg, HEADINGS["seriesb03"]), [1])
+    def test_a_volume_line_needs_a_numbered_title_after_it(self):
+        pattern = r"^The Lantern Harbour Tales: Volume 3\n+\d{1,2}\. [A-Z]"
+        seg = [{"text": "x"}, {"text": "The Lantern Harbour Tales: Volume 3\n\n6. The Vote"},
+               {"text": "The Lantern Harbour Tales: Volume 3"}, {"text": "6. The Vote"}]
+        self.assertEqual(heading_indices(seg, pattern), [1])
 
     def test_control_has_same_count_and_avoids_headings(self):
         ctl = control_indices(100, 5, {10, 20, 30}, seed=0)

@@ -28,15 +28,15 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
 
     def test_the_gate_rejects_the_normalised_reply_and_accepts_the_verbatim_one(self):
         # #610's shape: an ordinal expanded by the model.
-        source = ('After each person, the professor read the results. '
-                  '"Provisional 3rd Class. 1st, Grade C-. 2nd, Grade C+. 3rd, Grade C-." '
-                  'With that said, the evaluation continued. Haaaaaah! she screamed.')
-        verbatim = [{"type": "NARRATOR", "text": "After each person, the professor read the results."},
-                    {"type": "SPOKEN", "text": "Provisional 3rd Class. 1st, Grade C-. 2nd, Grade C+. 3rd, Grade C-."},
-                    {"type": "NARRATOR", "text": "With that said, the evaluation continued. Haaaaaah! she screamed."}]
+        source = ('After each wagon, the clerk read the list. '
+                  '"Second row, 3rd shelf. 1st, Crate C-. 2nd, Crate C+. 3rd, Crate C-." '
+                  'Then the count went on. Haaaaaah! she screamed.')
+        verbatim = [{"type": "NARRATOR", "text": "After each wagon, the clerk read the list."},
+                    {"type": "SPOKEN", "text": "Second row, 3rd shelf. 1st, Crate C-. 2nd, Crate C+. 3rd, Crate C-."},
+                    {"type": "NARRATOR", "text": "Then the count went on. Haaaaaah! she screamed."}]
         self.assertTrue(validate_segment_quality(source, verbatim)["passed"])
         # the unquoted scream tagged SPOKEN is exactly what the gate refuses
-        split_scream = verbatim[:2] + [{"type": "NARRATOR", "text": "With that said, the evaluation continued."},
+        split_scream = verbatim[:2] + [{"type": "NARRATOR", "text": "Then the count went on."},
                                        {"type": "SPOKEN", "text": "Haaaaaah!"},
                                        {"type": "NARRATOR", "text": "she screamed."}]
         report = validate_segment_quality(source, split_scream)
@@ -46,12 +46,12 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
 
     def test_a_quoted_term_must_be_its_own_spoken_entry(self):
         # #609's shape: the gate splits on the marks, so a quoted term is SPOKEN.
-        source = 'That aura would leave something known as a "Mana Trail". It was evidence.'
-        as_spoken = [{"type": "NARRATOR", "text": "That aura would leave something known as a"},
-                     {"type": "SPOKEN", "text": "Mana Trail"},
-                     {"type": "NARRATOR", "text": ". It was evidence."}]
+        source = 'That wheel would leave something known as a "Copper Line". It was a mark.'
+        as_spoken = [{"type": "NARRATOR", "text": "That wheel would leave something known as a"},
+                     {"type": "SPOKEN", "text": "Copper Line"},
+                     {"type": "NARRATOR", "text": ". It was a mark."}]
         self.assertTrue(validate_segment_quality(source, as_spoken)["passed"])
-        merged = [{"type": "NARRATOR", "text": 'That aura would leave something known as a "Mana Trail". It was evidence.'}]
+        merged = [{"type": "NARRATOR", "text": 'That wheel would leave something known as a "Copper Line". It was a mark.'}]
         report = validate_segment_quality(source, merged)
         self.assertFalse(report["passed"])
         self.assertIn("mixed_quote_region", {f["code"] for f in report["findings"]})

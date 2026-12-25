@@ -702,7 +702,7 @@ class ReleaseVerifierTests(unittest.TestCase):
         self.assertEqual("quick", report["mode"])
         # Derived evidence checks fail before the expensive unit suite.
         self.assertEqual(
-            ["compile_python", "test_inventory",
+            ["compile_python", "test_inventory", "tracked_source_text",
              "evidence_index", "legacy_audit", "results_index", "goal_evidence", "unit_tests",
              "api_contract", "api_tests"],
             [gate["name"] for gate in report["gates"]],

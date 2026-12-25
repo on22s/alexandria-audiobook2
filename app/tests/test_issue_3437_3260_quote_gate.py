@@ -189,7 +189,7 @@ class QuoteGate3437Tests(unittest.TestCase):
             ('He solved it using "trial, error" and patience.', "trial, error"),
             ('She spoke of her "sister, the vicar\'s lady," with pride.', "sister, the vicar's lady,"),
             ('He cited His "Mene, Mene, Tekel Upharsin" as a warning.', "Mene, Mene, Tekel Upharsin"),
-            ('Ian enrolled thanks to his "rarity" in the guild.', "rarity"),
+            ('Orrin joined thanks to his "patience" in the guild.', "patience"),
             ('He allowed him to write to her "as a friend," and send notes.', "as a friend,"),
             ('She could use "light" magic easily.', "light"),
             ('She lost her "Oh! Calcutta!" tickets on the train.', "Oh! Calcutta!"),

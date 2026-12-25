@@ -46,11 +46,11 @@ class NameAttestationShortTitleTests(unittest.TestCase):
         self.assertEqual(['KING ARTHUR'], build_roster([{'speaker': 'KING ARTHUR'}], source))
 
     def test_long_book_thresholds_and_once_full_name_fallback_are_preserved(self):
-        source = 'The road continued through the forest. ' * 200 + 'Ian Fairytale arrived. ' + 'Ian spoke. ' * 5 + 'Twice spoke. Twice left.'
-        self.assertTrue(is_attested_name('IAN FAIRYTALE', source))
+        source = 'The road continued through the forest. ' * 200 + 'Orrin Talvert arrived. ' + 'Orrin spoke. ' * 5 + 'Twice spoke. Twice left.'
+        self.assertTrue(is_attested_name('ORRIN TALVERT', source))
         self.assertTrue(is_attested_name('TWICE', source))
         self.assertEqual([], build_roster([{'speaker': 'TWICE'}], source))
-        self.assertFalse(is_attested_name('IAN INVENTED', source))
+        self.assertFalse(is_attested_name('ORRIN INVENTED', source))
 
     def test_exact_short_source_boundary_and_rejection_message(self):
         for length in (4999, 5000):

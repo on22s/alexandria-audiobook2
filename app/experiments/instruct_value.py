@@ -2,7 +2,7 @@
 
 Every chunk carries its own `instruct` string - "Measured, academic narration;
 slightly cautionary tone." On the live book that is 2,356 DISTINCT values
-across 2,606 chunks, with only 37 reused at all. NATSUKI SUBARU gets 168 lines
+across 2,606 chunks, with only 37 reused at all. The protagonist gets 168 lines
 and 168 different instructions; it never repeats.
 
 That costs twice. The LLM generates one per line during annotation, and because
@@ -88,9 +88,13 @@ def main():
                          "input produced an 18%% swing in clip length and the "
                          "arms differed for reasons unrelated to the "
                          "instruction. Pass -1 to reproduce the old behaviour.")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "instruct_value.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/instruct_value.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     chunks = [c for c in json.load(open(args.script, encoding="utf-8"))
               if c.get("text") and c.get("uid")]
@@ -171,12 +175,14 @@ def main():
             print(f"  NOT flat - {best} has the lowest word error. Worth a paired\n"
                   "  test on more segments before acting on it.")
 
-    json.dump({"summary": summary, "rows": rows,
-               "provenance": provenance(__file__, args),
-               "caveat": "WER measures content, not delivery. A flat result "
-                         "moves the question to a listening test rather than "
-                         "settling it."},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"summary": summary, "rows": rows,
+                   "provenance": provenance(__file__, args),
+                   "caveat": "WER measures content, not delivery. A flat result "
+                             "moves the question to a listening test rather than "
+                             "settling it."},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

@@ -40,10 +40,10 @@ class LexiconTest(unittest.TestCase):
     # ── the substitution itself ──────────────────────────────────────────
 
     def test_a_name_is_respelled(self):
-        p = self.write({"Subaru": "Soo-bah-roo"})
-        out, applied = apply_pronunciation("or so Subaru thought", p)
-        self.assertEqual(out, "or so Soo-bah-roo thought")
-        self.assertEqual(applied, [{"name": "Subaru", "spoken": "Soo-bah-roo"}])
+        p = self.write({"Vunaro": "Voo-nah-roh"})
+        out, applied = apply_pronunciation("or so Vunaro thought", p)
+        self.assertEqual(out, "or so Voo-nah-roh thought")
+        self.assertEqual(applied, [{"name": "Vunaro", "spoken": "Voo-nah-roh"}])
 
     def test_every_substitution_is_reported(self):
         """A silent respelling is untraceable: the audio and the script would
@@ -53,12 +53,12 @@ class LexiconTest(unittest.TestCase):
         self.assertEqual([a["name"] for a in applied], ["Rom", "Felt", "Rom"])
 
     def test_longest_key_wins(self):
-        """With both 'Natsuki' and 'Natsuki Subaru' present, matching the
+        """With both 'Ventari' and 'Ventari Vunaro' present, matching the
         shorter key inside the longer name leaves a half-substituted phrase."""
-        p = self.write({"Natsuki": "Nat-ski",
-                        "Natsuki Subaru": "Nat-ski Soo-bah-roo"})
-        out, _ = apply_pronunciation("Natsuki Subaru arrived", p)
-        self.assertEqual(out, "Nat-ski Soo-bah-roo arrived")
+        p = self.write({"Ventari": "Ven-tar-ee",
+                        "Ventari Vunaro": "Ven-tar-ee Voo-nah-roh"})
+        out, _ = apply_pronunciation("Ventari Vunaro arrived", p)
+        self.assertEqual(out, "Ven-tar-ee Voo-nah-roh arrived")
 
     def test_a_rejected_longest_key_falls_back_to_a_shorter_key_at_the_same_start(self):
         """A rejected longer entry must not hide a shorter entry that starts at
@@ -316,16 +316,16 @@ class LexiconTest(unittest.TestCase):
             pronunciation._cache.update(reset)
 
     def test_it_fires_on_a_possessive_but_not_across_a_leading_apostrophe(self):
-        """`Subaru's` is the same name: the trailing possessive is kept rather
+        """`Vunaro's` is the same name: the trailing possessive is kept rather
         than blocking the substitution, and both apostrophes behave the same.
         A LEADING apostrophe still blocks, so a name inside O'Brien is never
         split by an entry for Brien."""
-        p = self.write({"Subaru": "Soo-bah-roo", "Brien": "Bry-en"})
+        p = self.write({"Vunaro": "Voo-nah-roh", "Brien": "Bry-en"})
         for apostrophe in ("'", "\u2019", "\u02bc"):
             with self.subTest(apostrophe=apostrophe):
-                out, applied = apply_pronunciation("Subaru" + apostrophe + "s hand", p)
-                self.assertEqual("Soo-bah-roo" + apostrophe + "s hand", out)
-                self.assertEqual([{"name": "Subaru", "spoken": "Soo-bah-roo"}], applied)
+                out, applied = apply_pronunciation("Vunaro" + apostrophe + "s hand", p)
+                self.assertEqual("Voo-nah-roh" + apostrophe + "s hand", out)
+                self.assertEqual([{"name": "Vunaro", "spoken": "Voo-nah-roh"}], applied)
                 leading = "O" + apostrophe + "Brien"
                 self.assertEqual((leading, []), apply_pronunciation(leading, p))
 
@@ -339,9 +339,9 @@ class LexiconTest(unittest.TestCase):
         """The shipped file lists every name with an empty value, so the
         mechanism is present and inert until an entry is MEASURED to help.
         An empty value must not delete the name from the text."""
-        p = self.write({"Subaru": "", "Felt": "   "})
-        out, applied = apply_pronunciation("Subaru met Felt", p)
-        self.assertEqual(out, "Subaru met Felt")
+        p = self.write({"Vunaro": "", "Felt": "   "})
+        out, applied = apply_pronunciation("Vunaro met Felt", p)
+        self.assertEqual(out, "Vunaro met Felt")
         self.assertEqual(applied, [])
 
     # ── it must never stop a book generating ─────────────────────────────
@@ -356,27 +356,27 @@ class LexiconTest(unittest.TestCase):
         p = os.path.join(self.tmp.name, "bad.json")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write("{ this is not json")
-        out, applied = apply_pronunciation("Subaru", p)
-        self.assertEqual(out, "Subaru")
+        out, applied = apply_pronunciation("Vunaro", p)
+        self.assertEqual(out, "Vunaro")
         self.assertEqual(applied, [])
 
     def test_non_string_entries_are_skipped(self):
         p = os.path.join(self.tmp.name, "odd.json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"names": {"Subaru": 5, "Felt": None, "Rom": "Rohm"}}, fh)
-        out, _ = apply_pronunciation("Subaru Felt Rom", p)
-        self.assertEqual(out, "Subaru Felt Rohm")
+            json.dump({"names": {"Vunaro": 5, "Felt": None, "Rom": "Rohm"}}, fh)
+        out, _ = apply_pronunciation("Vunaro Felt Rom", p)
+        self.assertEqual(out, "Vunaro Felt Rohm")
 
     def test_an_edit_takes_effect(self):
         """Cached on mtime, so correcting a name does not need a restart."""
-        p = self.write({"Subaru": "First"})
-        self.assertEqual(apply_pronunciation("Subaru", p)[0], "First")
+        p = self.write({"Vunaro": "First"})
+        self.assertEqual(apply_pronunciation("Vunaro", p)[0], "First")
         import time
         time.sleep(0.01)
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"names": {"Subaru": "Second"}}, fh)
+            json.dump({"names": {"Vunaro": "Second"}}, fh)
         os.utime(p, (os.path.getatime(p), os.path.getmtime(p) + 10))
-        self.assertEqual(apply_pronunciation("Subaru", p)[0], "Second")
+        self.assertEqual(apply_pronunciation("Vunaro", p)[0], "Second")
 
 
 class ShippedLexiconTest(unittest.TestCase):
@@ -441,14 +441,14 @@ class NormalizationIntegrationTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         p = os.path.join(tmp.name, "pron.json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"names": {"Subaru": "Soo-bah-roo"}}, fh)
+            json.dump({"names": {"Vunaro": "Voo-nah-roh"}}, fh)
         original, pr.DEFAULT_PATH = pr.DEFAULT_PATH, p
         original_resolver, pr.get_pronunciation_path = pr.get_pronunciation_path, lambda path=None: p
         pr._cache.update({"path": None, "fingerprint": None, "entries": {},
                           "pattern": None})
         try:
-            out = get_speech_normalization("Subaru walked on.")
-            self.assertIn("Soo-bah-roo", out["text"])
+            out = get_speech_normalization("Vunaro walked on.")
+            self.assertIn("Voo-nah-roh", out["text"])
             kinds = [t["type"] for t in out["transformations"]]
             self.assertIn("pronunciation_lexicon", kinds)
         finally:
@@ -480,45 +480,45 @@ class LexiconFileFingerprintTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "pronunciation.json")
-            path.write_text(json.dumps({"names": {"Subaru": "First"}}))
+            path.write_text(json.dumps({"names": {"Vunaro": "First"}}))
             before_stat = path.stat()
-            self.assertEqual(("First arrived", [{"name": "Subaru", "spoken": "First"}]),
-                             apply_pronunciation("Subaru arrived", str(path)))
-            path.write_text(json.dumps({"names": {"Subaru": "Other"}}))
+            self.assertEqual(("First arrived", [{"name": "Vunaro", "spoken": "First"}]),
+                             apply_pronunciation("Vunaro arrived", str(path)))
+            path.write_text(json.dumps({"names": {"Vunaro": "Other"}}))
             os.utime(path, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
             self.assertEqual(before_stat.st_size, path.stat().st_size)
             self.assertEqual(before_stat.st_mtime_ns, path.stat().st_mtime_ns)
-            self.assertEqual(("Other arrived", [{"name": "Subaru", "spoken": "Other"}]),
-                             apply_pronunciation("Subaru arrived", str(path)))
+            self.assertEqual(("Other arrived", [{"name": "Vunaro", "spoken": "Other"}]),
+                             apply_pronunciation("Vunaro arrived", str(path)))
             data = path.read_bytes()
             with patch.object(pronunciation.json, "load", side_effect=AssertionError("cache miss")):
                 loaded = load_lexicon(str(path))
-                loaded["Subaru"] = "external mutation"
-                self.assertEqual("Other", load_lexicon(str(path))["Subaru"])
+                loaded["Vunaro"] = "external mutation"
+                self.assertEqual("Other", load_lexicon(str(path))["Vunaro"])
             self.assertEqual(data, path.read_bytes())
 
     def test_same_timestamp_atomic_replacement_and_malformed_recovery_are_observed(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "pronunciation.json")
-            path.write_text(json.dumps({"names": {"Subaru": "First"}}))
+            path.write_text(json.dumps({"names": {"Vunaro": "First"}}))
             before_stat = path.stat()
-            self.assertEqual("First", apply_pronunciation("Subaru", str(path))[0])
+            self.assertEqual("First", apply_pronunciation("Vunaro", str(path))[0])
             replacement = Path(tmp, "replacement.json")
-            replacement.write_text(json.dumps({"names": {"Subaru": "Third"}}))
+            replacement.write_text(json.dumps({"names": {"Vunaro": "Third"}}))
             os.utime(replacement, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
             os.replace(replacement, path)
             self.assertEqual(before_stat.st_size, path.stat().st_size)
             self.assertNotEqual(before_stat.st_ino, path.stat().st_ino)
-            self.assertEqual("Third", apply_pronunciation("Subaru", str(path))[0])
+            self.assertEqual("Third", apply_pronunciation("Vunaro", str(path))[0])
             path.write_bytes(b"{bad")
             malformed = path.stat()
-            self.assertEqual(("Subaru", []), apply_pronunciation("Subaru", str(path)))
-            path.write_text(json.dumps({"names": {"Subaru": "Valid"}}))
+            self.assertEqual(("Vunaro", []), apply_pronunciation("Vunaro", str(path)))
+            path.write_text(json.dumps({"names": {"Vunaro": "Valid"}}))
             os.utime(path, ns=(malformed.st_atime_ns, malformed.st_mtime_ns))
-            self.assertEqual("Valid", apply_pronunciation("Subaru", str(path))[0])
+            self.assertEqual("Valid", apply_pronunciation("Vunaro", str(path))[0])
             path.unlink()
-            self.assertEqual(("Subaru", []), apply_pronunciation("Subaru", str(path)))
+            self.assertEqual(("Vunaro", []), apply_pronunciation("Vunaro", str(path)))
 
 
 class LexiconFailureDiagnosticsTests(unittest.TestCase):

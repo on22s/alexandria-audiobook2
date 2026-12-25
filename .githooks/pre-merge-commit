@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Git does not run pre-commit for a merge without conflicts, so an old branch
+# could bring a private file back. post-merge rebuilds the derived files.
+set -e
+unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
+ROOT="$(git rev-parse --show-toplevel)"
+if [ -f "$ROOT/tools/check_staged_source_text.sh" ]; then
+  exec "$ROOT/tools/check_staged_source_text.sh" "$ROOT"
+fi

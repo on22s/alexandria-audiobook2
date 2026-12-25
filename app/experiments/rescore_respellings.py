@@ -40,6 +40,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils import atomic_json_write                         # noqa: E402
 from experiments.measure_respellings import score_recovery  # noqa: E402
+from experiments.private_data_guard import (                # noqa: E402
+    ensure_private_output_path, require_private_json,
+)
 
 
 def rescore_row(row):
@@ -116,9 +119,12 @@ def main():
     ap.add_argument("--out", required=True, help="where to write the rescored copy")
     ap.add_argument("--near-miss-floor", type=float, default=0.5)
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
-    with open(args.artifact, encoding="utf-8") as handle:
-        document = json.load(handle)
+    document = require_private_json(
+        args.artifact, require_list_key="results",
+        label="respelling result artifact",
+    )
 
     # WHAT WAS READ, AND WHETHER IT WAS FINISHED. Rescoring a run that was cut
     # short produces a rate over a biased subset - terms arrive in book-count

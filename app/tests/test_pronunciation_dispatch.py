@@ -20,7 +20,7 @@ from tests.test_support import apply_test_module_providers
 class PronunciationDispatchTests(unittest.TestCase):
     def test_all_native_single_direct_and_batch_paths_match_preview(self):
         for source, rules, expected in (
-                ('Reinhard arrives.', {'Reinhard': 'Rine-hard', 'Rine': 'Reen'}, 'Rine-hard arrives.'),
+                ('Tervalin arrives.', {'Tervalin': 'Rine-hard', 'Rine': 'Reen'}, 'Rine-hard arrives.'),
                 ('Ann arrives.', {'Ann': 'Ann Ann'}, 'Ann Ann arrives.')):
             for kind in ('custom', 'clone', 'lora', 'design', 'ensemble'):
                 lazy_name = 'tests._pronunciation_dispatch_lazy_provider'
