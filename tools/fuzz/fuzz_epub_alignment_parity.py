@@ -22,6 +22,7 @@ from _common import (
     PARITY_INSTRUMENT_MODULES,
     configure_sys_path,
     default_fuzz_argv,
+    disarm_alarm_on_crash,
     is_expected_epub_extract_value_error,
     is_expected_load_epub_value_error,
     is_expected_missing_member_key_error,
@@ -251,7 +252,7 @@ def main() -> None:
         _SCRATCH_EPUB = Path(_SCRATCH_DIR) / "parity.epub"
         print(f"aa2-fuzz: parity scratch EPUB under {_SCRATCH_DIR} "
               "(remove it when done)", file=sys.stderr)
-    atheris.Setup(argv, test_one_input)
+    atheris.Setup(argv, disarm_alarm_on_crash(test_one_input))
     atheris.Fuzz()
 
 

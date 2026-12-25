@@ -25,6 +25,7 @@ from benchmark_worker_protocol import (get_benchmark_worker_result,
 from benchmark_core import (get_benchmark_llm_config, get_thunder_worker_base_url,
                             get_thunder_worker_profile, load_resumable_benchmark_report,
                             save_benchmark_report)
+from benchmark_environment import validate_local_python
 from benchmark_fixtures import _hash_entries, get_normalized_source_chunks
 from benchmark_validation import (validate_persona_speakers, get_benchmark_file_path,
                                   get_benchmark_directory_path, get_adapter_artifact_path,
@@ -674,9 +675,12 @@ def run_lora_training_benchmark(manifest, environment, report_path, state,
 def _run_preparer_worker(fixture, target, settings, root_dir, ssh_alias):
     worker_fixture = copy.deepcopy(fixture)
     if target == "local":
-        python_executable = settings.get("local_python")
-        if not python_executable:
-            raise ValueError("local preparer benchmark requires local_python")
+        python_executable = validate_local_python(
+            settings.get("local_python"),
+            root_dir=root_dir,
+            required=True,
+            missing_message="local preparer benchmark requires local_python",
+        )
         worker_fixture["root_dir"] = root_dir
         preparer_script = os.path.join(root_dir, "alexandria_preparer_rocm_compatible.py")
         worker_script = os.path.join(root_dir, "app", "preparer_benchmark.py")
@@ -720,9 +724,12 @@ def _run_dedup_worker(fixture, target, settings, root_dir, ssh_alias):
     try:
         worker_fixture = copy.deepcopy(fixture)
         if target == "local":
-            python_executable = settings.get("local_python")
-            if not python_executable:
-                raise ValueError("local dedup benchmark requires local_python")
+            python_executable = validate_local_python(
+                settings.get("local_python"),
+                root_dir=root_dir,
+                required=True,
+                missing_message="local dedup benchmark requires local_python",
+            )
             worker_fixture["root_dir"] = root_dir
             analysis_script = get_voice_lab_script_path(root_dir, "voice_analysis.py")
             worker_script = os.path.join(root_dir, "app", "dedup_benchmark.py")
@@ -775,7 +782,12 @@ def run_dedup_benchmark(manifest, environment, report_path, state,
 def _run_profiling_worker(fixture, target, settings, root_dir, ssh_alias):
     zip_path = os.path.join(root_dir, fixture["zip_path"])
     if target == "local":
-        python_executable = settings.get("local_python")
+        python_executable = validate_local_python(
+            settings.get("local_python"),
+            root_dir=root_dir,
+            required=True,
+            missing_message="profiling benchmark requires a Python executable",
+        )
         worker_root = root_dir
         worker_zip = zip_path
         model_path = os.path.join(root_dir, fixture["model_path"])
@@ -825,7 +837,10 @@ def _run_naming_worker(fixture, target, settings, root_dir, ssh_alias):
     if _hash_entries({"entries": fixture["entries"]}) != fixture.get("sha256"):
         raise ValueError(f"fixture {fixture.get('id')} hash changed")
     if target == "local":
-        python_executable = settings.get("local_python") or sys.executable
+        python_executable = validate_local_python(
+            settings.get("local_python"),
+            root_dir=root_dir,
+        )
         script = get_voice_lab_script_path(root_dir, "name_voices.py")
         worker = os.path.join(root_dir, "app", "naming_benchmark.py")
     else:
@@ -1026,7 +1041,10 @@ def _validate_export_fixture(fixture, root_dir):
 def _run_export_worker(stage, fixture, target, settings, root_dir, ssh_alias):
     _validate_export_fixture(fixture, root_dir)
     if target == "local":
-        python_executable = settings.get("local_python") or sys.executable
+        python_executable = validate_local_python(
+            settings.get("local_python"),
+            root_dir=root_dir,
+        )
         source_root = root_dir
         worker = os.path.join(root_dir, "app", "export_benchmark.py")
     else:
@@ -1067,7 +1085,10 @@ def _run_dataset_builder_worker(fixture, target, settings, root_dir, ssh_alias,
     if _hash_entries(content) != fixture.get("sha256"):
         raise ValueError(f"fixture {fixture.get('id')} hash changed")
     if target == "local":
-        python_executable = settings.get("local_python") or sys.executable
+        python_executable = validate_local_python(
+            settings.get("local_python"),
+            root_dir=root_dir,
+        )
         worker = os.path.join(root_dir, "app", "dataset_builder_benchmark.py")
     else:
         remote_root = settings.get("remote_root")

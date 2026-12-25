@@ -50,6 +50,7 @@ class ChapterExportContract2102Tests(unittest.TestCase):
         for entry in state.values():
             entry['running'] = False
         with ExitStack() as stack:
+            stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
             stack.enter_context(patch.object(core, 'process_state', state))
             stack.enter_context(patch.object(editor_module, 'process_state', state))
             stack.enter_context(patch.object(core, '_gpu_leases', {}))

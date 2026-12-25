@@ -11,6 +11,7 @@ import wave
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import core
 from routers import dataset_builder as routes
 
 
@@ -50,6 +51,7 @@ class DatasetPreviewCleanupTests(unittest.TestCase):
                     worker(resolved, definitions)
                 finally:
                     release(name, token)
+            stack.enter_context(patch.object(core, 'DATA_DIR', directory))
             for name, value in (('DATASET_BUILDER_DIR', str(work.parent)), ('process_state', states),
                     ('check_global_gpu_lock', lambda name: None), ('claim_gpu_task', claim),
                     ('reserve_background_task', claim), ('release_gpu_task_claim', release),
