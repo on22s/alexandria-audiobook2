@@ -727,6 +727,20 @@ class CountsOnlyReaderFailFastTests(unittest.TestCase):
                 with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
                     mr.main()
 
+            # --only-failed pointing at a non-summary artifact with empty results also fails fast.
+            empty_prior = root / "empty_prior.json"
+            empty_prior.write_text('{"results": []}\n', encoding="utf-8")
+            argv_empty = [
+                "measure_respellings.py",
+                "--candidates", str(candidates),
+                "--only-failed", str(empty_prior),
+                "--out", str(out),
+            ]
+            with patch.object(sys, "argv", argv_empty), \
+                 patch("experiments.asr_backends.to_reading", return_value="keke"):
+                with self.assertRaisesRegex(PrivateInputUnavailableError, "non-empty 'results'"):
+                    mr.main()
+
             # --term-books pointing at checked-in counts-only shipped_book_lexicon_coverage.json
             term_books_path = REPO / "ab_test_runtime/experiments/shipped_book_lexicon_coverage.json"
             argv_tb = [

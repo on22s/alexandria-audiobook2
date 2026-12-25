@@ -1051,26 +1051,17 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-24T20:35:35",
+  "written": "2026-12-24T20:41:03",
   "host": "mitch-linux",
   "git": {
-   "commit": "5a992f8b874a0797c8842bd835b5713319dd0ff3",
+   "commit": "0421008b9a4277e3be2f1c86c0d1c129c5d7590e",
    "branch": "fix/tracked-source-text",
    "dirty": true,
-   "source_state": "dirty:652f0c4115e1",
+   "source_state": "dirty:eb35edabc80a",
    "source_state_detail": null,
    "modified_tracked_files": [
-    "M  app/experiments/adapter_listening.py",
-    "M  app/experiments/measure_respellings.py",
-    "M  app/experiments/pitch_profile_matrix.py",
-    "M  app/experiments/respelling_completion.py",
-    "M  app/experiments/retrain_honest.py",
-    "M  app/experiments/second_rater_package.py",
-    "M  app/experiments/serving_results.py",
-    "M  app/experiments/shipped_book_lexicon_coverage.py",
     "M  app/tests/test_tracked_source_text_gate.py",
-    "M  run_stage4_checkpoint.py",
-    "M  run_stage7_pitch.py"
+    "M  app/tests/windows_only_skip_baseline.txt"
    ],
    "untracked_harness_files": null,
    "harness_sha256": "9489ee81aeef510010966fa7b7fed9443ecb623ad67b1fc09f2f6a5a2124402d",
