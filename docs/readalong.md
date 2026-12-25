@@ -474,7 +474,7 @@ semantic sentence.
   Legacy 7-key and v2 receipts keep existing semantics; arbitrary
   extra receipt keys are rejected.
 - **Install (isolated, explicit).** The main app keeps its pins
-  (transformers 4.57.3); nothing downloads during a build. To enable
+  (see `app/requirements.txt`); nothing downloads during a build. To enable
   Qwen: create a Python 3.12 venv (`qwen-env/`), install per-platform
   torch, then `pip install -r app/requirements-qwen.txt`, then
   `pip install --no-deps qwen-asr==0.0.6`, then

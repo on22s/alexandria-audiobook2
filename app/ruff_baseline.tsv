@@ -1135,7 +1135,6 @@ app/tests/test_voices_regressions.py	B007	6baca3471926d649	Retain the existing l
 app/tests/test_voices_regressions.py	B023	bde5fa42368035e6	Keep loop closure binding pending a lifetime review.
 app/tests/test_voices_regressions.py	B905	17394c02b6f4eb47	Preserve zip truncation until input lengths are checked.
 app/tests/test_whisper_cpp_duration_timeout.py	B023	1e047293731d95b9 91dc71a2cbe563e0 4f98c76f59bc9f51 83416faeaa82738a c8488e87634f0761 0c066bfd74ee3723 288577e1a5600464	Keep loop closure binding pending a lifetime review.
-app/tests/test_whisper_download_stream.py	B023	90cc99a28e3756d0 a2b4915be9bbbe42 a2b4915be9bbbe42	Keep loop closure binding pending a lifetime review.
 app/tests/test_whisper_install_recovery.py	B023	39ee6e0c8e863839	Keep loop closure binding pending a lifetime review.
 app/tests/test_windows_cleanup_escalation.py	B905	e3bbdb146d662191	Preserve zip truncation until input lengths are checked.
 app/tests/test_windows_export_qualification.py	B023	3a314f186cb9eae0 3a314f186cb9eae0 92f3991ec21740fb 3957c71d0f6d2982 7c492bdc4d249f00 3fb5ddc4fad63c31 cdd87ce53408d306	Keep loop closure binding pending a lifetime review.

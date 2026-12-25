@@ -52,6 +52,16 @@ class LocalAggregationTests(unittest.TestCase):
                 self.local.run_local_unit_tests(APP.parent, workers=2)
         start.assert_not_called()
 
+    def test_a_test_dependency_for_another_python_is_not_missed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'reqs.txt').write_text(
+                'packaging==0; python_version < "3"  # Old.\n'
+                f'uv==0; python_version >= "{sys.version_info[0]}"\n', encoding='utf-8')
+            with patch.object(self.local, 'UNIT_TEST_REQUIREMENTS', (('reqs.txt', ()),)), \
+                 patch.object(self.local, '__file__', str(Path(tmp, 'local_unit_shards.py'))), \
+                 patch.object(self.local.metadata, 'version', return_value='1'):
+                self.assertEqual(['uv==0 (installed: 1)'], self.local.get_unit_test_dependency_errors())
+
     def test_wrong_test_dependency_version_is_refused(self):
         with patch.object(self.local.metadata, 'version', return_value='0.0.0'):
             errors = self.local.get_unit_test_dependency_errors()
@@ -71,12 +81,19 @@ class LocalAggregationTests(unittest.TestCase):
                      patch.object(self.local.metadata, 'version', return_value='0.0.0'):
                     errors = self.local.get_unit_test_dependency_errors()
                     self.assertEqual([f'soupsieve=={expected} (installed: 0.0.0)'], errors)
-        # pip compares python_version as "3.14": "3" and "3.11.5" would need other rules than a comparison of numbers.
-        for marker in ('os_name == "posix"', 'python_version > "3"', 'python_version >= "3.11.5"',
-                       'python_version >= "3.11" and python_version < "3.14"'):
+        # PEP 508 compound markers evaluate via packaging.markers.Marker, and invalid syntax fails loud.
+        compound = 'soupsieve==4.1.6; python_version >= "3.11" and python_version < "3.14"\n'
+        for version_info, active in (((3, 10, 20), False), ((3, 12, 0), True), ((3, 14, 8), False)):
+            with self.subTest(compound=version_info), \
+                 patch.object(Path, 'read_text', side_effect=[compound, '']), \
+                 patch.object(self.local, 'sys', SimpleNamespace(version_info=version_info)), \
+                 patch.object(self.local.metadata, 'version', return_value='0.0.0'):
+                expected_errors = ['soupsieve==4.1.6 (installed: 0.0.0)'] if active else []
+                self.assertEqual(expected_errors, self.local.get_unit_test_dependency_errors())
+        for marker in ('python_version ??? "3.11"', 'not a valid marker'):
             with self.subTest(marker=marker), \
                  patch.object(Path, 'read_text', side_effect=[f'soupsieve==2.10; {marker}\n', '']), \
-                 self.assertRaisesRegex(ValueError, 'Unsupported unit test dependency marker'):
+                 self.assertRaises(ValueError):
                 self.local.get_unit_test_dependency_errors()
 
     def test_windows_environment_keeps_hidden_drive_state_and_clears_git_routing(self):

@@ -27,7 +27,6 @@ from synthesis_recovery_identity import get_recovery_digest
 from tests import hypothesis_profile
 from tests.property_rules_pools import (
     every_kind,
-    known_bug,
     FIRST_NAMES,
     FULL_NAMES,
     REPORTING_VERBS,
@@ -427,22 +426,17 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
             self.assertEqual(text, cleaned)
             self.assertEqual([], hints)
 
-    @known_bug('True is not false')  # Open bug #3935: spaced repeated music notes keep inner ♪ in spoken text
     @given(WORD_ST, MUSIC_ST, MUSIC_ST)
     @example("harbor", "♪", "♪")
     def test_r01_spaced_repeated_music_notes_stripped_issue_3935(self, word, m1, m2):
         """If this breaks, spaced repeated music notes leave raw note glyphs inside a sung line (#3935).
 
-        Promise: app/speech_policy.py (`extract_delivery_cues`).
+        Promise: app/project.py (`group_into_chunks`); app/speech_policy.py (`get_inline_sign_text`, `extract_delivery_cues`).
         """
         text = f"{m1} {m1} {word} {m2} {m2}"
-        cleaned, hints = sp.extract_delivery_cues(text)
-        self.assertIn("Sung rather than spoken.", hints)
-        self.assertFalse(cleaned.startswith(TEST_MUSIC_CHARS))
-        self.assertFalse(cleaned.endswith(TEST_MUSIC_CHARS))
-        cleaned2, hints2 = sp.extract_delivery_cues(cleaned)
-        self.assertEqual(cleaned, cleaned2)
-        self.assertEqual([], hints2)
+        for line, hint in ((text, "Sung rather than spoken."), (word, "")):
+            chunk, = project.group_into_chunks([{"speaker": "NARRATOR", "text": line, "instruct": ""}])
+            self.assertEqual((word, hint), (chunk["text"], chunk["instruct"]))
 
     @every_kind(bracket_cases, BRACKET_KINDS)
     def test_r02_split_bracketed_spans_keeps_words_and_strips_brackets(self, case):
@@ -487,19 +481,18 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
         self.assertEqual(out, out2)
         self.assertEqual(0, count2)
 
-    @known_bug('1 != 0')  # Open bug #3934: BMP star/heart emoji runs (⭐, ❤) are not folded to scene breaks
     @given(WORD_ST, WORD_ST, BMP_BUG_EMOJI_ST, st.integers(2, 4))
     @example("harbor", "lantern", "⭐", 3)
     def test_r03_bmp_emoji_divider_runs_folded_issue_3934(self, w1, w2, emoji, count_n):
         """If this breaks, a row of ⭐ or ❤ gives no scene-break pause and stays in spoken text (#3934).
 
-        Promise: app/speech_policy.py (`strip_emoji_dividers`).
+        Promise: app/project.py (`group_into_chunks`); app/speech_policy.py (`get_inline_sign_text`).
         """
-        text = f"{w1} {emoji * count_n} {w2}"
-        out, count = sp.strip_emoji_dividers(text)
-        self.assertEqual([w1, w2], _extract_words(out))
-        self.assertEqual(1, count)
-        self.assertIn("\u25a0", out)
+        before, after = f"The {w1} left.", f"The {w2} stayed."
+        for space in ("\n", " "):
+            text = f"{before}{space}{emoji * count_n}{space}{after}"
+            chunks = project.group_into_chunks([{"speaker": "NARRATOR", "text": text, "instruct": ""}])
+            self.assertEqual([(before, 1000), (after, None)], [(c["text"], c.get("pause_after")) for c in chunks])
 
     @every_kind(sign_cases, SIGN_KINDS)
     def test_r04_inline_signs_and_scene_breaks_keep_letters_and_punctuation(self, case):
@@ -525,7 +518,6 @@ class SpeechPolicyAndTextRuleTests(unittest.TestCase):
             self.assertNotIn(marker, folded)
             self.assertIn("—", inlined)
 
-    @known_bug('star')  # Open bug #3877 (fixed on fix/spoken-signs): the voice reads the sign of a divider
     @given(DASH_SIGN_ST, st.sampled_from(["☆", "★"]))
     @example("―", "☆")
     def test_r04_star_in_a_divider_is_silent_issue_3877(self, dash, star):

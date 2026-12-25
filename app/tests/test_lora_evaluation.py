@@ -8,7 +8,7 @@ from unittest.mock import call, patch
 
 import numpy as np
 import soundfile as sf
-from tests.test_support import (SyntheticEvaluationEngine, write_test_adapter,
+from tests.test_support import (SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_adapter,
                                write_test_serving_adapter)
 
 
@@ -273,7 +273,7 @@ class EvaluationCacheShapeTests(unittest.TestCase):
                 speaker = ModuleType('speechbrain.inference.speaker')
                 speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(
                     return_value=SimpleNamespace(eval=Mock())))
-                modules = {'torch': ModuleType('torch'), 'speechbrain': package,
+                modules = {**get_speechbrain_fetching_modules(), 'torch': ModuleType('torch'), 'speechbrain': package,
                            'speechbrain.inference': inference,
                            'speechbrain.inference.speaker': speaker}
                 argv = ['evaluate_lora.py', '--manifest', str(manifest),
@@ -367,7 +367,7 @@ class EvaluationCacheShapeTests(unittest.TestCase):
             inference = ModuleType('speechbrain.inference'); inference.__path__ = []
             speaker = ModuleType('speechbrain.inference.speaker')
             speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(return_value=SimpleNamespace(eval=Mock())))
-            modules = {'torch': ModuleType('torch'), 'speechbrain':package,
+            modules = {**get_speechbrain_fetching_modules(), 'torch': ModuleType('torch'), 'speechbrain':package,
                        'speechbrain.inference':inference,
                        'speechbrain.inference.speaker':speaker}
             argv = ['evaluate_lora.py', '--manifest', str(manifest), '--models-dir', str(root),
@@ -595,7 +595,7 @@ class EvaluationCleanupResumeTests(unittest.TestCase):
             speaker = ModuleType("speechbrain.inference.speaker")
             speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(
                 return_value=SimpleNamespace(eval=Mock())))
-            modules = {"torch": ModuleType("torch"), "speechbrain": package,
+            modules = {**get_speechbrain_fetching_modules(), "torch": ModuleType("torch"), "speechbrain": package,
                 "speechbrain.inference": inference, "speechbrain.inference.speaker": speaker}
             argv = ["evaluate_lora.py", "--manifest", str(manifest), "--models-dir", str(root),
                 "--config", str(config), "--device", "cpu"]
