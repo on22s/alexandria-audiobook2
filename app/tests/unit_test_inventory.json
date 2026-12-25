@@ -23461,6 +23461,17 @@
     , "tests.test_stage_gpu_reclamation.StageGpuReclamationTests.test_unowned_capacity_check_is_refused"
     , "tests.test_stage_gpu_reclamation.StageGpuReclamationTests.test_wrapper_death_during_reclamation_retains_lease_until_cleanup"
   ]
+  , "test_start_js_handlers": [
+    "tests.test_start_js_handlers.StartJsHandlersTests.test_ansi_codes_around_or_after_url_are_never_captured"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_early_url_followed_by_startup_failure_always_breaks"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_healthy_startup_and_unsupported_python_notice_never_break"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_pty_chunk_split_port_waits_for_complete_port"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_python_and_server_startup_failures_trigger_break"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_real_uvicorn_colored_and_plain_bind_and_conflict"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_silent_crash_stops_without_setting_template_or_empty_url"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_split_port_with_or_without_ansi_always_captures_full_clean_url"
+    , "tests.test_start_js_handlers.StartJsHandlersTests.test_valid_ipv4_ipv6_localhost_and_wildcard_urls_capture_cleanly"
+  ]
   , "test_start_llm_model_profile": [
     "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_prerequisite_failure_returns_before_server_and_config_write"
     , "tests.test_start_llm_model_profile.StartLlmModelProfileTests.test_selected_models_replace_stale_local_profile_and_mirror"
