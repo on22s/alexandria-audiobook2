@@ -679,10 +679,6 @@ html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):d
     cursor: not-allowed;
 }
 html[data-theme^="pc98"] .voice-review-toggle input[type="checkbox"] {
-    width: 44px;
-    height: 44px;
-    flex: 0 0 44px;
-    background-size: 24px 24px;
     accent-color: auto;
 }
 html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .toast-header) .voice-review-toggle input:checked {
