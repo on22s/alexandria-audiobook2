@@ -32,6 +32,13 @@ def _reject_nonfinite_json_constant(constant):
     raise ValueError(f"Non-finite JSON constant is not allowed: {constant}")
 
 
+def _parse_finite_json_float(raw):
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON float is not allowed: {raw}")
+    return value
+
+
 def _ensure_json_depth(value, limit=MAX_JSON_DEPTH):
     """Reject container nesting deeper than ``limit`` without Python recursion."""
     frames = [iter((value,))]
@@ -55,8 +62,10 @@ def _ensure_json_depth(value, limit=MAX_JSON_DEPTH):
 def _load_json_handle(handle, *, limit=MAX_JSON_DEPTH, reject_nonfinite=True):
     """Load JSON from an open stream with depth and optional non-finite guards."""
     parse_constant = _reject_nonfinite_json_constant if reject_nonfinite else None
+    parse_float = _parse_finite_json_float if reject_nonfinite else None
     try:
-        value = json.load(handle, parse_constant=parse_constant)
+        value = json.load(
+            handle, parse_constant=parse_constant, parse_float=parse_float)
     except RecursionError as exc:
         raise ValueError(f"JSON nesting exceeds maximum depth ({limit})") from exc
     _ensure_json_depth(value, limit=limit)
@@ -123,17 +132,17 @@ def _get_repeat_score_rows(document):
         if not isinstance(row, dict):
             continue
         artifact = row.get("artifact")
-        if artifact is not None and not isinstance(artifact, str):
+        if not isinstance(artifact, str) or not artifact:
             continue
         experiment = row.get("experiment")
         if experiment is not None and not isinstance(experiment, str):
             continue
-        if experiment and (
-                any(field not in row for field in _REPEAT_MARKDOWN_FIELDS)
-                or not isinstance(row.get("book"), str)
-                or not isinstance(row.get("arm"), str)):
-            continue
-        if row.get("note") and not isinstance(artifact, str):
+        if experiment:
+            if (any(field not in row for field in _REPEAT_MARKDOWN_FIELDS)
+                    or not isinstance(row.get("book"), str)
+                    or not isinstance(row.get("arm"), str)):
+                continue
+        elif not row.get("note"):
             continue
         valid.append(row)
     return valid

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile
 from tests.test_pipeline_repeat_scoring import get_fixture as get_repeat_fixture
@@ -183,6 +183,9 @@ class AuditMapAndLoaderSafetyTests(unittest.TestCase):
                 ("nan.json", '{"artifacts": [], "score": NaN}'),
                 ("inf.json", '{"artifacts": [], "score": Infinity}'),
                 ("ninf.json", '{"artifacts": [], "score": -Infinity}'),
+                ("exp_inf.json", '{"artifacts": [], "score": 1e309}'),
+                ("exp_ninf.json", '{"artifacts": [], "score": -1e309}'),
+                ("seed_exp_inf.json", '{"artifacts": [{"artifact": "a.json", "classification": "exploratory", "seed": 1e309}]}'),
                 ("malformed.json", "{not-json"),
             ]
             with patch.object(collector, "AUDIT", str(audit_dir)):
@@ -198,6 +201,13 @@ class AuditMapAndLoaderSafetyTests(unittest.TestCase):
                 (audit_dir / "ok_100.json").write_text(ok_depth_100, encoding="utf-8")
                 loaded = collector._load_audit("ok_100.json")
                 self.assertEqual([], loaded["artifacts"])
+
+                # Underflow to finite 0.0 remains valid.
+                (audit_dir / "ok_underflow.json").write_text(
+                    '{"artifacts": [], "tiny": 1e-400}', encoding="utf-8"
+                )
+                underflow = collector._load_audit("ok_underflow.json")
+                self.assertEqual(0.0, underflow["tiny"])
 
     def test_main_rejects_corrupt_audit_snapshots_and_preserves_existing_indexes(self):
         bad_payloads = [
@@ -275,8 +285,15 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
             ("row_note_without_artifact", '{"rows": [{"note": "orphan"}]}'),
             ("deep_101", '{"rows": ' + _nested_json_text(100, kind="list") + "}"),
             ("deep_1200", _nested_json_text(1200, kind="list")),
+            ("empty_row", '{"rows": [{}]}'),
+            ("artifact_only", '{"rows": [{"artifact": "ghost.json"}]}'),
+            ("empty_artifact_note", '{"rows": [{"artifact": "", "note": "orphan"}]}'),
+            ("null_artifact_exp", json.dumps({"rows": [{**_valid_repeat_row(), "artifact": None}]})),
+            ("empty_artifact_exp", json.dumps({"rows": [{**_valid_repeat_row(), "artifact": ""}]})),
             ("nan_value", '{"rows": [{"artifact": "r.json", "accuracy_pct": NaN}]}'),
             ("inf_value", '{"rows": [{"artifact": "r.json", "accuracy_pct": Infinity}]}'),
+            ("exp_inf_value", json.dumps({"rows": [_valid_repeat_row()]}).replace("50.0", "1e309")),
+            ("neg_exp_inf_value", json.dumps({"rows": [{**_valid_repeat_row(), "elapsed_s": "__NEG__"}]}).replace('"__NEG__"', "-1e309")),
         ]
         for label, payload in malformed_payloads:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
@@ -298,16 +315,22 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
             root = Path(tmp)
             audit, experiments, repeats = _setup_minimal_repo(root)
             valid_row = _valid_repeat_row()
-            mixed = {"source": "fixture", "rows": [valid_row, 123, "bad", {"artifact": 99}]}
+            note_row = {"artifact": "skipped_repeat.json", "note": "repeat skipped"}
+            mixed = {
+                "source": "fixture",
+                "rows": [valid_row, note_row, 123, "bad", {"artifact": 99}, {}, {"artifact": "ghost.json"}],
+            }
             (repeats / "repeat_scores.json").write_text(json.dumps(mixed), encoding="utf-8")
             rc = _run_collector_main(root, audit, experiments, [])
             self.assertEqual(0, rc)
             with (root / "results_index.csv").open(encoding="utf-8") as handle:
-                rows = list(csv.DictReader(handle))
-            self.assertEqual(1, len(rows))
-            self.assertEqual(valid_row["artifact"], rows[0]["artifact"])
-            self.assertEqual("50.0", rows[0]["accuracy_pct"])
-            self.assertIn("## pipeline_repeat", (root / "RESULTS_INDEX.md").read_text(encoding="utf-8"))
+                by_name = {row["artifact"]: row for row in csv.DictReader(handle)}
+            self.assertEqual({valid_row["artifact"], "skipped_repeat.json"}, set(by_name))
+            self.assertEqual("50.0", by_name[valid_row["artifact"]]["accuracy_pct"])
+            self.assertEqual("repeat skipped", by_name["skipped_repeat.json"]["note"])
+            md = (root / "RESULTS_INDEX.md").read_text(encoding="utf-8")
+            self.assertIn("## pipeline_repeat", md)
+            self.assertIn("`skipped_repeat.json`", md)
 
     def test_main_marks_deep_experiment_artifacts_unreadable_and_preserves_valid_and_inf_finished(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -329,13 +352,21 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
             inf_payload["meta"]["finished"] = float("inf")
             inf_finished.write_text(json.dumps(inf_payload), encoding="utf-8")
 
+            overflow_finished = experiments / "overflow_finished.json"
+            overflow_payload = _valid_artifact_payload()
+            overflow_payload["meta"]["finished"] = "__OVERFLOW__"
+            overflow_finished.write_text(
+                json.dumps(overflow_payload).replace('"__OVERFLOW__"', "1e309"),
+                encoding="utf-8",
+            )
+
             deep_files = {
                 "deep_101_list.json": _nested_json_text(101, kind="list"),
                 "deep_101_dict.json": _nested_json_text(101, kind="dict"),
                 "deep_1200_list.json": _nested_json_text(1200, kind="list"),
                 "deep_1200_dict.json": _nested_json_text(1200, kind="dict"),
             }
-            paths = [str(valid), str(ok_100), str(inf_finished)]
+            paths = [str(valid), str(ok_100), str(inf_finished), str(overflow_finished)]
             for name, raw in deep_files.items():
                 p = experiments / name
                 p.write_text(raw, encoding="utf-8")
@@ -350,6 +381,8 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
             self.assertEqual("100.0", by_name["ok_100.json"]["accuracy_pct"])
             self.assertEqual("1", by_name["inf_finished.json"]["correct"])
             self.assertIn("Malformed finished timestamp", by_name["inf_finished.json"]["note"])
+            self.assertEqual("1", by_name["overflow_finished.json"]["correct"])
+            self.assertIn("Malformed finished timestamp", by_name["overflow_finished.json"]["note"])
             for name in deep_files:
                 self.assertTrue(
                     by_name[name]["note"].startswith("UNREADABLE:"),
@@ -375,6 +408,8 @@ class RepeatScoresAndArtifactJsonSafetyTests(unittest.TestCase):
                 ("deep_1200", _nested_json_text(1200, kind="list")),
                 ("deep_101", _nested_json_text(101, kind="dict")),
                 ("nan", '{"rows": [{"artifact": "run1.json.threepass_checkpoint.json", "n": NaN}]}'),
+                ("exp_inf", '{"rows": [{"artifact": "run1.json.threepass_checkpoint.json", "n": 1e309}]}'),
+                ("neg_exp_inf", '{"rows": [{"artifact": "run1.json.threepass_checkpoint.json", "n": -1e309}]}'),
                 ("list", "[]"),
                 ("int", "123"),
                 ("bool", "true"),
@@ -481,6 +516,7 @@ class WriteIndexAtomicDurabilityTests(unittest.TestCase):
                     return self._wrapped.__exit__(exc_type, exc, tb)
 
             def spy_fdopen(fd, *args, **kwargs):
+                self.assertEqual("", kwargs.get("newline"))
                 return TrackingHandle(real_fdopen(fd, *args, **kwargs))
 
             def spy_fsync(fd):
@@ -507,6 +543,7 @@ class WriteIndexAtomicDurabilityTests(unittest.TestCase):
             with patch.object(collector.os, "fdopen", side_effect=spy_fdopen), \
                  patch.object(collector.os, "fsync", side_effect=spy_fsync), \
                  patch.object(collector.os, "replace", side_effect=spy_replace), \
+                 patch.object(collector.os, "unlink", side_effect=AssertionError("unlink must not run after replace")), \
                  patch.object(collector.os, "open", side_effect=spy_open), \
                  patch.object(collector.os, "close", side_effect=spy_close):
                 collector.write_index_atomic(str(target), "line1\nline2\n")
@@ -657,6 +694,15 @@ class WriteIndexAtomicDurabilityTests(unittest.TestCase):
             self.assertEqual(b"original\n", target.read_bytes())
             self.assertEqual([], list(Path(tmp).glob(".tmp-*")))
 
+            closed_fds.clear()
+            with patch.object(collector.os, "fdopen", side_effect=ValueError("fdopen value boom")), \
+                 patch.object(collector.os, "close", side_effect=spy_close):
+                with self.assertRaisesRegex(ValueError, "fdopen value boom"):
+                    collector.write_index_atomic(str(target), "new\n")
+            self.assertEqual(1, len(closed_fds))
+            self.assertEqual(b"original\n", target.read_bytes())
+            self.assertEqual([], list(Path(tmp).glob(".tmp-*")))
+
         # 2. File os.fsync failure aborts before replace, cleans temp file, preserves target.
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "keep.csv"
@@ -739,6 +785,8 @@ class CollectResultsPropertyTests(unittest.TestCase):
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
     @given(document=_ARBITRARY_JSON)
+    @example(document=[])
+    @example(document={"artifacts": [{"artifact": "a.json", "classification": "exploratory", "seed": 0}]})
     def test_property_get_audit_maps_only_returns_maps_or_raises_value_error(self, document):
         try:
             statuses, seeds = collector.get_audit_maps(document)
@@ -754,21 +802,34 @@ class CollectResultsPropertyTests(unittest.TestCase):
             self.assertTrue(value)
 
     @given(document=_ARBITRARY_JSON)
+    @example(document=[])
+    @example(document={"rows": [{}]})
+    @example(document={"rows": [{"artifact": "", "note": "orphan"}]})
     def test_property_repeat_score_rows_returns_safe_dict_rows_for_any_json(self, document):
         rows = collector._get_repeat_score_rows(document)
         self.assertIsInstance(rows, list)
         for row in rows:
             self.assertIsInstance(row, dict)
             artifact = row.get("artifact")
-            self.assertTrue(artifact is None or isinstance(artifact, str))
+            self.assertIsInstance(artifact, str)
+            self.assertTrue(artifact)
             experiment = row.get("experiment")
             self.assertTrue(experiment is None or isinstance(experiment, str))
+            if experiment:
+                for field in collector._REPEAT_MARKDOWN_FIELDS:
+                    self.assertIn(field, row)
+                self.assertIsInstance(row.get("book"), str)
+                self.assertIsInstance(row.get("arm"), str)
+            else:
+                self.assertTrue(row.get("note"))
 
     @given(
         depth=st.integers(min_value=0, max_value=25),
         limit=st.integers(min_value=1, max_value=20),
         kind=st.sampled_from(("list", "dict", "mixed")),
     )
+    @example(depth=20, limit=20, kind="dict")
+    @example(depth=21, limit=20, kind="dict")
     def test_property_json_depth_guard_enforces_exact_boundary(self, depth, limit, kind):
         raw = _nested_json_text(depth, kind=kind)
         if depth <= limit:
@@ -785,6 +846,7 @@ class CollectResultsPropertyTests(unittest.TestCase):
             max_size=200,
         )
     )
+    @example(text="a\nb\n")
     def test_property_write_index_atomic_preserves_exact_utf8_bytes_without_temp_leaks(self, text):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "prop_index.txt"
