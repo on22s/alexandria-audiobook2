@@ -208,6 +208,18 @@
     , "tests.test_adapter_provenance.CodeLineageTest.test_lineage_never_raises_when_git_is_absent"
     , "tests.test_adapter_provenance.CodeLineageTest.test_training_meta_records_the_commit"
   ]
+  , "test_adapter_publication_recovery": [
+    "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_corrupt_utf8_corrupt_json_deep_nesting_and_invalid_identity_fall_back_safely"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_descriptor_closes_when_read_raises_and_ignore_journal_still_skips"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_fifo_and_non_regular_entries_fall_back_without_blocking_or_leaking_fds"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_non_ascii_utf8_journal_succeeds_under_non_utf8_locale_and_subprocess"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_open_passes_nofollow_and_nonblock_and_tolerates_missing_windows_flags"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_size_bound_accepts_exact_limit_and_refuses_oversized_or_growing_files"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryCommandTests.test_symlink_static_and_toctou_swap_fall_back_without_leaking_paths"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryPropertyTests.test_property_arbitrary_bytes_never_crash_or_leak_local_paths"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryPropertyTests.test_property_oversized_journals_always_fall_back_without_path_leak"
+    , "tests.test_adapter_publication_recovery.CheckpointGenerationRecoveryPropertyTests.test_property_valid_utf8_adapter_names_recover_under_non_utf8_locale"
+  ]
   , "test_adapter_publication_sync": [
     "tests.test_adapter_publication_sync.AdapterTreeSyncTests.test_directory_flush_failure_propagates_without_changing_bytes"
     , "tests.test_adapter_publication_sync.AdapterTreeSyncTests.test_each_platform_uses_non_truncating_access_and_flushes_every_file"
