@@ -257,8 +257,15 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                     else:
                         self._assert_missing_entries(source)
                     self.doCleanups()
-            # The ideographic full stop is outside the allow list.
-            self._assert_missing_entries(f"雨が降った。 O{mark}Neil stayed.")
+            # #3398 allows Japanese narration with ideographic full stop when
+            # the apostrophe itself is allowed; corner quotes still refuse.
+            jp_source = f"雨が降った。 O{mark}Neil stayed."
+            if mark in script._SKIP_APOSTROPHES:
+                self._assert_saved_and_published(*self._failed_segment(jp_source), jp_source)
+            else:
+                self._assert_missing_entries(jp_source)
+            self.doCleanups()
+            self._assert_missing_entries(f"《雨が降った。》 O{mark}Neil stayed.")
             self.doCleanups()
 
     def test_skip_preserves_combining_marks_on_letters_next_to_apostrophes(self):
@@ -597,9 +604,10 @@ class SkipAllowListTests(unittest.TestCase):
         # must have a run of two or more letters. Hangul jamo always refuse.
         for source in ("I saw a cat.", "J. R. Smith waited.", "\u03bf \u03b4\u03c1\u03cc\u03bc\u03bf\u03c2.",
                        "\u0928\u0940\u0930\u093e \u0928\u0947 \u0926\u0947\u0916\u093e.",
+                       "\u732b\u304c\u6765\u305f",
                        "\u1401\u1403 \u1405\u1406.", unicodedata.normalize("NFD", "\ube44\uac00 \uadf8\ucce4\ub2e4."), "\uff2e\uff49\uff41 waited."):
             self.assertTrue(script._is_unmarked_skip_source(source), source)
-        for source in ("I.", "The sign said \u5c71 and nothing more.", "\u732b\u304c\u6765\u305f",
+        for source in ("I.", "The sign said \u5c71 and nothing more.", "Nia\u5c71 waited.",
                        "Nia\u0391 waited.", "Nia waited \u03b1.", "\u3131\u314f waited.",
                        "\u1173 waited.", "\uffa1 waited.", "Nia waited \U0001bc80\U0001bc80.",
                        "Nia waited \u4e00\u4e00 then left.",

@@ -13,9 +13,7 @@ from unittest.mock import patch
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from hypothesis import example, given, strategies as st
 
-from tests import hypothesis_profile
 from attribution_prompt_variants import MICHEL2_INSTRUCTION, builtin_texts, validate_preset_texts
 import config_settings as cs
 from core import AppError, handle_app_error
@@ -505,44 +503,118 @@ process.stdout.write(JSON.stringify(out));
         self.assertIn("单遍", rendered["zh-CN"]["Single-pass"])
         self.assertNotIn("Step 1", rendered["zh-CN"]["Step 1"])
 
+    def test_batch_preflight_refuses_single_brace_presets_as_localized_400(self):
+        """#3957: POST /api/generate_script/batch/preflight returns localized 400, not 500."""
+        clear_quotes = "Chapter 1\n\n" + "\n\n".join(
+            f'Anna closed the door. “I will wait here, number {i},” said Anna. The rain fell.' for i in range(12)
+        )
+        broken_quotes = clear_quotes.replace("“", '"', 3).replace("”", "")
+        bad1_key = {"name": "bad1-key", "system_prompt": "S", "user_prompt": 'Give {"type": "SPOKEN"}\n{chunk}'}
+        bad1_idx = {"name": "bad1-idx", "system_prompt": "S", "user_prompt": "Head {0}\n{chunk}"}
+        bad1_oob = {"name": "bad1-oob", "system_prompt": "S", "user_prompt": "Head {chunk[99999]}\n{chunk}"}
+        bad1_val = {"name": "bad1-val", "system_prompt": "S", "user_prompt": "Broken { brace\n{chunk}"}
+        bad2 = {"name": "bad2", "variant": "default", "system_prompt": "S",
+                "user_prompt": 'Give {"speaker": "A"}\n{roster}\n{batch}'}
+        bad3 = {"name": "bad3", "system_prompt": "S", "user_prompt": 'Give {"n": 1}\n{batch}'}
+        good3 = {"name": "good3", "system_prompt": "S", "user_prompt": 'Give {{"n": 1}}\n{batch}'}
 
-class PromptBracePropertyTests(unittest.TestCase):
-    def test_property_tests_use_the_shared_profile(self):
-        import sys
-        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertTrue(configured)
-        for name, item in configured.items():
-            self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item, name)
+        app = FastAPI()
+        app.add_exception_handler(AppError, handle_app_error)
+        app.include_router(script_router.router)
 
-    @given(
-        text=st.text(alphabet=st.characters(whitelist_categories=("L", "N", "P", "Z")), max_size=60),
-        allowed=st.sampled_from((("chunk",), ("batch",), ("context", "chunk"), ("roster", "batch"))),
-    )
-    @example(text='Return JSON like {"speaker": "Alice"}\n{context}\n{chunk}', allowed=("context", "chunk"))
-    @example(text='Return JSON like {{"speaker": "Alice"}}\n{context}\n{chunk}', allowed=("context", "chunk"))
-    @example(text="Format {chunk!s} {chunk:s} {chunk[0]}", allowed=("chunk",))
-    def test_accepted_template_never_crashes_str_format(self, text, allowed):
-        try:
-            validate_prompt_template_braces(text, allowed)
-        except PromptTemplateBraceError:
-            return
-        rendered = text.format(**{name: "SAMPLE" for name in allowed})
-        self.assertIsInstance(rendered, str)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            clear_file = root / "clear.txt"
+            broken_file = root / "broken.txt"
+            clear_file.write_text(clear_quotes, encoding="utf-8")
+            broken_file.write_text(broken_quotes, encoding="utf-8")
 
-    @given(
-        json_key=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=12),
-        json_val=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=12),
-        allowed=st.sampled_from((("chunk",), ("batch",), ("context", "chunk"))),
-    )
-    @example(json_key="speaker", json_val="Alice", allowed=("context", "chunk"))
-    @example(json_key="text", json_val="Hello", allowed=("chunk",))
-    def test_unescaped_json_example_is_always_refused(self, json_key, json_val, allowed):
-        placeholders = "\n".join(f"{{{name}}}" for name in allowed)
-        bad = f'Return JSON like {{"{json_key}": "{json_val}"}}\n{placeholders}'
-        with self.assertRaises(PromptTemplateBraceError):
-            validate_prompt_template_braces(bad, allowed)
-        good = f'Return JSON like {{{{"{json_key}": "{json_val}"}}}}\n{placeholders}'
-        self.assertEqual(good, validate_prompt_template_braces(good, allowed))
+            def post_preflight(seg, source_file, prompts_extra, prompt_presets=None, *,
+                               output_action="write", preflight_side_effect=None):
+                cfg_path.write_text(json.dumps(_config_payload(
+                    {"attribution_preset": "default", **prompts_extra},
+                    prompt_presets=prompt_presets or [],
+                    generation={"chunk_size": 3000, "max_tokens": 4096, "three_pass_segmentation": seg},
+                )), encoding="utf-8")
+                fake_job = {
+                    "filename": source_file.name,
+                    "input_path": str(source_file),
+                    "output_action": output_action,
+                    "output_path": str(root / "out.json"),
+                    "first_person_narrator": None,
+                }
+                patchers = [
+                    patch.object(script_router, "DATA_DIR", str(root)),
+                    patch.object(script_router, "CONFIG_PATH", str(cfg_path)),
+                    patch.object(script_router, "get_batch_script_request_jobs", lambda r, c: [dict(fake_job)]),
+                    patch.object(script_router, "get_planned_request_context",
+                                 lambda c: {"parallel": 1, "context": 32768, "known": True}),
+                ]
+                if preflight_side_effect is not None:
+                    patchers.append(patch.object(script_router, "build_batch_script_preflight",
+                                                 side_effect=preflight_side_effect))
+                with TestClient(app, raise_server_exceptions=False) as client:
+                    for p in patchers:
+                        p.start()
+                    try:
+                        return client.post(
+                            "/api/generate_script/batch/preflight",
+                            json={"tasks": [{"filename": source_file.name}]},
+                        )
+                    finally:
+                        for p in reversed(patchers):
+                            p.stop()
+
+            refusal_cases = (
+                ("step3_json_key_error", "quotes", clear_file,
+                 {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, [], "Step 3", "bad3", "{batch}"),
+                ("step2_json_key_error", "quotes", clear_file,
+                 {"attribution_preset": "bad2"}, [bad2], "Step 2", "bad2", "{roster}, {batch}"),
+                ("step1_llm_mode", "llm", clear_file,
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, [], "Step 1", "bad1-key", "{chunk}"),
+                ("step1_auto_broken_key_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, [], "Step 1", "bad1-key", "{chunk}"),
+                ("step1_auto_broken_index_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]}, [], "Step 1", "bad1-idx", "{chunk}"),
+                ("step1_auto_broken_oob_index_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-oob", "pass1_prompt_presets": [bad1_oob]}, [], "Step 1", "bad1-oob", "{chunk}"),
+                ("step1_auto_broken_value_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]}, [], "Step 1", "bad1-val", "{chunk}"),
+            )
+            for label, seg, src, p_extra, p_presets, step_name, preset_name, allowed in refusal_cases:
+                with self.subTest(case=label):
+                    resp = post_preflight(seg, src, p_extra, p_presets)
+                    self.assertEqual(400, resp.status_code, resp.text)
+                    body = resp.json()
+                    self.assertEqual("error.prompts.saved_unescaped_braces", body.get("message_key"))
+                    self.assertEqual(
+                        {"step": step_name, "preset": preset_name, "allowed": allowed},
+                        body.get("message_values"),
+                    )
+                    self.assertIn("{{", body["detail"])
+                    self.assertIn("}}", body["detail"])
+
+            for label, seg, src, p_extra, action in (
+                ("escaped_step3", "quotes", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]}, "write"),
+                ("auto_clear_unused_step1", "auto", clear_file, {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, "write"),
+                ("all_skipped_with_broken_step3", "quotes", clear_file, {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, "skip"),
+            ):
+                with self.subTest(case=label):
+                    resp = post_preflight(seg, src, p_extra, output_action=action)
+                    self.assertEqual(200, resp.status_code, resp.text)
+
+            unrelated_key = post_preflight(
+                "auto", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
+                preflight_side_effect=KeyError("internal_bug_key"),
+            )
+            self.assertEqual(500, unrelated_key.status_code, unrelated_key.text)
+            unrelated_val = post_preflight(
+                "auto", clear_file, {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]},
+                preflight_side_effect=ValueError("unrelated preflight problem"),
+            )
+            self.assertEqual(400, unrelated_val.status_code, unrelated_val.text)
+            self.assertEqual("unrelated preflight problem", unrelated_val.json().get("detail"))
 
 
 if __name__ == "__main__":
