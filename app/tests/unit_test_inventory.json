@@ -1898,6 +1898,22 @@
     , "tests.test_benchmark_environment.LocalProbeOutputTests.test_real_selected_python_probe_ignores_import_and_exit_warnings"
     , "tests.test_benchmark_environment.RemoteCheckoutArtifactTests.test_both_remote_probes_accept_real_git_object_formats_and_reject_dirty_tools"
   ]
+  , "test_benchmark_environment_identity": [
+    "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentityPropertyTests.test_hypothesis_tests_use_shared_profile"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentityPropertyTests.test_property_regular_file_chunk_parity_and_symlink_type_separation"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentityPropertyTests.test_property_untracked_symlink_ignores_outside_content_and_distinguishes_targets"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_chunked_regular_file_hashing_parity_and_bounded_reads"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_clean_dirty_nested_repo_fallback_parity_and_path_traversal_refusal"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_dangling_untracked_symlink_hashes_target_without_error"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_deleted_file_race_raises_controlled_value_error_without_host_path"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_every_scan_closes_its_descriptors_and_a_failed_listing_is_refused"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_locale_independent_utf8_and_non_utf8_paths_under_c_locale"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_oversized_untracked_file_and_total_cap_are_refused"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_symlinked_directory_and_intermediate_symlink_are_never_followed"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_toctou_symlink_swap_between_lstat_and_open_is_refused_by_nofollow"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_untracked_fifo_is_refused_without_blocking_on_lstat_and_open_race"
+    , "tests.test_benchmark_environment_identity.BenchmarkEnvironmentIdentitySafetyTests.test_untracked_symlink_outside_worktree_never_reads_target_and_distinguishes_targets"
+  ]
   , "test_benchmark_environment_parallel": [
     "tests.test_benchmark_environment_parallel.BenchmarkConcurrentProbeFailureTests.test_invalid_observations_cannot_publish_a_fingerprint"
     , "tests.test_benchmark_environment_parallel.BenchmarkEnvironmentParallelTests.test_all_four_probes_overlap_and_preserve_exact_fingerprint"
@@ -9570,6 +9586,28 @@
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_capability_report_reads_the_real_schema"
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_clone_uploads_the_reference_and_downloads_the_result"
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_custom_voice_round_trip_publishes_the_server_audio"
+  ]
+  , "test_external_tts_safety": [
+    "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_252_byte_filename_copies_safely_with_bounded_staged_name"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_enforces_byte_cap_on_precheck_and_streamed_copy_with_cleanup"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_filedata_rejects_url_schemes_and_nul_in_client_and_capabilities"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_property_staged_suffix_is_always_bounded_and_ascii_safe"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_refuses_fifos_and_non_regular_files_without_blocking"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_refuses_symlinks_without_copying_target_bytes"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_enum_validation_distinguishes_bool_from_int"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_hypothesis_tests_use_shared_profile"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_protocol_version_rejects_bool_and_float_in_worker_and_client"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_timeout_rejects_bool_nonpositive_nan_and_inf"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_dispatch_and_worker_recheck_unsafe_urls_before_sdk_construction"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_local_and_mlx_modes_preserve_main_lenience_while_external_stays_strict"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_all_ipv4_link_local_and_mapped_addresses_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_non_http_schemes_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_valid_localhost_and_lan_urls_round_trip"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_unsafe_schemes_userinfo_malformed_and_metadata_urls_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_valid_localhost_lan_and_remote_gradio_urls_still_work"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_property_non_string_predict_shapes_raise_value_error"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_worker_copies_regular_audio_and_refuses_symlink_or_fifo_output"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_worker_rejects_malformed_and_int_predict_results_before_isfile"
   ]
   , "test_external_tts_worker_bounds": [
     "tests.test_external_tts_worker_bounds.ExternalWorkerBoundsTests.test_repeated_single_and_batch_timeouts_share_a_bounded_worker_pool"
