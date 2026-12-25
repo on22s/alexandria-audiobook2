@@ -1,7 +1,10 @@
 """Reader choices, damaged attributes and optional HTML ends (#3105, #3144, #3146)."""
+import html.parser
+import sys
 import unittest
+from unittest.mock import patch
 
-from bracket_html import get_html_lines, get_html_tag
+from bracket_html import _parse_tag, get_html_lines, get_html_tag, is_damaged_html_tag
 from bracket_roles import _get_whole_bracket_shape, get_bracket_paragraphs
 from pass_quality import iter_chunk_quote_analyses
 
@@ -126,3 +129,196 @@ class BracketHtmlTests(unittest.TestCase):
                          get_html_lines(["<div>\n\nText.\n\n<div><span class=x>\n\nMore.\n\n</div>\n\nEnd."]))
         # N3: text between tags on one line is story, not markup.
         self.assertEqual([{}], get_html_lines(["Story one.\n\n<b>Bold</b>\n\nStory two."]))
+
+
+class OversizedNumericCharrefTests(unittest.TestCase):
+    """Issue #4164: guard oversized numeric character references in HTML tags."""
+
+    def test_5000_digit_decimal_and_hex_charrefs_do_not_crash_entry_points(self):
+        dec_5000 = "&#" + "9" * 5000 + ";"
+        hex_lower_5000 = "&#x" + "f" * 5000 + ";"
+        hex_upper_5000 = "&#X" + "F" * 5000 + ";"
+        for ref in (dec_5000, hex_lower_5000, hex_upper_5000):
+            for tag in (
+                f'<a href="{ref}">',
+                f"<a href='{ref}'>",
+                f"<a href={ref}>",
+                f'<A HREF="{ref}" />',
+            ):
+                with self.subTest(tag=tag[:32]):
+                    self.assertEqual(("a", {"href": "\ufffd"}), get_html_tag(tag))
+                    self.assertFalse(is_damaged_html_tag(tag))
+                    self.assertEqual([{0: "story"}], get_html_lines([tag]))
+                    expected_paired = (
+                        [{0: "story"}, {}, {0: "story"}]
+                        if tag.endswith("/>")
+                        else [{0: "markup"}, {}, {0: "markup"}]
+                    )
+                    self.assertEqual(
+                        expected_paired,
+                        get_html_lines([tag, "Link text.", "</a>"]),
+                    )
+
+        # Direct _parse_tag also handles non-tag data with 5000-digit charrefs.
+        for raw in (dec_5000, f"<p>{dec_5000}</p>", f'<a href="{dec_5000}">{dec_5000}'):
+            with self.subTest(raw=raw[:32]):
+                parser = _parse_tag(raw)
+                self.assertIsNotNone(parser)
+        self.assertEqual(("a", {"href": "\ufffd"}), _parse_tag(f'<a href="{dec_5000}">{dec_5000}').tag)
+
+    def test_leading_zeros_and_boundary_codepoints_preserve_html5_semantics(self):
+        cases = [
+            ("&#0;", "\ufffd"),
+            ("&#" + "0" * 5000 + ";", "\ufffd"),
+            ("&#x" + "0" * 5000 + ";", "\ufffd"),
+            ("&#1;", ""),
+            ("&#" + "0" * 5000 + "1;", ""),
+            ("&#65;", "A"),
+            ("&#" + "0" * 5000 + "65;", "A"),
+            ("&#x41;", "A"),
+            ("&#X41;", "A"),
+            ("&#x" + "0" * 5000 + "41;", "A"),
+            ("&#X" + "0" * 5000 + "41;", "A"),
+            ("&#128;", "\u20ac"),
+            ("&#" + "0" * 5000 + "128;", "\u20ac"),
+            ("&#55296;", "\ufffd"),
+            ("&#1114110;", ""),
+            ("&#1114111;", ""),
+            ("&#" + "0" * 5000 + "1114111;", ""),
+            ("&#x10ffff;", ""),
+            ("&#x" + "0" * 5000 + "10ffff;", ""),
+            ("&#1114112;", "\ufffd"),
+            ("&#" + "0" * 5000 + "1114112;", "\ufffd"),
+            ("&#x110000;", "\ufffd"),
+            ("&#x" + "0" * 5000 + "110000;", "\ufffd"),
+            ("&#9999999;", "\ufffd"),
+            ("&#10000000;", "\ufffd"),
+            ("&#9999999999;", "\ufffd"),
+            ("&#x1000000;", "\ufffd"),
+            ("&#" + "9" * 4300 + ";", "\ufffd"),
+            ("&#" + "9" * 4301 + ";", "\ufffd"),
+        ]
+        for ref, expected in cases:
+            with self.subTest(ref=ref[:24], length=len(ref)):
+                self.assertEqual(("a", {"href": expected}), get_html_tag(f'<a href="{ref}">'))
+
+        # Audio/video src truthiness follows HTML5 decoded values.
+        self.assertEqual([{0: "markup"}], get_html_lines(['<audio src="&#' + "9" * 5000 + ';">']))
+        self.assertEqual([{0: "story"}], get_html_lines(['<audio src="&#' + "0" * 5000 + '1;">']))
+
+    def test_malformed_incomplete_multiple_and_named_entities_keep_parity(self):
+        dec_5000 = "&#" + "9" * 5000
+        hex_5000 = "&#x" + "f" * 5000
+        cases = [
+            ('<a href="&#;">', "&#;"),
+            ('<a href="&#x;">', "&#x;"),
+            ('<a href="&#X;">', "&#X;"),
+            ('<a href="&#">', "&#"),
+            ('<a href="&#x">', "&#x"),
+            ('<a href="&#abc;">', "&#abc;"),
+            ('<a href="&#xzzz;">', "&#xzzz;"),
+            ('<a href="&amp;&lt;&gt;">', "&<>"),
+            (f'<a href="&amp;#{ "9" * 5000 };">', "&#" + "9" * 5000 + ";"),
+            (f'<a href="&#38;#{ "9" * 5000 };">', "&#" + "9" * 5000 + ";"),
+            (f'<a href="{dec_5000}">', "\ufffd"),
+            (f'<a href="{dec_5000}abc">', "\ufffdabc"),
+            (f'<a href="{dec_5000}=1">', "\ufffd=1"),
+            (f'<a href="{hex_5000}g;">', "\ufffdg;"),
+            ('<a href="&#' + "0" * 5000 + 'x41;">', "\ufffdx41;"),
+            (f'<a href="&#65; {dec_5000}; &amp; &#x42; {hex_5000};">', "A \ufffd & B \ufffd"),
+        ]
+        for tag, expected_href in cases:
+            with self.subTest(tag=tag[:36]):
+                self.assertEqual(("a", {"href": expected_href}), get_html_tag(tag))
+
+        # Multiple attributes, including boolean and mixed valid/oversized values.
+        multi = f'<a download href="{dec_5000};" title="&#65;&amp;&#x42;" rel="&#x{"0" * 5000}43;">'
+        self.assertEqual(
+            ("a", {"download": None, "href": "\ufffd", "title": "A&B", "rel": "C"}),
+            get_html_tag(multi),
+        )
+
+        # Unquoted self-closing tag keeps stdlib bare-value parsing.
+        self.assertEqual(
+            ("img", {"src": "\ufffd/"}),
+            get_html_tag(f"<img src={dec_5000};/>"),
+        )
+
+    def test_damaged_unknown_and_custom_attribute_edge_tags(self):
+        dec_5000 = "&#" + "9" * 5000 + ";"
+        # Unknown tag or unknown attribute stays None/False without crashing.
+        self.assertIsNone(get_html_tag(f'<unknown href="{dec_5000}">'))
+        self.assertFalse(is_damaged_html_tag(f'<unknown href="{dec_5000}">'))
+        self.assertIsNone(get_html_tag(f'<a bogus="{dec_5000}">'))
+        self.assertFalse(is_damaged_html_tag(f'<a bogus="{dec_5000}">'))
+        self.assertFalse(is_damaged_html_tag(f'<p bogus="{dec_5000}" class="unterminated>'))
+
+        # Damaged known tags with oversized charrefs stay damaged and never leak speech quotes.
+        damaged_tags = (
+            f'<a href="{dec_5000}" href="other">',
+            f'<a href="{dec_5000[:-1]}>',
+            f'<a href="{dec_5000}" title="unterminated>',
+            f'<a title="x"href="{dec_5000}">',
+            f'<p class=="{dec_5000}">',
+            f'<p class=a={dec_5000}>',
+            f'<a href="{dec_5000}"> <p class="unterminated>',
+        )
+        for tag in damaged_tags:
+            with self.subTest(tag=tag[:40]):
+                self.assertIsNone(get_html_tag(tag))
+                self.assertTrue(is_damaged_html_tag(tag))
+                self.assertEqual([{0: None}], get_html_lines([tag]))
+                source = "Before.\n\n" + tag + '\n\n“Hello.”'
+                analysis = next(iter_chunk_quote_analyses([source], bracket_roles={"angle": "speech"}))
+                self.assertEqual(["Hello."], [r["text"] for r in analysis["regions"] if r["type"] == "SPOKEN"])
+
+        # Custom data-* attribute names are never rewritten or collided inside _parse_tag.
+        distinct_names = "<p data-&#99999999=1 data-&#999999999=2>"
+        parsed_distinct = _parse_tag(distinct_names)
+        self.assertFalse(parsed_distinct.duplicate)
+        self.assertEqual(
+            ("p", {"data-&#99999999": "1", "data-&#999999999": "2"}),
+            parsed_distinct.tag,
+        )
+        self.assertIsNone(get_html_tag(distinct_names))
+        self.assertTrue(is_damaged_html_tag(distinct_names))
+        oversized_attr_name = f"<p data-{dec_5000}=1>"
+        parsed_oversized_name = _parse_tag(oversized_attr_name)
+        self.assertFalse(parsed_oversized_name.duplicate)
+        self.assertEqual(("p", {f"data-{dec_5000}": "1"}), parsed_oversized_name.tag)
+        self.assertIsNone(get_html_tag(oversized_attr_name))
+        self.assertTrue(is_damaged_html_tag(oversized_attr_name))
+
+        # Declarations with oversized charrefs remain declarations.
+        self.assertEqual(("!", {}), get_html_tag(f'<!ENTITY copy "{dec_5000}">'))
+        self.assertFalse(is_damaged_html_tag(f'<!ENTITY copy "{dec_5000}">'))
+
+        # Clamped parse_starttag restores rawdata and returns original endpos.
+        tag_with_inner_tag = f'<a href="{dec_5000}" title="<p>">'
+        self.assertEqual(("a", {"href": "\ufffd", "title": "<p>"}), get_html_tag(tag_with_inner_tag))
+        multiline_tag = f'<a href="{dec_5000}" title="a\nb">'
+        multiline_parser = _parse_tag(multiline_tag)
+        self.assertEqual(("a", {"href": "\ufffd", "title": "a\nb"}), multiline_parser.tag)
+        self.assertEqual((2, 3), multiline_parser.getpos())
+
+        # Oversized hex charrefs are clamped before reaching stdlib unescape.
+        seen_unescape_args = []
+        real_unescape = html.parser.unescape
+
+        def recording_unescape(value):
+            seen_unescape_args.append(value)
+            return real_unescape(value)
+
+        with patch.object(html.parser, "unescape", side_effect=recording_unescape):
+            self.assertEqual(("a", {"href": "\ufffd"}), get_html_tag('<a href="&#x' + "f" * 5000 + ';">'))
+        self.assertTrue(seen_unescape_args)
+        self.assertTrue(all(len(arg) < 32 for arg in seen_unescape_args), seen_unescape_args)
+
+    def test_guard_holds_even_at_minimum_int_max_str_digits(self):
+        if not hasattr(sys, "set_int_max_str_digits"):
+            return
+        previous = sys.get_int_max_str_digits()
+        self.addCleanup(sys.set_int_max_str_digits, previous)
+        sys.set_int_max_str_digits(sys.int_info.str_digits_check_threshold)
+        tag = '<a href="&#' + "9" * 1000 + ';" title="&#' + "0" * 1000 + '65;">'
+        self.assertEqual(("a", {"href": "\ufffd", "title": "A"}), get_html_tag(tag))
