@@ -229,6 +229,29 @@ class CheckpointGenerationRecoveryCommandTests(unittest.TestCase):
                 command = publication.get_adapter_checkpoint_generation_recovery_command(root)
             _assert_path_free_fallback(self, command, root, journal.name, extra_secrets=("SecretOwnerFolder",))
 
+            def mismatched_dev_fstat(fd):
+                opened = real_fstat(fd)
+                return SimpleNamespace(
+                    st_mode=opened.st_mode,
+                    st_dev=opened.st_dev + 1,
+                    st_ino=opened.st_ino,
+                    st_size=opened.st_size,
+                )
+
+            dev_win_os = SimpleNamespace(
+                name="nt",
+                O_RDONLY=os.O_RDONLY,
+                lstat=real_lstat,
+                fstat=mismatched_dev_fstat,
+                open=os.open,
+                read=os.read,
+                close=os.close,
+                path=os.path,
+            )
+            with patch.object(publication, "os", dev_win_os):
+                command = publication.get_adapter_checkpoint_generation_recovery_command(root)
+            _assert_path_free_fallback(self, command, root, journal.name, extra_secrets=("SecretOwnerFolder",))
+
     def test_fifo_and_non_regular_entries_fall_back_without_blocking_or_leaking_fds(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "PrivateModelsDir"
@@ -358,6 +381,17 @@ class CheckpointGenerationRecoveryCommandTests(unittest.TestCase):
             command = publication.get_adapter_checkpoint_generation_recovery_command(root)
             self.assertIn("--recover-output", command)
             self.assertEqual(["--recover-output", str(root.resolve() / "exact_voice")], shlex.split(command)[1:])
+            real_read = publication.os.read
+            short_calls = []
+
+            def short_read(fd, count):
+                short_calls.append(count)
+                return real_read(fd, min(1024, count))
+
+            with patch.object(publication.os, "read", side_effect=short_read):
+                short_command = publication.get_adapter_checkpoint_generation_recovery_command(root)
+            self.assertEqual(command, short_command)
+            self.assertGreater(len(short_calls), 1)
             journal.unlink()
 
             # One byte past limit refuses statically before os.open.
@@ -426,6 +460,8 @@ class CheckpointGenerationRecoveryCommandTests(unittest.TestCase):
     def test_corrupt_utf8_corrupt_json_deep_nesting_and_invalid_identity_fall_back_safely(self):
         bad_payloads = (
             ("invalid_utf8", b"\xff\xfe\xfd"),
+            ("trailing_invalid_utf8", b'{"adapter": "voice_bad"} \xff'),
+            ("invalid_utf8_in_unused_field", b'{"adapter": "voice_bad", "note": "\xff"}'),
             ("truncated_utf8", b'{"adapter": "caf\xc3"}'),
             ("utf8_bom", b'\xef\xbb\xbf{"adapter": "voice_bad"}'),
             ("empty", b""),
@@ -451,6 +487,14 @@ class CheckpointGenerationRecoveryCommandTests(unittest.TestCase):
                     journal = _write_journal(root, "voice_bad", payload_bytes=payload)
                 command = publication.get_adapter_checkpoint_generation_recovery_command(root)
                 _assert_path_free_fallback(self, command, root, journal.name, extra_secrets=("PrivateBadPayloadDir",))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "PrivateBadNameDir"
+            root.mkdir()
+            meta_journal = root / (publication.CHECKPOINT_GENERATION_PREFIX + "$(id).json")
+            meta_journal.write_bytes(b"{broken")
+            command = publication.get_adapter_checkpoint_generation_recovery_command(root)
+            _assert_path_free_fallback(self, command, root, meta_journal.name, extra_secrets=("PrivateBadNameDir",))
 
     def test_descriptor_closes_when_read_raises_and_ignore_journal_still_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
