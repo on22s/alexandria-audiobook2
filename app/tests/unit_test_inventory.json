@@ -28103,6 +28103,11 @@
     , "tests.test_workflow_disclosures.WorkflowDisclosureTests.test_real_training_builder_reads_nondefault_tuning_without_visibility_checks"
     , "tests.test_workflow_disclosures.WorkflowDisclosureTests.test_tab_boundaries_keep_voice_logs_and_training_controls_in_their_screen"
   ]
+  , "test_workflow_permissions": [
+    "tests.test_workflow_permissions.WorkflowPermissionsTests.test_every_workflow_declares_explicit_permissions"
+    , "tests.test_workflow_permissions.WorkflowPermissionsTests.test_permission_validator_accepts_explicit_configs_and_rejects_omissions_or_escalations"
+    , "tests.test_workflow_permissions.WorkflowPermissionsTests.test_tests_workflow_and_callers_use_only_contents_read"
+  ]
   , "test_workspace_guidance": [
     "tests.test_workspace_guidance.WorkspaceGuidanceJsTests.test_eta_uses_the_task_dispatcher_and_repaints_without_polling"
     , "tests.test_workspace_guidance.WorkspaceGuidanceJsTests.test_manifest_status_interpolation_is_keyed_and_translated"
