@@ -1,16 +1,20 @@
 """Shared container/OPF/XML parsing for extraction, read-aloud and review."""
+import bisect
 import codecs
+from collections import Counter
 import copy
 import difflib
 from functools import cached_property
 import os
 import posixpath
 import re
+import stat
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
+import zipfile
 
 # ``alexandria_alignment`` lives at the repository root. Make this module
 # importable on its own (app process, isolated test module, publication review)
@@ -20,6 +24,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+import alexandria_alignment
 from alexandria_alignment import (EpubMarkupRefusal, cut_xml_subtrees, decode_epub_markup,
                                   get_ncx_point_target,
                                   encode_epub_markup_as_utf8,
@@ -320,26 +325,123 @@ def validate_retained_member_name(name):
         raise UnsafeEpubMember(name)
 
 
+MAX_PACKAGE_XML_BYTES = 2 * 1024**2
+MAX_EPUB_XML_MEMBER_BYTES = 8 * 1024**2
+
+_SUPPORTED_ZIP_COMPRESS_TYPES = frozenset(
+    ctype for name, module in (
+        ('ZIP_STORED', True),
+        ('ZIP_DEFLATED', getattr(zipfile, 'zlib', None)),
+        ('ZIP_BZIP2', getattr(zipfile, 'bz2', None)),
+        ('ZIP_LZMA', getattr(zipfile, 'lzma', None)),
+        ('ZIP_ZSTANDARD', getattr(zipfile, 'zstd', None)),
+    )
+    if module is not None and (ctype := getattr(zipfile, name, None)) is not None
+)
+
+
+def _validate_zip_member_entry(info, *, allow_directory=False,
+                               unsafe_prefix='Unsafe EPUB archive member',
+                               invalid_prefix='Invalid EPUB package member',
+                               retained=False):
+    """Reject encrypted, unsupported-compression, symlink or special ZIP entries."""
+    if info.flag_bits & 0x1:
+        if retained:
+            raise ValueError("Retained EPUB member is encrypted.")
+        raise ValueError(f'{unsafe_prefix}: encrypted')
+    if info.compress_type not in _SUPPORTED_ZIP_COMPRESS_TYPES:
+        if retained:
+            raise ValueError("Retained EPUB member uses an unsupported compression method.")
+        raise ValueError(f'{invalid_prefix}: unsupported compression method')
+    unix_mode = stat.S_IFMT(info.external_attr >> 16)
+    if unix_mode == stat.S_IFLNK:
+        if retained:
+            raise ValueError("Retained EPUB member is a symlink.")
+        raise ValueError(f'{unsafe_prefix}: symlink')
+    if allow_directory:
+        if unix_mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+            if retained:
+                raise ValueError("Retained EPUB member is not a regular file or directory.")
+            raise ValueError(f'{unsafe_prefix}: not a regular file or directory')
+    else:
+        if info.is_dir() or unix_mode == stat.S_IFDIR:
+            raise ValueError(f'{unsafe_prefix}: directory')
+        if unix_mode not in (0, stat.S_IFREG):
+            raise ValueError(f'{unsafe_prefix}: not a regular file')
+
+
+def _read_bounded_zip_member(archive, name, max_bytes, *, require_unique=False,
+                             unsafe_prefix='Unsafe EPUB archive member',
+                             invalid_prefix='Invalid EPUB package member',
+                             size_error=None, changed_error=None):
+    """Read one regular ZIP file member with safety checks and a hard byte cap."""
+    if require_unique:
+        if sum(info.filename == name for info in archive.infolist()) != 1:
+            raise ValueError('EPUB package member is missing or ambiguous')
+    info = archive.getinfo(name)
+    _validate_zip_member_entry(
+        info, allow_directory=False,
+        unsafe_prefix=unsafe_prefix, invalid_prefix=invalid_prefix)
+    if info.file_size < 0 or info.compress_size < 0:
+        raise ValueError(f'{invalid_prefix}: invalid size')
+    if info.file_size > max_bytes:
+        raise ValueError(size_error or f'{invalid_prefix}: exceeds {max_bytes}-byte limit')
+    try:
+        with archive.open(info) as source:
+            raw = read_epub_member_chunk(source, info, info.file_size + 1)
+    except NotImplementedError as error:
+        raise ValueError(f'{invalid_prefix}: unsupported compression method') from error
+    if len(raw) > max_bytes or len(raw) != info.file_size:
+        raise ValueError(
+            changed_error or f'{invalid_prefix}: exceeds {max_bytes}-byte limit or changed')
+    return raw
+
+
+def _get_default_epub_member_reader(archive):
+    """Return a bounded, checked reader for callers that omit ``read_member``."""
+    def read_member(name):
+        return _read_bounded_zip_member(
+            archive, name, MAX_EPUB_XML_MEMBER_BYTES,
+            unsafe_prefix=f'Unsafe EPUB archive member: {name}',
+            invalid_prefix='Invalid EPUB package member')
+    return read_member
+
+
 def preflight_retained_members(infos, *, omitted_nav=(), defer_unsafe_names=False):
     """Validate every retained member before any decompression/copy.
 
-    Archive-wide declared budgets reuse the established
-    ``archive_utils`` limits (member count and total declared
-    bytes) BEFORE processing; no new per-asset cap is invented.
-    The bounded package reader defers only name refusals and must match
-    every returned name to a navigation file it will omit.
+    Archive-wide declared budgets enforce the tighter of ``archive_utils``
+    and ``alexandria_alignment`` EPUB limits (member count, cumulative
+    decompressed bytes, and per-member expansion ratio) BEFORE processing;
+    no new per-asset cap is invented. The bounded package reader defers only
+    name refusals and must match every returned name to a navigation file it
+    will omit.
     """
-    from archive_utils import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_MEMBERS
-    if len(infos) > MAX_ARCHIVE_MEMBERS:
+    import archive_utils
+    max_members = min(archive_utils.MAX_ARCHIVE_MEMBERS,
+                      alexandria_alignment.EPUB_MAX_MEMBERS)
+    max_bytes = min(archive_utils.MAX_ARCHIVE_BYTES,
+                    alexandria_alignment.EPUB_MAX_EXPANDED_BYTES)
+    max_ratio = alexandria_alignment.EPUB_MAX_EXPANSION_RATIO
+    if len(infos) > max_members:
         raise ValueError("Retained EPUB has too many members.")
-    if sum(info.file_size for info in infos) > MAX_ARCHIVE_BYTES:
-        raise ValueError("Retained EPUB expands beyond the archive limit.")
+    expanded_bytes = 0
+    for info in infos:
+        if info.file_size < 0 or info.compress_size < 0:
+            raise ValueError("Retained EPUB member has an invalid size.")
+        expanded_bytes += info.file_size
+        if expanded_bytes > max_bytes:
+            raise ValueError("Retained EPUB expands beyond the archive limit.")
     unsafe = []
     seen = set()
     for info in infos:
+        if not isinstance(info.filename, str) or not info.filename:
+            raise ValueError("Invalid EPUB archive member.")
         if info.filename in seen:
             raise ValueError("Retained EPUB has duplicate members.")
         seen.add(info.filename)
+        if info.file_size > 0 and info.file_size > max(1, info.compress_size) * max_ratio:
+            raise ValueError("Retained EPUB has an excessive expansion ratio.")
         if info.filename not in omitted_nav:
             try:
                 validate_retained_member_name(info.filename)
@@ -347,13 +449,7 @@ def preflight_retained_members(infos, *, omitted_nav=(), defer_unsafe_names=Fals
                 if not defer_unsafe_names:
                     raise
                 unsafe.append(info.filename)
-        if info.flag_bits & 0x1:
-            raise ValueError("Retained EPUB member is encrypted.")
-        unix_mode = (info.external_attr >> 16) & 0o170000
-        if unix_mode == 0o120000:
-            raise ValueError("Retained EPUB member is a symlink.")
-        if unix_mode not in (0, 0o100000, 0o040000):
-            raise ValueError("Retained EPUB member is not a regular file or directory.")
+        _validate_zip_member_entry(info, allow_directory=True, retained=True)
     return unsafe
 
 
@@ -361,11 +457,15 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
                      require_safe_names=False):
     """Read an EPUB package without extracting archive members.
 
-    Text extraction keeps its existing archive-wide admission and first-rootfile
-    behavior. Publication review can additionally require bounded XML and an
-    unambiguous, confined package. Neither mode follows external references.
+    Text extraction keeps its existing first-rootfile behavior while bounding
+    package XML reads to :data:`MAX_PACKAGE_XML_BYTES` by default and refusing
+    encrypted, unsupported-compression, symlink, or non-regular entries.
+    Publication review can additionally tighten ``max_xml_bytes`` and require
+    an unambiguous, confined package. Neither mode follows external references.
     """
-    if max_xml_bytes is not None and (type(max_xml_bytes) is not int or max_xml_bytes < 1):
+    if max_xml_bytes is None:
+        max_xml_bytes = MAX_PACKAGE_XML_BYTES
+    if type(max_xml_bytes) is not int or max_xml_bytes < 1:
         raise ValueError('EPUB XML limit must be a positive integer')
 
     def read_member(name):
@@ -373,19 +473,12 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
             raise ValueError('Invalid EPUB package member')
         if not is_safe_epub_member_name(name, strict=require_unique or require_safe_names):
             raise ValueError('Unsafe EPUB package member')
-        if require_unique:
-            if sum(info.filename == name for info in archive.infolist()) != 1:
-                raise ValueError('EPUB package member is missing or ambiguous')
-        info = archive.getinfo(name)
-        if max_xml_bytes is None:
-            return archive.read(info)
-        if info.is_dir() or info.file_size > max_xml_bytes:
-            raise ValueError('EPUB package XML exceeds the review limit')
-        with archive.open(info) as source:
-            raw = read_epub_member_chunk(source, info, max_xml_bytes + 1)
-        if len(raw) > max_xml_bytes or len(raw) != info.file_size:
-            raise ValueError('EPUB package XML exceeds the review limit or changed')
-        return raw
+        return _read_bounded_zip_member(
+            archive, name, max_xml_bytes, require_unique=require_unique,
+            unsafe_prefix='Unsafe EPUB package member',
+            invalid_prefix='Invalid EPUB package member',
+            size_error='EPUB package XML exceeds the review limit',
+            changed_error='EPUB package XML exceeds the review limit or changed')
 
     # bounded member read (size-capped, review mode). Read outside the handler:
     # a missing container.xml raises KeyError from getinfo, which is also a
@@ -880,6 +973,37 @@ _TOC_QUOTES_RE = re.compile(r"[‘’“”\"'`]")
 _TOC_DASHES_RE = re.compile(r"[‐-―−-]")
 # Keep the same fuzzy heading threshold for decoding and duplicate suppression.
 _TITLE_PRESENT_RATIO = 0.75
+# Bound fuzzy heading comparisons on adversarial dual-valid navigation files.
+# Short dual-valid TOCs compare a handful of short headings and stay far below
+# these limits; pathological inputs fall back to None without a biased score.
+_MAX_FUZZY_HEADING_CHECKS = 4_096
+_MAX_FUZZY_HEADING_COMPARISONS = 256
+_MAX_FUZZY_HEADING_WORK = 500_000
+
+
+def _can_improve_fuzzy_heading(label_entry, target_entry, current_best):
+    """Return whether SequenceMatcher can clear the threshold and beat current_best."""
+    _, la, label_counts, label_chars = label_entry
+    _, lb, target_counts, target_chars = target_entry
+    total = la + lb
+    len_upper = 2.0 * (la if la < lb else lb) / total
+    if len_upper < _TITLE_PRESENT_RATIO or (
+            current_best >= _TITLE_PRESENT_RATIO and len_upper <= current_best):
+        return False
+    if label_chars.isdisjoint(target_chars):
+        return False
+    if len(label_counts) <= len(target_counts):
+        small, large = label_counts, target_counts
+    else:
+        small, large = target_counts, label_counts
+    overlap = 0
+    for char, count in small.items():
+        other = large.get(char)
+        if other:
+            overlap += count if count < other else other
+    bag_upper = 2.0 * overlap / total
+    return not (bag_upper < _TITLE_PRESENT_RATIO or (
+        current_best >= _TITLE_PRESENT_RATIO and bag_upper <= current_best))
 
 
 def _normalize_toc_label(value):
@@ -928,31 +1052,46 @@ class EpubNavigationEvidence:
 
     def get_heading_choice(self, resource, pairs):
         targets = {}
+        seen_targets = {}
+        resolved_cache = {}
         for utf8, declared in pairs:
             for choice, (label, href, nav) in (('utf-8', utf8), ('declared', declared)):
-                path, fragment = _resolve_epub_href(resource, href or '', epub3_navigation=nav)
-                if not path:
+                cache_key = (href or '', bool(nav))
+                if cache_key not in resolved_cache:
+                    path, fragment = _resolve_epub_href(resource, href or '', epub3_navigation=nav)
+                    if not path:
+                        resolved_cache[cache_key] = None
+                    else:
+                        try:
+                            path, _ = self.resolver.resolve(path)
+                        except EpubAmbiguousResourceError:
+                            path = None
+                        if not path or path not in self.chapters:
+                            resolved_cache[cache_key] = None
+                        elif nav and fragment:
+                            fragment = get_decoded_epub_fragment(fragment)
+                            resolved_cache[cache_key] = None if fragment is None else (path, fragment)
+                        else:
+                            resolved_cache[cache_key] = (path, fragment)
+                resolved = resolved_cache[cache_key]
+                if resolved is None:
                     continue
-                try:
-                    path, _ = self.resolver.resolve(path)
-                except EpubAmbiguousResourceError:
-                    continue
-                if path not in self.chapters:
-                    continue
-                if nav and fragment:
-                    fragment = get_decoded_epub_fragment(fragment)
-                    if fragment is None:
-                        continue
-                targets.setdefault(path, []).append((choice, _normalize_toc_label(label), fragment))
+                path, fragment = resolved
+                candidate = (choice, _normalize_toc_label(label), fragment)
+                path_seen = seen_targets.setdefault(path, set())
+                if candidate not in path_seen:
+                    path_seen.add(candidate)
+                    targets.setdefault(path, []).append(candidate)
+
         exact = set()
-        best = {'utf-8': 0.0, 'declared': 0.0}
+        fuzzy_chapters = []
         for path, candidates in targets.items():
             try:
                 text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
                 visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
                 # The archive reader bounds this spine member before the XML walk.
                 root = ET.fromstring(visible)  # nosec B314
-            except (KeyError, ValueError, ET.ParseError, expat.ExpatError):
+            except (KeyError, ValueError, ET.ParseError, expat.ExpatError, RecursionError):
                 continue  # The chapter reader owns any refusal.
             headings = set()
             fragments = {fragment for _, _, fragment in candidates if fragment}
@@ -977,6 +1116,7 @@ class EpubNavigationEvidence:
                             break
                 if first.strip():
                     headings.add(_normalize_toc_label(first.strip().splitlines()[0]))
+            chapter_fuzzy = []
             for choice, label, fragment in candidates:
                 # Normalization can leave only the shared chapter number.
                 # GBK 聽聽 reads as two nonbreaking spaces in UTF-8.
@@ -984,19 +1124,133 @@ class EpubNavigationEvidence:
                     continue
                 if label in headings or label == anchors.get(fragment):
                     exact.add(choice)
+                    if len(exact) == 2:
+                        return None
                 elif not exact and len(label) <= 500:
-                    # Counting the shared ASCII favours the shorter decoding.
-                    label_text = ''.join(c for c in label if not c.isascii())
-                    for heading in headings | {anchors.get(fragment, '')}:
-                        if len(heading) > 500:
-                            continue
-                        heading_text = ''.join(c for c in heading if not c.isascii())
-                        if heading_text:
-                            ratio = difflib.SequenceMatcher(None, label_text, heading_text).ratio()
-                            if ratio >= _TITLE_PRESENT_RATIO:
-                                best[choice] = max(best[choice], ratio)
+                    chapter_fuzzy.append((choice, label, fragment))
+            if exact:
+                fuzzy_chapters.clear()
+            elif chapter_fuzzy:
+                fuzzy_chapters.append((headings, anchors, chapter_fuzzy))
         if exact:
             return next(iter(exact)) if len(exact) == 1 else None
+        if not fuzzy_chapters:
+            return None
+
+        best = {'utf-8': 0.0, 'declared': 0.0}
+        checks = 0
+        comparisons = 0
+        work = 0
+        for headings, anchors, chapter_fuzzy in fuzzy_chapters:
+            heading_texts = set()
+            for heading in headings:
+                if len(heading) <= 500:
+                    heading_text = ''.join(c for c in heading if not c.isascii())
+                    if heading_text:
+                        heading_texts.add(heading_text)
+            anchor_texts = {}
+            for fragment, anchor in anchors.items():
+                if len(anchor) <= 500:
+                    anchor_text = ''.join(c for c in anchor if not c.isascii())
+                    if anchor_text:
+                        anchor_texts[fragment] = anchor_text
+            if not heading_texts and not anchor_texts:
+                continue
+
+            heading_entries = sorted(
+                ((h, len(h), Counter(h), frozenset(h)) for h in heading_texts),
+                key=lambda item: (item[1], item[0]),
+            )
+            heading_lengths = [item[1] for item in heading_entries]
+            anchor_entry_cache = {}
+            label_entry_cache = {}
+            seen_heading_labels = set()
+            seen_anchor_pairs = set()
+
+            for choice, label, fragment in chapter_fuzzy:
+                if best[choice] >= 1.0:
+                    continue
+                label_entry = label_entry_cache.get(label)
+                if label_entry is None:
+                    # Counting the shared ASCII favours the shorter decoding.
+                    label_text = ''.join(c for c in label if not c.isascii())
+                    label_entry = (
+                        label_text, len(label_text), Counter(label_text), frozenset(label_text))
+                    label_entry_cache[label] = label_entry
+                label_text, la, _, _ = label_entry
+
+                heading_key = (choice, label_text)
+                if heading_entries and heading_key not in seen_heading_labels:
+                    seen_heading_labels.add(heading_key)
+                    if label_text in heading_texts:
+                        best[choice] = 1.0
+                        if best['utf-8'] >= 1.0 and best['declared'] >= 1.0:
+                            return None
+                        continue
+                    threshold = (best[choice] if best[choice] > _TITLE_PRESENT_RATIO
+                                 else _TITLE_PRESENT_RATIO)
+                    if threshold <= 0.0:
+                        start_idx, end_idx = 0, len(heading_entries)
+                    elif threshold >= 1.0:
+                        start_idx = bisect.bisect_left(heading_lengths, la)
+                        end_idx = bisect.bisect_right(heading_lengths, la)
+                    else:
+                        factor = threshold / (2.0 - threshold)
+                        lo_len = max(1, int(la * factor) - 1)
+                        hi_len = int(la / factor) + 1
+                        start_idx = bisect.bisect_left(heading_lengths, lo_len)
+                        end_idx = bisect.bisect_right(heading_lengths, hi_len)
+                    for idx in range(start_idx, end_idx):
+                        target_entry = heading_entries[idx]
+                        checks += 1
+                        if checks > _MAX_FUZZY_HEADING_CHECKS:
+                            return None
+                        if not _can_improve_fuzzy_heading(label_entry, target_entry, best[choice]):
+                            continue
+                        comparisons += 1
+                        work += la * target_entry[1]
+                        if (comparisons > _MAX_FUZZY_HEADING_COMPARISONS
+                                or work > _MAX_FUZZY_HEADING_WORK):
+                            return None
+                        ratio = difflib.SequenceMatcher(None, label_text, target_entry[0]).ratio()
+                        if ratio >= _TITLE_PRESENT_RATIO and ratio > best[choice]:
+                            best[choice] = ratio
+                            if best[choice] >= 1.0:
+                                break
+                    if best['utf-8'] >= 1.0 and best['declared'] >= 1.0:
+                        return None
+
+                if best[choice] < 1.0 and fragment in anchor_texts:
+                    anchor_text = anchor_texts[fragment]
+                    if anchor_text not in heading_texts:
+                        anchor_key = (choice, label_text, anchor_text)
+                        if anchor_key not in seen_anchor_pairs:
+                            seen_anchor_pairs.add(anchor_key)
+                            if label_text == anchor_text:
+                                best[choice] = 1.0
+                                if best['utf-8'] >= 1.0 and best['declared'] >= 1.0:
+                                    return None
+                            else:
+                                anchor_entry = anchor_entry_cache.get(anchor_text)
+                                if anchor_entry is None:
+                                    anchor_entry = (
+                                        anchor_text, len(anchor_text),
+                                        Counter(anchor_text), frozenset(anchor_text))
+                                    anchor_entry_cache[anchor_text] = anchor_entry
+                                checks += 1
+                                if checks > _MAX_FUZZY_HEADING_CHECKS:
+                                    return None
+                                if _can_improve_fuzzy_heading(
+                                        label_entry, anchor_entry, best[choice]):
+                                    comparisons += 1
+                                    work += la * anchor_entry[1]
+                                    if (comparisons > _MAX_FUZZY_HEADING_COMPARISONS
+                                            or work > _MAX_FUZZY_HEADING_WORK):
+                                        return None
+                                    ratio = difflib.SequenceMatcher(
+                                        None, label_text, anchor_text).ratio()
+                                    if ratio >= _TITLE_PRESENT_RATIO and ratio > best[choice]:
+                                        best[choice] = ratio
         if best['utf-8'] > best['declared']:
             return 'utf-8'
         if best['declared'] > best['utf-8']:
@@ -1087,6 +1341,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         resolver = EpubResourceResolver(
             zf.namelist(),
             declared_paths=get_declared_manifest_paths(manifest))
+    reader = read_member or _get_default_epub_member_reader(zf)
     decisions = []
     nav_items = [item for item in manifest.values()
                  if is_navigation_document(item['properties'])]
@@ -1107,9 +1362,10 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             report.apply_resource_recovery(
                 context='navigation_document', href=declared_nav, member=nav_member)
         try:
-            # The retained reader supplies a bounded read callback.
+            # The retained reader supplies a bounded read callback; direct
+            # callers fall back to the module's bounded, checked reader.
             validate_retained_member_name(nav_member)
-            raw = (read_member or zf.read)(nav_member)
+            raw = reader(nav_member)
             raw = _prepare_navigation_import(raw, nav_member, report, evidence)
             if raw is None:
                 decisions.append((nav_member, 'missing_or_malformed_navigation'))
@@ -1204,10 +1460,12 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     if ncx_recovered and report is not None:
         report.apply_resource_recovery(
             context='ncx', href=declared_ncx, member=ncx_member)
+    reader = read_member or _get_default_epub_member_reader(zf)
     try:
-        # archive admitted by validate_epub_archive.
+        # Archive admitted by validate_epub_archive; direct callers still use
+        # the bounded, checked fallback reader.
         validate_retained_member_name(ncx_member)
-        raw = (read_member or zf.read)(ncx_member)
+        raw = reader(ncx_member)
         raw = _prepare_navigation_import(raw, ncx_member, report, evidence)
         if raw is None:
             return [], [(ncx_member, 'missing_or_malformed_navigation')]
@@ -1263,11 +1521,12 @@ def get_epub_toc_entries(archive, package, namespace, manifest, *, resolver,
     """Select one EPUB 3 TOC across documents, then fall back to the spine NCX."""
     # Spoken-title readers supply a spine index. Alignment requests the
     # published href even for targets outside the reading order.
+    reader = read_member or _get_default_epub_member_reader(archive)
     if evidence is None:
-        evidence = EpubNavigationEvidence(read_member or archive.read, resolver, manifest,
+        evidence = EpubNavigationEvidence(reader, resolver, manifest,
                                           package.find(namespace + 'spine'))
     options = dict(resolver=resolver, report=report, spine_index_by_key=spine_index_by_key, evidence=evidence,
-                   read_member=read_member, on_link=on_link)
+                   read_member=reader, on_link=on_link)
     entries, decisions = _get_epub3_toc_entries(
         archive, manifest, validate_link=validate_link, on_toc=on_toc, **options)
     if entries is None:

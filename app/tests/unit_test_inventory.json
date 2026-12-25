@@ -8014,7 +8014,13 @@
     , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_spine_order_and_manifest_membership_are_preserved"
   ]
   , "test_epub_package": [
-    "tests.test_epub_package.EpubPackageTests.test_a_comment_before_the_declaration_is_a_named_refusal"
+    "tests.test_epub_package.EpubPackageHardeningTests.test_get_epub_package_default_bounds_oversize_xml_and_rejects_bad_limits"
+    , "tests.test_epub_package.EpubPackageHardeningTests.test_get_epub_package_rejects_encrypted_unsupported_compression_symlink_and_special_modes"
+    , "tests.test_epub_package.EpubPackageHardeningTests.test_heading_choice_bounds_adversarial_200x200_and_anagram_dos"
+    , "tests.test_epub_package.EpubPackageHardeningTests.test_heading_choice_preserves_exact_fuzzy_anchor_and_budget_semantics"
+    , "tests.test_epub_package.EpubPackageHardeningTests.test_preflight_retained_members_rejects_expansion_ratio_and_cumulative_bombs"
+    , "tests.test_epub_package.EpubPackageHardeningTests.test_toc_fallback_readers_enforce_bounds_and_member_checks"
+    , "tests.test_epub_package.EpubPackageTests.test_a_comment_before_the_declaration_is_a_named_refusal"
     , "tests.test_epub_package.EpubPackageTests.test_a_declaration_beyond_the_read_limit_is_malformed"
     , "tests.test_epub_package.EpubPackageTests.test_a_doctype_before_the_declaration_is_a_named_refusal"
     , "tests.test_epub_package.EpubPackageTests.test_a_missing_container_is_not_reported_as_an_encoding_problem"
