@@ -527,10 +527,15 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
     def test_probe_comparison_and_non_dict_candidate_recommendation_handle_corrupt_shapes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for bad_probes in ([123], [{"id": 5, "audio_file": "a.wav"}], [{"id": "p1", "audio_file": 5}]):
+            for bad_probes, expected_detail in (
+                ([123], "Evaluation probe identities are invalid"),
+                ([{"id": 5, "audio_file": "a.wav"}], "Evaluation probe identities are invalid"),
+                ([{"id": "p1", "audio_file": 5}], "Evaluation audio is missing: p1"),
+            ):
                 with self.subTest(bad_probes=bad_probes), self.assertRaises(HTTPException) as raised:
                     lora._get_probe_comparison({"probes": bad_probes}, str(root), "/lora_models/ad1")
                 self.assertEqual(409, raised.exception.status_code)
+                self.assertEqual(expected_detail, raised.exception.detail)
 
             models_dir = root / "lora_models"
             adapter_dir = models_dir / "ad1"
@@ -799,6 +804,206 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             resp_del = client.delete("/api/lora/models/ad1")
             self.assertEqual(200, resp_del.status_code, resp_del.text)
             self.assertEqual("deleted", resp_del.json()["status"])
+
+
+class LoraStoredValueRefusalTests(unittest.TestCase):
+    """Damage that a stored file or row can hold beyond text that does not parse."""
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.root = root
+        self.models_dir, self.reviews_dir = root / "lora_models", root / "reviews"
+        self.adapter_dir = self.models_dir / "ad1"
+        self.datasets_dir, self.data_dir = root / "datasets", root / "data"
+        for folder in (self.adapter_dir, self.reviews_dir, self.datasets_dir, self.data_dir / "scripts"):
+            folder.mkdir(parents=True)
+        self.manifest_path = self.models_dir / "manifest.json"
+        self.manifest_path.write_text('[{"id": "ad1"}]', encoding="utf-8")
+        state = copy.deepcopy(core.process_state)
+        for entry in state.values():
+            entry["running"] = False
+        stack.enter_context(patch.object(core, "process_state", state))
+        stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
+        for name, value in {
+            "process_state": state, "LORA_MODELS_DIR": str(self.models_dir),
+            "LORA_MODELS_MANIFEST": str(self.manifest_path), "LORA_DATASETS_DIR": str(self.datasets_dir),
+            "EVALUATION_REVIEWS_DIR": str(self.reviews_dir), "CONFIG_PATH": str(root / "config.json"),
+            "VOICE_CONFIG_PATH": str(self.data_dir / "voice_config.json"),
+            "VOICE_LIBRARY_PATH": str(self.data_dir / "voice_library.json"),
+            "SCRIPTS_DIR": str(self.data_dir / "scripts"), "project_manager": SimpleNamespace(engine=None),
+        }.items():
+            stack.enter_context(patch.object(lora, name, value))
+        stack.enter_context(patch.object(lora, "_load_builtin_lora_manifest", return_value=[]))
+        stack.enter_context(patch.object(lora, "_load_voice_library", return_value={"favorites": []}))
+        stack.enter_context(use_private_cpu_fixture_lock())
+        self.client = stack.enter_context(TestClient(_build_lora_app(), raise_server_exceptions=False))
+
+    def assert_response(self, status, method, url, **options):
+        response = self.client.request(method, url, **options)
+        self.assertEqual(status, response.status_code, response.text)
+        self.assertNotIn(str(self.root), response.text)
+        return response
+
+    def test_json_too_deep_to_walk_or_return_is_refused_where_it_is_read(self):
+        (self.adapter_dir / "evaluation.json").write_text(
+            '{"candidate_recommendation":{"cleanup":{"status":' + DEEP_OBJ + "}}}", encoding="utf-8")
+        row = self.assert_response(200, "GET", "/api/lora/models").json()[0]
+        self.assertIsNone(row["candidate_summary"]["cleanup_status"])
+        (self.data_dir / "voice_library.json").write_text('{"casts":' + DEEP_OBJ + "}", encoding="utf-8")
+        self.assert_response(409, "DELETE", "/api/lora/models/ad1")
+        self.assertTrue(self.adapter_dir.is_dir())
+
+    def test_names_that_no_path_can_hold_are_refused(self):
+        for name in ("a\x00b", "\ud800", "\udc80"):
+            with self.subTest(name=ascii(name)):
+                self.manifest_path.write_text(json.dumps(
+                    [{"id": "ad1", "promotion": {"status": "promoted", "backup_id": name}}]), encoding="utf-8")
+                self.assertEqual([], self.assert_response(200, "GET", "/api/lora/backups").json()["backups"])
+                self.assert_response(409, "POST", "/api/lora/models/ad1/rollback-promotion")
+                self.assert_response(404, "DELETE", "/api/lora/models/ad1/rollback-backup")
+
+    def test_recovery_folder_that_cannot_exist_or_is_gone_is_refused(self):
+        journal = self.adapter_dir / lora.CHECKPOINT_SWAP_JOURNAL
+        for name in ("a\x00b", "promotion_backups/gone"):
+            with self.subTest(name=ascii(name)):
+                journal.write_text(json.dumps({"operation": "promotion", "recovery_dir": name,
+                                               "manifest_entry": {"id": "ad1"}}), encoding="utf-8")
+                response = self.assert_response(409, "POST", "/api/lora/models/ad1/recover-checkpoint-swap")
+                self.assertEqual("Checkpoint recovery journal is invalid", response.json()["detail"])
+                self.assertTrue(journal.is_file())
+
+    def test_upload_refuses_damaged_compression_and_unusable_audio_names(self):
+        row = json.dumps({"audio_filepath": "a.wav", "text": "The river runs under the old bridge."})
+        uploads = {}
+        for label, method in (("bzip2", zipfile.ZIP_BZIP2), ("lzma", zipfile.ZIP_LZMA)):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", method) as archive:
+                archive.writestr("metadata.jsonl", row * 200)
+                start = archive.infolist()[0].header_offset + 30 + len("metadata.jsonl") + 12
+            damaged = bytearray(buffer.getvalue())
+            damaged[start:start + 20] = bytes(byte ^ 0xFF for byte in damaged[start:start + 20])
+            uploads[label] = bytes(damaged)
+        for label, bad_name in (("surrogate_high", "\ud800.wav"), ("surrogate_low", "\udc80.wav")):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("metadata.jsonl", json.dumps({"audio_filepath": bad_name, "text": "x"}))
+            uploads[label] = buffer.getvalue()
+        for label, payload in uploads.items():
+            with self.subTest(label=label):
+                self.assert_response(400, "POST", "/api/lora/upload_dataset",
+                                     files={"file": (label + ".zip", payload, "application/zip")})
+                self.assertFalse((self.datasets_dir / label).exists())
+        with patch.object(lora, "_safe_extractall", side_effect=OSError(28, "No space left on device")):
+            response = self.client.post("/api/lora/upload_dataset",
+                                        files={"file": ("full.zip", uploads["lzma"], "application/zip")})
+        self.assertNotEqual(400, response.status_code)  # a full disk does not mean a damaged ZIP
+
+    def test_cleanup_refuses_a_history_that_is_not_a_list(self):
+        store = self.reviews_dir / "ad1.json"
+        store.write_text('{"version": 1, "reviews": 7}', encoding="utf-8")
+        self.assert_response(400, "POST", "/api/lora/models/ad1/reviews/cleanup")
+        self.assertTrue(store.is_file())
+
+    def test_unhashable_candidate_and_adapter_ids_are_refused(self):
+        self.manifest_path.write_text(json.dumps(
+            [{"id": "ad1", "evaluation": {"recommended_candidate": ["cand1"]},
+              "evaluation_candidates": [{"id": ["cand1"]}]}]), encoding="utf-8")
+        response = self.assert_response(409, "POST", "/api/lora/models/ad1/promote")
+        self.assertEqual("No retained candidate is recommended", response.json()["detail"])
+        cmp_resp = self.assert_response(409, "GET", "/api/lora/models/ad1/comparison")
+        self.assertEqual("No retained candidate is available to compare", cmp_resp.json()["detail"])
+        self.manifest_path.write_text(DEEP_LIST, encoding="utf-8")
+        with self.assertRaises(HTTPException) as raised:
+            lora.list_adapters_needing_recovery(str(self.models_dir), str(self.manifest_path))
+        self.assertEqual(409, raised.exception.status_code)
+        # OSError from catalog reads maps to 409 without leaking local paths.
+        with patch.object(lora, "get_adapter_manifest_rows",
+                          side_effect=PermissionError(str(self.root / "secret_manifest.json"))):
+            err_resp = self.assert_response(409, "GET", "/api/lora/models")
+            self.assertEqual("Adapter catalog could not be read", err_resp.json()["detail"])
+        # Vanished regular file during backup size scan is skipped cleanly.
+        backup_dir = self.adapter_dir / "promotion_backups" / "b_vanish"
+        backup_dir.mkdir(parents=True)
+        (backup_dir / "weights.bin").write_bytes(b"data")
+        self.manifest_path.write_text(json.dumps(
+            [{"id": "ad1", "promotion": {"status": "promoted", "backup_id": "b_vanish"}}]), encoding="utf-8")
+        with patch.object(lora.os.path, "getsize", side_effect=FileNotFoundError("vanished")):
+            bk_resp = self.assert_response(200, "GET", "/api/lora/backups")
+            self.assertEqual(0, bk_resp.json()["total_size_bytes"])
+
+    def test_a_finished_training_with_damaged_metadata_is_not_registered(self):
+        (self.datasets_dir / "ds1").mkdir()
+        (self.datasets_dir / "ds1" / "metadata.jsonl").write_text(
+            '{"audio_filepath": "a.wav", "text": "x"}\n', encoding="utf-8")
+        before = self.manifest_path.read_bytes()
+        outside = self.root / "outside_meta.json"
+        outside.write_text('{"epochs": 1}', encoding="utf-8")
+        for label, damage in (("list", lambda path: path.write_text("[1]", encoding="utf-8")),
+                              ("deep", lambda path: path.write_text('{"lr":' + DEEP_OBJ + "}", encoding="utf-8")),
+                              ("symlink", lambda path: _try_symlink(self, outside, path) or path.write_text("[]"))):
+            with self.subTest(label=label), \
+                 patch.object(lora, "schedule_claimed_background_task") as schedule, \
+                 patch.object(lora, "run_process", return_value=0):
+                adapter_id = self.assert_response(200, "POST", "/api/lora/train", json={
+                    "name": label, "dataset_id": "ds1", "language": "english"}).json()["adapter_id"]
+                damage(self.models_dir / adapter_id / "training_meta.json")
+                schedule.call_args.args[2]()
+                self.assertEqual("failed", lora.process_state["lora_training"]["status"])
+                self.assertEqual(before, self.manifest_path.read_bytes())
+        self.manifest_path.write_text(DEEP_LIST, encoding="utf-8")
+        self.assert_response(409, "POST", "/api/lora/train",
+                             json={"name": "x", "dataset_id": "ds1", "language": "english"})
+
+    def test_promotion_and_comparison_refuse_a_config_that_is_too_deep(self):
+        candidate_dir = self.adapter_dir / "candidates" / "cand1"
+        candidate_dir.mkdir(parents=True)
+        _write_valid_evaluation(self.adapter_dir, 1)
+        _write_valid_evaluation(candidate_dir, 2)
+        self.manifest_path.write_text(json.dumps([{
+            "id": "ad1", "evaluation": {"recommended_candidate": "cand1"},
+            "evaluation_candidates": [{"id": "cand1"}]}]), encoding="utf-8")
+        self.assert_response(200, "GET", "/api/lora/models/ad1/comparison")
+        (self.root / "config.json").write_text(DEEP_OBJ, encoding="utf-8")
+        for method, url in (("GET", "/api/lora/models/ad1/comparison"), ("POST", "/api/lora/models/ad1/promote")):
+            with self.subTest(url=url):
+                response = self.assert_response(409, method, url)
+                self.assertEqual("Application configuration could not be read", response.json()["detail"])
+        # Preview refuses a deep config.json with 409 and ignores symlink/deep training_meta.json.
+        stub_engine = SimpleNamespace(generate_voice=lambda **_kw: None)
+        with patch.object(lora, "project_manager", SimpleNamespace(get_engine=lambda: stub_engine)):
+            prev_cfg_resp = self.assert_response(409, "POST", "/api/lora/preview/ad1")
+            self.assertEqual("Application configuration could not be read", prev_cfg_resp.json()["detail"])
+        (self.root / "config.json").write_text("{}", encoding="utf-8")
+        self.manifest_path.write_text(json.dumps([{"id": "ad1", "language": "french"}]), encoding="utf-8")
+        (self.adapter_dir / "preview_sample_french.wav").write_bytes(b"RIFF")
+        outside_meta = self.root / "outside_preview_meta.json"
+        outside_meta.write_text(json.dumps({"language": "german"}), encoding="utf-8")
+        tmeta = self.adapter_dir / "training_meta.json"
+        for label, setup in (
+            ("deep_meta", lambda: tmeta.write_text(DEEP_OBJ, encoding="utf-8")),
+            ("symlink_meta", lambda: _try_symlink(self, outside_meta, tmeta)),
+        ):
+            with self.subTest(preview_meta=label):
+                if tmeta.exists() or tmeta.is_symlink():
+                    tmeta.unlink()
+                if setup() is False:
+                    continue
+                with patch.object(lora, "validate_generated_audio", return_value=None):
+                    prev_resp = self.assert_response(200, "POST", "/api/lora/preview/ad1")
+                self.assertEqual("cached", prev_resp.json()["status"])
+                self.assertTrue(prev_resp.json()["audio_url"].endswith("/preview_sample_french.wav"))
+
+    def test_upload_refuses_an_encrypted_zip(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("metadata.jsonl", '{"audio_filepath": "a.wav", "text": "x"}')
+        payload = bytearray(buffer.getvalue())
+        payload[payload.index(b"PK\x01\x02") + 8] |= 1
+        payload[payload.index(b"PK\x03\x04") + 6] |= 1
+        self.assert_response(400, "POST", "/api/lora/upload_dataset",
+                             files={"file": ("locked.zip", bytes(payload), "application/zip")})
 
 
 if __name__ == "__main__":

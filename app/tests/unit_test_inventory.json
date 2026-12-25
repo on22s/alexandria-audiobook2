@@ -13649,6 +13649,15 @@
     , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_backups_and_promotion_routes_handle_corrupt_manifest_entries"
     , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_delete_model_preview_text_and_reviews_handle_corrupt_files"
     , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_upload_dataset_rejects_corrupt_zip_and_deep_json_metadata"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_a_finished_training_with_damaged_metadata_is_not_registered"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_cleanup_refuses_a_history_that_is_not_a_list"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_json_too_deep_to_walk_or_return_is_refused_where_it_is_read"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_names_that_no_path_can_hold_are_refused"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_promotion_and_comparison_refuse_a_config_that_is_too_deep"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_recovery_folder_that_cannot_exist_or_is_gone_is_refused"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_unhashable_candidate_and_adapter_ids_are_refused"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_upload_refuses_an_encrypted_zip"
+    , "tests.test_lora_corrupt_files.LoraStoredValueRefusalTests.test_upload_refuses_damaged_compression_and_unusable_audio_names"
   ]
   , "test_lora_deletion_references": [
     "tests.test_lora_deletion_references.LoraDeletionReferencesTests.test_config_and_library_writers_wait_until_deletion_releases_snapshot"

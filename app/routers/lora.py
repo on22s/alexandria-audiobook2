@@ -6,6 +6,7 @@ import errno
 import gc
 import json
 import logging
+import lzma
 import os
 import re
 import shutil
@@ -159,6 +160,30 @@ def _has_excessive_nesting(value, max_depth: int = 128) -> bool:
                 if isinstance(child, (dict, list)):
                     stack.append((child, depth + 1))
     return False
+
+
+def _load_regular_json(path: str):
+    """Read one stored JSON file; every reader here refuses the same damaged files.
+
+    Python 3.14 parses JSON that is too deep for the code that later walks or returns it.
+    """
+    with _open_regular_text_file(path) as handle:
+        value = json.load(handle)
+    if _has_excessive_nesting(value):
+        raise ValueError("Stored JSON is nested too deeply")
+    return value
+
+
+def _is_stored_path_name(value) -> bool:
+    """Say whether a stored value can be part of a path at all; its location is checked apart."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+        os.fsencode(value)
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _is_regular_non_symlink(path: str) -> bool:
@@ -361,7 +386,7 @@ def _get_lora_backup_status(models_dir: str, manifest_path: str) -> dict:
         if not isinstance(promotion, dict):
             continue
         backup_id = promotion.get("backup_id")
-        if not isinstance(backup_id, str) or not backup_id:
+        if not _is_stored_path_name(backup_id):
             continue
         adapter_dir = _safe_subpath(models_dir, adapter_id)
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
@@ -396,7 +421,7 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
         if not isinstance(promotion, dict):
             promotion = {}
         backup_id = promotion.get("backup_id")
-        if not isinstance(backup_id, str) or not backup_id:
+        if not _is_stored_path_name(backup_id):
             raise HTTPException(status_code=404, detail="Rollback backup not found")
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if not os.path.isdir(backup_dir):
@@ -409,10 +434,7 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
 
 def _load_comparison_evaluation(path: str) -> dict:
     try:
-        with _open_regular_text_file(path, encoding="utf-8") as handle:
-            result = json.load(handle)
-        if _has_excessive_nesting(result):
-            raise ValueError("Evaluation evidence is nested too deeply")
+        result = _load_regular_json(path)
     except (OSError, ValueError, RecursionError) as error:
         raise HTTPException(status_code=409, detail="Evaluation evidence is unavailable") from error
     if not isinstance(result, dict) or not isinstance(result.get("probes"), list):
@@ -435,8 +457,7 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
     evaluation_path = os.path.join(adapter_dir, "evaluation.json")
     from review_startup import record_failure
     try:
-        with _open_regular_text_file(evaluation_path, encoding="utf-8") as handle:
-            stored_evaluation = json.load(handle)
+        stored_evaluation = _load_regular_json(evaluation_path)
         if isinstance(stored_evaluation, dict):
             recommendation = stored_evaluation.get("candidate_recommendation")
             if recommendation is None:
@@ -632,9 +653,8 @@ def _get_lora_candidate_comparison(adapter_id: str, models_dir: str,
 def _get_checkpoint_swap_journal(adapter_dir: str) -> dict | None:
     path = os.path.join(adapter_dir, CHECKPOINT_SWAP_JOURNAL)
     try:
-        with _open_regular_text_file(path, encoding="utf-8") as handle:
-            journal = json.load(handle)
-        if (_has_excessive_nesting(journal) or not isinstance(journal, dict)
+        journal = _load_regular_json(path)
+        if (not isinstance(journal, dict)
                 or not isinstance(journal.get("operation"), str) or not journal["operation"]):
             return {"operation": "unknown"}
         return journal
@@ -687,10 +707,10 @@ def _recover_checkpoint_swap(adapter_id: str, models_dir: str,
             raise HTTPException(status_code=409, detail="No checkpoint recovery is pending")
         relative_recovery = journal.get("recovery_dir", "")
         previous_entry = journal.get("manifest_entry")
-        if (not isinstance(relative_recovery, str) or not relative_recovery
-                or not isinstance(previous_entry, dict) or previous_entry.get("id") != adapter_id):
+        if (not _is_stored_path_name(relative_recovery)
+                or not isinstance(previous_entry, dict) or previous_entry.get("id") != adapter_id
+                or not os.path.isdir(_safe_subpath(adapter_dir, relative_recovery))):
             raise HTTPException(status_code=409, detail="Checkpoint recovery journal is invalid")
-        recovery_dir = _safe_subpath(adapter_dir, relative_recovery)
         manifest = _get_lora_models_manifest_locked(models_dir, manifest_path)
         entry_index = next((index for index, item in enumerate(manifest)
                             if item.get("id") == adapter_id), None)
@@ -818,7 +838,7 @@ def _rollback_lora_promotion(adapter_id: str, models_dir: str,
         promotion = entry.get("promotion") if isinstance(entry, dict) else None
         backup_id = promotion.get("backup_id") if isinstance(promotion, dict) else None
         if (not isinstance(promotion, dict) or promotion.get("status") != "promoted"
-                or not isinstance(backup_id, str) or not backup_id):
+                or not _is_stored_path_name(backup_id)):
             raise HTTPException(status_code=409, detail="No promotion is available to roll back")
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if _get_checkpoint_swap_journal(adapter_dir):
@@ -846,8 +866,12 @@ def _extract_lora_dataset_archive(archive_path, dataset_dir):
     try:
         with zipfile.ZipFile(archive_path, "r") as archive:
             _safe_extractall(archive, dataset_dir)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError) as error:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError) as error:
         raise ValueError("Invalid or corrupted ZIP archive") from error
+    except OSError as error:
+        if error.errno is not None:  # a disk or permission fault, not the archive
+            raise
+        raise ValueError("Invalid or corrupted ZIP archive") from error  # damaged bzip2 data
 
 @router.post("/api/lora/upload_dataset")
 async def lora_upload_dataset(file: UploadFile = File(...)):
@@ -905,7 +929,7 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
                     raise ValueError("metadata.jsonl could not be read") from error
                 for entry in entries:
                     audio_rel = entry.get("audio_filepath") or entry.get("audio", "")
-                    if not isinstance(audio_rel, str) or "\x00" in audio_rel:
+                    if not _is_stored_path_name(audio_rel):
                         raise ValueError("Invalid audio filepath in metadata.jsonl")
             except ValueError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
@@ -1150,8 +1174,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         # Check if training produced an adapter
         if os.path.isdir(output_dir) and os.path.exists(os.path.join(output_dir, "training_meta.json")):
             try:
-                with _open_regular_text_file(os.path.join(output_dir, "training_meta.json"), encoding="utf-8") as f:
-                    meta = json.load(f)
+                meta = _load_regular_json(os.path.join(output_dir, "training_meta.json"))
                 if not isinstance(meta, dict):
                     raise ValueError("training_meta.json must contain a JSON object")
 
@@ -1463,7 +1486,7 @@ def apply_lora_review_cleanup(adapter_id):
         for identity in identities:
             try:
                 results.append(evaluation_reviews.cleanup(EVALUATION_REVIEWS_DIR, identity))
-            except RecursionError as error:
+            except (RecursionError, TypeError) as error:
                 raise evaluation_reviews.ReviewError("Review history could not be read") from error
         return {key: sum(result[key] for result in results)
                 for key in ('removed_count', 'freed_bytes')}
@@ -1574,8 +1597,9 @@ def ensure_lora_reference_snapshot():
                 with translate_book_storage_errors():
                     locks.enter_context(file_lock(path))
             try:
-                with _open_regular_text_file(path, encoding='utf-8') as handle:
-                    value = json.load(handle)
+                if os.path.islink(path):
+                    raise ValueError('Reference file must not be a symlink')
+                value = _load_regular_json(path)
                 if not isinstance(value, dict):
                     raise ValueError('Reference file must contain an object')
                 if path == VOICE_LIBRARY_PATH and not isinstance(value.get('favorites', []), list):
@@ -1785,8 +1809,7 @@ def _get_lora_preview_text(adapter_dir, probes):
         return LORA_PREVIEW_TEXT if probes == PROBES_BY_LANGUAGE["english"] else probes[0][1]
     meta_path = os.path.join(adapter_dir, "training_meta.json")
     try:
-        with _open_regular_text_file(meta_path, encoding="utf-8") as handle:
-            meta = json.load(handle)
+        meta = _load_regular_json(meta_path)
     except (OSError, ValueError, RecursionError):
         meta = {}
     spoken = meta.get("ref_sample_text") if isinstance(meta, dict) else None
