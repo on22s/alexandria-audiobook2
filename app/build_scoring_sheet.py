@@ -148,7 +148,7 @@ def build_sheet(runs, size=50, seed=7, window=3, source_entries=None):
             "context_conflict": conflict,
             "context_by_model": contexts,
             "answers": answers,
-            # Normalized, so "RUDI" and "rudi " are not a disagreement. The
+            # Normalized, so "ZAVI" and "zavi " are not a disagreement. The
             # raw values stay in "answers" for display.
             "models_agree": len({normalize_speaker(v)
                                  for v in answers.values()}) == 1,

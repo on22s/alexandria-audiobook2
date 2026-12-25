@@ -36,7 +36,7 @@ class TimeSplitChainTests(unittest.TestCase):
             'test':[{'id':'held','book':'warm_baritone_30s_m_1','text':'held text.','seconds':2,'human_wav':str((self.data/'val/held.wav').relative_to(self.root))}]}
         self.build.write_text(json.dumps(self.build_doc));(self.root/'build-template.json').write_text(json.dumps(self.build_doc))
         self.gate=self.work/'stop_check/verify_adapter_stops.json';self.gate.parent.mkdir();self.gate.write_text('{"passed":true}')
-        self.generated=self.root/'ab_test_runtime/experiments/time_split__warm_baritone_30s_m_1_generate.json';self.generated.parent.mkdir(parents=True)
+        self.generated=self.root/'ab_test_runtime/local_only/experiments/time_split__warm_baritone_30s_m_1_generate.json';self.generated.parent.mkdir(parents=True);(self.root/'ab_test_runtime/experiments').mkdir(parents=True)
         row=dict(self.build_doc['test'][0]);row['human_seconds']=row.pop('seconds')
         for arm in ('lora','clone'):
             wav=self.work/('held__'+arm+'.wav');sf.write(wav,audio,24000);row[arm+'_wav']=str(wav.relative_to(self.root))

@@ -35,12 +35,11 @@ ARM = "open"          # the realistic configuration, not the oracle diagnostic
 
 
 def _alias_groups():
-    """Alias sets from the fixture, so RUDI and RUDEUS are not a disagreement.
+    """Alias sets from the fixture, so aliases of one character agree.
 
-    The first version compared raw prediction strings. Two models naming the
-    same character differently counted as disagreement, which deflates agreement
-    and therefore the coverage of any confidence threshold built on it - the
-    exact defect that cost the scorer 14 of 147 lines.
+    Comparing raw prediction strings treats two spellings of the same character
+    (for example a nickname and a full name) as a disagreement, which deflates
+    agreement and shrinks the coverage of any confidence threshold built on it.
     """
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "fixtures", "attribution_gold_random.json")
@@ -61,15 +60,15 @@ def canonical(name):
     return upper
 
 
-def load(arm=ARM):
+def load(arm=ARM, *, directory=E):
     """{gold_id: {model: (prediction, correct)}} plus the gold answer."""
+    from experiments.private_data_guard import require_private_json
     rows = collections.defaultdict(dict)
     truth = {}
     for name, filename in MODELS.items():
-        path = os.path.join(E, filename)
-        if not os.path.exists(path):
-            continue
-        for row in json.load(open(path, encoding="utf-8"))["rows"]:
+        path = os.path.join(directory, filename)
+        doc = require_private_json(path, require_list_key="rows", label=filename)
+        for row in doc["rows"]:
             if row["arm"] != arm:
                 continue
             rows[row["id"]][name] = (row["predicted"], row["correct"])

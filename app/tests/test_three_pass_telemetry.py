@@ -161,14 +161,14 @@ class RosterAttestationTest(unittest.TestCase):
     # MIN_SOURCE_FOR_ATTESTATION, where one mention of a real name proves
     # nothing, so a fragment-sized fixture would test the stand-down rather
     # than the ratio.
-    SOURCE = (("Roxy smiled. Eris laughed at Roxy. " * 60)
+    SOURCE = (("Vela smiled. Teva laughed at Vela. " * 60)
               + ("He was wearing a coat, wearing it badly. " * 80)
               + "Wearing thin, the day ended.")
 
     def test_attested_names_are_admitted(self):
         from three_pass_generate import build_roster
-        entries = [{"speaker": "ROXY"}, {"speaker": "ERIS"}]
-        self.assertEqual(build_roster(entries, self.SOURCE), ["ROXY", "ERIS"])
+        entries = [{"speaker": "VELA"}, {"speaker": "TEVA"}]
+        self.assertEqual(build_roster(entries, self.SOURCE), ["VELA", "TEVA"])
 
     def test_a_name_that_is_also_a_word_still_passes(self):
         # Rose is named far more often than "a rose" is used, so the ratio
@@ -179,20 +179,20 @@ class RosterAttestationTest(unittest.TestCase):
 
     def test_common_word_is_rejected(self):
         from three_pass_generate import build_roster
-        entries = [{"speaker": "ROXY"}, {"speaker": "WEARING"}]
-        self.assertEqual(build_roster(entries, self.SOURCE), ["ROXY"])
+        entries = [{"speaker": "VELA"}, {"speaker": "WEARING"}]
+        self.assertEqual(build_roster(entries, self.SOURCE), ["VELA"])
 
     def test_without_source_every_name_is_kept(self):
         # Callers that have no source text must keep today's behaviour.
         from three_pass_generate import build_roster
-        entries = [{"speaker": "ROXY"}, {"speaker": "WEARING"}]
-        self.assertEqual(build_roster(entries), ["ROXY", "WEARING"])
+        entries = [{"speaker": "VELA"}, {"speaker": "WEARING"}]
+        self.assertEqual(build_roster(entries), ["VELA", "WEARING"])
 
     def test_narrator_and_unknown_still_excluded(self):
         from three_pass_generate import build_roster
         entries = [{"speaker": "NARRATOR"}, {"speaker": "UNKNOWN"},
-                   {"speaker": "ROXY"}]
-        self.assertEqual(build_roster(entries, self.SOURCE), ["ROXY"])
+                   {"speaker": "VELA"}]
+        self.assertEqual(build_roster(entries, self.SOURCE), ["VELA"])
 
 
 if __name__ == "__main__":

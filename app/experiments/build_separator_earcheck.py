@@ -30,6 +30,9 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 from experiments.provenance import provenance  # noqa: E402
 
 RUNTIME = os.path.join(REPO, "ab_test_runtime")
@@ -71,8 +74,10 @@ def encode(path, bitrate="32k"):
 
 def pause_spread(pauses_path):
     """-> {term: {form: pause_seconds}} from the measured artifact."""
-    with open(pauses_path, encoding="utf-8") as handle:
-        rows = json.load(handle)["results"]
+    rows = require_private_json(
+        pauses_path, require_list_key="results",
+        label="separator pause measurement artifact",
+    )["results"]
     out = {}
     for row in rows:
         seconds = {form: row[form]["pause_seconds"]
@@ -121,11 +126,13 @@ def main():
     parser.add_argument("--seed", type=int, default=20260819)
     parser.add_argument("--pauses", default=os.path.join(
         RUNTIME, "experiments", "respelling_pauses_separators_3arm.json"))
-    parser.add_argument("--out-data", default=os.path.join(
-        RUNTIME, "experiments", "earcheck_separator_package.json"))
-    parser.add_argument("--out-key", default=os.path.join(
-        RUNTIME, "experiments", "earcheck_separator_key.json"))
+    parser.add_argument("--out-data", default=str(
+        get_private_output_path("experiments/earcheck_separator_package.json")))
+    parser.add_argument("--out-key", default=str(
+        get_private_output_path("experiments/earcheck_separator_key.json")))
     args = parser.parse_args()
+    ensure_private_output_path(args.out_data)
+    ensure_private_output_path(args.out_key)
 
     spread = pause_spread(args.pauses)
     terms = list(dict.fromkeys(args.term)) if args.term else choose_terms(
@@ -157,6 +164,8 @@ def main():
     if not package:
         raise SystemExit("every term failed to encode; package not written")
 
+    os.makedirs(os.path.dirname(os.path.abspath(args.out_data)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out_key)), exist_ok=True)
     with open(args.out_data, "w", encoding="utf-8") as handle:
         json.dump({"terms": package, "seed": args.seed,
                    "provenance": provenance(__file__, args)}, handle)

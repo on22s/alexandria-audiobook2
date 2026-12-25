@@ -16,7 +16,7 @@ scoring.
 **Recommendation: excluded from the accuracy denominator, reported separately.**
 
 A line spoken by an unnamed character - a battle shout, a crowd member, a
-one-eyed man never named - has no correct answer in a name-based key. Scoring it
+unidentified clerk never named - has no correct answer in a name-based key. Scoring it
 as `AMBIGUOUS` would reward abstention; scoring it as wrong would penalise a
 model for the corpus.
 
@@ -44,16 +44,16 @@ in its own right, and worth measuring properly if it ever drives a decision.
 **Recommendation: aliases declared per fixture, matched case-insensitively,
 never inferred.**
 
-A character named two ways is one character: `RUDI` and `RUDEUS` cost 14 of 147
-lines before the scorer understood this. Aliases live in the fixture where a
-reader can check them against the text, not in code.
+Declare aliases in the fixture so a reader can verify both labels against
+the text. For example, the synthetic labels `ZAVI` and `ZAVION` count as
+one speaker only if the fixture links them.
 
-Never `str.title()`. It capitalises after every non-letter, turning `BRI-CHAN`
-into `Bri-Chan`, and has caused three separate defects in this repository in one
+Never `str.title()`. It capitalises after every non-letter, turning `KEL-CHAN`
+into `Kel-Chan`, and has caused three separate defects in this repository in one
 day. Comparison is case-insensitive throughout.
 
 An invented name is never an alias. `FUTURE_ME` is a wrong answer, not a form of
-`RUDEUS`, and a test asserts no shipped fixture declares it.
+`ZAVION`, and a test asserts no shipped fixture declares it.
 
 ## 4. Accepting a `book`-supported answer
 

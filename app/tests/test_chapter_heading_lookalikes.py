@@ -34,7 +34,7 @@ def groups_for(entries, per_chunk=False):
 
 class HeadingLookalikeTests(unittest.TestCase):
     def test_line_rules(self):
-        for text in ("Chapter 3: The Weakest Student (1)", "The Beginning", "Prologue",
+        for text in ("Chapter 3: The Broken Lantern (1)", "The Beginning", "Prologue",
                      "Part Two: Rising", "Lv: 1"):
             with self.subTest(text=text):
                 self.assertTrue(is_smart_chapter_text(text))
@@ -48,13 +48,13 @@ class HeadingLookalikeTests(unittest.TestCase):
         self.assertTrue(is_smart_chapter_text("Chapter 4: And Then…"))
 
     def test_one_chapter_excerpt_with_status_window_and_fragments_is_one_chapter(self):
-        entries = [narrator("Chapter 3: The Weakest Student (1)"), narrator(PROSE),
-                   narrator("[Ian Example]"), narrator("Lv: 1"), narrator("Race: Human"),
+        entries = [narrator("Chapter 3: The Broken Lantern (1)"), narrator(PROSE),
+                   narrator("[Orrin Example]"), narrator("Lv: 1"), narrator("Race: Human"),
                    narrator("Elements: Fire, Water"), narrator("Danger: Low"),
                    narrator(PROSE), narrator("He was about to answer –"), narrator(PROSE),
                    narrator("Somehow, it all felt so familiar…"), narrator(PROSE)]
         chunks, groups = groups_for(entries)
-        self.assertEqual([("Chapter 3: The Weakest Student (1)", 0, len(chunks) - 1)], groups)
+        self.assertEqual([("Chapter 3: The Broken Lantern (1)", 0, len(chunks) - 1)], groups)
 
     def test_status_window_alone_does_not_split_a_headed_book(self):
         entries = [narrator("Chapter 1"), narrator(PROSE), narrator("[Status]"),

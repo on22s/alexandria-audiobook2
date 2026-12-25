@@ -49,11 +49,15 @@ run_stage two_stage_attribution 4h -- \
 # is the case it was built for: first person, the narrator speaks aloud, and
 # 51% of its spoken lines stayed with NARRATOR. Same book, same settings, one
 # variable - so it is comparable to itself even without an answer key.
+if [ -z "${EXPERIMENT_NARRATOR:-}" ]; then
+    echo "REFUSING: set EXPERIMENT_NARRATOR locally for the private-book narrator stage" >&2
+    exit 1
+fi
 run_stage seriesa18_narrator 5h -- \
     env REQUIRE_LLM=1 REQUIRE_VRAM_GB=0 \
     "$REPO/gpu_job.sh" seriesa18_narrator \
     "$python" -u "$REPO/app/generate_script.py" "$inputs/seriesa18.txt" \
-    --narrator RUDEUS --output "$runtime/unseen_books/seriesa18_narrator.json"
+    --narrator "$EXPERIMENT_NARRATOR" --output "$runtime/unseen_books/seriesa18_narrator.json"
 
 # ------------------------------------ 4. a second SAMPLE, not a second voice
 # THIS DOES NOT TEST A SECOND VOICE, and an earlier version of this comment
@@ -70,7 +74,7 @@ run_stage e_row_second_sample 2h -- \
     "$python" -u "$REPO/app/experiments/measure_respellings.py" \
     --min-books 5 --only-e-row --e-spelling ay --offset 200 --limit 200 \
     --work "$runtime/respelling_sample2_terms201_400" \
-    --out "$runtime/experiments/respelling_e_row__ay_terms201_400.json"
+    --out "$runtime/local_only/experiments/respelling_e_row__ay_terms201_400.json"
 
 
 echo

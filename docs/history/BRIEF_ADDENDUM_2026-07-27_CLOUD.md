@@ -290,10 +290,10 @@ them, it is selecting the right character and spelling the name differently:
 
 | expected | magistral produced |
 |---|---|
-| RUDEUS | RUDIUS, RUDIEUS, RUDUEUS |
-| ALMANFI | ARUMANFI |
+| ZAVION | ZAVEON, ZAVIEON, ZAVUEON |
+| ALVENDA | ARUVENDA |
 
-The fixture declares a `RUDEUS`/`RUDI` alias group; these variants are not in
+The fixture declares a `ZAVION`/`ZAVI` alias group; these variants are not in
 it, so alias-aware scoring counts them wrong. Scoring near-miss spellings as
 correct (SequenceMatcher ratio ≥ 0.75) changes the picture:
 
@@ -310,7 +310,7 @@ correct (SequenceMatcher ratio ≥ 0.75) changes the picture:
 **The defect is model-specific.** magistral loses 7.9 points of oracle accuracy
 to spelling; no other model loses more than 2.0, and three lose nothing. This
 is the same class of error that cost 9.5 points project-wide before the
-`RUDEUS`/`RUDI` alias fix, resurfacing as a per-model bias rather than a
+`ZAVION`/`ZAVI` alias fix, resurfacing as a per-model bias rather than a
 global one.
 
 Consequences that need deciding, not just noting:
@@ -341,7 +341,7 @@ spelled phonetically") identified the mechanism: these are not typos.
   shipping quality is the decision, they are real defects. My inclination is to
   report both numbers permanently rather than pick, but that doubles every
   table and may be worse than choosing.
-- **Is a fuzzy threshold safe?** Ratio ≥ 0.75 merges `RUDIUS`→`RUDEUS`, but
+- **Is a fuzzy threshold safe?** Ratio ≥ 0.75 merges `ZAVEON`→`ZAVION`, but
   this corpus contains genuinely distinct short names, and a threshold that
   merges two real characters would silently manufacture accuracy. A
   roster-anchored rule (snap to the nearest attested name, only if unique
@@ -361,10 +361,10 @@ spelled phonetically") identified the mechanism: these are not typos.
 The question in §5a.2 was whether a fuzzy string threshold is safe. It is the
 wrong tool, and the right one falls out of noticing what the variants *are*.
 
-These corpora are translated from Japanese. `ALMANFI` / `ARUMANFI` is
+These corpora are translated from Japanese. `ALVENDA` / `ARUVENDA` is
 consistent with alternate romanization because Japanese does not distinguish
 L/R in the same way as English and consonant clusters may acquire vowels.
-`RUDEUS` / `RUDIUS` / `RUDIEUS` / `RUDUEUS` also has systematic phonetic
+`ZAVION` / `ZAVEON` / `ZAVIEON` / `ZAVUEON` also has systematic phonetic
 structure. That supports a rule-based diagnostic rather than an arbitrary
 edit-distance threshold; it does not prove that every generated spelling is an
 accepted canonical translation.
@@ -374,14 +374,14 @@ accepted canonical translation.
 
 | pair | key | result |
 |---|---|---|
-| RUDEUS / RUDIUS / RUDIEUS / RUDUEUS | `U\|RDS` | merge |
-| ALMANFI / ARUMANFI | `A\|RMNF` | merge |
-| REIDA / RUDI | `E\|RD` vs `U\|RD` | distinct |
-| ROXY / ROXIE | — | distinct |
+| ZAVION / ZAVEON / ZAVIEON / ZAVUEON | `U\|RDS` | merge |
+| ALVENDA / ARUVENDA | `A\|RMNF` | merge |
+| TAGCQ / ZAVI | `E\|RD` vs `U\|RD` | distinct |
+| VELA / ROXIE | — | distinct |
 
 The first vowel is load-bearing and was found by testing, not reasoning:
-**dropping all vowels also merges every observed variant, but collides `REIDA`
-with `RUDI`** — two distinct seriesa16 characters. That is precisely the
+**dropping all vowels also merges every observed variant, but collides `TAGCQ`
+with `ZAVI`** — two distinct seriesa16 characters. That is precisely the
 "silently manufacture accuracy" failure §5a.2 warned about, and the naive
 version walked into it. The first vowel is stable under romanization while
 medial vowels are not, so retaining it discriminates the real names and still
@@ -407,7 +407,7 @@ The two
 answer different questions and the brief should stop conflating them:
 
 - **exact match is the product number.** A misspelled speaker fragments the
-  cast list and breaks voice assignment, so `RUDIUS` really is a failure in a
+  cast list and breaks voice assignment, so `ZAVEON` really is a failure in a
   shipped audiobook.
 - **phonetic match is the attribution-ability number.** It measures whether the
   model identified the right character, which is what a *model comparison*
@@ -822,7 +822,7 @@ bound should not be generalized to another model, book, and stack bundle.
 
 Also from that run: the romanization penalty is **seriesa-specific**. On
 seriesb03 it is +0.0 (open) and +0.2 (oracle), against +7.9 on seriesa16's
-oracle arm — those are the `RUDEUS`/`ALMANFI` names, and seriesb's cast does not
+oracle arm — those are the `ZAVION`/`ALVENDA` names, and seriesb's cast does not
 trigger it.
 
 ## 12. Serving stack: measured, and mostly irrelevant to accuracy
@@ -933,7 +933,7 @@ harness logic, same lines, model unloaded and reloaded in between:
 | seg=qwen, attr=gemma (both reps) | 227/399 | 226/399 | **1** |
 
 One line in 399 — **0.25%** — flipped, and it is the same line both times
-(`seriesb03-02476`, `ABAEL` → `RANTA`): a borderline case resolving differently
+(`seriesb03-02476`, `TAGAA` → `TOVIN`): a borderline case resolving differently
 after a model reload, plausibly GPU reduction ordering or memory layout.
 
 So the accurate statement is: **temperature 0 is deterministic within a loaded
@@ -1059,7 +1059,7 @@ check that the constraint actually applied.
 
 **It repairs rather than relabels.** Tracking what happened to the free arm's
 off-list answers: on the oracle arm **15 off-list answers became 11 correct**
-under the grammar. When the model wrote `RUDIUS` meaning `RUDEUS`, forcing it
+under the grammar. When the model wrote `ZAVEON` meaning `ZAVION`, forcing it
 onto the roster recovers the right character about three times in four. That
 confirms the mechanism the phonetic scorer (§5a.3) could only infer.
 
@@ -1221,24 +1221,24 @@ The six disagreements and the failure patterns are where the information is.
 ### 13.9.1 Three distinct causes, only one of them a model limitation
 
 **Contested gold - 4 rows** (00668, 00672, 00692, 02082). All from one
-Haruhiro/Choco conversation, all labelled AMBIGUOUS, all with a speaker the
+Velloran/Tessa conversation, all labelled AMBIGUOUS, all with a speaker the
 surrounding narration appears to determine - "My mind's blanked out", "he
 managed", "She turned to leave". On **02082 five of nine model runs answered
-HARUHIRO and the blind adjudicator independently agreed**, against gold's
+VELLORAN and the blind adjudicator independently agreed**, against gold's
 AMBIGUOUS. When most models and a human reader converge on a name the gold
 rejects, the label is the suspect.
 
-**An undeclared alias - 2 rows** (00067, 01934). Gold records `ZODIAC`; six of
-nine runs answered `ZODIAC-KUN`. The text addresses the character as
-"Zodiac-kun, paw!". Same entity, scored as failure. Identical in kind to the
-`RUDEUS`/`RUDI` group that cost 9.5 points project-wide before it was declared.
+**An undeclared alias - 2 rows** (00067, 01934). Gold records `ZELDIN`; six of
+nine runs answered `ZELDIN-KUN`. The text addresses the character as
+"Zeldin-kun, paw!". Same entity, scored as failure. Identical in kind to the
+`ZAVION`/`ZAVI` group that cost 9.5 points project-wide before it was declared.
 
 **Genuine, and all one failure mode - the other 20.** Unmarked alternating
 dialogue with no name and no speech tag near the line, where the answer depends
 on counting turns back to the last anchor. The models are not guessing: they
-converge on the WRONG TURN. Row 00369, all nine runs said MOGUZO where the
-answer is RANTA. Row 01061, eight said RON for RANTA. Row 01228, eight said
-SHIHORU for MOGUZO.
+converge on the WRONG TURN. Row 00369, all nine runs said TENVAR where the
+answer is TOVIN. Row 01061, eight said RON for TOVIN. Row 01228, eight said
+LIVORA for TENVAR.
 
 ### 13.9.2 What this does to the oracle ceiling
 
@@ -1253,7 +1253,7 @@ independently, never seeing its own prior decisions.
 
 ### 13.9.3 Fixture corrections, applied asymmetrically on purpose
 
-**Applied: the `ZODIAC`/`ZODIAC-KUN` alias.** An alias can only convert a false
+**Applied: the `ZELDIN`/`ZELDIN-KUN` alias.** An alias can only convert a false
 negative into a true positive for two spellings of one entity, so it cannot
 hide a real error - the bar the fixture's own documentation sets.
 

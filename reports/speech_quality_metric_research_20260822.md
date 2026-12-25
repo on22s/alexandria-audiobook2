@@ -3,7 +3,7 @@
 ## Decision
 
 Do not use NISQA's overall MOS or NISQA-TTS score as an automatic release
-gate for this project. On the 12 Satella clips with owner ratings, neither
+gate for this project. On the 12 Lodvera clips with owner ratings, neither
 score tracked the listening judgments. NISQA's noisiness dimension is useful
 as a candidate triage signal, but the sample is too small to promote it to a
 gate.
@@ -50,13 +50,13 @@ TTS score is rejected for the current use case.
 ## Next validation threshold
 
 Keep noisiness as a ranking/triage column only. Recompute correlation after
-the new 30-clip Satella test is rated. Do not automate acceptance unless the
+the new 30-clip Lodvera test is rated. Do not automate acceptance unless the
 relationship replicates on that independent set and obvious defects are not
 assigned high scores.
 
 ## Independent replication result
 
-The preregistered 30-clip Satella test was rated later on 2026-08-22. The
+The preregistered 30-clip Lodvera test was rated later on 2026-08-22. The
 ratings matched the frozen source hash and had mean quality 4.633/5. NISQA
 noisiness correlated only `rho = 0.219` (`p = 0.245`) with those ratings.
 None of the other dimensions was significant either; their correlations
