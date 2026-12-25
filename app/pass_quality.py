@@ -22,7 +22,8 @@ from recall_core import tokens, ngrams, counter_recall
 from quotation_style import (BookMarks, Doubt, get_book_style, get_plain_copy, get_reply_reading, get_saved_reading,
                              has_style_opener, is_apostrophe_style, QUOTATION_STYLE_KEY)
 from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
-                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS, split_sentences)
+                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS,
+                        is_rank_name_join, split_sentences)
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -20948,20 +20949,17 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         unicodedata.normalize("NFC", remove_silent_word_characters(label)).casefold()
         for label in established_names
     }
-    # Whole-label person keys preserve punctuation and spaces so partial
-    # multi-word cast names ("JOSE MARIA", "J. P. HUDDLE") and dotted entries
-    # ("J.") never pass the period guard, while whole names that differ only
-    # by optional accents ("José" vs "JOSE", "Ива́н" vs "ИВАН") do (#3914).
-    roster_folded_keys = {
-        person_key
-        for label in established_names
-        if label not in aliases and (person_key := get_person_key(label))
-    }
-    roster_main_keys = {
-        (person_key, get_main_speaker_identity_key(label))
-        for label in established_names
-        if (person_key := get_person_key(label))
-    }
+    # Preserve spaces and punctuation so a short form or a dotted label
+    # cannot establish a whole name. Only direct cast labels can supply
+    # a new accent match. Keep the older identity rule for stress marks.
+    roster_main_keys = set()
+    roster_folded_labels = {}
+    for label in established_names:
+        person_key = get_person_key(label)
+        if person_key:
+            roster_main_keys.add((person_key, get_main_speaker_identity_key(label)))
+            if alias_index.get_next_source(label) is None:
+                roster_folded_labels.setdefault(person_key, set()).add(label)
     spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
         source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
@@ -21029,18 +21027,23 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             # prove J. Neither a partial roster name nor an alias suffices.
             clean_name = remove_silent_word_characters(name)
             key = unicodedata.normalize("NFC", clean_name).casefold()
-            person_key = get_person_key(clean_name)
-            roster_match = (
-                key in roster_keys
-                or (key not in _TAG_ABBREVIATIONS
-                    and (person_key in roster_folded_keys
-                         or (person_key, get_main_speaker_identity_key(clean_name))
-                         in roster_main_keys))
-            )
-            # Keep the title guard when the matcher backed off a longer
-            # subject ("Capt. Ben with the air of a tired man").
-            if not roster_match and (key not in undotted or key in _TAG_ABBREVIATIONS):
-                return None
+            if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
+                # Check the same spelling on both sides of the accent fold
+                # (#3914). Neither "É. March" nor "Gén. Ben" proves a speaker.
+                if sum(char.isalnum() for char in clean_name) < 2:
+                    return None
+                person_key = get_person_key(clean_name)
+                word = person_key[0] if len(person_key) == 1 else ""
+                if word.isalpha() and is_rank_name_join(
+                        word + ".", len(word), _TAG_ABBREVIATIONS, rank_boundary_policy=None):
+                    return None
+                main_key = get_main_speaker_identity_key(clean_name)
+                if (person_key, main_key) not in roster_main_keys:
+                    labels = roster_folded_labels.get(person_key)
+                    if not labels:
+                        return None
+                    speaker = resolve_name_speaker(name)
+                    return speaker if speaker in labels else None
         return resolve_name_speaker(name)
 
     established_pool = established_names | set(aliases.values())

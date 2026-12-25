@@ -60,6 +60,7 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
             ("“Yes,” said Jo-Ánn.", {"JO-ANN", "MIRA"}, "JO-ANN"),
             ("“Yes,” said O'Néil.", {"O'NEIL", "MIRA"}, "O'NEIL"),
             ("“Yes,” said Jo\u00adsé.", {"JOSE", "MIRA"}, "JOSE"),
+            ("“Yes,” said É1.", {"E1", "MIRA"}, "E1"),
         )
         for source, cast, expected in cases:
             with self.subTest(source=source, expected=expected):
@@ -162,6 +163,56 @@ class AccentedNameBeforePeriodTests(unittest.TestCase):
                 self.assertEqual(
                     {},
                     dict(get_attribution_tag_evidence(self.ROW, source, cast, {})))
+
+    def test_folded_initial_or_abbreviation_does_not_overrule_a_valid_reply(self):
+        for tag, false_match, actual in (
+            ("said É. March.", "E", "ÉTIENNE MARCH"),
+            ("whispered E\u0301. March.", "E", "ÉTIENNE MARCH"),
+            ("replied E. March.", "É", "ELIAS MARCH"),
+            ("asked J. P. Huddle.", "Ĵ", "JOHN HUDDLE"),
+            ("said Mr. West.", "MŔ", "MILO WEST"),
+            ("said Dr. North.", "DŔ", "ALEX NORTH"),
+            ("said St. Clair.", "ŚT", "CLARA"),
+            ("asked Cmdr.", "ĆMDR", "MIRA"),
+            ("said Gén. Ben.", "GEN", "BEN"),
+            ("said Nô. 7.", "NO", "NUMBER SEVEN"),
+            ("said No. 7.", "NÓ", "NUMBER SEVEN"),
+            ("asked Ch. Four.", "ĆH", "CHAPTER FOUR"),
+        ):
+            with self.subTest(tag=tag):
+                source = f"“Yes,” {tag}"
+                cast = {false_match, actual}
+                self.assertEqual({}, get_attribution_tag_evidence(self.ROW, source, cast))
+                right = validate_attribution(
+                    self.ROW, [{"n": 0, "speaker": actual}],
+                    source_text=source, known_names=cast)
+                self.assertTrue(right["passed"], right)
+
+    def test_accent_match_requires_the_resolved_speaker_to_be_a_direct_cast_name(self):
+        # JO SE redirects the cast spelling. JOS É redirects the source spelling.
+        for name, label, alias in (
+            ("José", "JOSE", "JO SE"),
+            ("José", "JOSE", "JOS É"),
+            ("Jo-Ann", "JO-ÁNN", "JOÁNN"),
+        ):
+            with self.subTest(alias=alias):
+                source = f"“Yes,” said {name}."
+                cast = {label, alias, "MIRA"}
+                self.assertEqual(
+                    {}, get_attribution_tag_evidence(self.ROW, source, cast, {alias: "MIRA"}))
+        # A cycle through two spaced aliases can resolve back to a cast
+        # label. Neither label supplies independent evidence in that case.
+        self.assertEqual(
+            {},
+            get_attribution_tag_evidence(
+                self.ROW, "“Yes,” asked Josè.", {"JOSE", "JOSÉ", "JO SE", "JOS É"},
+                {"JO SE": "JOSÉ", "JOS É": "JOSE"}))
+        # A different accent on the alias leaves the direct match intact.
+        self.assertEqual(
+            {0: "JOSE"},
+            get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said José.", {"JOSE", "JÔSE", "MIRA"},
+                {"JÔSE": "MIRA"}))
 
 
 if __name__ == "__main__":
