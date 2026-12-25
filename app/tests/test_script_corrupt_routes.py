@@ -4,7 +4,9 @@ Zero top-level hypothesis imports so this module runs under bare Python CI.
 """
 import copy
 from contextlib import ExitStack
+import errno
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,6 +80,7 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             ("lone_surrogate_root_str", b'"\\ud800"', 409, 409),
             ("utf16_le_bom", b"\xff\xfe" + '[{"speaker": "A", "text": "Hello."}]'.encode("utf-16-le"), 409, 409),
             ("utf32_le_bom", b"\xff\xfe\x00\x00" + '[{"speaker": "A", "text": "Hello."}]'.encode("utf-32-le"), 409, 409),
+            ("depth_65_field_in_entry", _deep_nested_field_entry_json(63), 409, 409),
             ("depth_1500_array", _deep_nested_array_json(1500), 409, 409),
             ("depth_1500_field_in_entry", _deep_nested_field_entry_json(1500), 409, 409),
             ("non_dict_row_int", b"[123]", 409, 409),
@@ -121,6 +124,11 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
         self.assertEqual(200, script_resp.status_code, script_resp.text)
         self.assertEqual("Hello \U0001f600 world.", script_resp.json()[0]["text"])
         self.assertEqual(0.0, script_resp.json()[0]["pause_after"])
+        self.assertEqual(200, diff_resp.status_code, diff_resp.text)
+
+        # Valid depth-64 nested field entry stays 200 (pins exact max depth 64 vs 65 boundary).
+        script_resp, diff_resp, _ = self._run_route_case(_deep_nested_field_entry_json(62), source_text="Hello.")
+        self.assertEqual(200, script_resp.status_code, script_resp.text)
         self.assertEqual(200, diff_resp.status_code, diff_resp.text)
 
         # Damaged book transaction journal keeps server-side 500 BookTransactionError contract.
@@ -177,6 +185,37 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
                     self.assertEqual(409, resp.status_code, resp.text)
                     self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
 
+    def test_enospc_reraises_storage_fault_and_state_recursion_error_does_not_500(self):
+        """Pin M04 (ENOSPC re-raise) and M05 (RecursionError around safe_load_json(state.json))."""
+        valid = [{"speaker": "NARRATOR", "text": "Hello world."}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script_path = root / "annotated_script.json"
+            script_path.write_text(json.dumps(valid), encoding="utf-8")
+            (root / "state.json").write_text("{}", encoding="utf-8")
+            app = _make_app()
+            real_open = open
+
+            def enospc_on_script(path, *args, **kwargs):
+                if os.path.abspath(str(path)) == os.path.abspath(str(script_path)):
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(script_router, "DATA_DIR", tmp), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+                 TestClient(app, raise_server_exceptions=False) as client:
+                with patch("builtins.open", side_effect=enospc_on_script):
+                    for route in ("/api/annotated_script", "/api/annotated_script/diff"):
+                        resp = client.get(route)
+                        self.assertEqual(507, resp.status_code, resp.text)
+                        self.assertNotIn(tmp, resp.text)
+                with patch.object(script_router, "safe_load_json",
+                                  side_effect=RecursionError("deep state")):
+                    resp = client.get("/api/annotated_script/diff")
+                    self.assertLess(resp.status_code, 500, resp.text)
+                    self.assertEqual(404, resp.status_code, resp.text)
+                    self.assertNotIn(tmp, resp.text)
+
 
 class ContextualReviewCorruptScriptTests(unittest.TestCase):
     """#4080: POST /api/review_script_contextual handles non-list and deep-nested scripts."""
@@ -224,6 +263,7 @@ class ContextualReviewCorruptScriptTests(unittest.TestCase):
             ("string_scalar", b'"hello"'),
             ("malformed_json", b"{bad"),
             ("invalid_utf8", b"\xff\xfe\x80\x81"),
+            ("depth_65_field_in_entry", _deep_nested_field_entry_json(63)),
             ("depth_1500_array", _deep_nested_array_json(1500)),
             ("depth_1500_field_in_entry", _deep_nested_field_entry_json(1500)),
         )

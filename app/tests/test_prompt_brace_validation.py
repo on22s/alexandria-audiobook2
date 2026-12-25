@@ -516,11 +516,22 @@ process.stdout.write(JSON.stringify(out));
         bad1_attr = {"name": "bad1-attr", "system_prompt": "S", "user_prompt": "Attr {chunk.missing}\n{chunk}"}
         bad1_type = {"name": "bad1-type", "system_prompt": "S", "user_prompt": "Index {chunk[abc]}\n{chunk}"}
         bad1_width = {"name": "bad1-width", "system_prompt": "S", "user_prompt": "Pad {chunk:999999999999}\n{chunk}"}
+        bad1_width_1001 = {"name": "bad1-1001", "system_prompt": "S", "user_prompt": "Pad {chunk:>1001}\n{chunk}"}
+        good1_width_1000 = {"name": "good1-1000", "system_prompt": "S", "user_prompt": "Pad {chunk:>1000}\n{chunk}"}
+        bad1_width_unclosed = {"name": "bad1-wu", "system_prompt": "S",
+                               "user_prompt": "Pad {chunk:999999999999} {\n{chunk}"}
+        bad1_width_stray_close = {"name": "bad1-wc", "system_prompt": "S",
+                                  "user_prompt": "Pad {chunk:999999999999} }\n{chunk}"}
+        huge_digits = "9" * 4500
         bad1_huge_width = {"name": "bad1-huge", "system_prompt": "S",
-                           "user_prompt": f"Pad {{chunk:{'9' * 4500}}}\n{{chunk}}"}
+                           "user_prompt": f"Pad {{chunk:{huge_digits}}}\n{{chunk}}"}
         bad2 = {"name": "bad2", "variant": "default", "system_prompt": "S",
                 "user_prompt": 'Give {"speaker": "A"}\n{roster}\n{batch}'}
+        bad2_huge_width = {"name": "bad2-huge", "variant": "default", "system_prompt": "S",
+                           "user_prompt": f"Pad {{roster:{huge_digits}}}\n{{batch}}"}
         bad3 = {"name": "bad3", "system_prompt": "S", "user_prompt": 'Give {"n": 1}\n{batch}'}
+        bad3_huge_width = {"name": "bad3-huge", "system_prompt": "S",
+                           "user_prompt": f"Pad {{batch:{huge_digits}}}\n{{batch}}"}
         good3 = {"name": "good3", "system_prompt": "S", "user_prompt": 'Give {{"n": 1}}\n{batch}'}
 
         app = FastAPI()
@@ -536,10 +547,12 @@ process.stdout.write(JSON.stringify(out));
             broken_file.write_text(broken_quotes, encoding="utf-8")
 
             def post_preflight(seg, source_file, prompts_extra, prompt_presets=None, *,
-                               output_action="write", preflight_side_effect=None):
+                               output_action="write", preflight_side_effect=None, gen_extra=None):
                 gen_cfg = {"chunk_size": 3000, "max_tokens": 4096}
                 if seg is not None:
                     gen_cfg["three_pass_segmentation"] = seg
+                if gen_extra:
+                    gen_cfg.update(gen_extra)
                 cfg_path.write_text(json.dumps(_config_payload(
                     {"attribution_preset": "default", **prompts_extra},
                     prompt_presets=prompt_presets or [],
@@ -595,10 +608,22 @@ process.stdout.write(JSON.stringify(out));
                  {"pass1_preset": "bad1-type", "pass1_prompt_presets": [bad1_type]}, [], "Step 1", "bad1-type", "{chunk}"),
                 ("step1_auto_broken_width_guard", "auto", broken_file,
                  {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
+                ("step1_auto_broken_width_1001", "auto", broken_file,
+                 {"pass1_preset": "bad1-1001", "pass1_prompt_presets": [bad1_width_1001]}, [], "Step 1", "bad1-1001", "{chunk}"),
+                ("step1_auto_broken_width_plus_unclosed", "auto", broken_file,
+                 {"pass1_preset": "bad1-wu", "pass1_prompt_presets": [bad1_width_unclosed]}, [], "Step 1", "bad1-wu", "{chunk}"),
+                ("step1_auto_broken_width_plus_stray_close", "auto", broken_file,
+                 {"pass1_preset": "bad1-wc", "pass1_prompt_presets": [bad1_width_stray_close]}, [], "Step 1", "bad1-wc", "{chunk}"),
                 ("step1_default_seg_width_guard", None, broken_file,
                  {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
                 ("step1_auto_4500_digit_width_guard", "auto", broken_file,
                  {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, [], "Step 1", "bad1-huge", "{chunk}"),
+                ("step1_llm_4500_digit_width_guard", "llm", clear_file,
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, [], "Step 1", "bad1-huge", "{chunk}"),
+                ("step2_quotes_4500_digit_width_guard", "quotes", clear_file,
+                 {"attribution_preset": "bad2-huge"}, [bad2_huge_width], "Step 2", "bad2-huge", "{roster}, {batch}"),
+                ("step3_quotes_4500_digit_width_guard", "quotes", clear_file,
+                 {"pass3_preset": "bad3-huge", "pass3_prompt_presets": [bad3_huge_width]}, [], "Step 3", "bad3-huge", "{batch}"),
             )
             for label, seg, src, p_extra, p_presets, step_name, preset_name, allowed in refusal_cases:
                 with self.subTest(case=label):
@@ -613,9 +638,20 @@ process.stdout.write(JSON.stringify(out));
                     self.assertIn("{{", body["detail"])
                     self.assertIn("}}", body["detail"])
 
+            compact_resp = post_preflight(
+                "llm", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]},
+                gen_extra={"three_pass_pass1_format": "compact"},
+            )
+            self.assertEqual(400, compact_resp.status_code, compact_resp.text)
+            self.assertEqual("error.prompts.saved_unescaped_braces", compact_resp.json().get("message_key"))
+
             for label, seg, src, p_extra, action in (
                 ("escaped_step3", "quotes", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]}, "write"),
                 ("auto_clear_unused_step1", "auto", clear_file, {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, "write"),
+                ("auto_clear_unused_width_step1", "auto", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
+                ("auto_clear_unused_width_1001_step1", "auto", clear_file, {"pass1_preset": "bad1-1001", "pass1_prompt_presets": [bad1_width_1001]}, "write"),
+                ("auto_clear_unused_4500_width_step1", "auto", clear_file, {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, "write"),
+                ("auto_broken_width_1000", "auto", broken_file, {"pass1_preset": "good1-1000", "pass1_prompt_presets": [good1_width_1000]}, "write"),
                 ("quotes_unused_width_step1", "quotes", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
                 ("all_skipped_with_broken_step3", "quotes", clear_file, {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, "skip"),
             ):
@@ -623,24 +659,42 @@ process.stdout.write(JSON.stringify(out));
                     resp = post_preflight(seg, src, p_extra, output_action=action)
                     self.assertEqual(200, resp.status_code, resp.text)
 
-            # Unrelated internal KeyError / IndexError must NOT be masked even when a broken Step 1 preset is active.
-            for label, p_extra, err in (
-                ("unrelated_key_with_valid_preset", {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
+            # Unrelated internal KeyError / IndexError must NOT be masked even when a broken Step 1 preset is active,
+            # and unused Step 1 presets in quotes mode must never rewrite matching internal KeyErrors or ValueErrors.
+            for label, seg, p_extra, err in (
+                ("unrelated_key_with_valid_preset", "auto",
+                 {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
                  KeyError("internal_bug_key")),
-                ("unrelated_key_with_broken_step1_preset", {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
+                ("unrelated_key_with_broken_step1_preset", "auto",
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
                  KeyError("internal_bug_key")),
-                ("unrelated_index_with_broken_step1_preset", {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]},
+                ("unrelated_index_with_broken_step1_preset", "auto",
+                 {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]},
                  IndexError("internal_list_index")),
+                ("quotes_mode_does_not_mask_matching_unused_step1_key", "quotes",
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
+                 KeyError('"type"')),
             ):
                 with self.subTest(case=label):
-                    resp = post_preflight("auto", clear_file, p_extra, preflight_side_effect=err)
+                    resp = post_preflight(seg, clear_file, p_extra, preflight_side_effect=err)
                     self.assertEqual(500, resp.status_code, resp.text)
-            unrelated_val = post_preflight(
-                "auto", clear_file, {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]},
-                preflight_side_effect=ValueError("unrelated preflight problem"),
-            )
-            self.assertEqual(400, unrelated_val.status_code, unrelated_val.text)
-            self.assertEqual("unrelated preflight problem", unrelated_val.json().get("detail"))
+            for label, seg, p_extra, msg in (
+                ("auto_unrelated_value_with_bad1_val", "auto",
+                 {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]},
+                 "unrelated preflight problem"),
+                ("quotes_unrelated_value_with_unused_step1_4500_width", "quotes",
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]},
+                 "Source file is empty"),
+                ("auto_unrelated_value_with_unused_step1_4500_width", "auto",
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]},
+                 "Source file is empty"),
+            ):
+                with self.subTest(case=label):
+                    unrelated_val = post_preflight(
+                        seg, clear_file, p_extra, preflight_side_effect=ValueError(msg),
+                    )
+                    self.assertEqual(400, unrelated_val.status_code, unrelated_val.text)
+                    self.assertEqual(msg, unrelated_val.json().get("detail"))
 
 
 if __name__ == "__main__":

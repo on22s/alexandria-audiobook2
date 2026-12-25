@@ -3839,60 +3839,74 @@ def _raise_saved_prompt_brace_error(step, preset, allowed, *, cause=None):
     ) from cause
 
 
+_PREFLIGHT_FORMAT_WIDTH_RE = re.compile(r"\d+")
+_MAX_PREFLIGHT_FORMAT_WIDTH = 1000
+
+
+class _ExcessiveFormatWidthError(ValueError):
+    """Raised before str.format allocates memory on an excessive format width (#3957)."""
+
+
+class _GuardedFormatTemplate(str):
+    def format(self, *args, **kwargs):
+        raise _ExcessiveFormatWidthError("Prompt template has an excessive format width")
+
+
+def _has_excessive_format_width(text):
+    from string import Formatter
+    try:
+        for _, name, spec, _ in Formatter().parse(text):
+            if name is None or not spec:
+                continue
+            for match in _PREFLIGHT_FORMAT_WIDTH_RE.finditer(spec):
+                digits = match.group(0).lstrip("0")
+                if len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
+                    return True
+    except ValueError:
+        return False
+    return False
+
+
 def _validate_saved_script_prompts(config, *, step1_uses_model=None):
     """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
-    from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
+    from experimental_prompts import (
+        PromptTemplateBraceError, get_prompt_templates_to_check, validate_active_saved_script_prompts,
+    )
+    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=step1_uses_model):
+        if _has_excessive_format_width(check.text):
+            allowed = ", ".join(f"{{{field}}}" for field in check.allowed_fields)
+            _raise_saved_prompt_brace_error(check.step, check.preset, allowed)
     try:
         validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
     except PromptTemplateBraceError as error:
         _raise_saved_prompt_brace_error(error.step, error.preset, error.allowed, cause=error)
 
 
-_PREFLIGHT_FORMAT_WIDTH_RE = re.compile(r"\d+")
-_MAX_PREFLIGHT_FORMAT_WIDTH = 1000
-
-
-def _has_excessive_format_width(text):
-    from string import Formatter
-    try:
-        parsed = list(Formatter().parse(text))
-    except ValueError:
-        return False
-    for _, name, spec, _ in parsed:
-        if name is None or not spec:
-            continue
-        for match in _PREFLIGHT_FORMAT_WIDTH_RE.finditer(spec):
-            digits = match.group(0).lstrip("0")
-            if len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
-                return True
-    return False
-
-
-def _check_step1_format_width_before_preflight(config):
-    """Refuse huge Step 1 format widths before str.format can allocate memory (#3957)."""
+def _validate_saved_script_prompts_for_format_error(config, exc):
+    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
     generation = config.get("generation") if isinstance(config, dict) else None
     mode = generation.get("three_pass_segmentation") if isinstance(generation, dict) else None
     if mode == "quotes":
         return
-    from experimental_prompts import get_prompt_templates_to_check
-    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
-        if check.step == "Step 1" and _has_excessive_format_width(check.text):
-            allowed = ", ".join(f"{{{field}}}" for field in check.allowed_fields)
-            _raise_saved_prompt_brace_error(check.step, check.preset, allowed)
-
-
-def _validate_saved_script_prompts_for_format_error(config, exc):
-    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
+    if isinstance(exc, _ExcessiveFormatWidthError):
+        _validate_saved_script_prompts(config, step1_uses_model=True)
+        return
     from experimental_prompts import get_prompt_templates_to_check, is_active_step1_format_error
+    step1_checks = [
+        check for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True)
+        if check.step == "Step 1"
+    ]
     if isinstance(exc, (KeyError, IndexError, AttributeError, TypeError)):
-        for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
-            if check.step != "Step 1" or _has_excessive_format_width(check.text):
+        for check in step1_checks:
+            if _has_excessive_format_width(check.text):
                 continue
             try:
                 check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
             except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
                 if type(probe_error) is type(exc) and probe_error.args == exc.args:
                     _validate_saved_script_prompts(config, step1_uses_model=True)
+        return
+    if any(_has_excessive_format_width(check.text) for check in step1_checks):
         return
     if is_active_step1_format_error(config, exc):
         _validate_saved_script_prompts(config, step1_uses_model=True)
@@ -6272,6 +6286,15 @@ _SKIP_PLAIN_PUNCTUATION = _SKIP_ASCII_PUNCTUATION | frozenset("\u2026")
 # like |) or ideographic commas (、) cannot wrap speech in Latin text.
 _SKIP_CJK_PUNCTUATION = frozenset("\u3002\u3001\uff0c\uff01\uff1f\uff1b\uff1a\uff08\uff09\uff0e")
 _SKIP_DEVANAGARI_PUNCTUATION = frozenset("\u0964\u0965")
+# Marks that may directly follow another mark (\uff01\uff1f, \u3002\uff09, \u0964\u0964).
+_SKIP_JOINING_MARKS = frozenset("\u3002\uff01\uff1f\uff0e\uff09") | _SKIP_DEVANAGARI_PUNCTUATION
+# Marks that only continue a word (#3398): the iteration mark repeats an
+# ideograph, the long vowel mark follows katakana. Neither can open a word,
+# so a mark after anything else (a drawn dash, for example) still refuses.
+_SKIP_WORD_CONTINUATIONS = {"\u3005": "CJK", "\u30fc": "KATAKANA"}
+# The ideographic space indents Chinese and Japanese paragraphs.
+_SKIP_IDEOGRAPHIC_SPACE = "\u3000"
+_SKIP_INLINE_SPACES = frozenset(" \t" + _SKIP_IDEOGRAPHIC_SPACE)
 _SKIP_ORDINALS = frozenset("\u00aa\u00ba")
 _SKIP_ORDINAL_ABBREVS = frozenset((
     "n", "d", "m", "s", "sr", "sra", "dr", "dra", "prof",
@@ -6279,11 +6302,11 @@ _SKIP_ORDINAL_ABBREVS = frozenset((
 ))
 _SKIP_MICRO_SIGN = "\u00b5"
 _SKIP_MICRO_UNITS = frozenset((
-    "m", "g", "l", "L", "s", "a", "A", "v", "V", "w", "W", "f", "F", "h", "H",
-    "j", "J", "n", "N", "c", "C", "t", "T", "b", "B", "k", "K", "M", "S",
-    "Pa", "pa", "Hz", "hz", "Sv", "sv", "Gy", "gy", "Bq", "bq", "Wb", "wb",
-    "cd", "lm", "lx", "eV", "ev", "Ci", "ci", "mol", "rad", "sr", "bar",
-    "sec", "min", "eq", "ohm", "rem", "kat",
+    "m", "g", "l", "L", "s", "V", "W", "F", "H", "J", "N", "C", "T", "B", "K", "M", "S",
+    "Hz", "Sv", "Gy", "Bq", "Wb", "eV", "Ci", "mol", "ohm",
+))
+_SKIP_MICRO_DIGIT_UNITS = frozenset((
+    "A", "Pa", "bar", "sec", "min", "rad", "rem", "kat", "cd", "lm", "lx", "sr", "eq",
 ))
 _SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
 _SKIP_APOSTROPHES = frozenset("'\u2019")
@@ -6321,7 +6344,7 @@ def _is_skip_ordinal_in_context(text, index):
             return False
         end -= 1
     prev_cat = unicodedata.category(text[end])
-    if prev_cat == "Nd":
+    if text[end].isascii() and text[end].isdigit():
         return True
     if prev_cat not in ("Lu", "Ll", "Lt") or not unicodedata.name(text[end], "").startswith("LATIN "):
         return False
@@ -6340,8 +6363,8 @@ def _is_skip_ordinal_in_context(text, index):
 
 
 def _is_skip_micro_in_context(text, index):
-    """Allow SI micro sign (µm, 5µm, µL, µmol, µSv) without wrapping prose speech (#3398)."""
-    if index > 0 and unicodedata.category(text[index - 1]) in _SKIP_LETTERS:
+    """Allow SI micro sign (µm, 5µm, 5 µA, µL, µmol, µSv) without wrapping prose speech (#3398)."""
+    if index > 0 and unicodedata.category(text[index - 1]) in (*_SKIP_LETTERS, "Mn", "Mc"):
         return False
     if index + 1 >= len(text):
         return False
@@ -6351,51 +6374,102 @@ def _is_skip_micro_in_context(text, index):
     end = index + 1
     while end < len(text):
         ch = text[end]
-        if unicodedata.category(ch) in _SKIP_LETTERS and _get_skip_letter_script(ch) == "LATIN":
+        cat = unicodedata.category(ch)
+        if cat in ("Mn", "Mc") or (cat in _SKIP_LETTERS and _get_skip_letter_script(ch) == "LATIN"):
             end += 1
         else:
             break
-    return text[index + 1:end] in _SKIP_MICRO_UNITS
+    unit = text[index + 1:end]
+    if unit in _SKIP_MICRO_UNITS:
+        return True
+    if unit in _SKIP_MICRO_DIGIT_UNITS:
+        left = index - 1
+        while left >= 0 and text[left] in " \t":
+            left -= 1
+        return left >= 0 and text[left].isascii() and text[left].isdigit()
+    return False
 
 
-def _skip_punct_in_context(text, index, expected_script, *, is_opener=False):
-    """Require CJK/Devanagari punctuation to stay bound to its own script (#3398)."""
+def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_opener=False):
+    """Require CJK/Devanagari punctuation to stay bound to its own script (#3398).
+
+    `kinds` holds the answers for characters before `index`. A joining mark
+    directly after an accepted mark of its own script (！？, 。）, ।।) or a
+    mark after digits/parens following one (1984、1985。, 。），) needs no
+    letter of its own.
+    """
     if is_opener:
         right = index + 1
         while right < len(text) and (
-            text[right] in " \t" or text[right] == "\uff08" or unicodedata.category(text[right]) == "Nd"
+            text[right] in _SKIP_INLINE_SPACES
+            or text[right] in _SKIP_PLAIN_PUNCTUATION
+            or (text[right] in marks and text[right] != "\uff09")
+            or unicodedata.category(text[right]) == "Nd"
         ):
             right += 1
         if right < len(text) and unicodedata.category(text[right]) in _SKIP_LETTERS:
             return _get_skip_letter_script(text[right]) == expected_script
         left = index - 1
         while left >= 0 and (
-            text[left] in " \t" or text[left] == "\uff08" or unicodedata.category(text[left]).startswith("M")
+            text[left] in _SKIP_INLINE_SPACES
+            or text[left] in _SKIP_WORD_CONTINUATIONS
+            or text[left] in marks
+            or unicodedata.category(text[left]).startswith("M")
         ):
             left -= 1
-        return (
+        if (
             left >= 0
             and unicodedata.category(text[left]) in _SKIP_LETTERS
             and _get_skip_letter_script(text[left]) == expected_script
-        )
+        ):
+            return True
+        if (left < 0 or text[left] in "\n\r") and right < len(text) and text[right] == "\uff09":
+            after = right + 1
+            while after < len(text) and text[after] in _SKIP_INLINE_SPACES:
+                after += 1
+            return (
+                after < len(text)
+                and unicodedata.category(text[after]) in _SKIP_LETTERS
+                and _get_skip_letter_script(text[after]) == expected_script
+            )
+        return False
     if index + 1 < len(text):
         after = text[index + 1]
         if unicodedata.category(after) in _SKIP_LETTERS and _get_skip_letter_script(after) != expected_script:
             return False
     left = index - 1
     while left >= 0 and (
-        text[left] in " \t"
+        text[left] in _SKIP_INLINE_SPACES
+        or text[left] in _SKIP_WORD_CONTINUATIONS
         or text[left] in _SKIP_PLAIN_PUNCTUATION
         or text[left] in "\uff08\uff09"
         or unicodedata.category(text[left]) == "Nd"
         or unicodedata.category(text[left]).startswith("M")
     ):
         left -= 1
-    return (
+    if (
+        left >= 0
+        and text[left] in marks
+        and text[left + 1] not in _SKIP_INLINE_SPACES
+        and (left < index - 1 or text[index] in _SKIP_JOINING_MARKS)
+    ):
+        return kinds[left] == "plain"
+    if (
         left >= 0
         and unicodedata.category(text[left]) in _SKIP_LETTERS
         and _get_skip_letter_script(text[left]) == expected_script
-    )
+    ):
+        return True
+    if (left < 0 or text[left] in "\n\r") and text[index] == "\uff09" and index + 1 < len(text):
+        after = index + 1
+        while after < len(text) and text[after] in _SKIP_INLINE_SPACES:
+            after += 1
+        return (
+            after < len(text)
+            and unicodedata.category(text[after]) in _SKIP_LETTERS
+            and _get_skip_letter_script(text[after]) == expected_script
+        )
+    return False
 
 
 def _is_skip_cjk_one_as_dash(text, index):
@@ -6407,10 +6481,10 @@ def _is_skip_cjk_one_as_dash(text, index):
     while end_run + 1 < len(text) and text[end_run + 1] == "\u4e00":
         end_run += 1
     left = start_run - 1
-    while left >= 0 and text[left] in " \t":
+    while left >= 0 and text[left] in _SKIP_INLINE_SPACES:
         left -= 1
     right = end_run + 1
-    while right < len(text) and text[right] in " \t":
+    while right < len(text) and text[right] in _SKIP_INLINE_SPACES:
         right += 1
     if (left >= 0 and text[left] in _SKIP_ASCII_PUNCTUATION) or (
             right < len(text) and text[right] in _SKIP_ASCII_PUNCTUATION):
@@ -6443,14 +6517,26 @@ def _get_skip_char_kinds(text, *, composed=False, script_families=frozenset()):
         elif char == _SKIP_MICRO_SIGN:
             kind = "plain" if not composed and _is_skip_micro_in_context(text, index) else None
         elif char == "\u4e00":
-            kind = None if not composed and _is_skip_cjk_one_as_dash(text, index) else "plain"
+            if composed:
+                kind = "plain"
+            elif index > 0 and text[index - 1] == "\u4e00":
+                kind = kinds[-1]
+            else:
+                kind = None if _is_skip_cjk_one_as_dash(text, index) else "plain"
         elif ((category in _SKIP_LETTERS and not _is_excluded_skip_letter(char, category, name))
               or category == "Nd" or char in _SKIP_PLAIN_WHITESPACE or char in _SKIP_PLAIN_PUNCTUATION):
             kind = "plain"
         elif char in _SKIP_CJK_PUNCTUATION and "CJK" in script_families:
-            kind = "plain" if _skip_punct_in_context(text, index, "CJK", is_opener=(char == "\uff08")) else None
+            kind = "plain" if _skip_punct_in_context(
+                text, index, "CJK", kinds, _SKIP_CJK_PUNCTUATION, is_opener=(char == "\uff08")) else None
         elif char in _SKIP_DEVANAGARI_PUNCTUATION and "DEVANAGARI" in script_families:
-            kind = "plain" if _skip_punct_in_context(text, index, "DEVANAGARI") else None
+            kind = "plain" if _skip_punct_in_context(
+                text, index, "DEVANAGARI", kinds, _SKIP_DEVANAGARI_PUNCTUATION) else None
+        elif char == _SKIP_IDEOGRAPHIC_SPACE:
+            kind = "plain" if "CJK" in script_families else None
+        elif char in _SKIP_WORD_CONTINUATIONS:
+            kinds.append("plain" if base == _SKIP_WORD_CONTINUATIONS[char] else None)
+            continue
         elif char == "-":
             # Only a hyphen inside a word: a letter (with any marks) before it
             # and a letter after it.
@@ -6498,6 +6584,8 @@ def _get_skip_letter_script(char):
     """Return a letter's script family, or None for non-prose scripts (jamo, shorthand)."""
     if char in _SKIP_ORDINALS or char == _SKIP_MICRO_SIGN:
         return "LATIN"
+    if char in _SKIP_WORD_CONTINUATIONS:
+        return "CJK"
     name = unicodedata.name(char, "")
     if name.startswith(("HANGUL ", "HALFWIDTH HANGUL ")) and not name.startswith("HANGUL SYLLABLE "):
         return None
@@ -6523,7 +6611,7 @@ def _get_consistent_skip_scripts(text):
     run = []
     for char in text + " ":
         category = unicodedata.category(char)
-        if category in _SKIP_LETTERS:
+        if category in _SKIP_LETTERS or char in _SKIP_WORD_CONTINUATIONS:
             letter_script = _get_skip_letter_script(char)
             if letter_script is None:
                 return None
@@ -8135,6 +8223,9 @@ def get_script_sizing_settings(config):
     prompts = {field: getattr(params, field) for field in (
         'segment_system_prompt', 'segment_user_prompt_template',
         'instruct_system_prompt', 'instruct_user_prompt_template')}
+    seg_tpl = prompts.get('segment_user_prompt_template')
+    if isinstance(seg_tpl, str) and _has_excessive_format_width(seg_tpl):
+        prompts['segment_user_prompt_template'] = _GuardedFormatTemplate(seg_tpl)
     variant, texts = resolve_attribute_prompt(config)
     reasoning_effort = _get_effective_reasoning_effort(params) or None
     return {**settings, **{field: value for field, value in prompts.items() if value},
@@ -8343,7 +8434,6 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         active_jobs = [job for job in jobs if job["output_action"] != "skip"]
         if active_jobs:
             _validate_saved_script_prompts(config)
-            _check_step1_format_width_before_preflight(config)
         try:
             return build_batch_script_preflight(active_jobs, config=config)
         except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:

@@ -96,6 +96,22 @@ class PromptBracePropertyTests(unittest.TestCase):
         good = f'Return JSON like {{{{"{json_key}": "{json_val}"}}}}\n{placeholders}'
         self.assertEqual(good, validate_prompt_template_braces(good, allowed))
 
+    @given(
+        width=st.integers(min_value=1001, max_value=10**12),
+        trailer=st.sampled_from(("", " {", " }", " {bad")),
+    )
+    @example(width=999999999999, trailer=" {")
+    @example(width=1001, trailer=" }")
+    def test_excessive_format_width_detected_even_before_trailing_syntax_error(self, width, trailer):
+        text = f"Pad {{chunk:{width}}}{trailer}\n{{chunk}}"
+        self.assertTrue(script_router._has_excessive_format_width(text), text)
+
+    @given(width=st.integers(min_value=0, max_value=1000))
+    @example(width=1000)
+    def test_bounded_format_width_is_not_flagged_excessive(self, width):
+        text = f"Pad {{chunk:>{width}}}\n{{chunk}}"
+        self.assertFalse(script_router._has_excessive_format_width(text), text)
+
 
 class ScriptCorruptPayloadPropertyTests(unittest.TestCase):
     """#4081 & #4080: arbitrary bytes/JSON in annotated_script.json never produce HTTP 500."""
@@ -255,6 +271,36 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_non_abbrev_ordinals_and_prose_micro_wrapping_are_refused(self, word, ordinal):
         self.assertFalse(script_router._is_unmarked_skip_source(f"Nia {word}{ordinal} Bring it{ordinal}"))
         self.assertFalse(script_router._is_unmarked_skip_source(f"Nia called \u00b5{word.title()} it\u00b5"))
+        self.assertFalse(script_router._is_unmarked_skip_source(f"Nia called \u00b5a\u0301{word} \u00b5a\u0301{word}."))
+
+    @given(
+        words=_LATIN_WORDS,
+        ascii_punct=st.sampled_from((",", "!", ".", "(")),
+    )
+    @example(words=["Bring", "rope"], ascii_punct=",")
+    @example(words=["Bring", "rope"], ascii_punct="!")
+    def test_fullwidth_paren_with_ascii_punct_wrapping_latin_is_refused(self, words, ascii_punct):
+        text = f"她走了进去\uff08{ascii_punct}{' '.join(words)}{ascii_punct}\uff08她笑了。"
+        self.assertFalse(script_router._is_unmarked_skip_source(text), text)
+
+    @given(
+        words=_CJK_WORDS,
+        stack=st.sampled_from(("\uff01\uff1f", "\uff1f\uff01", "\uff01\uff01", "\u3002")),
+        indent=st.sampled_from(("", "\u3000", "\u3000\u3000")),
+    )
+    @example(words=["门开了", "她走了进去"], stack="\uff01\uff1f", indent="\u3000")
+    def test_indented_and_stacked_cjk_narration_is_allowed(self, words, stack, indent):
+        text = f"{indent}{words[0]}{stack}\n{indent}{words[-1]}\u3002"
+        self.assertTrue(script_router._is_unmarked_skip_source(text), text)
+
+    @given(
+        non_ascii_digit=st.sampled_from(("\u0967", "\uff11", "\u0661")),
+        ordinal=st.sampled_from(("\u00aa", "\u00ba")),
+    )
+    @example(non_ascii_digit="\u0967", ordinal="\u00aa")
+    @example(non_ascii_digit="\uff11", ordinal="\u00aa")
+    def test_non_ascii_digits_before_ordinals_are_refused(self, non_ascii_digit, ordinal):
+        self.assertFalse(script_router._is_unmarked_skip_source(f"Alice {non_ascii_digit}{ordinal} waited."))
 
     @given(headstroke=_HEADSTROKES)
     @example(headstroke="\ua8fb")
