@@ -15,18 +15,19 @@ interface ExplanationStatus {run_id:string|null; running:boolean; status:'idle'|
 interface BenchmarkStatus {running:boolean; status:string; ownership_unconfirmed?:boolean; tasks?:{status:string}[]; logs?:string[]}
 interface RunRow {started_at:string|null; finished_at:string|null; task:string; status:RunStatus; error:string|null}
 type Manifest = Record<string, unknown>;
+type ApiRequestOptions = {timeoutMs?:number|null; timeoutMessage?:string};
 interface APIContract {
- get(path:'/api/reports'): Promise<ReportRow[]>;
- get(path:'/api/review/checkpoints'): Promise<Checkpoints>;
- get(path:'/api/status/report_explanation'): Promise<ExplanationStatus>;
- get(path:'/api/status/version'): Promise<{revision:string|null;short_revision:string|null;branch:string|null;revision_source:string}>;
- get(path:'/api/runs?limit=50'):Promise<{runs:RunRow[]}>;
- get(path:'/api/benchmark/status'):Promise<BenchmarkStatus>;
- post(path:`/api/reports/${string}/explain`, body:Record<string,never>):Promise<{run_id:string;status:'started';filename:string}>;
- post(path:'/api/reports/explanation/cancel',body:{run_id:string}):Promise<{status:'cancel_requested'}>;
- post(path:'/api/benchmark/preflight',body:{manifest:Manifest}):Promise<{preflight_id:string}>;
- post(path:'/api/benchmark/start',body:{manifest:Manifest;preflight_id:string}):Promise<unknown>;
- post(path:'/api/benchmark/cancel',body:Record<string,never>):Promise<unknown>;
+ get(path:'/api/reports', options?:ApiRequestOptions): Promise<ReportRow[]>;
+ get(path:'/api/review/checkpoints', options?:ApiRequestOptions): Promise<Checkpoints>;
+ get(path:'/api/status/report_explanation', options?:ApiRequestOptions): Promise<ExplanationStatus>;
+ get(path:'/api/status/version', options?:ApiRequestOptions): Promise<{revision:string|null;short_revision:string|null;branch:string|null;revision_source:string}>;
+ get(path:'/api/runs?limit=50', options?:ApiRequestOptions):Promise<{runs:RunRow[]}>;
+ get(path:'/api/benchmark/status', options?:ApiRequestOptions):Promise<BenchmarkStatus>;
+ post(path:`/api/reports/${string}/explain`, body:Record<string,never>, options?:ApiRequestOptions):Promise<{run_id:string;status:'started';filename:string}>;
+ post(path:'/api/reports/explanation/cancel',body:{run_id:string}, options?:ApiRequestOptions):Promise<{status:'cancel_requested'}>;
+ post(path:'/api/benchmark/preflight',body:{manifest:Manifest}, options?:ApiRequestOptions):Promise<{preflight_id:string}>;
+ post(path:'/api/benchmark/start',body:{manifest:Manifest;preflight_id:string}, options?:ApiRequestOptions):Promise<unknown>;
+ post(path:'/api/benchmark/cancel',body:Record<string,never>, options?:ApiRequestOptions):Promise<unknown>;
 }
 declare const API:APIContract;
 declare const marked:{parse(markdown:string):string};

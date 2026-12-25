@@ -86,7 +86,7 @@ async function refreshSourceScope(offset = 1) {
         renderUiMessage(sourceScopeElement('feedback'), uiMessage('scope.choices', '{shown} choices shown from {total} saved entries. Boundaries inside a saved chunk will be refused.', {shown: choices.entries.length, total: choices.total_entries}));
         return true;
     } catch (error) {
-        renderUiMessage(sourceScopeElement('feedback'), error.message);
+        renderUiMessage(sourceScopeElement('feedback'), describeApiError(error));
         return false;
     } finally {
         sourceScopeBusy = false; updateSourceScopeControls();
@@ -167,7 +167,7 @@ async function previewSourceScope() {
         const plan = await API.post('/api/project/scope/preview', {start_entry: Number(sourceScopeElement('entry').value)});
         if (epoch !== sourceScopeEpoch || selection !== window._existingUploadSelectionRequest) { return; }
         sourceScopePreview = plan; renderSourceScopePreview(plan); renderUiMessage(sourceScopeElement('feedback'), uiMessage('scope.review-before-apply', 'Review the removed and retained text before applying.'));
-    } catch (error) { renderUiMessage(sourceScopeElement('feedback'), error.message); }
+    } catch (error) { renderUiMessage(sourceScopeElement('feedback'), describeApiError(error)); }
     finally {
         sourceScopeBusy = false; updateSourceScopeControls();
         if (sourceScopeRefreshQueued !== null) { refreshSourceScope(sourceScopeRefreshQueued); }
@@ -197,9 +197,10 @@ async function runSourceScopeMutation(action) {
                 : t('scope.outcome.discard', 'Undo discarded; current scope kept.');
     } catch (error) {
         invalidateSourceScopePreview();
+        const detail = describeApiError(error);
         outcome = committed
-            ? formatUiSafetyText('safety.scope.saved-unrefreshed', 'Change saved. Refresh the book views: {detail}', {detail: error.message})
-            : error.message;
+            ? formatUiSafetyText('safety.scope.saved-unrefreshed', 'Change saved. Refresh the book views: {detail}', {detail})
+            : detail;
     } finally { sourceScopeBusy = false; updateSourceScopeControls(); }
     if (selection === window._existingUploadSelectionRequest) {
         const refreshed = await refreshSourceScope();

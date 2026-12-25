@@ -526,7 +526,7 @@
             const progEl = document.getElementById('vl-stage-progress');
             const colours = { pending: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
             const renderLogs = createTaskLogRenderer(logEl);
-            _startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true'), {
+            _startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true', {timeoutMs: 10000}), {
                 doneCheck: s => !s.running,
                 onTick: s => {
                     if (s.health) {
@@ -545,6 +545,7 @@
                         fraction: progressEta && Number.isFinite(progressEta.fraction) ? progressEta.fraction : null,
                         label: getTaskLabel('voicelab'),
                         task: getTaskLabel('voicelab'),
+                        state: s.paused ? 'paused' : null,
                     });
                     if (s.tasks && s.tasks.length) {
                         progEl.style.display = 'flex';

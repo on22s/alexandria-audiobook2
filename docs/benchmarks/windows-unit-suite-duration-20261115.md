@@ -337,7 +337,7 @@ Its 15-second deadline and resolved/rejected/stalled-load assertions are retaine
 Production timeouts, retries and locks are unchanged.
 
 Raw logs, receipts, manifests and comparison JSON are local-only under
-`C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/` (not committed):
+`C:/Users/<user>/AppData/Local/Temp/aa2-windows-duration/` (not committed):
 `parallel-main-2/`, `serial-main-control/`, `two-worker-comparison.json`,
 `baseline-method-comparison.json`, `config-change-analysis.json`, and the initial
 `phase1-bundle/`. Earlier interrupted or zero-test setup runs are not counted as
@@ -400,7 +400,7 @@ These two totals overlap and **must not be added together**.
 ## Environment, command, and instrument validation
 
 - Windows 11 Pro, version `10.0.26300`, build `26300`; native CPython `3.10.22`.
-- Interpreter: `C:/Users/Mitch/Documents/ChatGPT/aa2 2/windows-hook-venv/Scripts/python.exe`.
+- Interpreter: `C:/Users/<user>/path/to/windows-hook-venv/Scripts/python.exe`.
 - `AA2_PYTHON` selected that interpreter; `PYTHONUTF8=1`.
 - Native Git Bash entry: `C:/Program Files/Git/bin/bash.exe`, matching the
   shell used for setup `ready.sh`. Native Python resolved child Bash to
@@ -436,9 +436,9 @@ Historical reproduction from the unchanged f5da3e30 checkout, inside **native
 Git Bash**, using the retained local-only instrument:
 
 ```bash
-export AA2_PYTHON='C:/Users/Mitch/Documents/ChatGPT/aa2 2/windows-hook-venv/Scripts/python.exe'
+export AA2_PYTHON='C:/Users/<user>/path/to/windows-hook-venv/Scripts/python.exe'
 export PYTHONUTF8=1
-"$AA2_PYTHON" 'C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/phase1-bundle/measure_unit_duration.py' --app "$(pwd -W)/app" --output 'C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/reproduction.json'
+"$AA2_PYTHON" 'C:/Users/<user>/AppData/Local/Temp/aa2-windows-duration/phase1-bundle/measure_unit_duration.py' --app "$(pwd -W)/app" --output 'C:/Users/<user>/AppData/Local/Temp/aa2-windows-duration/reproduction.json'
 ```
 
 The original native-shell launcher used the same interpreter and this exact
@@ -806,7 +806,7 @@ import/setUpModule/tearDownModule times.
 
 ## Local-only initial artifacts (not committed)
 
-Under `C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/phase1-bundle/`:
+Under `C:/Users/<user>/AppData/Local/Temp/aa2-windows-duration/phase1-bundle/`:
 - `baseline-native.json`: exact final recorder output, all failure/error IDs,
   both top-50 lists and their contributions.
 - `analysis.json`: inventory reconciliation, all module totals, long-test list,
@@ -822,6 +822,6 @@ Under `C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/phase1-bundle/`:
   independent checks and profile summary.
 
 Original full logs, per-test JSONL and stack dumps remain local in
-`C:/Users/Mitch/AppData/Local/Temp/aa2-windows-duration/`, with authoritative
+`C:/Users/<user>/AppData/Local/Temp/aa2-windows-duration/`, with authoritative
 prefix `baseline-git-bash`. They are not copied wholesale into the evidence
 patch because they contain megabytes of temporary paths and repeated logs.

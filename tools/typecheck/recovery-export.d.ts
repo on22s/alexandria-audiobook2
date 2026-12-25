@@ -57,8 +57,8 @@ interface ExportQualityEvidence {
 }
 
 interface APIContract {
-    get(path: '/api/generate_script/recovery' | '/api/generate_script/recovery?include_detail=true'): Promise<ScriptRecoveryStatus>;
-    get(path: `/api/export_quality?expected_book_token=${string}`): Promise<ExportQualityEvidence>;
+    get(path: '/api/generate_script/recovery' | '/api/generate_script/recovery?include_detail=true', options?: ApiRequestOptions): Promise<ScriptRecoveryStatus>;
+    get(path: `/api/export_quality?expected_book_token=${string}`, options?: ApiRequestOptions): Promise<ExportQualityEvidence>;
 }
 interface Document {
     getElementById(id: 'export-quality-noise' | 'export-quality-gap' | 'export-quality-reject'): HTMLInputElement;

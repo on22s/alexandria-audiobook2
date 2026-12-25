@@ -115,6 +115,7 @@ from voice_candidates import (
     get_version_seed,
     has_voice_to_save,
     is_same_voice,
+    is_valid_voice_seed,
     record_candidate_transitions,
     reserve_candidate_event_seqs,
 )
@@ -690,9 +691,10 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
                                          for version_id, version in versions.items()]
     for config, previous in seed_configs:
         if isinstance(config, dict) and "seed" in config and (
-                "seed" not in (previous or {}) or config["seed"] != previous["seed"]):
-            value = config["seed"]
-            if isinstance(value, bool) or not re.fullmatch(r"-?\d+", str(value)):
+                not isinstance(previous, dict) or "seed" not in previous
+                or type(config["seed"]) is not type(previous["seed"])
+                or config["seed"] != previous["seed"]):
+            if not is_valid_voice_seed(config["seed"]):
                 raise HTTPException(status_code=422, detail="Voice seed must be an integer or -1")
     # Only member collections this save writes are validated: an already
     # persisted partial collection keeps the runtime normalization policy so
@@ -1187,12 +1189,15 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
         seed = get_version_seed(speaker, card, request.version_id) if request.version_id else get_played_seed(entry)
         entry["candidates"] = get_entry_with_current_candidate(entry, any_preset=has_voice_to_save(entry)).get(
             "candidates", entry.get("candidates", []))
+        next_seed = get_played_seed(candidate) if "seed" in candidate else seed
         entry.update(get_card_with_seeds(
-            speaker, entry, candidate.get("seed", seed), get_narrator_selection(speaker, entry), seed))
+            speaker, entry, next_seed, get_narrator_selection(speaker, entry), seed))
         # The card takes exactly the candidate's voice (no fields left over from
         # the previous one); a state version keeps its own identity fields.
         archived = dict(entry)
         selected = get_entry_using_candidate(entry, candidate, _get_candidate_kept_fields(request.version_id, entry, candidate))
+        if "seed" in candidate or ("seed" in selected and not is_valid_voice_seed(selected["seed"])):
+            selected["seed"] = next_seed
         if selected.get("type") == "lora" and not selected.get("adapter_path"):
             adapter_id = _get_lora_adapter_id(selected)
             if adapter_id:

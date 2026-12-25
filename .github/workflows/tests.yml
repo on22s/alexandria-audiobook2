@@ -32,6 +32,9 @@ on:
   merge_group:
   push:
     branches: [main]
+  schedule:
+    # Weekly off-hour Colab Python 3.13 compatibility run (#3689).
+    - cron: '37 7 * * 0'
 
 permissions:
   contents: read
@@ -39,6 +42,7 @@ permissions:
 jobs:
   unit:
     name: unit (${{ matrix.shard }})
+    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 50
     strategy:
@@ -150,8 +154,12 @@ jobs:
                    -o Dir::Cache::archives="$HOME/apt-archives" ffmpeg; then
                 break
               fi
-              echo "apt attempt $attempt failed; retrying in $((attempt * 10))s"
-              sleep $((attempt * 10))
+              if [ "$attempt" -lt 3 ]; then
+                echo "apt attempt $attempt failed; retrying in $((attempt * 10))s"
+                sleep $((attempt * 10))
+              else
+                echo "apt attempt $attempt failed"
+              fi
             done
             sudo chown -R "$USER" ~/apt-archives || true
             rm -rf ~/apt-archives/partial ~/apt-archives/lock
@@ -241,6 +249,7 @@ jobs:
   # run here without the dependency install and report a stale index first.
   # Shard 1 still runs them inside the shared verifier; nothing moved out.
   derived-files:
+    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -278,7 +287,7 @@ jobs:
   # Stable job name: this is the one check that means "the whole suite passed".
   test:
     needs: [unit, derived-files, windows-portability]
-    if: always()
+    if: always() && !(github.event_name == 'schedule' && github.workflow == 'tests')
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
     defaults:
@@ -325,8 +334,66 @@ jobs:
           --run-id "${{ github.run_id }}" --run-attempt "${{ github.run_attempt }}"
           --commit-sha "${{ github.sha }}"
 
+  # Weekly non-blocking Colab runtime compatibility check on Python 3.13 (#3689).
+  # Runs only on this workflow's own schedule (never on pull_request, merge_group,
+  # push, or workflow_call callers) and is excluded from `test.needs`.
+  # Uses python-version-file so `oldest-python.yml` callers still parameterize
+  # every python-version input in this file without drift.
+  colab-python-313:
+    name: colab-python-313
+    if: github.event_name == 'schedule' && github.workflow == 'tests' && !inputs.linux_only && !inputs.python_version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Write Colab Python 3.13 version file
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '3.13\n' > "${RUNNER_TEMP}/colab-python-version"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version-file: ${{ runner.temp }}/colab-python-version
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+      - name: Verify Python 3.13 interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python --version
+          python -c "import sys; assert sys.version_info[:2] == (3, 13), sys.version"
+      - name: Install Colab runtime and test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-test.txt
+          python -m pip install --no-deps qwen-tts==0.1.1
+          python -c "import torch, torchaudio, peft, pydub, librosa, qwen_tts; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
+      - name: Verify Python 3.13 app startup imports and constrained config validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          data_dir="$(mktemp -d "${RUNNER_TEMP}/colab-py313.XXXXXX")"
+          ALEXANDRIA_DATA_DIR="${data_dir}" python -c "import app as alexandria_app; from config_settings import TTSConfig, _get_field_adapter; assert _get_field_adapter(TTSConfig, 'parallel_workers').validate_python(8) == 8; assert alexandria_app.app is not None"
+      - name: Verify Colab and Python 3.13 compatibility tests
+        shell: bash
+        env:
+          PYTHONPATH: ..
+        run: >-
+          python -m unittest tests.test_colab_installation tests.test_colab_ollama
+          tests.test_config_schema_boundary tests.test_python_support
+          tests.test_script_preflight -v
+
   windows-owner:
-    if: ${{ !inputs.linux_only }}
+    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -443,7 +510,7 @@ jobs:
         run: python -m unittest tests.test_windows_owner_close_deadline -v
 
   windows-portability:
-    if: ${{ !inputs.linux_only }}
+    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:

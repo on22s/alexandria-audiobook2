@@ -3,6 +3,7 @@ from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 from contextlib import ExitStack
 import builtins
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -37,7 +38,7 @@ class EnglishASRGuardTests(unittest.TestCase):
                     if name in ('torch','transformers'): raise AssertionError('provider import must not run')
                     return real_import(name,*args,**kwargs)
                 stack.enter_context(patch('builtins.__import__',side_effect=no_provider))
-                run=stack.enter_context(patch.object(preparer.subprocess,'run',side_effect=AssertionError('CLI must not run')))
+                run=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
                 for method in (preparer.transcribe_with_wav2vec2,preparer.transcribe_with_whisper_cpp):
                     with self.assertRaisesRegex(ValueError,'only supports English'):
                         method(np.zeros(16000,dtype=np.float32),language)
@@ -87,7 +88,7 @@ class EnglishASRGuardTests(unittest.TestCase):
                 for attr,value in (('WHISPER_CPP_AVAILABLE',True),('WHISPERX_AVAILABLE',True),
                     ('whisperx_asr',asr),('whisperx_alignment',alignment)):
                     stack.enter_context(patch.object(preparer,attr,value,create=True))
-                cli=stack.enter_context(patch.object(preparer.subprocess,'run',side_effect=AssertionError('wrong-language CLI must not run')))
+                cli=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('wrong-language CLI must not run')))
                 result,detected=preparer.choose_and_transcribe(np.zeros(16000,dtype=np.float32),'cpu',language)
                 self.assertEqual(words,result);self.assertEqual(language,detected)
                 self.assertEqual([],events);cli.assert_not_called()
@@ -100,7 +101,7 @@ class EnglishASRGuardTests(unittest.TestCase):
             events=self._english_models(stack)
             stack.enter_context(patch.object(preparer,'WHISPER_CPP_AVAILABLE',True))
             stack.enter_context(patch.object(preparer,'WHISPERX_AVAILABLE',False))
-            cli=stack.enter_context(patch.object(preparer.subprocess,'run',side_effect=AssertionError('CLI must not run')))
+            cli=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=AssertionError('CLI must not run')))
             with self.assertRaises(SystemExit) as error:
                 preparer.choose_and_transcribe(np.zeros(16000,dtype=np.float32),'cpu','fr')
             self.assertEqual(1,error.exception.code);self.assertEqual([],events);cli.assert_not_called()
@@ -114,18 +115,19 @@ class EnglishASRGuardTests(unittest.TestCase):
                     self.assertEqual('en',command[command.index('--language')+1])
                     self.assertEqual('1',command[command.index('--max-len')+1])
                     self.assertIn('--split-on-word',command)
-                    self.assertEqual(3600,kwargs['timeout'])
+                    self.assertEqual(3600,preparer.WHISPER_CPP_SILENCE_LIMIT_SECONDS)
                     pcm, rate=preparer.sf.read(command[command.index('--file')+1])
                     self.assertEqual((16000,16000),(len(pcm),rate))
                     np.testing.assert_array_equal(pcm,np.zeros(16000))
                     output=command[command.index('--output-file')+1]+'.json'
                     Path(output).write_text(json.dumps({'result':{'language':'en'},'transcription':[
                         {'text':'hello','offsets':{'from':100,'to':400}}]}))
-                    return SimpleNamespace(returncode=0,stdout='',stderr='')
+                    return SimpleNamespace(pid=1,returncode=0,stdout=io.StringIO(''),stderr=io.StringIO(''),
+                                           poll=lambda:0,wait=lambda timeout=None:0)
                 stack.enter_context(patch.object(preparer,'WHISPER_CPP_AVAILABLE',True))
                 stack.enter_context(patch.object(preparer,'WHISPER_CPP_BIN','/unused/whisper'))
                 stack.enter_context(patch.object(preparer,'WHISPER_CPP_MODEL','/unused/Small.en'))
-                run=stack.enter_context(patch.object(preparer.subprocess,'run',side_effect=transcribe))
+                run=stack.enter_context(patch.object(preparer,'start_owned_subprocess',side_effect=transcribe))
                 words,returned=preparer.transcribe_with_whisper_cpp(np.zeros(16000,dtype=np.float32),language)
                 self.assertEqual('en',returned);self.assertEqual([{'word':'hello','start':.1,'end':.4}],words)
                 run.assert_called_once()

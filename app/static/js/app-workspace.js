@@ -271,7 +271,8 @@ async function showCollectionOverview() {
         return rows;
     } catch (error) {
         if (request !== collectionOverviewRequest) { return null; }
-        feedback.textContent = t('safety.home.collection.unreadable', 'Collection overview could not be read: {detail}. No book was switched.', {detail: error.message || t('home.workspace.collection.request-failed', 'request failed')});
+        const detail = error && (error.messageKey || error.message) ? describeApiError(error) : '';
+        feedback.textContent = t('safety.home.collection.unreadable', 'Collection overview could not be read: {detail}. No book was switched.', {detail: detail || t('home.workspace.collection.request-failed', 'request failed')});
         return null;
     } finally {
         if (collectionOverviewPending === pending) {
@@ -556,11 +557,11 @@ async function refreshWorkspaceMonitor() {
     workspaceMonitorPending = true;
     const epoch = workspaceMonitorEpoch;
     try {
-        const registry = await API.get('/api/status');
+        const registry = await API.get('/api/status', {timeoutMs: 10000});
         if (!registry || typeof registry !== 'object' || Array.isArray(registry)
                 || !Object.values(registry).every(state => state && typeof state.running === 'boolean')) { throw new Error('Invalid task registry'); }
         const names = Object.entries(registry).filter(([, state]) => state?.running || state?.ownership_unconfirmed).map(([name]) => name);
-        const results = await Promise.allSettled(names.map(name => API.get(`/api/status/${encodeURIComponent(name)}`)));
+        const results = await Promise.allSettled(names.map(name => API.get(`/api/status/${encodeURIComponent(name)}`, {timeoutMs: 10000})));
         if (!isWorkspaceVisible() || epoch !== workspaceMonitorEpoch) { return; }
         for (const [name, view] of workspaceTaskViews) {
             if (!names.includes(name)) { view.card.remove(); workspaceTaskViews.delete(name); }

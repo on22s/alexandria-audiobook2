@@ -270,7 +270,7 @@
             applyLoraProgressState(progressBar, 'running');
             applyLoraProgress(progressBar, 0, currentEpoch, maxEpochs);
 
-            _startPolling('lora_training', () => API.get('/api/status/lora_training'), {
+            _startPolling('lora_training', () => API.get('/api/status/lora_training', {timeoutMs: 10000}), {
                 intervalMs: 2000,
                 doneCheck: status => !status.running,
                 onTick: status => {

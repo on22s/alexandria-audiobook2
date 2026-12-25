@@ -98,6 +98,120 @@ _TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 # protections.
 _TTS_TIME_ABBREVIATIONS = frozenset({"a.m", "p.m"})
 _TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
+_MAX_ABBREVIATION_LEN = max(len(item) for item in _ABBREVIATIONS)
+_MAX_TTS_ABBREVIATION_LEN = max(
+    len(item)
+    for item in (_TTS_COMPANY_SUFFIXES | _TTS_AMBIGUOUS_ABBREVIATIONS | _TTS_TIME_ABBREVIATIONS)
+)
+
+# Single-pass DFA tables for token and acronym prefixes ending before a period.
+# _DOTTED_* tracks whether text[tok_start:dot_index].strip(".") matches
+# (?:[A-Za-z]\.)+[A-Za-z] inside an [isalnum/./-] run:
+#   0=empty, 1=A, 2=A., 3=(A.)+A, 4=(A.)+A., 5=(A.)+A.{2,}, 6=dead.
+# _ACRO_* tracks whether text[acro_start:dot_index + 1] matches (?:[A-Z]\.){2,}
+# inside an [isalpha/.] run (state 3 before the dot means exact match):
+#   0=empty, 1=A, 2=(A.)+, 3=(A.)+A, 4=dead.
+_DOTTED_ON_DOT = (0, 2, 6, 4, 5, 5, 6)
+_DOTTED_ON_ASCII_LETTER = (1, 6, 3, 6, 3, 6, 6)
+_ACRO_ON_DOT = (4, 2, 4, 2, 4)
+_ACRO_ON_ASCII_UPPER = (1, 4, 3, 4, 4)
+
+
+def _get_max_abbreviation_len(additional_abbreviations):
+    if type(additional_abbreviations) not in (tuple, list, set, frozenset, dict):
+        return None
+    max_len = _MAX_ABBREVIATION_LEN
+    for item in additional_abbreviations:
+        if type(item) is not str:
+            return None
+        if len(item) > max_len:
+            max_len = len(item)
+    return max_len
+
+
+class _DotPrefixScanner:
+    """Single-pass tracker for token and acronym prefixes before each period."""
+
+    __slots__ = (
+        "_text", "_pos", "tok_start", "raw_start", "raw_end", "raw_len",
+        "_last_non_dot", "_dotted", "_acro", "is_dotted_letters", "is_acronym_prefix",
+    )
+
+    def __init__(self, text):
+        self._text = text
+        self._pos = 0
+        self.tok_start = 0
+        self.raw_start = -1
+        self.raw_end = 0
+        self.raw_len = 0
+        self._last_non_dot = -1
+        self._dotted = 0
+        self._acro = 0
+        self.is_dotted_letters = False
+        self.is_acronym_prefix = False
+
+    def advance(self, limit):
+        text = self._text
+        pos = self._pos
+        tok_start = self.tok_start
+        raw_start = self.raw_start
+        last_non_dot = self._last_non_dot
+        dotted = self._dotted
+        acro = self._acro
+        dotted_dot = _DOTTED_ON_DOT
+        dotted_letter = _DOTTED_ON_ASCII_LETTER
+        acro_dot = _ACRO_ON_DOT
+        acro_upper = _ACRO_ON_ASCII_UPPER
+        while pos < limit:
+            ch = text[pos]
+            if ch == ".":
+                dotted = dotted_dot[dotted]
+                acro = acro_dot[acro]
+            elif "A" <= ch <= "Z":
+                if raw_start < 0:
+                    raw_start = pos
+                last_non_dot = pos
+                dotted = dotted_letter[dotted]
+                acro = acro_upper[acro]
+            elif "a" <= ch <= "z":
+                if raw_start < 0:
+                    raw_start = pos
+                last_non_dot = pos
+                dotted = dotted_letter[dotted]
+                acro = 4
+            elif ch == "-":
+                if raw_start < 0:
+                    raw_start = pos
+                last_non_dot = pos
+                dotted = 6
+                acro = 0
+            elif ch.isalnum():
+                if raw_start < 0:
+                    raw_start = pos
+                last_non_dot = pos
+                dotted = 6
+                acro = 4 if ch.isalpha() else 0
+            else:
+                tok_start = pos + 1
+                raw_start = -1
+                last_non_dot = -1
+                dotted = 0
+                acro = 0
+            pos += 1
+        self._pos = pos
+        self.tok_start = tok_start
+        self.raw_start = raw_start
+        self._last_non_dot = last_non_dot
+        self._dotted = dotted
+        self._acro = acro
+        if raw_start >= 0:
+            self.raw_end = last_non_dot + 1
+            self.raw_len = last_non_dot - raw_start + 1
+        else:
+            self.raw_end = 0
+            self.raw_len = 0
+        self.is_dotted_letters = dotted in (3, 4, 5)
+        self.is_acronym_prefix = acro == 3
 # The #2495 company rule as PR #2543 shipped it, without the #2546 guards.
 # Only grouping profiles use it, to reconstruct chunk layouts saved with it.
 TTS_UNGUARDED_COMPANY_SUFFIXES = "unguarded_company_suffixes"
@@ -174,6 +288,8 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
         return []
 
     bounds = []
+    dot_prefix = _DotPrefixScanner(text)
+    max_abbr_len = _get_max_abbreviation_len(additional_abbreviations)
     index = 0
     while index < length:
         char = text[index]
@@ -193,15 +309,21 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
-        if char == "." and _is_abbreviation(text, index, additional_abbreviations,
-                                            rank_boundary_policy) \
-                and not _is_terminal_acronym(text, index, end) \
-                and not (accept_ambiguous_starts
-                         and _is_confident_tts_sentence_start(
-                             text, index, end,
-                             accept_terminal_abbreviations, explicit_stop)):
-            index = end
-            continue
+        if char == ".":
+            dot_prefix.advance(index)
+            if (_is_abbreviation(text, index, additional_abbreviations,
+                                 rank_boundary_policy,
+                                 dot_prefix=dot_prefix,
+                                 max_abbr_len=max_abbr_len)
+                    and not _is_terminal_acronym(text, index, end,
+                                                 dot_prefix=dot_prefix)
+                    and not (accept_ambiguous_starts
+                             and _is_confident_tts_sentence_start(
+                                 text, index, end,
+                                 accept_terminal_abbreviations, explicit_stop,
+                                 dot_prefix=dot_prefix))):
+                index = end
+                continue
         if end >= length or text[end].isspace() or char in "。！？":
             bounds.append(end)
         index = end
@@ -371,8 +493,10 @@ _RANK_ATTRIBUTE = (rf"(?:{_RANK_MODIFIER}|[a-z]+(?:al|ary|ent|ant|ive|able|ible|
 _RANK_HEAD = (rf"(?!(?:{_RANK_QUANTIFIER}|of|because|while|when|although|then|"
               rf"should|may|might|must|shall|do|does|am|be|been)\b){_RANK_NOUN_HEAD}")
 # A regular past needs a stem with a vowel. In "the new shed", "sh" is
-# not such a stem. Irregular forms have their own evidence.
-_RANK_FINITE_PAST = rf"(?:[a-z]*[aeiouy][a-z]*ed|{_RANK_IRREGULAR_PAST})\b"
+# not such a stem. Irregular forms have their own evidence. A disjoint
+# consonant prefix and leading word boundary prevent quadratic backtracking
+# on long alphabetic non-matches while preserving the exact match set.
+_RANK_FINITE_PAST = rf"\b(?:[b-df-hj-np-tv-xz]*[aeiouy][a-z]*ed|{_RANK_IRREGULAR_PAST})\b"
 # An adjective or participle can also be the last noun in a subject. A
 # following finite verb cannot establish another noun head.
 _RANK_NOMINAL = rf"(?:{_RANK_ATTRIBUTE}\s+(?!{_RANK_FINITE_PAST})){{0,2}}{_RANK_HEAD}"
@@ -1072,7 +1196,8 @@ def _get_sentence_starter(text, end):
 
 
 def _is_confident_tts_sentence_start(text, dot_index, end,
-                                     accept_terminal_abbreviations, explicit_stop):
+                                     accept_terminal_abbreviations, explicit_stop,
+                                     *, dot_prefix=None):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
 
     The explicit words in ``_TTS_AMBIGUOUS_ABBREVIATIONS`` always qualify before
@@ -1089,10 +1214,17 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     and every other abbreviation stay with the fallback bounded cut, which
     never exceeds the limit.
     """
-    start = dot_index - 1
-    while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
-        start -= 1
-    word = text[start + 1:dot_index].strip(".").casefold()
+    if dot_prefix is not None:
+        raw_len = dot_prefix.raw_len
+        if raw_len == 0 or raw_len > _MAX_TTS_ABBREVIATION_LEN:
+            return False
+        start = dot_prefix.tok_start - 1
+        word = text[dot_prefix.raw_start:dot_prefix.raw_end].casefold()
+    else:
+        start = dot_index - 1
+        while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
+            start -= 1
+        word = text[start + 1:dot_index].strip(".").casefold()
     if word in _TTS_COMPANY_SUFFIXES and accept_terminal_abbreviations:
         if accept_terminal_abbreviations is True:
             if _COMPANY_AND_JUNCTION.match(text, end):
@@ -1166,18 +1298,22 @@ def _follows_clock_value(text, start):
     return index >= 0 and text[index].isdigit()
 
 
-def _is_terminal_acronym(text, dot_index, end):
+def _is_terminal_acronym(text, dot_index, end, *, dot_prefix=None):
     """True when a dotted acronym (U.S., U.K.) ends its sentence (#1872).
 
     Only capital dotted acronyms of two or more letters qualify; single
     initials ("J. Smith"), lowercase forms ("e.g.") and listed
     abbreviations ("Dr. Who") never end a sentence here.
     """
-    start = dot_index - 1
-    while start >= 0 and (text[start].isalpha() or text[start] == "."):
-        start -= 1
-    if not re.fullmatch(r"(?:[A-Z]\.){2,}", text[start + 1:dot_index + 1]):
-        return False
+    if dot_prefix is not None:
+        if not dot_prefix.is_acronym_prefix:
+            return False
+    else:
+        start = dot_index - 1
+        while start >= 0 and (text[start].isalpha() or text[start] == "."):
+            start -= 1
+        if not re.fullmatch(r"(?:[A-Z]\.){2,}", text[start + 1:dot_index + 1]):
+            return False
     return _get_sentence_starter(text, end) is not None
 
 
@@ -1188,55 +1324,72 @@ def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="event_phrase
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
-def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_policy):
-    start = dot_index - 1
-    while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
-        start -= 1
-    raw = text[start + 1:dot_index].strip(".")
-    word = raw.lower()
-    if not word:
-        return False
-    if word in _ABBREVIATIONS:
+def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_policy,
+                     *, dot_prefix=None, max_abbr_len=None):
+    if dot_prefix is not None:
+        raw_len = dot_prefix.raw_len
+        if raw_len == 0:
+            return False
+        start = dot_prefix.tok_start - 1
+        raw = (text[dot_prefix.raw_start:dot_prefix.raw_end]
+               if max_abbr_len is None or raw_len <= max_abbr_len else None)
+        is_dotted_letters = dot_prefix.is_dotted_letters
+        single_char = text[dot_prefix.raw_start] if raw_len == 1 else ""
+    else:
+        start = dot_index - 1
+        while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
+            start -= 1
+        raw = text[start + 1:dot_index].strip(".")
+        raw_len = len(raw)
+        if raw_len == 0:
+            return False
+        is_dotted_letters = None
+        single_char = raw if raw_len == 1 else ""
+    if raw is not None:
+        word = raw.lower()
+        if word in _ABBREVIATIONS:
+            return True
+        if word in additional_abbreviations:
+            if rank_boundary_policy is not None:
+                if dot_index + 1 < len(text) and text[dot_index + 1] in "!?":
+                    return False
+                starter = _get_sentence_starter(text, dot_index + 1)
+                if starter:
+                    # A compound surname such as He-Chen is not a starter.
+                    adjacent = starter.end()
+                    separate = adjacent == len(text) or text[adjacent].isspace()
+                    contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
+                                   and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
+                    name_rule = rank_boundary_policy in RANK_NAME_POLICIES
+                    clause_rule = name_rule or rank_boundary_policy in ("clause", "clause_v1")
+                    if clause_rule and starter[1] in _RANK_PRONOUNS:
+                        if rank_boundary_policy == "clause_v1":
+                            separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
+                        else:
+                            predicate = _RANK_PREDICATE.match(text, adjacent)
+                            separate = predicate is not None
+                            is_clause = _RANK_IS_CONTRACTION.match(text, adjacent)
+                            if name_rule:
+                                if separate and predicate[0].split()[-1] == "as":
+                                    separate = False
+                                if is_clause and is_clause[0].endswith("ing"):
+                                    is_clause = _has_rank_progressive_complement(
+                                        text, is_clause.end(), rank_boundary_policy, start + 1)
+                            contraction = contraction or is_clause
+                    if separate or contraction:
+                        complement = _RANK_COMPLEMENTS["appointment" if clause_rule
+                                                       else rank_boundary_policy]
+                        clause_start = text.rfind(".", 0, start + 1) + 1
+                        if (complement.search(text, clause_start, start + 1)
+                                or (name_rule
+                                    and _PLURAL_RANK_APPOINTMENT.search(text, clause_start, start + 1))):
+                            return False
+            return True
+    if is_dotted_letters is True:
         return True
-    if word in additional_abbreviations:
-        if rank_boundary_policy is not None:
-            if dot_index + 1 < len(text) and text[dot_index + 1] in "!?":
-                return False
-            starter = _get_sentence_starter(text, dot_index + 1)
-            if starter:
-                # A compound surname such as He-Chen is not a starter.
-                adjacent = starter.end()
-                separate = adjacent == len(text) or text[adjacent].isspace()
-                contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
-                               and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
-                name_rule = rank_boundary_policy in RANK_NAME_POLICIES
-                clause_rule = name_rule or rank_boundary_policy in ("clause", "clause_v1")
-                if clause_rule and starter[1] in _RANK_PRONOUNS:
-                    if rank_boundary_policy == "clause_v1":
-                        separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
-                    else:
-                        predicate = _RANK_PREDICATE.match(text, adjacent)
-                        separate = predicate is not None
-                        is_clause = _RANK_IS_CONTRACTION.match(text, adjacent)
-                        if name_rule:
-                            if separate and predicate[0].split()[-1] == "as":
-                                separate = False
-                            if is_clause and is_clause[0].endswith("ing"):
-                                is_clause = _has_rank_progressive_complement(
-                                    text, is_clause.end(), rank_boundary_policy, start + 1)
-                        contraction = contraction or is_clause
-                if separate or contraction:
-                    complement = _RANK_COMPLEMENTS["appointment" if clause_rule
-                                                   else rank_boundary_policy]
-                    clause_start = text.rfind(".", 0, start + 1) + 1
-                    if (complement.search(text, clause_start, start + 1)
-                            or (name_rule
-                                and _PLURAL_RANK_APPOINTMENT.search(text, clause_start, start + 1))):
-                        return False
+    if is_dotted_letters is None and raw is not None and re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):
         return True
-    if re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):
-        return True
-    if len(raw) == 1 and raw.isalpha() and raw.isupper():
+    if raw_len == 1 and single_char.isalpha() and single_char.isupper():
         return True
     return False
 

@@ -36,11 +36,13 @@ mismatched pair; recovery is a fresh rebuild. Rollback covers ordinary
 exceptions (second-target failure, stale admission, cancellation) where
 the process survives to restore prior bytes.
 """
+import errno
 import hashlib
 import json
 import logging
 import os
 import re
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
@@ -51,6 +53,7 @@ from export_publication import ExportSourceSnapshot
 from export_quality import (get_export_file_identity,
                             get_export_quality_options, get_pcm_export_encoding_plan,
                             get_admitted_export_report, ensure_export_stage_current)
+from project_scope_exports import ExportCommitUncertain, ExportRecoveryPending
 from readalong_sidecar import (build_readalong_sidecar, get_audio_file_sha256,
                                map_word_spans_to_frames, get_readalong_timing_report)
 from review_startup import get_safe_file_name
@@ -62,8 +65,206 @@ from audio_generation_owner import AudioGenerationCancelled, ensure_audio_genera
 
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 MAX_RETAINED_EPUB_BYTES = 2 * 1024**3
+MAX_SETTINGS_CONFIG_BYTES = 64 * 1024**2
+MAX_EPUB_AUDIO_BYTES = 2 * 1024**3
+_READ_CHUNK_BYTES = 64 * 1024
+_NAME_SURROGATE_TAG_BIT = 0x20000000
+_WIN_REPARSE_POINT_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 logger = logging.getLogger(__name__)
+
+
+def _is_link_or_reparse(info):
+    """True for POSIX/Windows symlinks and Windows reparse points."""
+    mode = getattr(info, "st_mode", None)
+    return bool(
+        (mode is not None and stat.S_ISLNK(mode))
+        or (getattr(info, "st_reparse_tag", 0) & _NAME_SURROGATE_TAG_BIT)
+        or (getattr(info, "st_file_attributes", 0) & _WIN_REPARSE_POINT_ATTR)
+    )
+
+
+def _stream_bounded_regular_file(
+    path,
+    *,
+    max_bytes,
+    file_description,
+    allow_missing=False,
+    allow_empty=True,
+    collect_bytes=True,
+    compute_sha256=False,
+    expected_size=None,
+    expected_sha256=None,
+    cancel_check=None,
+    chunk_size=None,
+    error_cls=ValueError,
+):
+    """Read or hash one bounded regular file without following links or blocking on FIFOs.
+
+    Returns ``(sha256_or_None, bytes_or_None)``, or ``(None, None)`` only when
+    ``allow_missing=True`` and ``path`` is genuinely absent. Preserves Windows
+    cloud/WebDAV/Sync Center volumes where every file reports ``st_ino == 0``
+    by comparing full pre/post stat tuples rather than rejecting zero inodes.
+    """
+    from audio_take_history import _version
+
+    def _fail(err_no, message):
+        if error_cls is OSError:
+            return OSError(err_no, message)
+        return error_cls(message)
+
+    if cancel_check is not None:
+        ensure_audio_export_active(cancel_check)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        if allow_missing:
+            return None, None
+        raise
+    if _is_link_or_reparse(info):
+        raise _fail(errno.ELOOP, "%s is not a bounded regular file." % file_description)
+    if not stat.S_ISREG(info.st_mode):
+        raise _fail(errno.EINVAL, "%s is not a bounded regular file." % file_description)
+    if info.st_size > max_bytes:
+        raise _fail(errno.EFBIG, "%s is not a bounded regular file." % file_description)
+    if not allow_empty and info.st_size == 0:
+        raise _fail(errno.EINVAL, "%s is empty." % file_description)
+    if expected_size is not None and info.st_size != expected_size:
+        raise _fail(errno.EAGAIN, "%s changed during read." % file_description)
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error_cls is not OSError and error.errno in (
+            errno.ELOOP,
+            errno.EISDIR,
+            getattr(errno, "EMLINK", -1),
+            getattr(errno, "ENXIO", -1),
+        ):
+            raise _fail(error.errno, "%s is not a bounded regular file." % file_description) from error
+        raise
+
+    block_size = _READ_CHUNK_BYTES if chunk_size is None else chunk_size
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise _fail(errno.EINVAL, "%s changed during read." % file_description)
+        if opened.st_size > max_bytes:
+            raise _fail(errno.EFBIG, "%s exceeds its bound." % file_description)
+        if _version(opened) != _version(info):
+            raise _fail(errno.EAGAIN, "%s changed during read." % file_description)
+
+        hasher = hashlib.sha256() if (compute_sha256 or expected_sha256 is not None) else None
+        chunks = [] if collect_bytes else None
+        total = 0
+        while True:
+            if cancel_check is not None:
+                ensure_audio_export_active(cancel_check)
+            read_size = min(block_size, max_bytes - total + 1)
+            block = os.read(descriptor, read_size)
+            if not block:
+                break
+            total += len(block)
+            if total > max_bytes:
+                raise _fail(errno.EFBIG, "%s exceeds its bound." % file_description)
+            if expected_size is not None and total > expected_size:
+                raise _fail(errno.EAGAIN, "%s changed during read." % file_description)
+            if hasher is not None:
+                hasher.update(block)
+            if chunks is not None:
+                chunks.append(block)
+
+        after_fd = os.fstat(descriptor)
+        try:
+            after_named = os.lstat(path)
+        except FileNotFoundError as error:
+            raise _fail(errno.EAGAIN, "%s changed during read." % file_description) from error
+        if (
+            total != opened.st_size
+            or (expected_size is not None and total != expected_size)
+            or _version(after_fd) != _version(opened)
+            or _version(after_named) != _version(opened)
+            or not stat.S_ISREG(after_fd.st_mode)
+            or _is_link_or_reparse(after_named)
+            or not stat.S_ISREG(after_named.st_mode)
+        ):
+            raise _fail(errno.EAGAIN, "%s changed during read." % file_description)
+    finally:
+        os.close(descriptor)
+
+    digest = hasher.hexdigest() if hasher is not None else None
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise _fail(errno.EAGAIN, "%s changed during read." % file_description)
+    if chunks is None:
+        return digest, None
+    if not chunks:
+        return digest, b""
+    if len(chunks) == 1:
+        return digest, chunks[0]
+    data = b"".join(chunks)
+    chunks.clear()
+    return digest, data
+
+
+@contextmanager
+def _open_bounded_regular_stream(path, *, file_description="Export file", max_bytes=None):
+    """Open one regular binary stream without following symlinks or blocking on FIFOs."""
+    from audio_take_history import _version
+
+    info = os.lstat(path)
+    if _is_link_or_reparse(info) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("%s is not a bounded regular file." % file_description)
+    if max_bytes is not None and info.st_size > max_bytes:
+        raise ValueError("%s exceeds its bound." % file_description)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        if error.errno in (
+            errno.ELOOP,
+            errno.EISDIR,
+            getattr(errno, "EMLINK", -1),
+            getattr(errno, "ENXIO", -1),
+        ):
+            raise ValueError("%s is not a bounded regular file." % file_description) from error
+        raise
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or _version(opened) != _version(info):
+            raise ValueError("%s changed while opening." % file_description)
+        if max_bytes is not None and opened.st_size > max_bytes:
+            raise ValueError("%s exceeds its bound." % file_description)
+        stream = os.fdopen(descriptor, "rb")
+        descriptor = None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    with stream:
+        yield stream
+        after_fd = os.fstat(stream.fileno())
+        try:
+            after_named = os.lstat(path)
+        except FileNotFoundError as error:
+            raise ValueError("%s changed during read." % file_description) from error
+        if (
+            _version(after_fd) != _version(opened)
+            or _version(after_named) != _version(opened)
+            or not stat.S_ISREG(after_fd.st_mode)
+            or _is_link_or_reparse(after_named)
+            or not stat.S_ISREG(after_named.st_mode)
+        ):
+            raise ValueError("%s changed during read." % file_description)
 
 
 @contextmanager
@@ -78,8 +279,16 @@ def _open_retained_epub(path, cancel_check=None):
             allow_hardlinks=True, file_description="Retained EPUB")
         with stream:
             yield stream
-            if (_version(os.fstat(stream.fileno())) != _version(before)
-                    or _version(os.lstat(path)) != _version(before)):
+            after_fd = os.fstat(stream.fileno())
+            after_named = os.lstat(path)
+            after_named_mode = getattr(after_named, "st_mode", None)
+            if (
+                _version(after_fd) != _version(before)
+                or _version(after_named) != _version(before)
+                or not stat.S_ISREG(after_fd.st_mode)
+                or _is_link_or_reparse(after_named)
+                or (after_named_mode is not None and not stat.S_ISREG(after_named_mode))
+            ):
                 raise ValueError("retained upload changed during read")
     except EpubSizeLimitError:
         raise
@@ -91,9 +300,9 @@ def _open_retained_epub(path, cancel_check=None):
 
 def get_retained_epub_bytes(path, cancel_check=None):
     """Read one bounded retained upload once, checking its descriptor version."""
-    import io
     from audio_source_io import EpubSizeLimitError
-    with _open_retained_epub(path, cancel_check) as stream, io.BytesIO() as content:
+    chunks = []
+    with _open_retained_epub(path, cancel_check) as stream:
         size = 0
         while True:
             ensure_audio_export_active(cancel_check)
@@ -103,8 +312,14 @@ def get_retained_epub_bytes(path, cancel_check=None):
             size += len(block)
             if size > MAX_RETAINED_EPUB_BYTES:
                 raise EpubSizeLimitError()
-            content.write(block)
-        return content.getvalue()
+            chunks.append(block)
+    if not chunks:
+        return b""
+    if len(chunks) == 1:
+        return chunks[0]
+    data = b"".join(chunks)
+    chunks.clear()
+    return data
 
 
 def get_retained_epub_sha256(path, cancel_check=None):
@@ -136,39 +351,17 @@ def read_bounded_metadata_bytes(path, *, file_description="Timing preference"):
     exact byte count and the named-path version are all revalidated
     after the final byte is read.
     """
-    import stat as _stat
-    from audio_take_history import _version
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    if _stat.S_ISLNK(info.st_mode) or not _stat.S_ISREG(info.st_mode) \
-            or info.st_size > _MAX_METADATA_BYTES:
-        raise ValueError("%s is not a bounded regular file." % file_description)
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) \
-        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    descriptor = os.open(path, flags)
-    try:
-        opened = os.fstat(descriptor)
-        if not _stat.S_ISREG(opened.st_mode) or _version(opened) != _version(info):
-            raise ValueError("%s changed during read." % file_description)
-        chunks = []
-        total = 0
-        while True:
-            block = os.read(descriptor, 8192)
-            if not block:
-                break
-            total += len(block)
-            if total > _MAX_METADATA_BYTES:
-                raise ValueError("%s exceeds its bound." % file_description)
-            chunks.append(block)
-        if (total != opened.st_size
-                or _version(os.fstat(descriptor)) != _version(opened)
-                or _version(os.lstat(path)) != _version(opened)):
-            raise ValueError("%s changed during read." % file_description)
-        return b"".join(chunks)
-    finally:
-        os.close(descriptor)
+    _digest, raw = _stream_bounded_regular_file(
+        path,
+        max_bytes=_MAX_METADATA_BYTES,
+        file_description=file_description,
+        allow_missing=True,
+        allow_empty=True,
+        collect_bytes=True,
+        chunk_size=8192,
+        error_cls=ValueError,
+    )
+    return raw
 
 
 def get_readaloud_timing_preference(data_dir):
@@ -287,8 +480,17 @@ def get_current_settings_digest(manager, pause_defaults):
     from editor_poll_snapshot import get_snapshot_digest
     config_sha = None
     config_path = getattr(manager, "config_path", None)
-    if isinstance(config_path, str) and os.path.isfile(config_path):
-        config_sha = hashlib.sha256(Path(config_path).read_bytes()).hexdigest()
+    if isinstance(config_path, str) and config_path:
+        config_sha, _ = _stream_bounded_regular_file(
+            config_path,
+            max_bytes=MAX_SETTINGS_CONFIG_BYTES,
+            file_description="Settings config",
+            allow_missing=True,
+            allow_empty=True,
+            collect_bytes=False,
+            compute_sha256=True,
+            error_cls=OSError,
+        )
     return get_snapshot_digest([list(pause_defaults), config_sha])
 
 
@@ -449,7 +651,6 @@ def _publish_pair_transaction(source_snapshot, pairs, cancel_check, staging_path
     backup_dir.mkdir(exist_ok=True)
 
     from project_scope_exports import (
-        ExportCommitUncertain, ExportRecoveryPending,
         get_export_set_cleanup_pending_detail, get_export_set_rollback_pending_detail,
         publish_export_set_member, preflight_export_publication_batch,
         read_publication_journal, read_set_journal, record_export_publication,
@@ -502,7 +703,7 @@ def _publish_pair_transaction(source_snapshot, pairs, cancel_check, staging_path
                     get_export_set_rollback_pending_detail(staging_path)) from error
             raise
     if retain[0]:
-        raise RuntimeError(get_export_set_cleanup_pending_detail(staging_path))
+        raise ExportRecoveryPending(get_export_set_cleanup_pending_detail(staging_path))
 
 
 def _resolve_word_runtime(manager, book_token=None, runtime=None):
@@ -522,6 +723,8 @@ def _resolve_word_runtime(manager, book_token=None, runtime=None):
                 resolved_runtime = {**rt, **{k: str(Path(rt[k]).resolve()) for k in ("binary", "model")}}
             else:
                 resolved_runtime = None
+        except (ExportCancelled, AudioGenerationCancelled):
+            raise
         except Exception:
             resolved_runtime = None
     return resolved_book_token, resolved_runtime
@@ -535,6 +738,8 @@ def _get_word_cache_for_row(manager, index, row, book_token, runtime, cancel_che
     try:
         binding, _path = get_timing_inputs(manager, index, book_token, uid, revision, runtime,
                                            lambda i, t, u: _verify_identity(manager, i, t, u))
+    except (ExportCancelled, AudioGenerationCancelled):
+        raise
     except Exception:
         # Missing take, changed take, or unavailable provider: missing, never invented.
         return None, False
@@ -562,6 +767,8 @@ def _live_index_map(manager):
     """Map uid -> live row index for get_timing_inputs (real helper)."""
     try:
         live = manager.load_chunks() if hasattr(manager, "load_chunks") else []
+    except (ExportCancelled, AudioGenerationCancelled):
+        raise
     except Exception:
         return {}
     mapping = {}
@@ -607,7 +814,10 @@ def _assemble_with_store(manager, source_snapshot, cancel_check, staging_path, s
     plan = plans[0]
     bounds, layout, total_frames = _bounds_from_plan(plan, len(timeline))
     # Independent PCM check: file size must be exactly plan frames.
-    pcm_bytes = os.path.getsize(raw)
+    pcm_info = os.lstat(raw)
+    if _is_link_or_reparse(pcm_info) or not stat.S_ISREG(pcm_info.st_mode):
+        raise ValueError("Produced PCM is not a regular file; refusing to publish.")
+    pcm_bytes = pcm_info.st_size
     expected_bytes = int(total_frames) * int(layout[0]) * int(layout[2])
     if pcm_bytes != expected_bytes:
         raise ValueError("Produced PCM disagrees with its frame plan; refusing to publish.")
@@ -911,7 +1121,7 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
     if not rows:
         raise ValueError("Qwen alignment refused: book has no alignable words.")
     jobs = []
-    with open(pcm_path, "rb") as pcm_stream:
+    with _open_bounded_regular_stream(pcm_path, file_description="Assembled PCM") as pcm_stream:
         for row in rows:
             position = row["position"]
             start_frame, end_frame = row["start_frame"], row["end_frame"]
@@ -1044,6 +1254,8 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
                             head_ms, end_ms = get_trim_bounds_ms(original, cancel_check=cancel_check)
                             trim_head_seconds = head_ms / 1000.0
                             trim_tail_seconds = max(0, (len(original) - end_ms) / 1000.0)
+                        except (ExportCancelled, AudioGenerationCancelled):
+                            raise
                         except Exception:
                             status = "ambiguous" if trim_head_seconds is None else status
                             words = None
@@ -1081,6 +1293,14 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
         return True, f"readalong.sidecar.json ({len(raw_bytes)} bytes)"
     except ExportCancelled:
         return False, "Export cancelled"
+    except AudioGenerationCancelled as error:
+        if cancel_check():
+            return False, "Export cancelled"
+        return False, f"Read-along sidecar failed: {error} Rebuild the export and retry."
+    except ExportRecoveryPending as error:
+        return False, str(error)
+    except ExportCommitUncertain:
+        raise
     except WindowsOwnerCleanupError:
         raise
     except Exception as error:
@@ -1878,8 +2098,11 @@ def _locate_retained_epub(manager, cancel_check, source_txt=None, *, uploads_dir
     """
     from publication_source import get_publication_source_capture
     if source_txt is None:
-        from utils import safe_load_json
-        state = safe_load_json(os.path.join(manager.root_dir, "state.json"), {})
+        state_doc, state_error = _read_bounded_json_document(
+            os.path.join(manager.root_dir, "state.json"), cancel_check)
+        if state_error is not None:
+            raise ValueError(f"Book state {state_error}; cannot locate retained EPUB.")
+        state = state_doc or {}
         source_txt = state.get("input_file_path")
     if not isinstance(source_txt, str) or not source_txt:
         raise ValueError("No source book is selected. Select a book that came from an EPUB upload.")
@@ -2000,7 +2223,20 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                 script_entries.append({"index": position, "text": chunk.get("text", ""), "prepared_text": prepared,
                                        "start_frame": start_frame, "end_frame": end_frame,
                                        "sample_rate": int(layout[1])})
-            fresh_bytes = Path(fresh["path"]).read_bytes()
+            _fresh_digest, fresh_bytes = _stream_bounded_regular_file(
+                fresh["path"],
+                max_bytes=MAX_EPUB_AUDIO_BYTES,
+                file_description="Fresh MP3",
+                allow_missing=False,
+                allow_empty=False,
+                collect_bytes=True,
+                compute_sha256=True,
+                expected_size=fresh.get("bytes"),
+                expected_sha256=fresh.get("sha256"),
+                cancel_check=cancel_check,
+                chunk_size=1024**2,
+                error_cls=ValueError,
+            )
             source_normalizations = get_recorded_source_normalizations(
                 getattr(manager, "script_path", None), captured_source,
                 cancel_check=cancel_check)
@@ -2122,6 +2358,10 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
         if cancel_check():
             return False, "Export cancelled"
         return False, f"EPUB read-aloud failed: {error}"
+    except ExportRecoveryPending as error:
+        return False, str(error)
+    except ExportCommitUncertain:
+        raise
     except WindowsOwnerCleanupError:
         raise
     except Exception as error:

@@ -30,6 +30,45 @@ def get_m4b_encode_timeout(duration_seconds):
     return get_duration_encode_timeout(duration_seconds)
 
 
+def _get_media_path(path):
+    try:
+        raw = os.fspath(path)
+    except TypeError as error:
+        raise ValueError('M4B encoder media path must be a non-empty path') from error
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    if not raw or '\x00' in raw:
+        raise ValueError('M4B encoder media path must be a non-empty path')
+    return os.path.abspath(raw)
+
+
+def _normalize_encode_command(command):
+    if isinstance(command, (str, bytes)) or not isinstance(command, (list, tuple)) or len(command) < 2:
+        raise ValueError('M4B encoder command must include an executable and output path')
+    try:
+        executable = os.fspath(command[0])
+    except TypeError as error:
+        raise ValueError('M4B encoder executable must be a non-empty path') from error
+    if isinstance(executable, bytes):
+        executable = os.fsdecode(executable)
+    if not executable or '\x00' in executable:
+        raise ValueError('M4B encoder executable must be a non-empty path')
+    output_path = _get_media_path(command[-1])
+    prefix = [executable]
+    index = 1
+    middle_end = len(command) - 1
+    while index < middle_end:
+        argument = command[index]
+        if argument in ('-i', b'-i') and index + 1 < middle_end:
+            prefix.append('-i')
+            prefix.append(_get_media_path(command[index + 1]))
+            index += 2
+            continue
+        prefix.append(os.fsdecode(os.fspath(argument)) if isinstance(argument, os.PathLike) else argument)
+        index += 1
+    return prefix, output_path
+
+
 def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=None, timeout=None):
     duration_seconds = get_m4b_duration(duration_seconds)
     if timeout is None:
@@ -43,15 +82,21 @@ def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=N
             raise ValueError('M4B encoder timeout must be finite and positive') from error
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError('M4B encoder timeout must be finite and positive')
+    prefix, output_path = _normalize_encode_command(command)
     from core import ensure_failed_subprocess_stopped
     ensure_audio_export_active(cancel_check)
     primary_error = None
     process = None
-    with create_export_staging(Path(command[-1]).parent, 'progress') as staging:
+    with create_export_staging(Path(output_path).parent, 'progress') as staging:
         directory = staging.path
         progress_path = directory / 'progress.txt'
         progress_path.touch()
-        cmd = command[:-1] + ['-nostats', '-progress', str(progress_path), command[-1]]
+        progress_arg = os.path.abspath(os.fspath(progress_path))
+        term_index = next((idx for idx in range(1, len(prefix)) if prefix[idx] in ('--', b'--')), None)
+        if term_index is not None:
+            cmd = [*prefix[:term_index], '-nostats', '-progress', progress_arg, *prefix[term_index:], output_path]
+        else:
+            cmd = [*prefix, '-nostats', '-progress', progress_arg, output_path]
         started = time.monotonic()
         last_encoded = -1
         with tempfile.TemporaryFile() as errors, progress_path.open(encoding='utf-8') as progress:

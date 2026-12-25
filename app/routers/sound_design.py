@@ -8,7 +8,7 @@ import threading
 from fastapi import APIRouter, HTTPException, Path, Query, File, UploadFile, Request
 from fastapi.responses import Response
 
-from core import DATA_DIR, AppError
+from core import DATA_DIR, AppError, get_app_error_with_status
 from sound_design_assets import SoundDesignAssetStore, validate_sound_asset_display_name
 from sound_design_context import SoundDesignNoActiveBook
 from sound_design_audition import get_sound_asset_audition
@@ -262,6 +262,8 @@ async def _dispatch_sound_candidate(request, operation, *, busy_conflicts=False)
         # New metadata/media operations promise conflict status for admission
         # failures; request validation has already completed before this point.
         if busy_conflicts and not started.is_set() and error.status_code == 400:
+            if isinstance(error, AppError):
+                raise get_app_error_with_status(error, 409) from error
             raise HTTPException(409, 'Sound operation is busy; refresh before retrying.') from None
         raise
     except SoundDeliveryIntegrityRequired as error:

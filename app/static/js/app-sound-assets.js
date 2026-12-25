@@ -49,7 +49,7 @@ const SoundAssets = (() => {
                         const response = await fetch(`/api/sound_design/assets/${row.asset_id}/purge_incomplete`, {method: 'POST'});
                         await API._handleError(response);
                         status(t('sound.assets.cleaned', 'Incomplete import cleaned up.'));
-                    } catch (error) { status(error.message); }
+                    } catch (error) { status(describeApiError(error)); }
                     finally { await refresh(false); }
                 };
                 card.append(cleanup);
@@ -98,7 +98,7 @@ const SoundAssets = (() => {
             if (expected !== sequence) { return; }
             render(rows);
             if (announce) { status(t('sound.assets.refreshed', 'Asset library refreshed.')); }
-        } catch (error) { if (expected === sequence) { status(error.message); } }
+        } catch (error) { if (expected === sequence) { status(describeApiError(error)); } }
     }
     async function importFile() {
         if (upload) { return; }
@@ -114,7 +114,7 @@ const SoundAssets = (() => {
             await API._handleError(response);
             status(t('sound.assets.ready', 'Sound asset ready.'));
         } catch (error) {
-            status(error.name === 'AbortError' ? t('safety.sound.assets.cancelled', 'Cancellation requested. Cleanup may still be running; refresh again before retrying.') : error.message);
+            status(error.name === 'AbortError' ? t('safety.sound.assets.cancelled', 'Cancellation requested. Cleanup may still be running; refresh again before retrying.') : describeApiError(error));
         } finally {
             upload = null;
             element('sound-assets-import').disabled = false;

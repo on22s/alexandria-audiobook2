@@ -4283,33 +4283,170 @@ class TTSEngine:
     def _save_external_audio(source_path, output_path, cancelled=None):
         """Validate the copied response before replacing a published render."""
         from audio_validation import validate_generated_audio
-        # Eight digits: `output_path` has 32 of its own, and Windows limits the whole path (#3886).
-        staging_path = f"{output_path}.{uuid.uuid4().hex[:8]}.tmp"
+        max_audio_bytes = 64 * 1024 * 1024
+        chunk_bytes = 64 * 1024
+        mode_mask = 0o170000
+        mode_reg = 0o100000
+        reparse_flag = 0x400
+
+        if isinstance(source_path, os.PathLike):
+            source_path = os.fspath(source_path)
+        if not isinstance(source_path, str) or not source_path or "\x00" in source_path:
+            raise GeneratedAudioError("External TTS returned an invalid audio source path.")
+
+        if isinstance(output_path, os.PathLike):
+            output_path = os.fspath(output_path)
+        if not isinstance(output_path, str) or not output_path or "\x00" in output_path:
+            raise ValueError("External TTS output path must be a non-empty string path.")
+
         try:
-            shutil.copy(source_path, staging_path)
+            dst_info = os.lstat(output_path)
+        except FileNotFoundError:
+            dst_info = None
+        if dst_info is not None and (
+            (dst_info.st_mode & mode_mask) != mode_reg
+            or (getattr(dst_info, "st_file_attributes", 0) & reparse_flag)
+        ):
+            raise ValueError("External TTS output path must not be a symlink or non-regular file.")
+
+        source_lstat = os.lstat(source_path)
+        if ((source_lstat.st_mode & mode_mask) != mode_reg
+                or (getattr(source_lstat, "st_file_attributes", 0) & reparse_flag)):
+            raise GeneratedAudioError("External TTS audio source must be a regular file.")
+        if source_lstat.st_size == 0:
+            raise GeneratedAudioError("External TTS returned an empty audio file.")
+        if source_lstat.st_size > max_audio_bytes:
+            raise GeneratedAudioError(
+                f"External TTS audio file exceeds maximum size of {max_audio_bytes} bytes."
+            )
+
+        staging_dir = os.path.dirname(output_path) or "."
+        open_flags = (os.O_RDONLY
+                      | getattr(os, "O_NOFOLLOW", 0)
+                      | getattr(os, "O_NONBLOCK", 0)
+                      | getattr(os, "O_BINARY", 0))
+        staging_path = None
+        src_fd = None
+        dst_fd = None
+        try:
+            src_fd = os.open(source_path, open_flags)
+            src_info = os.fstat(src_fd)
+            if ((src_info.st_mode & mode_mask) != mode_reg
+                    or (getattr(src_info, "st_file_attributes", 0) & reparse_flag)
+                    or (src_info.st_dev, src_info.st_ino) != (source_lstat.st_dev, source_lstat.st_ino)):
+                raise GeneratedAudioError("External TTS audio source changed or is not a regular file.")
+            if src_info.st_size == 0:
+                raise GeneratedAudioError("External TTS returned an empty audio file.")
+            if src_info.st_size > max_audio_bytes:
+                raise GeneratedAudioError(
+                    f"External TTS audio file exceeds maximum size of {max_audio_bytes} bytes."
+                )
+            if src_info.st_ino == 0 and src_info.st_size != source_lstat.st_size:
+                raise GeneratedAudioError("External TTS audio source changed or is not a regular file.")
+
+            if cancelled and cancelled.is_set():
+                return False
+
+            # Short fixed prefix keeps staging names well below POSIX 255-byte and Windows path limits.
+            dst_fd, staging_path = tempfile.mkstemp(
+                prefix=".ext-audio.", suffix=".tmp", dir=staging_dir
+            )
+            src_file = os.fdopen(src_fd, "rb")
+            src_fd = None
+            with src_file:
+                dst_file = os.fdopen(dst_fd, "wb")
+                dst_fd = None
+                with dst_file:
+                    copied_bytes = 0
+                    while True:
+                        if cancelled and cancelled.is_set():
+                            return False
+                        chunk = src_file.read(chunk_bytes)
+                        if not chunk:
+                            break
+                        copied_bytes += len(chunk)
+                        if copied_bytes > max_audio_bytes:
+                            raise GeneratedAudioError(
+                                f"External TTS audio file exceeds maximum size of {max_audio_bytes} bytes."
+                            )
+                        dst_file.write(chunk)
+                    if copied_bytes == 0:
+                        raise GeneratedAudioError("External TTS returned an empty audio file.")
+                    dst_file.flush()
+                    os.fsync(dst_file.fileno())
+
             validate_generated_audio(staging_path, "external TTS")
             if cancelled and cancelled.is_set():
                 return False
+            try:
+                dst_before_publish = os.lstat(output_path)
+            except FileNotFoundError:
+                dst_before_publish = None
+            if dst_before_publish is not None and (
+                (dst_before_publish.st_mode & mode_mask) != mode_reg
+                or (getattr(dst_before_publish, "st_file_attributes", 0) & reparse_flag)
+            ):
+                raise ValueError("External TTS output path must not be a symlink or non-regular file.")
+
             published = publish_audio_output(staging_path, output_path, cancelled)
             if published:
                 record_tts_audio(output_path)
             return published
         finally:
-            if os.path.exists(staging_path):
-                os.remove(staging_path)
+            if dst_fd is not None:
+                try:
+                    os.close(dst_fd)
+                except OSError as close_error:
+                    logging.getLogger(__name__).warning(
+                        "External audio staging descriptor close failed: %s",
+                        type(close_error).__name__,
+                    )
+            if src_fd is not None:
+                try:
+                    os.close(src_fd)
+                except OSError as close_error:
+                    logging.getLogger(__name__).warning(
+                        "External audio source descriptor close failed: %s",
+                        type(close_error).__name__,
+                    )
+            if staging_path is not None:
+                try:
+                    os.remove(staging_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as cleanup_error:
+                    logging.getLogger(__name__).warning(
+                        "External audio staging cleanup failed at %s: %s",
+                        get_safe_file_name(staging_path),
+                        type(cleanup_error).__name__,
+                    )
 
     def _save_external_prediction(self, result, output_path, cancelled, text):
         """Consume a provider result while its client is still serialized."""
+        text_len = len(text) if isinstance(text, str) else 0
         try:
+            if (not isinstance(result, (list, tuple))
+                    or len(result) < 1
+                    or not isinstance(result[0], str)
+                    or not result[0]
+                    or "\x00" in result[0]):
+                print(f"Error: No audio file generated for {text_len} chars")
+                apply_tts_failure("External TTS returned no audio file.", "invalid_audio",
+                                  "Check the TTS server logs before retrying.")
+                return False
             generated_audio_filepath = result[0]
-            if not generated_audio_filepath or not os.path.exists(generated_audio_filepath):
-                print(f"Error: No audio file generated for {len(text)} chars")
+            try:
+                source_info = os.lstat(generated_audio_filepath)
+            except (OSError, ValueError):
+                print(f"Error: No audio file generated for {text_len} chars")
                 apply_tts_failure("External TTS returned no audio file.", "invalid_audio",
                                   "Check the TTS server logs before retrying.")
                 return False
 
-            if os.path.getsize(generated_audio_filepath) == 0:
-                print(f"Error: Generated audio file is empty for {len(text)} chars")
+            if ((source_info.st_mode & 0o170000) == 0o100000
+                    and not (getattr(source_info, "st_file_attributes", 0) & 0x400)
+                    and source_info.st_size == 0):
+                print(f"Error: Generated audio file is empty for {text_len} chars")
                 apply_tts_failure("External TTS returned an empty audio file.", "invalid_audio",
                                   "Check the TTS server logs before retrying.")
                 return False

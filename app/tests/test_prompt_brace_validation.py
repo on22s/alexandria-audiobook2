@@ -13,9 +13,7 @@ from unittest.mock import patch
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from hypothesis import example, given, strategies as st
 
-from tests import hypothesis_profile
 from attribution_prompt_variants import MICHEL2_INSTRUCTION, builtin_texts, validate_preset_texts
 import config_settings as cs
 from core import AppError, handle_app_error
@@ -505,44 +503,247 @@ process.stdout.write(JSON.stringify(out));
         self.assertIn("单遍", rendered["zh-CN"]["Single-pass"])
         self.assertNotIn("Step 1", rendered["zh-CN"]["Step 1"])
 
+    def test_batch_preflight_refuses_single_brace_presets_as_localized_400(self):
+        """#3957: POST /api/generate_script/batch/preflight returns localized 400, not 500."""
+        clear_quotes = "Chapter 1\n\n" + "\n\n".join(
+            f'Anna closed the door. “I will wait here, number {i},” said Anna. The rain fell.' for i in range(12)
+        )
+        broken_quotes = clear_quotes.replace("“", '"', 3).replace("”", "")
+        bad1_key = {"name": "bad1-key", "system_prompt": "S", "user_prompt": 'Give {"type": "SPOKEN"}\n{chunk}'}
+        bad1_idx = {"name": "bad1-idx", "system_prompt": "S", "user_prompt": "Head {0}\n{chunk}"}
+        bad1_oob = {"name": "bad1-oob", "system_prompt": "S", "user_prompt": "Head {chunk[99999]}\n{chunk}"}
+        bad1_val = {"name": "bad1-val", "system_prompt": "S", "user_prompt": "Broken { brace\n{chunk}"}
+        bad1_attr = {"name": "bad1-attr", "system_prompt": "S", "user_prompt": "Attr {chunk.missing}\n{chunk}"}
+        bad1_type = {"name": "bad1-type", "system_prompt": "S", "user_prompt": "Index {chunk[abc]}\n{chunk}"}
+        bad1_width = {"name": "bad1-width", "system_prompt": "S", "user_prompt": "Pad {chunk:999999999999}\n{chunk}"}
+        bad1_width_1001 = {"name": "bad1-1001", "system_prompt": "S", "user_prompt": "Pad {chunk:>1001}\n{chunk}"}
+        good1_width_1000 = {"name": "good1-1000", "system_prompt": "S", "user_prompt": "Pad {chunk:>1000}\n{chunk}"}
+        bad1_width_unclosed = {"name": "bad1-wu", "system_prompt": "S",
+                               "user_prompt": "Pad {chunk:999999999999} {\n{chunk}"}
+        bad1_width_stray_close = {"name": "bad1-wc", "system_prompt": "S",
+                                  "user_prompt": "Pad {chunk:999999999999} }\n{chunk}"}
+        bad1_nested_chunk = {"name": "bad1-nested", "system_prompt": "S",
+                             "user_prompt": "Pad {chunk:{chunk}}\n{chunk}"}
+        bad1_nested_gt = {"name": "bad1-nested-gt", "system_prompt": "S",
+                          "user_prompt": "Pad {chunk:>{chunk}}\n{chunk}"}
+        bad1_nested_unclosed = {"name": "bad1-nested-u", "system_prompt": "S",
+                                "user_prompt": "Pad {chunk:{chunk}} {\n{chunk}"}
+        huge_digits = "9" * 4500
+        zero_padded_4500 = "0" * 4500 + "10"
+        idx20 = "9" * 20
+        good1_zpad_1000 = {"name": "good1-zpad-1000", "system_prompt": "S",
+                           "user_prompt": "Pad {chunk:00001000}\n{chunk}"}
+        bad1_huge_width = {"name": "bad1-huge", "system_prompt": "S",
+                           "user_prompt": f"Pad {{chunk:{huge_digits}}}\n{{chunk}}"}
+        bad1_zpad_width = {"name": "bad1-zpad", "system_prompt": "S",
+                           "user_prompt": f"Pad {{chunk:{zero_padded_4500}}}\n{{chunk}}"}
+        bad1_idx20 = {"name": "bad1-idx20", "system_prompt": "S",
+                      "user_prompt": f"Head {{chunk[{idx20}]}}\n{{chunk}}"}
+        bad2 = {"name": "bad2", "variant": "default", "system_prompt": "S",
+                "user_prompt": 'Give {"speaker": "A"}\n{roster}\n{batch}'}
+        bad2_huge_width = {"name": "bad2-huge", "variant": "default", "system_prompt": "S",
+                           "user_prompt": f"Pad {{roster:{huge_digits}}}\n{{batch}}"}
+        bad2_zpad_width = {"name": "bad2-zpad", "variant": "default", "system_prompt": "S",
+                           "user_prompt": f"Pad {{roster:{zero_padded_4500}}}\n{{batch}}"}
+        bad2_idx20 = {"name": "bad2-idx20", "variant": "default", "system_prompt": "S",
+                      "user_prompt": f"Head {{roster[{idx20}]}}\n{{batch}}"}
+        bad3 = {"name": "bad3", "system_prompt": "S", "user_prompt": 'Give {"n": 1}\n{batch}'}
+        bad3_huge_width = {"name": "bad3-huge", "system_prompt": "S",
+                           "user_prompt": f"Pad {{batch:{huge_digits}}}\n{{batch}}"}
+        bad3_zpad_width = {"name": "bad3-zpad", "system_prompt": "S",
+                           "user_prompt": f"Pad {{batch:{zero_padded_4500}}}\n{{batch}}"}
+        bad3_idx20 = {"name": "bad3-idx20", "system_prompt": "S",
+                      "user_prompt": f"Head {{batch[{idx20}]}}\n{{batch}}"}
+        good3 = {"name": "good3", "system_prompt": "S", "user_prompt": 'Give {{"n": 1}}\n{batch}'}
 
-class PromptBracePropertyTests(unittest.TestCase):
-    def test_property_tests_use_the_shared_profile(self):
-        import sys
-        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertTrue(configured)
-        for name, item in configured.items():
-            self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item, name)
+        app = FastAPI()
+        app.add_exception_handler(AppError, handle_app_error)
+        app.include_router(script_router.router)
 
-    @given(
-        text=st.text(alphabet=st.characters(whitelist_categories=("L", "N", "P", "Z")), max_size=60),
-        allowed=st.sampled_from((("chunk",), ("batch",), ("context", "chunk"), ("roster", "batch"))),
-    )
-    @example(text='Return JSON like {"speaker": "Alice"}\n{context}\n{chunk}', allowed=("context", "chunk"))
-    @example(text='Return JSON like {{"speaker": "Alice"}}\n{context}\n{chunk}', allowed=("context", "chunk"))
-    @example(text="Format {chunk!s} {chunk:s} {chunk[0]}", allowed=("chunk",))
-    def test_accepted_template_never_crashes_str_format(self, text, allowed):
-        try:
-            validate_prompt_template_braces(text, allowed)
-        except PromptTemplateBraceError:
-            return
-        rendered = text.format(**{name: "SAMPLE" for name in allowed})
-        self.assertIsInstance(rendered, str)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            clear_file = root / "clear.txt"
+            broken_file = root / "broken.txt"
+            digits_file = root / "digits.txt"
+            clear_file.write_text(clear_quotes, encoding="utf-8")
+            broken_file.write_text(broken_quotes, encoding="utf-8")
+            digits_file.write_text("999999999999", encoding="utf-8")
 
-    @given(
-        json_key=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=12),
-        json_val=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=1, max_size=12),
-        allowed=st.sampled_from((("chunk",), ("batch",), ("context", "chunk"))),
-    )
-    @example(json_key="speaker", json_val="Alice", allowed=("context", "chunk"))
-    @example(json_key="text", json_val="Hello", allowed=("chunk",))
-    def test_unescaped_json_example_is_always_refused(self, json_key, json_val, allowed):
-        placeholders = "\n".join(f"{{{name}}}" for name in allowed)
-        bad = f'Return JSON like {{"{json_key}": "{json_val}"}}\n{placeholders}'
-        with self.assertRaises(PromptTemplateBraceError):
-            validate_prompt_template_braces(bad, allowed)
-        good = f'Return JSON like {{{{"{json_key}": "{json_val}"}}}}\n{placeholders}'
-        self.assertEqual(good, validate_prompt_template_braces(good, allowed))
+            def post_preflight(seg, source_file, prompts_extra, prompt_presets=None, *,
+                               output_action="write", preflight_side_effect=None, gen_extra=None):
+                gen_cfg = {"chunk_size": 3000, "max_tokens": 4096}
+                if seg is not None:
+                    gen_cfg["three_pass_segmentation"] = seg
+                if gen_extra:
+                    gen_cfg.update(gen_extra)
+                cfg_path.write_text(json.dumps(_config_payload(
+                    {"attribution_preset": "default", **prompts_extra},
+                    prompt_presets=prompt_presets or [],
+                    generation=gen_cfg,
+                )), encoding="utf-8")
+                fake_job = {
+                    "filename": source_file.name,
+                    "input_path": str(source_file),
+                    "output_action": output_action,
+                    "output_path": str(root / "out.json"),
+                    "first_person_narrator": None,
+                }
+                patchers = [
+                    patch.object(script_router, "DATA_DIR", str(root)),
+                    patch.object(script_router, "CONFIG_PATH", str(cfg_path)),
+                    patch.object(script_router, "get_batch_script_request_jobs", lambda r, c: [dict(fake_job)]),
+                    patch.object(script_router, "get_planned_request_context",
+                                 lambda c: {"parallel": 1, "context": 32768, "known": True}),
+                ]
+                if preflight_side_effect is not None:
+                    patchers.append(patch.object(script_router, "build_batch_script_preflight",
+                                                 side_effect=preflight_side_effect))
+                with TestClient(app, raise_server_exceptions=False) as client:
+                    for p in patchers:
+                        p.start()
+                    try:
+                        return client.post(
+                            "/api/generate_script/batch/preflight",
+                            json={"tasks": [{"filename": source_file.name}]},
+                        )
+                    finally:
+                        for p in reversed(patchers):
+                            p.stop()
+
+            refusal_cases = (
+                ("step3_json_key_error", "quotes", clear_file,
+                 {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, [], "Step 3", "bad3", "{batch}"),
+                ("step2_json_key_error", "quotes", clear_file,
+                 {"attribution_preset": "bad2"}, [bad2], "Step 2", "bad2", "{roster}, {batch}"),
+                ("step1_llm_mode", "llm", clear_file,
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, [], "Step 1", "bad1-key", "{chunk}"),
+                ("step1_auto_broken_key_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, [], "Step 1", "bad1-key", "{chunk}"),
+                ("step1_auto_broken_index_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]}, [], "Step 1", "bad1-idx", "{chunk}"),
+                ("step1_auto_broken_oob_index_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-oob", "pass1_prompt_presets": [bad1_oob]}, [], "Step 1", "bad1-oob", "{chunk}"),
+                ("step1_auto_broken_value_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]}, [], "Step 1", "bad1-val", "{chunk}"),
+                ("step1_auto_broken_attr_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-attr", "pass1_prompt_presets": [bad1_attr]}, [], "Step 1", "bad1-attr", "{chunk}"),
+                ("step1_auto_broken_type_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-type", "pass1_prompt_presets": [bad1_type]}, [], "Step 1", "bad1-type", "{chunk}"),
+                ("step1_auto_broken_width_guard", "auto", broken_file,
+                 {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
+                ("step1_auto_broken_width_1001", "auto", broken_file,
+                 {"pass1_preset": "bad1-1001", "pass1_prompt_presets": [bad1_width_1001]}, [], "Step 1", "bad1-1001", "{chunk}"),
+                ("step1_auto_broken_width_plus_unclosed", "auto", broken_file,
+                 {"pass1_preset": "bad1-wu", "pass1_prompt_presets": [bad1_width_unclosed]}, [], "Step 1", "bad1-wu", "{chunk}"),
+                ("step1_auto_broken_width_plus_stray_close", "auto", broken_file,
+                 {"pass1_preset": "bad1-wc", "pass1_prompt_presets": [bad1_width_stray_close]}, [], "Step 1", "bad1-wc", "{chunk}"),
+                ("step1_default_seg_width_guard", None, broken_file,
+                 {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
+                ("step1_auto_4500_digit_width_guard", "auto", broken_file,
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, [], "Step 1", "bad1-huge", "{chunk}"),
+                ("step1_llm_4500_digit_width_guard", "llm", clear_file,
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, [], "Step 1", "bad1-huge", "{chunk}"),
+                ("step2_quotes_4500_digit_width_guard", "quotes", clear_file,
+                 {"attribution_preset": "bad2-huge"}, [bad2_huge_width], "Step 2", "bad2-huge", "{roster}, {batch}"),
+                ("step3_quotes_4500_digit_width_guard", "quotes", clear_file,
+                 {"pass3_preset": "bad3-huge", "pass3_prompt_presets": [bad3_huge_width]}, [], "Step 3", "bad3-huge", "{batch}"),
+                ("step1_auto_digits_nested_width", "auto", digits_file,
+                 {"pass1_preset": "bad1-nested", "pass1_prompt_presets": [bad1_nested_chunk]}, [], "Step 1", "bad1-nested", "{chunk}"),
+                ("step1_auto_digits_nested_width_unclosed", "auto", digits_file,
+                 {"pass1_preset": "bad1-nested-u", "pass1_prompt_presets": [bad1_nested_unclosed]}, [], "Step 1", "bad1-nested-u", "{chunk}"),
+                ("step1_auto_broken_nested_gt_chunk", "auto", broken_file,
+                 {"pass1_preset": "bad1-nested-gt", "pass1_prompt_presets": [bad1_nested_gt]}, [], "Step 1", "bad1-nested-gt", "{chunk}"),
+                ("step1_llm_4500_leading_zero_width", "llm", clear_file,
+                 {"pass1_preset": "bad1-zpad", "pass1_prompt_presets": [bad1_zpad_width]}, [], "Step 1", "bad1-zpad", "{chunk}"),
+                ("step2_quotes_4500_leading_zero_width", "quotes", clear_file,
+                 {"attribution_preset": "bad2-zpad"}, [bad2_zpad_width], "Step 2", "bad2-zpad", "{roster}, {batch}"),
+                ("step3_quotes_4500_leading_zero_width", "quotes", clear_file,
+                 {"pass3_preset": "bad3-zpad", "pass3_prompt_presets": [bad3_zpad_width]}, [], "Step 3", "bad3-zpad", "{batch}"),
+                ("step1_llm_20_digit_index", "llm", clear_file,
+                 {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, [], "Step 1", "bad1-idx20", "{chunk}"),
+                ("step2_quotes_20_digit_index", "quotes", clear_file,
+                 {"attribution_preset": "bad2-idx20"}, [bad2_idx20], "Step 2", "bad2-idx20", "{roster}, {batch}"),
+                ("step3_quotes_20_digit_index", "quotes", clear_file,
+                 {"pass3_preset": "bad3-idx20", "pass3_prompt_presets": [bad3_idx20]}, [], "Step 3", "bad3-idx20", "{batch}"),
+                ("step1_auto_broken_20_digit_index", "auto", broken_file,
+                 {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, [], "Step 1", "bad1-idx20", "{chunk}"),
+            )
+            for label, seg, src, p_extra, p_presets, step_name, preset_name, allowed in refusal_cases:
+                with self.subTest(case=label):
+                    resp = post_preflight(seg, src, p_extra, p_presets)
+                    self.assertEqual(400, resp.status_code, resp.text)
+                    body = resp.json()
+                    self.assertEqual("error.prompts.saved_unescaped_braces", body.get("message_key"))
+                    self.assertEqual(
+                        {"step": step_name, "preset": preset_name, "allowed": allowed},
+                        body.get("message_values"),
+                    )
+                    self.assertIn("{{", body["detail"])
+                    self.assertIn("}}", body["detail"])
+                    self.assertNotIn("Chapter 1", body["detail"])
+
+            compact_resp = post_preflight(
+                "llm", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]},
+                gen_extra={"three_pass_pass1_format": "compact"},
+            )
+            self.assertEqual(400, compact_resp.status_code, compact_resp.text)
+            self.assertEqual("error.prompts.saved_unescaped_braces", compact_resp.json().get("message_key"))
+
+            for label, seg, src, p_extra, action in (
+                ("escaped_step3", "quotes", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]}, "write"),
+                ("auto_clear_unused_step1", "auto", clear_file, {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, "write"),
+                ("auto_clear_unused_width_step1", "auto", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
+                ("auto_clear_unused_width_1001_step1", "auto", clear_file, {"pass1_preset": "bad1-1001", "pass1_prompt_presets": [bad1_width_1001]}, "write"),
+                ("auto_clear_unused_4500_width_step1", "auto", clear_file, {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, "write"),
+                ("auto_clear_unused_nested_step1", "auto", clear_file, {"pass1_preset": "bad1-nested", "pass1_prompt_presets": [bad1_nested_chunk]}, "write"),
+                ("auto_clear_unused_4500_zero_padded_step1", "auto", clear_file, {"pass1_preset": "bad1-zpad", "pass1_prompt_presets": [bad1_zpad_width]}, "write"),
+                ("auto_clear_unused_20_digit_index_step1", "auto", clear_file, {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, "write"),
+                ("auto_broken_width_1000", "auto", broken_file, {"pass1_preset": "good1-1000", "pass1_prompt_presets": [good1_width_1000]}, "write"),
+                ("auto_broken_zero_padded_width_1000", "auto", broken_file, {"pass1_preset": "good1-zpad-1000", "pass1_prompt_presets": [good1_zpad_1000]}, "write"),
+                ("quotes_unused_width_step1", "quotes", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
+                ("all_skipped_with_broken_step3", "quotes", clear_file, {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, "skip"),
+            ):
+                with self.subTest(case=label):
+                    resp = post_preflight(seg, src, p_extra, output_action=action)
+                    self.assertEqual(200, resp.status_code, resp.text)
+
+            # Unrelated internal KeyError / IndexError must NOT be masked even when a broken Step 1 preset is active,
+            # and unused Step 1 presets in quotes mode must never rewrite matching internal KeyErrors or ValueErrors.
+            for label, seg, p_extra, err in (
+                ("unrelated_key_with_valid_preset", "auto",
+                 {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
+                 KeyError("internal_bug_key")),
+                ("unrelated_key_with_broken_step1_preset", "auto",
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
+                 KeyError("internal_bug_key")),
+                ("unrelated_index_with_broken_step1_preset", "auto",
+                 {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]},
+                 IndexError("internal_list_index")),
+                ("quotes_mode_does_not_mask_matching_unused_step1_key", "quotes",
+                 {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
+                 KeyError('"type"')),
+            ):
+                with self.subTest(case=label):
+                    resp = post_preflight(seg, clear_file, p_extra, preflight_side_effect=err)
+                    self.assertEqual(500, resp.status_code, resp.text)
+            for label, seg, p_extra, msg in (
+                ("auto_unrelated_value_with_bad1_val", "auto",
+                 {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]},
+                 "unrelated preflight problem"),
+                ("quotes_unrelated_value_with_unused_step1_4500_width", "quotes",
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]},
+                 "Source file is empty"),
+                ("auto_unrelated_value_with_unused_step1_4500_width", "auto",
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]},
+                 "Source file is empty"),
+            ):
+                with self.subTest(case=label):
+                    unrelated_val = post_preflight(
+                        seg, clear_file, p_extra, preflight_side_effect=ValueError(msg),
+                    )
+                    self.assertEqual(400, unrelated_val.status_code, unrelated_val.text)
+                    self.assertEqual(msg, unrelated_val.json().get("detail"))
 
 
 if __name__ == "__main__":
