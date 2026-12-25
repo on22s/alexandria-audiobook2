@@ -35,6 +35,8 @@ _NAME_SURROGATE_TAG_BIT = 0x20000000
 _JSON_OUTSIDE_TOKEN_RE = re.compile(r'["{}\[\]]')
 _JSON_STRING_TOKEN_RE = re.compile(r'["\\]')
 _LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_NAMING_JOURNAL_PHASES = ("collect", "publish", "restore", "committed", "recovered")
+_LONGEST_NAMING_JOURNAL_PHASE = max(_NAMING_JOURNAL_PHASES, key=len)
 _DEFAULT_GET_VOICE_MANIFEST = get_voice_manifest
 
 
@@ -270,6 +272,16 @@ def _encode_strict_json_bytes(value, *, max_depth, max_bytes, label):
     return encoded
 
 
+def _validate_writable_naming_journal(journal):
+    """Ensure the journal remains valid and bounded through its longest phase write."""
+    _encode_strict_json_bytes(
+        {**journal, "phase": _LONGEST_NAMING_JOURNAL_PHASE},
+        max_depth=MAX_NAMING_JSON_DEPTH,
+        max_bytes=MAX_NAMING_JOURNAL_BYTES,
+        label="naming transaction journal",
+    )
+
+
 def _write_naming_journal(journal, journal_path):
     """Validate and atomically persist a naming journal without NaN or Infinity."""
     _encode_strict_json_bytes(
@@ -449,7 +461,7 @@ def recover_adapter_naming_locked(models_dir, manifest_path):
             or type(journal.get("version")) is not int
             or journal.get("version") not in (1, 2)
             or journal.get("manifest_path") != os.path.abspath(manifest_path)
-            or journal.get("phase") not in ("collect", "publish", "restore", "committed", "recovered")):
+            or journal.get("phase") not in _NAMING_JOURNAL_PHASES):
         raise ValueError("invalid naming transaction journal")
     if journal['version'] == 2 and 'aliases' not in journal:
         raise ValueError('naming alias recovery snapshot is missing')
@@ -476,6 +488,7 @@ def recover_adapter_naming_locked(models_dir, manifest_path):
             raise ValueError("duplicate naming transaction path")
     history = manifest_path + ".bak." + component[1:]
     if journal["phase"] not in ("committed", "recovered"):
+        _validate_writable_naming_journal(journal)
         bundle_dir = _get_child_path(workspace, "adapters")
         if not os.path.isdir(bundle_dir) or is_link_or_junction(bundle_dir):
             raise ValueError("missing naming recovery bundles")
@@ -640,17 +653,29 @@ def _apply_adapter_changes_locked(models_dir, manifest_path, new_manifest, chang
         else:
             data, opened = read_result
             captured[key] = (True, data, stat.S_IMODE(opened.st_mode))
+    journal_records = {
+        key: {"present": present, "sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
+        for key, (present, data, mode) in captured.items()
+    }
+    _validate_writable_naming_journal({
+        "version": 2 if alias_registry is not None else 1,
+        "phase": "collect",
+        "workspace": ".naming-00000000",
+        "manifest_path": os.path.abspath(manifest_path),
+        "pairs": pairs,
+        **journal_records,
+    })
     workspace = tempfile.mkdtemp(prefix=".naming-", dir=models_dir)
     try:
-        os.mkdir(_get_child_path(workspace, "adapters"))
         journal = {"version": 2 if alias_registry is not None else 1, "phase": "collect", "workspace": os.path.basename(workspace),
-                   "manifest_path": os.path.abspath(manifest_path), "pairs": pairs}
+                   "manifest_path": os.path.abspath(manifest_path), "pairs": pairs, **journal_records}
+        _validate_writable_naming_journal(journal)
+        os.mkdir(_get_child_path(workspace, "adapters"))
         snapshots = {}
         for key, _target in metadata_targets:
             present, data, mode = captured[key]
             snapshots[key] = data
             save_adapter_publication_bytes(os.path.join(workspace, key + ".before"), data)
-            journal[key] = {"present": present, "sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
         history = manifest_path + ".bak." + os.path.basename(workspace)[1:]
         if os.path.lexists(history):
             raise FileExistsError("naming backup archive already exists")

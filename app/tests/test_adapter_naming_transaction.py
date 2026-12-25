@@ -999,6 +999,63 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exceeds size limit"):
                     naming_tx._get_snapshot(str(workspace), journal, "manifest")
 
+            # Compact on-disk publish journal that expands past MAX_NAMING_JOURNAL_BYTES under indent=2
+            # must be refused before moving any bundle or mutating history.
+            sub_cmp = root / "compact_cap"
+            sub_cmp.mkdir()
+            models_c, manifest_c = self._setup_models(sub_cmp, with_backup=True)
+            ws_c, jp_c, j_c = self._write_pending_recovery(models_c, manifest_c, phase="publish", with_history=True)
+            shutil.move(str(models_c / "a1"), str(models_c / "a2"))
+            compact_raw = json.dumps(j_c, separators=(",", ":")).encode("utf-8")
+            indented_raw = json.dumps(j_c, indent=2).encode("utf-8")
+            jp_c.write_bytes(compact_raw)
+            self.assertLess(len(compact_raw), len(indented_raw))
+            with patch.object(naming_tx, "MAX_NAMING_JOURNAL_BYTES", len(compact_raw) + 4):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    recover_adapter_naming_locked(str(models_c), str(manifest_c))
+            self.assertTrue((models_c / "a2").is_dir())
+            self.assertFalse((ws_c / "adapters" / "0").exists())
+            self.assertTrue((models_c / "manifest.json.bak.naming-abc").is_file())
+
+            # Apply must validate the longest journal phase ("committed"/"recovered") before mkdtemp
+            # so a journal that fits "collect" cannot overflow mid-commit or wedge rollback.
+            sub_gr = root / "phase_growth_cap"
+            sub_gr.mkdir()
+            models_g, manifest_g = self._setup_models(sub_gr, with_backup=True)
+            collect_sample = {
+                "version": 1,
+                "phase": "collect",
+                "workspace": ".naming-00000000",
+                "manifest_path": os.path.abspath(str(manifest_g)),
+                "pairs": [{
+                    "old": "a1",
+                    "new": "a2",
+                    "sha256": naming_tx.get_adapter_bundle_sha256(str(models_g / "a1")),
+                }],
+                "manifest": {
+                    "present": True,
+                    "sha256": "0" * 64,
+                    "mode": stat.S_IMODE(manifest_g.stat().st_mode),
+                },
+                "backup": {
+                    "present": True,
+                    "sha256": "0" * 64,
+                    "mode": stat.S_IMODE((models_g / "manifest.json.bak").stat().st_mode),
+                },
+            }
+            collect_len = len(json.dumps(collect_sample, indent=2, ensure_ascii=False).encode("utf-8"))
+            with patch.object(naming_tx, "MAX_NAMING_JOURNAL_BYTES", collect_len), \
+                 patch.object(naming_tx.tempfile, "mkdtemp", side_effect=AssertionError("must reject before mkdtemp")):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    _apply_adapter_changes_locked(
+                        str(models_g), str(manifest_g),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [{"old": "a1", "new": "a2"}],
+                    )
+            self.assertTrue((models_g / "a1").is_dir())
+            self.assertFalse((models_g / NAMING_PUBLICATION_JOURNAL).exists())
+            self.assertEqual([], list(models_g.glob(".naming-*")))
+
     def test_depth_bounds_recursion_safety_escaped_strings_and_constant_memory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1066,8 +1123,10 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                         [("a1", "a2")],
                     )
 
-            # Deeply nested Python object (depth 65) and cyclic self-reference are refused cleanly.
-            deep_manifest = [{"id": "a2", "nested": _make_deep_nested_list(naming_tx.MAX_NAMING_JSON_DEPTH)}]
+            # Exact object depth 64 succeeds; depth 65 and cyclic self-reference are refused cleanly.
+            ok_manifest = [{"id": "a2", "nested": _make_deep_nested_list(naming_tx.MAX_NAMING_JSON_DEPTH - 2)}]
+            naming_tx._check_json_object_depth(ok_manifest, naming_tx.MAX_NAMING_JSON_DEPTH, "manifest")
+            deep_manifest = [{"id": "a2", "nested": _make_deep_nested_list(naming_tx.MAX_NAMING_JSON_DEPTH - 1)}]
             cyclic = {"id": "a2"}
             cyclic["self"] = cyclic
             journal_path.unlink()

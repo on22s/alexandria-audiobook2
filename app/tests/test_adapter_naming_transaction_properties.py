@@ -107,6 +107,9 @@ class AdapterNamingTransactionPropertyTests(unittest.TestCase):
     @given(
         payload=_SHALLOW_FINITE_JSON,
     )
+    @example(payload={"note": "NaN", "label": "Infinity", "loss": 0.5})
+    @example(payload="NaN")
+    @example(payload="Infinity")
     def test_strict_json_roundtrip_preserves_finite_values(self, payload):
         encoded = naming_tx._encode_strict_json_bytes(
             payload,
@@ -120,8 +123,6 @@ class AdapterNamingTransactionPropertyTests(unittest.TestCase):
             label="manifest",
         )
         self.assertEqual(payload, decoded)
-        self.assertNotIn(b"NaN", encoded)
-        self.assertNotIn(b"Infinity", encoded)
 
     @given(
         bad_float=_NONFINITE_FLOATS,
@@ -152,6 +153,10 @@ class AdapterNamingTransactionPropertyTests(unittest.TestCase):
         max_depth=st.integers(min_value=1, max_value=16),
         use_dict_flags=st.lists(st.booleans(), min_size=1, max_size=6),
     )
+    @example(depth=16, max_depth=16, use_dict_flags=[False])
+    @example(depth=17, max_depth=16, use_dict_flags=[False])
+    @example(depth=16, max_depth=16, use_dict_flags=[True])
+    @example(depth=17, max_depth=16, use_dict_flags=[True])
     def test_text_and_object_depth_checks_agree_at_every_depth(
         self, depth, max_depth, use_dict_flags
     ):
