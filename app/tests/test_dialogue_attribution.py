@@ -1,39 +1,31 @@
 """The spoken-line detector, checked against lines whose answer is known.
 
-Every fixture below is a REAL entry from the generated seriesa18 script. The
-first attempt at this measurement counted any entry containing a quotation mark
-and reported 74% of dialogue left with the narrator; three of the four cases it
-was shown were narration that legitimately contains a quote. A metric that
-fails the examples you can already judge is not measuring what you asked
-(Rule 21), and the rejects below are the ones that fooled it.
+Synthetic lines include both whole quotations and narration with quoted words.
 """
 import unittest
 
 from experiments.measure_dialogue_attribution import (classify, is_spoken_line,
                                                       measurable, quote_coverage)
 
-# Real entries that ARE lines of dialogue: the quote is the whole entry.
 SPOKEN = [
-    '"What? I didn’t cry like an idiot!"',
-    '"First thing’s first, you. Rudeus Greyrat."',
-    '"Everybody, please come here."',
-    '"Tina Thrush?"',
+    '"What? I left it by the fountain!"',
+    '"Check the label on the smallest bottle."',
+    '"Everyone, step away from the scale."',
+    '"Unit seven?"',
     '"......?"',
-    '“It’s better to regret doing it, than to regret not doing it.”',
+    '“We can’t store the paint outside.”',
 ]
 
-# Real entries that are NARRATION containing a quote, and must NOT count.
 NARRATION = [
-    'Do they not know the meaning of the word "Incognito"?',
-    'After hearing my suggestion, Ariel was posing thoughtfully saying "Hmm".',
-    'It was a face that seemed to say: "I can do this much if I want to, you know."',
-    'She said, “You’ll be fine if you leave it to Rudeus.” For Eris-sama, '
-    'staying silent and hearing all you had to say must have been difficult.',
+    'Did anybody remember which cabinet had the word "Paint" on its label?',
+    'The meter settled on the mark labeled "Low".',
+    'A note above the switch read: "Turn this off before leaving."',
+    'She said, “Try the green handle.” We had already tested every handle on the north wall.',
 ]
 
 
 class SpokenLineTest(unittest.TestCase):
-    def test_real_dialogue_is_detected(self):
+    def test_whole_dialogue_is_detected(self):
         missed = [t for t in SPOKEN if not is_spoken_line(t)]
         self.assertEqual([], missed)
 
@@ -52,7 +44,7 @@ class SpokenLineTest(unittest.TestCase):
         self.assertTrue(all(naive(t) for t in NARRATION))
 
     def test_an_entry_with_no_quote_is_not_a_spoken_line(self):
-        self.assertFalse(is_spoken_line("Ariel nodded slowly and said nothing."))
+        self.assertFalse(is_spoken_line("The painter backed away."))
         self.assertEqual(0.0, quote_coverage(""))
 
     def test_coverage_is_a_share_not_a_count(self):
@@ -65,7 +57,7 @@ class SpokenLineTest(unittest.TestCase):
 class ClassifyTest(unittest.TestCase):
     def test_it_separates_narrator_attributed_dialogue(self):
         entries = ([{"speaker": "NARRATOR", "text": t} for t in SPOKEN[:4]] +
-                   [{"speaker": "ERIS", "text": t} for t in SPOKEN[4:]] +
+                   [{"speaker": "TEVA", "text": t} for t in SPOKEN[4:]] +
                    [{"speaker": "NARRATOR", "text": t} for t in NARRATION])
         out = classify(entries)
         self.assertEqual(6, out["spoken_lines"])   # narration excluded
@@ -74,8 +66,8 @@ class ClassifyTest(unittest.TestCase):
     def test_curly_quoted_lines_are_reported_separately(self):
         """First-person thought belongs to the narrator, so it cannot be
         counted as a misattribution without a reader who knows the book."""
-        entries = [{"speaker": "NARRATOR", "text": '“So that is how it is.”'},
-                   {"speaker": "NARRATOR", "text": '"Get down!"'}]
+        entries = [{"speaker": "NARRATOR", "text": '“The shelf is crooked.”'},
+                   {"speaker": "NARRATOR", "text": '"Hold still!"'}]
         out = classify(entries)
         self.assertEqual(2, out["left_with_narrator"])
         self.assertEqual(1, out["straight_quoted_only"]["left_with_narrator"])
@@ -90,14 +82,14 @@ class MeasurabilityTest(unittest.TestCase):
     """
 
     def test_an_unquoted_book_is_refused(self):
-        entries = [{"speaker": "SUBARU", "text": "Say, Petra, isn't this kinda close?"},
-                   {"speaker": "PETRA", "text": "No? Is there some problem, Subaru?"}] * 50
+        entries = [{"speaker": "TEVA", "text": "Is the hinge loose, Vela?"},
+                   {"speaker": "VELA", "text": "Which hinge do you mean, Teva?"}] * 50
         ok, why = measurable(entries)
         self.assertFalse(ok)
         self.assertIn("quotation marks", why)
 
     def test_a_quoting_book_is_measured(self):
-        entries = ([{"speaker": "ERIS", "text": '"Get down!"'}] * 10 +
+        entries = ([{"speaker": "TEVA", "text": '"Hold still!"'}] * 10 +
                    [{"speaker": "NARRATOR", "text": "She moved."}] * 40)
         ok, why = measurable(entries)
         self.assertTrue(ok, why)
@@ -109,18 +101,13 @@ class MeasurabilityTest(unittest.TestCase):
 class ApostropheTest(unittest.TestCase):
     """An apostrophe is not a quotation mark.
 
-    The first pattern accepted `'[^']{4,}'`, so a line like "Feel like a dad.
-    My supposedly-absent paternal instincts, now, are bubbling up" - two
-    apostrophes, four characters apart - counted as quoted. set7_part01
-    has no quotation marks anywhere, and that alone lifted it over the
-    measurability floor and produced a confident 59.1% about nothing.
+    A naive pair of straight quotes also matches two contractions.
     """
 
     APOSTROPHES = [
-        "Feel like a dad. My supposedly-absent paternal instincts, now, "
-        "are bubbling up from within me.",
-        "Say… Petra, isn't this kinda close?",
-        "I don't know what's wrong with them, honestly.",
+        "We can't reach the latch if it's above the door.",
+        "Wait… isn't the lamp still lit?",
+        "I don't mind if you're late.",
     ]
 
     def test_apostrophes_do_not_make_a_line_look_quoted(self):
@@ -129,7 +116,7 @@ class ApostropheTest(unittest.TestCase):
             self.assertFalse(is_spoken_line(line), line)
 
     def test_a_book_written_this_way_is_refused(self):
-        entries = [{"speaker": "SUBARU", "text": t} for t in self.APOSTROPHES] * 40
+        entries = [{"speaker": "TEVA", "text": t} for t in self.APOSTROPHES] * 40
         ok, why = measurable(entries)
         self.assertFalse(ok, why)
 
@@ -143,14 +130,14 @@ class JapaneseQuoteFormTest(unittest.TestCase):
     """
 
     def test_a_double_cornered_line_counts_as_spoken(self):
-        self.assertTrue(is_spoken_line("『Ariel-sama.』"))
-        self.assertTrue(is_spoken_line("『I was able to fight him this time.』"))
+        self.assertTrue(is_spoken_line("『Vela-sama.』"))
+        self.assertTrue(is_spoken_line("『I can see the signal now.』"))
 
     def test_narration_quoting_a_concept_still_does_not(self):
         # Same rule as every other mark: the quote must be the whole entry.
         self.assertFalse(is_spoken_line(
-            "Because 『The magic density is thin.』 in most of the area around "
-            "Asura, the spell fizzled before it reached him."))
+            "The notice 『Keep dry.』 appeared on every box in the "
+            "warehouse, including the empty ones."))
 
     def test_single_cornered_brackets_still_count(self):
         self.assertTrue(is_spoken_line("「そうですね」"))
@@ -167,15 +154,15 @@ class RecordedSpokenFieldTest(unittest.TestCase):
 
     def test_the_recorded_field_wins_over_the_punctuation_guess(self):
         # No quotes at all, yet marked spoken - exactly set7's situation.
-        entries = [{"speaker": "NARRATOR", "text": "Say, Petra, isn't this close?",
+        entries = [{"speaker": "NARRATOR", "text": "Is the hinge loose?",
                     "spoken": True}]
         self.assertEqual(1, classify(entries)["spoken_lines"])
 
     def test_a_line_recorded_as_narration_is_not_counted_despite_quotes(self):
-        entries = [{"speaker": "NARRATOR", "text": '"Incognito," he read aloud.',
+        entries = [{"speaker": "NARRATOR", "text": '"Caution," he read aloud.',
                     "spoken": False}]
         self.assertEqual(0, classify(entries)["spoken_lines"])
 
     def test_older_scripts_still_fall_back_to_the_guess(self):
-        entries = [{"speaker": "ERIS", "text": '"Get down!"'}]
+        entries = [{"speaker": "TEVA", "text": '"Hold still!"'}]
         self.assertEqual(1, classify(entries)["spoken_lines"])

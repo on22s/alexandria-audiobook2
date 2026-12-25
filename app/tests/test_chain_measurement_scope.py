@@ -65,6 +65,7 @@ elif name=='measure_pauses.py':
         mod.main()
 """)
         (self.root / 'fixture.txt').write_text('native Git fixture\n')
+        (self.root / '.gitignore').write_text('ab_test_runtime/local_only/\n')
         for args in (('init','-q','-b','main'),('config','user.name','Fixture'),
                      ('config','user.email','fixture@example.com'),('config','core.hooksPath',str(self.root/'no-hooks')),
                      ('add','fixture.txt'),('commit','-q','-m','fixture baseline')):
@@ -135,7 +136,7 @@ elif name=='measure_pauses.py':
                             'results':[{'term':'term%04d' % i} for i in range(1600)]})
         dot.write_text(prior)
         self._run('anchor_and_separator_table_20260826.sh')
-        out = runtime / 'experiments/respelling_pauses_allrows_4arm.json'
+        out = runtime / 'local_only/experiments/respelling_pauses_allrows_4arm.json'
         document = json.loads(out.read_text())
         self.assertEqual('complete', document['status'])
         self.assertEqual(1600, document['candidates_considered'])

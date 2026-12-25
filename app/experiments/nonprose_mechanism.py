@@ -19,7 +19,7 @@ THIS SEPARATES THEM BY ABLATION. Each failing item is rewritten four ways, one
 property removed at a time, and each variant is generated at the same seed with
 the same voice:
 
-    digits        "9780316315302" -> spelled out as words
+    digits        "9780000000000" -> spelled out as words
     caps          "LCCN" -> "Lccn", so capitalisation stops signalling acronym
     punctuation   bracket and slash runs reduced to commas
     syntax        the fragment wrapped into a sentence with a verb
@@ -91,11 +91,16 @@ def main():
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--out-dir", default=os.path.join(
         REPO, "ab_test_runtime", "mechanism_audio"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "nonprose_mechanism.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path, require_private_json,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/nonprose_mechanism.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
-    doc = json.load(open(args.source, encoding="utf-8"))
+    doc = require_private_json(args.source, require_list_key="rows",
+                               label="prose vs nonprose source artifact")
     failing = [r for r in doc["rows"]
                if r["class"] == "nonprose" and r["failed"]][:args.limit]
     if not failing:
@@ -188,10 +193,12 @@ def main():
                    f"a stopgap.")
     print(f"  {verdict}")
 
-    json.dump({"provenance": provenance(__file__, args),
-               "seed": args.seed, "summary": summary, "rows": rows,
-               "skipped": skipped, "verdict": verdict},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"provenance": provenance(__file__, args),
+                   "seed": args.seed, "summary": summary, "rows": rows,
+                   "skipped": skipped, "verdict": verdict},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

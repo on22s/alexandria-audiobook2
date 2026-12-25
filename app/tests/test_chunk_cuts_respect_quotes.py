@@ -8,18 +8,13 @@ import unittest
 from generate_script import split_into_chunk_records, _safe_cut_points
 
 LINES = [
-    'However, Ian would become furious and exclaim, “My dream is not to be a scholar! My dream is to become a magic knight!”',
-    'After making such an unrealistic claim, he would end up getting countless laughs from the other students in response.',
-    '“Grade E? E, huh? How dare such an inferior being stand in the same line as one as superior as myself?! It’s funny—no, it’s utterly hilarious!”',
-    'As expected, Tristan Humphrey, the vain blond aristocrat, made a gruesome mockery of my terrible score.',
-    'The lines he said were funny, sure, but the one saying them was undoubtedly stupid.',
-    'Bastard.',
-    '“Excuse me!”',
-    'At that time, the second seat, Kaya Astrea, suddenly raised her hand and shouted.',
-    'What is it this time? I don’t think I’ve ever seen an event like this happening in the game.',
-    '“Have there ever been any cases where an error occurs in the process of evaluating the amount of mana? For example, a case where the grade is measured incorrectly…”',
-    '“What?”',
-    'Both Professor Fernando and the students responded to her question as if they couldn’t understand.',
+    'At the end of the platform the inspector called, “The green flag is missing! Who took it from the case?”',
+    'Several passengers turned around and looked at the hooks on the wall beside the station clock.',
+    '“I saw a child with a green scarf. Could that be what you saw? The colors look the same in this light.”',
+    'The clerk put the ledger down and walked toward the steps.',
+    '“Wait a moment. Look behind the last bundle of newspapers! I can see a wooden handle sticking out.”',
+    'The messenger lifted the bundle and found a rolled flag beneath it.',
+    '“Here it is! Do you still need it? I can carry it down to the end of the platform for you.”',
 ]
 
 

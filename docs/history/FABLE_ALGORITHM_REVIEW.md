@@ -169,7 +169,7 @@ distinct matching steps, not one:
 
 1. `collect_context` (`~line 82`): finds **co-occurrence evidence** — entry
    lines where 2+ characters' name tokens both appear (e.g. a line
-   mentioning both "Subaru" and "Emilia" is evidence they might be
+   mentioning both "Vunaro" and "Nelora" is evidence they might be
    interacting/aliased). Implementation: strip parenthetical qualifiers and
    stopwords from each speaker label (`_name_tokens`, `~line 75`), then run
    one independent compiled word-boundary regex per token

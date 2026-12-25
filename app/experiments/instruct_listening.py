@@ -145,9 +145,13 @@ def main():
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--out-dir", default=os.path.join(
         REPO, "ab_test_runtime", "instruct_listening"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "instruct_listening.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/instruct_listening.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     lines = pick_lines(args.script, args.speaker, args.lines)
     if not lines:

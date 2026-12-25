@@ -3161,9 +3161,9 @@ class DialogueEvidenceTests(_ScannerTestCase):
 
 
 class MarkEntriesTest(_ScannerTestCase):
-    SOURCE = ('Petra looked over. “Is there some problem, Subaru?”\n\n'
+    SOURCE = ('Mirta looked over. “Did the parcel reach you, Vunaro?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
-              '“Feel like a dad,” he admitted at last.\n')
+              '“It came on Friday,” he admitted at last.\n')
 
     def test_dialogue_map_compiles_with_warnings_as_errors(self):
         source = Path(dialogue_spans.__file__)
@@ -3899,7 +3899,7 @@ class MarkEntriesTest(_ScannerTestCase):
 
     def test_a_stripped_line_is_still_located_and_marked_spoken(self):
         """The entry text has lost its quotes - that is the whole problem."""
-        entries = [{"speaker": "PETRA", "text": "Is there some problem, Subaru?"},
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"},
                    {"speaker": "NARRATOR",
                     "text": "He said nothing for a moment, thinking it over carefully."}]
         marked = mark_entries(entries, self.SOURCE, "paired_quotes")
@@ -3907,9 +3907,9 @@ class MarkEntriesTest(_ScannerTestCase):
         self.assertFalse(marked[1]["spoken"])
 
     def test_the_source_span_points_at_the_real_words(self):
-        entries = [{"speaker": "PETRA", "text": "Is there some problem, Subaru?"}]
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"}]
         start, end = mark_entries(entries, self.SOURCE, "paired_quotes")[0]["source_span"]
-        self.assertIn("Is there some problem", self.SOURCE[start:end])
+        self.assertIn("Did the parcel reach you", self.SOURCE[start:end])
 
     def test_source_span_maps_collapsed_whitespace_back_to_raw_text(self):
         source = 'He said, “Hello\t  wide\nworld.” Then left.'
@@ -3928,7 +3928,7 @@ class MarkEntriesTest(_ScannerTestCase):
         self.assertNotIn("spoken", marked[0])
 
     def test_the_input_entries_are_not_mutated(self):
-        entries = [{"speaker": "PETRA", "text": "Is there some problem, Subaru?"}]
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"}]
         mark_entries(entries, self.SOURCE, "paired_quotes")
         self.assertEqual({"speaker", "text"}, set(entries[0]))
 
@@ -3938,25 +3938,25 @@ class MixedQuoteStyleTest(_ScannerTestCase):
 
     seriesa18 mixes “ ” with " ". One unmatched straight mark shifts every
     pair after it, and the resulting "span" covered the narration between two
-    unrelated quotes - marking `I was taken aback.` as spoken and inflating the
+    unrelated quotes - marking `The kettle began to hiss.` as spoken and inflating the
     book's misattribution rate.
     """
 
-    SOURCE = ('...pleased to make your acquaintance.”\n\n'
-              'I was taken aback.\n\n'
-              'Wait a minute, who is that?\n\n'
-              '"Armored Dragon King Perugius," he said.\n')
+    SOURCE = ('...glad you found the workshop.”\n\n'
+              'The kettle began to hiss.\n\n'
+              'Which shelf holds the maps?\n\n'
+              '"Fourth Harbour Clerk Caldorus," he said.\n')
 
     def test_narration_between_two_quotes_is_not_marked_spoken(self):
         spans = spoken_spans(self.SOURCE, "paired_quotes")
         covered = " ".join(self.SOURCE[a:b] for a, b in spans)
-        self.assertNotIn("I was taken aback", covered)
-        self.assertNotIn("Wait a minute", covered)
+        self.assertNotIn("The kettle began", covered)
+        self.assertNotIn("Which shelf", covered)
 
     def test_a_real_quoted_line_on_one_paragraph_still_counts(self):
-        text = 'He turned. "Armored Dragon King Perugius." Silence followed.'
+        text = 'He turned. "Fourth Harbour Clerk Caldorus." Silence followed.'
         spans = spoken_spans(text, "paired_quotes")
-        self.assertEqual(["Armored Dragon King Perugius."],
+        self.assertEqual(["Fourth Harbour Clerk Caldorus."],
                          [text[a:b] for a, b in spans])
 
 
@@ -4029,7 +4029,7 @@ class PrintedSpeakerLabelTest(_ScannerTestCase):
         self.assertEqual([],changes);self.assertEqual(before,entries)
     """When the book prints the speaker, copying it beats inferring it.
 
-    set7_part01 is a web-novel transcript: `Subaru “line”`, the name
+    set7_part01 is a web-novel transcript: `Vunaro “line”`, the name
     immediately before every quote. 88.9% of its quotes carry one, and against
     the model's own answers the printed label agrees on 2,909 of 2,967 lines -
     with every disagreement being the model MISSPELLING the printed name
@@ -4038,12 +4038,12 @@ class PrintedSpeakerLabelTest(_ScannerTestCase):
     """
 
     TRANSCRIPT = ("\n\n".join(
-        [f"Subaru “Line {i} from Subaru.”\n\nPetra “Line {i} from Petra.”"
+        [f"Vunaro “Line {i} from Vunaro.”\n\nMirta “Line {i} from Mirta.”"
          for i in range(4)]))
 
     def test_printed_names_are_extracted(self):
-        names = {name for _, name in speaker_labels(self.TRANSCRIPT,speaker_names=['SUBARU','PETRA'])}
-        self.assertEqual({"Subaru", "Petra"}, names)
+        names = {name for _, name in speaker_labels(self.TRANSCRIPT,speaker_names=['VUNARO','MIRTA'])}
+        self.assertEqual({"Vunaro", "Mirta"}, names)
 
     def test_a_name_must_recur_before_it_is_believed(self):
         """One capitalised word before a quote is a coincidence, not a cast."""
@@ -4061,10 +4061,10 @@ class PrintedSpeakerLabelTest(_ScannerTestCase):
         self.assertFalse(uses_speaker_labels(text))
 
     def test_the_label_becomes_the_speaker(self):
-        entries = [{"speaker": "NARRATOR", "text": "Line 0 from Subaru."}]
-        marked = mark_entries(entries, self.TRANSCRIPT, "paired_quotes",speaker_names=['SUBARU','PETRA'])
+        entries = [{"speaker": "NARRATOR", "text": "Line 0 from Vunaro."}]
+        marked = mark_entries(entries, self.TRANSCRIPT, "paired_quotes",speaker_names=['VUNARO','MIRTA'])
         fixed, changes = apply_source_speakers(marked)
-        self.assertEqual("SUBARU", fixed[0]["speaker"])
+        self.assertEqual("VUNARO", fixed[0]["speaker"])
         self.assertEqual("printed_speaker_label", changes[0]["type"])
 
     def test_entries_without_a_label_are_untouched(self):

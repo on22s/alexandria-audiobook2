@@ -17,6 +17,8 @@ from utils import file_lock
 
 from experiments.blinded_listening import (  # noqa: E402
     _load_document, _resolve_source, validate_package)
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path)
 from experiments.provenance import (  # noqa: E402
     get_reproducible_harness_source, input_sha256)
 from experiments.run_status import (  # noqa: E402
@@ -24,20 +26,25 @@ from experiments.run_status import (  # noqa: E402
     record_experiment_stage, start_experiment_status)
 
 PYTHON = get_app_python(REPO)
-SCENE = os.path.join(
-    REPO, "ab_test_runtime", "experiments", "stage6_scene_aware_casting.json")
-INSTRUCTION = os.path.join(
-    REPO, "ab_test_runtime", "experiments", "stage6_instruction_source.json")
-INSTRUCTION_DIR = os.path.join(REPO, "ab_test_runtime", "stage6_instruction")
-CASTING_DIR = os.path.join(REPO, "ab_test_runtime", "stage6_casting")
+SCENE = str(get_private_output_path(
+    "experiments/stage6_scene_aware_casting.json", repo=REPO))
+INSTRUCTION = str(get_private_output_path(
+    "experiments/stage6_instruction_source.json", repo=REPO))
+INSTRUCTION_DIR = str(get_private_output_path("stage6_instruction", repo=REPO))
+CASTING_DIR = str(get_private_output_path("stage6_casting", repo=REPO))
 CASTING = os.path.join(CASTING_DIR, "manifest.json")
-PUBLIC = os.path.join(
-    REPO, "ab_test_runtime", "experiments", "blinded_listening.json")
-PACKAGE_DIR = os.path.join(REPO, "ab_test_runtime", "blinded_listening")
-KEY = os.path.join(
-    REPO, "ab_test_runtime", "blinded_listening_concealed_key.json")
-CONTROLS = os.path.join(
-    REPO, "ab_test_runtime", "experiments", "seed_instruction_controls.json")
+PUBLIC = str(get_private_output_path(
+    "experiments/blinded_listening.json", repo=REPO))
+PACKAGE_DIR = str(get_private_output_path("blinded_listening", repo=REPO))
+KEY = str(get_private_output_path(
+    "blinded_listening_concealed_key.json", repo=REPO))
+CONTROLS = str(get_private_output_path(
+    "experiments/seed_instruction_controls.json", repo=REPO))
+CASTING_CHARACTERS = tuple(
+    part.strip()
+    for part in os.environ.get("STAGE6_CHARACTERS", "SPEAKER_A,SPEAKER_B").split(",")
+    if part.strip()
+)
 CHUNKS = os.path.join(REPO, "chunks.json")
 VOICE_CONFIG = os.path.join(REPO, "voice_config.json")
 CONFIG = os.path.join(APP, "config.json")
@@ -101,7 +108,7 @@ def validate_instruction(path):
 def validate_casting(path):
     args = {"script": _relative(CHUNKS), "voice_config": _relative(VOICE_CONFIG),
             "config": _relative(CONFIG), "casting": _relative(SCENE),
-            "characters": ["FELT", "REINHARD"], "size": 14,
+            "characters": list(CASTING_CHARACTERS), "size": 14,
             "out_dir": _relative(CASTING_DIR), "seed": 1234}
     doc = require_identity(
         path, "casting_ab_audio.py", args,
@@ -148,6 +155,7 @@ def ensure_scene():
         validate_scene(SCENE)
         print("RESUME: strictly validated scene assignment", flush=True)
     else:
+        ensure_private_output_path(SCENE, repo=REPO)
         run([PYTHON, "experiments/scene_aware_casting.py", "--out", SCENE], cwd=APP)
         validate_scene(SCENE)
     record_experiment_stage(STATUS, "scene_assignment", SCENE, resumed)
@@ -178,9 +186,11 @@ def ensure_casting():
         if os.path.exists(CASTING_DIR):
             raise RuntimeError(
                 f"casting audio exists without a valid manifest: {CASTING_DIR}")
+        ensure_private_output_path(CASTING, repo=REPO)
         run_gpu("stage6_casting_source", 7200,
                 "experiments/casting_ab_audio.py",
-                ["--casting", SCENE, "--out-dir", CASTING_DIR])
+                ["--casting", SCENE, "--characters", *CASTING_CHARACTERS,
+                 "--out-dir", CASTING_DIR])
         validate_casting(CASTING)
     record_experiment_stage(STATUS, "casting_audio", CASTING, resumed)
 

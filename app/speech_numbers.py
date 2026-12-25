@@ -8,7 +8,7 @@ Roman numerals, pounds and percentages read correctly, so this only reshapes
 the three conventions and leaves digits as digits.
 
 WHAT IT MUST NOT TOUCH. In 29 saved books the only digit-dash-digit text was
-ISBNs and product codes (978-0-316-31530-2, E3-20180216-JV-PC). Every pattern
+ISBNs and product codes (978-0-000-00000-2, E3-20180216-JV-PC). Every pattern
 here refuses a match that is part of a longer chain or code, so a range rule
 cannot turn an ISBN into "316 to 31530".
 
