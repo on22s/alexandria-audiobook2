@@ -33,7 +33,7 @@ class PromotionIdentityTests(unittest.TestCase):
         for row in state.values():
             row['running'] = False
         engine = SimpleNamespace(engine=object())
-        for owner, key, value in ((core, 'process_state', state), (lora, 'process_state', state),
+        for owner, key, value in ((core, 'DATA_DIR', str(root)), (core, 'process_state', state), (lora, 'process_state', state),
                                   (core, '_task_claims', {}), (core, '_gpu_leases', {}),
                                   (lora, 'LORA_MODELS_DIR', str(models)),
                                   (lora, 'LORA_MODELS_MANIFEST', str(manifest)),

@@ -118,7 +118,10 @@ class UploadPublicationSourceTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); uploads = root / 'uploads'; uploads.mkdir()
             app = FastAPI(); app.include_router(script.router)
-            with patch.object(script, 'UPLOADS_DIR', str(uploads)), patch.object(script, 'DATA_DIR', str(root)):
+            import core
+            with patch.object(core, 'DATA_DIR', str(root)), \
+                    patch.object(script, 'UPLOADS_DIR', str(uploads)), \
+                    patch.object(script, 'DATA_DIR', str(root)):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False),
                                              base_url='http://fixture') as client:
                     yield root, uploads, client
