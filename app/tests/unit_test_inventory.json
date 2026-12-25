@@ -1759,6 +1759,7 @@
   ]
   , "test_batch_script_output_admission": [
     "tests.test_batch_script_output_admission.BatchScriptOutputAdmissionTests.test_actual_batch_dispatch_rechecks_save_after_jobs_are_planned"
+    , "tests.test_batch_script_output_admission.BatchScriptOutputAdmissionTests.test_batch_dispatch_ignores_real_task_lock_on_checkout_data_dir"
     , "tests.test_batch_script_output_admission.BatchScriptOutputAdmissionTests.test_cancel_rechecks_save_between_planning_and_worker_start"
     , "tests.test_batch_script_output_admission.BatchScriptOutputAdmissionTests.test_collision_skip_at_planning_marks_row_skipped_not_failed"
     , "tests.test_batch_script_output_admission.BatchScriptOutputAdmissionTests.test_failure_and_cancellation_release_claim"
@@ -5326,7 +5327,8 @@
     , "tests.test_cpu_asr_scratch.CPUASRScratchTests.test_unsupported_platform_is_explicit_without_filesystem_mutation"
   ]
   , "test_cpu_fixture_lock": [
-    "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_exception_restores_the_callers_inherited_claim_without_borrowing_it"
+    "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_each_test_process_has_its_own_data_folder"
+    , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_exception_restores_the_callers_inherited_claim_without_borrowing_it"
     , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_fixture_lock_marks_env_so_child_tests_keep_it"
     , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_lease_is_native_and_external_lease_stays_protected"
   ]
@@ -9825,7 +9827,10 @@
     , "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_preserves_ranking"
   ]
   , "test_fuzz_harness_corpus": [
-    "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_checked_in_epub_raw_corpus_keeps_its_synthetic_seeds"
+    "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_every_fuzz_harness_wraps_setup_target_with_disarm_alarm_on_crash"
+    , "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_normal_return_leaves_alarm_timer_armed"
+    , "tests.test_fuzz_harness_corpus.FuzzAlarmDisarmTests.test_uncaught_exception_disarms_alarm_and_propagates"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_checked_in_epub_raw_corpus_keeps_its_synthetic_seeds"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_empty_corpus_without_checked_in_seeds_warns_about_coverage"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_after_double_dash_still_reaches_the_seeds"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_still_reaches_the_seeds"
@@ -21660,6 +21665,7 @@
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_explicit_null_pass_status_is_invalid_but_omitted_legacy_is_not"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_fenced_recovery_surfaces_server_detail_and_start_over"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_legacy_retry_confirmation_ui_requires_explicit_choice"
+    , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_legacy_retry_ignores_real_task_lock_on_checkout_data_dir"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_legacy_retry_requires_current_explicit_confirmation_and_keeps_saved_options"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_malformed_unchecked_evidence_returns_controlled_recovery"
     , "tests.test_script_recovery_response.ScriptRecoveryResponseTests.test_native_recovery_renderer_leads_with_choices_and_retains_diagnostics"
@@ -21775,6 +21781,7 @@
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3585_readaloud_epub_phase_b_provider_digest_errors_return_localized_400"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3585_readaloud_epub_phase_b_runtime_identity_errors_return_localized_400"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3586_get_model_issues_shard_index_no_double_period_and_logs_oserror_valueerror"
+    , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_script_load_ignores_real_task_lock_on_checkout_data_dir"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_action_after_script_load_with_absent_chunks_does_not_leak_path"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_action_succeeds_when_chunks_absent_and_snapshot_exists"
     , "tests.test_sec_editor_med.SecEditorMedTests.test_3591_take_snapshot_routes_oserror_returns_keyed_book_fault_without_leaking_path"
