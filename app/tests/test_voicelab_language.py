@@ -594,6 +594,8 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
     @example(output_audio={"k": "v"}, audio_filepath={"k": "v"}, source_zip="n/a.zip", text="Hello there.", language="en")
     @example(output_audio=None, audio_filepath=None, source_zip="n/a.zip", text="Hello there.", language="en")
     @example(output_audio=123, audio_filepath=True, source_zip="n/a.zip", text="Hello there.", language="en")
+    @example(output_audio="train/a.wav", audio_filepath="train/a.wav", source_zip=["x"], text="Hello there.", language="en")
+    @example(output_audio="train/a.wav", audio_filepath="train/a.wav", source_zip=123, text="Hello there.", language="en")
     def test_property_merged_metadata_never_crashes_on_arbitrary_json_values(
         self, output_audio, audio_filepath, source_zip, text, language
     ):
@@ -783,8 +785,12 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "nesting limit"):
                 vl._parse_jsonl_bytes((escaped_bs_deep + "\n").encode("utf-8"))
 
-            # Exact nesting boundary: MAX_JSON_DEPTH succeeds, MAX_JSON_DEPTH + 1 is rejected.
-            exact_depth = '{"language": "de", "extra": ' + "[" * (vl.MAX_JSON_DEPTH - 1) + "0" + "]" * (vl.MAX_JSON_DEPTH - 1) + "}"
+            # Exact nesting boundary: MAX_JSON_DEPTH succeeds (even when total bracket count exceeds MAX_JSON_DEPTH
+            # so the scanner runs), while MAX_JSON_DEPTH + 1 is rejected.
+            exact_depth = (
+                '{"pad": [], "language": "de", "extra": '
+                + "[" * (vl.MAX_JSON_DEPTH - 1) + "0" + "]" * (vl.MAX_JSON_DEPTH - 1) + "}"
+            )
             self.assertEqual(1, len(vl._parse_jsonl_bytes((exact_depth + "\n").encode("utf-8"))))
             over_depth = '{"language": "de", "extra": ' + "[" * vl.MAX_JSON_DEPTH + "0" + "]" * vl.MAX_JSON_DEPTH + "}"
             with self.assertRaisesRegex(ValueError, "nesting limit"):

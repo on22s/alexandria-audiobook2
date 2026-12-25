@@ -766,7 +766,7 @@ def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dic
 def _get_source_label(source_path: str) -> str:
     """Return "narrator/file.zip", the name the Voice Lab page shows for a source ZIP."""
     cleaned = source_path.strip()
-    if not cleaned or not cleaned.strip("/\\"):
+    if not cleaned:
         return ""
     is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", cleaned)
     parsed = (PureWindowsPath if is_windows else PurePosixPath)(cleaned)
