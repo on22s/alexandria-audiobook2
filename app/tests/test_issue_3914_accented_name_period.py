@@ -1,0 +1,168 @@
+"""Regression tests for issue #3914: accented speaker tag before a full stop.
+
+All fixtures are synthetic. This module intentionally does not import Hypothesis
+so bare Python CI runs it without optional property-testing dependencies.
+"""
+import unittest
+
+from pass_quality import (
+    get_attribution_tag_evidence,
+    get_attribution_tag_proofs,
+    validate_attribution,
+)
+
+
+class AccentedNameBeforePeriodTests(unittest.TestCase):
+    """Issue #3914: single-word accented tag before '.' matches whole cast names."""
+
+    ROW = [{"type": "SPOKEN", "text": "Yes,"}]
+
+    def test_issue_3914_reproducer_jose_matches_ascii_cast_before_period(self):
+        cast = {"JOSE", "MIRA"}
+        for source in (
+            "“Yes,” said José.",
+            "“Yes,” said José!",
+            "“Yes,” said José quietly.",
+            "“Yes,” said Jose.",
+            "“Yes,” said Jose\u0301.",
+        ):
+            with self.subTest(source=source):
+                found = dict(get_attribution_tag_evidence(self.ROW, source, cast, {}))
+                self.assertEqual({0: "JOSE"}, found)
+                wrong = validate_attribution(
+                    self.ROW, [{"n": 0, "speaker": "MIRA"}],
+                    source_text=source, known_names=cast)
+                self.assertFalse(wrong["passed"], wrong)
+                self.assertEqual(
+                    ["speaker_contradicts_source_tag"],
+                    [f["code"] for f in wrong["findings"]])
+                right = validate_attribution(
+                    self.ROW, [{"n": 0, "speaker": "JOSE"}],
+                    source_text=source, known_names=cast)
+                self.assertTrue(right["passed"], right)
+
+    def test_reverse_direction_plain_tag_matches_accented_cast_before_period(self):
+        cast = {"JOSÉ", "MIRA"}
+        source = "“Yes,” said Jose."
+        self.assertEqual({0: "JOSÉ"}, dict(get_attribution_tag_evidence(self.ROW, source, cast, {})))
+        wrong = validate_attribution(
+            self.ROW, [{"n": 0, "speaker": "MIRA"}],
+            source_text=source, known_names=cast)
+        self.assertFalse(wrong["passed"], wrong)
+
+    def test_cyrillic_greek_turkish_and_punctuated_accented_names_before_period(self):
+        cases = (
+            ("“Yes,” said Ива\u0301н.", {"ИВАН", "MIRA"}, "ИВАН"),
+            ("“Yes,” said ИВАН\u0301.", {"ИВАН", "MIRA"}, "ИВАН"),
+            ("“Yes,” said Θεόδωρος.", {"ΘΕΟΔΩΡΟΣ", "MIRA"}, "ΘΕΟΔΩΡΟΣ"),
+            ("“Yes,” said Kılıç.", {"KILIC", "MIRA"}, "KILIC"),
+            ("“Yes,” said İbrahim.", {"IBRAHIM", "MIRA"}, "IBRAHIM"),
+            ("“Yes,” said Jo-Ánn.", {"JO-ANN", "MIRA"}, "JO-ANN"),
+            ("“Yes,” said O'Néil.", {"O'NEIL", "MIRA"}, "O'NEIL"),
+            ("“Yes,” said Jo\u00adsé.", {"JOSE", "MIRA"}, "JOSE"),
+        )
+        for source, cast, expected in cases:
+            with self.subTest(source=source, expected=expected):
+                found = dict(get_attribution_tag_evidence(self.ROW, source, cast, {}))
+                self.assertEqual({0: expected}, found)
+                wrong = validate_attribution(
+                    self.ROW, [{"n": 0, "speaker": "MIRA"}],
+                    source_text=source, known_names=cast)
+                self.assertFalse(wrong["passed"], wrong)
+
+    def test_continuation_tag_with_accented_name_before_period(self):
+        rows = [
+            {"type": "SPOKEN", "text": "Yes,"},
+            {"type": "SPOKEN", "text": "And now."},
+        ]
+        source = "“Yes,” said José. “And now.”"
+        cast = {"JOSE", "MIRA"}
+        found = dict(get_attribution_tag_evidence(rows, source, cast, {}))
+        self.assertEqual({0: "JOSE", 1: "JOSE"}, found)
+
+    def test_combining_stress_mark_alias_source_matches_main_key_before_period(self):
+        # Main's pre-fold identity key already joins Ива́н / ИВАН́ onto ИВАН, so
+        # even when ИВАН is an alias source, the period guard preserves parity
+        # with main's key.
+        cast = {"ИВАН", "MIRA"}
+        aliases = {"ИВАН": "MIRA"}
+        for source in ("“Yes,” said Ива\u0301н.", "“Yes,” said ИВАН\u0301."):
+            with self.subTest(source=source):
+                found = dict(get_attribution_tag_evidence(self.ROW, source, cast, aliases))
+                self.assertEqual({0: "MIRA"}, found)
+
+    def test_period_guard_still_blocks_initials_aliases_partials_abbreviations_and_distinct_letters(self):
+        # Partial multi-word cast names (first or last word) must NOT bypass the period guard.
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said José.", {"JOSE MARIA", "MIRA"}, {})))
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said José.", {"MARIA JOSE", "MIRA"}, {})))
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said J. P. Huddle.", {"J. P. HUDDLE", "MIRA"}, {})))
+        # Dotted roster label "J." must NOT match undotted key "J".
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said J. P. Huddle.", {"J.", "MIRA"}, {})))
+        # Alias-only forms (not in established_names) must NOT bypass the period guard.
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said J. P. Huddle.", {"JOHN HUDDLE", "MIRA"},
+                {"J": "JOHN HUDDLE"})))
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "“Yes,” said José.", {"ANNA", "MR. JOSE"},
+                {"MR. JOSE": "ANNA"})))
+        # Fold-only match to an alias source with period-only mentions must stay blocked
+        # (never fall through to period-only is_attested_name).
+        self.assertEqual(
+            {},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "José. “Yes,” said José.", {"JOSE", "ANNA"},
+                {"JOSE": "ANNA"})))
+        # Known title abbreviations (e.g., "Gen.", "Capt.") must NOT cross an
+        # accent fold onto an accented cast name like "GÉN", nor pass via an
+        # undotted mention without an exact roster entry.
+        self.assertEqual(
+            ({}, {}),
+            get_attribution_tag_proofs(
+                self.ROW, "“Yes,” says Gen. Ben.", {"GÉN", "BEN"}, {}))
+        self.assertEqual(
+            ({}, {}),
+            get_attribution_tag_proofs(
+                self.ROW, "“Yes,” said Gen.", {"GÉN", "BEN"}, {}))
+        self.assertEqual(
+            ({}, {}),
+            get_attribution_tag_proofs(
+                self.ROW, "“Yes,” says Col. Ben.", {"CÓL", "BEN"}, {}))
+        self.assertEqual(
+            ({}, {}),
+            get_attribution_tag_proofs(
+                self.ROW, "Capt entered. “Yes,” said Capt.", set(), {}))
+        # Silent word characters inside an undotted name still match undotted lookup.
+        self.assertEqual(
+            {0: "JO"},
+            dict(get_attribution_tag_evidence(
+                self.ROW, "Jo came. “Yes,” said J\u00ado.", set(), {})))
+        # Non-accent distinct letters and kana dakuten stay distinct.
+        for source, cast in (
+            ("“Yes,” said Łukasz.", {"LUKASZ", "MIRA"}),
+            ("“Yes,” said Øyvind.", {"OYVIND", "MIRA"}),
+            ("“Yes,” said カ.", {"ガ", "MIRA"}),
+        ):
+            with self.subTest(source=source, cast=cast):
+                self.assertEqual(
+                    {},
+                    dict(get_attribution_tag_evidence(self.ROW, source, cast, {})))
+
+
+if __name__ == "__main__":
+    unittest.main()

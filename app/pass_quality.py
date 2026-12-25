@@ -20933,7 +20933,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         return {}, {}
     from dialogue_spans import get_source_match_positions
     from speaker_identity import (get_alias_resolution_index,
-                                  get_main_speaker_identity_key)
+                                  get_main_speaker_identity_key,
+                                  get_person_key)
     aliases = speaker_aliases or {}
     established_names = set(established_names)
     # One ordered index over the registry's sources and targets plus every
@@ -20946,6 +20947,20 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     roster_keys = {
         unicodedata.normalize("NFC", remove_silent_word_characters(label)).casefold()
         for label in established_names
+    }
+    # Whole-label person keys preserve punctuation and spaces so partial
+    # multi-word cast names ("JOSE MARIA", "J. P. HUDDLE") and dotted entries
+    # ("J.") never pass the period guard, while whole names that differ only
+    # by optional accents ("José" vs "JOSE", "Ива́н" vs "ИВАН") do (#3914).
+    roster_folded_keys = {
+        person_key
+        for label in established_names
+        if label not in aliases and (person_key := get_person_key(label))
+    }
+    roster_main_keys = {
+        (person_key, get_main_speaker_identity_key(label))
+        for label in established_names
+        if (person_key := get_person_key(label))
     }
     spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
         source_text)
@@ -21012,10 +21027,19 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 and _TAG_PERIOD.match(match.string, match.end("after"))):
             # Source attestation alone would let "said J. P. Huddle."
             # prove J. Neither a partial roster name nor an alias suffices.
-            key = unicodedata.normalize("NFC", remove_silent_word_characters(name)).casefold()
+            clean_name = remove_silent_word_characters(name)
+            key = unicodedata.normalize("NFC", clean_name).casefold()
+            person_key = get_person_key(clean_name)
+            roster_match = (
+                key in roster_keys
+                or (key not in _TAG_ABBREVIATIONS
+                    and (person_key in roster_folded_keys
+                         or (person_key, get_main_speaker_identity_key(clean_name))
+                         in roster_main_keys))
+            )
             # Keep the title guard when the matcher backed off a longer
             # subject ("Capt. Ben with the air of a tired man").
-            if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
+            if not roster_match and (key not in undotted or key in _TAG_ABBREVIATIONS):
                 return None
         return resolve_name_speaker(name)
 
