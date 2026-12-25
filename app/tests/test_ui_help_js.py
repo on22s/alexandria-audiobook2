@@ -69,6 +69,7 @@ context.joinUiSentences=(parts,locale)=>(Array.isArray(parts)?parts:[]).filter(p
 context.translateUiMessage=context.t;
 context.formatUiSafetyText=(key,english,values={})=>context.t(key,english,values);
 context.tSafety=(key,english,values={})=>({primary:context.t(key,english,values),secondary:null});
+context.describeApiError=(error)=>error?.message||String(error);
 context.getIntlUiLocale=()=> 'en';
 context.pluralForm=(count)=>new Intl.PluralRules(context.getIntlUiLocale()).select(count)==='one'?'one':'many';
 context.escapeHtml=(value)=>value==null?'':String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');

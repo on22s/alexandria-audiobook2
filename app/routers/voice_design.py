@@ -6,9 +6,11 @@ import hashlib
 import json
 import logging
 import math
+import ntpath
 import os
 from pathlib import Path
 import shutil
+import stat
 import time
 import threading
 import subprocess
@@ -22,9 +24,11 @@ import core
 from core import (
     AppError,
     CLONE_VOICES_DIR,
+    ManifestStorageError,
     UPLOADS_DIR,
     check_disk_space,
     DESIGNED_VOICES_DIR,
+    _get_listable_voice_rows,
     _load_manifest,
     _require_safe_filename,
     _safe_subpath,
@@ -35,6 +39,7 @@ from core import (
     project_manager,
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
+from link_check import is_link_or_junction
 from utils import atomic_json_write, file_lock, get_unique_id
 from voice_file_removal import finish_interrupted_removals, get_files_aside, set_files_aside
 from voice_storage import translate_disk_full, translate_voice_storage_errors
@@ -43,7 +48,7 @@ from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
 from audio_channels import get_audio_channel_filter, get_audio_channel_count
 from subprocess_ownership import run_owned_capture
-from review_startup import get_path_free_text
+from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
 from tts import UnsupportedVoiceBackendError
 from windows_read_only_file import unlink_read_only_file
 
@@ -95,10 +100,18 @@ def _preview_receipts_dir():
     return os.path.join(core.DATA_DIR, "design_preview_receipts")
 
 
+def _load_voice_manifest_for_update(path):
+    """Load a voice manifest for mutation, turning corrupt or unreadable storage into HTTP 409."""
+    try:
+        return _load_manifest(path, for_update=True)
+    except ManifestStorageError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 def _append_manifest_entry(path, entry):
     """Append one immutable voice entry without losing a concurrent upload."""
     with file_lock(path):
-        manifest = _load_manifest(path, for_update=True)
+        manifest = _load_voice_manifest_for_update(path)
         manifest.append(entry)
         _save_manifest(path, manifest)
 
@@ -392,18 +405,35 @@ def _save_voice_design(request):
     receipt = _load_checked_preview_receipt(request, os.path.basename(preview_path))
 
     with file_lock(DESIGNED_VOICES_MANIFEST):
-        manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)
+        manifest = _load_voice_manifest_for_update(DESIGNED_VOICES_MANIFEST)
         existing = None
         if request.voice_id:
-            existing = next((m for m in manifest if m.get("id") == request.voice_id), None)
+            existing = next(
+                (m for m in manifest if isinstance(m, dict) and m.get("id") == request.voice_id),
+                None,
+            )
             if existing is None:
                 raise HTTPException(status_code=404, detail="Designed voice to update not found")
             voice_id = existing["id"]
-            dest_filename = existing.get("filename") or f"{voice_id}.wav"
+            if not isinstance(voice_id, str) or not voice_id.strip():
+                _raise_invalid_voice_asset_filename()
+            raw_filename = existing.get("filename")
+            target_entry = (
+                {"filename": f"{voice_id}.wav"}
+                if raw_filename is None or raw_filename == ""
+                else existing
+            )
+            dest_path = get_voice_asset_path(
+                DESIGNED_VOICES_DIR,
+                target_entry,
+                direct_child=True,
+                require_regular_file=True,
+            )
+            dest_filename = os.path.basename(dest_path)
         else:
             voice_id = get_unique_id(safe_name)
             dest_filename = f"{voice_id}.wav"
-        dest_path = os.path.join(DESIGNED_VOICES_DIR, dest_filename)
+            dest_path = os.path.join(DESIGNED_VOICES_DIR, dest_filename)
         staging_path = os.path.join(DESIGNED_VOICES_DIR,
                                     f".{dest_filename}.{get_unique_id('stage')}.tmp")
         backup_path = staging_path + ".backup"
@@ -485,14 +515,82 @@ def _save_voice_design(request):
 @router.get("/api/voice_design/list")
 async def voice_design_list():
     """List all saved designed voices."""
-    return _load_manifest(DESIGNED_VOICES_MANIFEST)
+    return _get_listable_voice_rows(DESIGNED_VOICES_MANIFEST)
 
-def get_voice_asset_path(base_dir, entry):
-    """Resolve a stored voice filename within its asset directory."""
+
+_RESERVED_VOICE_ASSET_NAMES = frozenset({"manifest.json", "manifest.json.lock"})
+_RESERVED_DESIGNED_VOICE_DIRS = frozenset({"previews", "persona"})
+_MAX_VOICE_ASSET_FILENAME_BYTES = 220
+
+
+def _raise_invalid_voice_asset_filename(cause=None):
+    raise HTTPException(status_code=400, detail="Invalid voice asset filename") from cause
+
+
+def get_voice_asset_path(base_dir, entry, *, direct_child=False, require_regular_file=False):
+    """Resolve a stored voice filename safely within its asset directory.
+
+    Edit and cleanup-publication paths enforce a direct regular-file child.
+    Delete paths allow a voice stored in a non-reserved subfolder and let
+    ``set_files_aside().hide`` refuse directories without deleting them,
+    keeping real-app deletion guarantees (#3837) intact.
+    """
     name = entry.get("filename")
-    if not isinstance(name, str) or not name.strip():
-        raise HTTPException(status_code=400, detail="Invalid voice asset filename")
-    return _safe_subpath(base_dir, name)
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or name != name.strip()
+        or "\x00" in name
+        or "\\" in name
+        or ntpath.splitdrive(name)[0]
+        or os.path.isabs(name)
+    ):
+        _raise_invalid_voice_asset_filename()
+    # Only the publishing paths add a staging suffix. Before 2026-10-02 the app
+    # capped names at 150 characters, not bytes, so a listed voice can be longer.
+    if direct_child and ("/" in name or len(name.encode("utf-8")) > _MAX_VOICE_ASSET_FILENAME_BYTES):
+        _raise_invalid_voice_asset_filename()
+    parts = name.split("/")
+    if any(
+        not part
+        or part != part.strip()
+        or part.lstrip().startswith(".")
+        or part.lower() in _RESERVED_VOICE_ASSET_NAMES
+        for part in parts
+    ):
+        _raise_invalid_voice_asset_filename()
+    base_real = os.path.realpath(base_dir)
+    if (
+        os.path.normcase(base_real) == os.path.normcase(os.path.realpath(DESIGNED_VOICES_DIR))
+        and parts[0].lower() in _RESERVED_DESIGNED_VOICE_DIRS
+    ):
+        _raise_invalid_voice_asset_filename()
+    current = base_real
+    for part in parts:
+        current = os.path.normpath(os.path.join(current, part))
+        if current == base_real or os.path.islink(current) or is_link_or_junction(current):
+            _raise_invalid_voice_asset_filename()
+    dest_path = _safe_subpath(base_dir, name)
+    expected_path = os.path.normpath(os.path.join(base_real, *parts))
+    if os.path.normcase(dest_path) != os.path.normcase(expected_path):
+        _raise_invalid_voice_asset_filename()
+    if direct_child and (
+        os.path.normcase(os.path.dirname(dest_path)) != os.path.normcase(base_real)
+        or os.path.normcase(os.path.basename(dest_path)) != os.path.normcase(name)
+    ):
+        _raise_invalid_voice_asset_filename()
+    try:
+        info = os.lstat(dest_path)
+    except FileNotFoundError:
+        info = None
+    except OSError as exc:
+        if exc.errno in (errno.ENAMETOOLONG, errno.ENOTDIR):
+            _raise_invalid_voice_asset_filename(exc)
+        raise
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        if require_regular_file or not stat.S_ISDIR(info.st_mode):
+            _raise_invalid_voice_asset_filename()
+    return dest_path
 
 
 def _get_listed_filenames(manifest):
@@ -561,12 +659,12 @@ async def voice_design_delete(voice_id: str):
 
 def _delete_voice_design(voice_id):
     with file_lock(DESIGNED_VOICES_MANIFEST):
-        manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)
-        entry = next((v for v in manifest if v["id"] == voice_id), None)
+        manifest = _load_voice_manifest_for_update(DESIGNED_VOICES_MANIFEST)
+        entry = next((v for v in manifest if isinstance(v, dict) and v.get("id") == voice_id), None)
         if not entry:
             raise HTTPException(status_code=404, detail="Voice not found")
         wav_path = get_voice_asset_path(DESIGNED_VOICES_DIR, entry)
-        remaining = [v for v in manifest if v["id"] != voice_id]
+        remaining = [v for v in manifest if not (isinstance(v, dict) and v.get("id") == voice_id)]
         # The book locks come first. The wait for them can take seconds, and the
         # voice is still listed then, so it must still have its sound file.
         with _lock_removable_clip_files(voice_id, remaining, "designed_voices/" + entry["filename"]) as clip_paths, \
@@ -644,7 +742,8 @@ def _is_busy_error(error):
 def _raise_cleanup_error(error):
     if isinstance(error, TimeoutError) or _is_busy_error(error):
         raise HTTPException(status_code=503, detail="Cleanup is temporarily unavailable; try again shortly.") from error
-    raise HTTPException(status_code=400, detail=str(error)) from error
+    status_code = 409 if isinstance(error, ManifestStorageError) else 400
+    raise HTTPException(status_code=status_code, detail=str(error)) from error
 
 
 def _cleanup_root():
@@ -933,6 +1032,14 @@ def _accept_cleanup_sync(cleanup_token, provenance, digest, echoes, cancelled):
         directory, session = _load_cleanup_session(cleanup_token)
         existing = _find_cleanup_publication(session.get("publication_id", ""))
         if existing is not None:
+            if not isinstance(existing.get("id"), str) or not existing["id"].strip():
+                _raise_invalid_voice_asset_filename()
+            get_voice_asset_path(
+                CLONE_VOICES_DIR,
+                existing,
+                direct_child=True,
+                require_regular_file=True,
+            )
             shutil.rmtree(directory, ignore_errors=True)
             return {"status": "accepted", "voice_id": existing["id"], "filename": existing["filename"],
                     "measures": {k: existing[k] for k in ("duration_s", "sample_rate", "peak", "silence_ratio", "clipping_ratio", "sha256") if k in existing},
@@ -1012,7 +1119,7 @@ def _accept_cleanup_sync(cleanup_token, provenance, digest, echoes, cancelled):
                      "rights_basis": provenance["rights_basis"], "rights_confirmed": True,
                      "imported_at": time.time(), "cleanup_receipt": receipt, **measures}
             with file_lock(CLONE_VOICES_MANIFEST):
-                manifest = _load_manifest(CLONE_VOICES_MANIFEST, for_update=True)
+                manifest = _load_voice_manifest_for_update(CLONE_VOICES_MANIFEST)
                 if _find_cleanup_publication(session["publication_id"], manifest=manifest) is not None:
                     raise ValueError("Cleanup candidate was already accepted.")
                 if os.path.exists(dest_path):
@@ -1032,8 +1139,13 @@ def _accept_cleanup_sync(cleanup_token, provenance, digest, echoes, cancelled):
         except BaseException:
             if os.path.exists(staged_path):
                 os.remove(staged_path)
-            if lineage_created and lineage_root.is_dir() and _find_cleanup_publication(session.get("publication_id", "")) is None:
-                shutil.rmtree(lineage_root, ignore_errors=True)
+            if lineage_created and lineage_root.is_dir():
+                try:
+                    published = _find_cleanup_publication(session.get("publication_id", "")) is not None
+                except ManifestStorageError:
+                    published = True
+                if not published:
+                    shutil.rmtree(lineage_root, ignore_errors=True)
             raise
         session["consumed"] = True
         try:
@@ -1114,7 +1226,7 @@ async def delete_audio_channel_stage(token: str):
 @router.get("/api/clone_voices/list")
 async def clone_voices_list():
     """List all uploaded clone voices."""
-    return _load_manifest(CLONE_VOICES_MANIFEST)
+    return _get_listable_voice_rows(CLONE_VOICES_MANIFEST)
 
 @router.post("/api/clone_voices/upload")
 async def clone_voices_upload(file: Optional[UploadFile] = File(None),
@@ -1228,13 +1340,14 @@ async def clone_voices_upload(file: Optional[UploadFile] = File(None),
 @router.delete("/api/clone_voices/{voice_id}")
 async def clone_voices_delete(voice_id: str):
     """Delete an uploaded clone voice."""
-    return await asyncio.to_thread(_delete_clone_voice, voice_id)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_delete_clone_voice, voice_id)
 
 
 def _delete_clone_voice(voice_id):
     with file_lock(CLONE_VOICES_MANIFEST), set_files_aside() as files:
-        manifest = _load_manifest(CLONE_VOICES_MANIFEST, for_update=True)
-        entry = next((v for v in manifest if v["id"] == voice_id), None)
+        manifest = _load_voice_manifest_for_update(CLONE_VOICES_MANIFEST)
+        entry = next((v for v in manifest if isinstance(v, dict) and v.get("id") == voice_id), None)
         if not entry:
             raise HTTPException(status_code=404, detail="Clone voice not found")
         wav_path = get_voice_asset_path(CLONE_VOICES_DIR, entry)
@@ -1248,21 +1361,40 @@ def _delete_clone_voice(voice_id):
                     files.hide(lineage_root, folder=True)
         files.hide(wav_path)
         _save_manifest(CLONE_VOICES_MANIFEST,
-                       [v for v in manifest if v["id"] != voice_id])
+                       [v for v in manifest if not (isinstance(v, dict) and v.get("id") == voice_id)])
 
     logger.info(f"Clone voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}
 
 
 def finish_interrupted_voice_deletions():
-    """At startup: undo or finish a voice deletion that a crash interrupted (#3837)."""
+    """At startup: undo or finish a voice deletion that a crash interrupted (#3837).
+
+    One unreadable list does not stop the other. Its error is raised at the end,
+    so the caller records the skipped step.
+    """
+    skipped = None
     lineage_dir = os.path.join(UPLOADS_DIR, ".reference-cleanup-lineage")
     for manifest_path, folders in ((DESIGNED_VOICES_MANIFEST, (DESIGNED_VOICES_DIR,)),
                                    (CLONE_VOICES_MANIFEST, (CLONE_VOICES_DIR, lineage_dir))):
         if not any(get_files_aside(folder) for folder in folders):
             continue
-        with file_lock(manifest_path):
-            manifest = _load_manifest(manifest_path, for_update=True)
-            listed = _get_listed_filenames(manifest) | {str(row.get("id")) for row in manifest}
-            for folder in folders:
-                finish_interrupted_removals(folder, listed)
+        try:
+            with file_lock(manifest_path):
+                manifest = _load_manifest(manifest_path, for_update=True)
+                listed = _get_listed_filenames(manifest) | {
+                    row["id"]
+                    for row in manifest
+                    if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+                }
+                for folder in folders:
+                    finish_interrupted_removals(folder, listed)
+        except (TimeoutError, OSError, ValueError, RecursionError) as error:
+            logger.warning(
+                "Skipped interrupted voice deletion recovery for %s: %s",
+                get_safe_file_name(manifest_path),
+                get_safe_error(error),
+            )
+            skipped = error
+    if skipped is not None:
+        raise skipped

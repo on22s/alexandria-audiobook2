@@ -503,7 +503,12 @@ class PreparerTests(TextFolderCase):
     def test_a_whisper_failure_gives_the_reason_of_whisper(self):
         self.patch(preparer, 'WHISPER_CPP_AVAILABLE', True)
         reason = 'cannot open ' + SENTENCE
-        with answer_commands(lambda _command: (b'', reason.encode('utf-8') + UNREADABLE, 2)):
+        raw_err = reason.encode('utf-8') + UNREADABLE
+        source = f'import sys; sys.stderr.buffer.write({raw_err!r}); sys.exit(2)'
+        real_start = preparer.start_owned_subprocess
+        with patch.object(preparer, 'start_owned_subprocess',
+                          side_effect=lambda _cmd, **opts: real_start(
+                              [sys.executable, '-I', '-S', '-c', source], **opts)):
             with self.assertRaises((RuntimeError, UnicodeDecodeError)) as raised:
                 preparer.transcribe_with_whisper_cpp(np.zeros(1600, dtype=np.float32))
         self.assertEqual('whisper.cpp exited with code 2: ' + reason + ' \ufffd', str(raised.exception))

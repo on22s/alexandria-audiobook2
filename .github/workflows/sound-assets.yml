@@ -60,7 +60,6 @@ on:
       - 'app/tests/test_audio_pcm_decode.py'
       - 'app/tests/test_media_process.py'
       - 'app/tests/test_export_quality.py'
-      - '.github/workflows/audio-pcm-decode.yml'
   merge_group:
 permissions:
   contents: read
@@ -107,8 +106,12 @@ jobs:
                   -o Dir::Cache::archives="$HOME/apt-archives" ffmpeg; then
                 break
               fi
-              echo "FFmpeg package setup attempt $attempt failed; retrying"
-              sleep "$((attempt * 10))"
+              if [ "$attempt" -lt 3 ]; then
+                echo "FFmpeg package setup attempt $attempt failed; retrying in $((attempt * 10))s"
+                sleep "$((attempt * 10))"
+              else
+                echo "FFmpeg package setup attempt $attempt failed"
+              fi
             done
             sudo chown -R "$USER" ~/apt-archives
             rm -rf ~/apt-archives/partial ~/apt-archives/lock

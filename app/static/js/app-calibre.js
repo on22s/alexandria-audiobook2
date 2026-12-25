@@ -865,7 +865,7 @@ async function pollCalibreCapture(job) {
     job.pollInFlight = true;
     renderCalibreJobPanel();
     try {
-        const result = await API.get(`/api/calibre/capture/status?job_token=${encodeURIComponent(token)}`);
+        const result = await API.get(`/api/calibre/capture/status?job_token=${encodeURIComponent(token)}`, {timeoutMs: 10000});
         if (job !== calibreCaptureJob || job.jobToken !== token) {
             return;
         }

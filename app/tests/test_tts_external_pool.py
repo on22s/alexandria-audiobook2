@@ -150,7 +150,7 @@ class ExternalPoolTests(unittest.TestCase):
                             success = engine.generate_clone_voice("Hi", speaker, self.voice_config, str(output))
                     self.assertFalse(success)
                     self.assertEqual(good.read_bytes(), output.read_bytes())
-                    self.assertEqual([], list(Path(self.tmp.name).glob("output.wav.*.tmp")))
+                    self.assertEqual([], list(Path(self.tmp.name).glob("*.tmp")))
 
     def test_valid_external_output_is_copied_and_fully_decodable(self):
         from audio_validation import validate_generated_audio

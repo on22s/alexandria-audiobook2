@@ -404,15 +404,28 @@ class CandidateBoundaryTests(unittest.TestCase):
         self.assertEqual("warm", tts.voice_config_for_chunk(saved, "ALICE", 0)["ALICE"]["adapter_id"])
 
     def test_select_refuses_a_stored_malformed_value(self):
-        for key, value in {**self.MALFORMED, "description": 123}.items():
+        # Stored malformed non-seed fields stay refused with 422 (#1799);
+        # stored non-int seeds normalize via get_played_seed on Use (#3683).
+        for key, value in (("adapter_generation_sha256", "MALFORMED"),
+                           ("description", 123),
+                           ("members", ["BOB", None])):
             with self.subTest(key):
-                stored = ({"type": "design", "description": 123} if key == "description"
-                          else {**self.LORA, key: value})
+                if key == "description":
+                    stored = {"type": "design", "description": 123}
+                elif key == "members":
+                    stored = {"type": "ensemble", "members": value, "seed": 7}
+                else:
+                    stored = {**self.LORA, key: value}
                 self.config.write_text(json.dumps({"ALICE": {**OLD, "candidates": [{**stored, "candidate_id": "bad"}]}}))
                 before = self.config.read_bytes()
                 response = self.client.post("/api/voices/ALICE/candidates/bad/select")
                 self.assertEqual(422, response.status_code, response.text)
                 self.assertEqual(before, self.config.read_bytes())
+
+        self.config.write_text(json.dumps({"ALICE": {**OLD, "candidates": [{**self.LORA, "seed": True, "candidate_id": "boolseed"}]}}))
+        card = self.use("boolseed")
+        self.assertEqual(1, card["seed"])
+        self.assertIs(int, type(card["seed"]))
 
 
 class GeneratedVoicesAreSavedTests(unittest.TestCase):

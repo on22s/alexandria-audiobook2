@@ -4852,6 +4852,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         for label in ('processing instruction', 'style comment',
                                       'processing instruction, then an attribute')}
         kind = r"is not valid ascii: it contains bytes ascii cannot decode"
+        # Read-aloud checks the entities first, because the decision above parses
+        # the page (#4167).
+        nested = r"^Nested XML entity references are disallowed: OEBPS/ch1\.xhtml\.$"
+        nested_rows = {'entity referenced through another entity',
+                       'entity whose value references a damaged entity second'}
+        self.assertLessEqual(nested_rows, rows.keys())
         for label, doc in rows.items():
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
             if label in legacy_reads and _is_legacy_tokenizer():
@@ -4877,7 +4883,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         _load_bytes(raw)
                 with self.subTest(case=label, media_type=media_type,
                                   site='readaloud_spine'):
-                    with self.assertRaisesRegex(ValueError, kind):
+                    with self.assertRaisesRegex(
+                            ValueError, nested if label in nested_rows else kind):
                         get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         # Navigation labels and the OPF title become narrated text too.
         package = {
@@ -5284,12 +5291,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a wholly hidden page with a comment after the root': (
                 hidden_root + '<!-- 表紙 -->', set()),
             # Their near twins, which some reader narrates.
-            'an entity whose value is CDATA holding a comment': (
-                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
-            'an entity whose value is text and a comment': (
-                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
-                + self._narrated_doc(body='<p>A &e; b.</p>'), html_read_aloud),
             'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
                 body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
             'prefixed title in another namespace in the head': (self._narrated_doc(
@@ -5424,6 +5425,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'title in a body inside the head, before the real body': (
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),
+            # #4167: text/html read-aloud now applies literal_entities=True to
+            # match extract_epub_text, load_epub, and XHTML read-aloud; refusal
+            # stays conservative to keep get_epub_markup_refusal unchanged.
+            'an entity whose value is CDATA holding a comment': (
+                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
+            'an entity whose value is text and a comment': (
+                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>')),
             # #3300: no reader narrates a body title now. The walk still
             # counts one, because it cannot tell it from a graphic's.
             'prefixed span inside a body title': self._narrated_doc(

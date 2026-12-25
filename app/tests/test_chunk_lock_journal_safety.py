@@ -556,6 +556,7 @@ def bypass_routes_fixture():
         runs.mkdir(mode=0o700)
         record = {'schema': speaker_routes.SCHEMA, 'run_id': run_id, 'snapshot': run_id,
                   'attempts': 0, 'cache': {}, 'reviews': [], 'status': 'completed',
+                  'book_id': 'book-a', 'candidates': [], 'provenance': {'settings': {}},
                   'selection': {'source': 'current', 'reference_name': 'book_b',
                                 'max_pairs': 20, 'allow_partial': False}}
         (runs / (run_id + '.json')).write_text(json.dumps(record), encoding='utf-8')

@@ -62,12 +62,14 @@ class ProgressOutputTests(unittest.TestCase):
             def __len__(self):
                 return 2 * 3600 * 16000
 
-        real_run = subprocess.run
+        real_start = preparer.start_owned_subprocess
         with patch.object(preparer, "get_whisper_cpp_model", return_value="model.bin"), \
                 patch.object(preparer.sf, "write"), patch.object(preparer.logger, "info", info), \
                 patch.dict(os.environ, {"PROGRESS_SEEN": str(seen), "PROGRESS_END": end}), \
-                patch.object(preparer.subprocess, "run", lambda command, **options: real_run(
-                    [sys.executable, str(script), *command[1:]], **{**options, "timeout": 20})):
+                patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 20), \
+                patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 1), \
+                patch.object(preparer, "start_owned_subprocess", lambda command, **options: real_start(
+                    [sys.executable, str(script), *command[1:]], **options)):
             try:
                 return preparer.transcribe_with_whisper_cpp(LongAudio(), "en"), lines
             except RuntimeError as error:

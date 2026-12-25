@@ -1,7 +1,10 @@
 import json
 import asyncio
+from collections.abc import Mapping
 import contextvars
 from contextlib import contextmanager, ExitStack, nullcontext
+import copy
+import errno
 import functools
 import logging
 import math
@@ -11,6 +14,7 @@ import queue
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +42,7 @@ from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationC
 from project import ProjectManager
 from config_settings import load_app_config
 from diagnostics import redact_text
+from link_check import is_link_or_junction
 from utils import (atomic_json_write, get_app_config_path, get_app_storage_path, get_runtime_data_dir,
                    is_generic_speaker, is_path_inside, safe_load_json,
                    secure_filename)
@@ -49,7 +54,7 @@ from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
                             TaskResourceBusy)
-from file_access import get_task_failure_text
+from file_access import get_file_refusal, get_task_failure_text
 from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
                             get_safe_file_name, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -85,6 +90,19 @@ async def handle_app_error(_request, exc: AppError):
     return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
 
+def get_app_error_with_status(exc: AppError, status_code: int) -> AppError:
+    """Return a copy of an AppError with a new HTTP status code and all metadata intact."""
+    headers = dict(exc.headers) if isinstance(exc.headers, Mapping) and exc.headers else None
+    return AppError(
+        status_code,
+        copy.deepcopy(exc.detail),
+        key=exc.message_key,
+        values=copy.deepcopy(exc.message_values) if exc.message_values else None,
+        headers=headers,
+        data=copy.deepcopy(exc.data) if exc.data else None,
+    )
+
+
 @contextmanager
 def mark_expected_probe_response(*, expected: bool = True):
     """Keep an empty probe's HTTP response without treating it as a diagnostic failure."""
@@ -105,22 +123,126 @@ def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> Non
     logger.warning(f"Corrupted {kind} at {get_safe_file_name(path)}, {action}: {reason}")
 
 
+class ManifestStorageError(ValueError):
+    """Raised when a voice manifest cannot be read or validated for an update."""
+
+
+def _reject_json_constant(token: str):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _open_regular_manifest_bytes(path) -> bytes:
+    """Read a regular non-link manifest file without blocking on FIFOs."""
+    if is_link_or_junction(path):
+        raise OSError(errno.ELOOP, "Manifest must not be a symlink or junction", path)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Manifest must be a regular file", path)
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _is_invalid_manifest_string(text: str) -> bool:
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def _has_invalid_manifest_json(value, max_depth: int = 128) -> bool:
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            if depth >= max_depth:
+                return True
+            for key, child in current.items():
+                if isinstance(key, str) and _is_invalid_manifest_string(key):
+                    return True
+                if isinstance(child, (dict, list)):
+                    stack.append((child, depth + 1))
+                elif isinstance(child, float) and not math.isfinite(child):
+                    return True
+                elif isinstance(child, str) and _is_invalid_manifest_string(child):
+                    return True
+        elif isinstance(current, list):
+            if depth >= max_depth:
+                return True
+            for child in current:
+                if isinstance(child, (dict, list)):
+                    stack.append((child, depth + 1))
+                elif isinstance(child, float) and not math.isfinite(child):
+                    return True
+                elif isinstance(child, str) and _is_invalid_manifest_string(child):
+                    return True
+        elif isinstance(current, float) and not math.isfinite(current):
+            return True
+        elif isinstance(current, str) and _is_invalid_manifest_string(current):
+            return True
+    return False
+
+
 def _load_manifest(path, *, for_update=False, record_diagnostics=True):
     """Allow read-only fallback, but never replace an unreadable roster."""
     if for_update:
         try:
-            with open(path, "r", encoding="utf-8") as handle:
-                entries = json.load(handle)
+            raw = _open_regular_manifest_bytes(path)
+            entries = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
         except FileNotFoundError:
             entries = []
-        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
-            raise ValueError(f"Cannot update malformed voice manifest: {path}")
+        except (OSError, ValueError, RecursionError) as error:
+            if get_file_refusal(error, path) is not None:
+                raise  # in use, read-only or too deep, not damaged: the app names the reason (#3838)
+            _warn_corrupted_json("voice manifest", path, "refusing update", error)
+            raise ManifestStorageError(
+                "Voice manifest is unreadable or corrupt; repair it before making changes."
+            ) from error
+        if (
+            not isinstance(entries, list)
+            or any(not isinstance(entry, dict) for entry in entries)
+            or _has_invalid_manifest_json(entries)
+        ):
+            logger.warning("Refusing update on malformed voice manifest %s", get_safe_file_name(path))
+            raise ManifestStorageError(
+                "Voice manifest is unreadable or corrupt; repair it before making changes."
+            )
     else:
+        # The LoRA library loads its list here, adds a row and saves it. An empty
+        # answer for a list that json accepts would erase every other voice.
         entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics)
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
         logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
     return valid
+
+
+def _get_listable_voice_rows(path):
+    """-> the rows of a voice manifest that a list route can send. Never save this answer."""
+    try:
+        entries = safe_load_json(path, default=[], content=_open_regular_manifest_bytes(path))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError) as error:
+        _warn_corrupted_json("voice manifest", path, "using empty list", error)
+        return []
+    rows = [entry for entry in entries if isinstance(entry, dict) and not _has_invalid_manifest_json(entry)]
+    if len(rows) != len(entries):
+        logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
+    return rows
 
 
 def _load_builtin_lora_manifest(*, refresh=True):
@@ -3010,6 +3132,9 @@ class LLMConfigError(ValueError):
     """
 
 
+_THUNDER_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
 def _validate_local_llm_base_url(base_url: str) -> None:
     """Raise LLMConfigError if base_url is set but doesn't point to a local/trusted host.
 
@@ -3019,25 +3144,45 @@ def _validate_local_llm_base_url(base_url: str) -> None:
     """
     if not base_url:
         return
-    from lmstudio_settings import is_usable_llm_endpoint
-    # The same strict authority/port check the failover predicate and runtime
-    # client use: a parser-valid loopback URL with port 0 is not dialable, and
-    # Setup must not accept what a run would refuse.
-    if not is_usable_llm_endpoint(base_url):
-        raise LLMConfigError(f"LLM base_url '{base_url}' is not local. Only local/trusted LLM endpoints are permitted.")
-    if is_local_llm_endpoint(base_url):
-        return
     from urllib.parse import urlparse
+    from lmstudio_settings import normalize_llm_endpoint
+    # The host and port check that the failover predicate and runtime client use,
+    # plus the rules for an address entered in Setup: userinfo, a query, a
+    # fragment or raw control characters are refused before dialing.
+    normalized = normalize_llm_endpoint(base_url, strict=True)
+    if normalized is None:
+        raise LLMConfigError(
+            "LLM base_url is invalid. Use an http(s) URL without credentials, query, fragment, or control characters."
+        )
+    parsed = urlparse(normalized)
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.params
+    ):
+        raise LLMConfigError(
+            "LLM base_url is invalid. Use an http(s) URL without credentials, query, fragment, or control characters."
+        )
+    if is_local_llm_endpoint(normalized):
+        return
     from llm_provider import is_official_openai_endpoint
     # One OpenAI endpoint decision for validation and implicit-key resolution:
     # the same normalized spellings are accepted by both (Rule 15).
-    if is_official_openai_endpoint(base_url):
+    if is_official_openai_endpoint(normalized):
         return
-    parsed = urlparse(base_url)
     hostname = (parsed.hostname or "").lower()
     # Thunder Compute forwards instance ports via *.thundercompute.net, so allow
     # that trusted remote host for running LM Studio on a Thunder GPU instance.
-    if hostname == "thundercompute.net" or hostname.endswith(".thundercompute.net"):
+    if (
+        hostname == "thundercompute.net"
+        or (
+            hostname.endswith(".thundercompute.net")
+            and len(hostname) <= 253
+            and all(_THUNDER_LABEL_RE.fullmatch(label) for label in hostname.split("."))
+        )
+    ):
         return
     hosted_paths = {"api.deepseek.com": ("", "/v1"), "openrouter.ai": ("/api/v1",)}
     if hostname in hosted_paths:
@@ -3050,7 +3195,7 @@ def _validate_local_llm_base_url(base_url: str) -> None:
                 and not parsed.query and not parsed.fragment
                 and parsed.path.rstrip("/") in hosted_paths[hostname]):
             return
-    raise LLMConfigError(f"LLM base_url '{base_url}' is not local. Only local/trusted LLM endpoints are permitted.")
+    raise LLMConfigError(f"LLM base_url '{normalized}' is not local. Only local/trusted LLM endpoints are permitted.")
 
 
 # LLM client cache to avoid creating new HTTP sessions for every request.

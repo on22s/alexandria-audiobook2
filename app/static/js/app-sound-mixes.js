@@ -28,8 +28,13 @@ const SoundMixes = (() => {
             let refused = null;
             try { refused = await response.json(); } catch (_error) { refused = null; }
             if (refused?.message_key === 'error.sound.cues.no_active_book') { return null; }
-            const failure = new Error(refused?.detail || t('sound.mixes.invalid-context', 'Invalid current book context.'));
-            failure.messageKey = refused?.message_key; failure.status = 409;
+            const detail = refused?.detail;
+            const failure = new Error(typeof detail === 'string' && detail ? detail : (detail?.message || t('sound.mixes.invalid-context', 'Invalid current book context.')));
+            failure.status = 409;
+            if (detail !== undefined) { failure.detail = detail; }
+            if (typeof refused?.message_key === 'string') { failure.messageKey = refused.message_key; }
+            if (refused?.message_values && typeof refused.message_values === 'object') { failure.messageValues = refused.message_values; }
+            if (refused?.data && typeof refused.data === 'object') { failure.data = refused.data; }
             throw failure;
         }
         await API._handleError(response);
@@ -124,13 +129,13 @@ const SoundMixes = (() => {
             if (token !== sequence) { return {status: 'superseded'}; }
             context = null; box().replaceChildren();
             if (savedRows && profiles) { for (const row of savedRows) { renderRow(row, token); } }
-            message(error.message); return {status: 'failed'};
+            message(describeApiError(error)); return {status: 'failed'};
         }
     }
     async function action(work, onSuccess = null) {
         if (busy) { return; }
         const token = sequence; stopAudio(); setBusy(true); let failure = null, result = null;
-        try { result = await work(); } catch (error) { failure = error.message; }
+        try { result = await work(); } catch (error) { failure = describeApiError(error); }
         finally { setBusy(false); }
         if (token === sequence) {
             const loading = refresh(), refreshToken = sequence, outcome = await loading;
@@ -198,7 +203,7 @@ const SoundMixes = (() => {
                 const value = await sourceJson(response);
                 if (response.status !== 200) { throw new Error(t('safety.sound.mixes.source-stale', 'Source comparison is stale or unavailable.')); }
                 page = sourcePage(value, row, offset, expected);
-            } catch (error) { failure = error.message; }
+            } catch (error) { failure = describeApiError(error); }
             finally { setBusy(false); }
             // Invalidation drops the panel but retains busy until the current
             // request exits. Do not abort it early and lose worker ownership.
@@ -295,7 +300,7 @@ const SoundMixes = (() => {
                     delivery.m4b = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value]));
                     delivery.m4b.per_chunk_chapters = perChunk.checked;
                     try { Object.assign(delivery.m4b, cover.getSelection()); }
-                    catch (error) { message(error.message); return; }
+                    catch (error) { message(describeApiError(error)); return; }
                 }
                 return action(() => json(`/api/sound_design/candidates/${row.stage}/approve`, {
                     candidate_revision: row.candidate_revision, expected_approval: row.approval_revision || null,

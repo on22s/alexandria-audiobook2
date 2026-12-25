@@ -59,6 +59,7 @@ from script_preflight import (MAX_REPLACEMENT_SHARE, audit_script,
 from utils import (atomic_json_write, extract_balanced, get_runtime_data_dir,
                    get_app_config_path, is_generic_speaker, safe_load_json, file_lock,
                    is_path_inside)
+from voice_config_store import _json_nesting_exceeds
 
 
 def get_generation_checkpoint_path(output_path):
@@ -279,7 +280,10 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
         data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if is_active_script_output(data_dir, output_path):
         from script_selection_binding import publish_active_cli_generation
-        script_bytes = json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        try:
+            script_bytes = json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        except RecursionError as exc:
+            raise ValueError('Generation output entries exceed maximum JSON nesting depth') from exc
         completed_manifest = get_completed_quality_manifest(
             manifest, input_sha256, hashlib.sha256(script_bytes).hexdigest())
         quality_rel = os.path.basename(get_generation_quality_path(output_path))
@@ -288,8 +292,11 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
             os.path.basename(path)
             for path in get_generation_checkpoint_artifacts(checkpoint_path)
         ]
-        manifest_bytes = json.dumps(
-            completed_manifest, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        try:
+            manifest_bytes = json.dumps(
+                completed_manifest, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        except RecursionError as exc:
+            raise ValueError('Generation quality manifest exceeds maximum JSON nesting depth') from exc
         published = publish_active_cli_generation(
             data_dir, script_bytes, input_path, input_sha256, expected_token=expected_token,
             before_replace=lambda: require_unchanged_source(input_path, input_sha256),
@@ -298,9 +305,15 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
             extra_locks=[checkpoint_path])
         print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         return
-    atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
-    save_generation_quality_manifest(output_path, get_completed_quality_manifest(
-        manifest, input_sha256, get_file_sha256(output_path)))
+    try:
+        atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
+    except RecursionError as exc:
+        raise ValueError('Generation output entries exceed maximum JSON nesting depth') from exc
+    try:
+        save_generation_quality_manifest(output_path, get_completed_quality_manifest(
+            manifest, input_sha256, get_file_sha256(output_path)))
+    except RecursionError as exc:
+        raise ValueError('Generation quality manifest exceeds maximum JSON nesting depth') from exc
 
 
 def print_pronunciation_rule_losses(losses):
@@ -378,7 +391,10 @@ def get_generation_fingerprint(source_text, chunks, model_name, base_url, params
     output_format = getattr(params, "output_format", "json") or "json"
     if output_format != "json":
         settings["output_format"] = output_format
-    encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    try:
+        encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    except RecursionError as exc:
+        raise ValueError("Generation settings exceed maximum JSON nesting depth") from exc
     return {
         "source_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
         "settings_sha256": hashlib.sha256(encoded).hexdigest(),
@@ -466,6 +482,59 @@ def _get_boundary_overlap(left_entries, right_entries, minimum_words=3):
     return []
 
 
+# A real reply nests two or three levels. json.loads accepts tens of thousands on
+# Python 3.14 (about 1,000 on 3.10), but the repair, quality and save steps copy
+# entries with Python recursion and fail before depth 500. One limit, one answer (#4116).
+MAX_REPLY_JSON_DEPTH = 100
+
+
+def _json_text_nesting_exceeds(text, limit):
+    """Iteratively check whether JSON container nesting in text exceeds limit."""
+    if isinstance(text, (bytes, bytearray)):
+        if len(text) >= 2 and (
+            text[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in text[:4]
+        ):
+            try:
+                text = text.decode(json.detect_encoding(text), "surrogatepass")
+            except (UnicodeDecodeError, LookupError):
+                return False
+            backslash, quote, opens, closes = "\\", '"', "[{", "]}"
+        else:
+            backslash, quote, opens, closes = 92, 34, (91, 123), (93, 125)
+    else:
+        backslash, quote, opens, closes = "\\", '"', "[{", "]}"
+    depth = 0
+    in_string = False
+    escape = False
+    for item in text:
+        if escape:
+            escape = False
+        elif item == backslash and in_string:
+            escape = True
+        elif item == quote:
+            in_string = not in_string
+        elif not in_string:
+            if item in opens:
+                depth += 1
+                if depth > limit:
+                    return True
+            elif item in closes and depth > 0:
+                depth -= 1
+    return False
+
+
+def load_reply_json(text):
+    """json.loads for a model reply; RecursionError when it nests too deep to use."""
+    if isinstance(text, (str, bytes, bytearray)) and _json_text_nesting_exceeds(
+        text, MAX_REPLY_JSON_DEPTH
+    ):
+        raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
+    value = json.loads(text)
+    if _json_nesting_exceeds(value, MAX_REPLY_JSON_DEPTH):
+        raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
+    return value
+
+
 def clean_json_string(text):
     """Clean and combine adjacent complete JSON arrays from an LLM response,
     skipping bracketed preamble notes that cannot hold the answer."""
@@ -481,13 +550,17 @@ def clean_json_string(text):
         # Escape literal newlines/tabs inside JSON strings (common LLM issue).
         return re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', fix_control_chars, value)
 
+    recursion_abort = object()
+
     def parse_array_span(value):
         # Judge the span the same way the final payload is parsed: control
         # characters inside strings are escaped below, so a reply that only
         # needs that repair must not be mistaken for a bracketed note.
         value = escape_control_characters(value)
         try:
-            parsed = json.loads(value)
+            parsed = load_reply_json(value)
+        except RecursionError:
+            return recursion_abort
         except json.JSONDecodeError:
             parsed = repair_json_array(value)
         return parsed if isinstance(parsed, list) else None
@@ -527,9 +600,13 @@ def clean_json_string(text):
     # skip it and the prose around it (#2336). Only arrays that hold objects
     # can make the reply ambiguous.
     def holds_answer_objects(value):
-        return value is not None and any(isinstance(item, dict) for item in value)
+        return (value is not None and value is not recursion_abort
+                and any(isinstance(item, dict) for item in value))
 
-    while not holds_answer_objects(parse_array_span(span)):
+    while not holds_answer_objects(span_value := parse_array_span(span)):
+        if span_value is recursion_abort and "{" in span:
+            # It holds an entry, so it is no note: skipping it drops book text.
+            return None
         next_start = text.find('[', start + len(span))
         if next_start == -1:
             return None
@@ -552,6 +629,8 @@ def clean_json_string(text):
                 break
             return None
         next_value = parse_array_span(next_span)
+        if next_value is recursion_abort:
+            return None
         if next_value is None:
             if re.match(r'^\[\s*\{', next_span):
                 return None
@@ -565,7 +644,7 @@ def clean_json_string(text):
 
     if len(spans) > 1:
         parsed_spans = [parse_array_span(item) for item in spans]
-        if any(item is None for item in parsed_spans):
+        if any(item is None or item is recursion_abort for item in parsed_spans):
             parsed_spans = []
         for left_entries, right_entries in itertools.pairwise(parsed_spans):
             overlap = _get_boundary_overlap(left_entries, right_entries)
@@ -599,8 +678,8 @@ def _extract_valid_json_objects(json_text):
         if span is None:
             return []
         try:
-            value = json.loads(span)
-        except json.JSONDecodeError:
+            value = load_reply_json(span)
+        except (json.JSONDecodeError, RecursionError):
             return []
         if isinstance(value, dict):
             entries.append(value)
@@ -630,27 +709,33 @@ def get_json_array_parse_result(json_text):
 
     # Try parsing as-is first
     try:
-        result = json.loads(json_text)
+        result = load_reply_json(json_text)
         if isinstance(result, list):
             return _filter_entries(result, "strict_json")
+    except RecursionError:
+        return get_result(None, "unparsed")
     except json.JSONDecodeError:
         pass
 
     # Fix 1: Add missing commas between objects (}\s*{" -> },\n{")
     fixed = re.sub(r'\}\s*\{', '},\n{', json_text)
     try:
-        result = json.loads(fixed)
+        result = load_reply_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result, "missing_commas")
+    except RecursionError:
+        return get_result(None, "unparsed")
     except json.JSONDecodeError:
         pass
 
     # Fix 2: Remove trailing commas before ]
     fixed = re.sub(r',\s*\]', ']', fixed)
     try:
-        result = json.loads(fixed)
+        result = load_reply_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result, "trailing_commas")
+    except RecursionError:
+        return get_result(None, "unparsed")
     except json.JSONDecodeError:
         pass
 
@@ -1233,14 +1318,55 @@ def classify_length_finish(content, reasoning_tokens, already_escalated):
 
 def redact_recovery_value(value, key=None):
     """Copy recovery data while removing values that are likely credentials."""
-    if key and any(token in key.lower() for token in ("api_key", "apikey", "token", "secret", "password", "authorization")):
+    def _is_sensitive(item_key):
+        return bool(item_key and any(
+            token in item_key.lower()
+            for token in ("api_key", "apikey", "token", "secret", "password", "authorization")
+        ))
+
+    if _is_sensitive(key):
         return "[REDACTED]"
-    if isinstance(value, dict):
-        return {item_key: redact_recovery_value(item_value, item_key)
-                for item_key, item_value in value.items()}
-    if isinstance(value, list):
-        return [redact_recovery_value(item) for item in value]
-    return value
+    if not isinstance(value, (dict, list)):
+        return value
+
+    def _new_container(item):
+        return {} if isinstance(item, dict) else []
+
+    def _frame(item, target):
+        children = (list(item.items()) if isinstance(item, dict)
+                    else [(None, entry) for entry in item])
+        return [item, target, children, 0]
+
+    # Explicit stack avoids RecursionError on deep extra_body dicts/lists on
+    # both Python 3.10 and Python 3.14; active-ancestor ids handle cycles while
+    # still copying shared non-cyclic references normally.
+    root = _new_container(value)
+    active = {id(value)}
+    stack = [_frame(value, root)]
+    while stack:
+        source, target, children, index = stack[-1]
+        if index >= len(children):
+            active.remove(id(source))
+            stack.pop()
+            continue
+        stack[-1][3] = index + 1
+        child_key, child_value = children[index]
+        if isinstance(source, dict) and _is_sensitive(child_key):
+            out = "[REDACTED]"
+        elif isinstance(child_value, (dict, list)):
+            if id(child_value) in active:
+                out = "[CIRCULAR]"
+            else:
+                out = _new_container(child_value)
+                active.add(id(child_value))
+                stack.append(_frame(child_value, out))
+        else:
+            out = child_value
+        if isinstance(target, dict):
+            target[child_key] = out
+        else:
+            target.append(out)
+    return root
 
 
 def get_response_format(params, client, *, portable=True):
@@ -1553,7 +1679,10 @@ def _build_retry_feedback_message(quality, for_log=False):
         return formatted
     if for_log:
         return "findings: " + ", ".join(str(finding.get("code")) for finding in findings)
-    return json.dumps(findings, ensure_ascii=False)
+    try:
+        return json.dumps(findings, ensure_ascii=False)
+    except RecursionError:
+        return "findings: " + ", ".join(str(finding.get("code")) for finding in findings)
 
 
 def pause_for_operator(error_details):
@@ -1634,10 +1763,16 @@ def get_transform_metadata(transformed, key="accepted_metadata"):
     metadata = (transformed or {}).get(key)
     if metadata is None:
         return
-    raw = json.dumps(metadata, allow_nan=False, ensure_ascii=True, separators=(",", ":"))
-    if len(raw.encode("utf-8")) > 65536:
-        raise ValueError("Response transform metadata exceeds 64KiB")
-    return json.loads(raw)
+    try:
+        raw = json.dumps(metadata, allow_nan=False, ensure_ascii=True, separators=(",", ":"))
+        if len(raw.encode("utf-8")) > 65536:
+            raise ValueError("Response transform metadata exceeds 64KiB")
+        parsed = json.loads(raw)
+        if _json_nesting_exceeds(parsed, MAX_REPLY_JSON_DEPTH):
+            raise ValueError("Response transform metadata exceeds maximum nesting depth")
+        return parsed
+    except RecursionError as exc:
+        raise ValueError("Response transform metadata exceeds maximum nesting depth") from exc
 
 
 def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
@@ -1877,7 +2012,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                         for message in messages:
                             rf.write(f"{'─'*80}\n[{message['role']}]\n{message['content']}\n")
                         rf.write(f"{'='*80}\n")
-            except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
                 request_log_error = f"{type(exc).__name__}: {exc}"
                 print(f"WARNING: request logging failed for {label}: {request_log_error}. "
                       "Continuing with the provider request.", flush=True)
@@ -2381,13 +2516,15 @@ def call_llm_for_object(client, model_name, sys_prompt, user_prompt, params,
     def extract(text):
         try:
             parsed = extract_json_object(str(text or ""))
-        except (TypeError, ValueError, json.JSONDecodeError):
+            return json.dumps(parsed, ensure_ascii=False) if isinstance(parsed, dict) else ""
+        except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
             return ""
-        return json.dumps(parsed, ensure_ascii=False) if isinstance(parsed, dict) else ""
 
     def parse(payload):
         try:
-            parsed = json.loads(payload)
+            parsed = load_reply_json(payload)
+        except RecursionError:
+            return None
         except (TypeError, ValueError, json.JSONDecodeError):
             return {}
         return parsed if isinstance(parsed, dict) else {}
@@ -2436,7 +2573,10 @@ def _build_chunk_context(chunk_num, total_chunks, previous_entries):
         tail = previous_entries[-3:]
         context_parts.append("\nPrevious section ended with:")
         for entry in tail:
-            context_parts.append(json.dumps(entry, ensure_ascii=False))
+            try:
+                context_parts.append(json.dumps(entry, ensure_ascii=False))
+            except RecursionError as exc:
+                raise ValueError("Previous chunk entry exceeds maximum JSON nesting depth") from exc
 
     return "\n".join(context_parts)
 

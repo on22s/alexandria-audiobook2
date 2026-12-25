@@ -9,8 +9,14 @@ import unicodedata
 KNOWN_SOURCE_CORRUPTIONS = {"саге": "care", "пар": "nap"}
 _KNOWN_RE = re.compile(r"(?<!\w)(?:" + "|".join(
     re.escape(value) for value in KNOWN_SOURCE_CORRUPTIONS) + r")(?!\w)", re.IGNORECASE)
+# Two disjoint branches preserve exact parity with `\s+[^\n]{1,100}?\s*`
+# without overlapping whitespace quantifiers: first a non-whitespace artist
+# span (1..100 chars without newlines, starting and ending with `\S`), and
+# only if that fails, pure whitespace of length >= 2 containing at least
+# one non-newline whitespace character after the first character.
 _ILLUSTRATION_CAPTION_RE = re.compile(
-    r"Illustration from Volume\s+\d+\s*,\s*coloring by\s+[^\n]{1,100}?\s*"
+    r"Illustration from Volume\s+\d+\s*,\s*coloring by"
+    r"(?:\s+\S(?:[^\n]{0,98}?\S)??\s*|\s\n*[^\S\n]\s*)"
     r"\(source\)\s*", re.IGNORECASE)
 
 _WORD_RE = re.compile(r"[^\W_]+(?:[’'][^\W_]+)?", re.UNICODE)
@@ -178,7 +184,11 @@ _HOMOGLYPH_MAP = {
     "г": "r", "п": "n",
 }
 _CYRILLIC_CHAR_RE = re.compile(r"[Ѐ-ӿ]")
-_CYRILLIC_WORD_RE = re.compile(r"\w*[Ѐ-ӿ]\w*", re.UNICODE)
+# Anchor the leading `\w+` branch with `(?<!\w)` so non-Cyrillic words are
+# scanned once instead of restarted at every offset, while the second branch
+# preserves matches starting on a Cyrillic character (including the 8
+# non-`\w` code points U+0482..U+0489 immediately following a `\w` char).
+_CYRILLIC_WORD_RE = re.compile(r"(?<!\w)\w+[Ѐ-ӿ]\w*|[Ѐ-ӿ]\w*", re.UNICODE)
 # A genuinely bilingual/Cyrillic text must never be rewritten; stray OCR
 # corruption in a Latin book stays far below this share of letters.
 MAX_HOMOGLYPH_CYRILLIC_RATIO = 0.005
@@ -191,7 +201,7 @@ def is_predominantly_latin_source(text):
     for char in text:
         if char.isalpha():
             letters += 1
-            if not unicodedata.name(char, "").startswith("LATIN "):
+            if not char.isascii() and not unicodedata.name(char, "").startswith("LATIN "):
                 non_latin += 1
     return bool(letters and non_latin / letters < MAX_HOMOGLYPH_CYRILLIC_RATIO)
 
@@ -228,8 +238,8 @@ def normalize_homoglyph_words(text):
 
 
 _FRONT_MATTER_ANCHOR = re.compile(
-    r"Original (?:Web Novel|Light Novel) Chapter\s*[―—-]\s*(?:In)?[Cc]omplete\.\s*\n+"
-    r"Original Translation by [^\n]+\.\s*\n+"
+    r"Original (?:Web Novel|Light Novel) Chapter\s*[―—-]\s*(?:In)?[Cc]omplete\.(?:[^\S\n]*\n)+"
+    r"Original Translation by [^\n]+\.(?:[^\S\n]*\n)+"
 )
 
 

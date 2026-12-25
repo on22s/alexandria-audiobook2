@@ -260,7 +260,7 @@
         const owner = context(), runId = state.run.run_id;
         state.polling = true; syncControls(); stopPolling();
         try {
-            const result = await API.get(`/api/speaker_review/${encodeURIComponent(runId)}`);
+            const result = await API.get(`/api/speaker_review/${encodeURIComponent(runId)}`, {timeoutMs: 10000});
             if (!current(owner) || state.run?.run_id !== runId) { return; }
             if (result.run_id !== runId || result.book_id !== state.options?.book_id) {
                 state.run.stale = true;
@@ -280,6 +280,7 @@
         } finally {
             if (current(owner) && state.run?.run_id === runId) {
                 state.polling = false; syncControls();
+                stopPolling();
                 if (active()) { state.timer = setTimeout(refreshStatus, 2000); }
             }
         }

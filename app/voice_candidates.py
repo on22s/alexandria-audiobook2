@@ -89,14 +89,28 @@ def get_voice_identity(entry):
     return identity
 
 
-def get_refused_fields(voice):
-    """The fields in a form that "Use" refuses: a seed that is not a whole number,
-    and a member name that is not text.
+_VOICE_SEED_RE = re.compile(r"(?:-0*[01]|\d+)", re.ASCII)
 
-    get_validated_voice_changes in routers/voices.py has the same two rules, and a
-    test compares them. Its other rules are about values compared as written."""
+
+def is_valid_voice_seed(value) -> bool:
+    """Whether `value` is a voice seed that save and Use accept: an int >= -1 or its ASCII digits."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= -1
+    if isinstance(value, str):
+        return bool(_VOICE_SEED_RE.fullmatch(value))
+    return False
+
+
+def get_refused_fields(voice):
+    """The fields in a form that voice validation refuses: a seed that is not
+    an integer >= -1 (or its ASCII digits), and a member name that is not text.
+
+    get_validated_voice_changes in routers/voices.py shares is_valid_voice_seed
+    and validate_ensemble_members. Its other rules are about values compared as written."""
     refused = set()
-    if not re.fullmatch(r"-?\d+", str(voice.get("seed", -1))):
+    if not is_valid_voice_seed(voice.get("seed", -1)):
         refused.add("seed")
     try:
         validate_ensemble_members(voice.get("members"))
@@ -245,12 +259,13 @@ def has_voice_to_save(voice):
 
 def get_played_seed(voice):
     """-> the seed that a voice renders with, in a form that "Use" accepts. -1 is a random one."""
-    if "seed" in voice and "seed" not in get_refused_fields(voice):
+    if "seed" in voice and is_valid_voice_seed(voice["seed"]):
         return voice["seed"]
     try:
-        return int(voice.get("seed", -1))
+        seed = int(voice.get("seed", -1))
     except (TypeError, ValueError, OverflowError):
         return -1
+    return seed if seed >= 0 else -1
 
 
 def _get_versions_played_alone(char, card, selection):

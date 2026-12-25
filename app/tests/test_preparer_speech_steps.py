@@ -1,6 +1,7 @@
 """The Preparer says what is missing for a language or for speaker detection before any long step (#3859, #3829)."""
 import asyncio
 from contextlib import ExitStack
+import io
 import json
 import os
 from pathlib import Path
@@ -98,15 +99,16 @@ class InstalledModelTests(SpeechCase):
         model = write_model(self.models / "ggml-small.bin", MULTILINGUAL)
         commands = []
 
-        def run(command, **_options):
+        def start(command, **_options):
             commands.append(command)
             Path(command[command.index("--output-file") + 1] + ".json").write_text(json.dumps({
                 "result": {"language": "ja"},
                 "transcription": [{"text": "あ", "offsets": {"from": 100, "to": 900}}]}))
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(pid=1, returncode=0, stdout=io.StringIO(""), stderr=io.StringIO(""),
+                                   poll=lambda: 0, wait=lambda timeout=None: 0)
 
         for language in ("ja", "ja-JP", "JA"):
-            with self.subTest(language=language), patch.object(preparer.subprocess, "run", run), \
+            with self.subTest(language=language), patch.object(preparer, "start_owned_subprocess", start), \
                     self.assertLogs(preparer.logger, "INFO") as logs:
                 words, detected = preparer.choose_and_transcribe(np.zeros(16000, np.float32), "cpu", language)
             self.assertEqual(([{"word": "あ", "start": 0.1, "end": 0.9}], "ja"), (words, detected))

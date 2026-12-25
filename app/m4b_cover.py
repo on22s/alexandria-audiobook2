@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 
 MAX_COVER_BYTES = 25 * 1024**2
@@ -10,6 +11,18 @@ MAX_COVER_BYTES = 25 * 1024**2
 
 class CoverValidationError(ValueError):
     pass
+
+
+def _get_media_path(path):
+    try:
+        raw = os.fspath(path)
+    except TypeError as error:
+        raise CoverValidationError('Invalid M4B cover path') from error
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    if not raw or '\x00' in raw:
+        raise CoverValidationError('Invalid M4B cover path')
+    return os.path.abspath(raw)
 
 
 def ensure_m4b_output_cover(path, expected_sha256, cancel_check=None):
@@ -21,11 +34,12 @@ def ensure_m4b_output_cover(path, expected_sha256, cancel_check=None):
     if expected_sha256 is not None and (not isinstance(expected_sha256,str)
             or re.fullmatch(r'[0-9a-f]{64}',expected_sha256) is None):
         raise CoverValidationError('Invalid expected M4B cover digest')
+    media_path = _get_media_path(path)
     check = lambda: ensure_audio_export_active(cancel_check)
-    identity = get_export_file_identity(path,cancel_check)
+    identity = get_export_file_identity(media_path,cancel_check)
     raw = run_owned_media_check(['ffprobe','-v','error','-select_streams','v',
         '-show_entries','stream=index,codec_type:stream_disposition=attached_pic',
-        '-of','json',str(path)],check,30,output_limit=1024**2)
+        '-of','json',media_path],check,30,output_limit=1024**2)
     try:
         document = json.loads(raw,object_pairs_hook=get_unique_json_object,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Nonfinite cover probe')))
@@ -45,12 +59,12 @@ def ensure_m4b_output_cover(path, expected_sha256, cancel_check=None):
                 or streams[0]['disposition']['attached_pic'] != 1):
             raise CoverValidationError('M4B must contain exactly one approved attached picture')
         digest = hashlib.sha256()
-        run_owned_media_check(['ffmpeg','-nostdin','-v','error','-i',str(path),
+        run_owned_media_check(['ffmpeg','-nostdin','-v','error','-i',media_path,
             '-map','0:v:0','-c:v','copy','-f','image2pipe','-'],check,60,
             output_limit=MAX_COVER_BYTES,consume_output=digest.update)
         if digest.hexdigest() != expected_sha256:
             raise CoverValidationError('Finished M4B cover differs from approval')
-    if get_export_file_version(path) != identity['file_version']:
+    if get_export_file_version(media_path) != identity['file_version']:
         raise CoverValidationError('M4B changed during cover validation')
     return identity
 
