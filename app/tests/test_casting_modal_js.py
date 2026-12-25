@@ -314,6 +314,9 @@ const editableTargets = [
     ['isContentEditable true', {tagName: 'DIV', isContentEditable: true}],
     ['child inside role=textbox', nestedInTextbox],
     ['role=combobox', {tagName: 'DIV', role: 'combobox'}],
+    ['role=searchbox', {tagName: 'DIV', role: 'searchbox'}],
+    ['role=spinbutton', {tagName: 'DIV', role: 'spinbutton'}],
+    ['contentEditable inherit with attr true', {tagName: 'DIV', contentEditable: 'inherit', getAttribute: n => n === 'contenteditable' ? 'true' : null}],
     ['closest input mock', closestOnlyMock],
     ['closest contenteditable mock', closestEditableMock],
 ];
@@ -403,20 +406,46 @@ env.pendingMarks.shift().resolve({voice_id: 'v1', mark: {status: 'callback'}});
 await settle();
 assert.equal(env.w.CastingLibrary.state().review.index, 2, 'retry after error must succeed and advance');
 
-// 3) Malformed responses ({} and array mark) fail cleanly without advancing or locking modal.
+// 3) Malformed responses ({}, null, array, Date, RegExp, Map, Math, class instance) fail cleanly
+// without advancing, corrupting marks, wiping unsaved notes, or locking the modal.
+env.get('review-notes').value = 'Keep this draft';
+for (const badReply of [{}, {voice_id: 'v2', mark: null}, {voice_id: 'v2', mark: ['bad']},
+    {voice_id: 'v2', mark: new Date()}, {voice_id: 'v2', mark: /bad/},
+    {voice_id: 'v2', mark: new Map()}, {voice_id: 'v2', mark: env.w.eval('Math')},
+    {voice_id: 'v2', mark: env.w.eval('({[Symbol.iterator]: function* () {}})')},
+    {voice_id: 'v2', mark: new (class CustomMark { constructor() { this.status = 'reject'; } })()}]) {
+    sendKey(env, {key: 'r'});
+    await settle();
+    env.pendingMarks.shift().resolve(badReply);
+    await settle();
+    assert.equal(env.w.CastingLibrary.state().review.index, 2, 'malformed response must not advance');
+    assert.equal(env.w.CastingLibrary.state().marks.v2, undefined, 'malformed response must not corrupt marks');
+    assert.equal(env.get('review-notes').value, 'Keep this draft', 'failed save must not wipe unsaved review notes');
+}
+// Failed review-save-notes and failed background card save both keep unsaved draft intact.
+env.get('review-save-notes').click();
+await settle();
+env.pendingMarks.shift().reject(new Error('notes timeout'));
+await settle();
+assert.equal(env.get('review-notes').value, 'Keep this draft', 'failed Save notes must not wipe draft text');
+const bgSelect = env.get('results').querySelectorAll('select')
+    .find(sel => sel.attrs['aria-label'] === 'Review status for ALPHA');
+bgSelect.value = 'reject';
+bgSelect.dispatchEvent({type: 'change'});
+await settle();
+env.pendingMarks.shift().reject(new Error('background card save failed'));
+await settle();
+assert.equal(env.get('review-notes').value, 'Keep this draft', 'failed background card save must not wipe review draft');
+// Null-prototype plain mark object is accepted.
 sendKey(env, {key: 'r'});
 await settle();
-env.pendingMarks.shift().resolve({});
+env.pendingMarks.shift().resolve({voice_id: 'v2', mark: Object.assign(Object.create(null), {status: 'callback'})});
 await settle();
-assert.equal(env.w.CastingLibrary.state().review.index, 2, 'malformed response must not advance');
-assert.equal(env.w.CastingLibrary.state().marks.v2, undefined, 'malformed response must not corrupt marks');
-
-sendKey(env, {key: 'r'});
-await settle();
-env.pendingMarks.shift().resolve({voice_id: 'v2', mark: ['bad']});
-await settle();
-assert.equal(env.w.CastingLibrary.state().review.index, 2, 'array mark response must not advance');
-assert.equal(env.w.CastingLibrary.state().marks.v2, undefined, 'array mark response must not corrupt marks');
+assert.equal(env.w.CastingLibrary.state().marks.v2.status, 'callback');
+assert.equal(env.w.CastingLibrary.state().review.index, 3);
+sendKey(env, {key: 'ArrowLeft'});
+assert.equal(env.w.CastingLibrary.state().review.index, 2);
+delete env.w.CastingLibrary.state().marks.v2;
 
 // 4) Manual navigation while save is in flight prevents stale auto-advance.
 sendKey(env, {key: 'r'});
@@ -504,10 +533,29 @@ staleBeforeReload.resolve({voice_id: 'v0', mark: {status: 'shortlist'}});
 await settle();
 assert.equal(env.w.CastingLibrary.state().marks.v0, undefined, 'old-epoch reply must not overwrite reloaded marks');
 assert.equal(env.w.CastingLibrary.state().review.index, 0, 'old-epoch reply must not advance after reload');
+// Stale finish must NOT clear the active post-reload save lock.
+sendKey(env, {key: 'r'});
+await settle();
+assert.equal(env.pendingMarks.length, 0, 'stale finish must not unlock modal while fresh save is in flight');
 freshAfterReload.resolve({voice_id: 'v0', mark: {status: 'callback'}});
 await settle();
 assert.equal(env.w.CastingLibrary.state().marks.v0.status, 'callback');
 assert.equal(env.w.CastingLibrary.state().review.index, 1);
+
+// Unknown status badge and missing voice slot behave cleanly.
+env.w.CastingLibrary.state().marks.v0 = {status: 'future_status', notes: ''};
+env.w.CastingLibrary.state().marks.v1 = {status: 'shortlist', notes: ''};
+env.w.CastingLibrary.state().marks.v2 = {status: 'callback', notes: ''};
+env.w.CastingLibrary.state().marks.v3 = {status: 'reject', notes: ''};
+env.get('review').click();
+await settle();
+const badHead = env.get('review-body').children[0];
+assert.equal(badHead.children[1].textContent, 'Unknown status');
+env.w.CastingLibrary.state().review.list[env.w.CastingLibrary.state().review.index] = null;
+const callsBeforeNull = env.calls.length;
+sendKey(env, {key: 's'});
+await settle();
+assert.equal(env.calls.length, callsBeforeNull, 'missing voice must not dispatch saveMark');
 
 // 8) Research mode: rapid double-press sends only one batch POST and advances once.
 env = setup({withResearch: true});
@@ -730,6 +778,61 @@ assert.equal(
 );
 assert.equal(env.get('collection-name').value, 'FreshDraft', 'stale createCollection must not wipe new draft after reload');
 assert.equal(env.get('create-collection').disabled, false, 'create-collection button must re-enable after stale finish');
+
+// Reloading mid-createCollection's POST rejection must not show a stale error.
+let rejectCreate;
+env.w.API.post = (url, body) => {
+    if (url === '/api/voice_library/casts') {
+        return new Promise((_, reject) => { rejectCreate = () => reject(new Error('old create failed')); });
+    }
+    return origPost(url, body);
+};
+const errorsBeforeStaleCreate = env.errors.length;
+env.get('collection-name').value = 'FailLate';
+env.get('create-collection').click();
+await settle();
+await env.w.loadCastingLibrary();
+await settle();
+rejectCreate();
+await settle();
+assert.equal(env.errors.length, errorsBeforeStaleCreate, 'stale createCollection failure must not surface error after reload');
+
+// Reloading mid-createCollection's await loadCollections() must not clear new draft or bump collectionEpoch.
+env.w.API.post = origPost;
+env.deferLibrary = true;
+env.get('collection-name').value = 'MidLibReload';
+env.get('create-collection').click();
+await settle();
+const libBeforeReload = env.pendingLibrary.shift();
+const reloadPromise = env.w.loadCastingLibrary();
+await settle();
+const libFromReload = env.pendingLibrary.shift();
+libFromReload.resolve({casts: [{name: 'Initial', members: []}], shared: []});
+await reloadPromise;
+await settle();
+env.get('collection-name').value = 'KeepAfterLibReload';
+const epochBeforeOldLib = env.w.CastingLibrary.state().collectionEpoch;
+libBeforeReload.resolve({casts: [{name: 'Initial', members: []}, {name: 'MidLibReload', members: []}], shared: []});
+await settle();
+assert.equal(env.get('collection-name').value, 'KeepAfterLibReload');
+assert.equal(env.w.CastingLibrary.state().collectionEpoch, epochBeforeOldLib);
+
+// Stale loadCollections() inside createCollection superseded by match-collection must not cancel reviewCollection.
+env.get('collection-name').value = 'SupersededCast';
+env.get('create-collection').click();
+await settle();
+const createLib = env.pendingLibrary.shift();
+env.get('collection').value = 'Initial';
+env.get('match-collection').click();
+await settle();
+const matchLib = env.pendingLibrary.shift();
+const epochBeforeSuperseded = env.w.CastingLibrary.state().collectionEpoch;
+createLib.resolve({casts: [{name: 'Initial', members: []}, {name: 'SupersededCast', members: []}], shared: []});
+await settle();
+assert.equal(env.w.CastingLibrary.state().collectionEpoch, epochBeforeSuperseded);
+assert.equal(env.get('collection-name').value, 'SupersededCast');
+matchLib.resolve({casts: [{name: 'Initial', members: []}, {name: 'SupersededCast', members: []}], shared: []});
+await settle();
 ''')
         self.assertTrue(receipt['passed'])
 

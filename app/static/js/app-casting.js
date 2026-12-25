@@ -520,9 +520,10 @@
     async function loadCollections() {
         const request = ++s.collectionRequest, epoch = s.epoch;
         const library = await API.get('/api/voice_library');
-        if (request !== s.collectionRequest || epoch !== s.epoch) { return; }
+        if (request !== s.collectionRequest || epoch !== s.epoch) { return false; }
         s.collections = library.casts || []; s.shared = library.shared || [];
         fillSelect('collection', s.collections.map(cast => cast.name), t('casting.saved.empty', 'Choose a saved cast'));
+        return true;
     }
     async function createCollection() {
         const name = el('collection-name').value.trim();
@@ -532,12 +533,14 @@
         try {
             await API.post('/api/voice_library/casts', {name});
             if (epoch !== s.epoch) { return; }
-            await loadCollections();
-            if (epoch !== s.epoch) { return; }
+            const applied = await loadCollections();
+            if (!applied || epoch !== s.epoch) { return; }
             el('collection').value = name; el('collection-name').value = '';
             s.collectionEpoch++; el('collection-review').replaceChildren();
-        } catch (error) { showActionError(t('casting.saved.create', 'Create saved cast'), error); }
-        finally { el('create-collection').disabled = false; }
+        } catch (error) {
+            if (epoch !== s.epoch) { return; }
+            showActionError(t('casting.saved.create', 'Create saved cast'), error);
+        } finally { el('create-collection').disabled = false; }
     }
     async function reviewCollection() {
         const cast = el('collection').value;
@@ -603,6 +606,13 @@
     }
 
     // ---- actions ----
+    function isPlainObject(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) { return false; }
+        const proto = Object.getPrototypeOf(value);
+        return (proto === null || Object.getPrototypeOf(proto) === null)
+            && !(Symbol.toStringTag in value)
+            && !(Symbol.iterator in value);
+    }
     async function saveMark(voice, patch) {
         if (!voice || !voice.id) { return {ok: false}; }
         if (s.research) { return s.research.saveMark(voice, patch); }
@@ -613,7 +623,7 @@
         try {
             const result = await API.post('/api/casting/marks', {voice_id: voiceId, ...patch, expected_lifecycle: lifecycleOf(voiceId)});
             if (epoch !== s.epoch || s.markSeq.get(voiceId) !== seq) { return {ok: false, stale: true}; }
-            if (!result || !result.mark || typeof result.mark !== 'object' || Array.isArray(result.mark)) {
+            if (!result || !isPlainObject(result.mark)) {
                 throw new Error('Unexpected casting mark response.');
             }
             s.marks[voiceId] = result.mark;
@@ -624,7 +634,6 @@
             if (epoch !== s.epoch || s.markSeq.get(voiceId) !== seq) { return {ok: false, stale: true}; }
             showActionError(t('casting.action.save-mark', 'Save casting mark'), error, t('casting.recovery.reload', 'Reload the casting library and try again.'));
             render();
-            if (s.review) { renderReview(); }
             return {ok: false, error};
         }
     }
@@ -807,7 +816,7 @@
                     checkContentEditable = false;
                 } else {
                     const attr = typeof current.getAttribute === 'function' ? current.getAttribute('contenteditable') : null;
-                    const raw = current.contentEditable !== undefined ? current.contentEditable : attr;
+                    const raw = attr !== null && attr !== undefined ? attr : current.contentEditable;
                     if (raw === true) { return true; }
                     if (typeof raw === 'string') {
                         const value = raw.trim().toLowerCase();
@@ -854,8 +863,11 @@
         if (!voice) { return; }
         const mark = markOf(s.marks, voice.id), body = el('review-body');
         const head = node('div', undefined, 'mb-2');
-        const badgeStatus = STATUSES.includes(mark.status) ? mark.status : 'unreviewed';
-        head.append(node('span', voice.book_id, 'badge bg-secondary me-2'), node('span', statusLabel(badgeStatus), 'badge ' + STATUS_CLASS[badgeStatus]));
+        const knownStatus = STATUSES.includes(mark.status) ? mark.status : null;
+        head.append(
+            node('span', voice.book_id, 'badge bg-secondary me-2'),
+            node('span', knownStatus ? statusLabel(knownStatus) : t('casting.status.unknown', 'Unknown status'),
+                'badge ' + (knownStatus ? STATUS_CLASS[knownStatus] : 'bg-secondary')));
         body.replaceChildren(head, node('h3', voice.name, 'mb-2'), tagBadges(voice, '', mark),
                              node('p', voice.description || t('casting.voice.no-description', 'No description.'), 'mb-2'));
         if (voice.ref_text) { body.append(node('p', '“' + voice.ref_text + '”', 'text-muted fst-italic')); }
