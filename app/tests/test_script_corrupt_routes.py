@@ -103,6 +103,13 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
                     self.assertEqual("error.book.chunk_snapshot_unreadable", diff_resp.json().get("message_key"))
                 elif expected_diff_status == 400:
                     self.assertEqual("Script is not a list of entries", diff_resp.json().get("detail"))
+        nested = {}
+        for _ in range(63):
+            nested = {"a": nested}
+        self.assertFalse(script_router._exceeds_json_depth(nested))
+        self.assertTrue(script_router._exceeds_json_depth({"a": nested}))
+        self.assertFalse(script_router._exceeds_json_depth([{"tags": ["plain"]}], reject_surrogates=True))
+        self.assertTrue(script_router._is_valid_annotated_script_entries([{"speaker": "Nia"}]))
 
     def test_valid_and_missing_script_and_damaged_book_journal_preserve_contracts(self):
         # Missing script stays 404 on both routes.

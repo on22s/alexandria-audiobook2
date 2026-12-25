@@ -3856,11 +3856,21 @@ def _has_excessive_format_width(text):
     from string import Formatter
     try:
         for _, name, spec, _ in Formatter().parse(text):
-            if name is None or not spec:
+            if name is None:
                 continue
+            for match in _PREFLIGHT_FORMAT_WIDTH_RE.finditer(name):
+                raw = match.group(0)
+                digits = raw.lstrip("0")
+                if len(raw) > 100 or len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
+                    return True
+            if not spec:
+                continue
+            if "{" in spec or "}" in spec:
+                return True
             for match in _PREFLIGHT_FORMAT_WIDTH_RE.finditer(spec):
-                digits = match.group(0).lstrip("0")
-                if len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
+                raw = match.group(0)
+                digits = raw.lstrip("0")
+                if len(raw) > 100 or len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
                     return True
     except ValueError:
         return False
@@ -6399,9 +6409,12 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
     letter of its own.
     """
     if is_opener:
+        if index > 0 and text[index - 1] == "\uff08":
+            return kinds[index - 1] == "plain"
         right = index + 1
         while right < len(text) and (
             text[right] in _SKIP_INLINE_SPACES
+            or text[right] in "\n\r"
             or text[right] in _SKIP_PLAIN_PUNCTUATION
             or (text[right] in marks and text[right] != "\uff09")
             or unicodedata.category(text[right]) == "Nd"
@@ -6409,6 +6422,10 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
             right += 1
         if right < len(text) and unicodedata.category(text[right]) in _SKIP_LETTERS:
             return _get_skip_letter_script(text[right]) == expected_script
+        if right >= len(text) or text[right] != "\uff09":
+            return False
+        if not any(unicodedata.category(ch) == "Nd" for ch in text[index + 1:right]):
+            return False
         left = index - 1
         while left >= 0 and (
             text[left] in _SKIP_INLINE_SPACES
@@ -6423,7 +6440,7 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
             and _get_skip_letter_script(text[left]) == expected_script
         ):
             return True
-        if (left < 0 or text[left] in "\n\r") and right < len(text) and text[right] == "\uff09":
+        if left < 0 or text[left] in "\n\r":
             after = right + 1
             while after < len(text) and text[after] in _SKIP_INLINE_SPACES:
                 after += 1
@@ -6437,6 +6454,8 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
         after = text[index + 1]
         if unicodedata.category(after) in _SKIP_LETTERS and _get_skip_letter_script(after) != expected_script:
             return False
+    if text[index] == "\uff09" and index > 0 and text[index - 1] == "\uff09":
+        return kinds[index - 1] == "plain"
     left = index - 1
     while left >= 0 and (
         text[left] in _SKIP_INLINE_SPACES
@@ -6451,7 +6470,10 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
         left >= 0
         and text[left] in marks
         and text[left + 1] not in _SKIP_INLINE_SPACES
-        and (left < index - 1 or text[index] in _SKIP_JOINING_MARKS)
+        and (
+            text[index] in _SKIP_JOINING_MARKS
+            or any(ch == "\uff09" or unicodedata.category(ch) == "Nd" for ch in text[left + 1:index])
+        )
     ):
         return kinds[left] == "plain"
     if (
@@ -6460,7 +6482,12 @@ def _skip_punct_in_context(text, index, expected_script, kinds, marks, *, is_ope
         and _get_skip_letter_script(text[left]) == expected_script
     ):
         return True
-    if (left < 0 or text[left] in "\n\r") and text[index] == "\uff09" and index + 1 < len(text):
+    if (
+        (left < 0 or text[left] in "\n\r")
+        and text[index] == "\uff09"
+        and any(text[i] == "\uff08" and kinds[i] == "plain" for i in range(left + 1, index))
+        and index + 1 < len(text)
+    ):
         after = index + 1
         while after < len(text) and text[after] in _SKIP_INLINE_SPACES:
             after += 1
@@ -6490,7 +6517,8 @@ def _is_skip_cjk_one_as_dash(text, index):
             right < len(text) and text[right] in _SKIP_ASCII_PUNCTUATION):
         return True
     prev_is_letter = start_run > 0 and unicodedata.category(text[start_run - 1]) in _SKIP_LETTERS
-    next_is_letter = end_run + 1 < len(text) and unicodedata.category(text[end_run + 1]) in _SKIP_LETTERS
+    next_is_letter = end_run + 1 < len(text) and (
+        text[end_run + 1] == "\u3005" or unicodedata.category(text[end_run + 1]) in _SKIP_LETTERS)
     return not prev_is_letter and not next_is_letter
 
 

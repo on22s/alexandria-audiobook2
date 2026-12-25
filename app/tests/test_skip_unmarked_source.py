@@ -105,12 +105,16 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("ja_long_vowel_mark", "彼はコーヒーを飲んで、ドアー、窓を閉めた。"),
             ("ja_nfd_long_vowel_mark", unicodedata.normalize("NFD", "彼はビールを飲んだ。")),
             ("ja_iteration_mark", "人々は時々、空を見上げた。"),
+            ("ja_iteration_mark_after_one", "彼は笑った。一々気にするな。"),
+            ("zh_one_after_ellipsis", "他愣住了……一切都安静了。"),
+            ("zh_one_before_ellipsis", "这是第一……她笑了。"),
             ("ja_long_vowel_before_parens", "彼はコーヒー（2026）を飲んだ。"),
             ("zh_space_before_stop", "她推开木门 。她走了进去 。"),
             ("zh_stacked_marks", "门开了！？她走了进去！！！"),
             ("zh_double_excl", "她惊呆了！！"),
             ("zh_quest_excl", "真的吗？！"),
             ("zh_stop_inside_parens", "她走了进去（屋里很安静。）。"),
+            ("zh_nl_cjk_inside_parens", "她走了进去（\n屋里很安静。）"),
             ("zh_comma_after_closed_parens", "她走了进去（屋里很安静。），然后坐下。"),
             ("zh_stop_then_paren_digits", "她走了进去。（2026）"),
             ("zh_leading_paren_digits", "（2026）她走了进去。"),
@@ -138,6 +142,31 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
                 self.assertTrue(script._is_unmarked_skip_source(source), source)
                 self._assert_saved_and_published(*self._failed_segment(source), source)
                 self.doCleanups()
+        # Edges of the context rules, checked on the classifier itself.
+        for label, source in (
+            ("micro_unit_first_after_digit", "2\u00b5A was drawn."),
+            ("micro_unit_first_in_text", "\u00b5m is a small unit"),
+            ("micro_unit_after_one_letter_word", "Nia read a \u00b5m scale."),
+            ("double_one_first_ascii_stop", "一一对应."),
+            ("micro_unit_last", "Nia read 5 \u00b5m"),
+            ("year_line_one_space", "（2026） 她走了,"),
+            ("paren_comma_after_digit", "她走了。1（，她笑了。"),
+            ("paren_stop_after_stop", "她走了。.（。她笑了。"),
+            ("micro_and_ordinal_lines", "\u00b5m is small.\nBring the rope\nnúm.\u00ba 1"),
+            ("ordinal_abbreviation_first", "núm.\u00ba 1 is on the door"),
+            ("double_one_first", "一一对应。她笑了。"),
+            ("one_before_comma", "她数到一，又走了。"),
+            ("one_second_last", "她走了。一人"),
+            ("paren_before_letter_after_digit", "她在2026（那年）走了。"),
+            ("year_line_two_spaces", "（2026）\u3000 她走了。"),
+            ("iteration_before_paren", "人々（7）は笑った。"),
+            ("one_second_first", "她一"),
+            ("one_repeated_then_one", "一一她一人"),
+            ("ordinal_after_new_line_abbrev", "Vive no núm.\u00ba 1"),
+            ("ellipsis_only", "…"),
+        ):
+            with self.subTest(case=label, source=source):
+                self.assertTrue(script._is_unmarked_skip_source(source), source)
 
     def test_issue_3398_still_refuses_quoted_cjk_devanagari_and_greek_mu_in_latin(self):
         # Genuine paired quotes never collapse to a single NARRATOR row via unmarked Skip.
@@ -187,6 +216,17 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("cjk_fw_parens_digit_wrapping_latin_after_cjk", "她走了进去\uff081 Bring the rope 2\uff08她笑了。"),
             ("cjk_fw_parens_digits_after_latin", "她走了进去。 Nia\uff082026\uff09"),
             ("cjk_fw_parens_unclosed_after_latin", "她走了进去。 Nia\uff08"),
+            ("cjk_fw_parens_nl_open_open", "她走了进去\uff08\nBring the rope.\n\uff08她笑了。"),
+            ("cjk_fw_parens_nl_open_close", "她走了进去\uff08\nBring the rope.\n\uff09她笑了。"),
+            ("cjk_fw_parens_nl_close_close", "她走了进去\uff09\nBring the rope.\n\uff09她笑了。"),
+            ("cjk_fw_parens_empty_nl", "她走了进去\uff08\uff09\nBring the rope.\n\uff08\uff09她笑了。"),
+            ("cjk_fw_parens_orphan_leading_close", "\uff09她走了进去。"),
+            ("cjk_fw_parens_orphan_nl_close", "她走了进去。\n\uff09她笑了。"),
+            ("cjk_fw_parens_unclosed_eof", "她走了进去\uff08"),
+            ("cjk_fw_parens_unclosed_nl_latin", "她走了进去\uff08\nBring the rope."),
+            ("cjk_non_joining_ascii_bridge", "她说\u3002,.\u3001快走开\u3002,.\u3001他走了\u3002"),
+            ("cjk_comma_glued_before_latin_word", "她走了进去\uff0cBring the rope."),
+            ("cjk_one_spaced_dash", "他说 \u4e00 走开了。"),
             ("cjk_comma_newline_isolated_after_cjk", "她走了进去。\n\u3001 Bring the rope.\n\u3001"),
             ("cjk_comma_digit_wrapped_latin_after_cjk", "她走了进去。 1 \u3001 Bring the rope 2 \u3001"),
             ("ideographic_space_in_latin", "Nia called \u3000 Bring the rope."),
@@ -225,6 +265,9 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("micro_unit_a_word", "Nia called \u00b5a boy came. \u00b5a dog ran."),
             ("micro_unit_A_without_digit", "Nia called \u00b5A man came. \u00b5A woman left."),
             ("micro_unit_bar_min_without_digit", "Nia called \u00b5bar the door. \u00b5min later he left."),
+            ("micro_unit_A_after_devanagari_digit", "मीरा ने देखा। Alice \u0967 \u00b5A"),
+            ("micro_unit_A_after_fullwidth_digit", "她走了进去。 Alice \uff11 \u00b5A"),
+            ("micro_unit_A_after_devanagari_digit_latin", "It drew \u096b \u00b5A today."),
             ("micro_glued_after_latin_word", "Nia called\u00b5m Bring the rope\u00b5m."),
             ("micro_glued_after_nfd_latin_word", "Nia llamo\u0301\u00b5m Bring the rope."),
             ("micro_after_cjk_letter", "她\u00b5m走了。 Nia waited."),
@@ -239,6 +282,47 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
         self.assertFalse(script._is_skip_ordinal_in_context(".\u00aa 1", 1))
         self.assertFalse(script._is_skip_ordinal_in_context("她\u00aa", 1))
         self.assertFalse(script._is_skip_ordinal_in_context("她n\u00aa", 2))
+        # Edges of the context rules, checked on the classifier itself.
+        for label, source in (
+            ("micro_unit_first_digit_last", "\u00b5A reads 2"),
+            ("stop_first_then_one", "。一人走了"),
+            ("close_paren_after_ascii_first", ".）一人走了"),
+            ("close_paren_first_iteration", "）々ー"),
+            ("cjk_fw_parens_cr_open_open", "她走了进去\uff08\rBring the rope.\r\uff08她笑了。"),
+            ("cjk_fw_parens_unclosed_with_digits", "她走了进去\uff082026"),
+            ("open_paren_line_latin", "（\nBring the rope.\n1 "),
+            ("one_between_stops", "她一。一"),
+            ("year_last_line", "她走了॥\n（2026）"),
+            ("ordinal_glued_last", "Nia saw m\u00aaa"),
+            ("ordinal_after_new_line", "Nia read m\n\u00aa today."),
+            ("micro_last", "Nia read 5 \u00b5"),
+            ("micro_after_first_letter", "a\u00b5m is wrong."),
+            ("mark_before_micro_unit", "她走了。\u00b5m 她笑了。"),
+            ("stop_first_before_one", ".一她走了。"),
+            ("one_before_spaced_stop", "她一 .走了。"),
+            ("one_pair_last_after_space", "她走了 一一"),
+            ("empty_parens_after_digit", "她走了。2（）她笑了。"),
+            ("open_paren_last_after_line", "她走了。\n（"),
+            ("spaced_close_paren", "她走了。 ）她笑了。"),
+            ("close_paren_digit_on_new_line", "她走了。\n）2她笑了。"),
+            ("comma_first", "，她走了。"),
+            ("stop_first", "。她走了。"),
+            ("close_paren_line_before_latin", "她走了。\n）\u3000Nia left."),
+            ("digits_paren_after_ascii", "!\u3000（7） 她走了。"),
+            ("syllabics_final_141e", "ᐊᓪᓚ ᐞᐊᓪᓚᐞ"),
+            ("danda_in_cjk", "她走了।她笑了।"),
+            ("paren_iteration_only", "（々ー"),
+            ("non_joining_marks", "她走了。，。她笑了。"),
+            ("one_iteration_one", "一々一"),
+            ("one_letter_one_stop", "一她一."),
+            ("ordinal_abbreviation_glued", "It drewnúm.\u00ba: today"),
+            ("micro_before_ascii_letterless", "Nia ran. .\u00b5 Nia left."),
+            ("syllabics_final_142a", "ᐊᓪᓚ ᐪᐊᓪᓚᐪ"),
+            ("close_paren_line_end_space", "她走了\n）\u3000"),
+            ("year_line_ends", "她走了\n）"),
+        ):
+            with self.subTest(case=label, source=source):
+                self.assertFalse(script._is_unmarked_skip_source(source), source)
 
     def test_issue_3397_refuses_same_script_look_alike_letters_through_skip_route(self):
         refused_cases = (
@@ -267,11 +351,6 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
                 self.assertFalse(script._is_unmarked_skip_source(source), source)
                 self._assert_refused_unchanged(source)
                 self.doCleanups()
-        # Pin ordinal helper boundaries directly (M35, M36) independent of the script-run check.
-        self.assertFalse(script._is_skip_ordinal_in_context("\u00aa 1", 0))
-        self.assertFalse(script._is_skip_ordinal_in_context(".\u00aa 1", 1))
-        self.assertFalse(script._is_skip_ordinal_in_context("她\u00aa", 1))
-        self.assertFalse(script._is_skip_ordinal_in_context("她n\u00aa", 2))
         # Pin the structural " AFFIX " role guard independently of the Duployan script check (M26).
         self.assertTrue(script._is_excluded_skip_letter("\U0001bc70", "Lo", unicodedata.name("\U0001bc70")))
 

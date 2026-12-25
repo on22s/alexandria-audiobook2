@@ -111,6 +111,28 @@ class PromptBracePropertyTests(unittest.TestCase):
     def test_bounded_format_width_is_not_flagged_excessive(self, width):
         text = f"Pad {{chunk:>{width}}}\n{{chunk}}"
         self.assertFalse(script_router._has_excessive_format_width(text), text)
+        self.assertTrue(script_router._has_excessive_format_width("{chunk}\n{chunk:0}{chunk:>1001}"))
+        self.assertFalse(script_router._has_excessive_format_width("{chunk:>0001000}"))
+
+    @given(
+        align=st.sampled_from(("", "<", ">", "^")),
+        inner=st.sampled_from(("{chunk}", "{width}", "{0}")),
+    )
+    @example(align="", inner="{chunk}")
+    @example(align=">", inner="{chunk}")
+    def test_nested_braces_in_format_spec_are_flagged_excessive(self, align, inner):
+        text = f"Pad {{chunk:{align}{inner}}}\n{{chunk}}"
+        self.assertTrue(script_router._has_excessive_format_width(text), text)
+
+    @given(
+        zeros=st.integers(min_value=101, max_value=200),
+        index_num=st.integers(min_value=1001, max_value=10**20),
+    )
+    @example(zeros=101, index_num=10**19)
+    def test_long_zero_runs_and_large_field_indices_are_flagged_excessive(self, zeros, index_num):
+        zpad = "0" * zeros + "1"
+        self.assertTrue(script_router._has_excessive_format_width(f"Pad {{chunk:{zpad}}}\n{{chunk}}"))
+        self.assertTrue(script_router._has_excessive_format_width(f"Head {{chunk[{index_num}]}}\n{{chunk}}"))
 
 
 class ScriptCorruptPayloadPropertyTests(unittest.TestCase):
@@ -296,11 +318,26 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     @given(
         non_ascii_digit=st.sampled_from(("\u0967", "\uff11", "\u0661")),
         ordinal=st.sampled_from(("\u00aa", "\u00ba")),
+        digit_unit=st.sampled_from(("A", "Pa", "bar", "min")),
     )
-    @example(non_ascii_digit="\u0967", ordinal="\u00aa")
-    @example(non_ascii_digit="\uff11", ordinal="\u00aa")
-    def test_non_ascii_digits_before_ordinals_are_refused(self, non_ascii_digit, ordinal):
+    @example(non_ascii_digit="\u0967", ordinal="\u00aa", digit_unit="A")
+    @example(non_ascii_digit="\uff11", ordinal="\u00aa", digit_unit="A")
+    def test_non_ascii_digits_before_ordinals_and_micro_digit_units_are_refused(self, non_ascii_digit, ordinal, digit_unit):
         self.assertFalse(script_router._is_unmarked_skip_source(f"Alice {non_ascii_digit}{ordinal} waited."))
+        self.assertFalse(script_router._is_unmarked_skip_source(f"Alice {non_ascii_digit} \u00b5{digit_unit} waited."))
+
+    @given(
+        words=_LATIN_WORDS,
+        nl=st.sampled_from(("\n", "\r")),
+        pair=st.sampled_from((("\uff08", "\uff08"), ("\uff08", "\uff09"), ("\uff09", "\uff09"))),
+    )
+    @example(words=["Bring", "rope"], nl="\n", pair=("\uff08", "\uff08"))
+    @example(words=["Bring", "rope"], nl="\n", pair=("\uff08", "\uff09"))
+    @example(words=["Bring", "rope"], nl="\n", pair=("\uff09", "\uff09"))
+    def test_newline_wrapped_fullwidth_parens_around_latin_are_refused(self, words, nl, pair):
+        open_p, close_p = pair
+        text = f"她走了进去{open_p}{nl}{' '.join(words)}.{nl}{close_p}她笑了。"
+        self.assertFalse(script_router._is_unmarked_skip_source(text), text)
 
     @given(headstroke=_HEADSTROKES)
     @example(headstroke="\ua8fb")

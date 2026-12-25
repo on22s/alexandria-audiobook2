@@ -522,16 +522,38 @@ process.stdout.write(JSON.stringify(out));
                                "user_prompt": "Pad {chunk:999999999999} {\n{chunk}"}
         bad1_width_stray_close = {"name": "bad1-wc", "system_prompt": "S",
                                   "user_prompt": "Pad {chunk:999999999999} }\n{chunk}"}
+        bad1_nested_chunk = {"name": "bad1-nested", "system_prompt": "S",
+                             "user_prompt": "Pad {chunk:{chunk}}\n{chunk}"}
+        bad1_nested_gt = {"name": "bad1-nested-gt", "system_prompt": "S",
+                          "user_prompt": "Pad {chunk:>{chunk}}\n{chunk}"}
+        bad1_nested_unclosed = {"name": "bad1-nested-u", "system_prompt": "S",
+                                "user_prompt": "Pad {chunk:{chunk}} {\n{chunk}"}
         huge_digits = "9" * 4500
+        zero_padded_4500 = "0" * 4500 + "10"
+        idx20 = "9" * 20
+        good1_zpad_1000 = {"name": "good1-zpad-1000", "system_prompt": "S",
+                           "user_prompt": "Pad {chunk:00001000}\n{chunk}"}
         bad1_huge_width = {"name": "bad1-huge", "system_prompt": "S",
                            "user_prompt": f"Pad {{chunk:{huge_digits}}}\n{{chunk}}"}
+        bad1_zpad_width = {"name": "bad1-zpad", "system_prompt": "S",
+                           "user_prompt": f"Pad {{chunk:{zero_padded_4500}}}\n{{chunk}}"}
+        bad1_idx20 = {"name": "bad1-idx20", "system_prompt": "S",
+                      "user_prompt": f"Head {{chunk[{idx20}]}}\n{{chunk}}"}
         bad2 = {"name": "bad2", "variant": "default", "system_prompt": "S",
                 "user_prompt": 'Give {"speaker": "A"}\n{roster}\n{batch}'}
         bad2_huge_width = {"name": "bad2-huge", "variant": "default", "system_prompt": "S",
                            "user_prompt": f"Pad {{roster:{huge_digits}}}\n{{batch}}"}
+        bad2_zpad_width = {"name": "bad2-zpad", "variant": "default", "system_prompt": "S",
+                           "user_prompt": f"Pad {{roster:{zero_padded_4500}}}\n{{batch}}"}
+        bad2_idx20 = {"name": "bad2-idx20", "variant": "default", "system_prompt": "S",
+                      "user_prompt": f"Head {{roster[{idx20}]}}\n{{batch}}"}
         bad3 = {"name": "bad3", "system_prompt": "S", "user_prompt": 'Give {"n": 1}\n{batch}'}
         bad3_huge_width = {"name": "bad3-huge", "system_prompt": "S",
                            "user_prompt": f"Pad {{batch:{huge_digits}}}\n{{batch}}"}
+        bad3_zpad_width = {"name": "bad3-zpad", "system_prompt": "S",
+                           "user_prompt": f"Pad {{batch:{zero_padded_4500}}}\n{{batch}}"}
+        bad3_idx20 = {"name": "bad3-idx20", "system_prompt": "S",
+                      "user_prompt": f"Head {{batch[{idx20}]}}\n{{batch}}"}
         good3 = {"name": "good3", "system_prompt": "S", "user_prompt": 'Give {{"n": 1}}\n{batch}'}
 
         app = FastAPI()
@@ -543,8 +565,10 @@ process.stdout.write(JSON.stringify(out));
             cfg_path = root / "config.json"
             clear_file = root / "clear.txt"
             broken_file = root / "broken.txt"
+            digits_file = root / "digits.txt"
             clear_file.write_text(clear_quotes, encoding="utf-8")
             broken_file.write_text(broken_quotes, encoding="utf-8")
+            digits_file.write_text("999999999999", encoding="utf-8")
 
             def post_preflight(seg, source_file, prompts_extra, prompt_presets=None, *,
                                output_action="write", preflight_side_effect=None, gen_extra=None):
@@ -624,6 +648,26 @@ process.stdout.write(JSON.stringify(out));
                  {"attribution_preset": "bad2-huge"}, [bad2_huge_width], "Step 2", "bad2-huge", "{roster}, {batch}"),
                 ("step3_quotes_4500_digit_width_guard", "quotes", clear_file,
                  {"pass3_preset": "bad3-huge", "pass3_prompt_presets": [bad3_huge_width]}, [], "Step 3", "bad3-huge", "{batch}"),
+                ("step1_auto_digits_nested_width", "auto", digits_file,
+                 {"pass1_preset": "bad1-nested", "pass1_prompt_presets": [bad1_nested_chunk]}, [], "Step 1", "bad1-nested", "{chunk}"),
+                ("step1_auto_digits_nested_width_unclosed", "auto", digits_file,
+                 {"pass1_preset": "bad1-nested-u", "pass1_prompt_presets": [bad1_nested_unclosed]}, [], "Step 1", "bad1-nested-u", "{chunk}"),
+                ("step1_auto_broken_nested_gt_chunk", "auto", broken_file,
+                 {"pass1_preset": "bad1-nested-gt", "pass1_prompt_presets": [bad1_nested_gt]}, [], "Step 1", "bad1-nested-gt", "{chunk}"),
+                ("step1_llm_4500_leading_zero_width", "llm", clear_file,
+                 {"pass1_preset": "bad1-zpad", "pass1_prompt_presets": [bad1_zpad_width]}, [], "Step 1", "bad1-zpad", "{chunk}"),
+                ("step2_quotes_4500_leading_zero_width", "quotes", clear_file,
+                 {"attribution_preset": "bad2-zpad"}, [bad2_zpad_width], "Step 2", "bad2-zpad", "{roster}, {batch}"),
+                ("step3_quotes_4500_leading_zero_width", "quotes", clear_file,
+                 {"pass3_preset": "bad3-zpad", "pass3_prompt_presets": [bad3_zpad_width]}, [], "Step 3", "bad3-zpad", "{batch}"),
+                ("step1_llm_20_digit_index", "llm", clear_file,
+                 {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, [], "Step 1", "bad1-idx20", "{chunk}"),
+                ("step2_quotes_20_digit_index", "quotes", clear_file,
+                 {"attribution_preset": "bad2-idx20"}, [bad2_idx20], "Step 2", "bad2-idx20", "{roster}, {batch}"),
+                ("step3_quotes_20_digit_index", "quotes", clear_file,
+                 {"pass3_preset": "bad3-idx20", "pass3_prompt_presets": [bad3_idx20]}, [], "Step 3", "bad3-idx20", "{batch}"),
+                ("step1_auto_broken_20_digit_index", "auto", broken_file,
+                 {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, [], "Step 1", "bad1-idx20", "{chunk}"),
             )
             for label, seg, src, p_extra, p_presets, step_name, preset_name, allowed in refusal_cases:
                 with self.subTest(case=label):
@@ -637,6 +681,7 @@ process.stdout.write(JSON.stringify(out));
                     )
                     self.assertIn("{{", body["detail"])
                     self.assertIn("}}", body["detail"])
+                    self.assertNotIn("Chapter 1", body["detail"])
 
             compact_resp = post_preflight(
                 "llm", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]},
@@ -651,7 +696,11 @@ process.stdout.write(JSON.stringify(out));
                 ("auto_clear_unused_width_step1", "auto", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
                 ("auto_clear_unused_width_1001_step1", "auto", clear_file, {"pass1_preset": "bad1-1001", "pass1_prompt_presets": [bad1_width_1001]}, "write"),
                 ("auto_clear_unused_4500_width_step1", "auto", clear_file, {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, "write"),
+                ("auto_clear_unused_nested_step1", "auto", clear_file, {"pass1_preset": "bad1-nested", "pass1_prompt_presets": [bad1_nested_chunk]}, "write"),
+                ("auto_clear_unused_4500_zero_padded_step1", "auto", clear_file, {"pass1_preset": "bad1-zpad", "pass1_prompt_presets": [bad1_zpad_width]}, "write"),
+                ("auto_clear_unused_20_digit_index_step1", "auto", clear_file, {"pass1_preset": "bad1-idx20", "pass1_prompt_presets": [bad1_idx20]}, "write"),
                 ("auto_broken_width_1000", "auto", broken_file, {"pass1_preset": "good1-1000", "pass1_prompt_presets": [good1_width_1000]}, "write"),
+                ("auto_broken_zero_padded_width_1000", "auto", broken_file, {"pass1_preset": "good1-zpad-1000", "pass1_prompt_presets": [good1_zpad_1000]}, "write"),
                 ("quotes_unused_width_step1", "quotes", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
                 ("all_skipped_with_broken_step3", "quotes", clear_file, {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, "skip"),
             ):
