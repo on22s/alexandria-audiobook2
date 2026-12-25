@@ -1,17 +1,24 @@
 """Native naming transactions: complete artifacts, hard exits and failure admission."""
 import contextlib
+import errno
+import hashlib
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import tracemalloc
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import adapter_naming_transaction as naming_tx
 from adapter_publication import (NAMING_PUBLICATION_JOURNAL, CLI_PUBLICATION_JOURNAL,
                                  get_adapter_checkpoint_generation_journal)
 from validation_reporting import get_text_fingerprint
@@ -416,3 +423,792 @@ class NamingTransactionTests(unittest.TestCase):
             self.assertTrue((models/'manifest.json.bak').is_file())
             self.assertEqual(3,len(json.loads((models/'manifest.json').read_text())))
             self.assert_clean(models)
+
+
+def _run_without_fifo_hang(action, fifo_path, timeout=2.0):
+    outcome = {}
+
+    def worker():
+        try:
+            outcome["value"] = action()
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            outcome["exc"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+    if thread.is_alive():
+        try:
+            unblock_fd = os.open(fifo_path, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(unblock_fd)
+        except OSError:
+            pass
+        thread.join(timeout=1.0)
+        return True, outcome
+    return False, outcome
+
+
+def _make_deep_nested_list(depth, leaf=0):
+    current = leaf
+    for _ in range(depth):
+        current = [current]
+    return current
+
+
+def _make_deep_json_text(depth):
+    return ("[" * depth) + "0" + ("]" * depth)
+
+
+class NamingTransactionSafetyTests(unittest.TestCase):
+    """Regression tests for #4181: bounded no-follow reads, depth safety, and allow_nan=False."""
+
+    def _setup_models(self, root, *, with_backup=True, with_aliases=False):
+        models = root / "models"
+        models.mkdir()
+        write_test_adapter(models / "a1", value=1)
+        write_test_adapter(models / "other", value=2)
+        manifest = models / "manifest.json"
+        rows = [{"id": "a1", "loss": 0.5}, {"id": "other", "loss": 0.2}]
+        manifest.write_text(json.dumps(rows), encoding="utf-8")
+        if with_backup:
+            (models / "manifest.json.bak").write_bytes(b"original-backup\n")
+        if with_aliases:
+            (models / naming_tx.ADAPTER_ID_ALIASES_FILE).write_text(
+                json.dumps({"version": 1, "aliases": {"legacy_a1": "a1"}}),
+                encoding="utf-8",
+            )
+        return models, manifest
+
+    def _write_pending_recovery(self, models, manifest, *, phase="collect", with_history=False):
+        workspace = models / ".naming-abc"
+        (workspace / "adapters").mkdir(parents=True)
+        manifest_bytes = manifest.read_bytes()
+        backup_path = models / "manifest.json.bak"
+        backup_bytes = backup_path.read_bytes() if backup_path.exists() else b""
+        (workspace / "manifest.before").write_bytes(manifest_bytes)
+        (workspace / "backup.before").write_bytes(backup_bytes)
+        if with_history:
+            (models / "manifest.json.bak.naming-abc").write_bytes(backup_bytes)
+        journal = {
+            "version": 1,
+            "phase": phase,
+            "workspace": ".naming-abc",
+            "manifest_path": os.path.abspath(str(manifest)),
+            "pairs": [{
+                "old": "a1",
+                "new": "a2",
+                "sha256": naming_tx.get_adapter_bundle_sha256(str(models / "a1")),
+            }],
+            "manifest": {
+                "present": True,
+                "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                "mode": stat.S_IMODE(manifest.stat().st_mode),
+            },
+            "backup": {
+                "present": backup_path.exists(),
+                "sha256": hashlib.sha256(backup_bytes).hexdigest(),
+                "mode": stat.S_IMODE(backup_path.stat().st_mode) if backup_path.exists() else None,
+            },
+        }
+        journal_path = models / NAMING_PUBLICATION_JOURNAL
+        journal_path.write_text(json.dumps(journal), encoding="utf-8")
+        return workspace, journal_path, journal
+
+    def test_journal_symlink_dangling_symlink_directory_and_fifo_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, manifest = self._setup_models(root)
+            journal_path = models / NAMING_PUBLICATION_JOURNAL
+
+            # Directory at journal path.
+            journal_path.mkdir()
+            with self.assertRaises(ValueError):
+                recover_adapter_naming_locked(str(models), str(manifest))
+            journal_path.rmdir()
+
+            # Symlink to external valid journal AND symlink to external deep JSON AND dangling symlink.
+            if can_symlink():
+                ws, _, valid_journal = self._write_pending_recovery(models, manifest)
+                external_valid = root / "outside_valid_journal.json"
+                external_valid.write_text(json.dumps(valid_journal), encoding="utf-8")
+                journal_path.unlink()
+                journal_path.symlink_to(external_valid)
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+                journal_path.unlink()
+
+                external_deep = root / "outside_deep_journal.json"
+                external_deep.write_text(_make_deep_json_text(1500), encoding="utf-8")
+                journal_path.symlink_to(external_deep)
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+                journal_path.unlink()
+
+                journal_path.symlink_to(root / "missing_journal.json")
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+                journal_path.unlink()
+                shutil.rmtree(ws)
+
+            # Real POSIX FIFO at journal path must never hang.
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(journal_path)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: recover_adapter_naming_locked(str(models), str(manifest)),
+                    journal_path,
+                )
+                self.assertFalse(hung, "recover_adapter_naming_locked hung on FIFO journal")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+                journal_path.unlink()
+
+            # Simulated FIFO mode at lstat covers non-POSIX platforms too.
+            journal_path.write_text("{}", encoding="utf-8")
+            real_lstat = naming_tx.os.lstat
+            fifo_info = os.stat_result((stat.S_IFIFO | 0o600,) + tuple(journal_path.lstat())[1:])
+            with patch.object(
+                naming_tx.os, "lstat",
+                side_effect=lambda p, *a, **kw: fifo_info if Path(p) == journal_path else real_lstat(p, *a, **kw),
+            ):
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+
+    def test_snapshot_and_history_symlinks_directories_and_fifos_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, manifest = self._setup_models(root)
+            workspace, _journal_path, journal = self._write_pending_recovery(models, manifest, with_history=True)
+            manifest_before = workspace / "manifest.before"
+            history_path = models / "manifest.json.bak.naming-abc"
+
+            # Snapshot directory and history directory.
+            saved_snap = manifest_before.read_bytes()
+            manifest_before.unlink()
+            manifest_before.mkdir()
+            with self.assertRaises(ValueError):
+                naming_tx._get_snapshot(str(workspace), journal, "manifest")
+            manifest_before.rmdir()
+            manifest_before.write_bytes(saved_snap)
+
+            saved_hist = history_path.read_bytes()
+            history_path.unlink()
+            history_path.mkdir()
+            with self.assertRaises(ValueError):
+                recover_adapter_naming_locked(str(models), str(manifest))
+            history_path.rmdir()
+            history_path.write_bytes(saved_hist)
+
+            if can_symlink():
+                outside = root / "outside_snapshot.bin"
+                outside.write_bytes(saved_snap)
+                manifest_before.unlink()
+                manifest_before.symlink_to(outside)
+                with self.assertRaises(ValueError):
+                    naming_tx._get_snapshot(str(workspace), journal, "manifest")
+                manifest_before.unlink()
+                manifest_before.write_bytes(saved_snap)
+
+                outside_hist = root / "outside_history.bin"
+                outside_hist.write_bytes(saved_hist)
+                history_path.unlink()
+                history_path.symlink_to(outside_hist)
+                with self.assertRaises(ValueError):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+                history_path.unlink()
+                history_path.write_bytes(saved_hist)
+
+            if hasattr(os, "mkfifo"):
+                manifest_before.unlink()
+                os.mkfifo(manifest_before)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: naming_tx._get_snapshot(str(workspace), journal, "manifest"),
+                    manifest_before,
+                )
+                self.assertFalse(hung, "_get_snapshot hung on FIFO snapshot")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+                manifest_before.unlink()
+                manifest_before.write_bytes(saved_snap)
+
+                history_path.unlink()
+                os.mkfifo(history_path)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: recover_adapter_naming_locked(str(models), str(manifest)),
+                    history_path,
+                )
+                self.assertFalse(hung, "recover_adapter_naming_locked hung on FIFO history")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+                history_path.unlink()
+                history_path.write_bytes(saved_hist)
+
+    def test_apply_metadata_targets_refuse_symlinks_and_fifos_before_creating_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for target_name in ("manifest.json", "manifest.json.bak", naming_tx.ADAPTER_ID_ALIASES_FILE):
+                with self.subTest(kind="fifo", target_name=target_name):
+                    sub = root / f"fifo_{target_name}"
+                    sub.mkdir()
+                    models, manifest = self._setup_models(sub, with_backup=True, with_aliases=True)
+                    target = models / target_name
+                    if hasattr(os, "mkfifo"):
+                        target.unlink()
+                        os.mkfifo(target)
+                        hung, outcome = _run_without_fifo_hang(
+                            lambda m=models, mf=manifest: _apply_adapter_changes_locked(
+                                str(m), str(mf),
+                                [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                                [{"old": "a1", "new": "a2"}],
+                                alias_registry={"version": 1, "aliases": {"a1": "a2"}},
+                            ),
+                            target,
+                        )
+                        self.assertFalse(hung, f"_apply_adapter_changes_locked hung on FIFO {target_name}")
+                        self.assertIsInstance(outcome.get("exc"), ValueError)
+                        self.assertEqual([], list(models.glob(".naming-*")))
+                        self.assertTrue((models / "a1").is_dir())
+                        self.assertFalse((models / "a2").exists())
+
+                if can_symlink():
+                    with self.subTest(kind="symlink", target_name=target_name):
+                        sub = root / f"sym_{target_name}"
+                        sub.mkdir()
+                        models, manifest = self._setup_models(sub, with_backup=True, with_aliases=True)
+                        target = models / target_name
+                        outside = sub / "outside_secret"
+                        outside.write_bytes(target.read_bytes())
+                        target.unlink()
+                        target.symlink_to(outside)
+                        with self.assertRaises(ValueError):
+                            _apply_adapter_changes_locked(
+                                str(models), str(manifest),
+                                [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                                [{"old": "a1", "new": "a2"}],
+                                alias_registry={"version": 1, "aliases": {"a1": "a2"}},
+                            )
+                        self.assertEqual([], list(models.glob(".naming-*")))
+                        self.assertTrue((models / "a1").is_dir())
+
+            # apply_adapter_naming_locked also refuses FIFO/symlinked manifest.json and aliases.
+            if hasattr(os, "mkfifo"):
+                sub = root / "public_fifo"
+                sub.mkdir()
+                models, manifest = self._setup_models(sub, with_aliases=True)
+                manifest.unlink()
+                os.mkfifo(manifest)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: apply_adapter_naming_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    ),
+                    manifest,
+                )
+                self.assertFalse(hung, "apply_adapter_naming_locked hung on FIFO manifest")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+
+                sub_alias = root / "public_alias_fifo"
+                sub_alias.mkdir()
+                models_a, manifest_a = self._setup_models(sub_alias, with_aliases=True)
+                alias_file = models_a / naming_tx.ADAPTER_ID_ALIASES_FILE
+                alias_file.unlink()
+                os.mkfifo(alias_file)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: apply_adapter_naming_locked(
+                        str(models_a), str(manifest_a),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    ),
+                    alias_file,
+                )
+                self.assertFalse(hung, "apply_adapter_naming_locked hung on FIFO alias registry")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+
+            # Oversized or non-finite adapter_id_aliases.json (with small valid manifest) and
+            # FIFO root manifest when using a separate manifest path must be refused.
+            sub_deep_alias = root / "public_alias_deep"
+            sub_deep_alias.mkdir()
+            models_d, manifest_d = self._setup_models(sub_deep_alias, with_aliases=True)
+            alias_deep = models_d / naming_tx.ADAPTER_ID_ALIASES_FILE
+            alias_deep.write_text('{"version": 1, "aliases": {}, "pad": "' + ("x" * 200) + '"}', encoding="utf-8")
+            cap = manifest_d.stat().st_size + 20
+            with patch.object(naming_tx, "MAX_NAMING_METADATA_BYTES", cap):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    apply_adapter_naming_locked(
+                        str(models_d), str(manifest_d),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    )
+            alias_deep.write_text('{"version": 1, "aliases": {}, "extra": NaN}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                apply_adapter_naming_locked(
+                    str(models_d), str(manifest_d),
+                    [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                    [("a1", "a2")],
+                )
+
+    def test_windows_reparse_points_open_flags_errnos_and_fd_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "journal.json"
+            target.write_bytes(b'{"ok": true}')
+            real_stat = target.lstat()
+            real_open = naming_tx.os.open
+            real_close = naming_tx.os.close
+            real_fstat = naming_tx.os.fstat
+
+            # Verify O_RDONLY + O_BINARY/O_NOFOLLOW/O_NONBLOCK (including simulated Windows O_BINARY)
+            # are passed to os.open.
+            seen_flags = []
+            def capture_open(path, flags, *args, **kwargs):
+                if Path(path) == target:
+                    seen_flags.append(flags)
+                return real_open(path, flags, *args, **kwargs)
+            with patch.object(naming_tx.os, "open", side_effect=capture_open):
+                data, _info = naming_tx._read_regular_file_bytes(
+                    str(target), max_bytes=1024, label="journal"
+                )
+            self.assertEqual(b'{"ok": true}', data)
+            self.assertEqual(1, len(seen_flags))
+            expected_mask = (
+                os.O_RDONLY
+                | getattr(os, "O_BINARY", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0)
+            )
+            self.assertEqual(expected_mask, seen_flags[0] & expected_mask)
+
+            # Simulated Windows O_BINARY flag must be forwarded to os.open.
+            win_flags = []
+            def capture_win_open(path, flags, *args, **kwargs):
+                win_flags.append(flags)
+                return real_open(path, flags & ~0x8000, *args, **kwargs)
+            with patch.object(naming_tx.os, "O_BINARY", 0x8000, create=True), \
+                 patch.object(naming_tx.os, "open", side_effect=capture_win_open):
+                naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+            self.assertEqual(1, len(win_flags))
+            self.assertTrue(win_flags[0] & 0x8000)
+
+            # Direct _is_reparse_or_link check for S_ISLNK and pre-open refusal on non-regular/oversized lstat.
+            self.assertTrue(naming_tx._is_reparse_or_link(SimpleNamespace(st_mode=stat.S_IFLNK | 0o777)))
+            self.assertFalse(naming_tx._is_reparse_or_link(SimpleNamespace(st_mode=stat.S_IFREG | 0o644)))
+            fifo_lstat = os.stat_result((stat.S_IFIFO | 0o600,) + tuple(real_stat)[1:])
+            with patch.object(naming_tx.os, "lstat", return_value=fifo_lstat), \
+                 patch.object(naming_tx.os, "open", side_effect=AssertionError("must not open non-regular lstat")):
+                with self.assertRaises(ValueError):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+            with patch.object(naming_tx.os, "open", side_effect=AssertionError("must not open oversized lstat")):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=len(b'{"ok": true}') - 1, label="journal")
+
+            # Short read vs opened.st_size (e.g. pseudo-file or concurrent truncation with unchanged stat) is refused.
+            short_stat = SimpleNamespace(
+                st_mode=real_stat.st_mode, st_dev=real_stat.st_dev, st_ino=real_stat.st_ino,
+                st_size=real_stat.st_size + 5, st_mtime_ns=real_stat.st_mtime_ns,
+                st_ctime_ns=real_stat.st_ctime_ns, st_file_attributes=0x20, st_reparse_tag=0,
+            )
+            with patch.object(naming_tx.os, "lstat", return_value=short_stat), \
+                 patch.object(naming_tx.os, "fstat", return_value=short_stat):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+            # Windows FILE_ATTRIBUTE_REPARSE_POINT (0x400) and name-surrogate reparse tag (0xA000000C)
+            # are refused at lstat, pre-read fstat, and post-read fstat.
+            reparse_attr_stat = SimpleNamespace(
+                st_mode=real_stat.st_mode, st_dev=real_stat.st_dev, st_ino=real_stat.st_ino,
+                st_size=real_stat.st_size, st_mtime_ns=real_stat.st_mtime_ns,
+                st_ctime_ns=real_stat.st_ctime_ns, st_file_attributes=0x400, st_reparse_tag=0,
+            )
+            reparse_tag_stat = SimpleNamespace(
+                st_mode=real_stat.st_mode, st_dev=real_stat.st_dev, st_ino=real_stat.st_ino,
+                st_size=real_stat.st_size, st_mtime_ns=real_stat.st_mtime_ns,
+                st_ctime_ns=real_stat.st_ctime_ns, st_file_attributes=0x20, st_reparse_tag=0xA000000C,
+            )
+            for label, bad_stat in (("file_attr_reparse", reparse_attr_stat), ("surrogate_tag", reparse_tag_stat)):
+                with self.subTest(phase="lstat", label=label), \
+                     patch.object(naming_tx.os, "lstat", return_value=bad_stat):
+                    with self.assertRaises(ValueError):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+                    with self.assertRaises(ValueError):
+                        naming_tx._ensure_absent_or_regular_file(str(target), "unsafe target")
+
+                with self.subTest(phase="fstat_open", label=label), \
+                     patch.object(naming_tx.os, "fstat", return_value=bad_stat):
+                    with self.assertRaises(ValueError):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+                calls = {"n": 0}
+                def second_fstat_reparse(fd, bad=bad_stat, counter=calls):
+                    counter["n"] += 1
+                    return bad if counter["n"] >= 2 else real_fstat(fd)
+                with self.subTest(phase="fstat_after", label=label), \
+                     patch.object(naming_tx.os, "fstat", side_effect=second_fstat_reparse):
+                    with self.assertRaises(ValueError):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+            # os.open non-regular errnos and ENOENT race become ValueError.
+            for err_no in (
+                errno.ELOOP,
+                errno.EISDIR,
+                getattr(errno, "EMLINK", errno.ELOOP),
+                getattr(errno, "ENXIO", errno.ELOOP),
+                errno.ENOENT,
+            ):
+                with self.subTest(open_errno=err_no), \
+                     patch.object(naming_tx.os, "open", side_effect=OSError(err_no, os.strerror(err_no))):
+                    with self.assertRaises(ValueError):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+            # Descriptor is closed cleanly if fstat/S_ISREG/fdopen fails.
+            fifo_fstat = os.stat_result((stat.S_IFIFO | 0o600,) + tuple(real_stat)[1:])
+            for mode in ("fstat_fifo", "fdopen_error"):
+                opened_fds, closed_fds = [], []
+                def track_open(path, *args, opened=opened_fds, **kwargs):
+                    fd = real_open(path, *args, **kwargs)
+                    opened.append(fd)
+                    return fd
+                def track_close(fd, closed=closed_fds):
+                    closed.append(fd)
+                    return real_close(fd)
+                with self.subTest(cleanup_mode=mode), \
+                     patch.object(naming_tx.os, "open", side_effect=track_open), \
+                     patch.object(naming_tx.os, "close", side_effect=track_close):
+                    if mode == "fstat_fifo":
+                        with patch.object(naming_tx.os, "fstat", return_value=fifo_fstat):
+                            with self.assertRaises(ValueError):
+                                naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+                    else:
+                        with patch.object(naming_tx.os, "fdopen", side_effect=RuntimeError("fdopen failed")):
+                            with self.assertRaises(RuntimeError):
+                                naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+                self.assertEqual(1, len(opened_fds))
+                self.assertEqual(opened_fds, closed_fds)
+
+    def test_file_identity_allows_equal_zero_inode_and_rejects_device_or_inode_mismatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "cloud_file.json"
+            payload = b'{"cloud": true}'
+            target.write_bytes(payload)
+            base_stat = target.lstat()
+
+            def make_stat(*, st_dev, st_ino, st_size=None, st_mtime_ns=None, st_ctime_ns=None):
+                return SimpleNamespace(
+                    st_mode=base_stat.st_mode,
+                    st_dev=st_dev,
+                    st_ino=st_ino,
+                    st_size=base_stat.st_size if st_size is None else st_size,
+                    st_mtime_ns=base_stat.st_mtime_ns if st_mtime_ns is None else st_mtime_ns,
+                    st_ctime_ns=base_stat.st_ctime_ns if st_ctime_ns is None else st_ctime_ns,
+                    st_file_attributes=0x20,
+                    st_reparse_tag=0,
+                )
+
+            # Equal st_ino == 0 on matching st_dev (Windows cloud/WebDAV/Sync Center drives) MUST SUCCEED!
+            for dev in (7, 0):
+                same_zero = make_stat(st_dev=dev, st_ino=0)
+                with self.subTest(allowed_zero_ino_dev=dev), \
+                     patch.object(naming_tx.os, "lstat", return_value=same_zero), \
+                     patch.object(naming_tx.os, "fstat", return_value=same_zero):
+                    data, opened = naming_tx._read_regular_file_bytes(
+                        str(target), max_bytes=1024, label="journal"
+                    )
+                self.assertEqual(payload, data)
+                self.assertEqual((dev, 0), (opened.st_dev, opened.st_ino))
+
+            # Mismatched st_dev (even when both st_ino == 0), mixed zero/non-zero st_ino,
+            # mismatched non-zero st_ino, and metadata drift on st_ino == 0 MUST FAIL!
+            mismatch_cases = [
+                ("mismatched_dev_both_zero_ino", make_stat(st_dev=7, st_ino=0), make_stat(st_dev=8, st_ino=0)),
+                ("mixed_zero_to_nonzero_ino", make_stat(st_dev=7, st_ino=0), make_stat(st_dev=7, st_ino=42)),
+                ("mixed_nonzero_to_zero_ino", make_stat(st_dev=7, st_ino=42), make_stat(st_dev=7, st_ino=0)),
+                ("mismatched_nonzero_ino", make_stat(st_dev=7, st_ino=42), make_stat(st_dev=7, st_ino=43)),
+                ("zero_ino_mtime_changed", make_stat(st_dev=7, st_ino=0), make_stat(st_dev=7, st_ino=0, st_mtime_ns=base_stat.st_mtime_ns + 1)),
+                ("zero_ino_ctime_changed", make_stat(st_dev=7, st_ino=0), make_stat(st_dev=7, st_ino=0, st_ctime_ns=base_stat.st_ctime_ns + 1)),
+                ("zero_ino_size_changed", make_stat(st_dev=7, st_ino=0), make_stat(st_dev=7, st_ino=0, st_size=base_stat.st_size + 1)),
+            ]
+            for name, before_st, opened_st in mismatch_cases:
+                with self.subTest(stage="open", case=name), \
+                     patch.object(naming_tx.os, "lstat", return_value=before_st), \
+                     patch.object(naming_tx.os, "fstat", return_value=opened_st):
+                    with self.assertRaisesRegex(ValueError, "changed while opening"):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+                # Also reject identity change between pre-read fstat and post-read fstat.
+                with self.subTest(stage="after_read", case=name), \
+                     patch.object(naming_tx.os, "lstat", return_value=before_st), \
+                     patch.object(naming_tx.os, "fstat", side_effect=[before_st, opened_st]):
+                    with self.assertRaisesRegex(ValueError, "changed while reading"):
+                        naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+            # Simulated Windows fallback (no os.O_NOFOLLOW): post-read lstat swap is refused.
+            reparse_after = SimpleNamespace(
+                st_mode=base_stat.st_mode, st_dev=base_stat.st_dev, st_ino=base_stat.st_ino,
+                st_size=base_stat.st_size, st_mtime_ns=base_stat.st_mtime_ns,
+                st_ctime_ns=base_stat.st_ctime_ns, st_file_attributes=0x400, st_reparse_tag=0,
+            )
+            lstat_seq = iter([base_stat, reparse_after])
+            fake_os = SimpleNamespace(
+                O_RDONLY=os.O_RDONLY,
+                O_BINARY=getattr(os, "O_BINARY", 0),
+                O_NONBLOCK=getattr(os, "O_NONBLOCK", 0),
+                O_CLOEXEC=getattr(os, "O_CLOEXEC", 0),
+                lstat=lambda _p: next(lstat_seq),
+                open=os.open,
+                fstat=os.fstat,
+                fdopen=os.fdopen,
+                close=os.close,
+            )
+            with patch.object(naming_tx, "os", fake_os):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=1024, label="journal")
+
+    def test_bounded_byte_cap_enforced_at_lstat_fstat_and_stream_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "bounded.bin"
+            target.write_bytes(b"x" * 100)
+
+            # Exact limit passes; limit + 1 fails at lstat.
+            data, _ = naming_tx._read_regular_file_bytes(str(target), max_bytes=100, label="journal")
+            self.assertEqual(100, len(data))
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                naming_tx._read_regular_file_bytes(str(target), max_bytes=99, label="journal")
+
+            # File growing between lstat and fstat fails at fstat.
+            real_stat = target.lstat()
+            small_before = SimpleNamespace(
+                st_mode=real_stat.st_mode, st_dev=real_stat.st_dev, st_ino=real_stat.st_ino,
+                st_size=50, st_mtime_ns=real_stat.st_mtime_ns, st_ctime_ns=real_stat.st_ctime_ns,
+            )
+            with patch.object(naming_tx.os, "lstat", return_value=small_before):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=99, label="journal")
+
+            # File whose stat lies about st_size (claims 50, streams 100) fails during bounded read.
+            with patch.object(naming_tx.os, "lstat", return_value=small_before), \
+                 patch.object(naming_tx.os, "fstat", return_value=small_before):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    naming_tx._read_regular_file_bytes(str(target), max_bytes=99, label="journal")
+
+            # Journal and snapshot recovery honor configured byte caps too.
+            models, manifest = self._setup_models(root)
+            workspace, journal_path, journal = self._write_pending_recovery(models, manifest)
+            with patch.object(naming_tx, "MAX_NAMING_JOURNAL_BYTES", journal_path.stat().st_size - 1):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    recover_adapter_naming_locked(str(models), str(manifest))
+            snap_size = (workspace / "manifest.before").stat().st_size
+            with patch.object(naming_tx, "MAX_NAMING_METADATA_BYTES", snap_size - 1):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    naming_tx._get_snapshot(str(workspace), journal, "manifest")
+
+    def test_depth_bounds_recursion_safety_escaped_strings_and_constant_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, manifest = self._setup_models(root)
+            journal_path = models / NAMING_PUBLICATION_JOURNAL
+
+            # Depth-1500 journal raises ValueError (never RecursionError) on both Py 3.10 and Py 3.14.
+            journal_path.write_text(_make_deep_json_text(1500), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                recover_adapter_naming_locked(str(models), str(manifest))
+
+            # Exact boundary: depth 64 succeeds, depth 65 fails identically across Pythons.
+            ok_raw = _make_deep_json_text(naming_tx.MAX_NAMING_JSON_DEPTH).encode("utf-8")
+            too_deep_raw = _make_deep_json_text(naming_tx.MAX_NAMING_JSON_DEPTH + 1).encode("utf-8")
+            parsed_64 = naming_tx._load_strict_json_bytes(
+                ok_raw, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+            )
+            self.assertIsInstance(parsed_64, list)
+            with self.assertRaisesRegex(ValueError, "maximum nesting depth"):
+                naming_tx._load_strict_json_bytes(
+                    too_deep_raw, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+                )
+
+            # Strings containing many brackets and escaped quotes/backslashes parse accurately.
+            tricky = json.dumps({
+                "brackets_in_str": "[" * 400 + "{" * 400,
+                "escaped_quotes": '\\"' * 50,
+                "even_slashes_before_quote": "\\\\",
+                "odd_slashes_quote": '\\"[[[[[[[[[[',
+            }).encode("utf-8")
+            decoded = naming_tx._load_strict_json_bytes(
+                tricky, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+            )
+            self.assertEqual(800, len(decoded["brackets_in_str"]))
+
+            # Escaped backslash right before closing quote MUST close string and catch deep array after.
+            escaped_close_deep = ('{"a": "\\\\"' + ("[" * 70) + "0" + ("]" * 70) + "}").encode("utf-8")
+            with self.assertRaisesRegex(ValueError, "maximum nesting depth"):
+                naming_tx._load_strict_json_bytes(
+                    escaped_close_deep, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+                )
+
+            # O(1)-memory guarantee on multi-MB escaped string (no regex RAM spike).
+            large_escaped = '{"s":"' + '\\"' * 250_000 + '"}'
+            tracemalloc.start()
+            try:
+                naming_tx._check_json_text_depth(large_escaped, naming_tx.MAX_NAMING_JSON_DEPTH, "journal")
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertLess(peak, 256 * 1024, f"depth scan spiked memory: {peak} bytes")
+
+            # Defense-in-depth RecursionError catches around json.loads, json.dumps, and copy.deepcopy.
+            with patch.object(naming_tx.json, "loads", side_effect=RecursionError("stack")):
+                with self.assertRaises(ValueError):
+                    naming_tx._load_strict_json_bytes(b"{}", max_depth=64, label="journal")
+            with patch.object(naming_tx.json, "dumps", side_effect=RecursionError("stack")):
+                with self.assertRaises(ValueError):
+                    naming_tx._encode_strict_json_bytes({"a": 1}, max_depth=64, max_bytes=1024, label="manifest")
+            with patch.object(naming_tx.copy, "deepcopy", side_effect=RecursionError("stack")):
+                with self.assertRaises(ValueError):
+                    apply_adapter_naming_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    )
+
+            # Deeply nested Python object (depth 65) and cyclic self-reference are refused cleanly.
+            deep_manifest = [{"id": "a2", "nested": _make_deep_nested_list(naming_tx.MAX_NAMING_JSON_DEPTH)}]
+            cyclic = {"id": "a2"}
+            cyclic["self"] = cyclic
+            journal_path.unlink()
+            for bad_manifest in (deep_manifest, [cyclic]):
+                with self.assertRaises(ValueError):
+                    _apply_adapter_changes_locked(
+                        str(models), str(manifest), bad_manifest, [{"old": "a1", "new": "a2"}]
+                    )
+                with self.assertRaises(ValueError):
+                    apply_adapter_naming_locked(str(models), str(manifest), bad_manifest, [("a1", "a2")])
+            self.assertEqual([], list(models.glob(".naming-*")))
+            self.assertTrue((models / "a1").is_dir())
+
+            # Non-finite JSON constants, overflowing floats, bad UTF-8, and bool/float journal versions fail.
+            for bad_raw in (
+                b'{"v": NaN}',
+                b'{"v": Infinity}',
+                b'{"v": -Infinity}',
+                b'{"v": 1e309}',
+                b'{"v": -1e309}',
+                b"\xff\xfe",
+                b"]",
+            ):
+                with self.subTest(bad_raw=bad_raw):
+                    with self.assertRaises(ValueError):
+                        naming_tx._load_strict_json_bytes(
+                            bad_raw, max_depth=naming_tx.MAX_NAMING_JSON_DEPTH, label="journal"
+                        )
+                    journal_path.write_bytes(bad_raw)
+                    with self.assertRaises(ValueError):
+                        recover_adapter_naming_locked(str(models), str(manifest))
+            # Even inside an otherwise valid committed journal, NaN/Infinity/1e309 must be refused.
+            for literal in ("NaN", "Infinity", "-Infinity", "1e309", "-1e309"):
+                with self.subTest(committed_journal_literal=literal):
+                    valid_journal_text = (
+                        '{"version": 1, "phase": "committed", "workspace": ".naming-missing", '
+                        f'"manifest_path": {json.dumps(os.path.abspath(str(manifest)))}, '
+                        '"pairs": [{"old": "a1", "new": "a2", "sha256": "' + ("0" * 64) + '"}], '
+                        f'"extra": {literal}' + "}"
+                    )
+                    journal_path.write_text(valid_journal_text, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        recover_adapter_naming_locked(str(models), str(manifest))
+            for bad_version in (True, 1.0, 2.0):
+                with self.subTest(bad_version=bad_version):
+                    journal_path.write_text(json.dumps({
+                        "version": bad_version,
+                        "phase": "committed",
+                        "workspace": ".naming-abc",
+                        "manifest_path": os.path.abspath(str(manifest)),
+                        "pairs": [{"old": "a1", "new": "a2", "sha256": "0" * 64}],
+                    }), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "invalid naming transaction journal"):
+                        recover_adapter_naming_locked(str(models), str(manifest))
+
+    def test_nonfinite_floats_are_rejected_across_all_naming_writes_without_mutation(self):
+        for bad_float in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(bad_float=repr(bad_float)), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                models, manifest = self._setup_models(root, with_backup=True, with_aliases=True)
+                alias_path = models / naming_tx.ADAPTER_ID_ALIASES_FILE
+                before_manifest = manifest.read_bytes()
+                before_aliases = alias_path.read_bytes()
+                before_files = _files(models)
+
+                # Direct _apply_adapter_changes_locked with non-finite manifest.
+                with self.assertRaises(ValueError):
+                    _apply_adapter_changes_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": bad_float}, {"id": "other", "loss": 0.2}],
+                        [{"old": "a1", "new": "a2"}],
+                    )
+
+                # Direct _apply_adapter_changes_locked with non-finite alias_registry.
+                with self.assertRaises(ValueError):
+                    _apply_adapter_changes_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [{"old": "a1", "new": "a2"}],
+                        alias_registry={"version": 1, "aliases": {"a1": "a2"}, "note": bad_float},
+                    )
+
+                # Direct _apply_adapter_changes_locked with non-finite field inside changes/pairs.
+                with self.assertRaises(ValueError):
+                    _apply_adapter_changes_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [{"old": "a1", "new": "a2", "extra": bad_float}],
+                    )
+
+                # Public apply_adapter_naming_locked with non-finite manifest.
+                with self.assertRaises(ValueError):
+                    apply_adapter_naming_locked(
+                        str(models), str(manifest),
+                        [{"id": "a2", "loss": bad_float}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    )
+
+                # Public apply_adapter_deletion_locked with non-finite manifest.
+                with self.assertRaises(ValueError):
+                    naming_tx.apply_adapter_deletion_locked(
+                        str(models), str(manifest),
+                        [{"id": "other", "loss": bad_float}],
+                        "a1",
+                    )
+
+                # Public apply_rollback_backup_deletion_locked with non-finite manifest.
+                write_test_adapter(models / "a1" / "promotion_backups" / "bk1", value=3)
+                with self.assertRaises(ValueError):
+                    naming_tx.apply_rollback_backup_deletion_locked(
+                        str(models), str(manifest),
+                        [{"id": "a1", "promotion": {"backup_id": None}, "loss": bad_float}, {"id": "other"}],
+                        "a1", "bk1",
+                    )
+                shutil.rmtree(models / "a1" / "promotion_backups")
+
+                # Nothing mutated on disk, and neither NaN nor Infinity was written anywhere.
+                self.assertEqual(before_manifest, manifest.read_bytes())
+                self.assertEqual(before_aliases, alias_path.read_bytes())
+                self.assertEqual(before_files, _files(models))
+                self.assertFalse((models / NAMING_PUBLICATION_JOURNAL).exists())
+                self.assertEqual([], list(models.glob(".naming-*")))
+
+                # _StrictJSONEncoder itself refuses non-finite floats even if called directly.
+                with self.assertRaises(ValueError):
+                    json.dumps({"bad": bad_float}, cls=naming_tx._StrictJSONEncoder)
+
+    def test_terminal_recovery_refuses_non_directory_workspace_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, manifest = self._setup_models(root)
+            ws_file = models / ".naming-stray"
+            ws_file.write_bytes(b"not-a-directory")
+            journal_path = models / NAMING_PUBLICATION_JOURNAL
+            journal_path.write_text(json.dumps({
+                "version": 1,
+                "phase": "committed",
+                "workspace": ".naming-stray",
+                "manifest_path": os.path.abspath(str(manifest)),
+                "pairs": [{"old": "a1", "new": "a2", "sha256": "0" * 64}],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unsafe naming workspace"):
+                recover_adapter_naming_locked(str(models), str(manifest))
+            self.assertEqual(b"not-a-directory", ws_file.read_bytes())

@@ -176,7 +176,16 @@
     , "tests.test_adapter_listening_controls.HoldoutLinesTest.test_lines_come_in_val_order_which_is_check_index_order"
   ]
   , "test_adapter_naming_transaction": [
-    "tests.test_adapter_naming_transaction.NamingTransactionTests.test_alias_registry_publication_crash_recovers_original_identity_and_all_bytes"
+    "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_apply_metadata_targets_refuse_symlinks_and_fifos_before_creating_workspace"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_bounded_byte_cap_enforced_at_lstat_fstat_and_stream_read"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_depth_bounds_recursion_safety_escaped_strings_and_constant_memory"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_file_identity_allows_equal_zero_inode_and_rejects_device_or_inode_mismatches"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_journal_symlink_dangling_symlink_directory_and_fifo_are_refused"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_nonfinite_floats_are_rejected_across_all_naming_writes_without_mutation"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_snapshot_and_history_symlinks_directories_and_fifos_are_refused"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_terminal_recovery_refuses_non_directory_workspace_file"
+    , "tests.test_adapter_naming_transaction.NamingTransactionSafetyTests.test_windows_reparse_points_open_flags_errnos_and_fd_cleanup"
+    , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_alias_registry_publication_crash_recovers_original_identity_and_all_bytes"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_apply_recovers_interruption_before_computing_fresh_plan"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_corrupt_snapshot_refuses_before_any_recovery_mutation"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_crash_each_apply_phase_then_fresh_cli_recover"
@@ -195,6 +204,15 @@
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_stage_runs_without_site_packages_or_ml_dependencies"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_unsafe_and_symlinked_source_ids_never_move_external_data"
     , "tests.test_adapter_naming_transaction.NamingTransactionTests.test_verify_fingerprints_full_profile_and_keeps_mismatch_count"
+  ]
+  , "test_adapter_naming_transaction_properties": [
+    "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_all_properties_use_shared_hypothesis_profile"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_bounded_regular_file_reader_enforces_exact_byte_cap"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_file_identity_comparison_handles_zero_inode_and_mismatches"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_preparse_depth_scanner_matches_reference_scanner"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_strict_json_encoding_and_decoding_always_reject_nonfinite_floats"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_strict_json_roundtrip_preserves_finite_values"
+    , "tests.test_adapter_naming_transaction_properties.AdapterNamingTransactionPropertyTests.test_text_and_object_depth_checks_agree_at_every_depth"
   ]
   , "test_adapter_provenance": [
     "tests.test_adapter_provenance.BackfillTest.test_a_correct_digest_is_left_alone"
