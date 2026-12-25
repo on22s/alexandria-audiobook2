@@ -17,8 +17,20 @@ import threading
 import math
 import tempfile
 import hashlib
+import lzma
 import zipfile
 import zlib
+
+# AFTER-PY310: import compression.zstd directly (3.14)
+if sys.version_info >= (3, 14):
+    from compression.zstd import ZstdError as _ZSTD_ERROR
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, _ZSTD_ERROR
+    )
+else:
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError
+    )
 from datetime import datetime
 from pathlib import Path
 
@@ -393,7 +405,7 @@ def _is_complete_dataset_zip_locked(path):
                     for name in names):
                 return False
             return _has_non_empty_metadata(archive) and archive.testzip() is None
-    except (OSError, zipfile.BadZipFile, RuntimeError, zlib.error, EOFError):
+    except _CORRUPT_ZIP_ERRORS:
         return False
 
 

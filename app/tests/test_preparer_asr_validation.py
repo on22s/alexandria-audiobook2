@@ -296,6 +296,8 @@ class WhisperXImportResilienceTests(unittest.TestCase):
                 "logging.getLogger('alexandria').addHandler(handler)\n"
                 "import alexandria_preparer_rocm_compatible as p\n"
                 "print('AVAIL=' + str(p.WHISPERX_AVAILABLE))\n"
+                "print('ASR_NONE=' + str(p.whisperx_asr is None))\n"
+                "print('ALIGN_NONE=' + str(p.whisperx_alignment is None))\n"
                 "print('WARN=' + buf.getvalue().strip())\n"
             )
             env = {**os.environ, "PYTHONUTF8": "1"}
@@ -312,17 +314,21 @@ class WhisperXImportResilienceTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
         self.assertIn("AVAIL=False", result.stdout)
+        self.assertIn("ASR_NONE=True", result.stdout)
+        self.assertIn("ALIGN_NONE=True", result.stdout)
         self.assertIn("AttributeError", result.stdout + result.stderr)
         self.assertIn("set_audio_backend", result.stdout + result.stderr)
 
     def test_alignment_import_runtime_error_marks_whisperx_unavailable_and_logs(self):
-        """#4014: non-ImportError failure in whisperx.alignment must mark WhisperX unavailable."""
+        """#4014: non-ImportError failure in whisperx.alignment must mark WhisperX unavailable and reset whisperx_asr."""
         result = self._import_preparer_with_fake_whisperx(
             "OK = True\n",
             "raise RuntimeError('incompatible pyannote runtime')\n",
         )
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
         self.assertIn("AVAIL=False", result.stdout)
+        self.assertIn("ASR_NONE=True", result.stdout)
+        self.assertIn("ALIGN_NONE=True", result.stdout)
         self.assertIn("RuntimeError", result.stdout + result.stderr)
         self.assertIn("incompatible pyannote runtime", result.stdout + result.stderr)
 

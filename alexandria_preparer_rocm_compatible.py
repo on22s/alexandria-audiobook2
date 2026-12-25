@@ -1203,15 +1203,26 @@ def _join_thread_interruptible(thread):
         thread.join(0.2)
 
 
+def _record_distinct_text_activity(text, recent, on_activity):
+    """Count non-blank output as progress only when not repeating recent lines."""
+    normalized = text.strip()
+    if on_activity is None or not normalized:
+        return
+    digest = hashlib.sha256(normalized.encode("utf-8", errors="replace")).digest()
+    if digest not in recent:
+        recent.append(digest)
+        on_activity()
+
+
 def _collect_whisper_cpp_stderr(stream, tail_chunks, on_activity=None):
     """Drain stderr concurrently so its pipe cannot deadlock, keeping a bounded tail."""
     buffered = 0
+    recent_activity = deque(maxlen=16)
     while True:
         chunk = stream.readline(4096)
         if not chunk:
             break
-        if on_activity is not None and chunk.strip():
-            on_activity()
+        _record_distinct_text_activity(chunk, recent_activity, on_activity)
         tail_chunks.append(chunk)
         buffered += len(chunk)
         while len(tail_chunks) > 1 and buffered - len(tail_chunks[0]) >= _WHISPER_CPP_STDERR_TAIL_CHARS:
@@ -1222,12 +1233,12 @@ def log_whisper_cpp_progress(lines, audio_duration, last_lines, on_activity=None
     """Log how far whisper.cpp is, once for every ten minutes of audio. Keep its last lines for an error message."""
     logged = 0
     max_end_ms = -1
+    recent_non_timestamp = deque(maxlen=16)
     for line in lines:
         last_lines.append(line)
-        end = _WHISPER_CPP_TIMESTAMP_RE.match(line)
+        end = _WHISPER_CPP_TIMESTAMP_RE.match(line.lstrip())
         if end is None:
-            if on_activity is not None and line.strip():
-                on_activity()
+            _record_distinct_text_activity(line, recent_non_timestamp, on_activity)
             continue
         hours, minutes, seconds, frac = end.groups()
         done = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
@@ -1324,12 +1335,26 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
                     with stop_lock:
                         if watchdog_stop.is_set() or stopped[0]:
                             return
+                        if process is None:
+                            return
+                        readers_done = (
+                            (stdout_reader is None or not stdout_reader.is_alive())
+                            and (stderr_reader is None or not stderr_reader.is_alive())
+                        )
+                        if readers_done:
+                            if process.poll() is not None:
+                                return
+                            try:
+                                process.wait(timeout=0.1)
+                            except subprocess.TimeoutExpired:
+                                pass
+                            if process.poll() is not None:
+                                return
                         timed_out.set()
                         stopped[0] = True
-                        if process is not None:
-                            stop_owned_subprocess(
-                                process, timeout=1, force_after_grace=True,
-                            )
+                        stop_owned_subprocess(
+                            process, timeout=1, force_after_grace=True,
+                        )
                     return
 
         try:
@@ -1419,7 +1444,7 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
             )
         elapsed = time.monotonic() - started
         if returncode:
-            detail = (stderr_text or "".join(last_lines)).strip()[-2000:]
+            detail = (stderr_text.strip() or "".join(last_lines).strip())[-2000:]
             raise RuntimeError(
                 f"whisper.cpp exited with code {returncode}: {detail}")
         if not os.path.isfile(output_path):

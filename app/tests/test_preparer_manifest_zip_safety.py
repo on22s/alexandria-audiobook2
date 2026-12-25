@@ -169,6 +169,42 @@ class DatasetZipMetadataStreamingTests(unittest.TestCase):
         with patch.object(zipfile.ZipFile, "open", side_effect=zlib.error("corrupt deflate")):
             self.assertFalse(batch._is_complete_dataset_zip_locked(str(bad_deflate)))
 
+        # Truncated member raising EOFError must return False cleanly (kills I05).
+        with patch.object(zipfile.ZipFile, "open", side_effect=EOFError("truncated stream")):
+            self.assertFalse(batch._is_complete_dataset_zip_locked(str(bad_deflate)))
+
+    def test_complete_dataset_zip_rejects_corrupt_lzma_and_zstd_members_cleanly(self):
+        """Corrupt ZIP_LZMA (and ZIP_ZSTANDARD on Py 3.14+) must return False, never leak codec errors."""
+        methods = [zipfile.ZIP_LZMA]
+        if hasattr(zipfile, "ZIP_ZSTANDARD"):
+            methods.append(zipfile.ZIP_ZSTANDARD)
+        for method in methods:
+            with self.subTest(compression=method):
+                corrupt_zip = self.root / f"corrupt_{method}.zip"
+                _write_dataset_zip(
+                    corrupt_zip,
+                    b'{"audio_filepath":"train/sample_0000.wav","text":"ok"}\n' * 200,
+                    compress=method,
+                )
+                with zipfile.ZipFile(corrupt_zip) as archive:
+                    info = archive.getinfo("metadata.jsonl")
+                    header_offset = info.header_offset
+                    compress_size = info.compress_size
+                raw = bytearray(corrupt_zip.read_bytes())
+                # Local file header is 30 bytes + filename + extra field length.
+                name_len = int.from_bytes(raw[header_offset + 26:header_offset + 28], "little")
+                extra_len = int.from_bytes(raw[header_offset + 28:header_offset + 30], "little")
+                data_start = header_offset + 30 + name_len + extra_len
+                self.assertGreater(compress_size, 24)
+                # ZIP_LZMA has a 9-byte prefix before the LZMA stream; ZIP_ZSTANDARD
+                # starts the zstd frame at data_start. Flip codec bytes directly so
+                # the codec raises LZMAError / ZstdError rather than header BadZipFile.
+                body_offset = data_start + (max(12, compress_size // 2) if method == zipfile.ZIP_LZMA else 0)
+                for offset in range(body_offset, min(body_offset + 12, data_start + compress_size)):
+                    raw[offset] ^= 0xFF
+                corrupt_zip.write_bytes(bytes(raw))
+                self.assertFalse(batch._is_complete_dataset_zip_locked(str(corrupt_zip)))
+
 
 class AtomicJsonAndStageNameTests(unittest.TestCase):
     def setUp(self):
