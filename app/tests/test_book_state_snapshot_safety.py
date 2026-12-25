@@ -109,6 +109,88 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 books.get_book_snapshot(self.root)
 
+        # Open-time EMLINK/EISDIR/ENXIO become ValueError; optional ENOENT stays missing.
+        for err_no in (
+            errno.EISDIR,
+            getattr(errno, "EMLINK", errno.ELOOP),
+            getattr(errno, "ENXIO", errno.ELOOP),
+        ):
+            def fail_open_err(path, *args, err_no=err_no, **kwargs):
+                if Path(path).name == "state.json":
+                    raise OSError(err_no, os.strerror(err_no))
+                return real_open(path, *args, **kwargs)
+            with self.subTest(open_errno=err_no), \
+                 patch.object(books.os, "open", side_effect=fail_open_err):
+                with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                    books.get_book_snapshot(self.root)
+
+        def enoent_on_state(path, *args, **kwargs):
+            if Path(path).name == "state.json":
+                raise OSError(errno.ENOENT, os.strerror(errno.ENOENT))
+            return real_open(path, *args, **kwargs)
+        with patch.object(books.os, "open", side_effect=enoent_on_state):
+            snap = books.get_book_snapshot(self.root)
+            self.assertEqual("active_book", snap["book_id"])
+
+        # Descriptor is closed cleanly when os.fdopen fails.
+        opened_fds, closed_fds = [], []
+        real_close = books.os.close
+        def track_open(path, *args, **kwargs):
+            fd = real_open(path, *args, **kwargs)
+            opened_fds.append(fd)
+            return fd
+        def track_close(fd):
+            closed_fds.append(fd)
+            return real_close(fd)
+        with patch.object(books.os, "open", side_effect=track_open), \
+             patch.object(books.os, "close", side_effect=track_close), \
+             patch.object(books.os, "fdopen", side_effect=RuntimeError("fdopen boom")):
+            with self.assertRaises(RuntimeError):
+                books.get_book_snapshot(self.root)
+        self.assertTrue(opened_fds)
+        self.assertEqual(opened_fds, closed_fds)
+
+        # Windows reparse-point attribute is refused even when S_ISREG is true.
+        real_info = books._get_book_path_info
+        class _ReparseStat:
+            def __init__(self, st):
+                self.st_mode = st.st_mode
+                self.st_ino = st.st_ino
+                self.st_dev = st.st_dev
+                self.st_nlink = st.st_nlink
+                self.st_size = st.st_size
+                self.st_mtime_ns = st.st_mtime_ns
+                self.st_ctime_ns = st.st_ctime_ns
+                self.st_file_attributes = 0x400
+        def reparse_info(path, *, follow_symlinks=False):
+            st = real_info(path, follow_symlinks=follow_symlinks)
+            return _ReparseStat(st) if Path(path).name == "state.json" and st is not None else st
+        with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True), \
+             patch.object(books, "_get_book_path_info", side_effect=reparse_info):
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                books.get_book_snapshot(self.root)
+
+        # Same (dev, 0) inode with different size/mtime/ctime metadata is refused.
+        state_path = self.root / "state.json"
+        state_st = state_path.lstat()
+        zero_ino_before = os.stat_result((state_st.st_mode, 0, state_st.st_dev) + tuple(state_st)[3:])
+        zero_ino_after = os.stat_result(
+            (state_st.st_mode, 0, state_st.st_dev)
+            + tuple(state_st)[3:6]
+            + (state_st.st_size,)
+            + (state_st.st_atime, state_st.st_mtime + 1, state_st.st_ctime),
+            {"st_mtime_ns": state_st.st_mtime_ns + 1_000_000_000, "st_ctime_ns": state_st.st_ctime_ns},
+        )
+        def zero_ino_info(path, *, follow_symlinks=False):
+            return zero_ino_before if Path(path) == state_path else real_info(path, follow_symlinks=follow_symlinks)
+        def zero_ino_fstat(fd):
+            st = real_fstat(fd)
+            return zero_ino_after if (st.st_dev, st.st_ino) == (state_st.st_dev, state_st.st_ino) else st
+        with patch.object(books, "_get_book_path_info", side_effect=zero_ino_info), \
+             patch.object(books.os, "fstat", side_effect=zero_ino_fstat):
+            with self.assertRaisesRegex(ValueError, "changed while opening"):
+                books.get_book_snapshot(self.root)
+
     def test_snapshot_refuses_fifo_without_hanging_and_refuses_directory(self):
         # Directory in place of any snapshot file is refused on every OS.
         for filename in ("state.json", "annotated_script.json", "voice_config.json"):
@@ -129,6 +211,17 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         )
         with patch.object(books, "_get_book_path_info", return_value=fifo_stat):
             with self.assertRaises(ValueError):
+                books.get_book_snapshot(self.root)
+
+        # Same dev/ino returning non-regular mode at fstat is refused by S_ISREG.
+        real_fstat = books.os.fstat
+        def fifo_fstat(fd):
+            st_info = real_fstat(fd)
+            if (st_info.st_dev, st_info.st_ino) == (real_stat.st_dev, real_stat.st_ino):
+                return fifo_stat
+            return st_info
+        with patch.object(books.os, "fstat", side_effect=fifo_fstat):
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
                 books.get_book_snapshot(self.root)
 
         # Real POSIX FIFO must fail immediately without blocking, both at lstat
@@ -267,6 +360,56 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exceeds its size limit"):
                 books.get_book_snapshot(grow_dir)
 
+        # Pre-open size check rejects before calling os.open.
+        with patch.object(books, "MAX_BOOK_SNAPSHOT_STATE_BYTES", len(state_bytes) - 1), \
+             patch.object(books.os, "open", side_effect=AssertionError("os.open should not run")):
+            with self.assertRaisesRegex(ValueError, "exceeds its size limit"):
+                books.get_book_snapshot(self.root)
+
+        # Post-open fstat size jump past limit is rejected even when stream reads short.
+        real_fstat = books.os.fstat
+        big_stat = os.stat_result(tuple(script_stat)[:6] + (3,) + tuple(script_stat)[7:])
+        def big_fstat(fd):
+            st_info = real_fstat(fd)
+            if (st_info.st_dev, st_info.st_ino) == (script_stat.st_dev, script_stat.st_ino):
+                return big_stat
+            return st_info
+        with patch.object(books, "MAX_BOOK_SNAPSHOT_SCRIPT_BYTES", 2), \
+             patch.object(books.os, "fstat", side_effect=big_fstat):
+            with self.assertRaisesRegex(ValueError, "exceeds its size limit"):
+                books.get_book_snapshot(grow_dir)
+
+        # Mid-read growth within limit or shrink is refused as changed while reading.
+        for label, payload in (("grow_within", b"[1,2]"), ("shrink", b"[")):
+            def torn_fdopen(fd, mode="rb", payload=payload):
+                inner = real_fdopen(fd, mode)
+                opened = books.os.fstat(inner.fileno())
+                if (opened.st_dev, opened.st_ino) == (script_stat.st_dev, script_stat.st_ino):
+                    return _GrowingStream(inner, payload)
+                return inner
+            with self.subTest(torn=label), \
+                 patch.object(books, "MAX_BOOK_SNAPSHOT_SCRIPT_BYTES", 10), \
+                 patch.object(books.os, "fdopen", side_effect=torn_fdopen):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    books.get_book_snapshot(grow_dir)
+
+        # Same-size mid-read metadata change is refused by the post-read fstat check.
+        script_fstat_calls = [0]
+        mutated_after = os.stat_result(
+            tuple(script_stat)[:8] + (script_stat.st_mtime + 1, script_stat.st_ctime),
+            {"st_mtime_ns": script_stat.st_mtime_ns + 1_000_000_000, "st_ctime_ns": script_stat.st_ctime_ns},
+        )
+        def post_read_mutated_fstat(fd):
+            st_info = real_fstat(fd)
+            if (st_info.st_dev, st_info.st_ino) == (script_stat.st_dev, script_stat.st_ino):
+                script_fstat_calls[0] += 1
+                if script_fstat_calls[0] == 2:
+                    return mutated_after
+            return st_info
+        with patch.object(books.os, "fstat", side_effect=post_read_mutated_fstat):
+            with self.assertRaisesRegex(ValueError, "changed while reading"):
+                books.get_book_snapshot(grow_dir)
+
     def test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id(self):
         bad_states = (
             '{"active_book_id": true}',
@@ -289,6 +432,29 @@ class BookSnapshotSafetyTests(unittest.TestCase):
                     books.get_book_operation_identity(book_dir)
                 with self.assertRaises(ValueError):
                     books.get_book_operation_identity(book_dir, state=json.loads(raw_state))
+
+        # Non-finite in-memory book_generation and duplicate JSON keys are refused.
+        for bad_gen in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(mem_gen=bad_gen), self.assertRaises(ValueError):
+                books.get_book_operation_identity(
+                    self.root, state={"active_book_id": "ok", "book_generation": bad_gen}
+                )
+        dup_dir = self.root / "dup_keys"
+        dup_dir.mkdir()
+        self._write_valid_book(dup_dir)
+        (dup_dir / "state.json").write_text(
+            '{"active_book_id": true, "active_book_id": "ok"}', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate keys"):
+            books.get_book_snapshot(dup_dir)
+        with self.assertRaisesRegex(ValueError, "duplicate keys"):
+            books.get_book_operation_identity(dup_dir)
+        (dup_dir / "state.json").write_text('{"active_book_id": "ok"}', encoding="utf-8")
+        (dup_dir / "voice_config.json").write_text(
+            '{"A": {"voice": "x"}, "A": {"voice": "y"}}', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate keys"):
+            books.get_book_snapshot(dup_dir)
 
     def test_snapshot_and_operation_identity_reject_non_finite_json_tokens(self):
         tokens = ("NaN", "Infinity", "-Infinity", "1e309", "-1e309")
@@ -341,6 +507,21 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             books.get_book_snapshot(voice_dir)
 
+        # Depth 101 must fail even on Python 3.10 where json.loads does not recurse out.
+        depth_101 = ("[" * 100) + ("]" * 100)
+        d101 = self.root / "depth_101"
+        d101.mkdir()
+        self._write_valid_book(d101)
+        (d101 / "state.json").write_text('{"active_book_id":"ok","x":' + depth_101 + "}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "too deeply nested"):
+            books.get_book_snapshot(d101)
+        with self.assertRaisesRegex(ValueError, "too deeply nested"):
+            books.get_book_operation_identity(d101)
+        (d101 / "state.json").write_text('{"active_book_id":"ok"}', encoding="utf-8")
+        (d101 / "voice_config.json").write_text('{"NARRATOR":' + depth_101 + "}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "too deeply nested"):
+            books.get_book_snapshot(d101)
+
     def test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity(self):
         nonce = "0" * 32
         target = self.root / "state.json"
@@ -356,6 +537,23 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             "generation": None,
         }
         self.assertIsNotNone(books._read_book_placeholder(valid_evidence, path=target))
+        self.assertIsNotNone(
+            books._read_book_placeholder({**valid_evidence, "identity": (info.st_dev, info.st_ino)}, path=target)
+        )
+        # Boolean inside identity must not match numeric st_dev=1 or st_ino=1.
+        one_stat = os.stat_result((info.st_mode, 1, 1) + tuple(info)[3:])
+        real_fstat = books.os.fstat
+        def one_fstat(fd):
+            st = real_fstat(fd)
+            return one_stat if (st.st_dev, st.st_ino) == (info.st_dev, info.st_ino) else st
+        with patch.object(books, "_stat_book_placeholder", return_value=one_stat), \
+             patch.object(books.os, "fstat", side_effect=one_fstat):
+            self.assertIsNotNone(
+                books._read_book_placeholder({**valid_evidence, "identity": [1, 1]}, path=target)
+            )
+            self.assertIsNone(
+                books._read_book_placeholder({**valid_evidence, "identity": [True, 1]}, path=target)
+            )
 
         # Malformed identity and generation shapes return None cleanly (never TypeError).
         for bad_evidence in (

@@ -6583,9 +6583,17 @@ def _parse_finite_snapshot_float(token):
 def _loads_snapshot_json(raw, *, label):
     """Parse one snapshot JSON document with finite-number and depth bounds."""
     from voice_config_store import is_voice_config_depth_exceeded
+    def _unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{label} JSON contains duplicate keys")
+            result[key] = value
+        return result
     try:
         parsed = json.loads(
             raw,
+            object_pairs_hook=_unique_pairs,
             parse_constant=_reject_snapshot_json_constant,
             parse_float=_parse_finite_snapshot_float,
         )
@@ -6609,12 +6617,14 @@ def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapsh
         raise ValueError(f"{label} must be a regular file")
     if info.st_size > limit:
         raise ValueError(f"{label} exceeds its size limit")
+    before = _book_info_version(info)
     flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
              | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     try:
         descriptor = os.open(path, flags)
     except OSError as error:
-        if error.errno in (errno.ELOOP, errno.EISDIR, getattr(errno, 'EMLINK', -1)):
+        if error.errno in (errno.ELOOP, errno.EISDIR,
+                           getattr(errno, 'EMLINK', -1), getattr(errno, 'ENXIO', -1)):
             raise ValueError(f"{label} must be a regular file") from error
         if error.errno == errno.ENOENT and not required:
             return None
@@ -6626,10 +6636,10 @@ def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapsh
             opened = os.fstat(stream.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise ValueError(f"{label} must be a regular file")
-            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
-                raise ValueError(f"{label} changed while opening")
             if opened.st_size > limit:
                 raise ValueError(f"{label} exceeds its size limit")
+            if _book_info_version(opened) != before:
+                raise ValueError(f"{label} changed while opening")
             chunks = []
             remaining = limit + 1
             while remaining > 0:
@@ -6641,6 +6651,9 @@ def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapsh
             raw = b''.join(chunks)
             if len(raw) > limit:
                 raise ValueError(f"{label} exceeds its size limit")
+            after = os.fstat(stream.fileno())
+            if len(raw) != opened.st_size or _book_info_version(after) != before:
+                raise ValueError(f"{label} changed while reading")
             return raw
     finally:
         if descriptor is not None:
