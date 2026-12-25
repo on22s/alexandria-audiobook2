@@ -1,4 +1,5 @@
 """Private checkout, real package/Git operations, CPU workers; no inference."""
+from archive_utils import validate_zip_members
 from tests.test_support import copy_bash_fixture, get_bash_path, run_bash_fixture, write_bash_fixture
 from tests.test_support import get_isolated_git_environment
 from tests.test_support import requires_linux_queue_tools
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -69,6 +71,20 @@ r=pathlib.Path(os.environ['FIXTURE_ROOT']);(r/'scored').touch();a=sys.argv;pathl
     def run_chain(self,**env):
         return run_bash_fixture([str(self.root/'run_chains/prune_retrain_20260913.sh')],cwd=self.root.parent,env=dict(self.env,**env),capture_output=True,text=True,timeout=15)
 
+    def make_path_without_zip(self):
+        temp = tempfile.TemporaryDirectory(prefix='prune nozip ')
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        for name in ('sh', 'bash', 'env', 'cat', 'cp', 'rm', 'mv', 'mkdir', 'dirname',
+                     'basename', 'readlink', 'realpath', 'mktemp', 'date', 'timeout',
+                     'git', 'awk', 'grep', 'sed', 'flock', 'sleep', 'ps'):
+            target = shutil.which(name)
+            link = folder / name
+            if target and not link.exists():
+                link.symlink_to(target)
+        self.assertIsNone(shutil.which('zip', path=str(folder)))
+        return str(folder)
+
     @requires_linux_queue_tools
     def test_selected_checkout_manifest_and_whisper_paths_are_used(self):
         result=self.run_chain();self.assertEqual(0,result.returncode,result.stdout+result.stderr)
@@ -116,3 +132,125 @@ r=pathlib.Path(os.environ['FIXTURE_ROOT']);(r/'scored').touch();a=sys.argv;pathl
         self.assertIn('package_control = failed:9',result.stdout)
         self.assertTrue((self.work/'zips/source_pruned.zip').exists())
         self.assertFalse((self.root/'trained').exists());self.assertFalse((self.root/'scored').exists())
+
+    @requires_linux_queue_tools
+    def test_package_pruned_succeeds_without_zip_binary_and_preserves_layout(self):
+        nozip_path = self.make_path_without_zip()
+        odd_base = "voice 'odd' \"q\" $(touch pwned);echo"
+        odd_source = self.root / f'{odd_base}.zip'
+        odd_source.write_bytes(b'CPU fixture control archive')
+        (self.root / 'lora_models/manifest.json').write_text(
+            json.dumps([{'id': 'voice', 'zip_source': str(odd_source)}]))
+        pruned = self.work / 'pruned'
+        (pruned / 'train/sub').mkdir(parents=True)
+        (pruned / 'train/empty_dir').mkdir(parents=True)
+        (pruned / 'val').mkdir(parents=True)
+        expected_files = {
+            'metadata.jsonl': b'{"root": true}\n',
+            'train/z.wav': b'z' * 64,
+            'train/a.wav': b'a' * 64,
+            'train/metadata.jsonl': b'{"split": "train"}\n',
+            'train/sub/nested.wav': b'nested-audio-bytes',
+            'val/clip.wav': b'val-audio-bytes',
+            'val/metadata.jsonl': b'{"split": "val"}\n',
+        }
+        for rel, data in expected_files.items():
+            (pruned / rel).write_bytes(data)
+        (pruned / 'prune_report.json').write_text('{}')
+        (pruned / 'extra.txt').write_text('not packaged')
+        zips_dir = self.work / 'zips'
+        zips_dir.mkdir(parents=True, exist_ok=True)
+        pruned_zip = zips_dir / f'{odd_base}_pruned.zip'
+        pruned_zip.write_bytes(b'')
+
+        result = self.run_chain(PATH=nozip_path)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.root / 'trained').exists())
+        self.assertTrue((self.root / 'scored').exists())
+        self.assertFalse((self.root / 'pwned').exists())
+        self.assertFalse((self.root.parent / 'pwned').exists())
+        self.assertTrue(pruned_zip.is_file() and pruned_zip.stat().st_size > 0)
+        self.assertEqual([], [p.name for p in zips_dir.iterdir() if p.name.endswith('.tmp')])
+
+        expected_names = [
+            'metadata.jsonl',
+            'train/',
+            'train/a.wav',
+            'train/metadata.jsonl',
+            'train/z.wav',
+            'train/empty_dir/',
+            'train/sub/',
+            'train/sub/nested.wav',
+            'val/',
+            'val/clip.wav',
+            'val/metadata.jsonl',
+        ]
+        with zipfile.ZipFile(pruned_zip, 'r') as zf:
+            self.assertIsNone(zf.testzip())
+            self.assertEqual(expected_names, zf.namelist())
+            for info in zf.infolist():
+                self.assertFalse(info.filename.startswith('/'))
+                self.assertNotIn('..', info.filename.split('/'))
+                if info.is_dir():
+                    self.assertEqual(0, info.file_size)
+                else:
+                    self.assertEqual(zipfile.ZIP_DEFLATED, info.compress_type)
+                    self.assertEqual(expected_files[info.filename], zf.read(info.filename))
+            with tempfile.TemporaryDirectory(prefix='prune extract ') as out_dir:
+                validate_zip_members(zf, out_dir)
+                zf.extractall(out_dir)
+                extracted = Path(out_dir)
+                self.assertTrue((extracted / 'train/empty_dir').is_dir())
+                for rel, data in expected_files.items():
+                    self.assertEqual(data, (extracted / rel).read_bytes())
+
+    @requires_linux_queue_tools
+    def test_package_pruned_fails_on_missing_inputs_without_zip_or_partial_archive(self):
+        nozip_path = self.make_path_without_zip()
+        log_path = self.root / 'ab_test_runtime/logs/prune_retrain_20260913/package_pruned.log'
+        for missing_input in ('metadata.jsonl', 'train', 'val'):
+            with self.subTest(missing_input=missing_input):
+                if self.work.exists():
+                    shutil.rmtree(self.work)
+                for marker in (self.root / 'trained', self.root / 'scored'):
+                    if marker.exists():
+                        marker.unlink()
+                pruned = self.work / 'pruned'
+                pruned.mkdir(parents=True)
+                (pruned / 'prune_report.json').write_text('{}')
+                if missing_input != 'metadata.jsonl':
+                    (pruned / 'metadata.jsonl').write_text('{}\n')
+                if missing_input != 'train':
+                    (pruned / 'train').mkdir()
+                    (pruned / 'train/clip.wav').write_bytes(b'train')
+                if missing_input != 'val':
+                    (pruned / 'val').mkdir()
+                    (pruned / 'val/clip.wav').write_bytes(b'val')
+
+                result = self.run_chain(PATH=nozip_path)
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertIn('package_pruned = failed:1', result.stdout)
+                self.assertFalse((self.work / 'zips/source_pruned.zip').exists())
+                self.assertEqual([], [p.name for p in (self.work / 'zips').iterdir() if p.name.endswith('.tmp')])
+                self.assertFalse((self.root / 'trained').exists())
+                self.assertFalse((self.root / 'scored').exists())
+                stage_log = log_path.read_text()
+                self.assertIn('missing archive inputs:', stage_log)
+                self.assertIn(missing_input, stage_log)
+
+        with self.subTest(case='broken_symlink_cleans_temp_file'):
+            shutil.rmtree(self.work)
+            pruned = self.work / 'pruned'
+            (pruned / 'train').mkdir(parents=True)
+            (pruned / 'val').mkdir(parents=True)
+            (pruned / 'prune_report.json').write_text('{}')
+            (pruned / 'metadata.jsonl').write_text('{}\n')
+            (pruned / 'train/broken.wav').symlink_to(pruned / 'does_not_exist.wav')
+            (pruned / 'val/clip.wav').write_bytes(b'val')
+
+            result = self.run_chain(PATH=nozip_path)
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertIn('package_pruned = failed:1', result.stdout)
+            self.assertFalse((self.work / 'zips/source_pruned.zip').exists())
+            self.assertEqual([], [p.name for p in (self.work / 'zips').iterdir() if p.name.endswith('.tmp')])
+            self.assertIn('unsupported archive input:', log_path.read_text())

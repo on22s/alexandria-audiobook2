@@ -17205,6 +17205,8 @@
     , "tests.test_prune_chain.PruneChainTests.test_failed_prune_blocks_packaging_training_and_fidelity"
     , "tests.test_prune_chain.PruneChainTests.test_failed_training_does_not_score_even_with_new_partial_manifest"
     , "tests.test_prune_chain.PruneChainTests.test_invalid_explicit_interpreter_refuses_instead_of_using_live_checkout"
+    , "tests.test_prune_chain.PruneChainTests.test_package_pruned_fails_on_missing_inputs_without_zip_or_partial_archive"
+    , "tests.test_prune_chain.PruneChainTests.test_package_pruned_succeeds_without_zip_binary_and_preserves_layout"
     , "tests.test_prune_chain.PruneChainTests.test_repeat_preserves_existing_prune_and_package_caches"
     , "tests.test_prune_chain.PruneChainTests.test_selected_checkout_manifest_and_whisper_paths_are_used"
   ]

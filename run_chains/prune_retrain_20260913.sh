@@ -56,9 +56,48 @@ fi
 # Two zips in one folder: the original (control retrain) and the pruned copy.
 run_stage package_control 0 -- bash -c \
     '[ -s "$2" ] || cp -- "$1" "$2"' package "$ZIP" "$work/zips/${base}_control.zip"
-run_stage package_pruned 0 --requires-ok prune -- bash -c \
-    '[ -s "$2" ] || { cd -- "$1" && zip -q -r "$2" metadata.jsonl train val; }' \
-    package "$work/pruned" "$work/zips/${base}_pruned.zip"
+run_stage package_pruned 0 --requires-ok prune -- \
+    "$python" -c '
+import os, pathlib, sys, tempfile, zipfile
+
+src, dst, names = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3:]
+if dst.is_file() and dst.stat().st_size > 0:
+    raise SystemExit(0)
+if not src.is_dir():
+    raise SystemExit(f"missing source directory: {src}")
+targets = [src / name for name in names]
+missing = [str(p) for p in targets if not p.exists()]
+if missing:
+    raise SystemExit("missing archive inputs: " + ", ".join(missing))
+dst.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
+os.close(fd)
+try:
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as zf:
+        for target in targets:
+            if target.is_dir():
+                for cur, dirs, files in os.walk(target):
+                    dirs.sort()
+                    files.sort()
+                    cur_p = pathlib.Path(cur)
+                    zf.write(cur_p, cur_p.relative_to(src).as_posix())
+                    for fn in files:
+                        fp = cur_p / fn
+                        if not fp.is_file():
+                            raise SystemExit(f"unsupported archive input: {fp}")
+                        zf.write(fp, fp.relative_to(src).as_posix())
+            elif target.is_file():
+                zf.write(target, target.relative_to(src).as_posix())
+            else:
+                raise SystemExit(f"unsupported archive input: {target}")
+    os.replace(tmp, dst)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+' "$work/pruned" "$work/zips/${base}_pruned.zip" metadata.jsonl train val
 
 run_stage train 3h --needs-vram --requires-ok package_control --requires-ok package_pruned -- \
     "$REPO/gpu_job.sh" "prune_retrain_${ADAPTER}" \
