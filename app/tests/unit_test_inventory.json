@@ -4756,6 +4756,27 @@
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_native_report_preserves_group_order_scored_rows_and_legacy_precedence"
     , "tests.test_collect_audit_snapshot.CollectorSnapshotTests.test_regeneration_keeps_report_bytes_across_calendar_days"
   ]
+  , "test_collect_results_safety": [
+    "tests.test_collect_results_safety.AuditMapAndLoaderSafetyTests.test_get_audit_maps_preserves_valid_rows_and_seed_zero"
+    , "tests.test_collect_results_safety.AuditMapAndLoaderSafetyTests.test_get_audit_maps_rejects_invalid_artifacts_and_rows"
+    , "tests.test_collect_results_safety.AuditMapAndLoaderSafetyTests.test_get_audit_maps_rejects_non_dict_documents"
+    , "tests.test_collect_results_safety.AuditMapAndLoaderSafetyTests.test_load_audit_rejects_non_dict_deep_and_nonfinite_json"
+    , "tests.test_collect_results_safety.AuditMapAndLoaderSafetyTests.test_main_rejects_corrupt_audit_snapshots_and_preserves_existing_indexes"
+    , "tests.test_collect_results_safety.CollectResultsPropertyTests.test_all_properties_use_shared_hypothesis_profile"
+    , "tests.test_collect_results_safety.CollectResultsPropertyTests.test_property_get_audit_maps_only_returns_maps_or_raises_value_error"
+    , "tests.test_collect_results_safety.CollectResultsPropertyTests.test_property_json_depth_guard_enforces_exact_boundary"
+    , "tests.test_collect_results_safety.CollectResultsPropertyTests.test_property_repeat_score_rows_returns_safe_dict_rows_for_any_json"
+    , "tests.test_collect_results_safety.CollectResultsPropertyTests.test_property_write_index_atomic_preserves_exact_utf8_bytes_without_temp_leaks"
+    , "tests.test_collect_results_safety.RepeatScoresAndArtifactJsonSafetyTests.test_main_keeps_valid_repeat_scores_rows_alongside_malformed_sibling_rows"
+    , "tests.test_collect_results_safety.RepeatScoresAndArtifactJsonSafetyTests.test_main_marks_deep_experiment_artifacts_unreadable_and_preserves_valid_and_inf_finished"
+    , "tests.test_collect_results_safety.RepeatScoresAndArtifactJsonSafetyTests.test_main_skips_malformed_or_non_dict_repeat_scores_json"
+    , "tests.test_collect_results_safety.RepeatScoresAndArtifactJsonSafetyTests.test_rescore_repeats_rejects_deep_nonfinite_and_nondict_inputs_and_uses_atomic_allow_nan"
+    , "tests.test_collect_results_safety.WriteIndexAtomicDurabilityTests.test_write_index_atomic_cleans_up_fd_and_temp_file_on_errors_without_masking"
+    , "tests.test_collect_results_safety.WriteIndexAtomicDurabilityTests.test_write_index_atomic_handles_dir_fd_zero_and_suppresses_dir_sync_oserrors"
+    , "tests.test_collect_results_safety.WriteIndexAtomicDurabilityTests.test_write_index_atomic_orders_write_flush_fsync_replace_and_dir_sync"
+    , "tests.test_collect_results_safety.WriteIndexAtomicDurabilityTests.test_write_index_atomic_skips_parent_dir_sync_on_windows_nt"
+    , "tests.test_collect_results_safety.WriteIndexAtomicDurabilityTests.test_write_index_atomic_supports_bare_relative_name_pathlib_and_255_byte_filename"
+  ]
   , "test_collection_overview": [
     "tests.test_collection_overview.CollectionOverviewBackendRepairTests.test_completed_generation_manifest_is_available"
     , "tests.test_collection_overview.CollectionOverviewBackendRepairTests.test_failed_generation_quality_is_failed_and_unreadable_is_unavailable"
