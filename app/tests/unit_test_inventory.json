@@ -16589,7 +16589,11 @@
     , "tests.test_project_scope_files.ScopeFileTests.test_tiny_metadata_read_does_not_allocate_the_whole_file_limit"
   ]
   , "test_project_scope_history": [
-    "tests.test_project_scope_history.ScopeHistoryTests.test_absent_history_does_not_initialize_archive_or_locks"
+    "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_broken_symlink_refused_history_off_skips_and_state_json_error_not_misattributed"
+    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_missing_audio_skips_retention_preserves_siblings_and_allows_voice_save"
+    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_permission_error_raises_value_error_with_uid_and_relative_path_and_400_on_voice_save"
+    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_property_missing_skips_and_permission_error_is_path_safe"
+    , "tests.test_project_scope_history.ScopeHistoryTests.test_absent_history_does_not_initialize_archive_or_locks"
     , "tests.test_project_scope_history.ScopeHistoryTests.test_retained_and_removed_versions_preserve_manifest_and_changed_payload_is_refused"
     , "tests.test_project_scope_history.ScopeHistoryTests.test_retained_predecessor_slot_is_fenced_to_original_file_version"
   ]

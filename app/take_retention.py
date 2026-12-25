@@ -4,7 +4,7 @@ import copy
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import stat
 
@@ -197,6 +197,27 @@ def make_retained_take(root, row, *, cancel_check=None):
     return receipt
 
 
+def _is_book_metadata_error(root, error):
+    filename = error.filename
+    if not filename or not isinstance(filename, (str, os.PathLike)):
+        return False
+    resolved_root = Path(os.path.realpath(os.path.abspath(root)))
+    resolved_file = Path(os.path.realpath(os.path.abspath(filename)))
+    return resolved_file in (resolved_root, resolved_root / 'state.json')
+
+
+def _relative_audio_path(root, raw_path):
+    win_path = PureWindowsPath(raw_path)
+    if not win_path.anchor:
+        return raw_path
+    try:
+        resolved_root = Path(os.path.realpath(os.path.abspath(root)))
+        resolved_path = Path(os.path.realpath(os.path.abspath(raw_path)))
+        return resolved_path.relative_to(resolved_root).as_posix()
+    except ValueError:
+        return win_path.name
+
+
 def preserve_retained_takes(root, previous, rows, *, updated_uid=None):
     """Caller holds book/chunk locks; compare before any authored rewrite."""
     from project import get_chunk_generation_inputs
@@ -214,7 +235,20 @@ def preserve_retained_takes(root, previous, rows, *, updated_uid=None):
                     not row.get('audio_path') or get_chunk_generation_inputs(old) != get_chunk_generation_inputs(row)):
                 if not is_book_state_admitted(root):
                     raise ValueError('Automatic history changed during this edit. Refresh and retry.')
-                row[KEY] = make_retained_take(root, old)
+                try:
+                    row[KEY] = make_retained_take(root, old)
+                except FileNotFoundError as error:
+                    if _is_book_metadata_error(root, error):
+                        raise
+                except PermissionError as error:
+                    if _is_book_metadata_error(root, error):
+                        raise
+                    uid = old.get('uid')
+                    raw_path = _relative_audio_path(root, old.get('audio_path'))
+                    raise ValueError(
+                        f"Prior take audio '{raw_path}' for line '{uid}' cannot be read. "
+                        "Check file permissions or disable automatic history."
+                    ) from error
         total += get_retained_take_bytes(row)
     if total > MAX_BOOK_RECEIPT_BYTES:
         raise ValueError('Prior-take metadata is full. Disable automatic history before editing more lines.')

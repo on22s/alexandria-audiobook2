@@ -1,13 +1,27 @@
 """Retained history remains immutable and verified; empty browsing creates nothing."""
+from contextlib import ExitStack
+import hashlib
+import json
 from pathlib import Path
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
+
 from audio_take_history import AudioTakeHistory
+from book_state_transaction import ensure_book_state, get_book_operation_token
+from project import ProjectManager
 from project_scope_history import get_scope_history_plan
-from take_retention import make_retained_take
-from book_state_transaction import get_book_operation_token
+from routers import voices as voices_module
+import take_retention
+from take_retention import KEY, POLICY, make_retained_take, preserve_retained_takes
+from tests import hypothesis_profile  # noqa: F401 - installs shared profile
+from tests.test_support import can_symlink
 
 
 class ScopeHistoryTests(unittest.TestCase):
@@ -60,3 +74,282 @@ class ScopeHistoryTests(unittest.TestCase):
             self.assertEqual(path.stat().st_size, info.st_size)
             with self.assertRaisesRegex(ValueError, 'source slot changed'):
                 get_scope_history_plan(root, token, ['retained'], retained_rows=[row])
+
+
+_UID_STRATEGY = st.text(
+    alphabet=st.characters(
+        blacklist_categories=('Cs',),
+        blacklist_characters=('/', '\\', '\0'),
+        min_codepoint=33,
+        max_codepoint=126,
+    ),
+    min_size=1,
+    max_size=32,
+)
+_REL_AUDIO_STRATEGY = st.builds(
+    lambda stem, ext: f'voicelines/{stem}{ext}',
+    st.from_regex(r'[A-Za-z0-9][A-Za-z0-9._-]{0,15}', fullmatch=True),
+    st.sampled_from(('.wav', '.flac', '.mp3', '.ogg')),
+)
+
+
+class PreserveRetainedTakesMissingAudioTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._prop_tmp = tempfile.TemporaryDirectory()
+        cls._prop_root = Path(cls._prop_tmp.name).resolve()
+        (cls._prop_root / 'state.json').write_text(
+            json.dumps({'active_book_id': 'synthetic-prop', 'book_generation': 'gen-1'}),
+            encoding='utf-8',
+        )
+        (cls._prop_root / POLICY).write_text(
+            json.dumps({'version': 1, 'enabled': True}),
+            encoding='utf-8',
+        )
+        (cls._prop_root / 'voicelines').mkdir(exist_ok=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._prop_tmp.cleanup()
+
+    @staticmethod
+    def _write_policy(root, enabled):
+        (root / POLICY).write_text(
+            json.dumps({'version': 1, 'enabled': enabled}),
+            encoding='utf-8',
+        )
+
+    @staticmethod
+    def _init_voice_book(root, stack, rows, *, enabled=True):
+        script = root / 'annotated_script.json'
+        config = root / 'voice_config.json'
+        (root / 'state.json').write_text(
+            json.dumps({'active_book_id': 'synthetic-book', 'book_generation': 'gen-1'}),
+            encoding='utf-8',
+        )
+        script.write_text(
+            json.dumps([{'speaker': row['speaker'], 'text': row['text']} for row in rows]),
+            encoding='utf-8',
+        )
+        config.write_text(
+            json.dumps({'Hero': {'type': 'custom', 'voice': 'Ryan'}}),
+            encoding='utf-8',
+        )
+        (root / 'voicelines').mkdir(exist_ok=True)
+        PreserveRetainedTakesMissingAudioTests._write_policy(root, enabled)
+        manager = ProjectManager(str(root))
+        manager.save_chunks(rows)
+        api = FastAPI()
+        api.include_router(voices_module.router)
+        stack.enter_context(patch.object(voices_module, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)))
+        client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
+        return client, manager, config
+
+    def test_missing_audio_skips_retention_preserves_siblings_and_allows_voice_save(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            (root / 'voicelines').mkdir(exist_ok=True)
+            kept_bytes = b'synthetic readable audio bytes'
+            (root / 'voicelines/kept.wav').write_bytes(kept_bytes)
+            rows = [
+                {'id': 0, 'uid': 'u0', 'speaker': 'Hero', 'text': 'Synthetic missing line.',
+                 'status': 'done', 'audio_path': 'voicelines/missing.wav', 'audio_revision': 'rev-0'},
+                {'id': 1, 'uid': 'u1', 'speaker': 'Hero', 'text': 'Synthetic kept line.',
+                 'status': 'done', 'audio_path': 'voicelines/kept.wav', 'audio_revision': 'rev-1'},
+            ]
+            client, manager, config = self._init_voice_book(root, stack, rows, enabled=True)
+            expected_kept = make_retained_take(root, rows[1])
+            snap = client.get('/api/voice_config/snapshot').json()
+            resp = client.post('/api/voice_config/save', json={
+                'voices': {'Hero': {'type': 'custom', 'voice': 'Serena'}},
+                'revision': snap['revision'],
+                'book_token': snap['book_token'],
+            })
+            self.assertEqual(200, resp.status_code, resp.text)
+            self.assertEqual('Serena', json.loads(config.read_text(encoding='utf-8'))['Hero']['voice'])
+            saved = manager.load_chunks()
+            self.assertEqual('pending', saved[0]['status'])
+            self.assertIsNone(saved[0]['audio_path'])
+            self.assertNotIn(KEY, saved[0])
+            self.assertEqual('pending', saved[1]['status'])
+            self.assertIsNone(saved[1]['audio_path'])
+            self.assertEqual(expected_kept, saved[1][KEY])
+            self.assertEqual(hashlib.sha256(kept_bytes).hexdigest(), saved[1][KEY]['source_sha256'])
+
+            # Skipping a missing file must still count and validate row receipt bytes.
+            prev_pub = [{'uid': 'u2', 'text': 'Synthetic.', 'audio_path': 'voicelines/missing.wav'}]
+            next_pub = [{'uid': 'u2', 'text': 'Synthetic.', 'audio_path': None, 'take_publication': 'invalid'}]
+            with ensure_book_state(root), self.assertRaisesRegex(ValueError, 'publication'):
+                preserve_retained_takes(root, prev_pub, next_pub)
+
+    def test_permission_error_raises_value_error_with_uid_and_relative_path_and_400_on_voice_save(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            (root / 'voicelines').mkdir(exist_ok=True)
+            locked = root / 'voicelines/u0.wav'
+            locked.write_bytes(b'synthetic protected audio bytes')
+            rows = [
+                {'id': 0, 'uid': 'chunk-alpha', 'speaker': 'Hero', 'text': 'Synthetic protected line.',
+                 'status': 'done', 'audio_path': 'voicelines/u0.wav', 'audio_revision': 'rev-0'},
+            ]
+            client, manager, config = self._init_voice_book(root, stack, rows, enabled=True)
+            config_before = config.read_bytes()
+            chunks_before = Path(manager.chunks_path).read_bytes()
+
+            real_open = take_retention._open_regular
+
+            def deny_audio(path, *args, **kwargs):
+                if Path(path).name == 'u0.wav':
+                    raise PermissionError(13, 'Permission denied', str(path))
+                return real_open(path, *args, **kwargs)
+
+            with patch('take_retention._open_regular', side_effect=deny_audio):
+                snap = client.get('/api/voice_config/snapshot').json()
+                resp = client.post('/api/voice_config/save', json={
+                    'voices': {'Hero': {'type': 'custom', 'voice': 'Serena'}},
+                    'revision': snap['revision'],
+                    'book_token': snap['book_token'],
+                })
+            self.assertEqual(400, resp.status_code, resp.text)
+            detail = resp.json()['detail']
+            self.assertIn('chunk-alpha', detail)
+            self.assertIn('voicelines/u0.wav', detail)
+            self.assertNotIn(str(root), detail)
+            self.assertEqual(config_before, config.read_bytes())
+            self.assertEqual(chunks_before, Path(manager.chunks_path).read_bytes())
+
+            # Absolute raw_path inside root must still report only the relative path.
+            prev_abs = [{'uid': 'chunk-alpha', 'text': 'Synthetic.', 'audio_path': str(locked)}]
+            next_abs = [{'uid': 'chunk-alpha', 'text': 'Synthetic.', 'audio_path': None}]
+            with ensure_book_state(root), patch('take_retention._open_regular', side_effect=deny_audio):
+                with self.assertRaises(ValueError) as ctx:
+                    preserve_retained_takes(root, prev_abs, next_abs)
+            self.assertIn('chunk-alpha', str(ctx.exception))
+            self.assertIn('voicelines/u0.wav', str(ctx.exception))
+            self.assertNotIn(str(root), str(ctx.exception))
+
+            if os.name != 'nt' and getattr(os, 'geteuid', lambda: 1)() != 0:
+                os.chmod(locked, 0o000)
+                try:
+                    prev_rel = [{'uid': 'chunk-alpha', 'text': 'Synthetic.', 'audio_path': 'voicelines/u0.wav'}]
+                    next_rel = [{'uid': 'chunk-alpha', 'text': 'Synthetic.', 'audio_path': None}]
+                    with ensure_book_state(root), self.assertRaises(ValueError) as ctx:
+                        preserve_retained_takes(root, prev_rel, next_rel)
+                    self.assertIn('chunk-alpha', str(ctx.exception))
+                    self.assertIn('voicelines/u0.wav', str(ctx.exception))
+                    self.assertNotIn(str(root), str(ctx.exception))
+                finally:
+                    os.chmod(locked, 0o644)
+
+    def test_broken_symlink_refused_history_off_skips_and_state_json_error_not_misattributed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'state.json').write_text(
+                json.dumps({'active_book_id': 'synthetic-book', 'book_generation': 'gen-1'}),
+                encoding='utf-8',
+            )
+            (root / 'voicelines').mkdir(exist_ok=True)
+            self._write_policy(root, True)
+
+            # Broken symlink must stay refused by _ensure_plain_path, never skipped.
+            if can_symlink():
+                broken = root / 'voicelines/broken.wav'
+                broken.symlink_to(root / 'voicelines/nowhere.wav')
+                prev_sym = [{'uid': 'u-sym', 'text': 'Synthetic.', 'audio_path': 'voicelines/broken.wav'}]
+                next_sym = [{'uid': 'u-sym', 'text': 'Synthetic.', 'audio_path': None}]
+                with ensure_book_state(root), self.assertRaisesRegex(ValueError, 'aliases'):
+                    preserve_retained_takes(root, prev_sym, next_sym)
+            # Also exercise _ensure_plain_path alias refusal without needing symlink privilege.
+            from direct_path_admission import is_plain_path as real_is_plain_path
+            prev_alias = [{'uid': 'u-alias', 'text': 'Synthetic.', 'audio_path': 'voicelines/alias.wav'}]
+            next_alias = [{'uid': 'u-alias', 'text': 'Synthetic.', 'audio_path': None}]
+            with ensure_book_state(root), patch(
+                'direct_path_admission.is_plain_path',
+                side_effect=lambda p: False if Path(p).name == 'alias.wav' else real_is_plain_path(p),
+            ), self.assertRaisesRegex(ValueError, 'aliases'):
+                preserve_retained_takes(root, prev_alias, next_alias)
+
+            # Escape path must stay refused even when target is absent.
+            prev_esc = [{'uid': 'u-esc', 'text': 'Synthetic.', 'audio_path': '../missing.wav'}]
+            next_esc = [{'uid': 'u-esc', 'text': 'Synthetic.', 'audio_path': None}]
+            with ensure_book_state(root), self.assertRaisesRegex(ValueError, 'stay inside the project'):
+                preserve_retained_takes(root, prev_esc, next_esc)
+
+            # PermissionError with an outside absolute raw_path falls back to basename only.
+            prev_out = [{'uid': 'chunk-out', 'text': 'Synthetic.', 'audio_path': '/secret/dir/outside.wav'}]
+            next_out = [{'uid': 'chunk-out', 'text': 'Synthetic.', 'audio_path': None}]
+            with ensure_book_state(root), patch(
+                'take_retention.make_retained_take',
+                side_effect=PermissionError(13, 'Permission denied', '/secret/dir/outside.wav'),
+            ):
+                with self.assertRaises(ValueError) as ctx:
+                    preserve_retained_takes(root, prev_out, next_out)
+            self.assertIn('chunk-out', str(ctx.exception))
+            self.assertIn('outside.wav', str(ctx.exception))
+            self.assertNotIn('/secret/dir', str(ctx.exception))
+
+            # Unreadable or vanished state.json must not be blamed on or skipped for audio_path.
+            readable = root / 'voicelines/readable.wav'
+            readable.write_bytes(b'synthetic readable bytes')
+            prev_ok = [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': 'voicelines/readable.wav'}]
+            next_ok = [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}]
+            with ensure_book_state(root), patch(
+                'project_scope_files._open_regular',
+                side_effect=PermissionError(13, 'Permission denied', str(root / 'state.json')),
+            ):
+                with self.assertRaises(PermissionError):
+                    preserve_retained_takes(root, prev_ok, next_ok)
+            with ensure_book_state(root), patch(
+                'project_scope_files._open_regular',
+                side_effect=FileNotFoundError(2, 'No such file or directory', str(root / 'state.json')),
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    preserve_retained_takes(root, prev_ok, next_ok)
+
+            # History off: missing and unreadable audio both pass without retaining.
+            self._write_policy(root, False)
+            prev_off = [
+                {'uid': 'u0', 'text': 'Synthetic.', 'audio_path': 'voicelines/missing.wav'},
+                {'uid': 'u1', 'text': 'Synthetic.', 'audio_path': 'voicelines/u1.wav'},
+            ]
+            next_off = [
+                {'uid': 'u0', 'text': 'Synthetic.', 'audio_path': None},
+                {'uid': 'u1', 'text': 'Synthetic.', 'audio_path': None},
+            ]
+            with ensure_book_state(root), patch(
+                'take_retention.make_retained_take',
+                side_effect=AssertionError('must not retain while history is off'),
+            ):
+                preserve_retained_takes(root, prev_off, next_off)
+            self.assertNotIn(KEY, next_off[0])
+            self.assertNotIn(KEY, next_off[1])
+
+    @example(uid='u0', rel_path='voicelines/missing.wav', use_absolute=False)
+    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', use_absolute=False)
+    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', use_absolute=True)
+    @given(uid=_UID_STRATEGY, rel_path=_REL_AUDIO_STRATEGY, use_absolute=st.booleans())
+    def test_property_missing_skips_and_permission_error_is_path_safe(self, uid, rel_path, use_absolute):
+        root = self._prop_root
+        raw_path = str(root / rel_path) if use_absolute else rel_path
+        prev = [{'uid': uid, 'text': 'Synthetic line.', 'audio_path': raw_path}]
+        next_missing = [{'uid': uid, 'text': 'Synthetic line.', 'audio_path': None}]
+        with ensure_book_state(root):
+            preserve_retained_takes(root, prev, next_missing)
+        self.assertNotIn(KEY, next_missing[0])
+
+        real_open = take_retention._open_regular
+
+        def deny_audio(path, *args, **kwargs):
+            if Path(path).name == Path(rel_path).name:
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real_open(path, *args, **kwargs)
+
+        next_denied = [{'uid': uid, 'text': 'Synthetic line.', 'audio_path': None}]
+        with ensure_book_state(root), patch('take_retention._open_regular', side_effect=deny_audio):
+            with self.assertRaises(ValueError) as ctx:
+                preserve_retained_takes(root, prev, next_denied)
+        msg = str(ctx.exception)
+        self.assertIn(uid, msg)
+        self.assertIn(rel_path, msg)
+        self.assertNotIn(str(root), msg)
