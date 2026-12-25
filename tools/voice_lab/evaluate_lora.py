@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import gc
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -46,6 +47,59 @@ from voicelab_language import (
 EVALUATION_VERSION = EVALUATION_EVIDENCE_VERSION
 PROBES = PROBES_BY_LANGUAGE["english"]
 EVALUATION_SEED = 20260717
+MAX_JSON_DEPTH = 100
+
+
+def _reject_nonfinite_json_constant(token: str):
+    raise ValueError(f"Non-finite JSON constant is not allowed: {token}")
+
+
+def _parse_finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON float is not allowed")
+    return value
+
+
+def _json_nesting_exceeds(value, limit: int = MAX_JSON_DEPTH) -> bool:
+    """Return whether container nesting in value exceeds limit."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > limit:
+                return True
+            stack.extend((item, next_depth) for item in current.values())
+        elif isinstance(current, (list, tuple)):
+            next_depth = depth + 1
+            if next_depth > limit:
+                return True
+            stack.extend((item, next_depth) for item in current)
+    return False
+
+
+def _load_json_file(path: str, *, expected_type=None, max_depth: int = MAX_JSON_DEPTH):
+    """Load one UTF-8 JSON file with bounded depth, finite floats, and shape validation."""
+    with open(path, "rb") as handle:
+        raw_bytes = handle.read()
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("JSON file is not valid UTF-8") from error
+    try:
+        data = json.loads(
+            raw_text,
+            parse_constant=_reject_nonfinite_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+    except RecursionError as error:
+        raise ValueError("JSON nesting depth exceeds limit") from error
+    if _json_nesting_exceeds(data, max_depth):
+        raise ValueError("JSON nesting depth exceeds limit")
+    if expected_type is not None and not isinstance(data, expected_type):
+        raise ValueError(f"Expected JSON {expected_type.__name__}, got {type(data).__name__}")
+    return data
 
 
 def apply_evaluation_seed(seed: int) -> None:
@@ -207,7 +261,7 @@ def build_not_tested_evaluation(adapter_dir: str, language: str, reason: str,
 def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=None,
                            expected_serving_identity=None, *,
                            probes=PROBES, expected_language: str | None = None) -> bool:
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or _json_nesting_exceeds(result):
         return False
     if probes is None:
         if result.get("status") != "not_tested":
@@ -253,8 +307,10 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
                 return False
             if recommended != "production":
                 candidate_dir = get_evaluation_directory(os.path.join(adapter_dir, "candidates"), recommended)
-                with open(os.path.join(candidate_dir, "evaluation.json"), encoding="utf-8") as handle:
-                    candidate_result = json.load(handle)
+                candidate_result = _load_json_file(
+                    os.path.join(candidate_dir, "evaluation.json"),
+                    expected_type=dict,
+                )
                 if not is_complete_evaluation(
                         candidate_result, candidate_dir, settings, expected_serving_identity,
                         probes=probes, expected_language=expected_language):
@@ -270,7 +326,7 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
             and [item.get("id") for item in result.get("probes", [])]
             == [probe_id for probe_id, _text in probes]
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
 
 
@@ -295,12 +351,27 @@ class HistoricalEvaluationPreserved(ValueError):
 
 def remove_unpublished_probe_audio(result, adapter_dir):
     try:
-        with open(os.path.join(adapter_dir, "evaluation.json"), encoding="utf-8") as handle:
-            published = json.load(handle)
-        retained = {probe["audio_file"] for probe in published["probes"]}
+        published = _load_json_file(
+            os.path.join(adapter_dir, "evaluation.json"),
+            expected_type=dict,
+        )
+        probes = published.get("probes")
+        if not isinstance(probes, list):
+            retained = set()
+        else:
+            retained = set()
+            for probe in probes:
+                if not isinstance(probe, dict):
+                    retained = set()
+                    break
+                audio_file = probe.get("audio_file")
+                if not isinstance(audio_file, str):
+                    retained = set()
+                    break
+                retained.add(audio_file)
     except FileNotFoundError:
         retained = set()
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, RecursionError):
         retained = set()
     for probe in result["probes"]:
         if probe["audio_file"] not in retained:
@@ -363,8 +434,15 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
                 serving_identity = observed_identity
                 if (serving_identity is None and not allow_historical_replacement
                         and os.path.exists(os.path.join(adapter_dir, "evaluation.json"))):
-                    with open(os.path.join(adapter_dir, "evaluation.json"), encoding="utf-8") as handle:
-                        existing = json.load(handle)
+                    try:
+                        existing = _load_json_file(
+                            os.path.join(adapter_dir, "evaluation.json"),
+                            expected_type=dict,
+                        )
+                    except (ValueError, RecursionError) as error:
+                        raise ValueError(
+                            "Unobserved evaluation cannot replace an existing report without --overwrite"
+                        ) from error
                     if get_evidence_error(existing, adapter_dir) is None:
                         raise HistoricalEvaluationPreserved(
                             "Serving mode unobserved; existing report retained as historical. "
@@ -463,10 +541,16 @@ def cleanup_candidates(adapter_dir: str, keep_candidate: str | None,
 
 def get_retained_candidate_records(records: list[dict], recommended: str,
                                    skipped_candidates: list[dict] = ()) -> list[dict]:
-    retained = {item["id"] for item in skipped_candidates}
+    retained = {
+        item["id"]
+        for item in (skipped_candidates if isinstance(skipped_candidates, (list, tuple)) else ())
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
     if recommended != "production":
         retained.add(recommended)
-    return [record for record in records if record.get("id") in retained]
+    if not isinstance(records, (list, tuple)):
+        return []
+    return [record for record in records if isinstance(record, dict) and record.get("id") in retained]
 
 
 def main() -> int:
@@ -480,9 +564,10 @@ def main() -> int:
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
-    with open(args.manifest, encoding="utf-8") as handle:
-        manifest = json.load(handle)
+    manifest = _load_json_file(args.manifest, expected_type=list)
     for entry in manifest:
+        if not isinstance(entry, dict):
+            raise ValueError("manifest entries must be JSON objects")
         if entry.get("id") != "":
             get_evaluation_directory(args.models_dir, entry.get("id"))
     device = resolve_device(args.device)
@@ -537,9 +622,8 @@ def main() -> int:
         adapter_language = plan["language"]
         existing = {}
         try:
-            with open(result_path, encoding="utf-8") as handle:
-                existing = json.load(handle)
-        except (OSError, json.JSONDecodeError):
+            existing = _load_json_file(result_path, expected_type=dict)
+        except (OSError, ValueError, RecursionError):
             pass
         expected_identity = get_engine_lora_serving_identity(engine) if adapter_probes is not None else None
         if not args.overwrite and is_complete_evaluation(
@@ -553,8 +637,8 @@ def main() -> int:
                 entry["evaluation"]["language"] = existing["language"]
             if existing.get("reason"):
                 entry["evaluation"]["reason"] = existing["reason"]
-            recommendation = existing.get("candidate_recommendation") or {}
-            if recommendation.get("recommended"):
+            recommendation = existing.get("candidate_recommendation")
+            if isinstance(recommendation, dict) and recommendation.get("recommended"):
                 entry["evaluation"]["recommended_candidate"] = recommendation["recommended"]
                 entry["evaluation_candidates"] = get_retained_candidate_records(
                     entry.get("evaluation_candidates", []), recommendation["recommended"],
