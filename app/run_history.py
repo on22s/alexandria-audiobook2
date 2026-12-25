@@ -102,10 +102,15 @@ def _open_run_file_bounded(path, mode="rb"):
             raise OSError(errno.EINVAL, "Run history entry is not a regular file")
         if opened.st_size > MAX_RUN_RECORD_BYTES:
             raise OSError(errno.EFBIG, "Run history record exceeds size limit")
+        stream = os.fdopen(fd, "rb")
     except BaseException:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError as close_error:
+            if close_error.errno != errno.EBADF:
+                raise
         raise
-    return _BoundedFileReader(os.fdopen(fd, "rb"), MAX_RUN_RECORD_BYTES)
+    return _BoundedFileReader(stream, MAX_RUN_RECORD_BYTES)
 
 
 def _read_run_file_bytes(path):

@@ -162,10 +162,61 @@ class NanJsonValidationTests(unittest.TestCase):
                 self.assertIsNotNone(parsed)
         self.assertEqual([r"\xff\xfe"], app_module._sanitize_validation_detail({b"\xff\xfe"}))
         self.assertEqual(["NaN"], app_module._sanitize_validation_detail(frozenset({float("nan")})))
+        self.assertEqual(r"\xff\xfe\xfd", app_module._sanitize_validation_detail(bytearray(b"\xff\xfe\xfd")))
+        self.assertEqual(r"\xff\xfe\xfd", app_module._sanitize_validation_detail(memoryview(b"\xff\xfe\xfd")))
+        self.assertEqual("<memoryview>", app_module._sanitize_validation_detail(released))
+        self.assertEqual("<BytesIO>", app_module._sanitize_validation_detail(io.BytesIO(b"\xff\xfe")))
+        self.assertTrue(
+            app_module._sanitize_validation_detail(b"a" * (app_module._MAX_VALIDATION_BYTES + 10)).endswith("...<truncated>")
+        )
+        self.assertEqual("<truncated>", app_module._sanitize_validation_detail(list(range(25000)))[-1])
+        with patch.object(app_module, "_MAX_VALIDATION_NODES", 2):
+            self.assertEqual({"<truncated>": "value"}, app_module._sanitize_validation_detail({1: "value"}))
         self.assertEqual("NaN", app_module._sanitize_validation_detail(Decimal("sNaN")))
         self.assertEqual("Infinity", app_module._sanitize_validation_detail(Decimal("1e5000")))
         self.assertEqual(5, app_module._sanitize_validation_detail(Decimal("5")))
         self.assertEqual(1.5, app_module._sanitize_validation_detail(Decimal("1.5")))
+
+        class _BrokenList(list):
+            def __iter__(self):
+                raise RuntimeError("boom in list.__iter__")
+
+        class _BrokenTuple(tuple):
+            def __iter__(self):
+                raise RuntimeError("boom in tuple.__iter__")
+
+        class _BrokenInt(int):
+            def __int__(self):
+                raise RuntimeError("boom in int.__int__")
+
+        class _BrokenFloat(float):
+            def __float__(self):
+                raise RuntimeError("boom in float.__float__")
+
+        class _BrokenDecimal(Decimal):
+            def as_tuple(self):
+                raise RuntimeError("boom in Decimal.as_tuple")
+
+        class _BrokenUpload(StarletteUploadFile):
+            @property
+            def size(self):
+                raise RuntimeError("boom in upload.size")
+
+            @size.setter
+            def size(self, val):
+                pass
+
+        for bad_sub in (
+            _BrokenList([1]),
+            _BrokenTuple((1,)),
+            _BrokenInt(5),
+            _BrokenFloat(1.5),
+            _BrokenDecimal("1.5"),
+            _BrokenUpload(io.BytesIO(b"x"), filename="a.bin"),
+        ):
+            with self.subTest(bad_sub=type(bad_sub).__name__):
+                out = app_module._sanitize_validation_detail(bad_sub)
+                _parse_strict_json(json.dumps(out, ensure_ascii=False, allow_nan=False))
 
     def test_sanitize_stops_cyclic_containers_immediately(self):
         one_branch = []
@@ -248,6 +299,7 @@ class NanJsonValidationTests(unittest.TestCase):
         self.assertEqual("NaN", entry["input"]["nan"])
         self.assertEqual("Infinity", entry["input"]["inf"])
         self.assertEqual("-Infinity", entry["input"]["neg_inf"])
+        self.assertEqual(r"bad \ud800", entry["ctx"]["error"])
 
     def test_valid_validation_errors_preserve_exact_fastapi_422_status_and_structure(self):
         class _SampleModel(BaseModel):

@@ -25,7 +25,7 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse
-from review_startup import record_failure
+from review_startup import get_safe_error, record_failure
 from book_placeholder import BookSwitchPlaceholderError
 from adapter_static import AdapterStaticFiles
 from file_access import get_data_folder_warning, get_file_refusal
@@ -131,7 +131,7 @@ def _skip_startup_recovery(operation, error):
     """Warn and record a bounded diagnostic for a step that cannot prove state."""
     record_failure('startup_recovery_skipped', error, task='startup',
                    operation=operation, resource=DATA_DIR, level=logging.WARNING)
-    logger.warning('Preserving state; startup step %s was skipped: %s', operation, error)
+    logger.warning('Preserving state; startup step %s was skipped: %s', operation, get_safe_error(error))
 
 
 def _recover_startup_state():
@@ -320,7 +320,13 @@ def _safe_stringify(value):
 
 
 def _sanitize_validation_int(value):
-    plain = value if type(value) is int else int(value)
+    if type(value) is int:
+        plain = value
+    else:
+        try:
+            plain = int(value)
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
     max_digits = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else 4300
     if max_digits > 0 and plain.bit_length() > int(max_digits * 3.3):
         try:
@@ -359,28 +365,34 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
     if isinstance(value, int):
         return _sanitize_validation_int(value)
     if isinstance(value, float):
-        plain_float = float(value)
+        try:
+            plain_float = float(value)
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
         if math.isnan(plain_float):
             return "NaN"
         if math.isinf(plain_float):
             return "Infinity" if plain_float > 0 else "-Infinity"
         return plain_float
     if isinstance(value, decimal.Decimal):
-        if value.is_nan() or value.is_snan():
-            return "NaN"
-        if value.is_infinite():
-            return "-Infinity" if value.is_signed() else "Infinity"
-        parts = value.as_tuple()
-        exp = parts.exponent
-        if isinstance(exp, int) and 0 <= exp <= 4300 and len(parts.digits) + exp <= 4300:
-            return _sanitize_validation_int(int(value))
         try:
-            dec_float = float(value)
-        except (OverflowError, ValueError):
-            return "-Infinity" if value.is_signed() else "Infinity"
-        if not math.isfinite(dec_float):
-            return "-Infinity" if value.is_signed() else "Infinity"
-        return dec_float
+            if value.is_nan() or value.is_snan():
+                return "NaN"
+            if value.is_infinite():
+                return "-Infinity" if value.is_signed() else "Infinity"
+            parts = value.as_tuple()
+            exp = parts.exponent
+            if isinstance(exp, int) and 0 <= exp <= 4300 and len(parts.digits) + exp <= 4300:
+                return _sanitize_validation_int(int(value))
+            try:
+                dec_float = float(value)
+            except (OverflowError, ValueError):
+                return "-Infinity" if value.is_signed() else "Infinity"
+            if not math.isfinite(dec_float):
+                return "-Infinity" if value.is_signed() else "Infinity"
+            return dec_float
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
     if isinstance(value, str):
         return _sanitize_validation_str(value)
     if isinstance(value, bytes):
@@ -396,10 +408,16 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
     if isinstance(value, StarletteUploadFile):
         if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
             return "<nested>"
+        try:
+            filename = value.filename
+            content_type = value.content_type
+            size = value.size
+        except _FALLBACK_SANITIZE_ERRORS:
+            return f"<{type(value).__name__}>"
         return {
-            "filename": _sanitize_validation_detail(value.filename, _depth + 1, _seen, _budget),
-            "content_type": _sanitize_validation_detail(value.content_type, _depth + 1, _seen, _budget),
-            "size": _sanitize_validation_detail(value.size, _depth + 1, _seen, _budget),
+            "filename": _sanitize_validation_detail(filename, _depth + 1, _seen, _budget),
+            "content_type": _sanitize_validation_detail(content_type, _depth + 1, _seen, _budget),
+            "size": _sanitize_validation_detail(size, _depth + 1, _seen, _budget),
         }
     if isinstance(value, io.IOBase):
         return f"<{type(value).__name__}>"
@@ -436,6 +454,8 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
                     break
                 items.append(_sanitize_validation_detail(item, _depth + 1, _seen, _budget))
             return items
+        except _FALLBACK_SANITIZE_ERRORS:
+            return _safe_stringify(value)
         finally:
             _seen.discard(obj_id)
     _seen.add(obj_id)

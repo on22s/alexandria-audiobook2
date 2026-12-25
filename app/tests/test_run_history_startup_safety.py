@@ -5,7 +5,6 @@ Python CI runs cleanly.
 """
 
 import asyncio
-import concurrent.futures
 import contextlib
 import errno
 import json
@@ -13,6 +12,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -164,31 +164,56 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
             }).encode("utf-8")
             oversized_path.write_bytes(oversized_payload)
 
-            def worker():
-                with patch.object(run_history, "MAX_RUN_RECORD_BYTES", 4096):
-                    out = {
-                        "interrupted": run_history.mark_interrupted_runs(str(history_dir)),
-                        "listed": run_history.list_runs(str(history_dir)),
-                        "get_oversized": run_history.get_run(str(history_dir), "run_oversized"),
-                    }
-                    if symlink_created:
-                        out["get_symlink"] = run_history.get_run(str(history_dir), "run_symlink")
-                    if hasattr(os, "mkfifo"):
-                        out["get_fifo"] = run_history.get_run(str(history_dir), "run_fifo")
-                    return out
+            outcome = {}
 
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            future = pool.submit(worker)
-            try:
-                result = future.result(timeout=5.0)
-            except concurrent.futures.TimeoutError:
+            def worker():
+                try:
+                    with patch.object(run_history, "MAX_RUN_RECORD_BYTES", 4096):
+                        out = {
+                            "interrupted": run_history.mark_interrupted_runs(str(history_dir)),
+                            "listed": run_history.list_runs(str(history_dir)),
+                            "get_oversized": run_history.get_run(str(history_dir), "run_oversized"),
+                            "load_content_oversized": run_history._load_run_record(
+                                str(oversized_path), content=oversized_payload, expected_id="run_oversized"
+                            ),
+                        }
+                        if symlink_created:
+                            out["get_symlink"] = run_history.get_run(str(history_dir), "run_symlink")
+                        if hasattr(os, "mkfifo"):
+                            out["get_fifo"] = run_history.get_run(str(history_dir), "run_fifo")
+                            if hasattr(os, "O_NONBLOCK"):
+                                try:
+                                    with run_history._open_run_file_bounded(str(fifo_path), "rb"):
+                                        out["open_fifo_raised"] = False
+                                except OSError:
+                                    out["open_fifo_raised"] = True
+                        outcome["result"] = out
+                except (
+                    AssertionError,
+                    OSError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    AttributeError,
+                    RecursionError,
+                    RuntimeError,
+                ) as exc:
+                    outcome["error"] = exc
+
+            thread = threading.Thread(target=worker, daemon=True)
+            thread.start()
+            thread.join(timeout=5.0)
+            if thread.is_alive():
                 self.fail("run_history reader hung on FIFO or special file")
-            finally:
-                pool.shutdown(wait=False)
+            if "error" in outcome:
+                raise outcome["error"]
+            self.assertIn("result", outcome)
+            result = outcome["result"]
 
             self.assertEqual([valid_running], [row["id"] for row in result["interrupted"]])
             self.assertEqual([valid_running], [row["id"] for row in result["listed"]])
             self.assertIsNone(result["get_oversized"])
+            self.assertEqual({}, result["load_content_oversized"])
             self.assertEqual(oversized_payload, oversized_path.read_bytes())
             if symlink_created:
                 self.assertIsNone(result["get_symlink"])
@@ -200,9 +225,46 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
             if hasattr(os, "mkfifo"):
                 self.assertIsNone(result["get_fifo"])
                 if hasattr(os, "O_NONBLOCK"):
-                    with self.assertRaises(OSError):
-                        with run_history._open_run_file_bounded(str(fifo_path), "rb"):
-                            pass
+                    self.assertTrue(result["open_fifo_raised"])
+
+            # Verify fd is closed when os.fdopen fails after os.open succeeds, and EBADF does not mask it.
+            valid_path = history_dir / f"{valid_running}.json"
+            closed_fds = []
+            real_close = os.close
+            with patch("run_history.os.fdopen", side_effect=OSError(errno.ENOMEM, "fdopen failed")), \
+                 patch("run_history.os.close", side_effect=lambda fd: (closed_fds.append(fd), real_close(fd))):
+                with self.assertRaises(OSError) as ctx:
+                    run_history._open_run_file_bounded(str(valid_path), "rb")
+            self.assertEqual(errno.ENOMEM, ctx.exception.errno)
+            self.assertEqual(1, len(closed_fds))
+
+            def fdopen_closed_then_failed(fd, _mode):
+                real_close(fd)
+                raise OSError(errno.ENOMEM, "fdopen closed then failed")
+
+            with patch("run_history.os.fdopen", side_effect=fdopen_closed_then_failed):
+                with self.assertRaises(OSError) as ctx_ebadf:
+                    run_history._open_run_file_bounded(str(valid_path), "rb")
+            self.assertEqual(errno.ENOMEM, ctx_ebadf.exception.errno)
+
+            # Verify prune_runs checks lstat before os.unlink and refuses symlinks.
+            if symlink_created:
+                expired_id = run_history.start_run(str(history_dir), "audio")
+                expired_path = history_dir / f"{expired_id}.json"
+                run_history.update_run(str(history_dir), expired_id, {"status": "completed"})
+                real_iter = run_history._iter_run_records
+
+                def iter_then_swap(hdir):
+                    rows = list(real_iter(hdir))
+                    expired_path.unlink()
+                    os.symlink(outside, expired_path)
+                    return iter(rows)
+
+                with patch.object(run_history, "_iter_run_records", side_effect=iter_then_swap):
+                    removed = run_history.prune_runs(str(history_dir), max_count=0, max_age_days=0)
+                self.assertNotIn(expired_id, removed)
+                self.assertTrue(expired_path.is_symlink())
+                self.assertEqual(outside_payload, outside.read_bytes())
 
     def test_synthetic_fifo_and_symlink_lstat_modes_are_refused_cross_platform(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -348,6 +410,19 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                     and call.kwargs.get("operation") == "run_history_recovery"
                 ]
                 self.assertEqual(1, len(found))
+
+        with tempfile.TemporaryDirectory() as root:
+            host_secret = "/secret/host/dir/run_private.json"
+            with patch.object(
+                app_module,
+                "mark_interrupted_runs",
+                side_effect=PermissionError(13, "Permission denied", host_secret),
+            ), self.assertLogs(app_module.logger, level="WARNING") as captured:
+                _drive_lifespan(root)
+            joined = "\n".join(captured.output)
+            self.assertIn("run_history_recovery", joined)
+            self.assertIn("PermissionError", joined)
+            self.assertNotIn("/secret/host/dir", joined)
 
     def test_api_runs_endpoints_return_strict_json_beside_damaged_records(self):
         with tempfile.TemporaryDirectory() as tmp:
