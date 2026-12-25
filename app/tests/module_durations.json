@@ -1313,7 +1313,6 @@
  "test_runtime_preparation_fixes": 0.1,
  "test_runtime_regressions": 1.9,
  "test_safe_cut_sweep": 0.1,
- "test_satella_quality_probe": 0.1,
  "test_saved_book_alias_refresh_js": 0.1,
  "test_saved_book_exports": 0.2,
  "test_saved_book_load_checkpoint": 0.1,

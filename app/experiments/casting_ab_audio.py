@@ -11,10 +11,10 @@ cast:
     current       whatever voice_config says today
     scene_aware   the assignment from scene_aware_casting
 
-The scene is chosen because it CONTAINS a measured conflict - FELT and
-REINHARD both on warm_baritone_50s_m_gothic, speaking within twenty lines. If
-the conflict is inaudible, that is worth knowing and cheap to learn; if it is
-obvious, the metric is validated and the allocator is worth wiring in.
+The scene is chosen because it CONTAINS a measured conflict between two
+characters sharing one adapter within twenty lines. If the conflict is
+inaudible, that is worth knowing and cheap to learn; if it is obvious, the
+metric is validated and the allocator is worth wiring in.
 
 WHY THIS IS THE RIGHT NEXT STEP rather than another metric: the last several
 findings all bottom out in perception, and no amount of further measurement
@@ -50,34 +50,41 @@ def find_scene(chunks, want, size=14):
     return None, []
 
 
-def main():
+def main(argv=None):
+    from experiments.private_data_guard import (
+        ensure_private_output_path,
+        get_private_output_path,
+        require_private_json,
+    )
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--script", default=os.path.join(REPO, "chunks.json"))
     ap.add_argument("--voice-config", default=os.path.join(REPO, "voice_config.json"))
     ap.add_argument("--config", default=os.path.join(APP, "config.json"))
-    ap.add_argument("--casting", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "scene_aware_casting.json"))
-    ap.add_argument("--characters", nargs="+", default=["FELT", "REINHARD"])
+    ap.add_argument("--casting", default=str(
+        get_private_output_path("experiments/scene_aware_casting.json", repo=REPO)))
+    ap.add_argument("--characters", nargs="+", required=True,
+                    help="speaker names that must each appear at least twice in the scene")
     ap.add_argument("--size", type=int, default=14)
-    ap.add_argument("--out-dir", default=os.path.join(REPO, "ab_test_runtime", "casting_ab"))
+    ap.add_argument("--out-dir", default=str(
+        get_private_output_path("casting_ab", repo=REPO)))
     ap.add_argument("--seed", type=int, default=1234,
-                    help="fixed generation seed. The first run was unseeded, so "
-                         "the two arms differed by random draw as well as by "
-                         "cast - and NARRATOR, identical in both arms, was "
-                         "redrawn per line. A listener could not tell which "
-                         "difference they were hearing.")
-    args = ap.parse_args()
+                    help="fixed generation seed so both arms differ only by cast.")
+    args = ap.parse_args(argv)
+    manifest_target = ensure_private_output_path(
+        os.path.join(args.out_dir, "manifest.json"), repo=REPO)
 
-    chunks = [c for c in json.load(open(args.script, encoding="utf-8"))
-              if c.get("text")]
+    chunks = [c for c in require_private_json(args.script, label="script chunks")
+              if isinstance(c, dict) and c.get("text")]
     index, scene = find_scene(chunks, args.characters, args.size)
     if not scene:
         sys.exit(f"no scene found containing {args.characters}")
 
-    raw_vc = json.load(open(args.voice_config, encoding="utf-8"))
+    raw_vc = require_private_json(args.voice_config, label="voice config")
     vc = (raw_vc.get("characters")
           if isinstance(raw_vc.get("characters"), dict) else raw_vc)
-    proposed = json.load(open(args.casting, encoding="utf-8"))["scene_aware"]["assignment"]
+    casting_doc = require_private_json(
+        args.casting, required_keys=("scene_aware",), label="scene-aware casting proposal")
+    proposed = casting_doc["scene_aware"]["assignment"]
     aliases = json.load(open(os.path.join(REPO, "character_aliases.json"),
                              encoding="utf-8"))
     folded = {k.lower(): v for k, v in aliases.items()}
@@ -185,11 +192,10 @@ def main():
          "scene_index": index, "lines": len(scene),
          "characters": args.characters, "published": True,
          "line_ids": sorted(expected), "arms": results},
-        os.path.join(args.out_dir, "manifest.json"))
-    print("\n  Play both. The question is whether FELT and REINHARD are\n"
-          "  distinguishable in the current arm - the metric says they share a\n"
-          "  voice exactly, 0 Hz apart. If that is inaudible, the conflict\n"
-          "  count is measuring something that does not matter.")
+        str(manifest_target))
+    selected_pair = " and ".join(args.characters)
+    print(f"\n  Play both. Listen for whether {selected_pair} are distinguishable "
+          "between the current and scene-aware arms.")
 
 
 if __name__ == "__main__":

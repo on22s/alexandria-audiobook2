@@ -94,12 +94,8 @@ def overlap(a, b, bins=24):
 def semitones(a, b):
     """-> |pitch distance| between two medians, in semitones.
 
-    Reported BESIDE the overlap because the two answer different questions and
-    the overlap alone is easy to misread. NARRATOR and NATSUKI SUBARU overlap
-    0.49 on F0 - which reads as "half the same voice" - while their medians sit
-    130.9 Hz and 181.4 Hz apart, a 5.6-semitone gap nobody would miss. The
-    overlap measures shared RANGE; this measures separation of centres. A pair
-    is only a candidate for sounding alike when both say so.
+    Range overlap and median separation answer different questions.
+    Compare both before choosing a pair for a listening test.
     """
     if not a or not b or a <= 0 or b <= 0:
         return None
@@ -175,14 +171,8 @@ def main():
             row["f0_semitones_apart"] = None if semitones(
                 measured[a]["f0_median"], measured[b]["f0_median"]) is None else round(
                 semitones(measured[a]["f0_median"], measured[b]["f0_median"]), 2)
-            # SECONDS IS EXCLUDED FROM THE MEAN, and measured rather than
-            # judged: statistic_discriminability.py puts clip length at an
-            # F-ratio of 2.24 between these characters against 43.63 for f0
-            # median and 22.43 for energy - it barely separates them, and
-            # averaging it in changed which pair ranked most-overlapping.
-            # NARRATOR vs Subaru read 0.355 with it and 0.200 without, on a
-            # pair 12.2 semitones apart. It is still reported per feature; it
-            # is just not allowed to dilute the summary.
+            # Report duration separately. A long line can take longer to
+            # read even if the speaker and delivery are unchanged.
             values = [row[k] for k in ("f0_overlap", "rms_overlap")
                       if row[k] is not None]
             row["mean_overlap"] = round(sum(values) / len(values), 4) if values else None

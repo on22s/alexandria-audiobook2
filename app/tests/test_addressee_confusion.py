@@ -147,9 +147,9 @@ class TurnNeighbourTests(unittest.TestCase):
             "addressee_not_previous_speaker")
 
     def test_aliases_resolve_through_the_group_map(self):
-        groups = {"subaru": "Subaru", "subaru natsuki": "Subaru"}
+        groups = {"vunaro": "Vunaro", "vunaro ventari": "Vunaro"}
         self.assertIsNone(separate_addressee_from_persistence(
-            "Subaru Natsuki", ["Subaru"], "Subaru", groups))
+            "Vunaro Ventari", ["Vunaro"], "Vunaro", groups))
 
 
 class CorpusAgnosticSourceTests(unittest.TestCase):

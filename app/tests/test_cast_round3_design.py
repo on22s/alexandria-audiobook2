@@ -31,7 +31,7 @@ FROZEN_ATTESTATION_CASES = [
     (True, "JOSE", "José spoke. José laughed. José left.", "accent fold"),
     (True, "JOSÉ", "Jose spoke. Jose laughed.", "accent fold reverse"),
     (True, "JOSE LOPEZ", "José Lopez spoke.", "multi-word accent fold"),
-    (True, "BRI-CHAN", "Bri-chan waved. Bri-chan smiled.", "honorific suffix"),
+    (True, "KAI-CHAN", "Kai-chan waved. Kai-chan smiled.", "honorific suffix"),
     (True, "I", "Then I said no, and I left.", "first-person alias"),
     (True, "ALICE", "Alice spoke.", "one capitalised mention"),
     (True, "僕", KAPPA_TEXT, "CJK 1-char with particle"),
@@ -3410,7 +3410,7 @@ class CastWindowContractTests(unittest.TestCase):
 
         # Direct _resolve_cast_window: forbidden owners and forbidden alias spellings never carry retry disputes.
         for owner in ("NARRATOR", "NARRATION", "UNKNOWN", "UN-KNOWN", "THE TWINS",
-                      "EVERYONE", "THE CROWD", "RAM AND REM", "ALICE/BOB"):
+                      "EVERYONE", "THE CROWD", "LIO AND LEA", "ALICE/BOB"):
             with self.subTest(direct_forbidden_owner=owner):
                 _, _, contested, refusal, retry_disputed = cast_list._resolve_cast_window(
                     initial, [{"name": owner, "aliases": ["CLARA"]}, bad_group], frozenset())
@@ -3457,7 +3457,7 @@ class CastWindowContractTests(unittest.TestCase):
         # End-to-end CLI + loader checks across list/mapping retries, ambiguous-row refusal, chains, and controls.
         parts = (
             "Then Alice, also called Clara, spoke. Bob came in.",
-            "The Narrator spoke. The Twins waited. Everyone and Unknown listened. Ram and Rem met Alice/Bob. "
+            "The Narrator spoke. The Twins waited. Everyone and Unknown listened. Lio and Lea met Alice/Bob. "
             "The Guards called Eve and Dora. Clara greeted Nadia.",
             "Then Clara called Nadia again.",
         )
@@ -3487,7 +3487,7 @@ class CastWindowContractTests(unittest.TestCase):
               [clara_payload, good_group], [clara_payload]],
              {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
             ("ram_and_rem_refused_list",
-             [initial, [{"name": "RAM AND REM", "aliases": ["CLARA"]}, bad_group],
+             [initial, [{"name": "LIO AND LEA", "aliases": ["CLARA"]}, bad_group],
               [clara_payload, good_group], [clara_payload]],
              {"CLARA": "ALICE", "NADIA": "ALICE", "EVE": "THE GUARDS"}, [1, 2, 1]),
             ("slash_group_refused_list",

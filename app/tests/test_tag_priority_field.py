@@ -32,17 +32,17 @@ SPEECH_VERB = (r"\b(said|asked|replied|answered|shouted|whispered|muttered|"
 # The real schema: speaker / text / instruct. No `type` key, deliberately.
 ENTRIES = [
     {"speaker": "NARRATOR", "text": "The room was quiet.", "instruct": ""},
-    {"speaker": "SUBARU", "text": "Is anyone there?", "instruct": ""},
-    {"speaker": "NARRATOR", "text": "Subaru said, peering into the dark.",
+    {"speaker": "VUNARO", "text": "Is anyone there?", "instruct": ""},
+    {"speaker": "NARRATOR", "text": "Vunaro said, peering into the dark.",
      "instruct": ""},
-    # EMILIA is deliberately fenced by narration carrying NO speech verb.
-    # A first version put her directly after Subaru's tag; the detector reads
+    # NELORA is deliberately fenced by narration carrying NO speech verb.
+    # A first version put her directly after Vunaro's tag; the detector reads
     # BOTH neighbours, so she counted as tagged and the test caught the
     # fixture rather than the code.
     {"speaker": "NARRATOR", "text": "Rain traced the window.", "instruct": ""},
-    {"speaker": "EMILIA", "text": "Only me.", "instruct": ""},
+    {"speaker": "NELORA", "text": "Only me.", "instruct": ""},
     {"speaker": "NARRATOR", "text": "The candle guttered.", "instruct": ""},
-    {"speaker": "PUCK", "text": "And me, obviously.", "instruct": ""},
+    {"speaker": "TIBBO", "text": "And me, obviously.", "instruct": ""},
     {"speaker": "NARRATOR", "text": "the cat replied from the shelf.",
      "instruct": ""},
 ]
@@ -74,20 +74,20 @@ class AdjacentTagFieldTests(unittest.TestCase):
         self.assertEqual(sum(adjacent_tag(ENTRIES, i, "type") for i in spoken), 0)
 
     def test_gating_on_speaker_finds_the_tags(self):
-        """SUBARU and PUCK each sit beside a narrator line with a speech verb;
-        EMILIA's neighbours carry none, so exactly two must be found."""
+        """VUNARO and TIBBO each sit beside a narrator line with a speech verb;
+        NELORA's neighbours carry none, so exactly two must be found."""
         spoken = spoken_indices(ENTRIES)
         found = [ENTRIES[i]["speaker"]
                  for i in spoken if adjacent_tag(ENTRIES, i, "speaker")]
-        self.assertEqual(sorted(found), ["PUCK", "SUBARU"])
+        self.assertEqual(sorted(found), ["TIBBO", "VUNARO"])
 
     def test_a_neighbour_without_a_speech_verb_is_not_a_tag(self):
         # Guards against the opposite failure: counting every adjacent
         # narration line as a tag would make the stratifier useless the
         # other way.
         spoken = spoken_indices(ENTRIES)
-        emilia = [i for i in spoken if ENTRIES[i]["speaker"] == "EMILIA"][0]
-        self.assertFalse(adjacent_tag(ENTRIES, emilia, "speaker"))
+        nelora = [i for i in spoken if ENTRIES[i]["speaker"] == "NELORA"][0]
+        self.assertFalse(adjacent_tag(ENTRIES, nelora, "speaker"))
 
     @unittest.skipUnless(os.path.exists(EXPERIMENT), "tag_priority.py absent")
     def test_the_experiment_gates_on_speaker(self):

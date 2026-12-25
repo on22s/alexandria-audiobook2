@@ -61,13 +61,13 @@ NICKNAME_SYSTEM_PROMPT = (
     "guessing.\n\n"
     "Rules:\n"
     "- Only propose a mapping when the context (or unambiguous naming) supports it.\n"
-    "- NEVER map a label that denotes MULTIPLE characters (e.g. 'RAM AND REM', 'TWINS', "
-    "'EMILIA/PUCK') — skip those entirely.\n"
+    "- NEVER map a label that denotes MULTIPLE characters (e.g. 'LIO AND LEA', 'TWINS', "
+    "'NELORA/TIBBO') — skip those entirely.\n"
     "- NEVER map NARRATOR.\n"
     "- The canonical should be the clearest proper name (usually the full/most common name).\n"
     "- If EXISTING ALIASES are given, stay consistent with them.\n\n"
     'Respond with ONLY JSON of the form {"aliases": {"Betty": "BEATRICE"}, '
-    '"evidence": {"Betty": "narration: \'Beatrice, whom Subaru called Betty\'"}}. '
+    '"evidence": {"Betty": "narration: \'Beatrice, whom Tovin called Betty\'"}}. '
     "Map only aliases that need changing; omit canonicals and anything uncertain. No prose, no markdown."
 )
 

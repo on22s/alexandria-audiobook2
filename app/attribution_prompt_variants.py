@@ -16,7 +16,7 @@ PDNC: quotes marked in running text, a character list WITH aliases, a
 three-step instruction, and the previous chunk's predictions as context.
 
 - aliases:     roster line carries each character's aliases
-               ("HARUHIRO (also: HARU)").
+               ("VELLORAN (also: VELL)").
 - passage:     the window is shown as running text with SPOKEN lines
                marked |n|"..."|n| instead of a JSON list of entries.
 - incremental: the speakers decided for the previous window are shown
@@ -90,8 +90,8 @@ MICHEL2_SYSTEM = (
     "HOW TO DECIDE A SPOKEN LINE, in this order:\n"
     "1. A speech tag names the speaker: \"...\" said X / X asked / X's voice. A tag in "
     "the narration right before or right after a line belongs to that line.\n"
-    "2. A name inside the line is usually the LISTENER, not the speaker (\"Yes, Ranta.\" "
-    "is said TO Ranta). Pick someone else who is present.\n"
+    "2. A name inside the line is usually the LISTENER, not the speaker (\"Yes, Tovin.\" "
+    "is said TO Tovin). Pick someone else who is present.\n"
     "3. With no tag, use what the line says: who knows this, wants this, talks like this, "
     "or is answering the previous line.\n"
     "4. Do not assume speakers strictly alternate; the same person often continues.\n"

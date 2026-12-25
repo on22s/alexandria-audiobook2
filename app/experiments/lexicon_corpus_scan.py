@@ -48,6 +48,9 @@ sys.path.insert(0, APP)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from discover_foreign_terms import build_detector, CONTRACTION_TAILS  # noqa: E402
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 
 
 def extract(path):
@@ -73,9 +76,10 @@ def main():
                     help="a term must appear in at least this many books")
     ap.add_argument("--checkpoint", default=os.path.join(
         REPO, "ab_test_runtime", "lexicon_scan", "checkpoint.json"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "lexicon_corpus_candidates.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/lexicon_corpus_candidates.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     roots = [os.path.abspath(r) for r in args.roots]
     books = []

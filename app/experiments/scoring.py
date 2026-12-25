@@ -1,29 +1,8 @@
-"""One definition of "is this the right speaker", for every harness.
+"""Compare speaker labels consistently across attribution experiments.
 
-Eighteen harnesses in this directory each define their own `same()`. They agree
-today because they were copy-pasted, which is exactly the situation Rule 15
-warns about: two independently-maintained copies of one decision will drift,
-and the drift is invisible because both keep producing plausible numbers. This
-module is the single copy.
-
-It also fixes a scoring bug the copies all share. Across every artifact in the
-ledger, 268 of 21,190 wrong rows are not wrong:
-
-    punctuation only       162   MR. PRIEST vs MR PRIEST, MS. SHORT HAIR
-    romanization variant   106   ARUMANFI vs ALMANFI, RUDIUS vs RUDEUS
-    genuinely different  20,922
-
-The 162 are a period. `same()` upper-cased both sides and compared, so a model
-that wrote the honorific with its full stop was marked wrong for it. That is a
-defect in the instrument, not a finding about models, and it is folded into the
-primary comparison here.
-
-THE 106 ARE DELIBERATELY NOT folded into the primary comparison. Exact spelling
-measures whether a name is usable downstream, because a misspelled speaker
-fragments the cast list and breaks voice assignment. The separate variant
-metric accepts only fixture-declared spelling equivalences; a consonant-key
-collision is not evidence that the model identified the right character.
-`same_speaker` therefore requires explicit `phonetic_groups` when requested.
+Normalize punctuation and use the fixture's declared aliases. Keep spelling
+variants in a separate metric because spelling affects voice assignment.
+Require explicit phonetic groups for that metric.
 """
 import re
 
@@ -50,7 +29,7 @@ def normalize(name):
     """Upper-case, strip punctuation, collapse whitespace.
 
     Punctuation only: this must not merge distinct characters, and the honorific
-    cases it exists for (MR. TALL, MS. SHORT HAIR) differ from every other
+    cases it exists for (MR. TERN, MS. SHORT HAIR) differ from every other
     roster entry by more than a full stop.
     """
     return " ".join(_PUNCT.sub("", (name or "").upper()).split())
@@ -105,20 +84,6 @@ def roster_membership_names(roster, groups=()):
     the display roster while scoring `correct` through `same_speaker`, which IS
     alias-aware - so the two fields disagreed by construction, and the
     availability figure was the one that lied.
-
-    Measured on the four-book local baseline of 2026-09-07:
-
-        book               exact   with this
-        seriesb03          98.7%      99.5%
-        setcx18            70.5%      86.4%
-        seriesd3   73.5%      94.4%
-
-    seriesd3's gold declares ['GAEN', 'IZUKO GAEN']. The roster showed
-    the full name, the gold asks for the short one, and 31 rows - 72% of that
-    book's apparent shortfall - were recorded as the model never having been
-    offered a character it was offered every time. That reads as "the cast list
-    is incomplete" and sends you to fix candidate generation, which is not the
-    problem.
 
     ONLY CHARACTERS ACTUALLY ON THE ROSTER ARE EXPANDED. An alias group whose
     members are all absent contributes nothing: the question is what the shown

@@ -43,7 +43,7 @@ class EmptyPredictions(unittest.TestCase):
     def test_one_real_prediction_is_enough_to_pass(self):
         rows = [{"arm": "tuned", "id": i, "predicted": None, "correct": False,
                  "in_candidates": True} for i in range(19)]
-        rows.append({"arm": "tuned", "id": 19, "predicted": "SUBARU",
+        rows.append({"arm": "tuned", "id": 19, "predicted": "VUNARO",
                      "correct": True, "in_candidates": True})
         problems = self._problems(rows)
         self.assertFalse(any("every prediction is empty" in p for p in problems),
