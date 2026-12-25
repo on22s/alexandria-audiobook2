@@ -186,6 +186,7 @@ def _load_voice_analysis_pickle_file(path, default):
         KeyError,
         IndexError,
         RecursionError,
+        OverflowError,
         struct.error,
     ) as exc:
         reason = get_safe_error(exc) if isinstance(exc, OSError) else type(exc).__name__
