@@ -103,7 +103,7 @@ class TestValidationNormalisation(unittest.TestCase):
 
     def test_misheard_proper_noun_forgiven(self):
         # English ASR on romanised Japanese: not a TTS defect.
-        errors, _, _ = word_errors("shinichirou tappei", "shinichiro tappei")
+        errors, _, _ = word_errors("kenichirou tanabe", "kenichiro tanabe")
         self.assertEqual(errors, 0)
 
     def test_plural_mishearing_forgiven(self):
@@ -120,8 +120,8 @@ class TestValidationNormalisation(unittest.TestCase):
     def test_one_real_error_inside_a_forgiven_run_still_counts(self):
         # Pairwise comparison matters: a run of substitutions where only one
         # is genuine must score 1, not 0 and not 3.
-        errors, _, detail = word_errors("shinichirou cat tappei",
-                                        "shinichiro dog tappei")
+        errors, _, detail = word_errors("kenichirou cat tanabe",
+                                        "kenichiro dog tanabe")
         self.assertEqual(errors, 1)
         self.assertEqual(detail[0]["expected"], "cat")
 
@@ -156,8 +156,8 @@ class TestValidationNormalisation(unittest.TestCase):
                          ["nine", "seven", "eight", "one", "four"])
 
     def test_year_matches_a_correct_rendition(self):
-        errors, _, _ = word_errors("Copyright 2016 Tappei",
-                                   "copyright twenty sixteen tappei")
+        errors, _, _ = word_errors("Copyright 2016 Tanabe",
+                                   "copyright twenty sixteen tanabe")
         self.assertEqual(errors, 0)
 
     def test_round_hundred_has_no_trailing_zero(self):

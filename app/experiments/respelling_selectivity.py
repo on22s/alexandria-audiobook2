@@ -20,6 +20,9 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (           # noqa: E402
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 from experiments.provenance import provenance          # noqa: E402
 from experiments.stats import clopper_pearson, exact_mcnemar  # noqa: E402
 
@@ -34,8 +37,8 @@ def split(rows):
 
 
 def analyse(path):
-    with open(path, encoding="utf-8") as handle:
-        doc = json.load(handle)
+    doc = require_private_json(path, require_list_key="results",
+                               label="respelling measurement artifact")
     failed, worked, paired = split(doc.get("results") or [])
     if not paired:
         raise SystemExit("%s has no paired rows to split" % path)
@@ -98,14 +101,16 @@ def render(s):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("artifacts", nargs="+")
-    parser.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "respelling_selectivity.json"))
+    parser.add_argument("--out", default=str(
+        get_private_output_path("experiments/respelling_selectivity.json")))
     args = parser.parse_args()
+    ensure_private_output_path(args.out)
     results = [analyse(a) for a in args.artifacts]
     for r in results:
         print(render(r))
         print()
     payload = {"comparisons": results, "provenance": provenance(__file__, args)}
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=1, ensure_ascii=False)
     print("wrote %s" % args.out)

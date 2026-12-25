@@ -6,18 +6,18 @@ from compare_attribution_arms import find_disagreements, sample_disagreements
 class FindDisagreementsTest(unittest.TestCase):
 
     def test_matching_arms_have_no_disagreements(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hi"},
-                 {"speaker": "HACHIKUJI", "text": "Bye"}]
+        arm_a = [{"speaker": "FENRO", "text": "Hi"},
+                 {"speaker": "NALLIVOR", "text": "Bye"}]
         self.assertEqual(find_disagreements(arm_a, list(arm_a)), [])
 
     def test_differing_speaker_is_reported(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hi"}]
-        arm_b = [{"speaker": "HANEKAWA", "text": "Hi"}]
+        arm_a = [{"speaker": "FENRO", "text": "Hi"}]
+        arm_b = [{"speaker": "TELVAR", "text": "Hi"}]
         found = find_disagreements(arm_a, arm_b)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["index"], 0)
-        self.assertEqual(found[0]["arm_a"], "ARARAGI")
-        self.assertEqual(found[0]["arm_b"], "HANEKAWA")
+        self.assertEqual(found[0]["arm_a"], "FENRO")
+        self.assertEqual(found[0]["arm_b"], "TELVAR")
         self.assertEqual(found[0]["text"], "Hi")
 
     def test_empty_arm_yields_no_disagreements(self):
@@ -26,8 +26,8 @@ class FindDisagreementsTest(unittest.TestCase):
         self.assertEqual(find_disagreements([{"speaker": "A", "text": "x"}], []), [])
 
     def test_null_entries_are_skipped(self):
-        arm_a = [None, {"speaker": "ARARAGI", "text": "Hi"}]
-        arm_b = [None, {"speaker": "HANEKAWA", "text": "Hi"}]
+        arm_a = [None, {"speaker": "FENRO", "text": "Hi"}]
+        arm_b = [None, {"speaker": "TELVAR", "text": "Hi"}]
         found = find_disagreements(arm_a, arm_b)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["index"], 1)
@@ -54,13 +54,13 @@ class TextAlignmentTest(unittest.TestCase):
     so arms could not be compared at all. Alignment has to be on text."""
 
     def test_arms_of_different_length_align(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hello there."},
-                 {"speaker": "HANEKAWA", "text": "Good morning."},
-                 {"speaker": "ARARAGI", "text": "Goodbye."}]
+        arm_a = [{"speaker": "FENRO", "text": "Hello there."},
+                 {"speaker": "TELVAR", "text": "Good morning."},
+                 {"speaker": "FENRO", "text": "Goodbye."}]
         # arm_b split the middle line into two entries.
-        arm_b = [{"speaker": "ARARAGI", "text": "Hello there."},
-                 {"speaker": "HANEKAWA", "text": "Good"},
-                 {"speaker": "HANEKAWA", "text": "morning."},
+        arm_b = [{"speaker": "FENRO", "text": "Hello there."},
+                 {"speaker": "TELVAR", "text": "Good"},
+                 {"speaker": "TELVAR", "text": "morning."},
                  {"speaker": "SENJOGAHARA", "text": "Goodbye."}]
         rows = find_disagreements(arm_a, arm_b)
         texts = [r["text"] for r in rows]
@@ -68,13 +68,13 @@ class TextAlignmentTest(unittest.TestCase):
         self.assertNotIn("Hello there.", texts)
 
     def test_identical_arms_of_equal_length_have_no_disagreements(self):
-        arm = [{"speaker": "ARARAGI", "text": "Hi"},
-               {"speaker": "HACHIKUJI", "text": "Bye"}]
+        arm = [{"speaker": "FENRO", "text": "Hi"},
+               {"speaker": "NALLIVOR", "text": "Bye"}]
         self.assertEqual(find_disagreements(arm, list(arm)), [])
 
     def test_whitespace_differences_do_not_count_as_disagreement(self):
-        arm_a = [{"speaker": "ARARAGI", "text": "Hello  there."}]
-        arm_b = [{"speaker": "ARARAGI", "text": "Hello there."}]
+        arm_a = [{"speaker": "FENRO", "text": "Hello  there."}]
+        arm_b = [{"speaker": "FENRO", "text": "Hello there."}]
         self.assertEqual(find_disagreements(arm_a, arm_b), [])
 
     def test_alignment_reports_coverage(self):

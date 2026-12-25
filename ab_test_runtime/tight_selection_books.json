@@ -1,6 +1,6 @@
 {
  "note": "Every dataset eligible for the tight-vs-random selection experiment: the book has 3+ volumes, its trained volume is in the dedup embedding cache, and enough sibling volumes pass the 0.85 same-voice filter to leave 400+ embedded clips.",
- "a_bug_this_list_survived": "Built with glob at first, which reads the ASIN in a folder named '... [B0D26L1R1D]' as a character class, matches nothing, and reports the book as having no volumes. 26 of 51 books vanished silently and the count came out 31 instead of 59. os.listdir throughout.",
+ "a_bug_this_list_survived": "Built with glob at first, which reads the ASIN in a folder named '... [B0XXXXXXXX]' as a character class, matches nothing, and reports the book as having no volumes. 26 of 51 books vanished silently and the count came out 31 instead of 59. os.listdir throughout.",
  "count": 59,
  "books": [
   {

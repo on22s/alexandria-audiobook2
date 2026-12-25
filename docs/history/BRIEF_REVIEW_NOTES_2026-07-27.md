@@ -330,7 +330,7 @@ as a small paired diagnostic on existing gold rows.
 The model currently generates one speaker name. An alternative is to compute a
 score for each candidate under a statement such as:
 
-> “The speaker of this line is HARUHIRO.”
+> “The speaker of this line is VELLORAN.”
 
 Use forced-choice conditional log likelihood, token log probabilities, or a
 binary entailment score, then select the highest candidate. This turns open
@@ -350,7 +350,7 @@ improving oracle selection.
 
 If multiway choice is the failure, ask pairwise:
 
-> “Which is more likely to speak this line: RANTA or HARUHIRO?”
+> “Which is more likely to speak this line: TOVIN or VELLORAN?”
 
 Use a bracket or all-pairs voting within a small high-recall cast. Pairwise
 judgment may be easier than choosing among 17 names, but it can be
@@ -435,7 +435,7 @@ most common speaker.
 
 Build paired confusion matrices, not only aggregate accuracy. If a small number
 of recurring confusions dominate—speaker/addressee, protagonist/narrator,
-Ranta/Haruhiro—test narrow resolvers only on those pairs.
+Tovin/Velloran—test narrow resolvers only on those pairs.
 
 Examples:
 

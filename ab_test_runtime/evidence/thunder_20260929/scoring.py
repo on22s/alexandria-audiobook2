@@ -10,7 +10,7 @@ It also fixes a scoring bug the copies all share. Across every artifact in the
 ledger, 268 of 21,190 wrong rows are not wrong:
 
     punctuation only       162   MR. PRIEST vs MR PRIEST, MS. SHORT HAIR
-    romanization variant   106   ARUMANFI vs ALMANFI, RUDIUS vs RUDEUS
+    romanization variant   106   ARUVENDA vs ALVENDA, ZAVEON vs ZAVION
     genuinely different  20,922
 
 The 162 are a period. `same()` upper-cased both sides and compared, so a model
@@ -53,7 +53,7 @@ def normalize(name):
     """Upper-case, strip punctuation, collapse whitespace.
 
     Punctuation only: this must not merge distinct characters, and the honorific
-    cases it exists for (MR. TALL, MS. SHORT HAIR) differ from every other
+    cases it exists for (MR. TERN, MS. SHORT HAIR) differ from every other
     roster entry by more than a full stop.
     """
     return " ".join(_PUNCT.sub("", (name or "").upper()).split())
@@ -115,7 +115,7 @@ def roster_membership_names(roster, groups=()):
         setcx18            70.5%      86.4%
         seriesd3   73.5%      94.4%
 
-    seriesd3's gold declares ['GAEN', 'IZUKO GAEN']. The roster showed
+    seriesd3's gold declares ['TERN', 'FALI TERN']. The roster showed
     the full name, the gold asks for the short one, and 31 rows - 72% of that
     book's apparent shortfall - were recorded as the model never having been
     offered a character it was offered every time. That reads as "the cast list

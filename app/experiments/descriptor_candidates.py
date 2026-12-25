@@ -1,34 +1,8 @@
-"""Are "A HINDOO SERVANT" and "MR. DARCY" the same kind of candidate?
+"""Check whether role labels confound the roster order comparison.
 
-Our own cast lists are roughly a third ROLE LABELS rather than names -
-`CROWD MEMBER 3`, `MAN WITH KNIFE`, `MAID 2 (EMILIA'S)`, `LITTLE GIRL`. PDNC
-rosters carry them too: `A BLUFF, GENIAL INSPECTOR`, `A HINDOO SERVANT`,
-`A MAID`, `THE COLONEL`, `BUTLER`.
-
-Two questions, and the second is the one that matters.
-
-Does the model over-reach for them? A descriptor is generic and reusable, so it
-is a plausible thing to fall back on when the text names nobody - which #386
-argued is exactly what the cast list is for.
-
-AND DO THEY CONFOUND #383? That measured a list-order bias: when the model is
-wrong, its answer sits earlier in the alphabetical roster than the correct one
-67.2% of the time. Descriptors begin with "A" and therefore sort to the TOP.
-If the model over-picked descriptors, part of that bias would be a preference
-for a KIND of candidate wearing the costume of a preference for POSITION.
-
-It does not. Measured on the 2,494 stored rows:
-
-    gold is a descriptor      35 rows   1.4%   accuracy .714
-    gold is a named character 2459 rows 98.6%  accuracy .656
-    wrong rows reaching for a descriptor when the gold was named: 18 of 838
-
-Too few to move a 67.2% effect, so #383 stands as a positional finding.
-
-WHAT THIS DOES NOT SETTLE. PDNC is 1.4% descriptors; our own local_title_001 cast is
-about a third. The phenomenon that prompted the question is real in OUR books
-and cannot be tested on the annotated corpus, because the annotated corpus
-barely has it.
+The PDNC fixtures supply the reference speakers. Compare descriptor and
+named candidates separately before interpreting a preference for earlier
+roster entries.
 """
 import argparse
 import collections

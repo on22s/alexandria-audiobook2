@@ -9,16 +9,16 @@ from attribution_prompt_variants import (VARIANTS, make_provider,
                                                      passage_text, roster_line)
 from generate_script import LLMGenParams
 
-FROZEN = [{"type": "NARRATOR", "text": "Ranta slurped his soup."},
-          {"type": "SPOKEN", "text": "Tell us already."},
-          {"type": "SPOKEN", "text": "Don't underestimate me!"}]
-ROSTER = ["HARUHIRO", "RANTA"]
+FROZEN = [{"type": "NARRATOR", "text": "Tovin opened the cabinet."},
+          {"type": "SPOKEN", "text": "Pass the blue folder."},
+          {"type": "SPOKEN", "text": "Check the third drawer!"}]
+ROSTER = ["VELLORAN", "TOVIN"]
 # the window as the harness sees it whole: FROZEN's entries in order with
 # their frozen index, plus an unsent narration entry, and text either side
-SURROUND = {"entries": [{"type": "NARRATOR", "text": "Ranta slurped his soup.", "n": 0},
-                        {"type": "SPOKEN", "text": "Tell us already.", "n": 1},
+SURROUND = {"entries": [{"type": "NARRATOR", "text": "Tovin opened the cabinet.", "n": 0},
+                        {"type": "SPOKEN", "text": "Pass the blue folder.", "n": 1},
                         {"type": "NARRATOR", "text": "Nobody answered him.", "n": None},
-                        {"type": "SPOKEN", "text": "Don't underestimate me!", "n": 2}],
+                        {"type": "SPOKEN", "text": "Check the third drawer!", "n": 2}],
             "before": "Earlier that day the party had argued.",
             "after": "The fire burned low."}
 
@@ -32,12 +32,12 @@ class _Client:
     def _create(self, **kw):
         self.prompts.append(kw["messages"][-1]["content"])
         self.systems.append(kw["messages"][0]["content"])
-        good = [{"n": 0, "speaker": "NARRATOR"}, {"n": 1, "speaker": "HARUHIRO"}, {"n": 2, "speaker": "RANTA"}]
+        good = [{"n": 0, "speaker": "NARRATOR"}, {"n": 1, "speaker": "VELLORAN"}, {"n": 2, "speaker": "TOVIN"}]
         if kw["messages"][0]["content"].startswith("Label only the spoken quotations"):
             good = [row for row in good if row["speaker"] != "NARRATOR"]
         if 'Add a field "why"' in self.prompts[-1]:
-            good[1]["why"] = "Haruhiro answers the question."
-            good[2]["why"] = "Ranta protests in reply."
+            good[1]["why"] = "Velloran answers the question."
+            good[2]["why"] = "Tovin protests in reply."
         return SimpleNamespace(choices=[SimpleNamespace(
             message=SimpleNamespace(content=json.dumps(good)), finish_reason="stop")], usage=None)
 
@@ -49,31 +49,31 @@ def _params():
 
 class PromptVariants(unittest.TestCase):
     def test_roster_line_and_passage_rendering(self):
-        self.assertEqual("HARUHIRO (also: HARU), RANTA", roster_line(ROSTER, [["HARUHIRO", "HARU"]]))
+        self.assertEqual("VELLORAN (also: VELL), TOVIN", roster_line(ROSTER, [["VELLORAN", "VELL"]]))
         text = passage_text(FROZEN)
-        self.assertIn('|1|"Tell us already."|1|', text)
-        self.assertIn("[0] Ranta slurped his soup.", text)
+        self.assertIn('|1|"Pass the blue folder."|1|', text)
+        self.assertIn("[0] Tovin opened the cabinet.", text)
 
     def test_every_variant_keeps_the_output_contract(self):
         for variant in VARIANTS[1:]:
             client = _Client()
             out = tp.attribute_batch(client, "m", FROZEN, _params(), ROSTER,
-                                     entries_provider=make_provider(variant, [["HARUHIRO", "HARU"]]),
+                                     entries_provider=make_provider(variant, [["VELLORAN", "VELL"]]),
                                      surround=SURROUND)
-            self.assertEqual(["NARRATOR", "HARUHIRO", "RANTA"], [e["speaker"] for e in out], variant)
-            self.assertEqual("Tell us already.", out[1]["text"])   # text freeze intact
+            self.assertEqual(["NARRATOR", "VELLORAN", "TOVIN"], [e["speaker"] for e in out], variant)
+            self.assertEqual("Pass the blue folder.", out[1]["text"])   # text freeze intact
             # continuity makes one extra request after the window: the summary
             # rewrite. The attribution prompt is the one before it.
             prompt = client.prompts[-2] if variant == "continuity" else client.prompts[-1]
             if variant == "continuity":
                 self.assertIn("SUMMARY SO FAR", client.prompts[-1])
             if variant in ("aliases", "michel", "michel2"):
-                self.assertIn("HARUHIRO (also: HARU)", prompt)
+                self.assertIn("VELLORAN (also: VELL)", prompt)
             if variant in ("passage", "michel"):
-                self.assertIn('|1|"Tell us already."|1|', prompt)
+                self.assertIn('|1|"Pass the blue folder."|1|', prompt)
                 self.assertIn("Step 3", prompt)
             elif variant.startswith("michel2"):
-                self.assertIn('|1|"Tell us already."|1|', prompt)
+                self.assertIn('|1|"Pass the blue folder."|1|', prompt)
                 self.assertNotIn("Step 3", prompt)
             else:
                 self.assertIn('"n": 1', prompt)
@@ -87,7 +87,7 @@ class PromptVariants(unittest.TestCase):
         self.assertIn("Earlier that day the party had argued.", prompt)
         self.assertIn("Nobody answered him.", prompt)          # unsent narration, unmarked
         self.assertNotIn("[1] Nobody", prompt)
-        self.assertIn('|1|"Tell us already."|1|', prompt)
+        self.assertIn('|1|"Pass the blue folder."|1|', prompt)
         self.assertIn("AFTER THE PASSAGE", prompt)
         with self.assertRaises(ValueError):
             tp.attribute_batch(_Client(), "m", FROZEN, _params(), ROSTER,
@@ -102,11 +102,11 @@ class PromptVariants(unittest.TestCase):
 
     def test_michel2_swaps_the_system_prompt_and_carries_the_tail(self):
         client = _Client()
-        provider = make_provider("michel2", [["HARUHIRO", "HARU"]])
+        provider = make_provider("michel2", [["VELLORAN", "VELL"]])
         tp.attribute_batch(client, "m", FROZEN, _params(), ROSTER, entries_provider=provider)
         self.assertNotIn("PREVIOUS PASSAGE ENDED", client.prompts[0])
         tp.attribute_batch(client, "m", FROZEN, _params(), ROSTER, entries_provider=provider)
-        self.assertIn('HARUHIRO: "Tell us already."', client.prompts[1])
+        self.assertIn('VELLORAN: "Pass the blue folder."', client.prompts[1])
         # the system prompt describes the passage format and keeps the
         # minor-speaker rule the shipped prompt measured +6.5/+9.6 with
         self.assertIn("|n|", client.systems[-1])
@@ -119,7 +119,7 @@ class PromptVariants(unittest.TestCase):
         self.assertNotIn("already decided", client.prompts[0])
         tp.attribute_batch(client, "m", FROZEN, _params(), ROSTER, entries_provider=provider)
         self.assertIn("already decided", client.prompts[1])
-        self.assertIn("1: HARUHIRO; 2: RANTA", client.prompts[1])
+        self.assertIn("1: VELLORAN; 2: TOVIN", client.prompts[1])
 
     def test_unknown_variant_is_refused(self):
         with self.assertRaises(ValueError):
@@ -136,25 +136,25 @@ class VariantProviderKeepsNarrationTests(unittest.TestCase):
 
     def test_aliases_request_is_the_canonical_request_with_contexts(self):
         from three_pass_generate import build_attribute_request
-        frozen = [{"type": "SPOKEN", "text": "Tell us already."},
+        frozen = [{"type": "SPOKEN", "text": "Pass the blue folder."},
                   {"type": "SPOKEN", "text": "Fine."}]
-        ctx = [{"previous_context": {"type": "NARRATOR", "text": "Haruhiro sighed."},
-                "next_context": {"type": "NARRATOR", "text": "Ranta grinned."}},
-               {"previous_context": {"type": "NARRATOR", "text": "Ranta grinned."},
+        ctx = [{"previous_context": {"type": "NARRATOR", "text": "Velloran sighed."},
+                "next_context": {"type": "NARRATOR", "text": "Tovin grinned."}},
+               {"previous_context": {"type": "NARRATOR", "text": "Tovin grinned."},
                 "next_context": None}]
         params = LLMGenParams(max_tokens=64, context_length=4096)
-        _, canonical = build_attribute_request(frozen, params, ["HARUHIRO", "RANTA"], ctx)
+        _, canonical = build_attribute_request(frozen, params, ["VELLORAN", "TOVIN"], ctx)
         bodies = []
         with patch.object(apv, "call_llm_for_entries",
                           lambda c, m, s, body, p, **kw: bodies.append(body)):
             apv.make_provider("aliases")(None, "m", "sys", "user", params, "l", "A", 1, None, None,
-                                          frozen, roster=["HARUHIRO", "RANTA"], neighbor_contexts=ctx)
+                                          frozen, roster=["VELLORAN", "TOVIN"], neighbor_contexts=ctx)
             apv.make_provider("passage")(None, "m", "sys", "user", params, "l", "A", 1, None, None,
-                                          frozen, roster=["HARUHIRO", "RANTA"], neighbor_contexts=ctx)
+                                          frozen, roster=["VELLORAN", "TOVIN"], neighbor_contexts=ctx)
         self.assertEqual(canonical, bodies[0])
-        self.assertIn("Haruhiro sighed.", bodies[1])
-        self.assertIn("Ranta grinned.", bodies[1])
-        self.assertEqual(1, bodies[1].count("Ranta grinned."), "shared context is interleaved once")
+        self.assertIn("Velloran sighed.", bodies[1])
+        self.assertIn("Tovin grinned.", bodies[1])
+        self.assertEqual(1, bodies[1].count("Tovin grinned."), "shared context is interleaved once")
 
 
 class ContinuityVariantTests(unittest.TestCase):
@@ -164,9 +164,9 @@ class ContinuityVariantTests(unittest.TestCase):
 
     def test_second_window_carries_summary_and_tail(self):
         from types import SimpleNamespace
-        frozen = [{"type": "SPOKEN", "text": "Tell us already."},
+        frozen = [{"type": "SPOKEN", "text": "Pass the blue folder."},
                   {"type": "SPOKEN", "text": "Fine."}]
-        ctx = [{"previous_context": {"type": "NARRATOR", "text": "Haruhiro sighed."}, "next_context": None},
+        ctx = [{"previous_context": {"type": "NARRATOR", "text": "Velloran sighed."}, "next_context": None},
                {"previous_context": None, "next_context": None}]
         params = LLMGenParams(max_tokens=64, context_length=4096)
         summary_calls = []
@@ -175,25 +175,25 @@ class ContinuityVariantTests(unittest.TestCase):
             def create(self, **kw):
                 summary_calls.append(kw)
                 return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-                    content="Haruhiro and Ranta argue in camp."))])
+                    content="Velloran and Tovin argue in camp."))])
         client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions()))
         bodies = []
 
         def fake_call(c, m, sysp, body, p, **kw):
             bodies.append(body)
-            return [{"n": 0, "speaker": "RANTA"}, {"n": 1, "speaker": "HARUHIRO"}]
+            return [{"n": 0, "speaker": "TOVIN"}, {"n": 1, "speaker": "VELLORAN"}]
         provider = apv.make_provider("continuity")
         with patch.object(apv, "call_llm_for_entries", fake_call):
             provider(client, "m", "sys", "user", params, "l", "A", 1, None, None, frozen,
-                     roster=["HARUHIRO", "RANTA"], neighbor_contexts=ctx)
+                     roster=["VELLORAN", "TOVIN"], neighbor_contexts=ctx)
             provider(client, "m", "sys", "user", params, "l", "A", 1, None, None, frozen,
-                     roster=["HARUHIRO", "RANTA"], neighbor_contexts=ctx)
+                     roster=["VELLORAN", "TOVIN"], neighbor_contexts=ctx)
         self.assertNotIn("STORY SO FAR", bodies[0])
         self.assertIn("STORY SO FAR", bodies[1])
-        self.assertIn("Haruhiro and Ranta argue in camp.", bodies[1])
-        self.assertIn('RANTA: "Tell us already."', bodies[1])
+        self.assertIn("Velloran and Tovin argue in camp.", bodies[1])
+        self.assertIn('TOVIN: "Pass the blue folder."', bodies[1])
         self.assertEqual(2, len(summary_calls), "one summary call per window")
-        self.assertIn("Haruhiro sighed.", summary_calls[0]["messages"][0]["content"],
+        self.assertIn("Velloran sighed.", summary_calls[0]["messages"][0]["content"],
                       "the summary sees the narration, not only the spoken lines")
         self.assertEqual("none", summary_calls[0]["extra_body"]["reasoning_effort"])
 
@@ -208,10 +208,10 @@ class PresetTextsTests(unittest.TestCase):
             surround = {"before": "B", "after": "A"} if variant in ("michel2_full", "michel2_spoken") else None
             client = _Client()
             tp.attribute_batch(client, "m", FROZEN, params, ROSTER,
-                               entries_provider=make_provider(variant, [["HARUHIRO", "HARU"]]),
+                               entries_provider=make_provider(variant, [["VELLORAN", "VELL"]]),
                                surround=surround)
             system, body = apv.build_variant_request(
-                variant, FROZEN, params, ROSTER, [["HARUHIRO", "HARU"]],
+                variant, FROZEN, params, ROSTER, [["VELLORAN", "VELL"]],
                 [{}] * len(FROZEN), surround, None, apv.builtin_texts(variant))
             # continuity makes one extra request after the window (the summary)
             at = -2 if variant == "continuity" else -1
@@ -226,12 +226,12 @@ class PresetTextsTests(unittest.TestCase):
         self.assertEqual("MY SYSTEM", system)
         self.assertTrue(body.startswith("MY EXAMPLE\n"))
         self.assertTrue(body.endswith("MY INSTRUCTION"))
-        self.assertIn('|1|"Tell us already."|1|', body)          # the pipeline's part stays
+        self.assertIn('|1|"Pass the blue folder."|1|', body)          # the pipeline's part stays
         system, body = apv.build_variant_request(
             "default", FROZEN, params, ROSTER,
             texts={"system": "S", "user": "R={roster} B={batch}", "example": ""})
         self.assertEqual("S", system)
-        self.assertTrue(body.startswith("R=HARUHIRO, RANTA B=["))
+        self.assertTrue(body.startswith("R=VELLORAN, TOVIN B=["))
 
     def test_default_template_must_keep_its_placeholders(self):
         self.assertIsNone(apv.validate_preset_texts("default", None))

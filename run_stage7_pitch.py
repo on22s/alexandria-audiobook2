@@ -12,6 +12,7 @@ sys.path.insert(0, APP)
 
 from experiments.pitch_profile_matrix import (  # noqa: E402
     load_adapters, validate_artifact)
+from experiments.private_data_guard import is_counts_only_summary  # noqa: E402
 from local_gpu_job import run_gpu_job  # noqa: E402
 from results_index_validation import require_results_index_entries  # noqa: E402
 
@@ -35,6 +36,11 @@ def require_index_entries(*filenames):
 
 
 def require_pilot_gate(doc):
+    if is_counts_only_summary(doc):
+        raise RuntimeError(
+            "Stage 7 pilot artifact holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     measured = sum(row.get("pitch_status") == "measured" for row in doc["rows"])
     if measured < 3:
         failures = []

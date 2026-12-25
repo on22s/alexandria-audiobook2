@@ -87,32 +87,32 @@ class ScoringTest(unittest.TestCase):
 
     def test_distinct_characters_are_not_merged(self):
         """Normalisation must not be so aggressive it fuses the cast."""
-        self.assertFalse(self.scoring.same_speaker("HARUHIRO", "RANTA"))
-        self.assertFalse(self.scoring.same_speaker("MR. TALL", "MR. SHORT"))
-        self.assertFalse(self.scoring.same_speaker("YUME", "YUMEKO"))
+        self.assertFalse(self.scoring.same_speaker("VELLORAN", "TOVIN"))
+        self.assertFalse(self.scoring.same_speaker("MR. TERN", "MR. SHORT"))
+        self.assertFalse(self.scoring.same_speaker("LEMI", "YUMEKO"))
 
     def test_empty_prediction_is_never_correct(self):
         """An unanswered row must score wrong, not vacuously right - dropping
         these is what made one arm read eleven points high."""
-        self.assertFalse(self.scoring.same_speaker("HARUHIRO", ""))
-        self.assertFalse(self.scoring.same_speaker("HARUHIRO", None))
+        self.assertFalse(self.scoring.same_speaker("VELLORAN", ""))
+        self.assertFalse(self.scoring.same_speaker("VELLORAN", None))
 
     def test_aliases_apply_in_both_directions(self):
         groups = self.scoring.alias_groups(
-            {"aliases": [["KUZAKU", "KUZAK"], ["MERRY", "MERIYA"]]})
-        self.assertTrue(self.scoring.same_speaker("KUZAKU", "KUZAK", groups))
-        self.assertTrue(self.scoring.same_speaker("KUZAK", "KUZAKU", groups))
-        self.assertFalse(self.scoring.same_speaker("KUZAKU", "MERRY", groups))
+            {"aliases": [["TORVAKU", "TORVAK"], ["NALLY", "MERIYA"]]})
+        self.assertTrue(self.scoring.same_speaker("TORVAKU", "TORVAK", groups))
+        self.assertTrue(self.scoring.same_speaker("TORVAK", "TORVAKU", groups))
+        self.assertFalse(self.scoring.same_speaker("TORVAKU", "NALLY", groups))
 
     def test_single_member_alias_groups_are_ignored(self):
         """A one-name group can only create false matches."""
-        groups = self.scoring.alias_groups({"aliases": [["HARUHIRO"]]})
+        groups = self.scoring.alias_groups({"aliases": [["VELLORAN"]]})
         self.assertEqual(groups, [])
 
     def test_romanisation_is_off_by_default(self):
         """Kept out of the headline deliberately: exact spelling is what makes
         a name usable downstream for voice assignment."""
-        self.assertFalse(self.scoring.same_speaker("RUDEUS", "RUDIUS"))
+        self.assertFalse(self.scoring.same_speaker("ZAVION", "ZAVEON"))
 
     def test_alias_groups_accepts_a_fixture_without_aliases(self):
         self.assertEqual(self.scoring.alias_groups({}), [])
@@ -135,7 +135,7 @@ class ManifestGuardTest(unittest.TestCase):
     def test_arms_contract_mismatch_is_reported(self):
         """An arm silently added or dropped still summarises correctly."""
         record = self._record()
-        record.add("armA", "id-1", "line", "HARUHIRO", "HARUHIRO", True)
+        record.add("armA", "id-1", "line", "VELLORAN", "VELLORAN", True)
         problems = record.validate(contract={"expected_arms": ("armA", "armB")})
         self.assertTrue(any("arms" in p for p in problems), problems)
 
@@ -145,7 +145,7 @@ class ManifestGuardTest(unittest.TestCase):
         record = ExperimentRecord(
             "guard_test", os.path.dirname(APP), "m", "http://localhost/v1",
             gold, {}, environment={}, notes="unit test")
-        record.add("armA", "id-1", "line", "HARUHIRO", "HARUHIRO", True)
+        record.add("armA", "id-1", "line", "VELLORAN", "VELLORAN", True)
         problems = record.validate()
         self.assertTrue(any("context_length" in p or "LM Studio" in p
                             for p in problems), problems)
@@ -153,8 +153,8 @@ class ManifestGuardTest(unittest.TestCase):
     def test_a_clean_record_writes(self):
         """The guard must not be so strict that valid runs cannot record."""
         record = self._record()
-        record.add("armA", "id-1", "line", "HARUHIRO", "HARUHIRO", True)
-        record.add("armB", "id-1", "line", "HARUHIRO", "RANTA", False)
+        record.add("armA", "id-1", "line", "VELLORAN", "VELLORAN", True)
+        record.add("armB", "id-1", "line", "VELLORAN", "TOVIN", False)
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, "artifact.json")
             record.write(target, contract={"expected_arms": ("armA", "armB")})

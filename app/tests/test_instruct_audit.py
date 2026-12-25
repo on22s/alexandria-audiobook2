@@ -12,15 +12,15 @@ def codes(text):
 
 class TrustworthyFindings(unittest.TestCase):
     def test_timbre_words_are_flagged_and_delivery_words_are_not(self):
-        self.assertIn("timbre", codes("Author name announcement; clear and resonant voice."))
-        self.assertIn("timbre", codes("Gravelly narration; descriptive language delivered with heavy effort."))
+        self.assertIn("timbre", codes("Opening greeting; bright and resonant voice."))
+        self.assertIn("timbre", codes("Gravelly storm warning; every word pushed out with heavy effort."))
         self.assertNotIn("timbre", codes("Cold fury, barely contained, voice tight"))
         self.assertNotIn("timbre", codes("Clear, formal announcement tone; measured pace."))
 
     def test_clause_and_length_limits(self):
         self.assertEqual(3, count_clauses("Cold fury, barely contained, voice tight"))
         self.assertIn("over_specified", codes("Sad, slow, quiet, trembling, then a pause."))
-        self.assertIn("long", codes("Sharp, sudden gasp of relief or surprise; high pitch and immediate burst of sound."))
+        self.assertIn("long", codes("Loud, sudden cheer from the back of the crowd; high pitch and one quick burst of joy."))
         self.assertEqual(set(), codes("Strong, definitive delivery; slightly elevated pitch for emphasis."))
 
 
@@ -31,9 +31,9 @@ class KnownLimitationsOnEnglish(unittest.TestCase):
 
     def test_no_delivery_misses_common_english_delivery_words(self):
         # "smooth delivery", "quick, precise reading" are delivery language
-        self.assertIn("no_delivery", codes("Informative, smooth delivery; slightly softer than the author's name."))
-        self.assertIn("no_delivery", codes("Quick, precise reading of the copyright line; professional quality."))
+        self.assertIn("no_delivery", codes("Informative, smooth delivery; a little softer than the ferryman's call."))
+        self.assertIn("no_delivery", codes("Quick, precise reading of the tram timetable; professional quality."))
 
     def test_punctuation_fires_on_an_apostrophe(self):
-        self.assertIn("punctuation", codes("Dramatic summation; slowing down on 'checkmate' for impact."))
-        self.assertIn("punctuation", codes("Softer than the author's name."))
+        self.assertIn("punctuation", codes("Dramatic ending; slowing down on 'lantern' for impact."))
+        self.assertIn("punctuation", codes("Softer than the ferryman's call."))

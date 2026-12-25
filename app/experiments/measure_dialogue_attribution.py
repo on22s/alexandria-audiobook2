@@ -3,7 +3,7 @@
 WHY A SCRIPT AND NOT A GREP. The first pass at this counted any entry
 containing a quotation mark and reported "74% of dialogue attributed to
 NARRATOR". That number is wrong in a way worth naming: narration routinely
-contains quotes it should keep - `the meaning of the word "Incognito"`, `Ariel
+contains quotes it should keep - `the meaning of the word "Incognito"`, `Mara
 was posing thoughtfully saying "Hmm"` - and counting those as misattributed
 dialogue inflates the figure. An instrument that fails the cases you already
 know the answer to is not measuring the thing you asked about (Rule 21).
@@ -29,10 +29,13 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.provenance import provenance  # noqa: E402
 
 # NO STRAIGHT SINGLE QUOTES. `'[^']{4,}'` looked harmless and matched
-# APOSTROPHES: "Feel like a dad. My supposedly-absent paternal instincts" has
+# APOSTROPHES: "Don't ask why he'd walked away" has
 # two, four characters apart, so the line counted as quoted. That is how
 # set7_part01 - a book with no quotation marks at all - passed the
 # measurability floor and got scored anyway. Curly ‘ ’ stay: they cannot be an
@@ -77,7 +80,7 @@ def measurable(entries):
     """Does this book quote its dialogue at all?
 
     set7_part01 does not: its dialogue entries carry no quotation marks
-    ("Say... Petra, isn't this kinda close?" is attributed to SUBARU with no
+    ("Say... Tessa, isn't this close enough?" is attributed to ROWAN with no
     quotes anywhere), so a quote-based detector found 22 spoken lines in a
     6,173-entry book and cheerfully reported 59.1%. That number described the
     instrument, not the book.
@@ -161,9 +164,10 @@ def classify(entries, narrator="NARRATOR"):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("scripts", nargs="+", help="generated script JSON files")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "dialogue_attribution.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/dialogue_attribution.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     results = []
     for path in args.scripts:
@@ -192,6 +196,7 @@ def main():
     doc = {"status": "complete", "candidates_considered": len(args.scripts),
            "spoken_line_threshold": SPOKEN_COVERAGE,
            "results": results, "provenance": provenance(__file__, args)}
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(doc, handle, ensure_ascii=False, indent=1)
     print(f"\nwrote {args.out}")

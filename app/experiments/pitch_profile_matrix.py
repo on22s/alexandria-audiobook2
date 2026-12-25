@@ -337,6 +337,12 @@ def expected_rows(adapters, seeds, passages, out_dir):
 def validate_artifact(path, expected_count=None, recompute=True):
     with open(path, encoding="utf-8") as handle:
         doc = json.load(handle)
+    from experiments.private_data_guard import is_counts_only_summary
+    if is_counts_only_summary(doc):
+        raise PitchProfileError(
+            f"{path} holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     if doc.get("status") != "complete" or not isinstance(doc.get("rows"), list):
         raise PitchProfileError("pitch artifact is incomplete")
     provenance = doc.get("provenance") or {}
@@ -411,10 +417,14 @@ def main():
     parser.add_argument("--categories", nargs="+", default=None)
     parser.add_argument("--out-dir", default=os.path.join(
         REPO, "ab_test_runtime", "pitch_profile_matrix"))
-    parser.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "pitch_profile_matrix.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    parser.add_argument("--out", default=str(
+        get_private_output_path("experiments/pitch_profile_matrix.json")))
     parser.add_argument("--checkpoint", default=None)
     args = parser.parse_args()
+    ensure_private_output_path(args.out)
     fixture = json.load(open(args.source, encoding="utf-8"))
     all_categories = [row["category"] for row in fixture.get("passages") or []]
     args.categories = args.categories or all_categories
