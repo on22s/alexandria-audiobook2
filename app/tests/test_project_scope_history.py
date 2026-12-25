@@ -306,6 +306,101 @@ class PreserveRetainedTakesMissingAudioTests(unittest.TestCase):
             ):
                 with self.assertRaises(FileNotFoundError):
                     preserve_retained_takes(root, prev_ok, next_ok)
+            for scope_exc in (
+                PermissionError(13, 'Permission denied'),
+                FileNotFoundError(2, 'No such file or directory'),
+            ):
+                with ensure_book_state(root), patch(
+                    'project_scope_files._open_regular',
+                    side_effect=scope_exc,
+                ):
+                    with self.assertRaises(type(scope_exc)):
+                        preserve_retained_takes(root, prev_ok, [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}])
+            for meta_exc in (
+                PermissionError(13, 'Permission denied'),
+                PermissionError(13, 'Permission denied', ''),
+                PermissionError(13, 'Permission denied', os.fsencode(str(root / 'state.json'))),
+                PermissionError(13, 'Permission denied', 'state.json'),
+                PermissionError(13, 'Permission denied', str(root)),
+                PermissionError(13, 'Permission denied', str(root / 'retained_takes/state.json.tmp')),
+                PermissionError(13, 'Permission denied', str(root / POLICY)),
+                PermissionError(13, 'Permission denied', 'voicelines/bad\0.wav'),
+                FileNotFoundError(2, 'No such file or directory'),
+                FileNotFoundError(2, 'No such file or directory', ''),
+                FileNotFoundError(2, 'No such file or directory', os.fsencode(str(root / 'state.json'))),
+                FileNotFoundError(2, 'No such file or directory', 'state.json'),
+                FileNotFoundError(2, 'No such file or directory', str(root)),
+                FileNotFoundError(2, 'No such file or directory', str(root / 'retained_takes/state.json.tmp')),
+                FileNotFoundError(2, 'No such file or directory', str(root / POLICY)),
+            ):
+                with ensure_book_state(root), patch(
+                    'take_retention.make_retained_take',
+                    side_effect=meta_exc,
+                ):
+                    with self.assertRaises(type(meta_exc)):
+                        preserve_retained_takes(root, prev_ok, [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}])
+
+            # Relative and bytes filenames matching the audio path still map cleanly.
+            for match_filename in ('voicelines/readable.wav', os.fsencode(str(readable))):
+                with ensure_book_state(root), patch(
+                    'take_retention.make_retained_take',
+                    side_effect=PermissionError(13, 'Permission denied', match_filename),
+                ):
+                    with self.assertRaises(ValueError) as ctx:
+                        preserve_retained_takes(root, prev_ok, [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}])
+                self.assertIn('chunk-ok', str(ctx.exception))
+                self.assertIn('voicelines/readable.wav', str(ctx.exception))
+                self.assertNotIn(str(root), str(ctx.exception))
+
+            # Relative dot-dot re-entry and traversal paths must not leak root basename or '..'.
+            for dotdot_raw, expected_label, forbidden in (
+                (f'../{root.name}/voicelines/readable.wav', 'voicelines/readable.wav', root.name),
+                ('voicelines/../voicelines/readable.wav', 'voicelines/readable.wav', '..'),
+                ('../secret/outside.wav', 'outside.wav', 'secret'),
+                (r'..\secret\outside.wav', 'outside.wav', 'secret'),
+                (r'voicelines/..\..\secret\outside.wav', 'outside.wav', 'secret'),
+                (f'{root}/voicelines\\..\\..\\secret\\outside.wav', 'outside.wav', 'secret'),
+            ):
+                prev_dd = [{'uid': 'chunk-dd', 'text': 'Synthetic.', 'audio_path': dotdot_raw}]
+                with ensure_book_state(root), patch(
+                    'take_retention.make_retained_take',
+                    side_effect=PermissionError(13, 'Permission denied', dotdot_raw),
+                ):
+                    with self.assertRaises(ValueError) as ctx:
+                        preserve_retained_takes(root, prev_dd, [{'uid': 'chunk-dd', 'text': 'Synthetic.', 'audio_path': None}])
+                self.assertIn('chunk-dd', str(ctx.exception))
+                self.assertIn(expected_label, str(ctx.exception))
+                self.assertNotIn(forbidden, str(ctx.exception))
+                self.assertNotIn('..', str(ctx.exception))
+                self.assertNotIn(str(root), str(ctx.exception))
+
+            # Symlinked book root alias: audio matches via realpath, state.json still re-raises.
+            if can_symlink():
+                with tempfile.TemporaryDirectory() as link_parent:
+                    root_link = Path(link_parent) / 'book_link'
+                    root_link.symlink_to(root)
+                    with ensure_book_state(root), patch(
+                        'take_retention.make_retained_take',
+                        side_effect=PermissionError(13, 'Permission denied', str(root_link / 'state.json')),
+                    ):
+                        with self.assertRaises(PermissionError):
+                            preserve_retained_takes(root, prev_ok, [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}])
+                    with ensure_book_state(root), patch(
+                        'take_retention.make_retained_take',
+                        side_effect=PermissionError(13, 'Permission denied', str(root_link / 'voicelines/readable.wav')),
+                    ):
+                        with self.assertRaises(ValueError) as ctx:
+                            preserve_retained_takes(root, prev_ok, [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}])
+                    self.assertIn('chunk-ok', str(ctx.exception))
+                    self.assertIn('voicelines/readable.wav', str(ctx.exception))
+                    self.assertNotIn(str(root_link), str(ctx.exception))
+                    next_link_fnf = [{'uid': 'chunk-ok', 'text': 'Synthetic.', 'audio_path': None}]
+                    with ensure_book_state(root), patch(
+                        'take_retention.make_retained_take',
+                        side_effect=FileNotFoundError(2, 'No such file or directory', str(root_link / 'voicelines/readable.wav')),
+                    ):
+                        preserve_retained_takes(root, prev_ok, next_link_fnf)
+                    self.assertNotIn(KEY, next_link_fnf[0])
 
             # History off: missing and unreadable audio both pass without retaining.
             self._write_policy(root, False)
@@ -325,13 +420,23 @@ class PreserveRetainedTakesMissingAudioTests(unittest.TestCase):
             self.assertNotIn(KEY, next_off[0])
             self.assertNotIn(KEY, next_off[1])
 
-    @example(uid='u0', rel_path='voicelines/missing.wav', use_absolute=False)
-    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', use_absolute=False)
-    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', use_absolute=True)
-    @given(uid=_UID_STRATEGY, rel_path=_REL_AUDIO_STRATEGY, use_absolute=st.booleans())
-    def test_property_missing_skips_and_permission_error_is_path_safe(self, uid, rel_path, use_absolute):
+    @example(uid='u0', rel_path='voicelines/missing.wav', path_mode='relative')
+    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', path_mode='relative')
+    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', path_mode='absolute')
+    @example(uid='chunk-alpha', rel_path='voicelines/u0.wav', path_mode='dotdot_reentry')
+    @given(
+        uid=_UID_STRATEGY,
+        rel_path=_REL_AUDIO_STRATEGY,
+        path_mode=st.sampled_from(('relative', 'absolute', 'dotdot_reentry')),
+    )
+    def test_property_missing_skips_and_permission_error_is_path_safe(self, uid, rel_path, path_mode):
         root = self._prop_root
-        raw_path = str(root / rel_path) if use_absolute else rel_path
+        if path_mode == 'absolute':
+            raw_path = str(root / rel_path)
+        elif path_mode == 'dotdot_reentry':
+            raw_path = f'../{root.name}/{rel_path}'
+        else:
+            raw_path = rel_path
         prev = [{'uid': uid, 'text': 'Synthetic line.', 'audio_path': raw_path}]
         next_missing = [{'uid': uid, 'text': 'Synthetic line.', 'audio_path': None}]
         with ensure_book_state(root):
@@ -350,6 +455,10 @@ class PreserveRetainedTakesMissingAudioTests(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 preserve_retained_takes(root, prev, next_denied)
         msg = str(ctx.exception)
-        self.assertIn(uid, msg)
-        self.assertIn(rel_path, msg)
+        self.assertIn(f"'{rel_path}'", msg)
+        self.assertIn(f"'{uid}'", msg)
         self.assertNotIn(str(root), msg)
+        self.assertNotIn('../', msg)
+        self.assertNotIn('..\\', msg)
+        if root.name not in uid:
+            self.assertNotIn(root.name, msg)

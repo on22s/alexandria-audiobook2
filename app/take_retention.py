@@ -197,22 +197,28 @@ def make_retained_take(root, row, *, cancel_check=None):
     return receipt
 
 
-def _is_book_metadata_error(root, error):
+def _is_audio_path_error(root, raw_path, error):
     filename = error.filename
-    if not filename or not isinstance(filename, (str, os.PathLike)):
+    if type(raw_path) is not str or not raw_path or not isinstance(filename, (str, bytes, os.PathLike)):
         return False
-    resolved_root = Path(os.path.realpath(os.path.abspath(root)))
-    resolved_file = Path(os.path.realpath(os.path.abspath(filename)))
-    return resolved_file in (resolved_root, resolved_root / 'state.json')
+    decoded = os.fsdecode(filename)
+    if not decoded or '\0' in decoded or '\0' in raw_path:
+        return False
+    resolved_audio = Path(os.path.realpath(os.path.abspath(os.path.join(root, raw_path))))
+    resolved_file = Path(os.path.realpath(os.path.abspath(os.path.join(root, decoded))))
+    return resolved_file == resolved_audio
 
 
 def _relative_audio_path(root, raw_path):
     win_path = PureWindowsPath(raw_path)
-    if not win_path.anchor:
+    if not win_path.anchor and '..' not in win_path.parts:
         return raw_path
+    if '\\' in raw_path and '..' in win_path.parts:
+        return win_path.name
     try:
         resolved_root = Path(os.path.realpath(os.path.abspath(root)))
-        resolved_path = Path(os.path.realpath(os.path.abspath(raw_path)))
+        candidate = raw_path if win_path.anchor else os.path.join(root, raw_path)
+        resolved_path = Path(os.path.realpath(os.path.abspath(candidate)))
         return resolved_path.relative_to(resolved_root).as_posix()
     except ValueError:
         return win_path.name
@@ -238,10 +244,10 @@ def preserve_retained_takes(root, previous, rows, *, updated_uid=None):
                 try:
                     row[KEY] = make_retained_take(root, old)
                 except FileNotFoundError as error:
-                    if _is_book_metadata_error(root, error):
+                    if not _is_audio_path_error(root, old.get('audio_path'), error):
                         raise
                 except PermissionError as error:
-                    if _is_book_metadata_error(root, error):
+                    if not _is_audio_path_error(root, old.get('audio_path'), error):
                         raise
                     uid = old.get('uid')
                     raw_path = _relative_audio_path(root, old.get('audio_path'))
