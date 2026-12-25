@@ -875,8 +875,17 @@ class ArchiveBoundTests(unittest.TestCase):
                     er.validate_epub_readaloud(buffer.getvalue())
 
     def _source_with_auxiliary(self, count=1, padding=0, large_nav=False):
+        import random
         from tests.test_epub_readaloud_sentences import _source_epub
         source = _source_epub('<p id="source">Hello world.</p>')
+        def _non_bomb_pad(size):
+            if not size:
+                return b''
+            # Deterministic >32 KiB ASCII block keeps a realistic DEFLATE
+            # ratio (< EPUB_MAX_EXPANSION_RATIO) when testing >8 MiB
+            # unmodified XHTML/navigation acceptance.
+            block = random.Random(0).randbytes(32 * 1024).hex().encode('ascii')
+            return (block * (size // len(block) + 1))[:size]
         buffer = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as dst:
             for info in src.infolist():
@@ -885,12 +894,13 @@ class ArchiveBoundTests(unittest.TestCase):
                     items = ''.join('<item id="aux-%d" href="aux%d.xhtml" media-type="application/xhtml+xml"/>' % (i, i) for i in range(count))
                     data = data.replace(b'</manifest>', items.encode() + b'</manifest>')
                 if large_nav and info.filename == "OEBPS/nav.xhtml":
-                    data = data.replace(b'</body>', b' ' * (9 * 1024**2) + b'</body>')
+                    data = data.replace(b'</body>', b'<!-- ' + _non_bomb_pad(9 * 1024**2) + b' --></body>')
                 dst.writestr(info, data)
+            aux_pad = _non_bomb_pad(padding)
             for i in range(count):
                 dst.writestr("OEBPS/aux%d.xhtml" % i,
                     b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Appendix</title></head><body><p>'
-                    + b' ' * padding + b'An appendix.</p></body></html>')
+                    + aux_pad + b'An appendix.</p></body></html>')
         return buffer.getvalue()
 
     def _build_auxiliary(self, source):
