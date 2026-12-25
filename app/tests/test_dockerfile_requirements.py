@@ -571,7 +571,10 @@ class DockerfileRequirementTests(unittest.TestCase):
             "app/scripts",
             "app/scripts/dev_helper.py",
             "app/__pycache__/app.cpython-312.pyc",
+            "app/__pycache__/marker",
             "app/routers/__pycache__/system.cpython-312.pyc",
+            "app/routers/stale.pyc",
+            "app/routers/stale.pyo",
             "app/.pytest_cache/README.md",
         ):
             with self.subTest(excluded=excluded):
@@ -652,12 +655,27 @@ class DockerfileRequirementTests(unittest.TestCase):
             elif inst == "COPY":
                 self.assertLess(idx, final_user_idx, f"COPY step must run before USER: {rest!r}")
 
-        # Verify user creation step creates that non-root account cleanly even when UID/GID 1000 already exists (Ubuntu 24.04).
+        # Verify user creation step creates UID/GID 1000 cleanly even when UID/GID 1000 already exists (Ubuntu 24.04).
         useradd_runs = [rest for inst, rest, _, _ in steps if inst == "RUN" and "useradd" in rest]
         self.assertEqual(1, len(useradd_runs), "Dockerfile must create the non-root user in a RUN step")
-        self.assertIn(user_name, shlex.split(useradd_runs[0]))
+        user_stmts = _split_shell_statements(useradd_runs[0])
+        user_tokens = [tok for stmt in user_stmts for tok in stmt]
+        self.assertIn(user_name, user_tokens)
         self.assertIn("getent passwd", useradd_runs[0])
         self.assertIn("getent group", useradd_runs[0])
+        self.assertIn("userdel", user_tokens, "UID 1000 setup must remove any pre-existing UID 1000 user")
+        self.assertIn("groupdel", user_tokens, "GID 1000 setup must remove any pre-existing GID 1000 group")
+        self.assertTrue(
+            any(stmt[0] == "groupadd" and "--gid" in stmt and stmt[stmt.index("--gid") + 1] == "1000"
+                for stmt in user_stmts if len(stmt) >= 3 and stmt[-1] == user_name),
+            "Dockerfile must create group with --gid 1000",
+        )
+        self.assertTrue(
+            any(stmt[0] == "useradd" and "--uid" in stmt and stmt[stmt.index("--uid") + 1] == "1000"
+                and "--gid" in stmt and stmt[stmt.index("--gid") + 1] == "1000"
+                for stmt in user_stmts if len(stmt) >= 5 and stmt[-1] == user_name),
+            "Dockerfile must create user with --uid 1000 --gid 1000",
+        )
 
         # Verify non-root cache and runtime env paths.
         env = get_dockerfile_env(self.dockerfile, ROOT, self.ignore)
@@ -670,16 +688,24 @@ class DockerfileRequirementTests(unittest.TestCase):
                 f"{var} must not live under /root, got {value!r}",
             )
 
-        # Verify mkdir and chown cover runtime, caches, and builtin_lora for the non-root user, while keeping /alexandria/app root-owned.
+        # Verify recursive user:group chown covers runtime, caches, and builtin_lora after COPY, while keeping /alexandria/app root-owned.
         created_dirs = get_dockerfile_mkdir_targets(self.dockerfile, ROOT, self.ignore)
-        chowns = get_dockerfile_chown_targets(self.dockerfile, ROOT, self.ignore)
-        owned_by_user = [
-            path
-            for owner, paths in chowns
-            if owner.split(":", 1)[0] == user_name
-            for path in paths
-        ]
-        self.assertTrue(owned_by_user, f"Dockerfile must chown writable directories to {user_name}")
+        recursive_owned = []
+        chown_indices = []
+        for idx, (inst, rest, _, _) in enumerate(steps):
+            if inst != "RUN":
+                continue
+            for tokens in _split_shell_statements(rest):
+                if tokens and tokens[0] == "chown":
+                    flags = [t for t in tokens[1:] if t.startswith("-")]
+                    args = [t for t in tokens[1:] if not t.startswith("-")]
+                    if len(args) >= 2 and args[0] == f"{user_name}:{user_name}" and any(
+                        t == "--recursive" or (t.startswith("-") and not t.startswith("--") and ("R" in t[1:] or "r" in t[1:]))
+                        for t in flags
+                    ):
+                        recursive_owned.extend(args[1:])
+                        chown_indices.append((idx, args[1:]))
+        self.assertTrue(recursive_owned, f"Dockerfile must recursively chown writable directories to {user_name}:{user_name}")
         for required_writable in (
             env["ALEXANDRIA_DATA_DIR"],
             env["HF_HOME"],
@@ -689,9 +715,20 @@ class DockerfileRequirementTests(unittest.TestCase):
         ):
             with self.subTest(required_writable=required_writable):
                 self.assertTrue(
-                    _path_covered_by(required_writable, owned_by_user),
-                    f"{required_writable} must be chowned to {user_name} (chowned: {owned_by_user})",
+                    _path_covered_by(required_writable, recursive_owned),
+                    f"{required_writable} must be recursively chowned to {user_name}:{user_name} (chowned: {recursive_owned})",
                 )
+        builtin_copy_indices = [
+            idx for idx, (inst, rest, _, _) in enumerate(steps)
+            if inst == "COPY" and "/alexandria/builtin_lora" in shlex.split(rest)[-1]
+        ]
+        builtin_chown_indices = [idx for idx, paths in chown_indices if _path_covered_by("/alexandria/builtin_lora", paths)]
+        self.assertTrue(builtin_copy_indices and builtin_chown_indices)
+        self.assertLess(
+            max(builtin_copy_indices),
+            min(builtin_chown_indices),
+            "COPY builtin_lora/ must run before chown -R on /alexandria/builtin_lora",
+        )
         for required_created in (
             env["ALEXANDRIA_DATA_DIR"],
             env["HF_HOME"],
@@ -707,8 +744,11 @@ class DockerfileRequirementTests(unittest.TestCase):
                     ),
                     f"{required_created} must be created with mkdir -p before chown",
                 )
+        all_chowned_paths = [
+            path for _, paths in get_dockerfile_chown_targets(self.dockerfile, ROOT, self.ignore) for path in paths
+        ]
         self.assertFalse(
-            _path_covered_by("/alexandria/app", owned_by_user),
+            _path_covered_by("/alexandria/app", all_chowned_paths),
             "Application code under /alexandria/app must stay root-owned and read-only",
         )
 
@@ -726,21 +766,25 @@ class DockerfileRequirementTests(unittest.TestCase):
         self.assertIn("127.0.0.1", cmd[2])
 
         # Execute the real HEALTHCHECK command against a live local HTTP server.
-        state = {"status": 200, "required_auth": None, "paths": []}
+        state = {"status": 200, "required_auth": None, "paths": [], "delay": 0.0}
+        stop_event = threading.Event()
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 state["paths"].append(self.path)
+                if state["delay"] > 0:
+                    stop_event.wait(state["delay"])
                 expected = state["required_auth"]
                 if expected is not None and self.headers.get("Authorization") != expected:
                     self.send_response(401)
                     self.send_header("WWW-Authenticate", 'Basic realm="Alexandria"')
                     self.end_headers()
                     return
-                self.send_response(state["status"])
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"status":"ok"}')
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    self.send_response(state["status"])
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"status":"ok"}')
 
             def log_message(self, format, *args):
                 return
@@ -805,7 +849,19 @@ class DockerfileRequirementTests(unittest.TestCase):
                     closed_port = closed_sock.getsockname()[1]
                 res_down = run_probe({"ALEXANDRIA_PORT": str(closed_port)})
                 self.assertEqual(1, res_down.returncode)
+
+                # Slow server times out before Docker's 5s HEALTHCHECK timeout.
+                state["status"] = 200
+                state["required_auth"] = None
+                state["delay"] = 10.0
+                try:
+                    res_slow = subprocess.run(cmd, env=base_env, stdin=subprocess.DEVNULL,
+                                              capture_output=True, text=True, timeout=8)
+                except subprocess.TimeoutExpired:
+                    self.fail("HEALTHCHECK command did not enforce a request timeout under 8s")
+                self.assertEqual(1, res_slow.returncode)
         finally:
+            stop_event.set()
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
