@@ -1581,6 +1581,20 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
   ]
+  , "test_b2_fe_frontend_safety_js": [
+    "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_format_server_values_pseudo_locale_handles_literal_braces_without_throwing"
+    , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_raw_fetch_handlers_in_app_scripts_and_app_core_preserve_app_error_and_handle_non_json"
+    , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_sound_mixes_context_and_all_nine_modules_translate_api_errors"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_benchmark_status_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_calibre_capture_poll_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_decode_editor_waveform_peaks_times_out_aborts_evicts_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_load_ui_catalog_times_out_aborts_evicts_and_protects_newer_retry"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_poll_logs_and_all_start_polling_callers_pass_finite_timeout"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_speaker_review_refresh_status_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_workspace_monitor_times_out_hung_registry_and_task_status_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_project_list_refresh_failed_has_no_trailing_space_and_separates_button"
+    , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_show_action_errors_and_nearby_throws_translate_across_all_locales"
+  ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
     , "tests.test_background_speakers.AbScoringTest.test_incomplete_pass_two_is_refused"
@@ -3912,6 +3926,13 @@
     "tests.test_casting_layout.CastingLayoutTests.test_play_all_is_at_the_top_of_the_results_list"
     , "tests.test_casting_layout.CastingLayoutTests.test_research_assets_load_in_order_and_reuse_host_theme"
     , "tests.test_casting_layout.CastingLayoutTests.test_research_sidebar_and_results_are_siblings_with_stable_hooks"
+  ]
+  , "test_casting_modal_js": [
+    "tests.test_casting_modal_js.CastingReviewModalJsTests.test_load_collections_rejects_stale_out_of_order_response"
+    , "tests.test_casting_modal_js.CastingReviewModalJsTests.test_non_research_save_mark_enforces_per_voice_sequence_and_reload_epoch"
+    , "tests.test_casting_modal_js.CastingReviewModalJsTests.test_on_review_key_ignores_editable_targets_and_preserves_control_behavior"
+    , "tests.test_casting_modal_js.CastingReviewModalJsTests.test_on_review_key_ignores_modifiers_ime_repeat_and_prototype_keys"
+    , "tests.test_casting_modal_js.CastingReviewModalJsTests.test_review_status_prevents_double_advance_and_recovers_on_error_nav_close_reload"
   ]
   , "test_casting_research": [
     "tests.test_casting_research.CastingBatchTests.test_activity_keeps_only_the_latest_hundred_events"
@@ -14599,6 +14620,15 @@
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_native_route_differences_are_shown_before_exact_confirmation_and_decline_stops"
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_preparation_note_is_rendered_in_the_text_diff_panel"
   ]
+  , "test_micro_interactions": [
+    "tests.test_micro_interactions.AccessibilityPauseAndLoaderCssTests.test_pa_hidden_reduced_motion_forced_colors_mobile_and_loaders"
+    , "tests.test_micro_interactions.AssetWiringAndSyntaxTests.test_assets_contain_zero_external_network_urls_and_valid_js_syntax"
+    , "tests.test_micro_interactions.AssetWiringAndSyntaxTests.test_index_loads_dedicated_css_and_js_in_safe_order"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_all_eight_themes_clear_wcag_contrast_and_light_surface_rules"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_pc98_tokens_stay_within_native_16_colors_and_base_buttons_are_untouched"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_validator_rejects_broken_contrast_and_off_palette_pc98_colors"
+    , "tests.test_micro_interactions.MicroInteractionsNodeBehaviorTests.test_js_runtime_contracts_in_node_vm"
+  ]
   , "test_mixed_pdnc_campaign": [
     "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_actual_run_book_does_not_skip_nonempty_unfinished_json"
     , "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_corrupt_or_incomplete_cache_is_regenerated_with_current_rows"
@@ -16335,10 +16365,12 @@
     , "tests.test_pixel_art.PictureFileTests.test_nothing_comes_from_the_internet"
     , "tests.test_pixel_art.PictureFileTests.test_sheets_come_from_the_pinned_commit"
     , "tests.test_pixel_art.RenderedPictureTests.test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside"
-    , "tests.test_pixel_art.RenderedPictureTests.test_a_place_keeps_its_size_when_its_picture_changes"
-    , "tests.test_pixel_art.RenderedPictureTests.test_all_eight_themes_show_the_pictures"
+    , "tests.test_pixel_art.RenderedPictureTests.test_all_eight_themes_show_their_mascot_and_long_job_scene"
+    , "tests.test_pixel_art.RenderedPictureTests.test_at_most_one_tab_picture_and_at_most_one_mover_at_a_time"
+    , "tests.test_pixel_art.RenderedPictureTests.test_each_place_keeps_sharp_integer_pixel_size"
     , "tests.test_pixel_art.RenderedPictureTests.test_each_state_of_the_page_has_its_picture"
-    , "tests.test_pixel_art.RenderedPictureTests.test_one_picture_at_a_time"
+    , "tests.test_pixel_art.RenderedPictureTests.test_hidden_tab_class_pauses_pixel_art_and_indeterminate_bars"
+    , "tests.test_pixel_art.RenderedPictureTests.test_mascot_bounds_overflow_and_rules"
     , "tests.test_pixel_art.RenderedPictureTests.test_reduced_motion_keeps_the_pictures_still"
     , "tests.test_pixel_art.RenderedPictureTests.test_the_strip_moves_by_whole_frames_and_starts_again"
     , "tests.test_pixel_art.RenderedPictureTests.test_without_the_stylesheet_the_page_is_as_before"
@@ -16350,6 +16382,7 @@
     , "tests.test_pixel_art.SlotTests.test_the_app_still_writes_the_signals"
     , "tests.test_pixel_art.SlotTests.test_the_artist_is_credited"
     , "tests.test_pixel_art.SlotTests.test_the_page_still_has_every_part_that_the_rules_look_at"
+    , "tests.test_pixel_art.VisibilityHookJsTests.test_app_core_visibilitychange_toggles_pa_hidden"
   ]
   , "test_playback_sequence_epochs_js": [
     "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_active_run_error_and_rejection_skip_once_and_complete_normally"
@@ -25454,18 +25487,14 @@
     , "tests.test_text_diff_reply_js.TextDiffReplyTests.test_older_reply_or_error_cannot_replace_newer_comparison"
   ]
   , "test_textured_progress_css": [
-    "tests.test_textured_progress_css.TexturedProgressCssTests.test_each_texture_is_a_gradient_or_an_svg_mask"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_every_theme_defines_the_bar_ink_from_its_own_tokens"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_indeterminate_and_reduced_motion"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_no_texture_needs_an_image_file_or_a_script"
+    "tests.test_textured_progress_css.TexturedProgressCssTests.test_every_theme_defines_the_bar_ink_from_its_own_tokens"
+    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_honest_zero_width_and_square_corners"
+    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_hybrid_craft_stylesheet_is_linked_and_defines_all_seven_bars"
+    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_indeterminate_reduced_motion_and_forced_colors"
+    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_inline_component_block_names_no_literal_colour_outside_ink_text"
+    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_no_external_urls_or_canvas"
     , "tests.test_textured_progress_css.TexturedProgressCssTests.test_pc98_themes_define_their_own_textured_progress_tokens"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_bar_is_28px_tall_with_square_corners"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_block_documents_one_texture_per_meaning"
     , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_bootstrap_bar_styles_are_gone"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_component_names_no_literal_colour"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_halftone_edge_is_round_dots_shrinking_on_the_offset_lattice"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_halftone_ramp_overlaps_the_fade_and_fades_out_into_the_track"
-    , "tests.test_textured_progress_css.TexturedProgressCssTests.test_the_track_is_dim_ink_and_the_fill_is_solid_ink"
   ]
   , "test_textured_progress_js": [
     "tests.test_textured_progress_js.TexturedProgressTests.test_a_bare_element_still_gets_the_width_text_and_aria"
@@ -25486,6 +25515,18 @@
     , "tests.test_theme_os_resolution.ThemeResolutionTests.test_legacy_colors_removed_and_tokens_used"
     , "tests.test_theme_os_resolution.ThemeResolutionTests.test_prefers_dark_falls_back_safely"
     , "tests.test_theme_os_resolution.ThemeResolutionTests.test_resolution_order_stored_then_os_then_light"
+  ]
+  , "test_theme_progress_bars": [
+    "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_js_callsites_wire_semantic_state_for_full_script_preparer_and_voicelab"
+    , "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_js_renderer_sets_state_quartiles_and_preserves_craft_layers"
+    , "tests.test_theme_progress_bars.AccessibilityPreservationAndJsContractTests.test_reduced_motion_forced_colors_dppx_pa_hidden_and_pixel_art_preservation"
+    , "tests.test_theme_progress_bars.ContrastAndPc98NativeTests.test_all_eight_themes_meet_wcag_contrast_and_light_surface_rules"
+    , "tests.test_theme_progress_bars.ContrastAndPc98NativeTests.test_pc98_palettes_stay_strictly_within_native_16_colors_and_use_bayer8"
+    , "tests.test_theme_progress_bars.MaskDeterminismAndServingTests.test_every_mask_is_referenced_by_css_and_resolves_within_static_tree"
+    , "tests.test_theme_progress_bars.MaskDeterminismAndServingTests.test_masks_match_deterministic_generator_byte_for_byte_and_header"
+    , "tests.test_theme_progress_bars.SevenBarMarkupAndCompactSitesTests.test_all_seven_bars_have_distinct_bespoke_craft_classes_and_inner_layers"
+    , "tests.test_theme_progress_bars.SevenBarMarkupAndCompactSitesTests.test_four_compact_inline_tp_sm_sites_remain_intact"
+    , "tests.test_theme_progress_bars.SevenBarMarkupAndCompactSitesTests.test_full_progress_bar_includes_vfd_well_ruler_and_status_bay"
   ]
   , "test_third_party_findings": [
     "tests.test_third_party_findings.TestBlendSpec.test_capacity_counts_asymmetric_both_ways"

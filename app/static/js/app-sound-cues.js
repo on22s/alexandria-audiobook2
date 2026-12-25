@@ -87,7 +87,7 @@ const SoundCues = (() => {
             return {status: 'loaded', view};
         } catch (error) {
             if (expected !== sequence) { return {status: 'superseded'}; }
-            view = null; message(error.message); return {status: 'failed'};
+            view = null; message(describeApiError(error)); return {status: 'failed'};
         }
     }
     async function action(work) {
@@ -97,7 +97,7 @@ const SoundCues = (() => {
         catch (error) {
             if (expected === sequence) {
                 view = null; el('sound-cues-content').replaceChildren();
-                message(t('sound.cues.refresh-after-error', '{detail} Refresh the cue editor to inspect current saved state.', {detail: error.message}));
+                message(t('sound.cues.refresh-after-error', '{detail} Refresh the cue editor to inspect current saved state.', {detail: describeApiError(error)}));
             }
         } finally { setBusy(false); }
     }
@@ -225,7 +225,7 @@ const SoundCues = (() => {
                 if (crossfade !== null && (crossfade >= nativeFrames || durationFrames <= nativeFrames)) { throw new Error(t('sound.cues.error.loop-short', 'An ambience loop must extend the original sound, with a crossfade shorter than that sound.')); }
                 if (durationFrames > nativeFrames && crossfade === null) { throw new Error(t('sound.cues.error.extend', 'Extending a sound requires an explicit ambience loop.')); }
                 if (parameters.mix.fade_in_frames + parameters.mix.fade_out_frames > durationFrames) { throw new Error(t('sound.cues.error.fades', 'The combined fades must fit within the cue duration.')); }
-            } catch (error) { message(error.message); return; }
+            } catch (error) { message(describeApiError(error)); return; }
             return action(async (captured, expected) => {
                 const current = await anchor(captured, fields.dialogue.value);
                 if (rendition) {

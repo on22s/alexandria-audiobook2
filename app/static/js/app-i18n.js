@@ -245,6 +245,8 @@ function renderUiSafety(target, key, english, values = {}) {
     target.replaceChildren(...replacement);
 }
 
+const UI_CATALOG_LOAD_TIMEOUT_MS = 10000;
+
 function loadUiCatalog(locale) {
     const normalized = normalizeUiLocale(locale);
     if (uiCatalogs.has(normalized)) {
@@ -257,13 +259,33 @@ function loadUiCatalog(locale) {
     if (!url || typeof fetch !== 'function') {
         return Promise.resolve(null);
     }
-    const pending = fetch(url, {cache: 'no-store'})
-        .then(response => {
-            if (!response.ok) {
-                throw new Error('HTTP ' + response.status);
-            }
-            return response.json();
-        })
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const fetchOptions = controller ? {cache: 'no-store', signal: controller.signal} : {cache: 'no-store'};
+    let timer;
+    let fetchPromise;
+    try {
+        fetchPromise = Promise.resolve(fetch(url, fetchOptions));
+    } catch (error) {
+        fetchPromise = Promise.reject(error);
+    }
+    const request = fetchPromise.then(response => {
+        if (!response.ok) {
+            throw new Error('HTTP ' + response.status);
+        }
+        return response.json();
+    });
+    const attempt = typeof setTimeout === 'function'
+        ? Promise.race([
+            request,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error('timeout'));
+                    try { controller?.abort(); } catch {}
+                }, UI_CATALOG_LOAD_TIMEOUT_MS);
+            }),
+        ])
+        : request;
+    const pending = attempt
         .then(payload => {
             if (!payload || typeof payload !== 'object' || !payload._meta || typeof payload._meta !== 'object') {
                 throw new Error('UI catalog ' + normalized + ' has no _meta');
@@ -275,12 +297,16 @@ function loadUiCatalog(locale) {
                 }
             }
             uiCatalogs.set(normalized, catalog);
-            uiCatalogLoads.delete(normalized);
             return catalog;
         })
-        .catch(() => {
-            uiCatalogLoads.delete(normalized);
-            return null;
+        .catch(() => null)
+        .finally(() => {
+            if (timer !== undefined && typeof clearTimeout === 'function') {
+                clearTimeout(timer);
+            }
+            if (uiCatalogLoads.get(normalized) === pending) {
+                uiCatalogLoads.delete(normalized);
+            }
         });
     uiCatalogLoads.set(normalized, pending);
     return pending;
