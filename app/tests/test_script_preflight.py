@@ -3,6 +3,7 @@ import json
 from collections import Counter
 from pathlib import Path
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -64,22 +65,22 @@ class ScriptPreflightTests(unittest.TestCase):
             apply_content_selections(entries,
                 [{"entry_number": 1, "expected_text": "Changed"}], [])
     def test_speaker_review_only_suggests_strong_third_person_case(self):
-        entries = [_entry("Subaru looked toward the door.", "SUBARU"),
-                   _entry("She said she would return.", "SUBARU")]
+        entries = [_entry("Vunaro paused before he looked toward the door.", "VUNARO"),
+                   _entry("She said she would return.", "VUNARO")]
         candidates = build_speaker_review(entries)
         self.assertEqual("NARRATOR", candidates[0]["suggested_speaker"])
         self.assertIsNone(candidates[1]["suggested_speaker"])
         self.assertEqual(2, candidates[0]["next"]["entry_number"])
 
     def test_speaker_apply_requires_expected_value_and_does_not_mutate(self):
-        entries = [_entry("Subaru looked around.", "SUBARU")]
+        entries = [_entry("Vunaro looked around.", "VUNARO")]
         repaired = apply_speaker_selections(entries, [{"entry_number": 1,
-            "expected_speaker": "SUBARU", "new_speaker": "NARRATOR"}])
-        self.assertEqual("SUBARU", entries[0]["speaker"])
+            "expected_speaker": "VUNARO", "new_speaker": "NARRATOR"}])
+        self.assertEqual("VUNARO", entries[0]["speaker"])
         self.assertEqual("NARRATOR", repaired["entries"][0]["speaker"])
         with self.assertRaises(ValueError):
             apply_speaker_selections(entries, [{"entry_number": 1,
-                "expected_speaker": "EMILIA", "new_speaker": "NARRATOR"}])
+                "expected_speaker": "NELORA", "new_speaker": "NARRATOR"}])
     def test_deterministic_repair_is_source_backed_and_does_not_mutate_input(self):
         entries = [_entry("Please take саге of it."), _entry("First repeated line."),
                    _entry("Second repeated line."), _entry("First repeated line."),
@@ -302,7 +303,7 @@ class ScriptPreflightTests(unittest.TestCase):
         self.assertEqual(0, report["counts"]["blocking"])
 
     def test_introduced_hiragana_and_mixed_word_are_reported(self):
-        report = audit_script([_entry("Subあru saw a cat.")], "Subaru saw a cat.")
+        report = audit_script([_entry("Vunあro saw a cat.")], "Vunaro saw a cat.")
         codes = {finding["code"] for finding in report["findings"]}
         self.assertIn("introduced_unicode_script", codes)
         self.assertIn("mixed_script_word", codes)
@@ -398,15 +399,30 @@ class ScriptPreflightTests(unittest.TestCase):
         self.assertGreaterEqual(report["counts"]["manual_review"], 2)
 
     def test_reuses_generic_speaker_policy_and_only_reports_narration_for_character(self):
-        entries = [_entry("Subaru looked toward the door.", "Guard 2"),
-                   _entry("Subaru looked toward the door.", "Narrator")]
+        import script_preflight
 
-        report = audit_script(entries, is_generic_speaker_fn=lambda name: name == "Guard 2")
-
-        generic = [f for f in report["findings"] if f["code"] == "generic_speaker"]
-        narration = [f for f in report["findings"] if f["code"] == "possible_misattributed_narration"]
-        self.assertEqual([1], generic[0]["entry_numbers"])
-        self.assertEqual([1], narration[0]["entry_numbers"])
+        # Keep the two configured name slots and all pronouns. Replace only
+        # the names for this test, preserving the production boundaries and verbs.
+        pattern = script_preflight._NARRATION_RE
+        subjects = re.search(r"\(\?:([^()]*)\)", pattern.pattern)[1].split("|")
+        pronouns = ["he", "she", "they"]
+        self.assertEqual(pronouns, subjects[:3])
+        self.assertEqual(2, len(set(subjects[3:])))
+        synthetic = ["Sableton", "Orrivale"]
+        configured = re.compile(pattern.pattern.replace(
+            "|".join(subjects), "|".join(pronouns + synthetic), 1), pattern.flags)
+        with patch.object(script_preflight, "_NARRATION_RE", configured):
+            for subject in pronouns + synthetic:
+                with self.subTest(subject=subject):
+                    entries = [_entry(f"{subject} looked outside.", "Guard 2"),
+                               _entry(f"{subject} looked outside.", "Narrator"),
+                               _entry(f"{subject}stone looked outside.", "Reader")]
+                    report = audit_script(entries, is_generic_speaker_fn=lambda name: name == "Guard 2")
+                    generic = [f for f in report["findings"] if f["code"] == "generic_speaker"]
+                    narration = [f for f in report["findings"]
+                                 if f["code"] == "possible_misattributed_narration"]
+                    self.assertEqual([[1]], [f["entry_numbers"] for f in generic])
+                    self.assertEqual([[1]], [f["entry_numbers"] for f in narration])
 
     def test_endpoint_reads_saved_script_and_source_without_writing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,7 +29,7 @@ def lib(adapter_id, used_by=(), name=None):
 
 
 def suggestion(applied=()):
-    return {"speaker": "RUDY", "applied": list(applied), "chunks_built": True, "states": [
+    return {"speaker": "ZAVY", "applied": list(applied), "chunks_built": True, "states": [
         {"from_index": 1, "gender": "male", "age_group": "toddler", "chapter": "Chapter 1",
          "sources": {"versions": [], "library_unused": [lib("baby_free")], "library_used": [], "offer_generate": False}},
         {"from_index": 29, "gender": "male", "age_group": "child", "chapter": "Chapter 5",
@@ -71,14 +71,14 @@ class VoiceStatesJsTests(unittest.TestCase):
                 if tag in ('select', 'button'):
                     self.names.append((tag, dict(attrs).get('aria-label')))
         html = self.run_js("console.log(JSON.stringify(context.renderVoiceStateRows(payload.suggestion, payload.speaker)));",
-                           {"suggestion": suggestion(), "speaker": 'RUDY "< & 日本語'})
+                           {"suggestion": suggestion(), "speaker": 'ZAVY "< & 日本語'})
         controls = Controls()
         controls.feed(html)
         selects = [name for tag, name in controls.names if tag == 'select']
         self.assertEqual(len(selects), 3)
-        self.assertIn('Voice for RUDY "< & 日本語, male, child, from line 30', selects)
-        self.assertIn(('button', 'Apply voice changes for RUDY "< & 日本語'), controls.names)
-        self.assertIn(('button', 'Clear voice changes for RUDY "< & 日本語'), controls.names)
+        self.assertIn('Voice for ZAVY "< & 日本語, male, child, from line 30', selects)
+        self.assertIn(('button', 'Apply voice changes for ZAVY "< & 日本語'), controls.names)
+        self.assertIn(('button', 'Clear voice changes for ZAVY "< & 日本語'), controls.names)
 
     def test_unused_library_voices_are_listed_and_preselected_before_used_ones(self):
         html = self.render(suggestion())
@@ -110,15 +110,15 @@ class VoiceStatesJsTests(unittest.TestCase):
         calls = self.run_js(r'''
 const row=(from,age,value)=>({dataset:{fromIndex:from,age},querySelector:()=>({value})});
 const rows=[row('1','toddler','main'),row('29','child','library:boy_free'),row('','teen','main')];
-const card={dataset:{voice:'RUDY'},querySelectorAll:()=>rows};
-context.window._voiceStateSuggestions={RUDY:payload.suggestion};
+const card={dataset:{voice:'ZAVY'},querySelectorAll:()=>rows};
+context.window._voiceStateSuggestions={ZAVY:payload.suggestion};
 await context.applyVoiceStates({closest:()=>card});
 console.log(JSON.stringify(calls));''', {"suggestion": suggestion()})
-        self.assertEqual(["POST", "/api/voices/RUDY/versions",
+        self.assertEqual(["POST", "/api/voices/ZAVY/versions",
                           {"version_id": "child-boy_free", "age_group": "child", "book_token": "a" * 64,
                            "config": {"type": "lora", "adapter_id": "boy_free", "adapter_path": "lora_models/boy_free"}}],
                          calls[0])
-        self.assertEqual(["POST", "/api/voices/RUDY/version_timeline",
+        self.assertEqual(["POST", "/api/voices/ZAVY/version_timeline",
                           {"points": [{"from_index": 29, "version_id": "child-boy_free"}], "book_token": "a" * 64}], calls[1])
         self.assertIn("Affected lines are pending", calls[2][2])
         self.assertIn("Render Pending", calls[2][2])
@@ -126,16 +126,16 @@ console.log(JSON.stringify(calls));''', {"suggestion": suggestion()})
     def test_main_after_a_change_returns_to_the_main_voice_and_all_main_clears(self):
         calls = self.run_js(r'''
 const row=(from,age,value)=>({dataset:{fromIndex:from,age},querySelector:()=>({value})});
-context.window._voiceStateSuggestions={RUDY:payload.suggestion};
+context.window._voiceStateSuggestions={ZAVY:payload.suggestion};
 const run=async values=>{const rows=values.map(([f,v])=>row(f,'child',v));
-  await context.applyVoiceStates({closest:()=>({dataset:{voice:'RUDY'},querySelectorAll:()=>rows})});};
+  await context.applyVoiceStates({closest:()=>({dataset:{voice:'ZAVY'},querySelectorAll:()=>rows})});};
 await run([['1','version:kid'],['29','main']]);
 await run([['1','main'],['29','main']]);
 console.log(JSON.stringify(calls.filter(c=>c[0]!=='TOAST')));''', {"suggestion": suggestion()})
-        self.assertEqual([["POST", "/api/voices/RUDY/version_timeline",
+        self.assertEqual([["POST", "/api/voices/ZAVY/version_timeline",
                            {"points": [{"from_index": 1, "version_id": "kid"},
                                        {"from_index": 29, "version_id": None}], "book_token": "a" * 64}],
-                          ["POST", "/api/voices/RUDY/version_timeline",
+                          ["POST", "/api/voices/ZAVY/version_timeline",
                            {"points": [], "book_token": "a" * 64}]], calls)
 
 

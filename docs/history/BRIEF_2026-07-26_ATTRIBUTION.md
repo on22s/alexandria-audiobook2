@@ -85,9 +85,7 @@ The scorer now:
 - excludes repeated-text cases that cannot be aligned uniquely;
 - recomputes summaries from per-line rows.
 
-Alias-aware scoring raised the original seriesa baseline from 20.4% to 29.9%;
-14 lines had previously lost credit solely because of `RUDEUS`/`RUDI`
-spelling.
+Scoring should credit either spelling of a declared alias.
 
 Temperature-zero attribution was deterministic on an idle GPU. Earlier
 variation was caused by concurrent requests sharing LM Studio, not useful

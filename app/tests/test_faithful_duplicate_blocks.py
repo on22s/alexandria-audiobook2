@@ -1,7 +1,7 @@
 """A source that repeats itself must not be rejected for being reproduced.
 
 WHAT THIS COST. seriesb03 could not be generated at all. Its source opens with
-"seriesb of Fantasy and Ash: Volume 3" eight times - the file carries it 49
+"The Lantern Harbour Tales: Volume 3" eight times - the file carries it 49
 times - and the model transcribed those title lines faithfully on every one of
 17 attempts. `find_adjacent_duplicate_blocks` flagged entries 1-8 as an
 adjacent duplicate block, and the repair refused to act unless the block
@@ -36,7 +36,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
 
     def test_source_repeating_a_block_is_not_a_defect(self):
         """seriesb03's actual shape: a title the source repeats many times."""
-        title = "seriesb of Fantasy and Ash: Volume 3"
+        title = "The Lantern Harbour Tales: Volume 3"
         source = "\n".join([title] * 8) + "\nTable of Contents\n"
         result = build_deterministic_repair(entries(title, title, title, title),
                                     source_text=source)
@@ -49,7 +49,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
     def test_a_block_duplicated_by_the_model_is_still_removed(self):
         """The case the repair already handled - it must keep working."""
         first = "The morning air was sharp and cold."
-        second = "Haruhiro rubbed his eyes and sat up."
+        second = "Velloran rubbed his eyes and sat up."
         source = f"{first}\n{second}\nSomething else entirely happened next.\n"
         result = build_deterministic_repair(entries(first, second, first, second),
                                     source_text=source)
@@ -60,7 +60,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
 
     def test_third_emitted_copy_is_removed_when_source_has_two(self):
         pair = ("The morning air was sharp and cold.",
-                "Haruhiro rubbed his eyes and sat up.")
+                "Velloran rubbed his eyes and sat up.")
         source = "\n".join(pair + pair)
         result = build_deterministic_repair(entries(*(pair * 3)), source)
         self.assertEqual([], result["unresolved"])
@@ -69,7 +69,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
 
     def test_fourth_pair_is_removed_when_source_has_three(self):
         pair = ("The morning air was sharp and cold.",
-                "Haruhiro rubbed his eyes and sat up.")
+                "Velloran rubbed his eyes and sat up.")
         result = build_deterministic_repair(
             entries(*(pair * 4)), "\n".join(pair * 3))
         self.assertEqual(list(pair * 3), [e["text"] for e in result["entries"]])
@@ -77,7 +77,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
 
     def test_all_extra_pairs_are_removed_when_source_has_one(self):
         pair = ("The morning air was sharp and cold.",
-                "Haruhiro rubbed his eyes and sat up.")
+                "Velloran rubbed his eyes and sat up.")
         result = build_deterministic_repair(
             entries(*(pair * 3)), "\n".join(pair))
         self.assertEqual(list(pair), [e["text"] for e in result["entries"]])
@@ -104,7 +104,7 @@ class FaithfulDuplicateBlockTest(unittest.TestCase):
         kept from one that was never examined.
         """
         title = "Volume 3"
-        long_title = "seriesb of Fantasy and Ash: Volume 3"
+        long_title = "The Lantern Harbour Tales: Volume 3"
         source = "\n".join([long_title] * 6)
         result = build_deterministic_repair(entries(long_title, long_title,
                                             long_title, long_title),
@@ -136,7 +136,7 @@ class PreflightSeverityTest(unittest.TestCase):
 
     def test_a_source_repeated_block_is_not_blocking(self):
         from script_preflight import find_adjacent_duplicate_blocks
-        title = "seriesb of Fantasy and Ash: Volume 3"
+        title = "The Lantern Harbour Tales: Volume 3"
         texts = [title] * 4
         source = "\n".join([title] * 8)
         findings = find_adjacent_duplicate_blocks(texts, source)
@@ -148,7 +148,7 @@ class PreflightSeverityTest(unittest.TestCase):
     def test_a_model_invented_repeat_is_still_blocking(self):
         from script_preflight import find_adjacent_duplicate_blocks
         first = "The morning air was sharp and cold today."
-        second = "Haruhiro rubbed his eyes and sat up slowly."
+        second = "Velloran rubbed his eyes and sat up slowly."
         texts = [first, second, first, second]
         source = f"{first}\n{second}\nAnd then something else happened.\n"
         findings = find_adjacent_duplicate_blocks(texts, source)

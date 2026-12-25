@@ -1,63 +1,13 @@
-"""Read a character's gender out of the narration.
+"""Estimate gender from narration for offline casting experiments.
 
-NOT WIRED INTO PRODUCTION. Nothing in `routers/voices.py` calls this; the
-production change that removed dialogue as a trait source did not replace it
-with narration evidence, so a character with no gender-bearing label or persona
-still resolves "unknown" in casting. Connecting it is a deliberate behaviour
-change to voice allocation and has not been made. Treat the numbers below as an
-offline measurement, not as current system behaviour.
+A nearby pronoun may describe another person. In the synthetic example
+"S01 watched S02 raise her hand", the possessive belongs to S02. Supply
+a roster so the matcher can reject an intervening name. Without a roster,
+proximity alone can mislead the matcher.
 
-
-THE PROBLEM WITH THE OBVIOUS APPROACHES, each measured on the live book before
-being discarded:
-
-    a character's own dialogue     Subaru's 412 lines hold 46 feminine tokens
-                                   against 27 masculine, because he talks about
-                                   Emilia, Felt and Satella constantly. He
-                                   classified FEMALE, as did ROM and Reinhard.
-                                   Dialogue is evidence about its SUBJECT, not
-                                   its speaker.
-
-    pronouns near the name         "Subaru looked at her" counts a feminine
-                                   token for Subaru. 71% masculine - not usable.
-
-    single-name sentences only     removes cross-talk within a sentence but not
-                                   across one: "She was waiting. Subaru saw
-                                   her." Still only 74% masculine.
-
-WHAT WORKS BETTER, and the honest description of it. Two constructions USUALLY
-bind a pronoun to the clause subject:
-
-    reflexives              "Subaru pulled himself up" - a reflexive must agree
-                            with the subject of its own clause.
-    body-part possessives   "Subaru scratched his head" - the possessor of a
-                            body part in a transitive clause is overwhelmingly
-                            the subject, not a bystander.
-
-On the same book that gives Subaru 79 masculine against 12 feminine - MALE, and
-correct - while Emilia reads 0/8 feminine, ROM 9/1 and Reinhard 13/2, all
-correct.
-
-DELIBERATELY CONSERVATIVE. Narration only, never dialogue. A clear majority and
-a minimum count are both required, and anything short returns "unknown" - which
-every consumer already treats as "do not filter, do not penalise". Being silent
-is cheap; being confidently wrong costs a main character their voice.
-
-AN EARLIER VERSION OF THIS DOCSTRING CLAIMED THESE CONSTRUCTIONS "cannot float
-to another referent". That was wrong, and an external review reproduced it:
-"Subaru watched Emilia raise her hand" matched `Subaru ... her hand` and scored
-feminine for Subaru. The regex was proximity wearing the vocabulary of grammar.
-What now separates it from plain proximity is the INTERVENING-NAME RULE - a
-match is discarded when another known character is named between the target and
-the construction, because the nearer name is the likelier subject. That needs a
-roster; without one the function degrades to the old behaviour and callers
-should pass one.
-
-WHAT THIS IS NOT. It is not coreference and does not pretend to be. It is a
-heuristic that abstains often, and it does not resolve subordinate clauses or
-coordination. It also says nothing about characters who are androgynous, non-human
-or deliberately ambiguous - those come back "unknown" or "mixed", which is the
-correct answer for them rather than a failure.
+Use reflexives and body-part possessives only when the evidence exceeds
+the count and majority thresholds. The heuristic can abstain and does
+not resolve every subordinate clause. The voice routes do not call it.
 """
 import re
 
@@ -68,7 +18,7 @@ BODY_PARTS = ("head|face|eyes|eye|hand|hands|shoulder|shoulders|arm|arms|"
               "neck|throat|cheek|cheeks|brow|fist|fists|knees|legs|leg")
 
 # Window sizes differ because the constructions do. A reflexive can sit further
-# from the name ("Subaru, still shaking, pulled himself up"); a body-part
+# from the name ("Vunaro, still shaking, pulled himself up"); a body-part
 # possessive is usually adjacent, and a wide window there starts catching other
 # people's hands.
 REFLEXIVE_WINDOW = 60
@@ -104,9 +54,9 @@ def _has_unknown_name(span, name):
 
     WHY THIS EXISTS SEPARATELY FROM `others`. The intervening-name rule needed
     a roster, and an external review pointed out the obvious consequence: with
-    no roster the original false attribution simply returns. "Subaru watched
-    Emilia raise her hand" scores FEMININE for Subaru again, because nothing
-    knows Emilia is a person. A rule that only works when the caller supplies
+    no roster the original false attribution simply returns. "Vunaro watched
+    Nelora raise her hand" scores FEMININE for Vunaro again, because nothing
+    knows Nelora is a person. A rule that only works when the caller supplies
     the answer is not much of a rule.
 
     So a capitalised, non-sentence-initial token that is not the target and not
@@ -133,8 +83,8 @@ def _count(narration, name, others=(), window_reflexive=REFLEXIVE_WINDOW,
     """Count constructions that plausibly bind to `name`.
 
     THE INTERVENING-NAME RULE IS WHAT MAKES THIS MORE THAN PROXIMITY, and its
-    absence was a real defect: "Subaru watched Emilia raise her hand" matched
-    `Subaru ... her hand` and scored FEMININE for Subaru. An external review
+    absence was a real defect: "Vunaro watched Nelora raise her hand" matched
+    `Vunaro ... her hand` and scored FEMININE for Vunaro. An external review
     reproduced exactly that. A match is now discarded when another known
     character is named between the target and the construction, because the
     nearer name is the likelier subject.
@@ -177,8 +127,8 @@ def gender_from_narration(narration, name, min_evidence=MIN_EVIDENCE,
     """
     if not narration or not name:
         return "unknown", "unknown", {"masculine": 0, "feminine": 0}
-    # Narration uses whatever the author uses. 'NATSUKI SUBARU' reads 0/0
-    # because the prose says "Subaru"; without folding aliases the character
+    # Narration uses whatever the author uses. 'VENTARI VUNARO' reads 0/0
+    # because the prose says "Vunaro"; without folding aliases the character
     # with the richest evidence in the book looks like the one with none.
     names = {name} | set(aliases_for(name, aliases))
     # Every OTHER known character blocks a match that would have to reach past
@@ -216,7 +166,7 @@ def aliases_for(name, aliases):
         return set()
     # Normalise the WHOLE mapping once. Probing the original dict with three
     # spellings of the query missed any stored key whose casing matched none of
-    # them: aliases_for('SUBARU', {'Subaru': 'NATSUKI SUBARU'}) returned an
+    # them: aliases_for('VUNARO', {'Vunaro': 'VENTARI VUNARO'}) returned an
     # empty set, so a character's evidence was not pooled across spellings.
     folded = {}
     for k, v in aliases.items():

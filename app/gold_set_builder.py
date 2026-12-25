@@ -103,8 +103,8 @@ def book_names(checkpoint, source_text=None):
     """
     from three_pass_generate import build_roster
     named = [entry for entry in (checkpoint.get("named") or []) if entry]
-    # Not .title(): it capitalises after every non-letter, turning "BRI-CHAN"
-    # into "Bri-Chan" which never matches the book's "Bri-chan". That mistake
+    # Not .title(): it capitalises after every non-letter, turning "KEL-CHAN"
+    # into "Kel-Chan" which never matches the book's "Kel-chan". That mistake
     # has now cost this project a shipped bug in the attestation gate and a
     # silent failure here. Names are matched case-insensitively instead.
     return set(build_roster(named, source_text))

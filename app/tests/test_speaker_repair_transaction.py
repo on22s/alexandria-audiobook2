@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from routers import scripts_library
 from tests.test_support import assert_directory_payload_names
 
-ROWS = [{"speaker": "SUBARU", "text": "Subaru looked toward the door.", "instruct": "Calm."},
-        {"speaker": "SUBARU", "text": "She said she would return.", "instruct": "Neutral."}]
-SELECTION = {"entry_number": 1, "expected_speaker": "SUBARU", "new_speaker": "NARRATOR"}
+ROWS = [{"speaker": "VUNARO", "text": "Vunaro paused before he looked toward the door.", "instruct": "Calm."},
+        {"speaker": "VUNARO", "text": "She said she would return.", "instruct": "Neutral."}]
+SELECTION = {"entry_number": 1, "expected_speaker": "VUNARO", "new_speaker": "NARRATOR"}
 
 class SpeakerRepairTransactionTests(unittest.TestCase):
     def test_text_changes_same_speaker_insertions_and_other_rows_refuse_old_preview(self):
@@ -26,12 +26,12 @@ class SpeakerRepairTransactionTests(unittest.TestCase):
                     script.write_text(json.dumps(ROWS))
                     with patch.object(scripts_library, "SCRIPTS_DIR", str(root)):
                         preview = client.get("/api/scripts/book/repair/speakers/preview").json()
-                        self.assertEqual("Subaru looked toward the door.", preview["candidates"][0]["text"])
+                        self.assertEqual("Vunaro paused before he looked toward the door.", preview["candidates"][0]["text"])
                         updated = copy.deepcopy(ROWS)
                         if change == "same_speaker_text":
                             updated[0]["text"] = "I am speaking now."
                         elif change == "insertion":
-                            updated.insert(0, {"speaker": "SUBARU", "text": "Different prose.", "instruct": "Calm."})
+                            updated.insert(0, {"speaker": "VUNARO", "text": "Different prose.", "instruct": "Calm."})
                         elif change == "direction":
                             updated[0]["instruct"] = "Whisper."
                         else:

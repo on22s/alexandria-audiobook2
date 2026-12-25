@@ -171,13 +171,12 @@ class SegmentQualityTests(unittest.TestCase):
 
     def test_lexical_quote_classifier_handles_exact_issue_644_grammar(self):
         source = (
-            'After being used, that aura would end up leaving something known as a '
-            '"Mana Trail". It was evidence that proved whether or not the magic of a '
-            'specific element had been used. In addition to elemental types and mana '
-            'capacity, this mana evaluation also contained an additional hidden '
-            'evaluation factor that tested students for their ability in something '
-            'known as "Mana Control". Professor Fernando began to read each grade '
-            'aloud. "…Provisional 3rd Class. 1st, Grade C-."')
+            'After a long run, that wheel would end up leaving something known as a '
+            '"Copper Line". It was a mark that showed whether or not the grease on an '
+            'inner axle had dried out. Besides the usual weight and height, this yearly '
+            'check also had one extra entry that asked the drivers for their skill in '
+            'something known as "Slow Braking". Captain Orrin began to read each row '
+            'aloud. "…Second row, 3rd shelf. 1st, Crate C-."')
         classified = classify_lexical_quote_regions(
             source, analyze_outer_quote_regions(source))
 
@@ -185,23 +184,22 @@ class SegmentQualityTests(unittest.TestCase):
             ["NARRATOR", "NARRATOR", "NARRATOR", "NARRATOR", "NARRATOR", "SPOKEN"],
             [region["type"] for region in classified["regions"]])
         entries = [
-            _seg('After being used, that aura would end up leaving something known as a'),
-            _seg('Mana Trail'),
-            _seg('. It was evidence that proved whether or not the magic of a specific '
-                 'element had been used. In addition to elemental types and mana '
-                 'capacity, this mana evaluation also contained an additional hidden '
-                 'evaluation factor that tested students for their ability in something '
-                 'known as'),
-            _seg('Mana Control'),
-            _seg('. Professor Fernando began to read each grade aloud.'),
-            _seg('…Provisional 3rd Class. 1st, Grade C-.', "SPOKEN"),
+            _seg('After a long run, that wheel would end up leaving something known as a'),
+            _seg('Copper Line'),
+            _seg('. It was a mark that showed whether or not the grease on an inner axle '
+                 'had dried out. Besides the usual weight and height, this yearly check '
+                 'also had one extra entry that asked the drivers for their skill in '
+                 'something known as'),
+            _seg('Slow Braking'),
+            _seg('. Captain Orrin began to read each row aloud.'),
+            _seg('…Second row, 3rd shelf. 1st, Crate C-.', "SPOKEN"),
         ]
         report = validate_segment_quality(source, entries, quote_analysis=classified)
         self.assertTrue(report["passed"], report["findings"])
 
     def test_lexical_quote_classifier_preserves_other_issue_644_terms(self):
-        source = ('Ian was able to enroll thanks to his "rarity". It was a result of '
-                  'Ian’s unique ability to use "light" magic.')
+        source = ('Orrin was let in thanks to his "patience". It came from '
+                  'Orrin’s long habit of using "soft" magic.')
         classified = classify_lexical_quote_regions(
             source, analyze_outer_quote_regions(source))
         self.assertEqual(
@@ -214,11 +212,11 @@ class SegmentQualityTests(unittest.TestCase):
             'He called "John"',
             'The man called "Run!"',
             'He called out, "Run!"',
-            'Professor Fernando said, "Mana Trail."',
+            'Captain Orrin said, "Copper Line."',
             'She said the word "No."',
             'She whispered the term "retreat".',
-            '"Mana Trail," he said.',
-            '"Run!" shouted Professor Fernando.',
+            '"Copper Line," he said.',
+            '"Run!" shouted Captain Orrin.',
         )
         for source in sources:
             with self.subTest(source=source):
@@ -226,13 +224,13 @@ class SegmentQualityTests(unittest.TestCase):
                     source, analyze_outer_quote_regions(source))
                 quoted = [region for region in classified["regions"]
                           if any(term in region["text"] for term in
-                                 ("Mana Trail", "Run!", "John", "No.", "retreat"))]
+                                 ("Copper Line", "Run!", "John", "No.", "retreat"))]
                 self.assertEqual(["SPOKEN"], [region["type"] for region in quoted])
 
     def test_lexical_quote_classifier_handles_articles_and_quote_styles(self):
         for opener, closer in (("\"", "\""), ("“", "”"), ("「", "」"), ("『", "』")):
-            for article, term in (("", "Mana Trail"), ("a ", "Mana Trail"),
-                                  ("an ", "Arcane Trace"), ("the ", "Mana Trail")):
+            for article, term in (("", "Copper Line"), ("a ", "Copper Line"),
+                                  ("an ", "Arcane Trace"), ("the ", "Copper Line")):
                 source = f'The effect was known as {article}{opener}{term}{closer}.'
                 with self.subTest(source=source):
                     classified = classify_lexical_quote_regions(
@@ -244,16 +242,16 @@ class SegmentQualityTests(unittest.TestCase):
 
     def test_lexical_quote_classifier_handles_strong_grammar_contexts(self):
         sources = (
-            'The effect was referred to as "Mana Trail".',
+            'The effect was referred to as "Copper Line".',
             'The effect was classified as "rare".',
             'The result was rated "E".',
             'The result was ranked as "S".',
-            'The phenomenon was called "Mana Trail".',
+            'The phenomenon was called "Copper Line".',
             'The sword was named "Dawn".',
-            'A phenomenon called "Mana Trail" appeared.',
+            'A phenomenon called "Copper Line" appeared.',
             'There was a man called "John".',
             'There was a force called "aether".',
-            'The term "Mana Trail" was precise.',
+            'The term "Copper Line" was precise.',
             'The concept of "rarity" mattered.',
             'The sign means "stop".',
             'She could use "light" magic.',
@@ -295,12 +293,12 @@ class SegmentQualityTests(unittest.TestCase):
                 self.assertEqual("LEXICAL_QUOTE", quoted["quote_role"])
 
     def test_chapter_title_in_source_credit_is_not_dialogue(self):
-        source = ('Light Novel Adaptation found in Volume 9, Interlude '
-                  '“To Each Their Vows”.')
+        source = ('Light Novel Adaptation found in Volume 42, Interlude '
+                  '“The Missing Wheel”.')
         self.assertEqual(
             [{"type": "NARRATOR",
-              "text": "Light Novel Adaptation found in Volume 9, Interlude "
-                      "To Each Their Vows."}],
+              "text": "Light Novel Adaptation found in Volume 42, Interlude "
+                      "The Missing Wheel."}],
             split_outer_quote_regions(source))
 
     def test_quote_free_analysis_does_not_create_nonexistent_boundaries(self):
@@ -1634,8 +1632,8 @@ class AttributionTests(unittest.TestCase):
 
         renamed = validate_attribution(
             [{"type": "NARRATOR", "text": "The door opened."}],
-            [{"n": 0, "head": "The door opened.", "speaker": "ERIS"}])
-        self.assertIn('rejected="ERIS"',
+            [{"n": 0, "head": "The door opened.", "speaker": "TEVA"}])
+        self.assertIn('rejected="TEVA"',
                       format_validation_findings(renamed["findings"]))
 
     def test_attribution_ignores_legacy_head_when_index_is_valid(self):
@@ -1661,16 +1659,16 @@ class IndexHeadCheckTests(unittest.TestCase):
         # head + speaker, so a correct head/speaker validates regardless of what
         # it would have done to the body.
         frozen = [{"type": "NARRATOR",
-                   "text": "The strength in those clinging fingers was weak, and not "
-                           "even Beatrice knew what she was trying to do with this touch."}]
-        resp = [{"n": 0, "head": "The strength in those", "speaker": "NARRATOR"}]
+                   "text": "The lantern on the long table had burned down, and not "
+                           "even the old steward knew who had carried it in from the yard."}]
+        resp = [{"n": 0, "head": "The lantern on the", "speaker": "NARRATOR"}]
         ok, reason, ordered = index_head_check(frozen, resp)
         self.assertTrue(ok, reason)
         self.assertEqual(0, ordered[0]["n"])
 
     def test_punctuation_only_line_needs_no_head(self):
         frozen = [{"type": "SPOKEN", "text": "――――."}]
-        ok, _, _ = index_head_check(frozen, [{"n": 0, "head": "", "speaker": "RYUZU"}])
+        ok, _, _ = index_head_check(frozen, [{"n": 0, "head": "", "speaker": "TALVI"}])
         self.assertTrue(ok)
 
     def test_head_is_ignored_when_immutable_indexes_are_complete(self):

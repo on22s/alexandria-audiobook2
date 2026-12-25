@@ -74,9 +74,13 @@ def main():
                          "failure'; a contiguous run answers 'what rate would "
                          "a listener actually meet', which is the number that "
                          "decides whether this becomes a shipping gate.")
-    ap.add_argument("--manifest", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "validation_manifest.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--manifest", default=str(
+        get_private_output_path("experiments/validation_manifest.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.manifest)
 
     chunks = [c for c in json.load(open(args.script, encoding="utf-8"))
               if c.get("text") and c.get("uid")]
@@ -130,9 +134,11 @@ def main():
     # rate is being measured, biasing it downward - a run where 30 of 150
     # generations crash would report a rate over the 120 that worked and leave
     # no artifact-level evidence the other 30 existed.
-    json.dump({"selected": len(picked), "generated": len(manifest),
-               "failures": failures, "segments": manifest},
-              open(args.manifest, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.manifest)), exist_ok=True)
+    with open(args.manifest, "w", encoding="utf-8") as handle:
+        json.dump({"selected": len(picked), "generated": len(manifest),
+                   "failures": failures, "segments": manifest},
+                  handle, indent=1)
     print(f"\n{len(manifest)} generated, {len(failures)} failed "
           f"of {len(picked)} selected")
     if failures:

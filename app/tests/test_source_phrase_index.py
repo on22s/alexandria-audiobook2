@@ -41,7 +41,7 @@ class SourcePhraseIndexTests(unittest.TestCase):
             self.assertEqual(2, finditer.call_count)
 
     def test_whole_audit_findings_equal_regex_for_faithful_and_unsupported_repeats(self):
-        pair = ['The morning air was sharp and cold.', 'Haruhiro rubbed his eyes and sat up.']
+        pair = ['The morning air was sharp and cold.', 'Velloran rubbed his eyes and sat up.']
         entries = [{'speaker': 'NARRATOR', 'text': text, 'instruct': 'Read naturally.'}
                    for text in pair * 2]
         for repetitions in (0, 1, 2):
