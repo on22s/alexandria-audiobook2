@@ -2604,6 +2604,20 @@
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_the_script_runs_and_exits_with_its_code"
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_wait_takes_the_lock_once_it_is_released"
   ]
+  , "test_book_state_snapshot_safety": [
+    "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_deep_nested_json_raises_value_error_not_recursion_error"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_non_finite_json_tokens"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_enforces_byte_caps_and_refuses_growth_while_reading"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_fifo_without_hanging_and_refuses_directory"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlink_and_inode_swap_races_at_open"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlinks_for_state_script_and_voices"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_valid_snapshot_and_operation_identity_parity"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_malformed_placeholder_identity_never_raises_type_error"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_non_string_active_book_id_is_always_refused"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_valid_snapshot_inputs_round_trip_and_produce_tokens"
+  ]
   , "test_book_state_streaming": [
     "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_anchors_relative_root_before_finalization"
     , "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_checks_cancellation_after_final_lstat"
