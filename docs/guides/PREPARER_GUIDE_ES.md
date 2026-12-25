@@ -126,7 +126,7 @@ narrador dijo "**Yurie**", o "**Kudou**" puede salir como "**Coodo**".
 Cuando le das el libro, la herramienta puede **buscar la grafía correcta** de
 cada clip. Como tener la hoja de respuestas junto a los deberes: la IA que escucha
 oye el audio, luego la herramienta comprueba el libro y dice "ah, ese trozo dice
-'Miyo Saimori', voy a usar esa grafía en lugar de lo que había adivinado".
+'Marin Tolvas', voy a usar esa grafía en lugar de lo que había adivinado".
 
 También puede **descartar los clips que no están en el libro**, como cuando el
 narrador dice "Audible presents…" o lee el anuncio del capítulo en voz alta,

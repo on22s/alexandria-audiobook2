@@ -12,15 +12,9 @@ from experiments.manifest import validate_stored_summary
 def _is_counts_only_document(document):
     try:
         from experiments.private_data_guard import is_counts_only_summary
-        return is_counts_only_summary(document)
-    except ImportError:
-        if not isinstance(document, dict):
-            return False
-        if document.get("local_only") is True:
-            return True
-        return isinstance(document.get("counts"), dict) and not (
-            isinstance(document.get("rows"), list) and document["rows"]
-        )
+    except ImportError:  # a copy of this file alone; the checks below still refuse a summary
+        return False
+    return is_counts_only_summary(document)
 
 
 def get_complete_serving_rows(document):

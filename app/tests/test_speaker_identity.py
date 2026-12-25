@@ -709,7 +709,7 @@ class FinishedScriptRepairTest(unittest.TestCase):
 
     def test_a_split_name_is_rejoined_when_the_prose_confirms_it(self):
         out = stabilize_speaker_identities([
-            {"speaker": "Z AVION", "text": "『Ariel-sama.』"},
+            {"speaker": "Z AVION", "text": "『Velra-sama.』"},
             {"speaker": "NARRATOR", "text": "Zavion turned to look at her."},
         ])
         self.assertEqual("ZAVION", out["entries"][0]["speaker"])

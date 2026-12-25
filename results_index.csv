@@ -818,8 +818,8 @@ duration_probe.json,exploratory,git+naming,no,duration_probe.py,7f7f36c8,,,,,,,,
 duration_probe_20260811_overnight.json,exploratory,git+naming,no,duration_probe.py,4c339957,2.4,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 duration_probe_20260811_rerun.json,exploratory,git+naming,no,duration_probe.py,87f89d16,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 duration_probe_same_speaker_20260815.json,exploratory,git+naming,no,duration_probe.py,4c339957,2.4,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-earcheck_separator_key.json,exploratory,none,no,,f24d9d42,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-earcheck_separator_package.json,exploratory,none,no,,f24d9d42,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+earcheck_separator_key.json,exploratory,none,no,,f24d9d42,,20260819,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+earcheck_separator_package.json,exploratory,none,no,,f24d9d42,,20260819,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 earcheck_separator_results.json,exploratory,none,no,,b1d16248,"5.2,7.1",,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 ecapa_duration_confound.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 elson_trigram__seriesa16.json,exploratory,git+naming,no,elson_trigram.py,80931e86,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
@@ -1076,8 +1076,8 @@ identity_recheck__warm_baritone_30s_m_3__seed20260902.json,supported_structure,p
 identity_recheck__warm_baritone_40s_m_1__seed20260902.json,supported_structure,provenance,yes,,,,20260902,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 identity_recheck__warm_baritone_50s_m_gothic__seed20260902.json,supported_structure,provenance,yes,,,,20260902,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 instruct_audit_20260918.json,exploratory,git+naming,no,instruct_audit.py,f8213553,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-instruct_listening.json,exploratory,git+naming,no,instruct_listening.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-instruct_listening_fixed.json,exploratory,git+naming,no,instruct_listening.py,ac028db4,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+instruct_listening.json,exploratory,git+naming,no,instruct_listening.py,ea79263c,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+instruct_listening_fixed.json,exploratory,git+naming,no,instruct_listening.py,ac028db4,,20260822,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 instruct_value.json,exploratory,git+naming,no,instruct_value.py,8883e373,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 instruct_value_seeded.json,exploratory,git+naming,no,instruct_value.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 instrument_null_test.json,supported_structure,provenance,yes,,,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
@@ -3334,7 +3334,7 @@ pitch_separation.json,exploratory,git+naming,no,pitch_separation.py,ea79263c,,,,
 pitch_stability.json,exploratory,git+naming,no,pitch_stability.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 pr308_narration_context__seriesa16_setcx18__current.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 production_trigram_audit.json,exploratory,git+naming,no,production_trigram_audit.py,88362a1d,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-proper_noun_pronunciation.json,exploratory,git+naming,no,proper_noun_pronunciation.py,f46f0cc3,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+proper_noun_pronunciation.json,exploratory,git+naming,no,proper_noun_pronunciation.py,f46f0cc3,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 prose_vs_nonprose.json,exploratory,git+naming,no,prose_vs_nonprose.py,7f1da626,,,,,,,,,,,,,,,,,,,,,,SKIPPED: 'rows' is not a list of scored arms
 prose_vs_nonprose_v2.json,exploratory,git+naming,no,prose_vs_nonprose.py,431a3e86,,,,,,,,,,,,,,,,,,,,,,SKIPPED: 'rows' is not a list of scored arms
 prose_vs_nonprose_v3.json,exploratory,git+naming,no,prose_vs_nonprose.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,SKIPPED: 'rows' is not a list of scored arms
@@ -3444,9 +3444,9 @@ ref_clip_match.json,supported_structure,provenance,yes,,,,5,,,,,,,,,,,,,,,,,,,,N
 reference_audit.json,supported_structure,provenance,yes,,,2.1,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 reference_intervention__husky_baritone_20s_m_anime.json,supported_structure,provenance,yes,,,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 reference_intervention_sharp.json,supported_structure,provenance,yes,,,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
-reference_rank1_all21.json,exploratory,none,no,,87f89d16,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-reference_rank1_pilot.json,exploratory,none,no,,87f89d16,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-reference_rank2_failed.json,exploratory,none,no,,87f89d16,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+reference_rank1_all21.json,exploratory,none,no,,87f89d16,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+reference_rank1_pilot.json,exploratory,none,no,,87f89d16,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+reference_rank2_failed.json,exploratory,none,no,,87f89d16,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 reference_spread__21seed_aggregate_20260828.json,exploratory,git+naming,no,reference_spread.py,88eb2748,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 reference_spread__en.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 reference_spread__en_generate_arm0.json,supported_structure,provenance,yes,,,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
@@ -3819,21 +3819,21 @@ scene_cast__setcx18__qwen__qwen3-14b__local-llamacpp.json,exploratory,git+naming
 scene_narrowing_w3200.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 script_text_fidelity.json,supported_structure,provenance,yes,,,5.3,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 script_text_fidelity_fresh.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
-second_english__husky_baritone_50s_m_military_generate.json,exploratory,none,no,,19e7bb64,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__husky_soprano_20s_f_generate.json,exploratory,none,no,,021376ab,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__silky_alto_40s_f_generate.json,exploratory,none,no,,2b38c05a,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__silky_baritone_30s_m_generate.json,exploratory,none,no,,88eb2748,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__silky_baritone_40s_m_scifi_generate.json,exploratory,none,no,,dae800c7,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__warm_baritone_30s_m_1_generate.json,exploratory,none,no,,7337426f,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__warm_baritone_30s_m_scifi_generate.json,exploratory,none,no,,19e7bb64,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-second_english__warm_baritone_50s_m_generate.json,exploratory,none,no,,4247f680,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__husky_baritone_50s_m_military_generate.json,exploratory,none,no,,19e7bb64,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__husky_soprano_20s_f_generate.json,exploratory,none,no,,021376ab,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__silky_alto_40s_f_generate.json,exploratory,none,no,,2b38c05a,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__silky_baritone_30s_m_generate.json,exploratory,none,no,,88eb2748,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__silky_baritone_40s_m_scifi_generate.json,exploratory,none,no,,dae800c7,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__warm_baritone_30s_m_1_generate.json,exploratory,none,no,,7337426f,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__warm_baritone_30s_m_scifi_generate.json,exploratory,none,no,,19e7bb64,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+second_english__warm_baritone_50s_m_generate.json,exploratory,none,no,,4247f680,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 second_rater_listening.json,exploratory,none,no,,960f0012,7.1,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 second_rater_ratings.json,exploratory,none,no,,237d9a3c,7.1,,,,,,,,,,,,,,,,,,,,,SKIPPED: 'rows' is not a list of scored arms
 seed_adapter_quality_probe.json,exploratory,git+naming,no,seed_adapter_quality_probe.py,ec8dc6bf,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 seed_adapter_quality_probe_n10.json,exploratory,git+naming,no,seed_adapter_quality_probe.py,ec8dc6bf,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 seed_adapter_quality_ratings.json,exploratory,none,no,,ec8dc6bf,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 seed_adapter_quality_ratings_n10.json,exploratory,none,no,,ec8dc6bf,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-seed_instruction_controls.json,exploratory,git+naming,no,seed_instruction_controls.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+seed_instruction_controls.json,exploratory,git+naming,no,seed_instruction_controls.py,ea79263c,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 segmentation_classifier.json,exploratory,git+naming,no,segmentation_classifier.py,34599637,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 selection_gap_recheck.json,exploratory,git+naming,no,selection_gap_recheck.py,3730a65b,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 shipped_book_lexicon_coverage.json,exploratory,git+naming,no,shipped_book_lexicon_coverage.py,deab8f4a,5.5,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
@@ -3845,7 +3845,7 @@ source_coverage_single.json,exploratory,git+naming,no,source_coverage.py,e1932bb
 source_encoding_audit.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 split_quote_evidence.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 stack_overlap.json,exploratory,git+naming,no,stack_overlap.py,a383e425,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-stage6_instruction_source.json,exploratory,none,no,,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+stage6_instruction_source.json,exploratory,none,no,,ea79263c,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 stage6_scene_aware_casting.json,exploratory,none,no,,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 statistic_discriminability.json,exploratory,git+naming,no,statistic_discriminability.py,88362a1d,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 symbolization.json,exploratory,git+naming,no,symbolization.py,ea79263c,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
@@ -4119,7 +4119,7 @@ tight_rebuild__warm_baritone_40s_m_1__shipped.json,supported_structure,provenanc
 time_skip_traits.json,exploratory,git+naming,no,time_skip_traits.py,c87a52c2,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 time_skip_traits_v2.json,exploratory,git+naming,no,time_skip_traits.py,0996b2a9,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 time_skip_traits_v3.json,exploratory,git+naming,no,time_skip_traits.py,0996b2a9,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
-time_split__warm_baritone_30s_m_1_generate.json,exploratory,none,no,,c261af86,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
+time_split__warm_baritone_30s_m_1_generate.json,exploratory,none,no,,c261af86,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 tone_spread_sensitivity.json,supported_structure,provenance,yes,,,2.7,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 training_composition.json,exploratory,git+naming,no,training_composition.py,817ca113,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 training_determinism.json,supported_structure,provenance,yes,,,,1234,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly

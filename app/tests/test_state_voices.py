@@ -169,9 +169,9 @@ class VoiceSourceTests(unittest.TestCase):
 
     def test_users_count_main_voices_and_versions(self):
         config = {"PAUL": {"type": "lora", "adapter_id": "a"},
-                  "ZENITH": {"type": "custom", "versions": {"old": {"type": "builtin_lora", "adapter_id": "b"}}},
+                  "OLVERA": {"type": "custom", "versions": {"old": {"type": "builtin_lora", "adapter_id": "b"}}},
                   "NIVEL": {"type": "custom", "adapter_id": "stale_custom_field"}}
-        self.assertEqual({"a": ["PAUL"], "b": ["ZENITH"]}, voices_module.get_adapter_users(config))
+        self.assertEqual({"a": ["PAUL"], "b": ["OLVERA"]}, voices_module.get_adapter_users(config))
 
 
 class RouteTests(unittest.TestCase):

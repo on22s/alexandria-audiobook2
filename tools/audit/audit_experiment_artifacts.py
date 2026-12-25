@@ -123,7 +123,7 @@ def classify_artifact(path):
     records = doc.get("rows")
     if not isinstance(records, list):
         records = doc.get("results")
-    row.update({"seed": None, "status": doc.get("status"),
+    row.update({"seed": doc.get("seed") if isinstance(doc.get("counts"), dict) else None, "status": doc.get("status"),
                 "row_count": len(records) if isinstance(records, list) else None,
                 "has_rows": bool(isinstance(records, list) and records)})
     groups = get_score_groups(doc)

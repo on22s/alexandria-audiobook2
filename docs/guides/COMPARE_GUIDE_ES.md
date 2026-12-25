@@ -186,7 +186,7 @@ seguirá funcionando pero puede necesitar más `[e]dit` manuales en los límites
 
 El script también limpia automáticamente dos artefactos recurrentes de la extracción de EPUB durante
 la carga de la fuente:
-- **Fallos letra-dígito-letra** (`thos1e` → `those`, `Kars1a` → `Karsa`)
+- **Fallos letra-dígito-letra** (`thos1e` → `those`, `Mirt1a` → `Mirta`)
   causados por el OCR al insertar dígitos sueltos entre letras.
 - **Diacríticos partidos** (`fianc é` → `fiancé`, `fiancé e` → `fiancée`) causados
   por la extracción de EPUB al separar los diacríticos latinos precompuestos de sus raíces.

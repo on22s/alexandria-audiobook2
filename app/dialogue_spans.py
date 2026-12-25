@@ -2560,7 +2560,7 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
             # by position - and in a book that mixes “ ” with " ", one
             # unmatched straight mark shifts every pair after it and the
             # "span" swallows the narration between two unrelated quotes. That
-            # is not hypothetical: it marked `I was taken aback.` as spoken in
+            # is not hypothetical: it marked `The kettle began to hiss.` as spoken in
             # seriesa18 and inflated the misattribution rate.
             #
             # So a straight pair answers the SAME question a distinct-mark pair
@@ -5259,8 +5259,8 @@ def apply_source_narration(entries):
 # A NAME IMMEDIATELY BEFORE THE QUOTE. Web-novel transcripts often print the
 # speaker and then the line:
 #
-#     Subaru “Say… Petra, isn't this kinda close?”
-#     Petra  “No? Is there some problem, Subaru?”
+#     Maren “Wait… Tovin, was this gate always open?”
+#     Tovin “No? Did you lose the key, Maren?”
 #
 # set7_part01 is written this way throughout, which is why its dialogue is
 # attributed almost perfectly (2 errors in 3,044 lines) while seriesa18 - blank

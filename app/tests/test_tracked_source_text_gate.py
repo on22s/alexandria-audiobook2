@@ -138,6 +138,7 @@ class PrivateDataGuardTests(unittest.TestCase):
             self.assertTrue(is_counts_only_summary(json.loads(counts_only.read_text())))
             with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
                 require_private_json(counts_only, require_list_key="rows")
+            self.assertTrue(is_counts_only_summary({"local_only": True}))
 
             synthetic = root / "synth.json"
             synthetic.write_text('{"synthetic": true, "entries": [{"id": "1"}]}\n', encoding="utf-8")
@@ -286,6 +287,13 @@ class TrackedSourceTextGateTests(unittest.TestCase):
             self.assertIn("leaked.json", staged_problems[0])
             self.assertEqual(1, gate.main(["--staged", "--repo", str(repo)]))
 
+            # A clean file that is already committed is read again when it changes.
+            _git(repo, "rm", "-q", "--cached", "ab_test_runtime/experiments/leaked.json")
+            _git(repo, "commit", "-q", "-m", "clean counts")
+            ok_file.write_text(bad_file.read_text(encoding="utf-8"), encoding="utf-8")
+            _git(repo, "add", "ab_test_runtime/experiments/clean_counts.json")
+            self.assertIn("clean_counts.json", "".join(gate.check_staged(repo)))
+
 
 class NoWayBackTests(unittest.TestCase):
     """Every shape in which book text came back, or could come back, into a commit."""
@@ -305,6 +313,7 @@ class NoWayBackTests(unittest.TestCase):
     def test_text_is_refused_in_any_key_container_and_format(self):
         line = self.LINE
         leaks = {
+            "not_made_up.json": {"synthetic": False, "rows": [{"text": line}]},
             "chat.json": {"messages": [{"role": "user", "content": line}]},
             "nested.json": {"books": [{"arms": {"a": [{"text": line}]}}]},
             "summary.json": {"summary": {"worst": [{"heard": line}]}},
@@ -328,7 +337,8 @@ class NoWayBackTests(unittest.TestCase):
         for name, document in leaks.items():
             with self.subTest(name=name):
                 self.assertTrue(self.problems(self.ROOT + name, document), f"{name} got through")
-        for name in ("scripts/my_book.json", "annotated_script.json", "voice_config.json"):
+        for name in ("scripts/my_book.json", "annotated_script.json", "voice_config.json", "chunks.json",
+                     "character_aliases.json", "voice_library.json"):
             with self.subTest(name=name):
                 self.assertTrue(gate.inspect_path_bytes(name, b"{}", register=gate.SourceRegister(self.root)))
 
@@ -421,7 +431,8 @@ class NoWayBackTests(unittest.TestCase):
             self.assertRegex(source, r'"ab_test_runtime"(?:,| /) "fixtures_draft"(?:,| /) f"labelling_bundle__', script)
 
     def test_score_summary_keeps_run_details_and_refuses_text_in_them(self):
-        from tools.audit.audit_experiment_artifacts import get_score_groups
+        from tools.audit.audit_experiment_artifacts import classify_artifact, get_score_groups
+        self.assertEqual(1234, classify_artifact(str(REPO / self.ROOT / "reference_rank1_pilot.json"))["seed"])
         document = {"counts": {"rows": 4, "correct": 2, "answered": 4},
                     "score_groups": [{"book": "b1", "arm": "base", "n": 4, "correct": 2, "accuracy_pct": 50.0}],
                     "run": {"model": "demo/model-8b", "ctx": "4096"}, "summary": {"base": {"n": 4}}}
@@ -698,6 +709,7 @@ class CountsOnlyReaderFailFastTests(unittest.TestCase):
         self.assertEqual(2, state)
         self.assertIsNotNone(err)
         self.assertIn("counts only", err)
+        self.assertIn("counts only", rc.get_respelling_document_completion_error({"counts": {"rows": 1200}}, 1200))
         proc = subprocess.run(
             [sys.executable, str(REPO / "app/experiments/respelling_completion.py"),
              str(partial_path), "1200", "--refuse-unreadable"],

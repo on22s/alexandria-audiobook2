@@ -870,8 +870,8 @@ def main():
         # (#2448). Exit non-zero with the named refusal.
         sys.exit(f"Cannot read source {get_terminal_text(args.source)}: "
                  f"{get_terminal_text(str(error))}")
-    # Strip EPUB OCR digit-in-word glitches ('thos1e' → 'those', 'Kars1a' →
-    # 'Karsa') before tokenisation. The ASR-derived chunks never have these
+    # Strip EPUB OCR digit-in-word glitches ('thos1e' → 'those', 'Mirt1a' →
+    # 'Mirta') before tokenisation. The ASR-derived chunks never have these
     # digits, so leaving them in source produces visibly-wrong merged output.
     source_text = _OCR_DIGIT_GLITCH.sub('', source_text)
     # Rejoin precomposed Latin diacritics that got split from their stem

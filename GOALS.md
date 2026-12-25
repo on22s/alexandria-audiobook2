@@ -5693,7 +5693,7 @@ convention.
 
 **A SECOND FAILURE MODE, OBSERVED ONCE AND NOT SIZED.** Rendering the worst
 clips (6.5) showed the top failure is not mis-transcription but the model
-LOOPING: asked "you think people would stay in iro...", it produced "tanji
+LOOPING: asked for a sentence of 21 words, it produced "tanji
 tanji tanji tanji tanji" — 81% word error from a stuck syllable. No metric here
 would separate that from ordinary inaccuracy: not 2.3, since that clip asked 21
 words and produced 23 (ratio 1.10, inside its band, because a loop fills the

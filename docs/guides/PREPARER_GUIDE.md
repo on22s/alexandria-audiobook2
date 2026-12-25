@@ -126,7 +126,7 @@ narrator said "**Yurie**", or "**Kudou**" might come out as "**Coodo**".
 When you give it the book, the tool can **look up the right spelling** for
 every clip. Like having the answer key next to your homework: the listener-AI
 hears the audio, then the tool checks the book and goes "ah, that bit says
-'Miyo Saimori', let me use that spelling instead of whatever I guessed."
+'Marin Tolvas', let me use that spelling instead of whatever I guessed."
 
 It can also **throw away clips that aren't in the book** — like when the
 narrator says "Audible presents…" or reads the chapter announcement out loud,

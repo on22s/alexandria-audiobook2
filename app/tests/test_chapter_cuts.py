@@ -21,7 +21,7 @@ class MakeWindows(unittest.TestCase):
 class Headings(unittest.TestCase):
     def test_seriesa_separators_match_only_whole_line_marks(self):
         seg = [{"text": "■"}, {"text": "-----"}, {"text": "■ not a heading"},
-               {"text": "-----\n\nThe diary stops there."}, {"text": "He said ■"},
+               {"text": "-----\n\nThe ledger ends here."}, {"text": "He said ■"},
                {"text": "She left.\n\n■\n\nMorning came."}]
         # index 0 is never a cut (a window already starts there); a mark in
         # the middle of an entry (5) cannot start a window

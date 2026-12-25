@@ -177,11 +177,11 @@ class PassHelperTests(unittest.TestCase):
                          tp.split_outer_quote_regions('"ALICE"'))
 
     def test_explicit_source_speaker_label_attaches_to_spoken_region(self):
-        source = 'Narration.\n\nBeatrice “Took it? From the Witch Cult?”'
+        source = 'Narration.\n\nBeatrice “Lost it? Under the old bridge?”'
         entries = tp.split_outer_quote_regions(source)
         self.assertEqual(
             [{"type": "NARRATOR", "text": "Narration."},
-             {"type": "SPOKEN", "text": "Took it? From the Witch Cult?",
+             {"type": "SPOKEN", "text": "Lost it? Under the old bridge?",
               "source_label": "Beatrice"}], entries)
         self.assertTrue(tp.validate_segment_quality(source, entries)["passed"])
 
@@ -1988,8 +1988,8 @@ class AttributionContextKnobTests(unittest.TestCase):
     SEG = [{"type": "NARRATOR", "text": "Earlier that day the party had argued."},
            {"type": "SPOKEN", "text": "We should go back."},
            {"type": "NARRATOR", "text": "Tovin slurped his soup."},
-           {"type": "SPOKEN", "text": "Tell us already."},
-           {"type": "SPOKEN", "text": "Don't underestimate me!"},
+           {"type": "SPOKEN", "text": "Open the gate first."},
+           {"type": "SPOKEN", "text": "I can carry the lamp!"},
            {"type": "NARRATOR", "text": "The fire burned low."},
            {"type": "SPOKEN", "text": "Good night."}]
 
@@ -2006,7 +2006,7 @@ class AttributionContextKnobTests(unittest.TestCase):
 
     def test_attribute_request_is_unchanged_without_surround_and_wrapped_with_it(self):
         params = LLMGenParams(structured_output="off")
-        batch = [{"type": "SPOKEN", "text": "Tell us already."}]
+        batch = [{"type": "SPOKEN", "text": "Open the gate first."}]
         _, plain = tp.build_attribute_request(batch, params, ["TOVIN"])
         _, same = tp.build_attribute_request(batch, params, ["TOVIN"],
                                              surround={"before": "", "after": ""})

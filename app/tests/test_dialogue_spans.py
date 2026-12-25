@@ -3158,9 +3158,9 @@ class DialogueEvidenceTests(_ScannerTestCase):
 
 
 class MarkEntriesTest(_ScannerTestCase):
-    SOURCE = ('Mirta looked over. “Is there some problem, Vunaro?”\n\n'
+    SOURCE = ('Mirta looked over. “Did the parcel reach you, Vunaro?”\n\n'
               'He said nothing for a moment, thinking it over carefully.\n\n'
-              '“Feel like a dad,” he admitted at last.\n')
+              '“It came on Friday,” he admitted at last.\n')
 
     def test_dialogue_map_compiles_with_warnings_as_errors(self):
         source = Path(dialogue_spans.__file__)
@@ -3896,7 +3896,7 @@ class MarkEntriesTest(_ScannerTestCase):
 
     def test_a_stripped_line_is_still_located_and_marked_spoken(self):
         """The entry text has lost its quotes - that is the whole problem."""
-        entries = [{"speaker": "MIRTA", "text": "Is there some problem, Vunaro?"},
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"},
                    {"speaker": "NARRATOR",
                     "text": "He said nothing for a moment, thinking it over carefully."}]
         marked = mark_entries(entries, self.SOURCE, "paired_quotes")
@@ -3904,9 +3904,9 @@ class MarkEntriesTest(_ScannerTestCase):
         self.assertFalse(marked[1]["spoken"])
 
     def test_the_source_span_points_at_the_real_words(self):
-        entries = [{"speaker": "MIRTA", "text": "Is there some problem, Vunaro?"}]
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"}]
         start, end = mark_entries(entries, self.SOURCE, "paired_quotes")[0]["source_span"]
-        self.assertIn("Is there some problem", self.SOURCE[start:end])
+        self.assertIn("Did the parcel reach you", self.SOURCE[start:end])
 
     def test_source_span_maps_collapsed_whitespace_back_to_raw_text(self):
         source = 'He said, “Hello\t  wide\nworld.” Then left.'
@@ -3925,7 +3925,7 @@ class MarkEntriesTest(_ScannerTestCase):
         self.assertNotIn("spoken", marked[0])
 
     def test_the_input_entries_are_not_mutated(self):
-        entries = [{"speaker": "MIRTA", "text": "Is there some problem, Vunaro?"}]
+        entries = [{"speaker": "MIRTA", "text": "Did the parcel reach you, Vunaro?"}]
         mark_entries(entries, self.SOURCE, "paired_quotes")
         self.assertEqual({"speaker", "text"}, set(entries[0]))
 
@@ -3935,25 +3935,25 @@ class MixedQuoteStyleTest(_ScannerTestCase):
 
     seriesa18 mixes “ ” with " ". One unmatched straight mark shifts every
     pair after it, and the resulting "span" covered the narration between two
-    unrelated quotes - marking `I was taken aback.` as spoken and inflating the
+    unrelated quotes - marking `The kettle began to hiss.` as spoken and inflating the
     book's misattribution rate.
     """
 
-    SOURCE = ('...pleased to make your acquaintance.”\n\n'
-              'I was taken aback.\n\n'
-              'Wait a minute, who is that?\n\n'
-              '"Armored Dragon King Caldorus," he said.\n')
+    SOURCE = ('...glad you found the workshop.”\n\n'
+              'The kettle began to hiss.\n\n'
+              'Which shelf holds the maps?\n\n'
+              '"Fourth Harbour Clerk Caldorus," he said.\n')
 
     def test_narration_between_two_quotes_is_not_marked_spoken(self):
         spans = spoken_spans(self.SOURCE, "paired_quotes")
         covered = " ".join(self.SOURCE[a:b] for a, b in spans)
-        self.assertNotIn("I was taken aback", covered)
-        self.assertNotIn("Wait a minute", covered)
+        self.assertNotIn("The kettle began", covered)
+        self.assertNotIn("Which shelf", covered)
 
     def test_a_real_quoted_line_on_one_paragraph_still_counts(self):
-        text = 'He turned. "Armored Dragon King Caldorus." Silence followed.'
+        text = 'He turned. "Fourth Harbour Clerk Caldorus." Silence followed.'
         spans = spoken_spans(text, "paired_quotes")
-        self.assertEqual(["Armored Dragon King Caldorus."],
+        self.assertEqual(["Fourth Harbour Clerk Caldorus."],
                          [text[a:b] for a, b in spans])
 
 

@@ -185,7 +185,7 @@ will still work but may need more manual `[e]dit`s for proper-noun boundaries.
 
 The script also auto-cleans two recurring EPUB extraction artifacts during
 source load:
-- **Letter-digit-letter glitches** (`thos1e` → `those`, `Kars1a` → `Karsa`)
+- **Letter-digit-letter glitches** (`thos1e` → `those`, `Mirt1a` → `Mirta`)
   caused by OCR inserting stray digits between letters.
 - **Split diacritics** (`fianc é` → `fiancé`, `fiancé e` → `fiancée`) caused
   by EPUB extraction separating precomposed Latin diacritics from their stems.
