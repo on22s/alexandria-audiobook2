@@ -13115,6 +13115,12 @@
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_every_language_and_its_guide_say_the_same_steps"
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_the_page_names_the_record_and_the_next_step"
   ]
+  , "test_issue_4052_bulk_cast_match_race": [
+    "tests.test_issue_4052_bulk_cast_match_race.BulkCastMatchRaceJsTests.test_captured_cast_passed_to_submit_and_normal_same_cast_flow_preserved"
+    , "tests.test_issue_4052_bulk_cast_match_race.BulkCastMatchRaceJsTests.test_out_of_order_cast_switch_keeps_newer_cast_proposals_and_applies_newer_cast"
+    , "tests.test_issue_4052_bulk_cast_match_race.BulkCastMatchRaceJsTests.test_same_cast_rapid_reinvoke_and_cancel_invalidate_older_requests"
+    , "tests.test_issue_4052_bulk_cast_match_race.BulkCastMatchRaceJsTests.test_stale_match_ignored_after_cast_change_or_cycle_on_both_success_and_error"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

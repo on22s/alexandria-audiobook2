@@ -8581,12 +8581,14 @@
 
         function onCastChange() {
             window._castApplyContext = null;
+            window._castApplyBulkMatchToken = (window._castApplyBulkMatchToken || 0) + 1;
             window._selectedCast = document.getElementById('cast-select').value;
             clearVoiceSuggestions();
             renderCastMembers();
         }
 
         function renderCastMembers() {
+            window._castApplyBulkMatchToken = (window._castApplyBulkMatchToken || 0) + 1;
             const panel = document.getElementById('cast-panel');
             const cast = getSelectedCastObj();
             const shared = window._voiceLibrary.shared || [];
@@ -8872,6 +8874,7 @@
         // Render a saved-scripts checkbox picker into #cast-panel
         async function openCastApplyBulk() {
             if (!window._selectedCast) { return; }
+            window._castApplyBulkMatchToken = (window._castApplyBulkMatchToken || 0) + 1;
             const panel = document.getElementById('cast-panel');
             panel.innerHTML = `
                 <div class="border rounded p-2">
@@ -8924,14 +8927,25 @@
         // Fuzzy-match the union of characters across the selected books, then
         // render the same review table as openCastApply but for all of them at once.
         async function openCastApplyBulkMatch() {
+            const cast = window._selectedCast;
+            if (!cast) { return; }
             const script_names = Array.from(document.querySelectorAll('.cast-bulk-check:checked')).map(cb => cb.dataset.name);
             if (!script_names.length) { setCastStatus(escapeHtml(t('voice.cast.select-book', 'Select at least one book.')), true); return; }
+            const requestToken = (window._castApplyBulkMatchToken || 0) + 1;
+            window._castApplyBulkMatchToken = requestToken;
+            const isCurrent = () => requestToken === window._castApplyBulkMatchToken && window._selectedCast === cast;
             const panel = document.getElementById('cast-panel');
             panel.innerHTML = '<div class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
             let res;
             try {
-                res = await API.post('/api/voice_library/match_bulk', { name: window._selectedCast, script_names });
-            } catch (e) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_match_failed', 'Matching cast voices to saved books failed'), e, t('safety.voice.cast_bulk_match_recovery', 'Check the selected cast and saved books, then reopen the matching step.'))), true); renderCastMembers(); return; }
+                res = await API.post('/api/voice_library/match_bulk', { name: cast, script_names });
+            } catch (e) {
+                if (!isCurrent()) { return; }
+                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_match_failed', 'Matching cast voices to saved books failed'), e, t('safety.voice.cast_bulk_match_recovery', 'Check the selected cast and saved books, then reopen the matching step.'))), true);
+                renderCastMembers();
+                return;
+            }
+            if (!isCurrent()) { return; }
 
             const pool = _getCastMatchPool();
             const anyMatch = res.proposals.some(p => p.match);
@@ -8939,7 +8953,7 @@
 
             panel.innerHTML = `
                 <div class="border rounded p-2">
-                    <div class="small fw-bold mb-1">${escapeHtml(res.book_count === 1 ? t('voice.cast.bulk-match-heading.one', 'Apply "{cast}" to {count} selected book', {cast: window._selectedCast, count: res.book_count}) : t('voice.cast.bulk-match-heading.many', 'Apply "{cast}" to {count} selected books', {cast: window._selectedCast, count: res.book_count}))}</div>
+                    <div class="small fw-bold mb-1">${escapeHtml(res.book_count === 1 ? t('voice.cast.bulk-match-heading.one', 'Apply "{cast}" to {count} selected book', {cast, count: res.book_count}) : t('voice.cast.bulk-match-heading.many', 'Apply "{cast}" to {count} selected books', {cast, count: res.book_count}))}</div>
                     <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_bulk_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_bulk_note2', "rows are fuzzy guesses — confirm or change the target. Each book only receives entries for characters that appear in it. Applying replaces those characters' voices in that book's saved config. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
@@ -8953,16 +8967,17 @@
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
                     </div>
                 </div>`;
-            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(script_names);
+            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(script_names, cast);
         }
 
         let castApplyBulkPending = false;
-        async function submitCastApplyBulk(script_names) {
+        async function submitCastApplyBulk(script_names, targetCast = window._selectedCast) {
             if (castApplyBulkPending) { return; }
+            const cast = targetCast;
+            if (!cast) { return; }
             const mapping = _collectCastApplyMapping();
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
             const panel = document.getElementById('cast-panel');
-            const cast = window._selectedCast;
             const button = document.getElementById('btn-cast-apply-bulk-submit');
             const wasDisabled = button?.disabled;
             castApplyBulkPending = true;
