@@ -85,7 +85,7 @@ def _fd_sha256_and_bytes(path, expected_size, max_bytes):
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode)
-                or (before.st_ino and info.st_ino and not os.path.samestat(before, info))
+                or ((before.st_ino or info.st_ino) and not os.path.samestat(before, info))
                 or info.st_size != expected_size):
             raise ImportRefused("Captured file changed since capture; capture again.", 409)
         digest = hashlib.sha256()
@@ -229,6 +229,8 @@ class CalibreImportService:
                 job["status"] = "stale"
                 if now is not None:
                     job["updated_at"] = now
+                if self._live_job == job_token:
+                    self._live_job = None
         return [conf["path"]] if conf.get("path") else []
 
     def _get_evictable_jobs_locked(self):
@@ -302,7 +304,7 @@ class CalibreImportService:
                 candidates.extend(self._remove_job_locked(token))
         for token, conf in list(self._confirmations.items()):
             if now - conf["created_at"] > self._ttl and not conf["import_started"]:
-                candidates.extend(self._remove_confirmation_locked(token, now=now))
+                candidates.extend(self._remove_confirmation_locked(token))
         return self._untracked_candidate_paths_locked(candidates)
 
     def purge_expired(self):
@@ -509,7 +511,6 @@ class CalibreImportService:
                     "sha256": captured.sha256, "size_bytes": captured.size_bytes,
                     "path": captured.path, "provider": provider,
                     "created_at": self._clock(), "import_started": False}
-            evicted_paths = []
             with self._lock:
                 live = self._jobs.get(job_token)
                 if live is None:
@@ -529,15 +530,14 @@ class CalibreImportService:
                     for ct in evictable_confs[:confs_to_evict]:
                         candidate_paths.extend(
                             self._remove_confirmation_locked(ct, now=now_mint))
-                    evicted_paths = self._untracked_candidate_paths_locked(candidate_paths)
+                    for path in self._untracked_candidate_paths_locked(candidate_paths):
+                        self._delete_owned(path)
                 self._confirmations[confirmation_token] = conf
                 live["path"] = captured.path
                 live["confirmation_token"] = confirmation_token
                 live["status"] = "captured"
                 live["updated_at"] = self._clock()
             handed_off = True
-            for path in evicted_paths:
-                self._delete_owned(path)
         except CancelledError:
             if not handed_off:
                 self._set_status(job_token, "cancelled", error="Capture cancelled.")

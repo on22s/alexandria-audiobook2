@@ -3126,6 +3126,8 @@
     , "tests.test_calibre_import.EvictionAndBoundsTests.test_eviction_never_evicts_active_jobs_and_refuses_when_full"
     , "tests.test_calibre_import.EvictionAndBoundsTests.test_eviction_prefers_terminal_and_preserves_captured_and_importing_jobs"
     , "tests.test_calibre_import.EvictionAndBoundsTests.test_eviction_priority_and_max_jobs_validation_and_failed_unlink"
+    , "tests.test_calibre_import.EvictionAndBoundsTests.test_mismatched_active_conf_and_run_capture_cap_and_unlink_atomicity"
+    , "tests.test_calibre_import.EvictionAndBoundsTests.test_ttl_expiry_of_confirmation_releases_live_job_without_extending_ttl"
     , "tests.test_calibre_import.PreviewPurityTests.test_import_provenance_preserves_opds_origin"
     , "tests.test_calibre_import.PreviewPurityTests.test_preview_is_pure_opds_metadata_zero_requests"
     , "tests.test_calibre_import.RedirectReviewTests.test_cancel_review_required_is_terminal_and_new_capture_possible"

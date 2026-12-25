@@ -271,11 +271,50 @@ class CaptureValidateTests(ImportMixin):
                     importer._fd_sha256_and_bytes(str(link), len(payload), 1024)
                 self.assertEqual(ctx.exception.status, 409)
 
-        # Even without O_NOFOLLOW (e.g. Windows), an inode swap between lstat and open is refused.
+        # Dangling symlink fails cleanly via pre-open lstat instead of FileNotFoundError.
+        dangling = Path(self.data_dir) / "opds-dangling.epub"
+        create_test_symlink_or_skip(dangling, Path(self.data_dir) / "missing-target.bin")
+        with self.assertRaises(importer.ImportRefused) as ctx:
+            importer._fd_sha256_and_bytes(str(dangling), 0, 1024)
+        self.assertEqual(ctx.exception.status, 409)
+
+        # Real FIFO and FIFO swapped after lstat never block and fail with 409.
+        if hasattr(os, "mkfifo"):
+            fifo = Path(self.data_dir) / "opds-pipe.epub"
+            os.mkfifo(fifo)
+            with self.assertRaises(importer.ImportRefused) as ctx:
+                importer._fd_sha256_and_bytes(str(fifo), 0, 1024)
+            self.assertEqual(ctx.exception.status, 409)
+            outside_stat = os.lstat(outside)
+            with mock.patch("calibre_import.os.lstat", return_value=outside_stat):
+                with self.assertRaises(importer.ImportRefused) as ctx:
+                    importer._fd_sha256_and_bytes(str(fifo), 0, 1024)
+                self.assertEqual(ctx.exception.status, 409)
+
+        # FreeBSD O_NOFOLLOW reports EMLINK; convert it to 409 too.
+        with mock.patch("calibre_import.os.open",
+                        side_effect=OSError(errno.EMLINK, "Too many links")):
+            with self.assertRaises(importer.ImportRefused) as ctx:
+                importer._fd_sha256_and_bytes(str(outside), len(payload), 1024)
+            self.assertEqual(ctx.exception.status, 409)
+
+        # Even without O_NOFOLLOW (e.g. Windows), dangling symlink, inode swap, or half-zero st_ino is refused.
         other = Path(self.data_dir) / "other.bin"
         other.write_bytes(payload)
         other_stat = os.lstat(other)
-        with mock.patch("calibre_import.os.lstat", return_value=other_stat):
+        with (mock.patch.object(importer.os, "O_NOFOLLOW", create=True),
+              mock.patch.object(importer.os, "O_NONBLOCK", create=True)):
+            delattr(importer.os, "O_NOFOLLOW")
+            delattr(importer.os, "O_NONBLOCK")
+            with self.assertRaises(importer.ImportRefused) as ctx:
+                importer._fd_sha256_and_bytes(str(dangling), 0, 1024)
+            self.assertEqual(ctx.exception.status, 409)
+            with mock.patch("calibre_import.os.lstat", return_value=other_stat):
+                with self.assertRaises(importer.ImportRefused) as ctx:
+                    importer._fd_sha256_and_bytes(str(outside), len(payload), 1024)
+                self.assertEqual(ctx.exception.status, 409)
+        zero_ino = os.stat_result((other_stat.st_mode, 0) + tuple(other_stat[2:]))
+        with mock.patch("calibre_import.os.lstat", return_value=zero_ino):
             with self.assertRaises(importer.ImportRefused) as ctx:
                 importer._fd_sha256_and_bytes(str(outside), len(payload), 1024)
             self.assertEqual(ctx.exception.status, 409)
@@ -523,6 +562,129 @@ class EvictionAndBoundsTests(ImportMixin):
         self.assertEqual(svc_fail._jobs, {})
         self.assertEqual(svc_fail._confirmations, {})
         self.assertTrue(staged.exists())
+
+    def test_ttl_expiry_of_confirmation_releases_live_job_without_extending_ttl(self):
+        token = self.browse_preview()
+        clock_now = [100.0]
+        svc = importer.CalibreImportService(
+            self.data_dir, catalog=self.catalog,
+            max_upload_bytes=512 * 1024 ** 2, ttl=5.0, clock=lambda: clock_now[0])
+        os.makedirs(svc._staging_dir, exist_ok=True)
+        staged = Path(svc._staging_dir) / "opds-skew.epub"
+        staged.write_bytes(b"PK\x03\x04synthetic")
+        self._seed_job(svc, "j1", status="captured", created_at=99.0, updated_at=100.5,
+                       path=str(staged), confirmation_token="c1")
+        self._seed_conf(svc, "c1", job_token="j1", created_at=100.0,
+                        path=str(staged), import_started=False)
+        svc._live_job = "j1"
+        clock_now[0] = 105.2
+        svc.purge_expired()
+        self.assertEqual(svc._jobs["j1"]["status"], "stale")
+        self.assertEqual(svc._jobs["j1"]["updated_at"], 100.5)
+        self.assertNotIn("c1", svc._confirmations)
+        self.assertIsNone(svc._live_job)
+        self.assertFalse(staged.exists())
+        with mock.patch.object(svc, "_run_capture", lambda *args: None):
+            j2 = svc.start_capture(token)
+        self.assertIn(j2, svc._jobs)
+        clock_now[0] = 105.7
+        svc.purge_expired()
+        self.assertNotIn("j1", svc._jobs)
+        self.assertIn(j2, svc._jobs)
+
+    def test_mismatched_active_conf_and_run_capture_cap_and_unlink_atomicity(self):
+        token = self.browse_preview()
+        now = time.monotonic()
+        # A terminal-status job linked to an import_started confirmation is never evicted.
+        sub1 = Path(self.data_dir) / "mismatched-active-conf"
+        sub1.mkdir()
+        svc1 = importer.CalibreImportService(
+            str(sub1), catalog=self.catalog,
+            max_upload_bytes=512 * 1024 ** 2, max_jobs=1)
+        self._seed_job(svc1, "j1", status="failed", created_at=now - 10,
+                       confirmation_token="c1")
+        self._seed_conf(svc1, "c1", job_token="j1", created_at=now - 10,
+                        import_started=True)
+        with self.assertRaises(importer.ImportRefused) as ctx:
+            svc1.start_capture(token)
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("j1", svc1._jobs)
+        self.assertIn("c1", svc1._confirmations)
+
+        # _run_capture enforces max_jobs on _confirmations when an active conf appears mid-capture.
+        sub2 = Path(self.data_dir) / "rc-conf-cap"
+        sub2.mkdir()
+        svc2 = importer.CalibreImportService(
+            str(sub2), catalog=self.catalog,
+            max_upload_bytes=512 * 1024 ** 2, max_jobs=1)
+        os.makedirs(svc2._staging_dir, exist_ok=True)
+        with mock.patch.object(svc2, "_run_capture", lambda *args: None):
+            j_rc = svc2.start_capture(token)
+        cap_file = Path(svc2._staging_dir) / "opds-rc-new.epub"
+
+        def racing_capture(*args, **kwargs):
+            cap_file.write_bytes(EPUB_SMALL)
+            with svc2._lock:
+                self._seed_conf(svc2, "c_race", job_token="j_other", created_at=now - 5,
+                                import_started=True)
+            return mock.Mock(
+                path=str(cap_file), size_bytes=len(EPUB_SMALL),
+                sha256=hashlib.sha256(EPUB_SMALL).hexdigest(),
+                final_url=f"{self.origin}/1.epub")
+
+        with mock.patch("calibre_opds.capture_epub", side_effect=racing_capture):
+            svc2._run_capture(j_rc, self.catalog.get_capture_binding(token))
+        self.assertEqual(svc2.get_capture_status(j_rc)["status"], "failed")
+        self.assertEqual(set(svc2._confirmations), {"c_race"})
+        self.assertIsNone(svc2._live_job)
+        self.assertFalse(cap_file.exists())
+
+        # _run_capture unlinks evicted confirmation files under the lock (no residue 409 window).
+        sub3 = Path(self.data_dir) / "rc-evict-atomic"
+        sub3.mkdir()
+        svc3 = importer.CalibreImportService(
+            str(sub3), catalog=self.catalog,
+            max_upload_bytes=512 * 1024 ** 2, max_jobs=1)
+        os.makedirs(svc3._staging_dir, exist_ok=True)
+        with mock.patch.object(svc3, "_run_capture", lambda *args: None):
+            j_atomic = svc3.start_capture(token)
+        old_file = Path(svc3._staging_dir) / "opds-old.epub"
+        new_file = Path(svc3._staging_dir) / "opds-new.epub"
+        deleted_while_locked = []
+        real_del = svc3._delete_owned
+
+        def capture_with_old(*args, **kwargs):
+            old_file.write_bytes(EPUB_SMALL)
+            new_file.write_bytes(EPUB_SMALL)
+            with svc3._lock:
+                self._seed_conf(svc3, "c_old", job_token="j_old", created_at=now - 5,
+                                path=str(old_file), import_started=False)
+            return mock.Mock(
+                path=str(new_file), size_bytes=len(EPUB_SMALL),
+                sha256=hashlib.sha256(EPUB_SMALL).hexdigest(),
+                final_url=f"{self.origin}/1.epub")
+
+        def track_del(path):
+            if path == str(old_file):
+                result = []
+                probe_t = threading.Thread(
+                    target=lambda: result.append(svc3._lock.acquire(blocking=False)))
+                probe_t.start()
+                probe_t.join()
+                if result[0]:
+                    svc3._lock.release()
+                deleted_while_locked.append(not result[0])
+            return real_del(path)
+
+        with (mock.patch("calibre_opds.capture_epub", side_effect=capture_with_old),
+              mock.patch.object(svc3, "_delete_owned", side_effect=track_del)):
+            svc3._run_capture(j_atomic, self.catalog.get_capture_binding(token))
+        self.assertEqual(deleted_while_locked, [True])
+        self.assertFalse(old_file.exists())
+        st_atomic = svc3.get_capture_status(j_atomic)
+        svc3.discard_capture(st_atomic["confirmation_token"])
+        with mock.patch.object(svc3, "_run_capture", lambda *args: None):
+            svc3.start_capture(token)
 
 
 class TamperLifecycleTests(ImportMixin):
