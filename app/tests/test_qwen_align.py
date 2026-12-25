@@ -4,6 +4,8 @@ Covers sentence splitting (donor algorithm port incl. CJK), exact
 normalized token coverage, fragment time derivation without invention,
 and the 180s subwindow planner. All fixtures are synthetic sentences.
 """
+import re
+import time
 import unittest
 
 import qwen_align as qa
@@ -358,6 +360,209 @@ class SentenceSplitTests(unittest.TestCase):
         self.assertEqual(text, joined)
         self.assertEqual(0, ranges[0][0])
         self.assertEqual(len(text), ranges[-1][1])
+
+    def test_split_sentences_linear_work_on_repeated_dotted_initials(self):
+        # Regression for #4165: scanning backward at every period turned
+        # contiguous dotted initials into quadratic work and slicing.
+        class CountedText(str):
+            sliced = 0
+
+            def __getitem__(self, key):
+                result = super().__getitem__(key)
+                if isinstance(key, slice):
+                    self.sliced += len(result)
+                return result
+
+        for label, raw, kwargs, expected_ends in (
+                ("repeated_upper_4k", "A." * 4000, {}, [8000]),
+                ("repeated_upper_tts", "A." * 1000, {"accept_ambiguous_starts": True}, [2000]),
+                ("repeated_upper_then_starter", "A." * 1000 + " He slept.", {}, [2000, 2010]),
+                ("repeated_lower", "a." * 1000, {}, [2000]),
+                ("leading_dot_repeat", ".A." * 1000, {}, [3000]),
+                ("repeated_abbr", "Dr." * 1000, {}, [3000]),
+                ("repeated_decimal", "1.2." * 1000, {}, [4000]),
+                ("repeated_hyphen", "A.-" * 1000, {}, [3000]),
+                ("leading_dots_before_abbr", "." * 1000 + "Dr. Smith.", {}, [1010]),
+                ("leading_hyphens_before_abbr", "-" * 1000 + "Dr. Smith.", {}, [1003, 1010]),
+        ):
+            with self.subTest(label=label):
+                source = CountedText(raw)
+                t0 = time.perf_counter()
+                ranges = qa.split_sentences(source, **kwargs)
+                elapsed = time.perf_counter() - t0
+                self.assertEqual(expected_ends, [end for _, end in ranges])
+                self.assertLess(source.sliced, 3 * len(source))
+                self.assertLess(elapsed, 0.5)
+
+    def test_rank_finite_past_and_company_clause_linear_on_long_nonmatch(self):
+        # Regression for #4165: overlapping [a-z]* quantifiers in
+        # _RANK_FINITE_PAST backtracked quadratically on long non-matching words.
+        rx = re.compile(qa._RANK_FINITE_PAST)
+        rx_i = re.compile(qa._RANK_FINITE_PAST, re.I)
+
+        for label, fn in (
+                ("rfp_match_a_10k", lambda: rx.match("a" * 10000 + "!")),
+                ("rfp_match_a_15k", lambda: rx.match("a" * 15000 + "!")),
+                ("rfp_search_a_1k", lambda: rx.search("a" * 1000 + "!")),
+                ("rfp_match_b_15k", lambda: rx.match("b" * 15000 + "!")),
+                ("rfp_search_b_1k", lambda: rx.search("b" * 1000 + "!")),
+                ("rfp_search_b_15k", lambda: rx.search("b" * 15000 + "!")),
+                ("rfp_match_mixed_15k", lambda: rx.match("b" * 7500 + "a" + "b" * 7500 + "!")),
+                ("rfp_ci_match_A_15k", lambda: rx_i.match("A" * 15000 + "!")),
+                ("company_clause_a_10k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 10000 + "!")),
+                ("company_clause_a_15k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "a" * 15000 + "!")),
+                ("company_clause_b_15k", lambda: qa._COMPANY_COMMON_CLAUSE.match(" a " + "b" * 15000 + "!")),
+        ):
+            with self.subTest(label=label):
+                t0 = time.perf_counter()
+                result = fn()
+                elapsed = time.perf_counter() - t0
+                self.assertIsNone(result)
+                self.assertLess(elapsed, 0.1)
+
+        # Positive matches still succeed on both short and long regular/irregular stems,
+        # including every consonant in the disjoint prefix class.
+        for consonant in "bcdfghjklmnpqrstvwxz":
+            word = consonant + "aed"
+            with self.subTest(consonant_word=word):
+                found = rx.match(word)
+                self.assertIsNotNone(found)
+                self.assertEqual((0, len(word)), found.span())
+        for word in (
+                "aed", "eed", "ied", "oed", "ued", "yed", "used", "walked", "arrived",
+                "cried", "stayed", "skyed", "rhythmed", "went", "came", "ran", "sat",
+                "stood", "set", "put", "cut", "fled", "bled", "a" * 10000 + "ed",
+                "b" * 5000 + "a" + "b" * 5000 + "ed", "b" * 5000 + "y" + "ed",
+        ):
+            with self.subTest(match_word=word[:24]):
+                found = rx.match(word)
+                self.assertIsNotNone(found)
+                self.assertEqual((0, len(word)), found.span())
+
+        # Consonant-only non-irregular stems and non-boundary continuations stay rejected.
+        for word in (
+                "", "ed", "sed", "shed", "red", "bed", "sped", "bred", "shred",
+                "sheds", "walked1", "walked_", "WALKED", "b" * 30 + "ed",
+        ):
+            with self.subTest(nonmatch_word=word):
+                self.assertIsNone(rx.match(word))
+        for mid_word in ("1walked", "Xwalked", "_walked"):
+            with self.subTest(mid_word=mid_word):
+                self.assertIsNone(rx.search(mid_word))
+
+        # Case-insensitive parity including Unicode folds under re.I.
+        for word, expected in (
+                ("SHED", False), ("RED", False), ("\u017fed", False), ("\u212aed", False),
+                ("WALKED", True), ("USED", True), ("CRIED", True), ("RYED", True),
+                ("\u017faed", True), ("\u212aaed", True), ("\u0130ed", True), ("\u0131ed", True),
+        ):
+            with self.subTest(ci_word=word):
+                self.assertEqual(expected, rx_i.match(word) is not None)
+
+        for phrase, expected in (
+                (" labels had arrived.", True),
+                (" labels arrived.", True),
+                (" the new shed walked.", True),
+                (" the new shed ran.", True),
+                (" labels quickly arrived.", True),
+                (" labels outran", True),
+                (" I arrived", True),
+                (" labels " + "b" * 5000 + "a" + "ed", True),
+                (" the new shed.", False),
+                (" labels shed.", False),
+                (" labels red.", False),
+        ):
+            with self.subTest(clause=phrase[:32]):
+                self.assertEqual(expected, qa._COMPANY_COMMON_CLAUSE.match(phrase) is not None)
+
+    def test_split_sentences_broad_parity_across_abbreviations_acronyms_and_dialogue(self):
+        cases = (
+            ("She visited the U.S.A. Then she moved to the U.K. He stayed.", {},
+             ["She visited the U.S.A.", " Then she moved to the U.K.", " He stayed."]),
+            ("He earned a Ph.D. in physics. She stayed.", {},
+             ["He earned a Ph.D.", " in physics.", " She stayed."]),
+            ("The U.S. Army marched. In the U.S. He worked.", {},
+             ["The U.S. Army marched.", " In the U.S.", " He worked."]),
+            (".U.S. He left.", {}, [".U.S. He left."]),
+            ("U.S.. He left.", {}, ["U.S..", " He left."]),
+            ("A.B.C. He left.", {}, ["A.B.C.", " He left."]),
+            ("A.B..C. He left.", {}, ["A.B..C.", " He left."]),
+            ("A.b.C. He left.", {}, ["A.b.C. He left."]),
+            ("e.g. He left.", {}, ["e.g. He left."]),
+            ("Dr. Smith met Mr. Jones and Mrs. Brown at St. John's Ave. They spoke.", {},
+             ["Dr. Smith met Mr. Jones and Mrs. Brown at St. John's Ave. They spoke."]),
+            ("J. R. R. Tolkien wrote novels. He lived in Oxford.", {},
+             ["J. R. R. Tolkien wrote novels.", " He lived in Oxford."]),
+            ("É. Zola wrote novels. He lived in Paris.", {},
+             ["É. Zola wrote novels.", " He lived in Paris."]),
+            ('Wait... He said "stop." Then left.', {},
+             ["Wait...", ' He said "stop."', " Then left."]),
+            ('She whispered, "Really?!" He nodded.', {},
+             ['She whispered, "Really?!"', " He nodded."]),
+            ('"Dr. Smith!" she called. He stopped.', {},
+             ['"Dr. Smith!"', " she called.", " He stopped."]),
+            ("No. 3 is here. No. He left. Etc. They followed.", {"accept_ambiguous_starts": True},
+             ["No. 3 is here.", " No.", " He left.", " Etc.", " They followed."]),
+            ("They hired Vale Co. The door closed.", {"accept_ambiguous_starts": True},
+             ["They hired Vale Co.", " The door closed."]),
+            ("They hired Vale Inc. And Partners arrived.", {"accept_ambiguous_starts": True},
+             ["They hired Vale Inc. And Partners arrived."]),
+            ("They hired Vale Ltd. They left.", {"accept_ambiguous_starts": True},
+             ["They hired Vale Ltd.", " They left."]),
+            ("They hired Vale Corp. He called.", {"accept_ambiguous_starts": True},
+             ["They hired Vale Corp.", " He called."]),
+            ("the \u2018Co.?\u2019 labels had arrived. Next.", {"accept_ambiguous_starts": True},
+             ["the \u2018Co.?\u2019 labels had arrived.", " Next."]),
+            ("\u2018Co.?\u2019 labels had arrived. Next.", {"accept_ambiguous_starts": True},
+             ["\u2018Co.?\u2019", " labels had arrived.", " Next."]),
+            ("\u2018Co.?\u2019 labels shed. Next.", {"accept_ambiguous_starts": True},
+             ["\u2018Co.?\u2019 labels shed.", " Next."]),
+            ("\u2018Co.?\u2019 labels walked. Next.", {"accept_ambiguous_starts": True},
+             ["\u2018Co.?\u2019", " labels walked.", " Next."]),
+            ("She left at 5 p.m. The door closed.", {"accept_ambiguous_starts": True},
+             ["She left at 5 p.m.", " The door closed."]),
+            ("She left at 5 a.m. He waved.", {"accept_ambiguous_starts": True},
+             ["She left at 5 a.m.", " He waved."]),
+            ("An inline p.m. The clock ticked.", {"accept_ambiguous_starts": True},
+             ["An inline p.m. The clock ticked."]),
+            ("3U.S. He left.", {"additional_abbreviations": ("3u.s",)},
+             ["3U.S.", " He left."]),
+            ("3U.S. army marched.", {"additional_abbreviations": ("3u.s",)},
+             ["3U.S. army marched."]),
+            ("non-U.S. He left.", {"additional_abbreviations": ("non-u.s",)},
+             ["non-U.S.", " He left."]),
+            ("non-U.S. army marched.", {"additional_abbreviations": ("non-u.s",)},
+             ["non-U.S. army marched."]),
+            ("xU.S. He left.", {"additional_abbreviations": ("xu.s",)},
+             ["xU.S. He left."]),
+            ("Superintendent. Vale arrived. Next.", {"additional_abbreviations": ("superintendent",)},
+             ["Superintendent. Vale arrived.", " Next."]),
+        )
+        for text, kwargs, expected_pieces in cases:
+            with self.subTest(text=text, kwargs=kwargs):
+                ranges = qa.split_sentences(text, **kwargs)
+                self.assertEqual(expected_pieces, [text[s:e] for s, e in ranges])
+
+        # Custom __contains__ container (non-collection) still works for additional_abbreviations.
+        class CustomLookup:
+            def __contains__(self, value):
+                return value == "superintendent"
+
+        custom_text = "Superintendent. Vale arrived. Next."
+        self.assertEqual(
+            ["Superintendent. Vale arrived.", " Next."],
+            [custom_text[s:e] for s, e in qa.split_sentences(
+                custom_text, additional_abbreviations=CustomLookup())],
+        )
+
+        # Direct helper calls without dot_prefix preserve exact parity with split_sentences.
+        self.assertTrue(qa._is_abbreviation("Dr. Smith.", 2, (), None))
+        self.assertTrue(qa._is_abbreviation("U.S.A.", 5, (), None))
+        self.assertFalse(qa._is_abbreviation("...", 2, (), None))
+        self.assertTrue(qa._is_terminal_acronym("U.S. He left.", 3, 4))
+        self.assertFalse(qa._is_terminal_acronym(".U.S. He left.", 4, 5))
+        self.assertTrue(qa._is_confident_tts_sentence_start("5 p.m. He left.", 5, 6, True, False))
+        self.assertFalse(qa._is_confident_tts_sentence_start("Dr. He left.", 2, 3, True, False))
 
 
 class AlignerLanguageTests(unittest.TestCase):

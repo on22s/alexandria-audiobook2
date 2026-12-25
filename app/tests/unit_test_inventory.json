@@ -17865,8 +17865,11 @@
     , "tests.test_qwen_align.SentenceSplitTests.test_fronted_dative_head_precedes_its_complement"
     , "tests.test_qwen_align.SentenceSplitTests.test_grounded_rank_progressives_require_a_complete_object_and_predicate"
     , "tests.test_qwen_align.SentenceSplitTests.test_plain_sentences"
+    , "tests.test_qwen_align.SentenceSplitTests.test_rank_finite_past_and_company_clause_linear_on_long_nonmatch"
     , "tests.test_qwen_align.SentenceSplitTests.test_rank_transfer_attaches_the_recipient_to_its_clause"
     , "tests.test_qwen_align.SentenceSplitTests.test_rank_transfer_can_take_its_recipient_after_a_possessed_name"
+    , "tests.test_qwen_align.SentenceSplitTests.test_split_sentences_broad_parity_across_abbreviations_acronyms_and_dialogue"
+    , "tests.test_qwen_align.SentenceSplitTests.test_split_sentences_linear_work_on_repeated_dotted_initials"
     , "tests.test_qwen_align.SentenceSplitTests.test_terminal_abbreviations_need_the_tts_policy"
     , "tests.test_qwen_align.SentenceSplitTests.test_tts_terminal_abbreviation_flag_keeps_the_pre_2495_policy"
     , "tests.test_qwen_align.TokenValidationTests.test_ascii_apostrophe_token_matches_either_text_style"
@@ -17897,6 +17900,11 @@
     , "tests.test_qwen_align.WindowPlannerTests.test_oversized_single_sentence_refused"
     , "tests.test_qwen_align.WindowPlannerTests.test_short_row_is_one_window"
     , "tests.test_qwen_align.WindowPlannerTests.test_zero_word_text_refused"
+  ]
+  , "test_qwen_align_property": [
+    "tests.test_qwen_align_property.QwenAlignParityPropertyTests.test_rank_finite_past_matches_reference_regex"
+    , "tests.test_qwen_align_property.QwenAlignParityPropertyTests.test_split_sentences_matches_reference_backward_scanner"
+    , "tests.test_qwen_align_property.QwenAlignParityPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_qwen_final_epub_repairs": [
     "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_bounded_member_rejects_short_declared_payload"
