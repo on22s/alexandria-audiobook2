@@ -29,9 +29,26 @@ def make_workflow_run(suite, number, result='success', workflow=10, event='pull_
             'conclusion': result if finished else None}
 
 
-def get_refusals(check_runs, workflow_runs, page_size=30):
-    """Run main() on these API answers. Return the refused names, or None if it marked the pull request ready."""
+def get_api_answer(command, check_runs, workflow_runs, required, page_size=30):
+    """What GitHub answers to one `gh api` command. `required` holds the names of the checks that main requires."""
+    if 'statuses' in command[2]:
+        return '[[]]'
+    if 'rules/branches/main' in command[2]:
+        checks = [{'context': name, 'integration_id': 15368} for name in required]
+        return json.dumps([[{'type': 'deletion'}, {'type': 'required_status_checks',
+                                                   'parameters': {'required_status_checks': checks}}]])
+    field, items = (('check_runs', check_runs) if 'check-runs' in command[2] else ('workflow_runs', workflow_runs))
+    return json.dumps([{field: items[start:start + page_size]} for start in range(0, len(items) or 1, page_size)])
+
+
+def get_refusals(check_runs, workflow_runs, page_size=30, required=None):
+    """Run main() on these API answers. Return the refused names, or None if it marked the pull request ready.
+
+    Without `required`, main requires one extra check, and that check is green.
+    """
     commands = []
+    if required is None:
+        required, check_runs = ['gate'], [*check_runs, make_check('gate', 'success', '09:00:00', 1000)]
 
     def run(command):
         commands.append(command)
@@ -43,13 +60,8 @@ def get_refusals(check_runs, workflow_runs, page_size=30):
         elif command[:3] == ['gh', 'pr', 'view']:
             output = json.dumps({'isDraft': True, 'headRefOid': 'abc', 'mergeable': 'MERGEABLE',
                                  'mergeStateStatus': 'CLEAN', 'url': 'https://github.com/fixture/repo/pull/1'})
-        elif command[:2] == ['gh', 'api'] and 'statuses' in command[2]:
-            output = '[[]]'
         elif command[:2] == ['gh', 'api']:
-            field, items = (('check_runs', check_runs) if 'check-runs' in command[2] else
-                            ('workflow_runs', workflow_runs))
-            output = json.dumps([{field: items[start:start + page_size]}
-                                 for start in range(0, len(items) or 1, page_size)])
+            output = get_api_answer(command, check_runs, workflow_runs, required, page_size)
         return subprocess.CompletedProcess(command, 0, output, '')
 
     errors = io.StringIO()
@@ -170,6 +182,73 @@ class NewestRunTests(unittest.TestCase):
                          get_refusals(checks, workflow_runs, page_size=3) is None)
 
 
+class SkippedAndRequiredChecksTests(unittest.TestCase):
+    """#3989: a job that was skipped on purpose doesn't refuse. A required check has to run and pass."""
+
+    def test_a_skipped_job_is_fine_unless_main_requires_it(self):
+        green = make_check('test', 'success', '10:01:00')
+        skipped = make_check('rolling / windows-owner', 'skipped', '10:02:00', 2)
+        workflow_runs = [make_workflow_run(1, 1), make_workflow_run(2, 1, workflow=20)]
+        for case, checks, expected in (
+                ('skipped on purpose', [green, skipped], None),
+                ('required, skipped', [make_check('test', 'skipped', '10:01:00'), skipped], {'test'}),
+                ('required, green and then skipped', [green, make_check('test', 'skipped', '10:09:00')], {'test'}),
+                ('required, skipped and then green', [make_check('test', 'skipped', '10:00:00'), green], None),
+                ('required, never ran', [skipped], {'test'}),
+                ('required, only a job with a longer name ran', [make_check('oldest-python / test', 'success', '10:01:00')], {'test'}),
+                ('required, green result of a run that still goes', [{**green, 'status': 'in_progress'}], {'test'}),
+                ('not required, neutral', [green, make_check('lint', 'neutral', '10:01:00')], {'lint'})):
+            with self.subTest(case=case):
+                self.assertEqual(expected, get_refusals(checks, workflow_runs, required=['test']))
+
+    def test_the_refusal_says_what_happened_to_a_required_check(self):
+        checks = [{'name': 'ruff', 'status': 'completed', 'conclusion': 'skipped'},
+                  {'name': 'rolling / windows-owner', 'status': 'completed', 'conclusion': 'skipped'},
+                  {'name': 'unit', 'status': 'in_progress', 'conclusion': None}]
+        pr = {'isDraft': True, 'headRefOid': 'abc', 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN',
+              'statusCheckRollup': checks}
+        self.assertEqual(["required check 'ruff' was skipped", "check 'unit' has not completed successfully",
+                          "required check 'test' never ran"], ready.get_readiness_errors(pr, 'abc', {'ruff', 'test'}))
+
+    def test_a_skipped_workflow_run_does_not_hide_an_older_red_run(self):
+        gate = make_check('gate', 'success', '09:00:00', 1000)
+        for old, expected in (('success', None), ('failure', {'workflow w10'}), ('in_progress', {'workflow w10'}), (None, None)):
+            with self.subTest(old=old):
+                checks = [gate, make_check('t', 'skipped', '10:09:00', 2)]
+                workflow_runs = [make_workflow_run(2, 2, 'skipped')]
+                if old:
+                    checks.append(make_check('t', old, '10:01:00', 1))
+                    workflow_runs.append(make_workflow_run(1, 1, old))
+                self.assertEqual(expected, get_refusals(checks, workflow_runs, required=['gate']))
+
+    def test_every_page_and_every_rule_names_required_checks(self):
+        pages = [json.loads(get_api_answer(['gh', 'api', 'repos/x/rules/branches/main'], [], [], names))[0]
+                 for names in (['test'], ['ruff'], ['pr-text'])]
+        answer = subprocess.CompletedProcess([], 0, json.dumps([pages[0] + pages[1], pages[2]]), '')
+        with patch.object(ready, 'run', return_value=answer):
+            self.assertEqual({'test', 'ruff', 'pr-text'}, ready.get_required_checks('fixture/repo'))
+
+    def test_an_unreadable_list_of_required_checks_refuses(self):
+        first_page = get_api_answer(['gh', 'api', 'repos/x/rules/branches/main'], [], [], ['test'])
+        for case, code, output in (('failed after the first page', 1, first_page), ('not JSON', 0, 'x'), ('an error object', 0, '[{"message": "x"}]'),
+                                   ('no names', 0, '[[{"type": "required_status_checks"}]]'),
+                                   ('main has no rules', 0, '[[]]'), ('main requires no check', 0, '[[{"type": "deletion"}]]')):
+            answer = subprocess.CompletedProcess([], code, output, 'denied')
+            with self.subTest(case=case), patch.object(ready, 'run', return_value=answer):
+                with self.assertRaisesRegex(RuntimeError, 'required checks'):
+                    ready.get_required_checks('fixture/repo')
+
+    @given(st.dictionaries(st.sampled_from('abcdef'), st.sampled_from(['success', 'skipped', 'failure', 'queued', 'cancelled']), min_size=1),
+           st.sets(st.sampled_from('abcdef'), min_size=1))
+    @example({'a': 'success', 'b': 'skipped'}, {'a'})
+    @example({'a': 'success'}, {'b'})
+    def test_ready_exactly_when_all_required_checks_passed_and_no_other_check_is_open(self, results, required):
+        checks = [make_check(name, result, '10:01:00') for name, result in results.items()]
+        refused = ({name for name in required if results.get(name) != 'success'}
+                   | {name for name, result in results.items() if result not in ('success', 'skipped')})
+        self.assertEqual(refused or None, get_refusals(checks, [], required=sorted(required)))
+
+
 class PullRequestCheckCompletenessTests(unittest.TestCase):
     def test_real_gh_pagination_reads_later_failed_check_and_latest_legacy_statuses(self):
         import os
@@ -217,7 +296,7 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
         self.assertEqual([{'context':'legacy-recovered','status':'COMPLETED','conclusion':'SUCCESS'}],legacy)
         pr={'isDraft':True,'headRefOid':'abc','mergeable':'MERGEABLE','mergeStateStatus':'CLEAN',
             'statusCheckRollup':checks}
-        errors=ready.get_readiness_errors(pr,'abc')
+        errors=ready.get_readiness_errors(pr,'abc',{'pass-1'})
         self.assertTrue(any('hidden-failure' in error for error in errors))
         self.assertTrue(any('workflow w10' in error for error in errors))
         self.assertTrue(any('legacy-hidden' in error for error in errors))
@@ -230,7 +309,8 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
         for case in ('later_failure','legacy_failure','legacy_pending','legacy_error','legacy_recovered','legacy_only','empty','unreadable'):
             with self.subTest(case=case):
                 calls=[]
-                def run(command):
+                required=['legacy' if case=='legacy_only' else 'unit']
+                def run(command, required=required):
                     calls.append(command)
                     output=''
                     if command[:3]==['git','rev-parse','HEAD']: output='abc'
@@ -246,6 +326,8 @@ class PullRequestCheckCompletenessTests(unittest.TestCase):
                             output=json.dumps(pages if paginated else first)
                             if case=='unreadable': output='{"unexpected":true}'
                         elif 'actions/runs' in command[2]: output='[{"workflow_runs":[]}]'
+                        elif 'rules/' in command[2]:
+                            output=get_api_answer(command,[],[],required)
                         else:
                             state={'legacy_failure':'failure','legacy_pending':'pending','legacy_error':'error'}.get(case,'success')
                             statuses=[] if case in ('empty','later_failure') else [{'context':'legacy','state':state}]
