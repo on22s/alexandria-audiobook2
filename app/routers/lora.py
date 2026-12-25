@@ -2,6 +2,7 @@ from book_state_transaction import ensure_saved_book_state
 import asyncio
 import contextlib
 import copy
+import errno
 import gc
 import json
 import logging
@@ -69,7 +70,7 @@ from hf_utils import (
 from lora_evidence import (get_evidence_error, get_tts_model_settings,
                            get_engine_lora_serving_identity, get_evaluation_serving_identity_error)
 from train_lora import DEFAULT_LEARNING_RATE
-from utils import atomic_json_write, file_lock, get_unique_id, is_path_inside, safe_load_json, secure_filename
+from utils import atomic_json_write, file_lock, get_unique_id, is_path_inside, secure_filename
 from voicelab_language import (
     PROBES_BY_LANGUAGE,
     get_changed_language_reason,
@@ -114,7 +115,65 @@ def _get_lora_models_manifest_locked(models_dir, manifest_path):
     )
 
 
+def _open_regular_fd(path: str, flags: int) -> int:
+    if is_link_or_junction(path):
+        raise OSError(errno.ELOOP, "File must not be a symlink or junction")
+    open_flags = flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, open_flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Path is not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_regular_text_file(path: str, encoding: str = "utf-8"):
+    return open(path, "r", encoding=encoding, opener=_open_regular_fd)
+
+
+def _load_lora_app_config_http(path: str) -> dict:
+    def _read():
+        try:
+            return load_app_config(path)
+        except RecursionError as error:
+            raise ValueError("Application configuration could not be read") from error
+    return _read_lora_catalog_http(_read)
+
+
+def _has_excessive_nesting(value, max_depth: int = 128) -> bool:
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            if depth >= max_depth:
+                return True
+            for child in current.values():
+                if isinstance(child, (dict, list)):
+                    stack.append((child, depth + 1))
+        elif isinstance(current, list):
+            if depth >= max_depth:
+                return True
+            for child in current:
+                if isinstance(child, (dict, list)):
+                    stack.append((child, depth + 1))
+    return False
+
+
+def _is_regular_non_symlink(path: str) -> bool:
+    if is_link_or_junction(path):
+        return False
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except (OSError, ValueError):
+        return False
+
+
 def _resolve_adapter_language_safe(adapter_dir, entry):
+    meta_path = os.path.join(adapter_dir, "training_meta.json")
+    if os.path.lexists(meta_path) and not _is_regular_non_symlink(meta_path):
+        return resolve_adapter_language(os.devnull, entry)
     try:
         return resolve_adapter_language(adapter_dir, entry)
     except RecursionError:
@@ -154,7 +213,7 @@ def get_lora_adapter_location_locked(adapter_id, is_builtin, models_dir=None):
 
 def _get_lora_serving_entry(adapter_id):
     builtin = _load_builtin_lora_manifest()
-    entry = next((row for row in builtin if row.get('id') == adapter_id), None)
+    entry = next((row for row in builtin if isinstance(row, dict) and row.get('id') == adapter_id), None)
     if entry:
         return entry, get_lora_adapter_location_locked(adapter_id, True)[0]
     with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
@@ -264,9 +323,17 @@ def _copy_promotion_files(source_dir: str, destination_dir: str) -> None:
 
 
 def _get_directory_size(path: str) -> int:
-    return sum(os.path.getsize(os.path.join(root, filename))
-               for root, _dirs, filenames in os.walk(path)
-               for filename in filenames)
+    total = 0
+    for root, _dirs, filenames in os.walk(path):
+        for filename in filenames:
+            file_path = os.path.join(root, filename)
+            if is_link_or_junction(file_path):
+                continue
+            try:
+                total += os.path.getsize(file_path)
+            except OSError:
+                continue
+    return total
 
 
 def _prune_promotion_backups(adapter_dir: str, keep_backup_id: str) -> list[str]:
@@ -342,10 +409,10 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
 
 def _load_comparison_evaluation(path: str) -> dict:
     try:
-        if os.path.exists(path) and not os.path.isfile(path):
-            raise OSError("Evaluation file is not a regular file")
-        with open(path, encoding="utf-8") as handle:
+        with _open_regular_text_file(path, encoding="utf-8") as handle:
             result = json.load(handle)
+        if _has_excessive_nesting(result):
+            raise ValueError("Evaluation evidence is nested too deeply")
     except (OSError, ValueError, RecursionError) as error:
         raise HTTPException(status_code=409, detail="Evaluation evidence is unavailable") from error
     if not isinstance(result, dict) or not isinstance(result.get("probes"), list):
@@ -368,9 +435,7 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
     evaluation_path = os.path.join(adapter_dir, "evaluation.json")
     from review_startup import record_failure
     try:
-        if os.path.exists(evaluation_path) and not os.path.isfile(evaluation_path):
-            raise OSError("Evaluation file is not a regular file")
-        with open(evaluation_path, encoding="utf-8") as handle:
+        with _open_regular_text_file(evaluation_path, encoding="utf-8") as handle:
             stored_evaluation = json.load(handle)
         if isinstance(stored_evaluation, dict):
             recommendation = stored_evaluation.get("candidate_recommendation")
@@ -390,7 +455,7 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
     recommendation = recommendation if isinstance(recommendation, dict) else {}
     settings = synthesis_settings
     if settings is None:
-        settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
+        settings = get_tts_model_settings(_load_lora_app_config_http(CONFIG_PATH))
         serving_identity = get_engine_lora_serving_identity(
             getattr(project_manager, "engine", None), settings)
     settings = get_voice_speech_plan(
@@ -410,13 +475,13 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
                             and isinstance(candidate_metrics, dict)
                             and candidate_metrics.get("status") != "skipped_duplicate"]
     duplicate_ids = {item.get("id") for item in skipped
-                     if isinstance(item, dict) and item.get("id")}
+                     if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id")}
     stored_duplicates = recommendation.get("duplicate_candidates") or []
     stored_duplicates = stored_duplicates if isinstance(stored_duplicates, list) else []
     cleanup = recommendation.get("cleanup") or {}
     cleanup = cleanup if isinstance(cleanup, dict) else {}
     duplicate_ids.update(item.get("id") for item in stored_duplicates
-                         if isinstance(item, dict) and item.get("id"))
+                         if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id"))
     recommended = evaluation.get("recommended_candidate")
     if promotion.get("status") == "promoted":
         state = "promoted"
@@ -503,7 +568,7 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
         os.path.join(adapter_dir, "evaluation.json"))
     candidate_result = _load_comparison_evaluation(
         os.path.join(candidate_dir, "evaluation.json"))
-    base_config = load_app_config(CONFIG_PATH)
+    base_config = _load_lora_app_config_http(CONFIG_PATH)
     synthesis_settings = get_voice_speech_plan(
         base_config, _resolve_adapter_language_safe(adapter_dir, entry))["synthesis_settings"]
     for result, checkpoint_dir in ((production_result, adapter_dir),
@@ -567,11 +632,10 @@ def _get_lora_candidate_comparison(adapter_id: str, models_dir: str,
 def _get_checkpoint_swap_journal(adapter_dir: str) -> dict | None:
     path = os.path.join(adapter_dir, CHECKPOINT_SWAP_JOURNAL)
     try:
-        if os.path.islink(path) or (os.path.exists(path) and not os.path.isfile(path)):
-            return {"operation": "unknown"}
-        with open(path, encoding="utf-8") as handle:
+        with _open_regular_text_file(path, encoding="utf-8") as handle:
             journal = json.load(handle)
-        if not isinstance(journal, dict) or not isinstance(journal.get("operation"), str) or not journal["operation"]:
+        if (_has_excessive_nesting(journal) or not isinstance(journal, dict)
+                or not isinstance(journal.get("operation"), str) or not journal["operation"]):
             return {"operation": "unknown"}
         return journal
     except FileNotFoundError:
@@ -839,6 +903,10 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
                     entries = get_dataset_metadata(metadata_path)
                 except (OSError, RecursionError) as error:
                     raise ValueError("metadata.jsonl could not be read") from error
+                for entry in entries:
+                    audio_rel = entry.get("audio_filepath") or entry.get("audio", "")
+                    if not isinstance(audio_rel, str) or "\x00" in audio_rel:
+                        raise ValueError("Invalid audio filepath in metadata.jsonl")
             except ValueError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             sample_count = len(entries)
@@ -917,21 +985,25 @@ def get_lora_datasets():
             continue
         metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
         sample_count = 0
+        metadata_is_link = is_link_or_junction(metadata_path)
         try:
-            if os.path.isfile(metadata_path):
-                with open(metadata_path, "r", encoding="utf-8") as f:
+            if not metadata_is_link:
+                with _open_regular_text_file(metadata_path, encoding="utf-8") as f:
                     count = 0
                     for line in f:
                         if line.strip():
                             count += 1
                     sample_count = count
         except (OSError, ValueError):
-            # Missing, vanished mid-listing, non-regular, or unreadable metadata.
+            # Missing, vanished mid-listing, symlink, non-regular, or unreadable metadata.
             sample_count = 0
-        try:
-            language_fields = _get_dataset_language_fields(dataset_dir)
-        except (OSError, ValueError, RecursionError):
-            language_fields = {}  # unreadable metadata; training reports the line
+        if metadata_is_link:
+            language_fields = {}
+        else:
+            try:
+                language_fields = _get_dataset_language_fields(dataset_dir)
+            except (OSError, ValueError, TypeError):
+                language_fields = {}  # unreadable metadata; training reports the line
         datasets.append({"dataset_id": name, "sample_count": sample_count, **language_fields})
     return datasets
 
@@ -948,7 +1020,7 @@ def _get_training_language(request: LoraTrainingRequest, dataset_dir: str) -> st
     dataset = request.dataset_id
     try:
         language = resolve_dataset_language(dataset_dir, override=request.language).training_language
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, TypeError):
         # The trainer names the broken line; a chosen language does not depend on it.
         language = request.language
     if language is None:
@@ -1020,14 +1092,17 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
             _run_lora_catalog_read(lambda: validate_adapter_registration_id_locked(
                 LORA_MODELS_DIR, adapter_id, _load_manifest(LORA_MODELS_MANIFEST)))
             # Reserve the physical destination before a naming writer can claim it.
-            os.mkdir(output_dir)
+            try:
+                os.mkdir(output_dir)
+            except FileExistsError as error:
+                raise ValueError("Adapter output directory already exists") from error
     except (ValueError, FileExistsError) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
     # Log dataset details and effective settings before training
     try:
         meta_path = os.path.join(dataset_dir, "metadata.jsonl")
-        with open(meta_path, encoding="utf-8") as metadata_file:
+        with _open_regular_text_file(meta_path, encoding="utf-8") as metadata_file:
             dataset_sample_count = sum(1 for line in metadata_file if line.strip())
         total_passes = dataset_sample_count * request.epochs
         alpha_r = request.lora_alpha / request.lora_r
@@ -1075,7 +1150,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
         # Check if training produced an adapter
         if os.path.isdir(output_dir) and os.path.exists(os.path.join(output_dir, "training_meta.json")):
             try:
-                with open(os.path.join(output_dir, "training_meta.json"), "r", encoding="utf-8") as f:
+                with _open_regular_text_file(os.path.join(output_dir, "training_meta.json"), encoding="utf-8") as f:
                     meta = json.load(f)
                 if not isinstance(meta, dict):
                     raise ValueError("training_meta.json must contain a JSON object")
@@ -1149,7 +1224,7 @@ def ensure_lora_models():
     ))
     raw_models = _load_builtin_lora_manifest() + user_models
     models = []
-    synthesis_settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
+    synthesis_settings = get_tts_model_settings(_load_lora_app_config_http(CONFIG_PATH))
     serving_identity = get_engine_lora_serving_identity(
         getattr(project_manager, "engine", None), synthesis_settings)
     for m in raw_models:
@@ -1190,10 +1265,16 @@ def ensure_lora_models():
                 reviews = ensure_lora_review_history(m['id'])
                 valid_reviews = [
                     r for r in reviews
-                    if isinstance(r, dict) and (r.get("human") is None or isinstance(r.get("human"), dict))
+                    if isinstance(r, dict) and (
+                        r.get("human") is None or (
+                            isinstance(r.get("human"), dict)
+                            and (r["human"].get("choice_role") is None
+                                 or isinstance(r["human"].get("choice_role"), str))
+                        )
+                    )
                 ]
                 m["review_summary"] = evaluation_reviews.get_review_summary(valid_reviews)
-            except (evaluation_reviews.ReviewError, RecursionError) as error:
+            except evaluation_reviews.ReviewError as error:
                 logger.warning("Could not summarize review history for %s: %s", m["id"], type(error).__name__)
                 m["review_summary"] = evaluation_reviews.get_review_summary([])
         models.append(m)
@@ -1365,6 +1446,8 @@ def ensure_lora_review_history(adapter_id):
             except RecursionError as error:
                 raise evaluation_reviews.ReviewError("Review history could not be read") from error
             reviews.extend(item for item in loaded if isinstance(item, dict))
+        if _has_excessive_nesting(reviews):
+            raise evaluation_reviews.ReviewError("Review history could not be read")
         return sorted(
             reviews,
             key=lambda review: review.get('created_at') if isinstance(review.get('created_at'), str) else '',
@@ -1415,7 +1498,7 @@ class LoraPromotionRequest(BaseModel):
 async def lora_promote_candidate(adapter_id: str, request: Optional[LoraPromotionRequest] = None):
     """Promote the evaluated recommendation while preserving production for rollback."""
     def capture_observation():
-        settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
+        settings = get_tts_model_settings(_load_lora_app_config_http(CONFIG_PATH))
         engine = getattr(project_manager, "engine", None)
         return {"engine": engine, "settings": copy.deepcopy(settings),
                 "identity": get_engine_lora_serving_identity(engine, settings)}
@@ -1491,9 +1574,7 @@ def ensure_lora_reference_snapshot():
                 with translate_book_storage_errors():
                     locks.enter_context(file_lock(path))
             try:
-                if os.path.islink(path):
-                    raise ValueError('Reference file must not be a symlink')
-                with open(path, encoding='utf-8') as handle:
+                with _open_regular_text_file(path, encoding='utf-8') as handle:
                     value = json.load(handle)
                 if not isinstance(value, dict):
                     raise ValueError('Reference file must contain an object')
@@ -1542,7 +1623,7 @@ def get_lora_reference_sources(documents, identities):
 async def lora_delete_model(adapter_id: str):
     """Delete a trained LoRA adapter. Built-in adapters cannot be deleted."""
     builtin = _load_builtin_lora_manifest()
-    if any(m.get("id") == adapter_id for m in builtin):
+    if any(isinstance(m, dict) and m.get("id") == adapter_id for m in builtin):
         raise HTTPException(status_code=403, detail="Built-in adapters cannot be deleted")
     claim_id = claim_gpu_task("lora_training")
     try:
@@ -1702,9 +1783,11 @@ def _get_lora_preview_text(adapter_dir, probes):
     """Return a sentence in the voice's own language: a test sentence, else what its sample recording says."""
     if probes is not None:
         return LORA_PREVIEW_TEXT if probes == PROBES_BY_LANGUAGE["english"] else probes[0][1]
+    meta_path = os.path.join(adapter_dir, "training_meta.json")
     try:
-        meta = safe_load_json(os.path.join(adapter_dir, "training_meta.json"), default={})
-    except RecursionError:
+        with _open_regular_text_file(meta_path, encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError, RecursionError):
         meta = {}
     spoken = meta.get("ref_sample_text") if isinstance(meta, dict) else None
     return spoken.strip()[:500] if isinstance(spoken, str) and spoken.strip() else LORA_PREVIEW_TEXT
@@ -1766,7 +1849,7 @@ def ensure_lora_preview_audio(adapter_id):
         voice_config = {"_lora_preview_": voice_data}
         voice = _resolve_adapter_language_safe(adapter_dir, entry)  # a download brought its files only now
         preview_name = _get_lora_preview_file_name(voice)
-        plan = get_voice_speech_plan(load_app_config(CONFIG_PATH), voice)
+        plan = get_voice_speech_plan(_load_lora_app_config_http(CONFIG_PATH), voice)
         engine = _get_engine_in_language(engine, plan["synthesis_settings"]["language"])
         with tempfile.TemporaryDirectory(prefix=".preview_", dir=BUILTIN_LORA_DIR if is_builtin else LORA_MODELS_DIR) as staging:
             staging_path = os.path.join(staging, preview_name)

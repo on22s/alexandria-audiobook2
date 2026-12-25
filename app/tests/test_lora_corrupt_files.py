@@ -4,12 +4,16 @@ from contextlib import ExitStack
 import copy
 import io
 import json
+import os
 from pathlib import Path
+import stat
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -34,6 +38,15 @@ def _build_lora_app() -> FastAPI:
     api = FastAPI()
     api.include_router(lora.router)
     return api
+
+
+def _try_symlink(test_case: unittest.TestCase, target: Path, link: Path) -> bool:
+    try:
+        os.symlink(target, link)
+    except OSError:
+        test_case.assertEqual("win32", sys.platform)
+        return False
+    return True
 
 
 def _write_valid_evaluation(checkpoint_dir: Path, variant: int, *, recommendation=None) -> None:
@@ -91,7 +104,9 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
             partial_utf8_dir = root / "ds_partial_utf8"
             partial_utf8_dir.mkdir()
             (partial_utf8_dir / "metadata.jsonl").write_bytes(
-                b'{"audio_filepath": "a.wav", "text": "Synthetic line."}\n' + BAD_UTF8
+                b'{"audio_filepath": "a.wav", "text": "First valid line."}\n'
+                + (b'{"audio_filepath": "b.wav", "text": "' + b"A" * 32768 + b'"}\n')
+                + BAD_UTF8
             )
 
             dir_meta_dir = root / "ds_dir_meta"
@@ -102,6 +117,33 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
             deep_dir.mkdir()
             (deep_dir / "metadata.jsonl").write_text(DEEP_OBJ + "\n", encoding="utf-8")
 
+            unhash_merge_dir = root / "ds_unhash_merge"
+            unhash_merge_dir.mkdir()
+            (unhash_merge_dir / "metadata.jsonl").write_text(
+                json.dumps({"audio_filepath": {"k": 1}, "text": "Hello world."}) + "\n",
+                encoding="utf-8",
+            )
+            (unhash_merge_dir / "merge_manifest.json").write_text(
+                json.dumps({
+                    "sources": [{"path": "narr/a.zip"}],
+                    "provenance": [{"output_audio": ["x"], "source_zip": "narr/a.zip"}],
+                }),
+                encoding="utf-8",
+            )
+
+            expected_ids = {"ds_valid", "ds_bad_utf8", "ds_partial_utf8", "ds_dir_meta", "ds_deep_json", "ds_unhash_merge"}
+            outside_file = Path(tmp) / "outside_meta.jsonl"
+            outside_file.write_text('{"audio_filepath":"x.wav","text":"outside"}\n', encoding="utf-8")
+            sym_dir = root / "ds_sym_meta"
+            sym_dir.mkdir()
+            has_symlink = _try_symlink(self, outside_file, sym_dir / "metadata.jsonl")
+            expected_ids.add("ds_sym_meta")
+            if hasattr(os, "mkfifo"):
+                fifo_dir = root / "ds_fifo_meta"
+                fifo_dir.mkdir()
+                os.mkfifo(fifo_dir / "metadata.jsonl")
+                expected_ids.add("ds_fifo_meta")
+
             with patch.object(lora, "LORA_DATASETS_DIR", str(root)), \
                  TestClient(_build_lora_app(), raise_server_exceptions=False) as client:
                 response = client.get("/api/lora/datasets")
@@ -109,13 +151,20 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertNotIn(tmp, response.text)
             by_id = {row["dataset_id"]: row for row in response.json()}
-            self.assertEqual({"ds_valid", "ds_bad_utf8", "ds_partial_utf8", "ds_dir_meta", "ds_deep_json"}, set(by_id))
+            self.assertEqual(expected_ids, set(by_id))
             self.assertEqual(2, by_id["ds_valid"]["sample_count"])
             self.assertEqual("english", by_id["ds_valid"]["language"])
             self.assertEqual(0, by_id["ds_bad_utf8"]["sample_count"])
             self.assertEqual(0, by_id["ds_partial_utf8"]["sample_count"])
             self.assertEqual(0, by_id["ds_dir_meta"]["sample_count"])
             self.assertEqual(1, by_id["ds_deep_json"]["sample_count"])
+            self.assertEqual(1, by_id["ds_unhash_merge"]["sample_count"])
+            self.assertNotIn("language", by_id["ds_unhash_merge"])
+            self.assertEqual(0, by_id["ds_sym_meta"]["sample_count"])
+            if has_symlink:
+                self.assertNotIn("language", by_id["ds_sym_meta"])
+            if hasattr(os, "mkfifo"):
+                self.assertEqual(0, by_id["ds_fifo_meta"]["sample_count"])
 
     def test_datasets_list_returns_empty_when_datasets_root_is_regular_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,7 +190,10 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
                 ("bad_utf8", BAD_UTF8),
                 ("deep_json", DEEP_OBJ.encode("utf-8")),
                 ("deep_operation", ('{"operation":' + DEEP_OBJ + '}').encode("utf-8")),
+                ("valid_op_deep_extra", ('{"operation":"promotion","extra":' + DEEP_OBJ + '}').encode("utf-8")),
                 ("non_str_operation", b'{"operation": 123}'),
+                ("empty_operation", b'{"operation": ""}'),
+                ("missing_operation", b'{"foo": "bar"}'),
                 ("bad_json", b"{broken"),
                 ("empty_obj", b"{}"),
                 ("non_dict_list", b"[1, 2]"),
@@ -156,9 +208,28 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
             self.assertEqual({"operation": "unknown"}, lora._get_checkpoint_swap_journal(str(adapter_dir)))
             journal_path.rmdir()
 
-            with patch.object(lora.os.path, "islink", return_value=True), \
-                 patch("builtins.open", side_effect=AssertionError("must not open symlinked journal")):
+            outside = Path(tmp) / "outside_journal.json"
+            outside.write_text('{"operation": "promotion"}', encoding="utf-8")
+            if _try_symlink(self, outside, journal_path):
                 self.assertEqual({"operation": "unknown"}, lora._get_checkpoint_swap_journal(str(adapter_dir)))
+                journal_path.unlink()
+
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(journal_path)
+                self.assertEqual({"operation": "unknown"}, lora._get_checkpoint_swap_journal(str(adapter_dir)))
+                journal_path.unlink()
+
+            # Cross-platform non-regular fstat guard closes the descriptor and rejects.
+            journal_path.write_text('{"operation": "promotion"}', encoding="utf-8")
+            closed_fds = []
+            real_close = os.close
+            def track_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+            with patch.object(lora.os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)), \
+                 patch.object(lora.os, "close", side_effect=track_close):
+                self.assertEqual({"operation": "unknown"}, lora._get_checkpoint_swap_journal(str(adapter_dir)))
+            self.assertEqual(1, len(closed_fds))
 
             valid_journal = {"operation": "promotion", "recovery_dir": "promotion_backups/b1"}
             journal_path.write_text(json.dumps(valid_journal), encoding="utf-8")
@@ -230,12 +301,67 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
 
             # Non-dict / invalid review items in review store do not 500 models listing.
             (reviews_dir / "ad1.json").write_text(
-                json.dumps({"version": 1, "reviews": [123, {"created_at": 5, "human": 9}]}),
+                json.dumps({"version": 1, "reviews": [123, {"created_at": 5, "human": 9}, {"created_at": "2026-01-01", "human": {"choice_role": ["candidate"]}}]}),
                 encoding="utf-8",
             )
             resp = client.get("/api/lora/models")
             self.assertEqual(200, resp.status_code, resp.text)
             self.assertEqual(0, resp.json()[0]["review_summary"]["count"])
+
+            # Unhashable skip and duplicate candidate ids do not 500 models listing.
+            manifest_path.write_text(
+                json.dumps([{"id": "ad1", "evaluation_candidate_skips": [{"id": {"x": 1}}]}]),
+                encoding="utf-8",
+            )
+            (adapter_dir / "evaluation.json").write_text(
+                json.dumps({"candidate_recommendation": {"duplicate_candidates": [{"id": ["y"]}]}}),
+                encoding="utf-8",
+            )
+            resp_unhash = client.get("/api/lora/models")
+            self.assertEqual(200, resp_unhash.status_code, resp_unhash.text)
+            self.assertEqual(0, resp_unhash.json()[0]["candidate_summary"]["duplicate_count"])
+            (adapter_dir / "evaluation.json").unlink()
+
+            if hasattr(os, "mkfifo"):
+                if (adapter_dir / "training_meta.json").exists():
+                    (adapter_dir / "training_meta.json").unlink()
+                os.mkfifo(adapter_dir / "evaluation.json")
+                os.mkfifo(adapter_dir / "training_meta.json")
+                resp_fifo = client.get("/api/lora/models")
+                self.assertEqual(200, resp_fifo.status_code, resp_fifo.text)
+                (adapter_dir / "evaluation.json").unlink()
+                (adapter_dir / "training_meta.json").unlink()
+
+            # Symlinked training_meta.json is ignored by _resolve_adapter_language_safe.
+            outside_meta = root / "outside_training_meta.json"
+            outside_meta.write_text(json.dumps({"language": "german"}), encoding="utf-8")
+            tmeta_path = adapter_dir / "training_meta.json"
+            if tmeta_path.exists():
+                tmeta_path.unlink()
+            if _try_symlink(self, outside_meta, tmeta_path):
+                manifest_path.write_text(json.dumps([{"id": "ad1", "language": "french"}]), encoding="utf-8")
+                resp_sym_meta = client.get("/api/lora/models")
+                self.assertEqual(200, resp_sym_meta.status_code, resp_sym_meta.text)
+                self.assertEqual("french", resp_sym_meta.json()[0]["language"])
+                tmeta_path.unlink()
+
+            # Non-dict builtin manifest rows are skipped cleanly.
+            with patch.object(lora, "_load_builtin_lora_manifest", return_value=[123]):
+                resp_bad_builtin = client.get("/api/lora/models")
+                self.assertEqual(200, resp_bad_builtin.status_code, resp_bad_builtin.text)
+                self.assertEqual(["ad1"], [row["id"] for row in resp_bad_builtin.json()])
+
+            # Deeply nested config.json returns 409 without path leak.
+            config_path.write_text(DEEP_OBJ, encoding="utf-8")
+            resp_deep_cfg = client.get("/api/lora/models")
+            self.assertEqual(409, resp_deep_cfg.status_code, resp_deep_cfg.text)
+            self.assertEqual("Application configuration could not be read", resp_deep_cfg.json()["detail"])
+            self.assertNotIn(tmp, resp_deep_cfg.text)
+            with self.assertRaises(HTTPException) as raised_cfg:
+                lora._get_candidate_summary({}, str(adapter_dir))
+            self.assertEqual(409, raised_cfg.exception.status_code)
+            self.assertEqual("Application configuration could not be read", raised_cfg.exception.detail)
+            config_path.write_text("{}", encoding="utf-8")
 
             # Deeply nested manifest.json and adapter_id_aliases.json return 409 without path leak.
             manifest_path.write_text(DEEP_LIST, encoding="utf-8")
@@ -279,6 +405,11 @@ class LoraModelsAndSwapJournalCorruptFilesTests(unittest.TestCase):
                     "recovery_dir": 123,
                     "manifest_entry": {"id": "ad1"},
                 }).encode("utf-8")),
+                ("empty_recovery_dir", json.dumps({
+                    "operation": "promotion",
+                    "recovery_dir": "",
+                    "manifest_entry": {"id": "ad1"},
+                }).encode("utf-8")),
             ):
                 with self.subTest(label=label):
                     swap_path.write_bytes(payload)
@@ -295,6 +426,7 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
             for label, payload in (
                 ("bad_utf8", BAD_UTF8),
                 ("deep_json", DEEP_OBJ.encode("utf-8")),
+                ("deep_thresholds", ('{"probes":[],"thresholds":' + DEEP_OBJ + '}').encode("utf-8")),
                 ("bad_json", b"{broken"),
                 ("non_dict_list", b"[1, 2]"),
                 ("non_dict_int", b"42"),
@@ -314,6 +446,21 @@ class LoraComparisonEvaluationCorruptFilesTests(unittest.TestCase):
             self.assertEqual(409, raised.exception.status_code)
             self.assertNotIn(tmp, str(raised.exception.detail))
             eval_path.rmdir()
+
+            outside = Path(tmp) / "outside_eval.json"
+            outside.write_text(json.dumps({"probes": [{"id": "p1"}]}), encoding="utf-8")
+            if _try_symlink(self, outside, eval_path):
+                with self.assertRaises(HTTPException) as raised:
+                    lora._load_comparison_evaluation(str(eval_path))
+                self.assertEqual(409, raised.exception.status_code)
+                eval_path.unlink()
+
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(eval_path)
+                with self.assertRaises(HTTPException) as raised:
+                    lora._load_comparison_evaluation(str(eval_path))
+                self.assertEqual(409, raised.exception.status_code)
+                eval_path.unlink()
 
             valid = {"probes": [{"id": "p1"}]}
             eval_path.write_text(json.dumps(valid), encoding="utf-8")
@@ -458,6 +605,25 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                 resp_promote = client.post("/api/lora/models/ad1/promote")
                 self.assertEqual(409, resp_promote.status_code, resp_promote.text)
 
+            manifest_path.write_text(json.dumps([{"id": "ad1", "promotion": 123}]), encoding="utf-8")
+            self.assertEqual(404, client.delete("/api/lora/models/ad1/rollback-backup").status_code)
+            with use_private_cpu_fixture_lock():
+                self.assertEqual(409, client.post("/api/lora/models/ad1/rollback-promotion").status_code)
+
+            backup_dir = adapter_dir / "promotion_backups" / "b1"
+            backup_dir.mkdir(parents=True)
+            outside_blob = root / "outside_blob.bin"
+            outside_blob.write_bytes(b"X" * 1024)
+            _try_symlink(self, root / "gone", backup_dir / "dangling")
+            _try_symlink(self, outside_blob, backup_dir / "linked_blob")
+            manifest_path.write_text(
+                json.dumps([{"id": "ad1", "promotion": {"status": "promoted", "backup_id": "b1"}}]),
+                encoding="utf-8",
+            )
+            resp_dangling = client.get("/api/lora/backups")
+            self.assertEqual(200, resp_dangling.status_code, resp_dangling.text)
+            self.assertEqual(0, resp_dangling.json()["total_size_bytes"])
+
             manifest_path.write_text(DEEP_LIST, encoding="utf-8")
             resp_deep = client.get("/api/lora/backups")
             self.assertEqual(409, resp_deep.status_code, resp_deep.text)
@@ -488,6 +654,24 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                 self.assertNotIn(tmp, resp_deep.text)
                 self.assertFalse((root / "deep_meta").exists())
 
+                buf_nul = io.BytesIO()
+                with zipfile.ZipFile(buf_nul, "w") as zf:
+                    zf.writestr("metadata.jsonl", json.dumps({"audio_filepath": "a\x00.wav", "text": "hello"}) + "\n")
+                resp_nul = client.post(
+                    "/api/lora/upload_dataset",
+                    files={"file": ("nul_meta.zip", buf_nul.getvalue(), "application/zip")},
+                )
+                self.assertEqual(400, resp_nul.status_code, resp_nul.text)
+                self.assertNotIn(tmp, resp_nul.text)
+
+                with patch.object(lora, "_safe_extractall", side_effect=zlib.error("corrupt stream")):
+                    resp_zlib = client.post(
+                        "/api/lora/upload_dataset",
+                        files={"file": ("bad_zlib.zip", buf.getvalue(), "application/zip")},
+                    )
+                self.assertEqual(400, resp_zlib.status_code, resp_zlib.text)
+                self.assertNotIn(tmp, resp_zlib.text)
+
     @use_private_cpu_fixture_lock()
     def test_delete_model_preview_text_and_reviews_handle_corrupt_files(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -509,9 +693,20 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
             for entry in state.values():
                 entry["running"] = False
 
-            # Deeply nested training_meta.json falls back to default preview text on Py 3.10 and Py 3.14.
-            (adapter_dir / "training_meta.json").write_text(DEEP_OBJ, encoding="utf-8")
+            # Deeply nested, symlinked, or FIFO training_meta.json falls back to default preview text.
+            tmeta_path = adapter_dir / "training_meta.json"
+            tmeta_path.write_text(DEEP_OBJ, encoding="utf-8")
             self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+            tmeta_path.unlink()
+            outside_ref = root / "outside_ref_meta.json"
+            outside_ref.write_text(json.dumps({"ref_sample_text": "Should not read outside"}), encoding="utf-8")
+            if _try_symlink(self, outside_ref, tmeta_path):
+                self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+                tmeta_path.unlink()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(tmeta_path)
+                self.assertEqual(lora.LORA_PREVIEW_TEXT, lora._get_lora_preview_text(str(adapter_dir), None))
+                tmeta_path.unlink()
 
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(lora, "process_state", state))
@@ -528,21 +723,77 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
 
             # Malformed / deeply nested review history does not 500 reviews list or cleanup.
             (reviews_dir / "ad1.json").write_text(
-                json.dumps({"version": 1, "reviews": [123, {"created_at": 5}]}),
+                json.dumps({"version": 1, "reviews": [123, {"created_at": 5}, {"created_at": "2026-01-01"}]}),
                 encoding="utf-8",
             )
             resp_rev = client.get("/api/lora/models/ad1/reviews")
             self.assertEqual(200, resp_rev.status_code, resp_rev.text)
-            self.assertEqual([{"created_at": 5}], resp_rev.json()["reviews"])
+            self.assertEqual([{"created_at": "2026-01-01"}, {"created_at": 5}], resp_rev.json()["reviews"])
+
+            for deep_label, deep_val in (("deep_dict", DEEP_OBJ), ("deep_list", DEEP_LIST)):
+                with self.subTest(deep_label=deep_label):
+                    (reviews_dir / "ad1.json").write_text(
+                        '{"version":1,"reviews":[{"created_at":"2026-01-01","extra":' + deep_val + '}]}',
+                        encoding="utf-8",
+                    )
+                    resp_rev_deep = client.get("/api/lora/models/ad1/reviews")
+                    self.assertEqual(400, resp_rev_deep.status_code, resp_rev_deep.text)
+                    self.assertNotIn(tmp, resp_rev_deep.text)
 
             (reviews_dir / "ad1.json").write_text(DEEP_OBJ, encoding="utf-8")
-            resp_rev_deep = client.get("/api/lora/models/ad1/reviews")
-            self.assertIn(resp_rev_deep.status_code, (200, 400), resp_rev_deep.text)
-            self.assertNotIn(tmp, resp_rev_deep.text)
-
             resp_clean_deep = client.post("/api/lora/models/ad1/reviews/cleanup")
             self.assertIn(resp_clean_deep.status_code, (200, 400), resp_clean_deep.text)
             self.assertNotIn(tmp, resp_clean_deep.text)
+
+            ds_root = root / "datasets"
+            (ds_root / "ds_dup").mkdir(parents=True)
+            (models_dir / "dup_1").mkdir(exist_ok=True)
+            with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)), \
+                 patch.object(lora, "get_unique_id", return_value="dup_1"):
+                resp_dup = client.post("/api/lora/train", json={"name": "dup", "dataset_id": "ds_dup", "language": "english"})
+            self.assertEqual(409, resp_dup.status_code, resp_dup.text)
+            self.assertNotIn(tmp, resp_dup.text)
+
+            # Unhashable merged metadata in POST /api/lora/train returns 400 language_needed, not 500 TypeError.
+            ds_unhash = ds_root / "ds_unhash_train"
+            ds_unhash.mkdir(parents=True)
+            (ds_unhash / "metadata.jsonl").write_text(
+                json.dumps({"audio_filepath": {"k": 1}, "text": "Hello world."}) + "\n",
+                encoding="utf-8",
+            )
+            (ds_unhash / "merge_manifest.json").write_text(
+                json.dumps({
+                    "sources": [{"path": "narr/a.zip"}],
+                    "provenance": [{"output_audio": ["x"], "source_zip": "narr/a.zip"}],
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)):
+                resp_unhash_train = client.post("/api/lora/train", json={"name": "ut", "dataset_id": "ds_unhash_train"})
+            self.assertEqual(400, resp_unhash_train.status_code, resp_unhash_train.text)
+            self.assertNotIn(tmp, resp_unhash_train.text)
+
+            if hasattr(os, "mkfifo"):
+                (ds_root / "ds_f").mkdir(parents=True)
+                os.mkfifo(ds_root / "ds_f/metadata.jsonl")
+                with patch.object(lora, "LORA_DATASETS_DIR", str(ds_root)), \
+                     patch.object(lora, "schedule_claimed_background_task", return_value=None):
+                    resp_tf = client.post("/api/lora/train", json={"name": "tf", "dataset_id": "ds_f", "language": "english"})
+                self.assertEqual(200, resp_tf.status_code, resp_tf.text)
+
+                os.mkfifo(data_dir / "voice_config.json")
+                resp_del_fifo = client.delete("/api/lora/models/ad1")
+                self.assertEqual(409, resp_del_fifo.status_code, resp_del_fifo.text)
+                self.assertNotIn(tmp, resp_del_fifo.text)
+                (data_dir / "voice_config.json").unlink()
+
+            # Non-dict builtin manifest entry does not raise AttributeError.
+            with patch.object(lora, "_load_builtin_lora_manifest", return_value=[123]):
+                resp_nd = client.delete("/api/lora/models/missing")
+                self.assertEqual(404, resp_nd.status_code, resp_nd.text)
+                with self.assertRaises(HTTPException) as raised_srv:
+                    lora._get_lora_serving_entry("missing")
+                self.assertEqual(404, raised_srv.exception.status_code)
 
             # Deleting ad1 succeeds even with a missing-id sibling row in manifest.json.
             resp_del = client.delete("/api/lora/models/ad1")
