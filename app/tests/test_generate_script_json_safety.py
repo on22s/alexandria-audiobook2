@@ -30,6 +30,8 @@ PY310_DEPTH = 1500
 # and json.dumps (lists), and 50,000 nested dicts overflows Python 3.14 json.dumps.
 CROSS_VERSION_DEPTH = 100_000
 CROSS_VERSION_DICT_DEPTH = 50_000
+# The first depth is one that json.loads accepts on every Python.
+REFUSED_REPLY_DEPTHS = (gs.MAX_REPLY_JSON_DEPTH + 1, PY310_DEPTH, CROSS_VERSION_DEPTH)
 
 
 def _make_deep_array_text(depth: int, inner: str = "") -> str:
@@ -52,16 +54,6 @@ def _make_deep_dict(depth: int):
     for _ in range(depth):
         value = {"a": value}
     return value
-
-
-def _loads_raises_recursion_error(payload: str) -> bool:
-    try:
-        json.loads(payload)
-    except RecursionError:
-        return True
-    except json.JSONDecodeError:
-        return False
-    return False
 
 
 def _dumps_raises_recursion_error(value) -> bool:
@@ -94,7 +86,7 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
     """Deeply nested model replies must refuse cleanly instead of crashing."""
 
     def test_clean_json_string_handles_deep_arrays_and_objects(self):
-        for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 deep_array = _make_deep_array_text(depth)
                 self.assertIsNone(gs.clean_json_string(deep_array))
@@ -111,49 +103,43 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
 
                 deep_obj_in_array = "[" + _make_deep_object_text(depth) + "]"
                 cleaned = gs.clean_json_string(deep_obj_in_array)
-                if _loads_raises_recursion_error(deep_obj_in_array):
-                    self.assertIsNone(cleaned)
-                else:
-                    self.assertEqual(deep_obj_in_array, cleaned)
+                self.assertIsNone(cleaned)
 
                 valid_then_deep_obj = (
                     '[{"speaker":"ALICE","text":"Hello."}]'
                     + "[" + _make_deep_object_text(depth) + "]")
-                if _loads_raises_recursion_error(deep_obj_in_array):
-                    self.assertIsNone(gs.clean_json_string(valid_then_deep_obj))
+                self.assertIsNone(gs.clean_json_string(valid_then_deep_obj))
 
                 # Trailing deep nested array must return None rather than being dropped.
                 valid_then_deep_array = (
                     '[{"speaker":"ALICE","text":"Hello."}]'
                     + "[[" + deep_array + "]]")
-                if _loads_raises_recursion_error("[[" + deep_array + "]]"):
-                    self.assertIsNone(gs.clean_json_string(valid_then_deep_array))
+                self.assertIsNone(gs.clean_json_string(valid_then_deep_array))
+
+                # A leading deep array that holds an entry is no note: refuse it, or
+                # its text disappears while the second array passes the quality gate.
+                for lead in (f'[{{"speaker":"BOB","text":"Wait.","x":{deep_array}}}]',
+                             f'[{deep_array},{{"speaker":"BOB","text":"Wait."}}]'):
+                    self.assertIsNone(gs.clean_json_string(
+                        lead + '[{"speaker":"ALICE","text":"Hello."}]'))
 
     def test_extract_valid_json_objects_and_salvage_handle_deep_objects(self):
-        for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 deep_obj = _make_deep_object_text(depth)
                 extracted = gs._extract_valid_json_objects(deep_obj)
                 salvaged = gs.salvage_json_entries(deep_obj)
-                if _loads_raises_recursion_error(deep_obj):
-                    self.assertEqual([], extracted)
-                    self.assertIsNone(salvaged)
-                else:
-                    self.assertEqual(1, len(extracted))
-                    self.assertIsInstance(extracted[0], dict)
-                    self.assertEqual(1, len(salvaged))
+                self.assertEqual([], extracted)
+                self.assertIsNone(salvaged)
 
                 # All-or-nothing: a valid object followed by a deep object returns [].
                 mixed = '{"speaker":"ALICE","text":"Hello."} ' + deep_obj
                 mixed_extracted = gs._extract_valid_json_objects(mixed)
-                if _loads_raises_recursion_error(deep_obj):
-                    self.assertEqual([], mixed_extracted)
-                    self.assertIsNone(gs.salvage_json_entries(mixed))
-                else:
-                    self.assertEqual(2, len(mixed_extracted))
+                self.assertEqual([], mixed_extracted)
+                self.assertIsNone(gs.salvage_json_entries(mixed))
 
     def test_get_json_array_parse_result_strict_branch_refuses_without_inner_salvage(self):
-        for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 deep_array = _make_deep_array_text(depth)
                 buried = _make_deep_array_text(
@@ -165,17 +151,14 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
                 self.assertIsNone(entries_plain)
                 self.assertIsNone(entries_buried)
                 self.assertIsNone(repaired_buried)
-                if _loads_raises_recursion_error(deep_array):
-                    self.assertEqual(
-                        {"method": "unparsed", "filtered_entries": 0}, prov_plain)
-                    self.assertEqual(
-                        {"method": "unparsed", "filtered_entries": 0}, prov_buried)
+                self.assertEqual({"method": "unparsed", "filtered_entries": 0}, prov_plain)
+                self.assertEqual({"method": "unparsed", "filtered_entries": 0}, prov_buried)
 
     def test_get_json_array_parse_result_missing_comma_branch_refuses_deep_payload(self):
         # Missing comma between first two objects triggers JSONDecodeError in strict
         # parse before the deep array, then Fix 1 repairs the comma and hits
         # RecursionError. Returning unparsed prevents falling through to object salvage.
-        for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 payload = (
                     '[{"speaker":"A"} {"speaker":"B"},'
@@ -183,19 +166,13 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
                     + "]")
                 with contextlib.redirect_stdout(io.StringIO()):
                     entries, provenance = gs.get_json_array_parse_result(payload)
-                if _loads_raises_recursion_error(_make_deep_array_text(depth)):
-                    self.assertIsNone(entries)
-                    self.assertEqual(
-                        {"method": "unparsed", "filtered_entries": 0}, provenance)
-                else:
-                    self.assertEqual(
-                        [{"speaker": "A"}, {"speaker": "B"}], entries)
-                    self.assertEqual("missing_commas", provenance["method"])
+                self.assertIsNone(entries)
+                self.assertEqual({"method": "unparsed", "filtered_entries": 0}, provenance)
 
     def test_get_json_array_parse_result_trailing_comma_branch_refuses_deep_payload(self):
         # Leading "[1,]" triggers JSONDecodeError in both strict parse and Fix 1,
         # then Fix 2 strips the trailing comma and hits RecursionError on the deep tail.
-        for depth in (PY310_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in REFUSED_REPLY_DEPTHS:
             with self.subTest(depth=depth):
                 payload = (
                     '[[1,], '
@@ -204,29 +181,52 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     entries, provenance = gs.get_json_array_parse_result(payload)
                 self.assertIsNone(entries)
-                if _loads_raises_recursion_error(_make_deep_array_text(depth)):
-                    self.assertEqual(
-                        {"method": "unparsed", "filtered_entries": 0}, provenance)
-                else:
-                    self.assertEqual("trailing_commas", provenance["method"])
+                self.assertEqual({"method": "unparsed", "filtered_entries": 0}, provenance)
+
+    def test_reply_depth_limit_is_exact_and_the_same_on_every_python(self):
+        for value, accepted in ((_make_deep_list(gs.MAX_REPLY_JSON_DEPTH), True),
+                                (_make_deep_dict(gs.MAX_REPLY_JSON_DEPTH), True),
+                                (_make_deep_list(gs.MAX_REPLY_JSON_DEPTH + 1), False),
+                                (_make_deep_dict(gs.MAX_REPLY_JSON_DEPTH + 1), False)):
+            text = json.dumps(value)
+            if accepted:
+                self.assertEqual(value, gs.load_reply_json(text))
+            else:
+                with self.assertRaises(RecursionError):
+                    gs.load_reply_json(text)
+
+    def test_process_chunk_retries_every_reply_too_deep_for_the_later_steps(self):
+        # json.loads accepts these depths (all but the last on Python 3.14, up to about
+        # 960 on 3.10), but deepcopy in build_deterministic_repair does not.
+        chunk = 'The lamp went out. "Who is there?" asked Anna.'
+        good = [{"speaker": "NARRATOR", "text": "The lamp went out.", "instruct": "Calm."},
+                {"speaker": "ANNA", "text": "Who is there?", "instruct": "Afraid."},
+                {"speaker": "NARRATOR", "text": "asked Anna.", "instruct": "Calm."}]
+        for depth in (500, 960, PY310_DEPTH, CROSS_VERSION_DEPTH):
+            for nested in (_make_deep_array_text(depth), _make_deep_object_text(depth)):
+                with self.subTest(depth=depth, start=nested[0]), \
+                        tempfile.TemporaryDirectory(prefix="aa2_gs_chunk_") as tmp_dir, \
+                        patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    deep_reply = json.dumps(good).replace(
+                        '"instruct": "Afraid."', f'"instruct": "Afraid.", "extra": {nested}')
+                    client = _SequenceClient([deep_reply, json.dumps(good)])
+                    entries = gs.process_chunk(client, "synthetic-model", chunk, 1, 1, gs.LLMGenParams())
+                    self.assertEqual(good, entries)
+                    self.assertEqual(2, client.calls)
 
 
 class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
     """Metadata serialization and audited json.dumps/json.loads helpers never leak RecursionError."""
 
     def test_get_transform_metadata_rejects_deep_structures_with_value_error(self):
-        deep_1500 = _make_deep_list(PY310_DEPTH)
-        if _dumps_raises_recursion_error(deep_1500):
-            with self.assertRaises(ValueError):
-                gs.get_transform_metadata({"accepted_metadata": deep_1500})
-        else:
-            detached = gs.get_transform_metadata({"accepted_metadata": deep_1500})
-            self.assertIsInstance(detached, list)
+        at_limit = _make_deep_list(gs.MAX_REPLY_JSON_DEPTH)
+        self.assertEqual(at_limit, gs.get_transform_metadata({"accepted_metadata": at_limit}))
 
-        # Always overflows json.dumps on both Python 3.10 and Python 3.14.
-        with self.assertRaises(ValueError):
-            gs.get_transform_metadata(
-                {"accepted_metadata": _make_deep_list(CROSS_VERSION_DEPTH)})
+        for depth in (gs.MAX_REPLY_JSON_DEPTH + 1, PY310_DEPTH, CROSS_VERSION_DEPTH):
+            with self.subTest(kind="list", depth=depth):
+                with self.assertRaises(ValueError):
+                    gs.get_transform_metadata({"accepted_metadata": _make_deep_list(depth)})
         with self.assertRaises(ValueError):
             gs.get_transform_metadata(
                 {"accepted_metadata": _make_deep_dict(CROSS_VERSION_DICT_DEPTH)})
@@ -292,29 +292,19 @@ class TransformMetadataAndHelpersRecursionSafetyTests(unittest.TestCase):
         # Depth 1500 overflows Python 3.10; depth 50,000 passes extract_json_object
         # on Python 3.14 and previously crashed json.dumps inside extract(); depth
         # 100,000 overflows json.loads on both Python 3.10 and Python 3.14.
-        for depth in (PY310_DEPTH, CROSS_VERSION_DICT_DEPTH, CROSS_VERSION_DEPTH):
+        for depth in (gs.MAX_REPLY_JSON_DEPTH + 1, PY310_DEPTH, CROSS_VERSION_DICT_DEPTH,
+                      CROSS_VERSION_DEPTH):
             with self.subTest(depth=depth):
                 deep_obj = _make_deep_object_text(depth)
-                triggers_recursion = _loads_raises_recursion_error(deep_obj) or (
-                    depth >= CROSS_VERSION_DICT_DEPTH
-                    and _dumps_raises_recursion_error(_make_deep_dict(CROSS_VERSION_DICT_DEPTH))
-                )
                 with tempfile.TemporaryDirectory(prefix="aa2_gs_obj_") as tmp_dir, \
                         patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
                         contextlib.redirect_stdout(io.StringIO()):
-                    if triggers_recursion:
-                        client = _SequenceClient([deep_obj, valid_reply])
-                        result = gs.call_llm_for_object(
-                            client, "synthetic-model", "sys", "usr", gs.LLMGenParams(),
-                            label="OBJ 1/1", max_retries=1)
-                        self.assertEqual({"speaker": "ALICE", "tone": "warm"}, result)
-                        self.assertEqual(2, client.calls)
-                    else:
-                        client = _SequenceClient([deep_obj])
-                        result = gs.call_llm_for_object(
-                            client, "synthetic-model", "sys", "usr", gs.LLMGenParams(),
-                            label="OBJ 1/1", max_retries=0)
-                        self.assertIsInstance(result, dict)
+                    client = _SequenceClient([deep_obj, valid_reply])
+                    result = gs.call_llm_for_object(
+                        client, "synthetic-model", "sys", "usr", gs.LLMGenParams(),
+                        label="OBJ 1/1", max_retries=1)
+                    self.assertEqual({"speaker": "ALICE", "tone": "warm"}, result)
+                    self.assertEqual(2, client.calls)
 
         # Also cover RecursionError from json.dumps inside call_llm_for_object's
         # extract() deterministically across runtimes (depth-50,000 triggers it

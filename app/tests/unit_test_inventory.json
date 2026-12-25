@@ -9969,6 +9969,8 @@
     , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_missing_comma_branch_refuses_deep_payload"
     , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_strict_branch_refuses_without_inner_salvage"
     , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_get_json_array_parse_result_trailing_comma_branch_refuses_deep_payload"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_process_chunk_retries_every_reply_too_deep_for_the_later_steps"
+    , "tests.test_generate_script_json_safety.LLMJsonParserRecursionSafetyTests.test_reply_depth_limit_is_exact_and_the_same_on_every_python"
     , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_hypothesis_profile_active"
     , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_nested_payloads_never_leak_recursion_error"
     , "tests.test_generate_script_json_safety.LLMJsonSafetyPropertyTests.test_valid_llm_json_arrays_round_trip_identically"

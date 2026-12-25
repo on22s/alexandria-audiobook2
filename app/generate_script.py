@@ -59,6 +59,7 @@ from script_preflight import (MAX_REPLACEMENT_SHARE, audit_script,
 from utils import (atomic_json_write, extract_balanced, get_runtime_data_dir,
                    get_app_config_path, is_generic_speaker, safe_load_json, file_lock,
                    is_path_inside)
+from voice_config_store import _json_nesting_exceeds
 
 
 def get_generation_checkpoint_path(output_path):
@@ -481,6 +482,20 @@ def _get_boundary_overlap(left_entries, right_entries, minimum_words=3):
     return []
 
 
+# A real reply nests two or three levels. json.loads accepts tens of thousands on
+# Python 3.14 (about 1,000 on 3.10), but the repair, quality and save steps copy
+# entries with Python recursion and fail before depth 500. One limit, one answer (#4116).
+MAX_REPLY_JSON_DEPTH = 100
+
+
+def load_reply_json(text):
+    """json.loads for a model reply; RecursionError when it nests too deep to use."""
+    value = json.loads(text)
+    if _json_nesting_exceeds(value, MAX_REPLY_JSON_DEPTH):
+        raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
+    return value
+
+
 def clean_json_string(text):
     """Clean and combine adjacent complete JSON arrays from an LLM response,
     skipping bracketed preamble notes that cannot hold the answer."""
@@ -504,7 +519,7 @@ def clean_json_string(text):
         # needs that repair must not be mistaken for a bracketed note.
         value = escape_control_characters(value)
         try:
-            parsed = json.loads(value)
+            parsed = load_reply_json(value)
         except RecursionError:
             return recursion_abort
         except json.JSONDecodeError:
@@ -549,7 +564,10 @@ def clean_json_string(text):
         return (value is not None and value is not recursion_abort
                 and any(isinstance(item, dict) for item in value))
 
-    while not holds_answer_objects(parse_array_span(span)):
+    while not holds_answer_objects(span_value := parse_array_span(span)):
+        if span_value is recursion_abort and "{" in span:
+            # It holds an entry, so it is no note: skipping it drops book text.
+            return None
         next_start = text.find('[', start + len(span))
         if next_start == -1:
             return None
@@ -621,7 +639,7 @@ def _extract_valid_json_objects(json_text):
         if span is None:
             return []
         try:
-            value = json.loads(span)
+            value = load_reply_json(span)
         except (json.JSONDecodeError, RecursionError):
             return []
         if isinstance(value, dict):
@@ -652,7 +670,7 @@ def get_json_array_parse_result(json_text):
 
     # Try parsing as-is first
     try:
-        result = json.loads(json_text)
+        result = load_reply_json(json_text)
         if isinstance(result, list):
             return _filter_entries(result, "strict_json")
     except RecursionError:
@@ -663,7 +681,7 @@ def get_json_array_parse_result(json_text):
     # Fix 1: Add missing commas between objects (}\s*{" -> },\n{")
     fixed = re.sub(r'\}\s*\{', '},\n{', json_text)
     try:
-        result = json.loads(fixed)
+        result = load_reply_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result, "missing_commas")
     except RecursionError:
@@ -674,7 +692,7 @@ def get_json_array_parse_result(json_text):
     # Fix 2: Remove trailing commas before ]
     fixed = re.sub(r',\s*\]', ']', fixed)
     try:
-        result = json.loads(fixed)
+        result = load_reply_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result, "trailing_commas")
     except RecursionError:
@@ -1710,7 +1728,10 @@ def get_transform_metadata(transformed, key="accepted_metadata"):
         raw = json.dumps(metadata, allow_nan=False, ensure_ascii=True, separators=(",", ":"))
         if len(raw.encode("utf-8")) > 65536:
             raise ValueError("Response transform metadata exceeds 64KiB")
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        if _json_nesting_exceeds(parsed, MAX_REPLY_JSON_DEPTH):
+            raise ValueError("Response transform metadata exceeds maximum nesting depth")
+        return parsed
     except RecursionError as exc:
         raise ValueError("Response transform metadata exceeds maximum nesting depth") from exc
 
@@ -2462,7 +2483,7 @@ def call_llm_for_object(client, model_name, sys_prompt, user_prompt, params,
 
     def parse(payload):
         try:
-            parsed = json.loads(payload)
+            parsed = load_reply_json(payload)
         except RecursionError:
             return None
         except (TypeError, ValueError, json.JSONDecodeError):
