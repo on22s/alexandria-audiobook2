@@ -20,6 +20,7 @@ from book_state_transaction import ensure_book_state
 from synthesis_recovery_context import RecoveryParent
 import synthesis_workspace as workspace
 from task_ownership import ensure_startup_recovery
+from tests.test_support import HANG_SECONDS
 
 
 @contextmanager
@@ -248,7 +249,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
                     cwd=Path(__file__).resolve().parents[1],env=env,stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
                 try:
-                    deadline=time.monotonic()+20
+                    deadline=time.monotonic()+HANG_SECONDS
                     while not note.with_suffix('.ready').exists() and child.poll() is None and time.monotonic()<deadline:
                         time.sleep(.01)
                     if child.poll() is not None:self.fail(child.stderr.read()[-4000:])
@@ -296,7 +297,7 @@ class SynthesisWorkspaceTests(unittest.TestCase):
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as bound:
                 note=Path(bound)/'batch-note.json';env=dict(os.environ,TMPDIR=bound,PYTHONDONTWRITEBYTECODE='1')
                 result=subprocess.run([sys.executable,'-B','-c',_PROJECT_BATCH_CHILD,str(note),mode],
-                    cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,text=True,timeout=40)
+                    cwd=Path(__file__).resolve().parents[1],env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                 self.assertEqual(76,result.returncode,result.stderr)
                 proof=json.loads(note.read_text());root=Path(proof['root'])
                 self.assertTrue(root.resolve().is_relative_to(Path(bound).resolve()))
@@ -1374,17 +1375,17 @@ class SynthesisWorkspaceTests(unittest.TestCase):
         def worker():
             with workspace.ensure_synthesis_workspace(parent,2) as path:
                 paths.append(path);(path/'window-0.wav').write_bytes(b'active parent')
-                barrier.wait(timeout=5)
-                self.assertTrue(release.wait(5))
+                barrier.wait(timeout=HANG_SECONDS)
+                self.assertTrue(release.wait(HANG_SECONDS), 'the test never released the worker')
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures=[pool.submit(run_with_audio_generation_owner,owner,worker) for _ in range(2)]
                 try:
-                    barrier.wait(timeout=5)
+                    barrier.wait(timeout=HANG_SECONDS)
                     self.assertEqual(2,len(self.rows()));self.assertIsNone(self.cleanup_idle())
                     self.assertTrue(all(path.exists() for path in paths))
                 finally:release.set()
-                for future in futures:future.result(timeout=5)
+                for future in futures:future.result(timeout=HANG_SECONDS)
             self.assertEqual({},self.rows());self.assertTrue(all(not path.exists() for path in paths))
         finally:lease.close()
 

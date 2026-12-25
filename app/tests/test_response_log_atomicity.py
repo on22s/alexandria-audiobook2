@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import generate_script as gs
 from utils import file_lock
+from tests.test_support import HANG_SECONDS
 
 
 def log_response(path, label, payload):
@@ -56,7 +57,7 @@ class ResponseLogAtomicityTests(unittest.TestCase):
             workers=[subprocess.Popen([sys.executable,'-c',code,str(path),f'REPLY{i}'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for i in range(4)]
             try:
                 for worker in workers:
-                    out,err=worker.communicate(timeout=20);self.assertEqual(0,worker.returncode,out+err)
+                    out,err=worker.communicate(timeout=HANG_SECONDS);self.assertEqual(0,worker.returncode,out+err)
                 blocks=[block for block in path.read_text().split('='*80) if block.strip()]
                 self.assertEqual(4,len(blocks))
                 labels=set()

@@ -18,7 +18,7 @@ from unittest.mock import patch
 import core
 from tests import test_gpu_owner_death
 from tests.test_subprocess_finally import is_live
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -116,7 +116,7 @@ class RetainedAppLeaseDeathTest(unittest.TestCase):
         lock = self.root / 'gpu.lock'
         pids_path = self.root / 'pids.json'
         owner_path = self.root / 'owner.pid'
-        worker = "import json,os,pathlib,subprocess,sys;child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getpid(),child.pid]));child.wait()"
+        worker = "import json,os,pathlib,subprocess,sys;child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)']);pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getpid(),child.pid]));child.wait()"
         launcher = r"""
 import core,fcntl,os,pathlib,sys
 lock,owner_path,pids_path,worker=sys.argv[1:]
@@ -135,11 +135,11 @@ core._stream_subprocess_to_logs([sys.executable,'-c',worker,pids_path],str(pathl
                            GPU_LOCK=str(lock), ALEXANDRIA_GPU_LOCK_HELD='0')
         parent = subprocess.Popen([sys.executable,'-c',launcher,str(lock),str(owner_path),str(pids_path),worker],
                                   env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sentinel = subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])
+        sentinel = subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
         owner = None
         pids = []
         try:
-            deadline = time.monotonic()+5
+            deadline = time.monotonic()+HANG_SECONDS
             while time.monotonic()<deadline and not (owner_path.exists() and pids_path.exists()):
                 time.sleep(.01)
             self.assertTrue(owner_path.exists() and pids_path.exists(), 'owned worker must be admitted')

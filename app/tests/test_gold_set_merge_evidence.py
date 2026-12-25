@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from tests.test_support import HANG_SECONDS
 
 SCRIPT = Path(os.environ.get('GOLD_MERGE_SOURCE', Path(__file__).resolve().parent.parent / 'gold_set_builder.py'))
 
@@ -206,7 +207,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         (inputs/'book.txt').write_text(self.source.read_text())
         output_dir = self.root/'batches'
         result = subprocess.run([sys.executable,str(SCRIPT),'build','book','--root',str(self.root),
-            '--run','experiment-B','--out',str(output_dir),'--count','1'],capture_output=True,text=True,timeout=10)
+            '--run','experiment-B','--out',str(output_dir),'--count','1'],capture_output=True,text=True,timeout=HANG_SECONDS)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
         self.batch = next(output_dir.glob('*.json'))
         batch = json.loads(self.batch.read_text())

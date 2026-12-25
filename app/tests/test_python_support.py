@@ -18,6 +18,7 @@ import python_support
 from routers import system
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
 from tests.old_python_start import OLD_PYTHON_PROMISE
+from tests.test_support import HANG_SECONDS
 
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
@@ -63,7 +64,7 @@ class PythonSupportTests(unittest.TestCase):
         script = 'import runpy, sys\n%s\nsys.version_info = %r\nrunpy.run_path("app.py", run_name=%r)' % (first, version, name)
         with tempfile.TemporaryDirectory() as data:
             done = subprocess.run([sys.executable, '-c', script], cwd=APP, env={**os.environ, 'ALEXANDRIA_DATA_DIR': data},
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertIn(end, done.stderr.rstrip().rpartition('\n')[2], OLD_PYTHON_PROMISE + done.stdout + done.stderr)
         return done.stdout
 

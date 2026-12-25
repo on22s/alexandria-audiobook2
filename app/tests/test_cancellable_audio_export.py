@@ -10,6 +10,7 @@ from unittest.mock import patch
 from pydub import AudioSegment
 import audio_export
 from tts import ExportCancelled
+from tests.test_support import HANG_SECONDS
 
 
 class CancellableAudioExportTests(unittest.TestCase):
@@ -102,16 +103,16 @@ with tempfile.TemporaryDirectory() as tmp:
             marker=root/'workers.json';start=audio_export.start_owned_subprocess
             processes=[]
             script="""import subprocess,sys,os,json,time
-child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
+child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
 open(sys.argv[1],'wb').write(b'partial new chapter')
 open(sys.argv[2],'w').write(json.dumps([os.getpid(),child.pid]))
-time.sleep(60)
+time.sleep(300)
 """
             def launch(command,**kwargs):
                 process=start([sys.executable,'-c',script,command[3],str(marker)],**kwargs)
                 processes.append(process)
                 return process
-            deadline=time.monotonic()+10
+            deadline=time.monotonic()+HANG_SECONDS
             def cancel():
                 if time.monotonic()>deadline:
                     self.fail('worker did not reach cancellation fixture')
@@ -200,7 +201,7 @@ time.sleep(60)
                     marker=root/'started';start=audio_export.start_owned_subprocess
                     processes=[]
                     def launch(command,**kwargs):
-                        script="import sys,time;open(sys.argv[1],'wb').write(b'partial');open(sys.argv[2],'w').write('started');time.sleep(60)"
+                        script="import sys,time;open(sys.argv[1],'wb').write(b'partial');open(sys.argv[2],'w').write('started');time.sleep(300)"
                         process=start([sys.executable,'-c',script,command[3],str(marker)],**kwargs)
                         processes.append(process)
                         return process
