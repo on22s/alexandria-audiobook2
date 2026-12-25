@@ -118,10 +118,19 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
 
                 # A leading deep array that holds an entry is no note: refuse it, or
                 # its text disappears while the second array passes the quality gate.
+                deep_obj = _make_deep_object_text(depth)
                 for lead in (f'[{{"speaker":"BOB","text":"Wait.","x":{deep_array}}}]',
-                             f'[{deep_array},{{"speaker":"BOB","text":"Wait."}}]'):
+                             f'[{deep_array},{{"speaker":"BOB","text":"Wait."}}]',
+                             f'[{{"speaker":"BOB","text":"Wait.","x":{deep_array}}},]',
+                             f'[{{"speaker":"BOB","text":"Wait.","x":{deep_obj}}},]',
+                             f'[{{"speaker":"BOB","text":"Wait."}} {{"speaker":"CARL","text":"Stay.","x":{deep_array}}}]'):
                     self.assertIsNone(gs.clean_json_string(
                         lead + '[{"speaker":"ALICE","text":"Hello."}]'))
+
+                # A trailing deep array needing comma repair must also refuse.
+                self.assertIsNone(gs.clean_json_string(
+                    '[{"speaker":"ALICE","text":"Hello."}]'
+                    + f'[[1,],{{"speaker":"BOB","text":"Wait.","x":{deep_array}}}]'))
 
     def test_extract_valid_json_objects_and_salvage_handle_deep_objects(self):
         for depth in REFUSED_REPLY_DEPTHS:
@@ -194,6 +203,89 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
             else:
                 with self.assertRaises(RecursionError):
                     gs.load_reply_json(text)
+
+        # Brackets inside JSON strings and escaped quotes/backslashes do not count as depth.
+        bracket_heavy = [
+            {"speaker": "ALICE", "text": "[" * 200 + "{" * 200 + 'quote "' + "[" * 120 + '" path\\'},
+            {"speaker": "BOB", "text": "Fine."},
+        ]
+        self.assertEqual(bracket_heavy, gs.load_reply_json(json.dumps(bracket_heavy)))
+
+        # Unmatched closing brackets cannot push depth negative to hide later deep nesting.
+        with self.assertRaises(RecursionError):
+            gs.load_reply_json("]" * 50 + _make_deep_array_text(gs.MAX_REPLY_JSON_DEPTH + 1))
+
+        # Many sequential sibling objects and arrays stay at depth 2 and must be accepted.
+        many_objects = [{"speaker": "NARRATOR", "text": f"Line {i}."}
+                        for i in range(gs.MAX_REPLY_JSON_DEPTH + 10)]
+        self.assertEqual(many_objects, gs.load_reply_json(json.dumps(many_objects)))
+        many_arrays = [[i] for i in range(gs.MAX_REPLY_JSON_DEPTH + 10)]
+        self.assertEqual(many_arrays, gs.load_reply_json(json.dumps(many_arrays)))
+
+        # UTF-8 bytes/bytearray and UTF-16 bytes enforce the same depth cap before json.loads().
+        at_limit_list = _make_deep_list(gs.MAX_REPLY_JSON_DEPTH)
+        at_limit_bytes = json.dumps(at_limit_list).encode("utf-8")
+        self.assertEqual(at_limit_list, gs.load_reply_json(at_limit_bytes))
+        self.assertEqual(at_limit_list, gs.load_reply_json(bytearray(at_limit_bytes)))
+
+        over_limit_bytes = _make_deep_array_text(gs.MAX_REPLY_JSON_DEPTH + 1).encode("utf-8")
+        with self.assertRaises(RecursionError):
+            gs.load_reply_json(over_limit_bytes)
+        with self.assertRaises(RecursionError):
+            gs.load_reply_json(bytearray(b'[{"a":1} {"b":' + over_limit_bytes + b"}]"))
+        with self.assertRaises(RecursionError):
+            gs.load_reply_json(
+                _make_deep_array_text(gs.MAX_REPLY_JSON_DEPTH + 1).encode("utf-16"))
+        self.assertEqual(
+            {"text": "ok"},
+            gs.load_reply_json(json.dumps({"text": "ok"}).encode("utf-16")),
+        )
+        # Escaped brackets inside UTF-8 bytes strings do not trigger false positives.
+        self.assertEqual(
+            bracket_heavy,
+            gs.load_reply_json(json.dumps(bracket_heavy).encode("utf-8")),
+        )
+
+        # Large escaped string scans linearly in O(1) extra memory without regex backtracking.
+        big_escaped = '{"t":"' + '\\"' * 200_000 + '"}'
+        self.assertFalse(gs._json_text_nesting_exceeds(big_escaped, gs.MAX_REPLY_JSON_DEPTH))
+        self.assertEqual(200_000, len(gs.load_reply_json(big_escaped)["t"]))
+
+    def test_process_chunk_retries_leading_deep_array_with_comma_glitches(self):
+        first = "Wait by the lantern."
+        rest_lines = [
+            "Fog drifted across the stone pier while the tide turned against the old pilings.",
+            "The watchman unlocked the shed and checked the oil in each brass storm lamp.",
+            "Two oarsmen carried a coiled line down the wet steps without speaking a word.",
+            "Farther out in the bay a channel buoy rang once and then fell silent again.",
+            "Nobody expected the ferry before sunrise, yet the shelter bench stayed full.",
+            "Every quarter hour the clock above the quay struck a dull bronze note.",
+        ]
+        chunk = first + " " + " ".join(rest_lines)
+        mk = lambda text: {"speaker": "NARRATOR", "text": text, "instruct": "Calm."}
+        rest = json.dumps([mk(t) for t in rest_lines])
+        full = [mk(first)] + [mk(t) for t in rest_lines]
+        for depth in (gs.MAX_REPLY_JSON_DEPTH + 1, 500, PY310_DEPTH):
+            deep = _make_deep_array_text(depth)
+            leading_trailing_comma = (
+                json.dumps([mk(first)])[:-2] + f', "x": {deep}}},]' + rest)
+            leading_missing_comma = (
+                "[" + json.dumps(mk(first)) + " "
+                + json.dumps(mk(rest_lines[0]))[:-1] + f', "x": {deep}}}]'
+                + json.dumps([mk(t) for t in rest_lines[1:]]))
+            trailing_comma_tail = (
+                rest + "[[1,], " + json.dumps(mk(first))[:-1] + f', "x": {deep}}}]')
+            for label, bad_reply in (("lead_trailing_comma", leading_trailing_comma),
+                                     ("lead_missing_comma", leading_missing_comma),
+                                     ("trail_comma_tail", trailing_comma_tail)):
+                with self.subTest(depth=depth, case=label), \
+                        tempfile.TemporaryDirectory(prefix="aa2_gs_comma_deep_") as tmp_dir, \
+                        patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp_dir}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    client = _SequenceClient([bad_reply, json.dumps(full)])
+                    entries = gs.process_chunk(client, "synthetic-model", chunk, 1, 1, gs.LLMGenParams())
+                    self.assertEqual(2, client.calls)
+                    self.assertEqual(full, entries)
 
     def test_process_chunk_retries_every_reply_too_deep_for_the_later_steps(self):
         # json.loads accepts these depths (all but the last on Python 3.14, up to about

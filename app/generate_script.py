@@ -488,8 +488,47 @@ def _get_boundary_overlap(left_entries, right_entries, minimum_words=3):
 MAX_REPLY_JSON_DEPTH = 100
 
 
+def _json_text_nesting_exceeds(text, limit):
+    """Iteratively check whether JSON container nesting in text exceeds limit."""
+    if isinstance(text, (bytes, bytearray)):
+        if len(text) >= 2 and (
+            text[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in text[:4]
+        ):
+            try:
+                text = text.decode(json.detect_encoding(text), "surrogatepass")
+            except (UnicodeDecodeError, LookupError):
+                return False
+            backslash, quote, opens, closes = "\\", '"', "[{", "]}"
+        else:
+            backslash, quote, opens, closes = 92, 34, (91, 123), (93, 125)
+    else:
+        backslash, quote, opens, closes = "\\", '"', "[{", "]}"
+    depth = 0
+    in_string = False
+    escape = False
+    for item in text:
+        if escape:
+            escape = False
+        elif item == backslash and in_string:
+            escape = True
+        elif item == quote:
+            in_string = not in_string
+        elif not in_string:
+            if item in opens:
+                depth += 1
+                if depth > limit:
+                    return True
+            elif item in closes and depth > 0:
+                depth -= 1
+    return False
+
+
 def load_reply_json(text):
     """json.loads for a model reply; RecursionError when it nests too deep to use."""
+    if isinstance(text, (str, bytes, bytearray)) and _json_text_nesting_exceeds(
+        text, MAX_REPLY_JSON_DEPTH
+    ):
+        raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
     value = json.loads(text)
     if _json_nesting_exceeds(value, MAX_REPLY_JSON_DEPTH):
         raise RecursionError(f"Model reply nests deeper than {MAX_REPLY_JSON_DEPTH} levels")
