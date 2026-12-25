@@ -223,17 +223,27 @@ def _match_via(candidate: dict, label: Optional[str]) -> str:
 
 
 def _remember_applied_labels(cast_name: str, mapping: Dict[str, str],
-                             applied: List[str]) -> None:
+                             applied: List[str],
+                             sources: dict[str, str] | None = None) -> None:
     """Record each applied character label on its library member (`known_as`)
     so a renamed character matches by identity in the next book. One library
     transaction; skips generic labels and members that no longer exist."""
-    wanted = {char: mapping[char] for char in applied if char in mapping}
+    wanted = {
+        char: (mapping[char], None if sources is None else sources.get(char))
+        for char in applied
+        if char in mapping and (sources is None or sources.get(char) in ("cast", "shared"))
+    }
     if not wanted:
         return
     def remember(lib):
-        for char, key in wanted.items():
-            entry = (lib["casts"].get(cast_name, {}).get("members", {}).get(key)
-                     or lib["shared"].get(key))
+        for char, (key, source) in wanted.items():
+            if source == "cast":
+                entry = lib["casts"].get(cast_name, {}).get("members", {}).get(key)
+            elif source == "shared":
+                entry = lib["shared"].get(key)
+            else:
+                entry = (lib["casts"].get(cast_name, {}).get("members", {}).get(key)
+                         or lib["shared"].get(key))
             if not entry or entry.get("generic") or is_generic_speaker(char):
                 continue
             labels = add_known_label(entry.get("known_as"), entry.get("name", ""))
@@ -505,7 +515,8 @@ def get_cast_apply_notes(before, after, cast_voices, applied):
 def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
                          current_config: dict, chars: Optional[dict] = None,
                          book_id: Optional[str] = None,
-                         speakers: Optional[dict] = None) -> Tuple[dict, List[str]]:
+                         speakers: Optional[dict] = None,
+                         sources: dict[str, str] | None = None) -> Tuple[dict, List[str]]:
     """Apply a confirmed character -> library member mapping onto a voice_config
     dict, returning a new dict (current_config is not mutated) along with the
     list of characters that were actually applied.
@@ -518,20 +529,21 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         # cast members win over shared on collision
         cast_entry = lib["casts"][cast_name].get("members", {}).get(key)
         if cast_entry is not None:
-            return cast_entry
-        return lib["shared"].get(key)
+            return cast_entry, "cast"
+        return lib["shared"].get(key), "shared"
 
     speakers = chars if speakers is None else speakers
     cast_voices = {}
+    applied_sources = {}
     damaged = []
     for char, key in mapping.items():
         if chars is not None and char not in chars:
             continue
         if book_id and is_generic_speaker(char):
             scoped_key = get_cast_member_key(char, book_id)
-            if resolve_entry(scoped_key):
+            if resolve_entry(scoped_key)[0]:
                 key = scoped_key
-        entry = resolve_entry(key)
+        entry, source = resolve_entry(key)
         if not entry:
             continue
         if _is_damaged_member(char, entry, book_id):
@@ -551,11 +563,15 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
             # Only a hand-edited library reaches this; version saves refuse it too.
             _refuse_reserved_delivery_version()
         cast_voices[char] = cfg
+        applied_sources[char] = source
     if damaged:
         characters = get_member_spelling_list(damaged)
         raise AppError(409, f"The voices that this cast has for {characters} are damaged, so this book was not "
                             "changed. Choose other cast voices for these characters, then apply the cast again.",
                        key="error.voice.cast_member_damaged", values={"characters": characters})
+    if sources is not None:
+        sources.clear()
+        sources.update(applied_sources)
     current_config = {**current_config, **{char: get_card_for_new_voice(current_config, char) for char in cast_voices}}
     result_config = {**current_config, **cast_voices}
     for char in sorted(cast_voices):
@@ -619,10 +635,11 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
 def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
                                 mapping: Dict[str, str], chars: Optional[dict] = None,
                                 book_id: Optional[str] = None,
-                                require_members: bool = False) -> Tuple[List[str], List[str]]:
+                                require_members: bool = False) -> Tuple[List[str], List[str], dict[str, str]]:
     """Load a voice_config.json (if present), apply the cast mapping under a file
     lock, write it back atomically if anything changed, and return the list of
-    characters that were applied and the notes for the user.
+    characters that were applied, the notes for the user, and each applied
+    character's library pool ("cast" or "shared").
 
     Every refusal comes before the write, so a refused book keeps its file.
     The route translates lock timeouts and full disks after the locks unwind.
@@ -640,11 +657,12 @@ def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
 
         require_one_cast_voice_per_person(cast_voices, chars or ())
         if not applied:
-            return [], []
+            return [], [], {}
         current_config = _read_saved_book_voices(config_path)
         _require_undamaged_voices(current_config, applied, config_path)
+        sources: dict[str, str] = {}
         updated, applied = _apply_cast_mapping(
-            lib, cast_name, mapping, current_config, chars=chars, book_id=book_id)
+            lib, cast_name, mapping, current_config, chars=chars, book_id=book_id, sources=sources)
         notes = get_cast_apply_notes(current_config, updated, cast_voices, applied)
         try:
             atomic_json_write(updated, config_path, allow_nonatomic_fallback=False)
@@ -652,7 +670,7 @@ def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
             # The file is saved as a whole, so text on any character can stop it.
             _require_undamaged_voices(current_config, current_config, config_path)
             raise
-    return applied, notes
+    return applied, notes, sources
 
 
 def _get_cast_library(cast_name):
@@ -726,16 +744,16 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
         # Keep an unmapped cast from rewriting or creating the active config.
         cast_voices, applied = _apply_cast_mapping(lib, cast_name, mapping, {}, book_id=snapshot["book_id"])
         if not applied:
-            return [], []
+            return [], [], {}
         speakers = _script_line_counts(SCRIPT_PATH)
         require_one_cast_voice_per_person(cast_voices, speakers)
-        saved, notes = {}, []
+        saved, notes, sources = {}, [], {}
         def transform(current):
             nonlocal applied, notes, saved
             saved = current
             _require_undamaged_voices(current, applied, VOICE_CONFIG_PATH)
             updated, applied = _apply_cast_mapping(
-                lib, cast_name, mapping, current, book_id=snapshot["book_id"], speakers=speakers)
+                lib, cast_name, mapping, current, book_id=snapshot["book_id"], speakers=speakers, sources=sources)
             notes = get_cast_apply_notes(current, updated, cast_voices, applied)
             return updated
         try:
@@ -747,7 +765,7 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
                 # The open book is saved as a whole, so damage on any character stops it.
                 _require_undamaged_voices(saved, saved, VOICE_CONFIG_PATH)
             raise
-        return applied, notes
+        return applied, notes, sources
 
 
 @router.get("/api/voice_library")
@@ -1054,7 +1072,7 @@ def get_cast_label_persistence_warning(cast_name: str) -> str:
             "mappings when applying this cast to another book.")
 
 
-def _remember_labels_with_warning(cast_name, mapping, applied):
+def _remember_labels_with_warning(cast_name, mapping, applied, sources=None):
     """A label write cannot undo an assignment that has already committed.
 
     Every failure is a warning, or the answer would hide which books changed (#3719)."""
@@ -1062,7 +1080,10 @@ def _remember_labels_with_warning(cast_name, mapping, applied):
         return []
     try:
         with translate_library_storage_errors("record the applied cast labels"):
-            _remember_applied_labels(cast_name, mapping, applied)
+            if sources is None:
+                _remember_applied_labels(cast_name, mapping, applied)
+            else:
+                _remember_applied_labels(cast_name, mapping, applied, sources)
     except HTTPException as error:
         key = getattr(error, "message_key", None)
         if key == "error.voice.library_busy":
@@ -1089,9 +1110,9 @@ async def voice_library_apply(request: LibraryApplyRequest):
     # Hold the lock across the read-modify-write so this can't race a batch
     # review's concurrent speaker-rename remap of the same file.
     with translate_book_storage_errors():
-        applied, notes = await asyncio.to_thread(
+        applied, notes, sources = await asyncio.to_thread(
             _apply_cast_to_current_book, cast_name, request.mapping, request.book_token)
-    warnings = await asyncio.to_thread(_remember_labels_with_warning, cast_name, request.mapping, applied)
+    warnings = await asyncio.to_thread(_remember_labels_with_warning, cast_name, request.mapping, applied, sources)
 
     return {"status": "applied", "cast": cast_name, "applied": applied, "count": len(applied),
             "warnings": notes + warnings}
@@ -1122,6 +1143,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
         with _lock_voice_library(VOICE_LIBRARY_PATH):
             _get_cast_library(cast_name)
         results = []
+        sources_by_char: dict[str, set[str]] = {}
         storage_error = None
         seen = set()
         for name in request.script_names:
@@ -1132,7 +1154,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
             seen.add(name)
             try:
                 with _translate_unexpected_book_error(name), translate_book_storage_errors():
-                    applied, notes = _apply_cast_to_saved_book(name, cast_name, request.mapping)
+                    applied, notes, book_sources = _apply_cast_to_saved_book(name, cast_name, request.mapping)
             except HTTPException as error:
                 result = {"name": name, "applied": [], "count": 0, "error": error.detail}
                 is_own = getattr(error, "message_key", None) in BOOK_VOICE_REFUSALS
@@ -1145,6 +1167,9 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                 results.append(result)
                 continue
 
+            for char in applied:
+                if char in book_sources:
+                    sources_by_char.setdefault(char, set()).add(book_sources[char])
             results.append({"name": name, "applied": applied, "count": len(applied),
                             **({"warnings": notes} if notes else {})})
         applied_union = sorted({c for r in results for c in r["applied"]})
@@ -1153,7 +1178,12 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                 r.get("message_key") == storage_error.message_key and r["error"] == storage_error.detail
                 for r in results):
             raise storage_error
-        warnings = _remember_labels_with_warning(cast_name, request.mapping, applied_union)
+        sources = {
+            char: next(iter(pools))
+            for char, pools in sources_by_char.items()
+            if len(pools) == 1
+        }
+        warnings = _remember_labels_with_warning(cast_name, request.mapping, applied_union, sources)
         if warnings:
             results = [{**result, "warnings": result.get("warnings", []) + warnings} if result["applied"] else result
                        for result in results]
