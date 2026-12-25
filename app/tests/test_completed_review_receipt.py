@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -612,6 +613,18 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
             self.assertTrue(receipts.read_validated_completed_review(
                 str(output), str(output), digest_ok, 'settings')[0])
 
+            receipt_doc = json.loads(receipt_path.read_text(encoding='utf-8'))
+            receipt_doc['extra'] = [nested_ok]
+            receipt_path.write_text(json.dumps(receipt_doc), encoding='utf-8')
+            self.assertTrue(receipts.read_validated_completed_review(
+                str(output), str(output), digest_ok, 'settings')[0])
+            receipt_doc['extra'] = [[nested_ok]]
+            receipt_path.write_text(json.dumps(receipt_doc), encoding='utf-8')
+            matched, reason, _identity = receipts.read_validated_completed_review(
+                str(output), str(output), digest_ok, 'settings')
+            self.assertFalse(matched)
+            self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
             entries_deep = [{'text': 'Too deep.', 'nested': [nested_ok]}]
             output.write_text(json.dumps(entries_deep), encoding='utf-8')
             digest_deep = receipts.get_review_entries_fingerprint(entries_deep)
@@ -635,7 +648,7 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
             valid_receipt_bytes = receipt_path.read_bytes()
             valid_receipt = json.loads(valid_receipt_bytes.decode('utf-8'))
 
-            for token in ('NaN', 'Infinity', '-Infinity'):
+            for token in ('NaN', 'Infinity', '-Infinity', '1e309', '-1e309'):
                 with self.subTest(receipt_constant=token):
                     corrupt = json.dumps(valid_receipt)[:-1] + f', "bad": {token}}}'
                     receipt_path.write_text(corrupt, encoding='utf-8')
@@ -646,13 +659,27 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
                     self.assertEqual('completed-review receipt unavailable: ValueError', reason)
 
             receipt_path.write_bytes(valid_receipt_bytes)
-            for token in ('NaN', 'Infinity', '-Infinity'):
+            for token in ('NaN', 'Infinity', '-Infinity', '1e309', '-1e309'):
                 with self.subTest(output_constant=token):
                     output.write_text(f'[{{"text": "bad", "score": {token}}}]', encoding='utf-8')
                     matched, reason, _identity = receipts.read_validated_completed_review(
                         str(output), str(output), digest, 'settings')
                     self.assertFalse(matched)
                     self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            finite_entries = [{'text': 'Finite line.', 'score': 0.5}]
+            output.write_text(json.dumps(finite_entries), encoding='utf-8')
+            finite_digest = receipts.get_review_entries_fingerprint(finite_entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), finite_digest, finite_digest, 'settings')
+            finite_receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+            finite_receipt['score'] = 0.5
+            receipt_path.write_text(json.dumps(finite_receipt), encoding='utf-8')
+            loaded_finite = receipts._read_receipt_unlocked(str(receipt_path))
+            self.assertIsInstance(loaded_finite, dict)
+            self.assertEqual(0.5, loaded_finite['score'])
+            self.assertTrue(receipts.read_validated_completed_review(
+                str(output), str(output), finite_digest, 'settings')[0])
 
             output.write_text(json.dumps(entries), encoding='utf-8')
             receipt_path.write_bytes(b'\xef\xbb\xbf' + valid_receipt_bytes)
@@ -710,6 +737,14 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
                 self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
                 self.assertFalse(receipts.read_validated_completed_review(
                     str(output), str(output), digest, 'settings')[0])
+                win_os = SimpleNamespace(**{
+                    k: v for k, v in os.__dict__.items()
+                    if k not in ('O_NOFOLLOW', 'O_NONBLOCK', 'O_BINARY')
+                })
+                win_os.open = lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError('must reject symlink before os.open'))
+                with patch.object(receipts, 'os', win_os):
+                    self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
                 receipts.invalidate_flat_review_receipt(str(output), direction='backward')
                 self.assertFalse(receipt_path.is_symlink())
                 self.assertTrue(outside_receipt.exists())
@@ -767,6 +802,40 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
                 if hasattr(os, attr):
                     self.assertTrue(seen_flags[0] & getattr(os, attr), attr)
 
+            bin_flags = []
+            win_bin_os = SimpleNamespace(**{**os.__dict__, 'O_BINARY': 0x8000})
+            win_bin_os.open = lambda p, fl, *a, **k: (bin_flags.append(fl), real_open(p, os.O_RDONLY))[1]
+            with patch.object(receipts, 'os', win_bin_os):
+                self.assertIsInstance(receipts._read_receipt_unlocked(str(receipt_path)), dict)
+            self.assertEqual(1, len(bin_flags))
+            self.assertTrue(bin_flags[0] & 0x8000)
+
+            def fake_swapped_ino_fstat(fd):
+                info = real_fstat(fd)
+                return os.stat_result((info.st_mode, info.st_ino + 1, *info[2:]))
+            with patch.object(receipts.os, 'fstat', side_effect=fake_swapped_ino_fstat):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            def fake_swapped_dev_fstat(fd):
+                info = real_fstat(fd)
+                return os.stat_result((info.st_mode, info.st_ino, info.st_dev + 1, *info[3:]))
+            with patch.object(receipts.os, 'fstat', side_effect=fake_swapped_dev_fstat):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            def fake_half_zero_ino_fstat(fd):
+                info = real_fstat(fd)
+                return os.stat_result((info.st_mode, 0, *info[2:]))
+            with patch.object(receipts.os, 'fstat', side_effect=fake_half_zero_ino_fstat):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+
             closed_fds = []
             real_close = os.close
             def spy_close(fd):
@@ -817,15 +886,33 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
             def fake_small_fstat(fd):
                 info = real_fstat(fd)
                 return os.stat_result((*info[:6], 0, *info[7:]))
+            seen_read_sizes = []
+            real_fdopen = os.fdopen
+            class _SpyReadStream:
+                def __init__(self, inner):
+                    self._inner = inner
+                def __enter__(self):
+                    return self
+                def __exit__(self, *exc):
+                    return self._inner.__exit__(*exc)
+                def fileno(self):
+                    return self._inner.fileno()
+                def read(self, size=-1):
+                    seen_read_sizes.append(size)
+                    return self._inner.read(size)
             receipt_path.write_bytes(valid_receipt_bytes + b' ')
             with patch.object(receipts, 'MAX_RECEIPT_BYTES', receipt_size), \
-                    patch.object(receipts.os, 'fstat', side_effect=fake_small_fstat):
+                    patch.object(receipts.os, 'fstat', side_effect=fake_small_fstat), \
+                    patch.object(receipts.os, 'fdopen',
+                                 side_effect=lambda fd, mode='rb', *a, **k: _SpyReadStream(real_fdopen(fd, mode, *a, **k))):
                 self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+            self.assertEqual([receipt_size + 1], seen_read_sizes)
             receipt_path.write_bytes(valid_receipt_bytes)
 
     def test_malformed_paths_unhashable_fingerprint_and_non_mutating_save_durable_fact(self):
         import completed_review_receipt as receipts
         self.assertFalse(receipts._receipt_path_matches('', os.getcwd()))
+        self.assertFalse(receipts._receipt_path_matches(os.getcwd(), ''))
         self.assertFalse(receipts._receipt_path_matches('book\x00.json', 'book\x00.json'))
         self.assertIsNone(receipts._absolute_string_path('/tmp/book\x00.json'))
         with tempfile.TemporaryDirectory() as tmp:
@@ -852,6 +939,10 @@ class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
             top_level = {'version': 1, 'facts': caller_facts}
             receipts.save_durable_review_fact(str(output), 'forward', fact, top_level=top_level)
             self.assertEqual({'existing': {'kept': True}}, caller_facts)
+
+            receipt_path.write_text(json.dumps({'version': 1, 'facts': ['bad']}), encoding='utf-8')
+            receipts.save_durable_review_fact(str(output), 'forward', fact)
+            self.assertIsNotNone(receipts.read_durable_review_fact(str(output), 'forward'))
 
             with patch.object(receipts, '_read_receipt_unlocked',
                               side_effect=AssertionError('forward invalidation must not read receipt')):

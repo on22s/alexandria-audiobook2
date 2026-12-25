@@ -1,6 +1,7 @@
 """Completed review evidence, separate from resumable checkpoints."""
 import hashlib
 import json
+import math
 import os
 import stat
 from utils import atomic_json_write, file_lock, is_same_review_file
@@ -15,6 +16,13 @@ MAX_RECEIPT_JSON_DEPTH = 100
 
 def _reject_json_constant(value):
     raise ValueError(f'Invalid JSON constant: {value}')
+
+
+def _parse_finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f'Non-finite JSON float: {value}')
+    return number
 
 
 def _is_json_nesting_exceeded(value, limit=MAX_RECEIPT_JSON_DEPTH):
@@ -55,14 +63,19 @@ def _read_bounded_json_file(path, *, max_bytes, max_depth=MAX_RECEIPT_JSON_DEPTH
         raise
     with stream:
         opened = os.fstat(stream.fileno())
-        if not stat.S_ISREG(opened.st_mode):
+        if (not stat.S_ISREG(opened.st_mode)
+                or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)):
             raise ValueError('Review JSON path must be a regular file')
         if opened.st_size > max_bytes:
             raise ValueError('Review JSON file exceeds size limit')
         raw = stream.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError('Review JSON file exceeds size limit')
-    document = json.loads(raw.decode('utf-8'), parse_constant=_reject_json_constant)
+    document = json.loads(
+        raw.decode('utf-8'),
+        parse_constant=_reject_json_constant,
+        parse_float=_parse_finite_float,
+    )
     if _is_json_nesting_exceeded(document, max_depth):
         raise ValueError('Review JSON exceeds maximum nesting depth')
     return document
