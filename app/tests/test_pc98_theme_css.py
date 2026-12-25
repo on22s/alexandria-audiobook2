@@ -20,7 +20,7 @@ vacuously. Every test names the behaviour it verifies (Rule 12):
 6. Rendered Chromium checks prove button variants (rest, hover, active,
    disabled), .btn-link states, tooltip/popover and locale font stacks,
    trash-icon override, close-button filter, 16 px type scale, toast frames,
-   voices header uniformity, palette checkboxes (16 px bare, 44 px review
+   voices header uniformity, palette checkboxes (16 px bare, 16 px review
    toggle, forced-colors restore), checked radio dot contrast, and polish
    chrome consistency match the design in both PC-98 themes.
 """
@@ -1392,6 +1392,49 @@ def render_pc98_chrome_cases():
     confirmOk.classList.remove('btn-primary');
     confirmOk.classList.add('btn-danger');
 
+    window.setVoiceReviewVisibility = () => {};
+    const probeReviewToggle = () => {
+        const reviewCheck = document.getElementById('voices-show-reviews');
+        const reviewLabel = reviewCheck.closest('label.voice-review-toggle');
+        const reviewSpan = reviewLabel.querySelector('span');
+        reviewCheck.checked = true;
+        const checkStyle = getComputedStyle(reviewCheck);
+        const checkRect = reviewCheck.getBoundingClientRect();
+        const labelStyle = getComputedStyle(reviewLabel);
+        const labelRect = reviewLabel.getBoundingClientRect();
+        reviewCheck.focus();
+        const focusStyle = getComputedStyle(reviewLabel);
+        const focusOutline = {
+            style: focusStyle.outlineStyle,
+            width: focusStyle.outlineWidth,
+        };
+        reviewCheck.blur();
+        const beforeClick = reviewCheck.checked;
+        reviewSpan.click();
+        const afterFirstClick = reviewCheck.checked;
+        reviewSpan.click();
+        const afterSecondClick = reviewCheck.checked;
+        return {
+            appearance: checkStyle.appearance,
+            bg: checkStyle.backgroundColor,
+            bgImage: checkStyle.backgroundImage,
+            bgSize: checkStyle.backgroundSize,
+            width: checkStyle.width,
+            height: checkStyle.height,
+            rectWidth: Math.round(checkRect.width),
+            rectHeight: Math.round(checkRect.height),
+            flexShrink: checkStyle.flexShrink,
+            accentColor: checkStyle.accentColor,
+            labelMinHeight: labelStyle.minHeight,
+            labelRectWidth: Math.round(labelRect.width),
+            labelRectHeight: Math.round(labelRect.height),
+            labelCursor: labelStyle.cursor,
+            focusOutline,
+            togglesOnLabelClick: beforeClick === true && afterFirstClick === false && afterSecondClick === true,
+        };
+    };
+    out.defaultReviewCheckbox = probeReviewToggle();
+
     for (const theme of ['pc98', 'pc98-dark']) {
         document.documentElement.setAttribute('data-theme', theme);
         document.documentElement.lang = 'en';
@@ -1591,16 +1634,7 @@ def render_pc98_chrome_cases():
             return { id, bg: s.backgroundColor, color: s.color };
         });
 
-        const reviewCheck = document.getElementById('voices-show-reviews');
-        reviewCheck.checked = true;
-        const checkStyle = getComputedStyle(reviewCheck);
-        row.reviewCheckbox = {
-            appearance: checkStyle.appearance,
-            bg: checkStyle.backgroundColor,
-            bgImage: checkStyle.backgroundImage,
-            width: checkStyle.width,
-            height: checkStyle.height,
-        };
+        row.reviewCheckbox = probeReviewToggle();
 
         const bareCheck = document.createElement('input');
         bareCheck.type = 'checkbox';
@@ -1951,8 +1985,19 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                 chk = row["reviewCheckbox"]
                 self.assertEqual("none", chk["appearance"])
                 self.assertIn("data:image/svg+xml", chk["bgImage"])
-                self.assertEqual("44px", chk["width"])
-                self.assertEqual("44px", chk["height"])
+                self.assertEqual("16px", chk["width"])
+                self.assertEqual("16px", chk["height"])
+                self.assertEqual(16, chk["rectWidth"])
+                self.assertEqual(16, chk["rectHeight"])
+                self.assertEqual("12px 12px", chk["bgSize"])
+                self.assertEqual("0", chk["flexShrink"])
+                self.assertEqual("auto", chk["accentColor"])
+                self.assertEqual("44px", chk["labelMinHeight"])
+                self.assertGreaterEqual(chk["labelRectHeight"], 44)
+                self.assertGreaterEqual(chk["labelRectWidth"], 44)
+                self.assertEqual("pointer", chk["labelCursor"])
+                self.assertEqual({"style": "solid", "width": "3px"}, chk["focusOutline"])
+                self.assertTrue(chk["togglesOnLabelClick"])
                 want_bg = _hex_to_rgb(toks["--pc98-title-accent"] if theme == "pc98" else toks["--pc98-sel-bg"])
                 self.assertEqual(want_bg, chk["bg"])
             with self.subTest(theme=theme, check="bare-checkbox-16px"):
@@ -1976,6 +2021,20 @@ class Pc98RenderedChromeTests(unittest.TestCase):
                     f"{theme} radio dot {dot_hex} on {toks['--pc98-sel-bg']} below 3:1",
                 )
                 self.assertEqual("normal", row["voiceBadgeWhiteSpace"])
+        with self.subTest(theme="default", check="review-checkbox-normal-size"):
+            chk = self.rendered["defaultReviewCheckbox"]
+            self.assertGreater(chk["rectWidth"], 0)
+            self.assertGreater(chk["rectHeight"], 0)
+            self.assertLessEqual(chk["rectWidth"], 20)
+            self.assertLessEqual(chk["rectHeight"], 20)
+            self.assertEqual("0", chk["flexShrink"])
+            self.assertNotEqual("auto", chk["accentColor"])
+            self.assertEqual("44px", chk["labelMinHeight"])
+            self.assertGreaterEqual(chk["labelRectHeight"], 44)
+            self.assertGreaterEqual(chk["labelRectWidth"], 44)
+            self.assertEqual("pointer", chk["labelCursor"])
+            self.assertEqual({"style": "solid", "width": "3px"}, chk["focusOutline"])
+            self.assertTrue(chk["togglesOnLabelClick"])
 
     def test_polish_pass_chrome_consistency(self):
         """Rendered polish checks pin step discs, Light header switch knob, shortcut badge frame, ingest buttons, editor toolbar, and top-level intros."""
