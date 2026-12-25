@@ -4595,6 +4595,22 @@
     "tests.test_cli_fixture.CliFixtureTests.test_real_command_preserves_arguments_output_and_nonzero_status"
     , "tests.test_cli_fixture.CliFixtureTests.test_real_command_runs_from_non_ascii_directory"
   ]
+  , "test_cli_subprocess_utf8_encoding": [
+    "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_all_sixteen_fixed_call_sites_decode_non_utf8_bytes_at_runtime"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_build_whisper_hip_rocminfo_decodes_utf8_and_invalid_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_control_unencoded_text_subprocess_fails_on_utf8_and_invalid_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_deptry_config_test_helpers_decode_utf8_and_invalid_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_env_doctor_probe_interpreter_handles_utf8_invalid_bytes_and_child_prints"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_gpu_stats_non_take_identity_helpers_decode_utf8_and_invalid_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_triage_label_audit_gh_open_items_decodes_utf8_titles_and_error_stderr"
+    , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_windows_export_staging_qualification_git_state_decodes_utf8_and_invalid_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingContractTests.test_every_non_take_identity_text_subprocess_call_declares_utf8_replace"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingContractTests.test_python_child_invocations_configure_utf8_environment"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingPropertyTests.test_gpu_stats_non_take_identity_helpers_survive_arbitrary_bytes"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingPropertyTests.test_hypothesis_properties_use_shared_profile"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingPropertyTests.test_probe_interpreter_survives_arbitrary_prefix_bytes_and_unicode"
+    , "tests.test_cli_subprocess_utf8_encoding.SubprocessEncodingPropertyTests.test_triage_build_whisper_and_git_state_survive_arbitrary_unicode_and_bytes"
+  ]
   , "test_clipboard_fallback_js": [
     "tests.test_clipboard_fallback_js.ClipboardFallbackJsTests.test_manual_copy_preserves_text_and_cleans_up"
   ]
