@@ -8,6 +8,7 @@ required or touched). No live catalog, no private data.
 """
 import json
 import os
+import stat
 import tempfile
 import threading
 import time
@@ -882,6 +883,83 @@ class RecoveryTests(CatalogMixin):
             self.assertFalse(pending_path.exists())
             self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
 
+        # 7. Malformed IPv6 URL in .credential-pending is ignored; valid
+        # trailing-slash URL is normalized and cleared even if marker is
+        # removed after __init__, and external markers are re-read on save.
+        with tempfile.TemporaryDirectory() as td:
+            deleted_accounts = []
+
+            class RecordingClearVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    deleted_accounts.append(account)
+                    super().delete_password(service, account)
+
+            vault = RecordingClearVault()
+            vault.store[(cat.CREDENTIAL_SERVICE, root_b)] = "stale-b"
+            pending_path = Path(td) / (cat.CONFIG_NAME + ".credential-pending")
+            pending_path.write_text(
+                json.dumps({"accounts": ["http://[bad", f"{root_b}/", "ftp://bad"]}),
+                encoding="utf-8",
+            )
+            reopened = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            pending_path.unlink()
+            reopened.save_config("", "", "")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_b)))
+            self.assertEqual(deleted_accounts, [root_b])
+
+            # Live service re-reads an externally created recovery marker.
+            vault.store[(cat.CREDENTIAL_SERVICE, root_a)] = "stale-a"
+            pending_path.write_text(
+                json.dumps({"accounts": [root_a]}), encoding="utf-8")
+            reopened.save_config("", "", "")
+            self.assertIsNone(vault.store.get((cat.CREDENTIAL_SERVICE, root_a)))
+
+        # 8. Rollback uses _delete_keyring_password: non-PasswordDeleteError
+        # keeps recovery active even when get_password returns None, while
+        # PasswordDeleteError for an already-absent account allows clean rollback.
+        with tempfile.TemporaryDirectory() as td:
+            class LockedDeleteGetNoneVault(FakeKeyring):
+                armed = False
+
+                def get_password(self, service, account):
+                    if self.armed:
+                        return None
+                    return super().get_password(service, account)
+
+                def delete_password(self, service, account):
+                    if self.armed:
+                        raise RuntimeError("delete failed")
+                    super().delete_password(service, account)
+
+            vault = LockedDeleteGetNoneVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            vault.armed = True
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertTrue(svc.get_config().get("recovery_required"))
+
+        with tempfile.TemporaryDirectory() as td:
+            class AbsentRollbackDeleteVault(FakeKeyring):
+                def delete_password(self, service, account):
+                    self.store.pop((service, account), None)
+                    raise PasswordDeleteError("already absent")
+
+            vault = AbsentRollbackDeleteVault()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            with mock.patch("utils.atomic_json_write", side_effect=OSError("disk full")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertFalse(svc.get_config().get("recovery_required", False))
+
     def test_recovery_explicit_password_reconciles_and_cleans_stale_accounts(self):
         root_a = f"{self.origin}/opds"
         root_b = f"{self.origin}/other"
@@ -979,6 +1057,9 @@ class RecoveryTests(CatalogMixin):
                 vault.set_password = orig_set
             with self.assertRaises(cat.CatalogError):
                 svc.get_metadata_preview(preview_tok)
+            self.assertEqual(svc._sessions, {})
+            self.assertEqual(svc._nav_tokens, {})
+            self.assertEqual(svc._reviews, {})
 
         # 4. Empty initial config -> failed write on root_a -> recover with new
         # password on root_b deletes pending root_a even when old_root is "".
@@ -1260,6 +1341,161 @@ class RecoveryTests(CatalogMixin):
                     svc.save_config(root_a, USER, PW)
                 self.assertEqual(ctx.exception.status, 503)
                 self.assertEqual(vault.store, {})
+
+        # 6. _begin_credential_change cleans up temp files on replace failure
+        # and closes fd if os.fdopen fails; _read_small_regular_file suppresses
+        # os.close OSError; _validate_regular_target fails closed on OSError.
+        with tempfile.TemporaryDirectory() as td:
+            vault = FakeKeyring()
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: vault)
+            with mock.patch("os.replace", side_effect=OSError("replace fail")):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+            closed_fds = []
+            real_close = os.close
+            real_mkstemp = cat.tempfile.mkstemp
+            opened_fds = []
+
+            def spy_mkstemp(**kwargs):
+                fd, path = real_mkstemp(**kwargs)
+                opened_fds.append(fd)
+                return fd, path
+
+            def spy_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            with mock.patch("tempfile.mkstemp", side_effect=spy_mkstemp), \
+                 mock.patch("os.fdopen", side_effect=OSError("fdopen fail")), \
+                 mock.patch("os.close", side_effect=spy_close):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, USER, PW)
+            self.assertEqual(ctx.exception.status, 503)
+            self.assertEqual(len(opened_fds), 1)
+            self.assertIn(opened_fds[0], closed_fds)
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+            cfg_path = Path(td) / cat.CONFIG_NAME
+            cfg_path.write_text("{}", encoding="utf-8")
+
+            def fail_close(fd):
+                real_close(fd)
+                raise OSError("close EIO")
+
+            with mock.patch("os.close", side_effect=fail_close):
+                self.assertEqual(cat._read_small_regular_file(str(cfg_path), 64 * 1024), b"{}")
+
+            real_lstat = os.lstat
+
+            def deny_config_lstat(path, *args, **kwargs):
+                if os.fspath(path) == str(cfg_path):
+                    raise PermissionError("denied")
+                return real_lstat(path, *args, **kwargs)
+
+            with mock.patch("os.lstat", side_effect=deny_config_lstat):
+                with self.assertRaises(cat.CatalogError) as ctx:
+                    svc.save_config(root_a, "", None)
+                self.assertEqual(ctx.exception.status, 503)
+                with self.assertRaises(cat.CatalogError) as ctx2:
+                    svc.save_config(root_a, USER, PW)
+                self.assertEqual(ctx2.exception.status, 503)
+            self.assertEqual(vault.store, {})
+
+        # 7. Low-level durability, TOCTOU descriptor checks, anonymous makedirs,
+        # and get_config lock coverage.
+        with tempfile.TemporaryDirectory() as td:
+            # _fsync_dir invokes os.fsync and suppresses OSError.
+            with mock.patch("os.fsync", wraps=os.fsync) as fsync_spy:
+                cat._fsync_dir(td)
+            self.assertEqual(fsync_spy.call_count, 1)
+            with mock.patch("os.open", side_effect=OSError("no dir open")):
+                cat._fsync_dir(td)
+
+            # _read_small_regular_file sets O_NOFOLLOW/O_NONBLOCK, closes fd,
+            # and re-checks S_ISREG, st_size on fstat, and stream byte cap.
+            sample = Path(td) / "sample.json"
+            sample.write_bytes(b"12345")
+            seen_open = []
+            seen_close = []
+            real_open = os.open
+            real_close = os.close
+
+            def spy_open(path, flags, *args):
+                fd = real_open(path, flags, *args)
+                seen_open.append((fd, flags))
+                return fd
+
+            def spy_close_read(fd):
+                seen_close.append(fd)
+                return real_close(fd)
+
+            with mock.patch("os.open", side_effect=spy_open), \
+                 mock.patch("os.close", side_effect=spy_close_read):
+                self.assertEqual(cat._read_small_regular_file(str(sample), 64), b"12345")
+            self.assertEqual(len(seen_open), 1)
+            opened_fd, used_flags = seen_open[0]
+            self.assertIn(opened_fd, seen_close)
+            expected_nofollow = getattr(os, "O_NOFOLLOW", 0)
+            expected_nonblock = getattr(os, "O_NONBLOCK", 0)
+            self.assertEqual(used_flags & expected_nofollow, expected_nofollow)
+            self.assertEqual(used_flags & expected_nonblock, expected_nonblock)
+
+            real_st = os.stat(sample)
+            fifo_st = os.stat_result((stat.S_IFIFO | 0o600,) + real_st[1:])
+            with mock.patch("os.fstat", return_value=fifo_st):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 64))
+
+            big_st = os.stat_result(real_st[:6] + (65,) + real_st[7:])
+            with mock.patch("os.fstat", return_value=big_st):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 64))
+
+            read_chunks = iter([b"123456", b"78901", b""])
+            with mock.patch("os.read", side_effect=lambda fd, n: next(read_chunks)):
+                self.assertIsNone(cat._read_small_regular_file(str(sample), 10))
+
+            # _begin_credential_change fsyncs file and dir; _finish_credential_change
+            # fsyncs dir.
+            svc = cat.CalibreCatalogService(
+                td, limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            with mock.patch("os.fsync", wraps=os.fsync) as file_fsync, \
+                 mock.patch.object(cat, "_fsync_dir", wraps=cat._fsync_dir) as dir_fsync:
+                svc._begin_credential_change([root_a])
+            self.assertGreaterEqual(file_fsync.call_count, 2)
+            dir_fsync.assert_called_once_with(td)
+            with mock.patch("os.fsync", wraps=os.fsync) as file_only_fsync, \
+                 mock.patch.object(cat, "_fsync_dir") as noop_dir_fsync:
+                svc._begin_credential_change([root_a])
+            self.assertEqual(file_only_fsync.call_count, 1)
+            noop_dir_fsync.assert_called_once_with(td)
+            with mock.patch.object(cat, "_fsync_dir", wraps=cat._fsync_dir) as finish_dir_fsync:
+                svc._finish_credential_change()
+            finish_dir_fsync.assert_called_once_with(td)
+
+            # get_config checks os.path.lexists while holding self._lock.
+            lock_states = []
+            real_lexists = os.path.lexists
+
+            def spy_lexists(path):
+                lock_states.append(svc._lock.locked())
+                return real_lexists(path)
+
+            with mock.patch("os.path.lexists", side_effect=spy_lexists):
+                svc.get_config()
+            self.assertEqual(lock_states, [True])
+
+            # Anonymous save creates a missing nested data_dir before writing config.
+            nested = Path(td) / "missing" / "nested"
+            svc_nested = cat.CalibreCatalogService(
+                str(nested), limit=opds.Limits(timeout_seconds=5),
+                keyring_factory=lambda: None)
+            svc_nested.save_config(root_a, "", None)
+            self.assertTrue((nested / cat.CONFIG_NAME).is_file())
 
 
 class NavigationTests(CatalogMixin):

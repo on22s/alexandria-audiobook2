@@ -231,7 +231,10 @@ def _read_small_regular_file(path, max_bytes):
     except OSError:
         return None
     finally:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _validate_root_url(value):
@@ -326,7 +329,9 @@ class CalibreCatalogService:
             if isinstance(item, str) and item.strip():
                 try:
                     accounts.add(_validate_root_url(item))
-                except CatalogError:
+                except ValueError:
+                    # CatalogError subclasses ValueError; urlsplit also raises
+                    # ValueError on malformed IPv6 URLs.
                     continue
         return accounts
 
@@ -354,13 +359,20 @@ class CalibreCatalogService:
             fd, tmp_path = tempfile.mkstemp(
                 prefix=".tmp_cred_", suffix=".pending", dir=self._data_dir
             )
+            wrapped = False
             try:
                 with os.fdopen(fd, "wb") as pending:
+                    wrapped = True
                     pending.write(payload)
                     pending.flush()
                     os.fsync(pending.fileno())
                 os.replace(tmp_path, recovery_path)
             except Exception:
+                if not wrapped:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
                 try:
                     os.unlink(tmp_path)
                 except OSError:
@@ -521,17 +533,13 @@ class CalibreCatalogService:
             try:
                 os.makedirs(self._data_dir, exist_ok=True)
                 atomic_json_write(config, self._config_path(), allow_nonatomic_fallback=False)
-            except Exception:
+            except (OSError, RuntimeError, ValueError, TypeError):
                 rollback_ok = True
                 if keyring is not None:
                     for account, value in prior_vault.items():
                         try:
                             if value is None:
-                                try:
-                                    keyring.delete_password(CREDENTIAL_SERVICE, account)
-                                except Exception:
-                                    if keyring.get_password(CREDENTIAL_SERVICE, account) is not None:
-                                        rollback_ok = False
+                                _delete_keyring_password(keyring, account)
                             else:
                                 keyring.set_password(CREDENTIAL_SERVICE, account, value)
                         except Exception:
