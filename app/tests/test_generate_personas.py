@@ -1388,14 +1388,47 @@ class SimilarLabelResolutionTest(unittest.TestCase):
             ("THE TALL WIFE OF JOHN", "THE TALL SISTER OF JOHN"),
             ("THE TALL PRIEST AT THE GATE", "THE TALL NUN AT THE GATE"),
             ("GUARD \u00b2 AT GATE", "GUARD \u00b3 AT GATE"),
+            ("A SERVANT", "THE SERVANT"),
+            ("A VOICE", "THE VOICE"),
+            ("SOLDIER A", "THE SOLDIER"),
+            ("THE OLD KING AT THE GATE", "AN OLD KING WITH A HAT"),
+            ("GUARD A AT THE GATE", "GUARD B AT THE GATE"),
+            ("GUARD TWO AT THE GATE", "GUARD 3 AT THE GATE"),
         )
         for raw, canonical in rejected_pairs:
             with self.subTest(raw=raw, canonical=canonical):
                 self.assertIsNone(_resolve_to_canonical(raw, [canonical]))
                 self.assertIsNone(_resolve_to_canonical(canonical, [raw]))
         self.assertEqual(0.5, _token_jaccard("FIRST GUARD", "THE GUARD"))
+        self.assertEqual(1.0, _token_jaccard("LADY JANE GREY", "Lady Jane Grey", strip_honorifics=False))
         self.assertEqual(0.0, _token_jaccard("Miss Darcy of Pemberley", "MRS DARCY OF PEMBERLEY", strip_honorifics=False))
         self.assertIsNone(_resolve_to_canonical("A MAN IN THE YARD", ["A WOMAN IN THE YARD"], threshold=0.0))
+
+    def test_every_listed_word_conflicts_with_its_counterpart(self):
+        pairs = (
+            "man woman, men women, male female, boy girl, boys girls, lad lass, lads lasses, gentleman lady, gentlemen ladies, "
+            "father mother, fathers mothers, dad mom, daddy mommy, papa mama, dad mum, daddy mummy, son daughter, sons daughters, "
+            "brother sister, brothers sisters, husband wife, husbands wives, uncle aunt, uncles aunts, nephew niece, nephews nieces, "
+            "grandfather grandmother, grandpa grandma, grandson granddaughter, king queen, kings queens, prince princess, "
+            "princes princesses, duke duchess, dukes duchesses, lord lady, lords ladies, baron baroness, emperor empress, sir madam, "
+            "sir maam, mr mrs, mr ms, mister miss, master mistress, landlord landlady, widower widow, bridegroom bride, monk nun, "
+            "monks nuns, priest priestess, priests priestesses, he she, him her, his hers, hombre mujer, padre madre, niño niña, "
+            "chico chica, señor señora, señor señorita, hermano hermana, hijo hija, abuelo abuela, "
+            "old young, older younger, oldest youngest, eldest youngest, elder younger, elderly young, senior junior, aged youth, "
+            "old child, old children, old kid, old infant, old baby, "
+            "man men, woman women, boy boys, girl girls, father fathers, mother mothers, brother brothers, sister sisters, "
+            "son sons, daughter daughters, guard guards, "
+            "parent child, sibling cousin, cousins children, spouse cousin, grandpa papa, grandma mama, grandson son, "
+            "granddaughter daughter, uncle dad, aunt mum, nephew brother, niece sister, uncles fathers, aunts mothers, "
+            "nephews sons, nieces daughters, grandfather uncle, grandmother aunt, husband father, wives mothers, "
+            "one 2nd, two third, 3rd four, fourth five, 5th six, sixth seven, 7th eight, eighth nine, 9th ten, tenth 1st, "
+            "first 2, second 3, three 4th, 1 other, 2 another, third last, final 6th"
+        )
+        for pair in pairs.split(", "):
+            left, right = (f"THE TALL {word} AT THE NORTH GATE" for word in pair.split())
+            with self.subTest(pair=pair):
+                self.assertIsNone(_resolve_to_canonical(left, [right]))
+                self.assertIsNone(_resolve_to_canonical(right, [left]))
 
     def test_stopword_only_and_empty_labels_never_match_via_jaccard(self):
         for a, b in (("THE OF", "THE OF"), ("A THE OF", "THE OF AT"), ("THE OF", "THE GUARD"), ("", "EMILIA")):
@@ -1422,6 +1455,16 @@ class SimilarLabelResolutionTest(unittest.TestCase):
             ("GUARD 01 AT THE NORTH GATE", ["GUARD 1 AT THE NORTH GATE"], "GUARD 1 AT THE NORTH GATE"),
             ("GUARD \u00b2 AT THE GATE", ["GUARD 2 AT THE GATE"], "GUARD 2 AT THE GATE"),
             ("THE OLD MAN'S LOUD VOICE", ["OLD MAN'S VOICE"], "OLD MAN'S VOICE"),
+            ("THE BOY'S OLD FATHER", ["THE OLD FATHER OF THE BOY"], "THE OLD FATHER OF THE BOY"),
+            ("MY BROTHER\u2019S OLD FRIEND", ["THE OLD FRIEND OF MY BROTHER"], "THE OLD FRIEND OF MY BROTHER"),
+            ("STUDENT B IN THE HALL", ["STUDENT A IN THE HALL", "STUDENT C IN THE HALL"], None),
+            ("STUDENT A IN THE HALL", ["THE STUDENT A IN THE HALL", "THE STUDENT IN THE HALL"], "THE STUDENT A IN THE HALL"),
+            ("SMITH, A.", ["A. SMITH"], "A. SMITH"),
+            ("CAPT JOHN SMITH", ["JOHN SMITH ROYAL NAVY"], "JOHN SMITH ROYAL NAVY"),  # 2 of 5 words: exactly the threshold
+            ("GUARD AT GATE", ["THE GUARD AT THE OLD GATE", "THE GUARD AT THE GATE"], "THE GUARD AT THE GATE"),
+            ("GUARD \u0660\u0662 AT THE GATE", ["GUARD 2 AT THE GATE"], "GUARD 2 AT THE GATE"),
+            ("OLD DR GREY", ["MR HALL", "MRS HALL", "DR WILLIAM GREY"], "DR WILLIAM GREY"),
+            ("DR WILLIAM GREY", ["MR HALL", "MRS HALL", "OLD DR GREY"], "OLD DR GREY"),
             ("Capt. Ben", ["BEN"], "BEN"),
             ("Capt. Ben Smith", ["CAPTAIN BEN SMITH"], "CAPTAIN BEN SMITH"),
             ("CAPTAIN OF THE GUARD", ["CAPTAIN OF GUARD"], "CAPTAIN OF GUARD"),
@@ -1439,6 +1482,7 @@ class SimilarLabelResolutionTest(unittest.TestCase):
                 self.assertEqual(expected, _resolve_to_canonical(raw, roster))
         self.assertIsNone(_resolve_to_canonical(f"GUARD {'9' * 5000} AT NORTH GATE", ["GUARD 1 AT NORTH GATE"]))
         self.assertEqual(1.0, _token_jaccard("GUARD AT GATE", "THE GUARD AT THE GATE"))
+        self.assertEqual(1.0, _token_jaccard("THE MAN WITH A HAT", "MAN WITH THE HAT"))
 
 
 _PROP_STOPWORDS = ("A", "AN", "THE", "OF", "IN", "ON", "AT", "BY", "FOR", "WITH", "TO", "FROM")
@@ -1473,9 +1517,10 @@ def _interleave_stopwords(words, stopwords):
     parts = []
     for idx, word in enumerate(words):
         if idx < len(stopwords):
-            parts.append(stopwords[idx])
+            # After a content word a lone "A" is an identifier ("STUDENT A"), so only the first place gets it.
+            parts.append("THE" if idx and stopwords[idx] == "A" else stopwords[idx])
         parts.append(word)
-    parts.extend(stopwords[len(words):])
+    parts.extend("THE" if stop == "A" else stop for stop in stopwords[len(words):])
     return " ".join(parts)
 
 
@@ -1521,12 +1566,15 @@ class SimilarLabelPropertyTest(unittest.TestCase):
         stops_a=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=0, max_size=4),
         stops_b=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=0, max_size=4),
     )
-    def test_stopword_invariance_preserves_jaccard_and_resolution(self, content, stops_a, stops_b):
+    def test_stopwords_do_not_lower_the_score_but_cannot_make_a_match_alone(self, content, stops_a, stops_b):
         left = _interleave_stopwords(content, stops_a)
         right = _interleave_stopwords(content, stops_b)
         self.assertEqual(1.0, _token_jaccard(left, right))
-        self.assertEqual(right, _resolve_to_canonical(left, [right]))
-        self.assertEqual(left, _resolve_to_canonical(right, [left]))
+        words_left, words_right = set(left.split()), set(right.split())
+        is_similar = len(words_left & words_right) / len(words_left | words_right) >= 0.4
+        is_part = f" {left} " in f" {right} " or f" {right} " in f" {left} "  # Step 2 takes these
+        self.assertEqual(right if is_similar or is_part else None, _resolve_to_canonical(left, [right]))
+        self.assertEqual(left if is_similar or is_part else None, _resolve_to_canonical(right, [left]))
 
     @example(stops_a=("A", "THE", "OF"), stops_b=("THE", "OF", "AT"))
     @example(stops_a=("THE", "OF"), stops_b=("THE", "OF"))
