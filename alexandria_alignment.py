@@ -1397,6 +1397,7 @@ _RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG = 'ruby', 'rt', 'rp'
 # ``<!--->`` are empty comments.
 _HTML5_COMMENT_END_RE = re.compile(r'--!?>')
 _HTML5_COMMENT_ABRUPT_END_RE = re.compile(r'-?>')
+_HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # An entity that the end of the file cuts. lxml reads it differently (#3759).
 _HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z')
 
@@ -1728,17 +1729,10 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             return
         # In HTML5 any heading's end tag ends the innermost open heading (#3707),
         # but not one outside the table cell or caption that holds the tag.
-        # In malformed XHTML (omit_hidden=False), an open <ruby> also shields
-        # the outer heading so a mismatched </hN> never splits the ruby (#3952).
         depth = self._get_open_depth({tag})
         if tag in HTML_HEADINGS:
             heading = self._get_open_depth(HTML_HEADINGS)
-            scopes = (
-                {'table', 'td', 'th', 'caption'}
-                if self._omit_hidden
-                else {'table', 'td', 'th', 'caption', 'ruby'}
-            )
-            if heading > self._get_open_depth(scopes):
+            if heading > self._get_open_depth({'table', 'td', 'th', 'caption'}):
                 depth = heading
         if depth >= 0:
             if tag in HTML_HEADINGS and self._open[depth] != tag:
@@ -2246,7 +2240,8 @@ def _get_epub_item_content(item):
         body = html_tree.find('body')
         if body is None:
             return b''
-        siblings = list(body.itersiblings())
+        # lxml puts what follows </html> in a second root element.
+        siblings = [*body.itersiblings(), *html_tree.itersiblings()]
         if not _has_visible_after_body(body, siblings):
             return etree.tostring(
                 body, pretty_print=False, encoding='utf-8',
@@ -5080,31 +5075,25 @@ def _load_epub(path, html5_reader):
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
             if not html:
                 decoded_text = get_tolerant_xhtml_markup(decoded_text)
+                if not HtmlFlowParser.needs_aria_projection(decoded_text):
+                    # The importer ends the line at every heading end tag, also
+                    # at one that closes no heading. A break does the same and
+                    # leaves the rest of the chapter as it is (#3952).
+                    decoded_text = _HTML_HEADING_END_RE.sub(r'\g<0><br/>', decoded_text)
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
-            if projected or '</h' in folded or html and (
-                    'hidden' in folded or '<ruby' in folded or '<template' in folded
+            if projected or html and (
+                    'hidden' in folded or '<ruby' in folded or '</h' in folded or '<template' in folded
                     or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                 chapter = HtmlFlowParser.read_chapter(decoded_text, omit_hidden=html)
                 # A chapter that only mentions the word keeps EbookLib's own
                 # reading. EbookLib's parser would nest the next part of a ruby
                 # in the one before it, and drop it with a reading, and would
-                # leave a mismatched heading open (#3707, #3952).
-                if (projected or chapter.heading_mismatched or html and (
-                        chapter.has_hidden or chapter.ruby_part_ended
-                        or chapter.has_template
-                        or _HTML_CUT_ENTITY_RE.search(decoded_text))):
-                    if not html and chapter.heading_mismatched:
-                        # Flush pure trailing text held back by a cut entity at
-                        # EOF (#3759, #3952), matching _HTMLTextExtractor
-                        # without flushing open <textarea>, incomplete tags, or
-                        # comments.
-                        buffered = getattr(chapter, '_pending', None)
-                        if chapter.cdata_elem is None and (chapter.rawdata or buffered):
-                            pending = chapter.rawdata + (''.join(buffered) if buffered else '')
-                            if '&' in pending and '<' not in pending:
-                                chapter.close()
+                # leave a mismatched heading open (#3707).
+                if (projected or chapter.has_hidden or chapter.ruby_part_ended
+                        or chapter.heading_mismatched or chapter.has_template
+                        or _HTML_CUT_ENTITY_RE.search(decoded_text)):
                     decoded_text = ''.join(chapter.parts)
                 item_hidden = hidden_text_removed = chapter.hidden_text_removed
         item.content = _utf8_markup(decoded_text)

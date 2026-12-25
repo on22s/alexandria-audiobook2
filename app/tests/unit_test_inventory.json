@@ -7884,6 +7884,7 @@
     , "tests.test_epub_import_words.TemplateSkippedTests.test_template_skipped_across_all_readers_html_and_xhtml"
     , "tests.test_epub_import_words.XhtmlAfterBodyAndHeadingParityTests.test_all_hidden_chapter_with_non_visible_trailer_still_refuses"
     , "tests.test_epub_import_words.XhtmlAfterBodyAndHeadingParityTests.test_post_body_and_mismatched_heading_variants_match_importer"
+    , "tests.test_epub_import_words.XhtmlAfterBodyAndHeadingParityTests.test_unclosed_ruby_in_a_mismatched_heading_keeps_the_rest_of_the_chapter"
     , "tests.test_epub_import_words.XhtmlAfterBodyAndHeadingParityTests.test_well_formed_non_visible_trailers_stay_byte_identical"
   ]
   , "test_epub_navigation_document": [

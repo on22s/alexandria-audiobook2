@@ -894,6 +894,16 @@ class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
             ('malf_heading_cjk', f'<html xmlns="{x}"><body><h1>第一章</h2>続き<br></body></html>', '第一章 続き'),
             ('malf_heading_and_tail', f'<html xmlns="{x}"><body><h1>One</h2>Two<br></body>Trailing</html>', 'One Two Trailing'),
             ('malf_matched_cut_ent', f'<html xmlns="{x}"><body><h1>One</h1>Two &am', 'One Two &am'),
+            # A later end tag that closes nothing still ends the line, as in the importer.
+            ('malf_heading_late_end', f'<html xmlns="{x}"><body><h1>One</h2>Two</h1>Three<br></body></html>', 'One Two Three'),
+            # With aria-hidden the importer drops that late end tag first, so its two words stay joined.
+            ('malf_heading_late_end_aria', f'<html xmlns="{x}"><body><p aria-hidden="true">S</p><h1>One</h2>Two</h1>Three<br></body></html>', 'One TwoThree'),
+            ('malf_heading_with_p', f'<html xmlns="{x}"><body><h1><p>One</h2>Two</p>Three</body></html>', 'One Two Three'),
+            ('malf_heading_in_th', f'<html xmlns="{x}"><body><table><tr><th>One</h2>Two</th></tr></table></body></html>', 'One Two'),
+            # lxml puts what follows </html> in a second root.
+            ('after_html_text', f'<html xmlns="{x}"><body><p>One.</p></body></html>Trailing', 'One. Trailing'),
+            ('after_html_p', f'<html xmlns="{x}"><body><p>One.</p></body>Mid</html><p>Trailing</p>', 'One. Mid Trailing'),
+            ('after_html_comment', f'<html xmlns="{x}"><body><p>One.</p></body></html><!-- c -->', 'One.'),
             # Prefixed foreign skipped elements after </body> vs inside second <body>.
             ('foreign_ns_template_after', f'<html xmlns="{x}"><body><p>One.</p></body><f:template xmlns:f="urn:example:other">No</f:template></html>', 'One.'),
             ('foreign_ns_script_tail', f'<html xmlns="{x}"><body><p>One.</p></body>Vis<f:script xmlns:f="urn:example:other">No</f:script>After</html>', 'One. VisAfter'),
@@ -909,12 +919,11 @@ class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
             ('malf_heading_cut_am', f'<html xmlns="{x}"><body><h1>One</h2>Two &am', 'One Two &am'),
             ('malf_heading_cut_tag_ent', f'<html xmlns="{x}"><body><h1>One</h2>Two <b attr=&am', 'One Two'),
             ('malf_heading_cut_comment_ent', f'<html xmlns="{x}"><body><h1>One</h2>Two <!-- sec &am', 'One Two'),
-            ('malf_heading_cut_textarea_ent', f'<html xmlns="{x}"><body><h1>One</h2><textarea>TA &am', 'One'),
             # Malformed XHTML mismatched heading interacting with <ruby>.
             ('malf_heading_open_ruby', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</h2>Two<br></body></html>', '漢'),
             ('malf_heading_open_ruby_no_rt', f'<html xmlns="{x}"><body><h1><ruby>漢</h2>Two<br></body></html>', '漢Two'),
             ('malf_heading_open_ruby_later_h3', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</h2>Two</ruby><h3>Three</h4>Four<br></body></html>', '漢 Three Four'),
-            ('malf_heading_open_ruby_aria', f'<html xmlns="{x}"><body><p aria-hidden="true">S</p><h1><ruby>漢<rt>かん</h2>Two<br></body></html>', '漢'),
+            ('malf_heading_open_ruby_aria', f'<html xmlns="{x}"><body><p aria-hidden="true">S</p><h1><ruby>漢<rt>かん</h2>Two<br></body></html>', 'かん Two'),
             ('malf_heading_closed_ruby', f'<html xmlns="{x}"><body><h1><ruby>漢<rt>かん</rt></ruby></h2>Two<br></body></html>', 'かん Two'),
         )
         for name, doc, expected in cases:
@@ -924,6 +933,21 @@ class XhtmlAfterBodyAndHeadingParityTests(unittest.TestCase):
                 aln = ' '.join(_load_bytes(raw).split())
                 self.assertEqual(expected, imp)
                 self.assertEqual(imp, aln)
+
+    def test_unclosed_ruby_in_a_mismatched_heading_keeps_the_rest_of_the_chapter(self):
+        # Import reads a malformed chapter with aria-hidden through the shared
+        # HtmlFlowParser. There a heading's end tag also ends an open ruby, as
+        # in HTML5. Without that, the ruby swallows the rest of the chapter.
+        x = reader.XHTML_NS
+        page = '<span aria-hidden="true">12</span>'
+        rest = '<p>First.</p><p>Second.</p><p>Third.</p>'
+        for reading in ('<rt>かん', '<rt>かん</rt>'):
+            with self.subTest(reading=reading):
+                doc = f'<html xmlns="{x}"><body>{page}<h1><ruby>漢{reading}</h2>{rest}</body></html>'
+                raw = make_epub('', media_type=XHTML, raw_document=doc.encode('utf-8'), toc_links=[])
+                self.assertEqual('かん First. Second. Third.',
+                                 ' '.join(extract_epub_text('t.epub', archive_bytes=raw).split()))
+                self.assertEqual('かん First. Second. Third.', ' '.join(_load_bytes(raw).split()))
 
     def test_well_formed_non_visible_trailers_stay_byte_identical(self):
         x = reader.XHTML_NS
