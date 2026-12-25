@@ -91,7 +91,9 @@ jobs:
             "${IMAGE_NAME}"
 
           url="http://127.0.0.1:${HOST_PORT}/"
-          max_attempts=60
+          # Allow 5 minutes for cold startup: on current main (#3715), CMD runs
+          # tools/prepare_librosa_cache.py before exec python app/app.py.
+          max_attempts=150
           sleep_seconds=2
           for attempt in $(seq 1 "${max_attempts}"); do
             state=$(docker inspect --format '{{.State.Status}}' "${CONTAINER_NAME}" 2>/dev/null || echo "missing")

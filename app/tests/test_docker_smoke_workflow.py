@@ -226,6 +226,12 @@ def get_workflow_problems(workflow_text: str, *, expected_port: str = "4200") ->
                 problems.append("smoke poll must fail fast if the container stops early")
             if not any(cmd.startswith("trap 'rm -f") for cmd in commands):
                 problems.append("smoke poll must clean up its temporary response body file via trap")
+            attempts_match = re.search(r"(?m)^max_attempts=(\d+)$", "\n".join(commands))
+            sleep_match = re.search(r"(?m)^sleep_seconds=(\d+)$", "\n".join(commands))
+            if not attempts_match or not sleep_match:
+                problems.append("smoke poll must declare integer max_attempts and sleep_seconds")
+            elif int(attempts_match.group(1)) * int(sleep_match.group(1)) < 300:
+                problems.append("smoke poll budget must be at least 300 seconds for cold librosa cache warmup")
         if any("docker logs" in cmd for cmd in commands):
             logs_idx = idx
             if step_if != "failure()":
@@ -341,6 +347,7 @@ class DockerSmokeWorkflowTests(unittest.TestCase):
             ("missing_image_cleanup", '          docker image rm -f "${IMAGE_NAME}" >/dev/null 2>&1 || true\n', ""),
             ("commented_out_build", '          docker build --pull', '          # docker build --pull'),
             ("commented_out_logs", '            docker logs --timestamps', '            # docker logs --timestamps'),
+            ("short_poll_budget", "          max_attempts=150", "          max_attempts=60"),
         ]
         for label, old, new in mutations:
             with self.subTest(mutation=label):
