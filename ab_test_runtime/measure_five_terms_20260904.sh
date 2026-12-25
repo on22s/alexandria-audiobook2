@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
 # Measure the five shipped-book loanwords goal 5.5 still needs.
 #
-# WHY ONLY FIVE. The scan found 18 shipped-book terms in neither state. Triage
-# classified 13 out of scope: 9 names (Ram's nickname for Subaru, afterword
-# credits, the author's pen name Nezumi-iro Neko), 1 place, 1 Spanish idiom
-# ("mano a mano"), 2 onomatopoeia. Measuring those would put an author's
-# credits and a Spanish phrase into a Japanese-loanword lexicon.
-#
-# TWO PASSES, DELIBERATELY. measure_respellings filters on an EXACT verdict
-# match, and `meimei` is attributed `unattributed` while the other four are
-# `ja`. Editing the verdict to force one pass would falsify the input, so the
-# unattributed term runs separately and its artifact says so.
-#
-# --min-books 1 IS REQUIRED. The default is 20 and would silently drop `deka`
-# (6 books) and `kuchibashi` (4) - the run would report on two terms while
-# looking like it reported on five.
+# Of 18 terms, the review excluded 9 names, 1 place, 1 idiom and 2 sound
+# effects. Run the 5 remaining terms in two passes to preserve their verdicts.
+# A minimum of 20 books would drop terms that occur in only 4 or 6 books.
 set -uo pipefail
 R=/home/fakemitch/pinokio/api/alexandria-audiobook2.git
 cd "$R"

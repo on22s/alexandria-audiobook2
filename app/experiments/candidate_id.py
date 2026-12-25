@@ -1,27 +1,13 @@
-"""Does returning an opaque candidate ID beat returning a name?
+"""Compare opaque roster IDs and free-form speaker names.
 
-Proposed by external review. The attribution call currently asks the model to
-do two jobs: decide who spoke, and serialise that decision as a name. The second
-is where invented names (FUTURE_ME, 32 entries), misspellings (SYPHIL for
-Sylphy, RENI for Renji) and alias splits (RUDI vs RUDEUS) come from - 33% of
-measured errors are in that class.
-
-Giving each roster member an opaque ID and asking for the ID makes those
-*unrepresentable*. It does not follow that the underlying attribution errors
-disappear: the model may pick a wrong valid ID instead, or abstain. That is
-what this measures.
-
-NOT_LISTED is always offered. 15% of gold lines have a true speaker absent from
-the roster, and forcing a choice there would convert an honest abstention into
-a confident error.
-
-Both arms share model, lines, context, decoding and frozen inputs; only the
-output contract differs.
+Hold model, lines, context and decoding constant. IDs prevent invented
+spellings but still allow a wrong choice. Offer NOT_LISTED for absent speakers.
 """
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from openai import OpenAI
 from experiments.manifest import ExperimentRecord
+from experiments.scoring import alias_groups, same_speaker
 from three_pass_generate import build_roster
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -42,11 +28,10 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 cp = load_generation_delta_checkpoint(M + INPUT_RUN + "/" + BOOK + "/result.json.threepass_checkpoint.json")
 seg = cp["segmented"]
 roster = [r.upper() for r in build_roster([e for e in (cp.get("named") or []) if e], src)]
-AL = [{"RUDEUS", "RUDI"}, {"SYLPHY", "SYLPHIETTE"}]
+AL = alias_groups(gold)
 
 def same(a, b):
-    a, b = (a or "").upper(), (b or "").upper()
-    return a == b or any(a in g and b in g for g in AL)
+    return same_speaker(a, b, AL)
 
 def norm(t): return re.sub(r"\W+", "", t or "").lower()
 pos = {norm(e["text"]): i for i, e in enumerate(seg)}

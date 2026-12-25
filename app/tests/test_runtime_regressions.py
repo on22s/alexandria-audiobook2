@@ -1054,9 +1054,9 @@ class RuntimeTests(unittest.TestCase):
         engine = self._ensemble_engine()
         engine._mode = "local"
         voice_config = {
-            "Petra and Subaru": {"type": "ensemble", "members": ["Petra", "Subaru"]},
-            "Petra": {"type": "lora", "adapter_path": "petra.safetensors"},
-            "Subaru": {"type": "custom", "voice": "Ryan"},
+            "Delna and Vunaro": {"type": "ensemble", "members": ["Delna", "Vunaro"]},
+            "Delna": {"type": "lora", "adapter_path": "delna.safetensors"},
+            "Vunaro": {"type": "custom", "voice": "Ryan"},
         }
         with tempfile.TemporaryDirectory() as tmp:
             rendered = []
@@ -1069,9 +1069,9 @@ class RuntimeTests(unittest.TestCase):
             out = os.path.join(tmp, "out.wav")
             with patch.object(engine, "generate_voice", side_effect=fake_generate_voice):
                 ok = engine.generate_ensemble_voice(
-                    "Together!", "", voice_config["Petra and Subaru"], voice_config, out)
+                    "Together!", "", voice_config["Delna and Vunaro"], voice_config, out)
             self.assertTrue(ok)
-            self.assertEqual(rendered, ["Petra", "Subaru"])
+            self.assertEqual(rendered, ["Delna", "Vunaro"])
             self.assertTrue(os.path.isfile(out))
 
     def test_ensemble_rejects_nested_ensemble(self):

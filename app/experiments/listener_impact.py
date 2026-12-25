@@ -31,6 +31,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 
 BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
 LEAD_SHARE = 0.05          # a speaker with >=5% of a book's lines is a lead
@@ -63,7 +66,8 @@ def classify(expected, predicted, profile):
 
 
 def arm_rows(path, strip_book=False):
-    doc = json.load(open(path))
+    doc = require_private_json(path, require_list_key="rows",
+                               label="scored evaluation artifact")
     out = collections.defaultdict(list)
     for row in doc.get("rows") or []:
         rid = row["id"].split(":", 1)[1] if strip_book and ":" in row["id"] else row["id"]
@@ -135,8 +139,10 @@ def report(name, arms, default_book=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=REPO + "/ab_test_runtime/experiments/listener_impact.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/listener_impact.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     print("Lead = a speaker with >= 5% of a book's gold lines. "
           "Voices are MODELLED\nby frequency; a real voice_config would "
@@ -168,7 +174,9 @@ def main():
     if not collected:
         print("\nNo scored artifacts found yet.")
         return
-    json.dump(collected, open(args.out, "w"), indent=1, default=str)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump(collected, handle, indent=1, default=str)
     print("\nwrote", args.out)
 
 

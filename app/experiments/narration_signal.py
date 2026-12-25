@@ -1,62 +1,7 @@
-"""Why is seriesa16 sixteen points harder than seriesb03 at every model?
+"""Compare attribution accuracy by the names in surrounding narration.
 
-That gap has sat unexplained through six models, four architectures, and every
-prompt intervention tried. It is not model size, not roster size, not fixture
-length, and not the amount of unanchored dialogue. It is the narration.
-
-The pipeline's core strategy is to read the segments either side of a line and
-find the speaker there. That strategy has a precondition nobody measured: the
-neighbouring narration has to NAME somebody.
-
-    adjacent narration...          seriesb03   seriesa16
-      contains a speech verb          61.9%       27.5%
-      names the true speaker          77.6%       35.3%
-    first-person pronouns / 1000
-      narration words                  17.2        59.9
-
-seriesa16 is first-person - Rudeus narrates, and 38% of its gold lines are his.
-First-person narration is interior monologue, not stage direction: it rarely
-writes "Roxy said". Third-person limited narration does, constantly.
-
-THE SAME RULE EXPLAINS ACCURACY INSIDE BOTH BOOKS, pooled over every run:
-
-                              seriesb03            seriesa16
-      narration names them    71.9%                59.8%
-      it does not             43.1%                45.0%
-      separation              +28.8                +14.8
-
-Note where the two books actually agree: on rows where narration does NOT name
-the speaker they score 43.1% and 45.0% - the same. The books are not different
-in difficulty per row. They differ in HOW MANY rows have the signal: 67% of
-row-instances in seriesb03 against 26% in seriesa16. The "book gap" is a
-composition effect over a single feature.
-
-WHAT THIS RETRODICTS, which is the reason to trust it rather than just like it:
-
-  w4 context     +10.5 on seriesb03, -5.0 on seriesa16. Wider context supplies
-                 more narration, which is worth having only if narration names
-                 people. Measured before this explanation existed.
-  anchoring      being adjacent to narration at all is worth +19.2 points in
-                 seriesb03 and +0.3 in seriesa16 - no benefit where the
-                 narration carries no names.
-  the oracle gap even with the true speaker among five candidates, models fail
-                 17-25%; those rows concentrate where the text never says who
-                 spoke, so no candidate list can recover them.
-
-WHAT IT IMPLIES, and none of it has been tested:
-
-  1. Narration name-density is measurable per book BEFORE any LLM call - a
-     regex over narration segments. It predicts which strategy will work, so
-     the width/context decision should be per-book, not global. That is a
-     cheap router with no oracle information in it.
-  2. For first-person books the missing signal is elsewhere: turn-taking,
-     register, and the narrator being a known constant who speaks a large
-     share of all lines. A narrator-identity prior is untested.
-  3. Every single-book result in the ledger needs re-reading through this
-     lens, because seriesb03 is the easy regime and seriesa16 the hard one,
-     and which one an experiment ran on largely determined its answer.
-
-Offline. Consumes committed artifacts and the segmentation checkpoint.
+First-person narration may omit a name that third-person narration would
+supply. Group the scored lines by that evidence within each book.
 """
 import collections
 import glob, json, os, re, sys

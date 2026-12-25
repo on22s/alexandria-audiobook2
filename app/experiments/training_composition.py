@@ -29,6 +29,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 from experiments.stats import exact_mcnemar
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
@@ -58,13 +61,16 @@ def leads_for(book):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=LEDGER + "/training_composition.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/training_composition.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     trained_series = {SERIES[b] for b in TRAINED_ON if b in SERIES}
     base, lora, expected = {}, {}, {}
     for path in sorted(glob.glob(LEDGER + "/lora_serving_eval__local-rocm*.json")):
-        doc = json.load(open(path))
+        doc = require_private_json(path, require_list_key="rows",
+                                   label="local-rocm serving eval")
         for row in doc["rows"]:
             target = base if row["arm"] == "base" else lora
             target[row["id"]] = bool(row.get("correct"))
@@ -139,12 +145,14 @@ def main():
           "what was retracted for the contiguity mechanism.\n  Testing this "
           "properly needs a fifth book from an untrained series.")
 
-    json.dump({"trained_on": list(TRAINED_ON),
-               "book_level": {b: None for b in BOOKS},
-               "character_level": {"seen": rows_by_seen[True],
-                                   "unseen": rows_by_seen[False]},
-               "caveat": "underpowered; 2 series in-training vs 2 not"},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"trained_on": list(TRAINED_ON),
+                   "book_level": {b: None for b in BOOKS},
+                   "character_level": {"seen": rows_by_seen[True],
+                                       "unseen": rows_by_seen[False]},
+                   "caveat": "underpowered; 2 series in-training vs 2 not"},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

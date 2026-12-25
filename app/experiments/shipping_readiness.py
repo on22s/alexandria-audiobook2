@@ -27,6 +27,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, is_counts_only_summary,
+)
 from experiments.stats import exact_mcnemar, clopper_pearson
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
@@ -51,6 +54,10 @@ def get_paired_serving_run(path):
     with open(path, "rb") as handle:
         raw = handle.read()
     doc = json.loads(raw)
+    if is_counts_only_summary(doc):
+        raise ValueError(
+            "artifact holds counts only without raw rows; pass a local private copy with --artifact"
+        )
     meta = doc.get("meta") or {}
     if (meta.get("experiment") != "lora_serving_eval" or not meta.get("model")
             or meta.get("validation") != "ok"
@@ -84,9 +91,11 @@ def get_paired_serving_run(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=LEDGER + "/shipping_readiness.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/shipping_readiness.json")))
     ap.add_argument("--artifact", help="one complete paired lora_serving_eval JSON; required when the ledger has multiple runs")
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     paths = [args.artifact] if args.artifact else sorted(glob.glob(LEDGER + "/lora_serving_eval__*.json"))
     if len(paths) != 1:
@@ -166,11 +175,13 @@ def main():
             print(f"      {b}")
         print("    A pooled gain does not settle it; decide against these.")
 
-    json.dump({"source_artifact": source, "per_book": per_book, "per_character": per_char,
-               "pooled": {"base": total_b / len(shared),
-                          "lora": total_l / len(shared),
-                          "gained": gained, "lost": lost, "p": p},
-               "blockers": blockers}, open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"source_artifact": source, "per_book": per_book, "per_character": per_char,
+                   "pooled": {"base": total_b / len(shared),
+                              "lora": total_l / len(shared),
+                              "gained": gained, "lost": lost, "p": p},
+                   "blockers": blockers}, handle, indent=1)
     print("\nwrote", args.out)
 
 
