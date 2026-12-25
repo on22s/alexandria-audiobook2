@@ -15484,6 +15484,16 @@
     , "tests.test_pass_quality.SegmentQualityTests.test_stray_guillemet_before_first_speech_keeps_speech_spoken"
     , "tests.test_pass_quality.ValidationExpectedValueTests.test_falsey_expected_values_remain_in_diagnostic_context"
   ]
+  , "test_pass_quality_comma_adjunct": [
+    "tests.test_pass_quality_comma_adjunct.CommaAdjunctLatencyTests.test_analyze_outer_quote_regions_end_to_end_latency"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctLatencyTests.test_comma_adjunct_regexes_run_linearly_up_to_4000_spaces"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctLatencyTests.test_helpers_run_linearly_up_to_4000_spaces"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctParityTests.test_analyze_outer_quote_regions_end_to_end_parity"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctParityTests.test_collapse_lead_in_adjuncts_edge_cases"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctParityTests.test_evaluate_single_clause_quote_source_that_adjuncts"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctParityTests.test_exhaustive_small_string_equivalence"
+    , "tests.test_pass_quality_comma_adjunct.CommaAdjunctParityTests.test_regex_parity_across_edge_comma_adjunct_cases"
+  ]
   , "test_pause_scoring": [
     "tests.test_pause_scoring.PauseScoringTest.test_a_gap_shorter_than_the_floor_is_not_a_pause"
     , "tests.test_pause_scoring.PauseScoringTest.test_an_unreadable_clip_reports_nothing_rather_than_guessing"
@@ -17146,6 +17156,11 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_in_another_spelling_save_the_text_of_the_book"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
+  ]
+  , "test_property_comma_adjunct": [
+    "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_patterns_match_linear_reference_and_legacy_forms"
+    , "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_unclosed_comma_whitespace_runs_stay_fast_for_both_sites"
+    , "tests.test_property_comma_adjunct.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_property_dialogue_spans": [
     "tests.test_property_dialogue_spans.InvariantTests.test_a_lost_straight_quote_costs_no_letter_in_another_paragraph"
