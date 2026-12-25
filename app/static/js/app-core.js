@@ -8869,15 +8869,24 @@
 
         // --- Apply a cast to multiple saved books at once ---
 
-        // Dismiss pending work on close, but keep an idle review and its edits.
-        document.getElementById('series-cast-card').addEventListener('toggle', event => {
-            // A quick close and reopen can produce one open-to-open toggle.
-            if (event.currentTarget.open && event.oldState !== 'open') { return; }
+        // Toggle events can combine close and reopen into a later task.
+        const castBulkDisclosure = document.getElementById('series-cast-card');
+        const castBulkObserver = new MutationObserver(dismissClosedCastBulkWork);
+        castBulkObserver.observe(castBulkDisclosure, {attributeFilter: ['open'], attributeOldValue: true});
+
+        function dismissClosedCastBulkWork(records = castBulkObserver.takeRecords()) {
+            // Each record gives the state before the change. The next record
+            // (or the disclosure itself) tells us whether the attribute disappeared.
+            const closed = records.some((record, index) => {
+                const next = records[index + 1];
+                return record.oldValue !== null && (next ? next.oldValue === null : !castBulkDisclosure.open);
+            });
+            if (!closed) { return; }
             const submit = document.getElementById('btn-cast-apply-bulk-submit');
             if ((!submit || submit.disabled) && document.getElementById('cast-panel')?.querySelector('[data-cast-bulk-match]')) {
                 renderCastMembers();
             }
-        });
+        }
 
         // Render a saved-scripts checkbox picker into #cast-panel
         async function openCastApplyBulk() {
@@ -8939,24 +8948,30 @@
             if (!cast) { return; }
             const script_names = Array.from(document.querySelectorAll('.cast-bulk-check:checked')).map(cb => cb.dataset.name);
             if (!script_names.length) { setCastStatus(escapeHtml(t('voice.cast.select-book', 'Select at least one book.')), true); return; }
+            // A previous close must be handled before this match takes the panel.
+            dismissClosedCastBulkWork();
             const panel = document.getElementById('cast-panel');
             const request = (window._castBulkMatchRequest || 0) + 1;
             window._castBulkMatchRequest = request;
-            const isCurrent = () => request === window._castBulkMatchRequest && cast === window._selectedCast
-                && document.getElementById('series-cast-card')?.open && panel === document.getElementById('cast-panel')
-                && !!panel.querySelector('[data-cast-bulk-match]');
+            const checkCurrentReview = () => {
+                // A reply can resume before the observer callback.
+                dismissClosedCastBulkWork();
+                return request === window._castBulkMatchRequest && cast === window._selectedCast
+                    && document.getElementById('series-cast-card')?.open && panel === document.getElementById('cast-panel')
+                    && !!panel.querySelector('[data-cast-bulk-match]');
+            };
             panel.innerHTML = '<div data-cast-bulk-match class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
             let res;
             try {
                 res = await API.post('/api/voice_library/match_bulk', { name: cast, script_names });
             } catch (e) {
-                if (!isCurrent()) { return; }
+                if (!checkCurrentReview()) { return; }
                 setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_match_failed', 'Matching cast voices to saved books failed'), e, t('safety.voice.cast_bulk_match_recovery', 'Check the selected cast and saved books, then reopen the matching step.'))), true);
                 renderCastMembers();
                 return;
             }
 
-            if (!isCurrent()) { return; }
+            if (!checkCurrentReview()) { return; }
             const pool = _getCastMatchPool();
             const anyMatch = res.proposals.some(p => p.match);
             const rows = _renderCastMatchRows(res.proposals, pool);
@@ -8977,12 +8992,12 @@
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
                     </div>
                 </div>`;
-            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(script_names, cast, isCurrent);
+            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(script_names, cast, checkCurrentReview);
         }
 
         let castApplyBulkPending = false;
-        async function submitCastApplyBulk(script_names, cast, isCurrent) {
-            if (castApplyBulkPending || !isCurrent()) { return; }
+        async function submitCastApplyBulk(script_names, cast, checkCurrentReview) {
+            if (castApplyBulkPending || !checkCurrentReview()) { return; }
             const mapping = _collectCastApplyMapping();
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
             const panel = document.getElementById('cast-panel');
@@ -8992,7 +9007,7 @@
             if (button) { button.disabled = true; }
             try {
                 const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names] });
-                if (!isCurrent()) { return; }
+                if (!checkCurrentReview()) { return; }
                 const successful = res.results.filter(row => !row.error);
                 const failed = res.results.length - successful.length;
                 const failedText = failed ? t('voice.cast.bulk-summary-failed', '; {count} failed', {count: failed}) : '';
@@ -9017,7 +9032,7 @@
                 setCastStatus(`${failed || !successful.length ? '' : '<i class="fas fa-check text-success me-1"></i>'}${escapeHtml(summary)}`,
                     failed > 0 || successful.length === 0);
             } catch (e) {
-                if (!isCurrent()) { return; }
+                if (!checkCurrentReview()) { return; }
                 setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_failed', 'Applying cast to saved books failed'), e, t('safety.voice.cast_bulk_recovery', 'Review the selected saved books and their voice assignments before applying again; some books may already have been updated.'))), true);
             } finally {
                 castApplyBulkPending = false;

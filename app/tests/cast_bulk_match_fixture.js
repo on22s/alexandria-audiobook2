@@ -9,8 +9,36 @@ const handlers = source.slice(source.indexOf('// --- Series Cast:'), source.inde
 
 function setup() {
     const requests = [];
-    const card = new EventTarget();
-    card.open = true;
+    let open = true;
+    let observer;
+    let records = [];
+    class MutationObserver {
+        constructor(callback) { this.callback = callback; }
+        observe(target, options) {
+            assert.equal(target, card);
+            assert.deepEqual(Array.from(options.attributeFilter), ['open']);
+            assert.equal(options.attributeOldValue, true);
+            observer = this;
+        }
+        takeRecords() {
+            const pending = records;
+            records = [];
+            return pending;
+        }
+    }
+    class Disclosure extends EventTarget {
+        get open() { return open; }
+        set open(value) {
+            if (observer && (open || value)) {
+                if (!records.length) {
+                    queueMicrotask(() => observer.callback(observer.takeRecords()));
+                }
+                records.push({oldValue: open ? '' : null});
+            }
+            open = value;
+        }
+    }
+    const card = new Disclosure();
     const select = {value: 'CastA'};
     const status = {innerHTML: ''};
     let book, button;
@@ -40,17 +68,20 @@ function setup() {
         },
     };
     const ui = {
-        document, CSS: {escape: String}, escapeHtml: String, clearVoiceSuggestions() {},
+        document, MutationObserver, CSS: {escape: String}, escapeHtml: String, clearVoiceSuggestions() {},
         currentBookFilename: 'Current', _voiceSaveSnapshot: {book_token: 'token'},
         t: (key, text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
         getActionErrorMessage: (title, error) => title + error.message,
-        API: {post: (path, body) => new Promise((resolve, reject) => {
+        API: {post: (path, body) => new RequestPromise((resolve, reject) => {
             requests.push({path, body: JSON.parse(JSON.stringify(body)), resolve, reject});
         })},
     };
     ui.window = ui;
     ui._selectedCast = select.value;
-    vm.runInNewContext(handlers, ui);
+    // A host Promise adds a cross-realm await step and lets the observer
+    // run first even when the API reply was queued before the close.
+    const RequestPromise = vm.runInContext('Promise', vm.createContext(ui));
+    vm.runInContext(handlers, ui);
     ui._voiceLibrary.casts = ['CastA', 'CastB'].map(name => ({name, members: [{name, key: name + 'Voice'}]}));
     ui._loadScriptList = async () => {};
     function change(name) {
@@ -111,8 +142,7 @@ for (const stale of ['OldHero', null]) {
             f => { f.card.open = false; },
             f => { f.ui.document.getElementById = () => null; },
             f => { f.elements['cast-panel'] = {innerHTML: ''}; },
-            f => { f.card.open = false; f.card.dispatchEvent(new Event('toggle')); f.card.open = true; },
-            f => f.card.dispatchEvent(Object.assign(new Event('toggle'), {oldState: 'open', newState: 'open'})),
+            f => { f.card.open = false; f.card.open = true; },
         ]) {
             const f = setup();
             const old = f.match('First');
@@ -222,18 +252,97 @@ test('collapsing preserves an idle review but dismisses an in-flight apply', asy
     const f = setup();
     await settle(f.match('First'), 'Hero');
     const review = f.snapshot();
-    function collapse() {
+    async function collapse() {
         f.card.open = false;
-        f.card.dispatchEvent(new Event('toggle'));
         f.card.open = true;
+        await Promise.resolve();
     }
-    collapse();
+    await collapse();
     assert.deepEqual(f.snapshot(), review);
     const done = f.submit();
-    collapse();
+    await collapse();
     const closed = f.snapshot();
     assert.match(closed[0], /Cast members/);
     f.requests[1].resolve({results: [{name: 'First', count: 1}]});
     await done;
+    assert.deepEqual(f.snapshot(), closed);
+});
+
+for (const outcome of ['success', 'failure']) {
+    test(`match ${outcome} queued before close cannot render after an immediate reopen`, async () => {
+        const f = setup();
+        const request = f.match('Before close');
+        const done = settle(request, outcome === 'success' ? 'Dismissed' : null);
+        f.card.open = false;
+        f.card.open = true;
+        await done;
+        const [panel, status, button] = f.snapshot();
+        assert.match(panel, /Cast members/);
+        assert.equal(status, '');
+        assert.equal(button, null);
+    });
+
+    test(`apply ${outcome} queued before close cannot render after an immediate reopen`, async () => {
+        const f = setup();
+        await settle(f.match('Before close'), 'Hero');
+        const done = f.submit();
+        if (outcome === 'success') { f.requests[1].resolve({results: [{name: 'Before close', count: 1}]}); }
+        else { f.requests[1].reject(Error('dismissed apply')); }
+        f.card.open = false;
+        f.card.open = true;
+        await done;
+        const [panel, status, button] = f.snapshot();
+        assert.match(panel, /Cast members/);
+        assert.equal(status, '');
+        assert.equal(button, null);
+    });
+}
+
+test('writing the open attribute again does not dismiss a pending match', async () => {
+    const f = setup();
+    const current = f.match('First');
+    f.card.open = true;
+    f.card.open = true;
+    await settle(current, 'Kept');
+    assert.match(f.snapshot()[0], /Kept/);
+});
+
+test('a close queued before a new match does not dismiss the new match', async () => {
+    const f = setup();
+    const old = f.match('Before close');
+    f.card.open = false;
+    f.card.open = true;
+    const current = f.match('After close');
+    await Promise.resolve();
+    f.card.dispatchEvent(Object.assign(new Event('toggle'), {oldState: 'open', newState: 'open'}));
+    await settle(old, 'Dismissed');
+    await settle(current, 'Kept');
+    assert.match(f.snapshot()[0], /Kept/);
+});
+
+test('a closed idle review cannot submit until it reopens', async () => {
+    const f = setup();
+    await settle(f.match('First'), 'Hero');
+    f.card.open = false;
+    const hidden = f.submit();
+    assert.equal(f.requests.length, 1);
+    await hidden;
+    f.card.open = true;
+    const done = f.submit();
+    assert.equal(f.requests.length, 2);
+    f.requests[1].resolve({results: [{name: 'First', count: 1}]});
+    await done;
+    assert.match(f.snapshot()[0], /Applied to 1 book/);
+});
+
+test('a close delivered on its own dismisses the pending match before reopening', async () => {
+    const f = setup();
+    const old = f.match('First');
+    f.card.open = false;
+    await Promise.resolve();
+    const closed = f.snapshot();
+    assert.match(closed[0], /Cast members/);
+    f.card.open = true;
+    await settle(old, 'Dismissed');
     assert.deepEqual(f.snapshot(), closed);
 });

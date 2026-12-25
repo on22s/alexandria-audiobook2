@@ -26,7 +26,7 @@ for(const [results,expected,isError] of [
     def test_bulk_match_reviews_saved_books_without_current_book_context(self):
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),panel={innerHTML:'',querySelector:()=>panel},button={},posts=[];
-const c={window:{_selectedCast:'series'},document:{getElementById:id=>id==='cast-panel'?panel:id==='series-cast-card'?{open:true}:button,
+const c={dismissClosedCastBulkWork(){},window:{_selectedCast:'series'},document:{getElementById:id=>id==='cast-panel'?panel:id==='series-cast-card'?{open:true}:button,
 querySelectorAll:()=>[{dataset:{name:'one'}},{dataset:{name:'two'}}]},API:{post:async(path,body)=>{posts.push({path,body});return{book_count:2,proposals:[{character:'Hero',match:{key:'hero'}}]};}},
 _getCastMatchPool:()=>[],_renderCastMatchRows:rows=>rows.map(row=>row.character).join(','),escapeHtml:String,
 submitCastApplyBulk:(names,cast)=>posts.push({names,cast}),setCastStatus(){throw Error('unexpected status');}};
