@@ -23,16 +23,22 @@ exact (``assertEqual`` on full request/auth logs), never relaxed with
 ``>=`` or "retries may repeat": a correct client issues each request once
 (F1), so any duplicate means the test fails.
 """
+import ipaddress
 import socket
 import struct
+import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-import tempfile
 from unittest import mock
+from urllib.parse import urlsplit
+
+from hypothesis import example, given, strategies as st
 
 import calibre_opds as opds
+from tests import hypothesis_profile
 from tests.test_support import HANG_SECONDS
 
 EPUB_BYTES = b"PK\x03\x04" + b"synthetic-epub-payload" * 64
@@ -710,6 +716,95 @@ class PolicyAndUrlTests(unittest.TestCase):
     def test_auth_repr_redacted(self):
         self.assertNotIn(AUTH_PASS, repr(opds.OpdsAuth(AUTH_USER, AUTH_PASS)))
 
+    def test_malformed_urls_and_ports_raise_opds_error(self):
+        malformed = (
+            "http://example.com:99999/feed",
+            "http://example.com:65536/feed",
+            "http://example.com:abc/feed",
+            "http://example.com:-1/feed",
+            "http://example.com:+80/feed",
+            "http://example.com:80:80/feed",
+            "http://example.com:0/feed",
+            "http://example.com:00/feed",
+            "http://[::1]:0/feed",
+            "http://[::1]:99999/feed",
+            "http://[",
+            "http://]",
+            "http://[::1",
+            "http://::1]/feed",
+            "http://[not-ipv6]:8000/feed",
+            "http://[127.0.0.1]:8000/feed",
+            "http://[]/feed",
+            "http://[::1]extra/feed",
+            None,
+            b"http://example.com/feed",
+        )
+        for bad in malformed:
+            with self.subTest(fn="_origin", url=bad):
+                with self.assertRaises(opds.OpdsError):
+                    opds._origin(bad)
+            with self.subTest(fn="_validate_url", url=bad):
+                with self.assertRaises(opds.OpdsError):
+                    opds._validate_url(bad)
+
+        with self.assertRaises(opds.OpdsError) as port_ctx:
+            opds._origin("http://example.com:secret_pw/feed")
+        self.assertNotIn("secret_pw", str(port_ctx.exception))
+        with self.assertRaises(opds.OpdsError) as host_ctx:
+            opds._validate_url("http://[secret_host]/feed")
+        self.assertNotIn("secret_host", str(host_ctx.exception))
+
+        for bad_href in ("http://[", "//[", "http://example.com:0/next", "http://example.com:99999/next"):
+            with self.subTest(fn="resolve_link", href=bad_href):
+                with self.assertRaises(opds.OpdsError):
+                    opds.resolve_link("http://localhost/opds", bad_href)
+
+        feed = opds.parse_feed(
+            feed_xml("F", [], '<link href="http://[" rel="next"/>'),
+            "http://localhost/opds",
+        )
+        self.assertIsNone(feed.next_link)
+
+        with self.assertRaises(opds.OpdsError):
+            opds.DestinationPolicy(frozenset({"http://example.com:99999"}))
+        with self.assertRaises(opds.OpdsError):
+            opds.DestinationPolicy(allowed_exact_urls=frozenset({"http://example.com:0/feed"}))
+
+    def test_ipv6_brackets_preserved_and_valid_urls_accepted(self):
+        self.assertEqual(opds._origin("http://[::1]:8000/feed"), "http://[::1]:8000")
+        self.assertEqual(opds._origin("https://[::1]/feed"), "https://[::1]")
+        self.assertEqual(opds._origin("http://[2001:DB8::1]:8080/opds"), "http://[2001:db8::1]:8080")
+        self.assertEqual(opds._origin("http://[::ffff:192.0.2.128]:8080/opds"),
+                         "http://[::ffff:192.0.2.128]:8080")
+        self.assertEqual(opds.safe_url("http://[::1]:8000/feed"), "http://[::1]/feed")
+        self.assertEqual(opds.safe_url("https://[::1]/feed?token=secret&ok=1"),
+                         "https://[::1]/feed?token=%3Credacted%3E&ok=1")
+        self.assertEqual(opds.safe_url("http://[2001:DB8::1]:8080/opds"), "http://[2001:db8::1]/opds")
+        self.assertEqual(opds.safe_url("http://["), "<unparseable-url>")
+
+        pol = opds.DestinationPolicy(frozenset({"http://[::1]:8000"}))
+        self.assertEqual(pol.allowed_origins, frozenset({"http://[::1]:8000"}))
+        self.assertFalse(pol.requires_review("http://[::1]:8000/opds", "http://127.0.0.1:8000"))
+        self.assertFalse(pol.requires_review("http://[::1]:8000/opds", "http://[::1]:8000"))
+        self.assertTrue(pol.requires_review("http://[::1]:9000/opds", "http://[::1]:8000"))
+
+        # Valid HTTP/HTTPS hostnames, IPv4, and IPv6 with and without ports stay accepted.
+        self.assertEqual(opds._origin("http://example.com/feed"), "http://example.com")
+        self.assertEqual(opds._origin("https://Example.COM:8443/opds?p=1"), "https://example.com:8443")
+        self.assertEqual(opds._origin("http://127.0.0.1:8080/opds"), "http://127.0.0.1:8080")
+        self.assertEqual(opds._origin("https://192.168.1.10/opds"), "https://192.168.1.10")
+        self.assertEqual(opds._origin("http://example.com:1/feed"), "http://example.com:1")
+        self.assertEqual(opds._origin("http://example.com:65535/feed"), "http://example.com:65535")
+        self.assertEqual(opds._validate_url("http://example.com/feed?ok=1#frag"),
+                         "http://example.com/feed?ok=1")
+        self.assertEqual(opds._validate_url("https://127.0.0.1:8080"), "https://127.0.0.1:8080/")
+        self.assertEqual(opds._validate_url("http://[::1]:8000/feed"), "http://[::1]:8000/feed")
+        self.assertEqual(opds._validate_url("https://[::1]/feed"), "https://[::1]/feed")
+        self.assertEqual(opds._validate_url("http://[2001:db8::1]:8080/opds"),
+                         "http://[2001:db8::1]:8080/opds")
+        self.assertEqual(opds.safe_url("http://127.0.0.1:8080/x?token=abc&ok=1"),
+                         "http://127.0.0.1/x?token=%3Credacted%3E&ok=1")
+
 
 
     def test_cross_origin_review_carries_exact_destination_url(self):
@@ -763,6 +858,120 @@ class ParentBoundaryTests(unittest.TestCase):
                 opds.RequestsTransport().get('http://localhost/opds', {}, 1.0)
         conn.close.assert_called_once()
         conn.request.assert_called_once()
+
+
+_ADVERSARIAL_URLS = st.one_of(
+    st.text(alphabet="htps:/[].0123456789abcdefABCDEF:@?=&-_%+", max_size=40),
+    st.builds(
+        lambda scheme, host, port, path: f"{scheme}://{host}{port}{path}",
+        st.sampled_from(("http", "https", "ftp", "")),
+        st.sampled_from((
+            "example.com", "127.0.0.1", "[::1]", "[2001:db8::1]", "[", "]",
+            "[::1", "::1]", "[not-ipv6]", "[127.0.0.1]", "[]", "[::1]x", "::1", "",
+        )),
+        st.sampled_from(("", ":0", ":00", ":1", ":8000", ":65535", ":65536", ":99999", ":abc", ":-1", ":80:80")),
+        st.sampled_from(("", "/", "/feed", "/opds?token=secret&ok=1")),
+    ),
+)
+
+_VALID_HOSTS = st.one_of(
+    st.sampled_from(("localhost", "example.com", "Example.COM", "calibre-lan.local")),
+    st.integers(min_value=0, max_value=2**32 - 1).map(lambda n: str(ipaddress.IPv4Address(n))),
+    st.integers(min_value=0, max_value=2**128 - 1).map(lambda n: str(ipaddress.IPv6Address(n))),
+)
+
+
+class UrlPropertyTests(unittest.TestCase):
+    def test_properties_use_shared_profile(self):
+        found = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(found)
+        for name, configured in found.items():
+            self.assertIs(configured, hypothesis_profile.ACTIVE_SETTINGS, msg=name)
+
+    @given(url=_ADVERSARIAL_URLS)
+    @example(url="http://example.com:99999/feed")
+    @example(url="http://example.com:abc/feed")
+    @example(url="http://example.com:0/feed")
+    @example(url="http://[")
+    @example(url="http://[::1]:8000/feed")
+    @example(url="http://[::1]:0/feed")
+    def test_property_url_helpers_never_leak_value_error_and_preserve_ipv6(self, url):
+        try:
+            origin = opds._origin(url)
+        except opds.OpdsError:
+            origin = None
+        if origin is not None:
+            src_parts = urlsplit(url)
+            parsed = urlsplit(origin)
+            self.assertIn(parsed.scheme, ("http", "https"))
+            self.assertEqual(parsed.hostname, src_parts.hostname)
+            self.assertTrue(parsed.hostname)
+            self.assertEqual(parsed.port, src_parts.port)
+            self.assertTrue(parsed.port is None or 1 <= parsed.port <= 65535)
+            if ":" in parsed.hostname:
+                self.assertIn(f"[{parsed.hostname}]", origin)
+            self.assertEqual(opds._origin(origin), origin)
+
+        try:
+            validated = opds._validate_url(url)
+        except opds.OpdsError:
+            validated = None
+        if validated is not None:
+            parsed = urlsplit(validated)
+            self.assertIn(parsed.scheme, ("http", "https"))
+            self.assertTrue(parsed.hostname)
+            self.assertTrue(parsed.port is None or 1 <= parsed.port <= 65535)
+            self.assertEqual(opds._validate_url(validated), validated)
+            reparsed_origin = opds._origin(validated)
+            self.assertTrue(urlsplit(reparsed_origin).hostname)
+
+        safe = opds.safe_url(url)
+        self.assertIsInstance(safe, str)
+        try:
+            src_parts = urlsplit(url)
+        except ValueError:
+            src_parts = None
+        if src_parts is not None and src_parts.hostname and ":" in src_parts.hostname:
+            safe_parts = urlsplit(safe)
+            self.assertEqual(safe_parts.hostname, src_parts.hostname)
+            self.assertIn(f"[{src_parts.hostname}]", safe)
+
+        try:
+            opds.resolve_link("http://localhost/opds", url)
+        except opds.OpdsError:
+            pass
+
+    @given(
+        scheme=st.sampled_from(("http", "https")),
+        host=_VALID_HOSTS,
+        port=st.one_of(st.none(), st.integers(min_value=1, max_value=65535)),
+        path=st.sampled_from(("", "/", "/feed", "/opds/p1")),
+    )
+    @example(scheme="http", host="::1", port=8000, path="/feed")
+    @example(scheme="https", host="::1", port=None, path="/feed")
+    @example(scheme="http", host="2001:db8::1", port=8080, path="/opds")
+    @example(scheme="http", host="127.0.0.1", port=8080, path="/opds")
+    @example(scheme="https", host="Example.COM", port=None, path="/feed")
+    def test_property_valid_hosts_and_ports_round_trip(self, scheme, host, port, path):
+        bracketed = f"[{host}]" if ":" in host else host
+        netloc = f"{bracketed}:{port}" if port is not None else bracketed
+        url = f"{scheme}://{netloc}{path}"
+
+        expected_host = f"[{host.lower()}]" if ":" in host else host.lower()
+        expected_origin = f"{scheme}://{expected_host}:{port}" if port is not None else f"{scheme}://{expected_host}"
+
+        origin = opds._origin(url)
+        self.assertEqual(origin, expected_origin)
+        origin_parts = urlsplit(origin)
+        self.assertEqual(origin_parts.hostname, host.lower())
+        self.assertEqual(origin_parts.port, port)
+
+        validated = opds._validate_url(url)
+        self.assertEqual(validated, f"{scheme}://{netloc}{path or '/'}")
+
+        safe = opds.safe_url(url)
+        self.assertEqual(safe, f"{scheme}://{expected_host}{path}")
+        self.assertEqual(urlsplit(safe).hostname, host.lower())
 
 
 if __name__ == "__main__":

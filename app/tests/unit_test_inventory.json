@@ -3186,6 +3186,8 @@
     , "tests.test_calibre_opds.PolicyAndUrlTests.test_auth_repr_redacted"
     , "tests.test_calibre_opds.PolicyAndUrlTests.test_credentials_and_secret_queries_refused"
     , "tests.test_calibre_opds.PolicyAndUrlTests.test_cross_origin_review_carries_exact_destination_url"
+    , "tests.test_calibre_opds.PolicyAndUrlTests.test_ipv6_brackets_preserved_and_valid_urls_accepted"
+    , "tests.test_calibre_opds.PolicyAndUrlTests.test_malformed_urls_and_ports_raise_opds_error"
     , "tests.test_calibre_opds.PolicyAndUrlTests.test_policy_has_no_wildcard_or_allow_all"
     , "tests.test_calibre_opds.ReadCapTests.test_fetch_feed_cancel_before_any_request"
     , "tests.test_calibre_opds.ReadCapTests.test_read_capped_stops_at_first_over_cap_chunk"
@@ -3194,6 +3196,9 @@
     , "tests.test_calibre_opds.RedirectAndAuthTests.test_cross_origin_redirect_requires_review_before_fetch"
     , "tests.test_calibre_opds.RedirectAndAuthTests.test_explicitly_allowed_cross_origin_gets_no_credentials"
     , "tests.test_calibre_opds.RedirectAndAuthTests.test_same_origin_redirect_followed_and_auth_scoped"
+    , "tests.test_calibre_opds.UrlPropertyTests.test_properties_use_shared_profile"
+    , "tests.test_calibre_opds.UrlPropertyTests.test_property_url_helpers_never_leak_value_error_and_preserve_ipv6"
+    , "tests.test_calibre_opds.UrlPropertyTests.test_property_valid_hosts_and_ports_round_trip"
   ]
   , "test_calibre_routes": [
     "tests.test_calibre_routes.ConfigRouteTests.test_config_roundtrip_and_anonymous"
