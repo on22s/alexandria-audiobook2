@@ -6896,6 +6896,12 @@
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_runs_todays_cards_and_a_setting_chooses_the_one_for_older_cards"
   ]
+  , "test_docs_wiki_accuracy": [
+    "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_api_reference_voice_design_save_examples_use_basename_and_save"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_training_guide_default_language_matches_ui_and_router"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_voice_types_custom_voice_model_id_matches_tts_engine"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_windows_readiness_portability_uses_placeholder_user_path"
+  ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
     , "tests.test_docx_admission.DocxAdmissionTests.test_ordinary_text_is_not_docx"

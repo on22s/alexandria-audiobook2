@@ -179,7 +179,7 @@ curl -X POST http://127.0.0.1:4200/api/voice_design/preview \
 # プレビューをデザインした声として保存
 curl -X POST http://127.0.0.1:4200/api/voice_design/save \
   -H "Content-Type: application/json" \
-  -d '{"name": "warm_narrator", "description": "A warm, deep male voice", "sample_text": "Hello.", "preview_file": "designed_voices/previews/preview_123.wav"}'
+  -d '{"name": "warm_narrator", "description": "A warm, deep male voice", "sample_text": "Hello.", "preview_file": "preview_123.wav"}'
 
 curl http://127.0.0.1:4200/api/voice_design/list
 curl -X DELETE http://127.0.0.1:4200/api/voice_design/<voice_id>
