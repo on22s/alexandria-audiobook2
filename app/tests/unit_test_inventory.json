@@ -1673,6 +1673,8 @@
     , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_manifest_committed_before_cleanup_failure_retries_once_without_duplicate_row"
     , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_retry_registers_completed_adapter_without_retraining_and_preserves_concurrent_row"
     , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_structurally_valid_changed_weights_and_matching_metadata_still_refuse_frozen_receipt"
+    , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_the_log_keeps_every_word_about_an_unowned_registration"
+    , "tests.test_batch_registration_recovery.BatchRegistrationRecoveryTests.test_the_path_rule_leaves_every_fixed_batch_message_whole"
   ]
   , "test_batch_replace_metadata": [
     "tests.test_batch_replace_metadata.BatchReplacementTests.test_active_cli_backs_up_only_on_explicit_request"
@@ -4546,6 +4548,11 @@
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_failing_tests_subtests_and_first_error_line_are_found"
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_text_after_a_block_never_becomes_a_failure_s_cause"
     , "tests.test_ci_triage_skill.JobFailureParsingTests.test_timestamp_and_job_prefix_are_removed_before_matching"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_a_skipped_job_is_no_open_check_and_a_missing_required_check_is"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_a_workflow_that_failed_before_its_first_job_is_read_too"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_an_unreadable_answer_is_an_error_without_credentials"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_failed_jobs_are_listed_when_github_names_no_required_check"
+    , "tests.test_ci_triage_skill.PullRequestChecksTests.test_only_the_newest_run_of_each_check_counts"
   ]
   , "test_cjk_chunk_limit": [
     "tests.test_cjk_chunk_limit.GetChunkCharLimitTests.test_chinese_text_reduces_limit"
@@ -10670,6 +10677,7 @@
   , "test_index_refresh_output": [
     "tests.test_index_refresh_output.IndexRefreshOutputTests.test_large_native_streams_keep_failure_tail_without_output_sized_memory"
     , "tests.test_index_refresh_output.IndexRefreshOutputTests.test_launch_failure_closes_both_temporary_streams_and_propagates"
+    , "tests.test_index_refresh_output.IndexRefreshOutputTests.test_output_is_utf8_when_the_locale_is_not"
     , "tests.test_index_refresh_output.IndexRefreshOutputTests.test_small_output_order_newlines_and_check_flag_remain_compatible"
   ]
   , "test_index_refresh_rollback": [
@@ -12586,7 +12594,9 @@
     , "tests.test_line_traits_hook.LineTraitsHookTests.test_kept_answer_preserves_frozen_text_traits_and_unchecked_reason"
   ]
   , "test_linux_termination_grace": [
-    "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_applies_to_term_on_disconnect"
+    "tests.test_linux_termination_grace.ClosedOwnerChannelTest.test_a_command_that_ends_at_its_limit_is_a_timeout"
+    , "tests.test_linux_termination_grace.ClosedOwnerChannelTest.test_only_the_exit_of_a_closing_owner_ends_the_stop"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_applies_to_term_on_disconnect"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_escalates_a_term_ignoring_child"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_invalid_grace_is_refused_before_launch"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_omitted_grace_keeps_cooperative_term"
@@ -15764,6 +15774,12 @@
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_api_errors_and_malformed_pages_are_not_success"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_real_gh_pagination_reads_later_failed_check_and_latest_legacy_statuses"
     , "tests.test_pr_check_completeness.PullRequestCheckCompletenessTests.test_unreadable_runs_are_not_success"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_a_skipped_job_is_fine_unless_main_requires_it"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_a_skipped_workflow_run_does_not_hide_an_older_red_run"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_an_unreadable_list_of_required_checks_refuses"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_every_page_and_every_rule_names_required_checks"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_ready_exactly_when_all_required_checks_passed_and_no_other_check_is_open"
+    , "tests.test_pr_check_completeness.SkippedAndRequiredChecksTests.test_the_refusal_says_what_happened_to_a_required_check"
   ]
   , "test_pr_readiness_worktree": [
     "tests.test_pr_readiness_worktree.PrReadinessWorktreeTests.test_clean_and_ignored_runtime_trees_reach_verifier"
