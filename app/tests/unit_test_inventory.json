@@ -15902,6 +15902,16 @@
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_probe_failure_preserves_errno_and_closes_descriptor"
     , "tests.test_pidfd_compatibility.PidfdCompatibilityTests.test_signal_uses_handle_and_records_verified_identity"
   ]
+  , "test_pinokio_menu_default": [
+    "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_broken_or_incomplete_app_env_does_not_default_to_start"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_fast_paths_skip_python_probe_when_already_ready_or_running"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_fresh_install_without_app_env_defaults_to_install"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_variants_with_working_app_env_keep_start_default"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_real_installed_site_packages_keeps_start_default"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_working_app_env_keeps_start_default_and_repair_second"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_missing_any_required_package_or_broken_import_or_entry_rejects_start_default"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_running_state_menus_are_preserved"
+  ]
   , "test_pip_audit": [
     "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_package_names_and_rejects_noncanonical_names"
     , "tests.test_pip_audit.AuditReviewTests.test_accepts_canonical_pep440_versions_and_requires_exact_match"

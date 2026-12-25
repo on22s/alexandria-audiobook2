@@ -1,5 +1,18 @@
 const fs = require('fs')
 const path = require('path')
+const { execFile } = require('child_process')
+const { promisify } = require('util')
+
+const runFile = promisify(execFile)
+const APP_ENV_READY_TOKEN = "ALEXANDRIA_APP_ENV_OK"
+const APP_ENV_PROBE = [
+  "import fastapi, importlib.util, sys, uvicorn",
+  "required = ('fastapi', 'uvicorn', 'starlette', 'pydantic', 'aiofiles', 'requests', 'openai', 'numpy', 'soundfile', 'pydub')",
+  "if all(importlib.util.find_spec(name) is not None for name in required):",
+  `    print(${JSON.stringify(APP_ENV_READY_TOKEN)})`,
+  "else:",
+  "    sys.exit(1)"
+].join("\n")
 
 module.exports = {
   version: "5.0",
@@ -132,8 +145,28 @@ module.exports = {
 
     // STATE: INSTALLED
     // An update that stops while it builds a new environment leaves app/env as it was.
+    // After any interrupted install, keep Start default when app/env can still start the app (#3809).
+    const canStartApp = async () => {
+      if (!usableFile("app/app.py")) {
+        return false
+      }
+      const envPython = process.platform === "win32" ? "app/env/Scripts/python.exe" : "app/env/bin/python"
+      if (!usableFile(envPython, true)) {
+        return false
+      }
+      try {
+        const { stdout } = await runFile(
+          path.resolve(__dirname, envPython),
+          ["-I", "-B", "-c", APP_ENV_PROBE],
+          { cwd: path.resolve(__dirname, "app"), timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true }
+        )
+        return (stdout || "").split(/\r?\n/).some(line => line.trim() === APP_ENV_READY_TOKEN)
+      } catch (_) {
+        return false
+      }
+    }
     const moving = info.exists("app/.env-next")
-    const ready = bundledWhisper || moving
+    const ready = bundledWhisper || moving || await canStartApp()
     // The Preparer comes last, when the app and its Whisper are complete.
     const preparing = bundledWhisper && info.exists(".preparer_env-next")
     const repair = {
