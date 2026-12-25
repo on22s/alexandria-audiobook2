@@ -19,7 +19,7 @@ import external_tts_design
 import file_access
 from book_state_transaction import get_book_fault_response
 from core import AppError
-from file_access import (DENIED, IN_USE, PATH_TOO_LONG, READ_ONLY, get_data_folder_warning,
+from file_access import (DENIED, IN_USE, PATH_TOO_LONG, READ_ONLY, TakeCopyError, get_data_folder_warning,
                          get_file_problem, get_file_refusal, get_task_failure_text)
 from generation_checkpoint_deltas import GenerationCheckpointDeltas
 from generation_checkpoint_shards import GenerationCheckpointShards
@@ -158,6 +158,10 @@ class Catalogs(unittest.TestCase):
                 refusal = get_file_refusal(OSError())
                 self.assertEqual(catalog[refusal.key].format(**refusal.values), refusal.message)
                 keys.add(refusal.key)
+        for take in ('take-1.wav', None):
+            refusal = get_file_refusal(TakeCopyError(OSError(errno.EIO, 'Input/output error'), take))
+            self.assertEqual(catalog[refusal.key].format(**refusal.values), refusal.message)
+            keys.add(refusal.key)
         self.assertEqual({key for key in catalog if key.startswith('error.file.')}, keys)
 
 

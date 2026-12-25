@@ -539,13 +539,16 @@ def harvest_server(path, messages):
         keywords = {kw.arg: kw.value for kw in node.exc.keywords if kw.arg}
         if (name == "voice_storage.py" and ast.unparse(node.exc.args[1]) == "fault.detail"
                 and "key" in keywords and ast.unparse(keywords["key"]) == "fault.key"):
-            # The timeout response owns both strings. Read its literals without importing the app.
+            # These responses own both strings. Read their literals without importing the app.
             book = path.parent / "book_state_transaction.py"
             constants = {item.targets[0].id: ast.literal_eval(item.value)
                          for item in ast.parse(book.read_text(encoding="utf-8")).body
                          if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
-                         and item.targets[0].id in {"BOOK_STATE_BUSY_KEY", "BOOK_STATE_BUSY_DETAIL"}}
-            _record(messages, constants["BOOK_STATE_BUSY_KEY"], constants["BOOK_STATE_BUSY_DETAIL"], book.name)
+                         and item.targets[0].id in {"BOOK_STATE_BUSY_KEY", "BOOK_STATE_BUSY_DETAIL",
+                                                    "EXPORT_RECORD_KEY", "EXPORT_RECORD_DETAIL",
+                                                    "EXPORT_WAITING_KEY", "EXPORT_WAITING_DETAIL"}}
+            for prefix in ("BOOK_STATE_BUSY", "EXPORT_RECORD", "EXPORT_WAITING"):
+                _record(messages, constants[f"{prefix}_KEY"], constants[f"{prefix}_DETAIL"], book.name)
             continue
         key = _literal_string(keywords.get("key"))
         if not key:

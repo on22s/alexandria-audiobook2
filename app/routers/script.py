@@ -239,8 +239,8 @@ from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
 from utils import atomic_json_write, safe_load_json, secure_filename
-from voice_storage import (raise_book_fault as _raise_script_book_fault, translate_book_storage_errors,
-                           translate_voice_storage_errors)
+from voice_storage import (raise_book_fault as _raise_script_book_fault, raise_book_record_fault,
+                           translate_book_storage_errors, translate_voice_storage_errors)
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -2084,7 +2084,8 @@ def _apply_upload_selection(path, before_publication=None):
         except TimeoutError:
             raise HTTPException(status_code=409, detail=(
                 'Book metadata is busy; retry the selection shortly.')) from None
-        except ValueError:
+        except ValueError as error:
+            raise_book_record_fault(error)
             raise HTTPException(status_code=409, detail=(
                 'Book metadata requires inspection; existing book files were preserved.')) from None
 
@@ -8126,9 +8127,11 @@ def ensure_batch_script_output(job, state):
         # child needs that journal to commit. Recheck the collision as usual.
         with contextlib.ExitStack() as claim:
             if job.get("collision_policy") == "replace":
-                # The task admission lock is nonblocking. Serialize entry only,
-                # so sibling workers can still generate different books together.
+                # Serialize entry only, so sibling workers can still generate different books together.
                 with _batch_destination_lock:
+                    if state.get("cancel"):  # a sibling may have waited up to 10 seconds here (#3912)
+                        yield None
+                        return
                     claim.enter_context(ensure_saved_book_destination_available(candidate))
             # Recover any interrupted saved-book journal before resolving
             # collisions or starting generation, then release the journal so
