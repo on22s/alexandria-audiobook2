@@ -5293,7 +5293,8 @@
     , "tests.test_cpu_asr_scratch.CPUASRScratchTests.test_unsupported_platform_is_explicit_without_filesystem_mutation"
   ]
   , "test_cpu_fixture_lock": [
-    "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_exception_restores_the_callers_inherited_claim_without_borrowing_it"
+    "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_each_test_process_has_its_own_data_folder"
+    , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_exception_restores_the_callers_inherited_claim_without_borrowing_it"
     , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_fixture_lock_marks_env_so_child_tests_keep_it"
     , "tests.test_cpu_fixture_lock.CpuFixtureLockTests.test_private_lease_is_native_and_external_lease_stays_protected"
   ]

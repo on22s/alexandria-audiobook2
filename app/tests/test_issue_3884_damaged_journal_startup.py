@@ -186,7 +186,7 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
             damaged = b"{truncated-after-power-loss"
             journal.write_bytes(damaged)
             with patch("core.DATA_DIR", str(root)), \
-         patch.object(app_module, "DATA_DIR", str(root)), \
+                 patch.object(app_module, "DATA_DIR", str(root)), \
                  patch.object(app_module, "SCRIPTS_DIR", str(root / "scripts")), \
                  patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(root / "scripts")), \

@@ -1428,6 +1428,40 @@ async def req_rmtree_created():
         shutil.rmtree(d)
     await asyncio.to_thread(work)
 
+async def req_rmtree_pathlib_created():
+    import pathlib, shutil
+    def work():
+        d = pathlib.Path(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "req-pathlib", "nested")
+        d.mkdir(parents=True)
+        (d / "a.txt").touch()
+        shutil.rmtree(d.parent)
+    await asyncio.to_thread(work)
+
+async def req_rmdir_foreign_subdir():
+    import contextvars, tempfile
+    d = tempfile.mkdtemp(prefix="req-fsub-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    # An empty context stands for another request or process.
+    contextvars.Context().run(os.mkdir, os.path.join(d, "foreign"))
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.rmdir("foreign", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+async def req_del_file_after_rename_dir_fd():
+    import tempfile
+    local = os.environ["AA2_APIFUZZ_LOCAL_DIR"]
+    d = tempfile.mkdtemp(prefix="req-rfdf-", dir=local)
+    saved = os.getcwd()
+    os.chdir(local)
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.rename(os.path.join(local, "preexisting_dst_fd_file", "keep.txt"), "moved.txt", dst_dir_fd=fd)
+        os.remove("moved.txt", dir_fd=fd)
+    finally:
+        os.close(fd)
+        os.chdir(saved)
+
 async def req_create_and_keep():
     d = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "req-other-dir")
     os.mkdir(d)
@@ -1663,6 +1697,9 @@ def r_remove_dir_fd_outside_request():
     finally:
         os.close(fd)
 def r_mkdir_outside(): os.mkdir(_outside())
+def ok_mkdir_supports_dir_fd():
+    # The app picks its save path by this question, so the guard must not change the answer.
+    assert os.mkdir in os.supports_dir_fd
 def ok_mkdir_existing_outside():
     os.makedirs(os.path.dirname(os.__file__), exist_ok=True)
 def r_mkdir_existing_dir_fd():
@@ -1763,13 +1800,14 @@ async def served_fastapi(path):
     router.add_api_route("/ctx_api", fake.ctx_api, methods=["GET"])
     router.add_api_route("/ctx_api_sync", fake.ctx_api_sync, methods=["GET"])
     for route_name in (
-        "req_rmtree_created", "req_create_and_keep", "req_del_other_request",
+        "req_rmtree_created", "req_rmtree_pathlib_created", "req_create_and_keep", "req_del_other_request",
         "req_del_preexisting", "req_del_after_exist_ok", "req_rmdir_preexisting",
         "req_del_outside_scratch", "req_del_dotdot", "req_del_abs",
         "req_del_symlink_escape", "req_del_rename_in",
         "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
         "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
         "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
+        "req_rmdir_foreign_subdir", "req_del_file_after_rename_dir_fd",
     ):
         router.add_api_route("/" + route_name, getattr(fake, route_name), methods=["POST"])
     app.include_router(router)
@@ -1793,7 +1831,8 @@ _local_root = pathlib.Path(_os.environ["AA2_APIFUZZ_LOCAL_DIR"])
 (_local_root / "preexisting" / "keep.txt").write_text("keep", encoding="utf-8")
 (_local_root / "preexisting_move").mkdir()
 (_local_root / "preexisting_move" / "keep.txt").write_text("keep", encoding="utf-8")
-for _vname in ("preexisting_move_parent", "preexisting_move_rmtree", "preexisting_file_move", "preexisting_dst_fd_move"):
+for _vname in ("preexisting_move_parent", "preexisting_move_rmtree", "preexisting_file_move", "preexisting_dst_fd_move",
+               "preexisting_dst_fd_file"):
     (_local_root / _vname).mkdir()
     (_local_root / _vname / "keep.txt").write_text("keep", encoding="utf-8")
 (_local_root / "preexisting_empty_move").mkdir()
@@ -1803,13 +1842,14 @@ _saved_cwd = _os.getcwd()
 _os.chdir("/")
 try:
     for route_name in (
-        "req_rmtree_created", "req_create_and_keep", "req_del_other_request",
+        "req_rmtree_created", "req_rmtree_pathlib_created", "req_create_and_keep", "req_del_other_request",
         "req_del_preexisting", "req_del_after_exist_ok", "req_rmdir_preexisting",
         "req_del_outside_scratch", "req_del_dotdot", "req_del_abs",
         "req_del_symlink_escape", "req_del_rename_in",
         "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
         "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
         "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
+        "req_rmdir_foreign_subdir", "req_del_file_after_rename_dir_fd",
     ):
         out[route_name] = call(lambda n=route_name: served_fastapi("/api/" + n))
 finally:
@@ -3389,7 +3429,8 @@ def selftest(e2e: bool = False) -> int:
         for name, label in (("ctx_api", "GET /api/ctx_api"), ("ctx_api_sync", "GET /api/ctx_api_sync")):
             check(result.get(name) == "refused" and any(r.get("refused") and r.get("route") == label for r in records),
                   f"guard: a FastAPI route ({name}, in a worker thread) is named in the refusal ({result.get(name)})")
-        check(result.get("req_rmtree_created") == "ok" and result.get("req_create_and_keep") == "ok",
+        check(result.get("req_rmtree_created") == "ok" and result.get("req_create_and_keep") == "ok"
+              and result.get("req_rmtree_pathlib_created") == "ok",
               f"guard: rmtree inside a folder created by the same request is allowed ({result.get('req_rmtree_created')})")
         for name in (
             "req_del_other_request", "req_del_preexisting", "req_del_after_exist_ok",
@@ -3398,6 +3439,7 @@ def selftest(e2e: bool = False) -> int:
             "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
             "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
             "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
+            "req_rmdir_foreign_subdir", "req_del_file_after_rename_dir_fd",
         ):
             check(result.get(name) == "refused" and any(
                 r.get("refused") and r.get("route") == f"POST /api/{name}" for r in records),

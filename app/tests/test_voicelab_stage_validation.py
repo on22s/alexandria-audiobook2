@@ -127,26 +127,29 @@ class VoiceLabStageValidationTests(unittest.TestCase):
                     self.assertIsNot(request, canonical)
                     self.assertEqual(['quality', 'name'], canonical.stages)
                     return [(stage, ['cpu-fixture'], tmp, {}) for stage in canonical.stages]
-                with patch.object(v, '_load_voicelab_config', return_value=cfg), \
-                     patch.object(v, '_voicelab_build_commands', side_effect=commands) as build, \
-                     patch.object(v, 'check_global_gpu_lock') as guard, \
-                     patch.object(v, 'list_adapters_needing_recovery', return_value=[]), \
-                     patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task) as claim:
-                    core.process_state['voicelab']['zips_dir'] = 'old-folder'
-                    response = asyncio.run(v.voicelab_start(request, background))
-                self.assertEqual(['quality', 'name'], response['stages'])
-                self.assertEqual(tmp, core.process_state['voicelab']['zips_dir'])
-                self.assertEqual(tmp, response['zips_dir'])
-                self.assertEqual(before, request.model_dump())
-                build.assert_called_once()
-                guard.assert_called_once_with('voicelab')
-                claim.assert_called_once_with('voicelab')
-                self.assertEqual(1, len(background.tasks))
-                self.assertEqual('voicelab', background.tasks[0].args[0])
-                self.assertTrue(core.is_task_running('voicelab'))
-                self.assertEqual(core._task_claims['voicelab']['id'], background.tasks[0].args[1])
-                worker = background.tasks[0].args[2].args[1]
-                captured = inspect.getclosurevars(worker).nonlocals
-                self.assertEqual(['quality', 'name'], captured['request'].stages)
-                self.assertEqual(['quality', 'name'], [step[0] for step in captured['steps']])
-                self.assertEqual(before, request.model_dump())
+                try:
+                    with patch.object(v, '_load_voicelab_config', return_value=cfg), \
+                         patch.object(v, '_voicelab_build_commands', side_effect=commands) as build, \
+                         patch.object(v, 'check_global_gpu_lock') as guard, \
+                         patch.object(v, 'list_adapters_needing_recovery', return_value=[]), \
+                         patch.object(core, 'claim_gpu_task', wraps=core.claim_gpu_task) as claim:
+                        core.process_state['voicelab']['zips_dir'] = 'old-folder'
+                        response = asyncio.run(v.voicelab_start(request, background))
+                    self.assertEqual(['quality', 'name'], response['stages'])
+                    self.assertEqual(tmp, core.process_state['voicelab']['zips_dir'])
+                    self.assertEqual(tmp, response['zips_dir'])
+                    self.assertEqual(before, request.model_dump())
+                    build.assert_called_once()
+                    guard.assert_called_once_with('voicelab')
+                    claim.assert_called_once_with('voicelab')
+                    self.assertEqual(1, len(background.tasks))
+                    self.assertEqual('voicelab', background.tasks[0].args[0])
+                    self.assertTrue(core.is_task_running('voicelab'))
+                    self.assertEqual(core._task_claims['voicelab']['id'], background.tasks[0].args[1])
+                    worker = background.tasks[0].args[2].args[1]
+                    captured = inspect.getclosurevars(worker).nonlocals
+                    self.assertEqual(['quality', 'name'], captured['request'].stages)
+                    self.assertEqual(['quality', 'name'], [step[0] for step in captured['steps']])
+                    self.assertEqual(before, request.model_dump())
+                finally:
+                    core.release_pending_task_claims()

@@ -576,6 +576,10 @@ def _patch_mkdir() -> None:
     wrapper = _MkdirWrapper()
     functools.update_wrapper(wrapper, orig_mkdir)
     os.mkdir = wrapper  # ty: ignore[invalid-assignment]
+    # The app asks `os.mkdir in os.supports_dir_fd` before it saves through a folder
+    # handle. Without this line it would take a path that no Linux user gets.
+    if orig_mkdir in os.supports_dir_fd:
+        os.supports_dir_fd.add(wrapper)
     pathlib_mod = sys.modules.get("pathlib")
     accessor = getattr(pathlib_mod, "_NormalAccessor", None)
     if accessor is not None and getattr(accessor, "mkdir", None) is orig_mkdir:
