@@ -493,7 +493,7 @@ def get_cast_apply_notes(before, after, cast_voices, applied):
 
     A note says what is on the card. It never says what a line sounds like, because a
     saved book has no line list here."""
-    before = {**before, **{char: get_card_for_new_voice(before, char) for char in applied}}
+    before = {**before, **{char: get_card_for_new_voice(before, char, with_unused_strategy=True) for char in applied}}
     return [note for char in applied for note in (
         *_get_alias_notes(char, before, after),
         *_get_version_notes(char, get_card_with_seeds(char, before.get(char) or {}, get_played_seed(after[char]),
@@ -556,7 +556,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         raise AppError(409, f"The voices that this cast has for {characters} are damaged, so this book was not "
                             "changed. Choose other cast voices for these characters, then apply the cast again.",
                        key="error.voice.cast_member_damaged", values={"characters": characters})
-    current_config = {**current_config, **{char: get_card_for_new_voice(current_config, char) for char in cast_voices}}
+    current_config = {**current_config, **{char: get_card_for_new_voice(current_config, char, with_unused_strategy=True) for char in cast_voices}}
     result_config = {**current_config, **cast_voices}
     for char in sorted(cast_voices):
         # Every new card is there now, so the order of the mapping does not decide which alias stays.
