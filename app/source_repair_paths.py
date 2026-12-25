@@ -86,31 +86,36 @@ def _create_output_backup(destination):
         prior_fd = os.open(destination, flags)
     except FileNotFoundError:
         return None
+    prior = None
     backup = None
     try:
-        with os.fdopen(prior_fd, "rb") as prior:
-            prior_fd = None
-            info = os.fstat(prior.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError(f"Refusing to target non-regular file: {destination.name}")
-            with tempfile.NamedTemporaryFile(
-                "wb",
-                dir=destination.parent,
-                prefix=_BACKUP_PREFIX,
-                suffix=_TEMP_SUFFIX,
-                delete=False,
-            ) as stream:
-                backup = Path(stream.name)
-                shutil.copyfileobj(prior, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
+        prior = os.fdopen(prior_fd, "rb")
+        info = os.fstat(prior.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"Refusing to target non-regular file: {destination.name}")
+        with tempfile.NamedTemporaryFile(
+            "wb",
+            dir=destination.parent,
+            prefix=_BACKUP_PREFIX,
+            suffix=_TEMP_SUFFIX,
+            delete=False,
+        ) as stream:
+            backup = Path(stream.name)
+            shutil.copyfileobj(prior, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        prior.close()
         _sync_parent_directory(backup)
         created = backup
         backup = None
         return created
     finally:
-        if prior_fd is not None:
-            os.close(prior_fd)
+        if prior is not None:
+            with contextlib.suppress(OSError):
+                prior.close()
+        else:
+            with contextlib.suppress(OSError):
+                os.close(prior_fd)
         if backup is not None:
             with contextlib.suppress(OSError):
                 backup.unlink(missing_ok=True)

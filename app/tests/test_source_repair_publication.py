@@ -607,6 +607,28 @@ class SourceRepairDurabilityTests(unittest.TestCase):
                 self.assertIn(opened[0], closed)
                 self.assertEqual([], list(root.glob('.*.tmp')))
 
+            with self.subTest(case='backup_interrupt_after_fdopen_closes_once_without_ebadf'):
+                real_close = os.close
+                real_fdopen = os.fdopen
+                direct_closes = []
+                opened_streams = []
+                def track_direct_close(fd):
+                    direct_closes.append(fd)
+                    return real_close(fd)
+                def track_fdopen(fd, *args, **kwargs):
+                    handle = real_fdopen(fd, *args, **kwargs)
+                    opened_streams.append(handle)
+                    return handle
+                with patch.object(os, 'close', side_effect=track_direct_close), \
+                     patch.object(os, 'fdopen', side_effect=track_fdopen), \
+                     patch.object(os, 'fstat', side_effect=KeyboardInterrupt()), \
+                     self.assertRaises(KeyboardInterrupt):
+                    sr._create_output_backup(destination)
+                self.assertEqual([], direct_closes)
+                self.assertEqual(1, len(opened_streams))
+                self.assertTrue(opened_streams[0].closed)
+                self.assertEqual([], list(root.glob('.*.tmp')))
+
             with self.subTest(case='backup_finally_unlink_error_does_not_mask_output_write_error'):
                 real_save = sr.save_repair_text
                 real_unlink = Path.unlink
