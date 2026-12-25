@@ -1,0 +1,165 @@
+"""Hypothesis property tests for the multilingual cast/speaker group guard (#3588).
+
+Kept in a sibling ``test_property_*.py`` module so bare-Python CI shards without
+Hypothesis never import Hypothesis from standard unit test modules.
+"""
+
+import json
+import sys
+import unicodedata
+import unittest
+from pathlib import Path
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
+import cast_list
+import speaker_identity
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "faker_names.json"
+FAKER_NAMES = sorted({
+    name
+    for pool in json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))["names"].values()
+    for name in pool
+})
+
+CJK_SINGLE_NAMES = (
+    "林黛玉", "张三", "李四", "王熙凤", "诸葛亮", "郑和", "老和尚", "王和平",
+    "二哥", "二小姐", "田中太郎", "田中花子", "太郎", "花子", "白石しのぶ",
+    "さくら", "そら", "あきら", "佐藤ともこ", "田中和子", "伊達", "友達", "群衆の男",
+    "ノラ・ベルク", "ジョン・スミス",
+)
+
+EU_SINGLE_NAMES = (
+    "Le Comte", "L'Abbé", "La vieille femme", "Monsieur Morrel", "Le capitaine des gardes",
+    "die alte Frau", "der Hauptmann", "der Schmied", "der Wächter", "das Mädchen",
+    "der Hauptmann der Soldaten", "Frau Keller", "don Diego", "el Capitán", "el policía",
+    "el capitán de los soldados", "Анна Петровна", "господин Крылов", "человек в толпе",
+    "Les Brown", "Les Jones", "John Y. Smith", "ALICE", "BOB",
+)
+
+SINGLE_NAMES_ST = st.sampled_from(tuple(dict.fromkeys((*CJK_SINGLE_NAMES, *EU_SINGLE_NAMES, *FAKER_NAMES))))
+
+MULTILINGUAL_GROUPS_ST = st.sampled_from((
+    "众人", "村民们", "两兄弟", "一家人", "张三和李四", "张三／李四", "张三＆李四",
+    "张三＋李四", "张三、李四", "两个村民", "一群村民", "村里的村民们",
+    "みんな", "村人たち", "衛兵たち", "村人ら", "彼ら", "二人", "二人の男",
+    "太郎と花子", "太郎・花子", "太郎、花子", "太郎／花子", "太郎＆花子",
+    "les gardes", "les soldats", "les villageois", "la foule", "Alice et Bob",
+    "die Soldaten", "die Wachen", "die Männer", "die Wächter", "Hans und Gretel",
+    "los soldados", "las mujeres", "la multitud", "Juan y María",
+    "толпа", "солдаты", "стражники", "близнецы", "Иван и Мария",
+))
+
+ALWAYS_SEPARATORS_ST = st.sampled_from(("/", "&", "+", "／", "＆", "＋", "、"))
+KANJI_NAMES_ST = st.sampled_from(("张三", "李四", "王五", "林黛玉", "太郎", "花子", "田中太郎", "佐藤花子"))
+KATAKANA_PART_ST = st.sampled_from(("ノラ", "ベルク", "ジョン", "スミス", "アリス", "ボブ", "メアリー", "ホームズ"))
+
+
+class MultilingualCastGroupPropertyTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        """Every property test in this module stays on the shared CI profile."""
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual(5, len(configured), sorted(configured))
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(
+        group=MULTILINGUAL_GROUPS_ST,
+        pair=st.lists(st.sampled_from(CJK_SINGLE_NAMES + EU_SINGLE_NAMES), min_size=2, max_size=2, unique=True),
+        pad=st.sampled_from(("", " ", "  ", "\t")),
+        use_nfd=st.booleans(),
+        use_shy=st.booleans(),
+    )
+    @example(group="众人", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="村民们", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="两兄弟", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="一家人", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="张三和李四", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="张三／李四", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="张三＆李四", pair=["张三", "李四"], pad="", use_nfd=False, use_shy=False)
+    @example(group="みんな", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="村人たち", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="二人", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="太郎と花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="太郎・花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="太郎、花子", pair=["太郎", "花子"], pad="", use_nfd=False, use_shy=False)
+    @example(group="les gardes", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
+    @example(group="die Soldaten", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
+    @example(group="los soldados", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
+    @example(group="толпа", pair=["ALICE", "BOB"], pad="", use_nfd=False, use_shy=False)
+    def test_multilingual_groups_always_flagged_and_block_merges(self, group, pair, pad, use_nfd, use_shy):
+        variant = unicodedata.normalize("NFD", group) if use_nfd else group
+        if use_shy:
+            variant = "\u00ad" + variant + "\u2060"
+        variant = f"{pad}{variant}{pad}"
+        self.assertIs(True, speaker_identity.is_group_speaker_label(variant), variant)
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label(variant), variant)
+        self.assertIs(False, speaker_identity.is_speaker_merge_allowed(variant, pair[0]), (variant, pair[0]))
+        self.assertIs(False, speaker_identity.is_speaker_merge_allowed(pair[0], variant), (pair[0], variant))
+        merged, dropped, _ = cast_list.merge_cast_window([], [{"name": variant, "aliases": pair}])
+        self.assertEqual([], merged[0]["aliases"], (variant, merged))
+        self.assertEqual(len(pair), len(dropped), (variant, dropped))
+
+    @given(
+        name=SINGLE_NAMES_ST,
+        pad=st.sampled_from(("", " ", "  ")),
+        use_nfd=st.booleans(),
+        use_shy=st.booleans(),
+    )
+    @example(name="林黛玉", pad="", use_nfd=False, use_shy=False)
+    @example(name="田中太郎", pad="", use_nfd=False, use_shy=False)
+    @example(name="ノラ・ベルク", pad="", use_nfd=False, use_shy=False)
+    @example(name="die alte Frau", pad="", use_nfd=False, use_shy=False)
+    def test_individual_multilingual_names_stay_unblocked(self, name, pad, use_nfd, use_shy):
+        variant = unicodedata.normalize("NFD", name) if use_nfd else name
+        if use_shy:
+            variant = "\u00ad" + variant + "\u2060"
+        variant = f"{pad}{variant}{pad}"
+        self.assertIs(False, speaker_identity.is_group_speaker_label(variant), variant)
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label(variant), variant)
+        self.assertIs(True, speaker_identity.is_speaker_merge_allowed(variant, "ALIAS"), variant)
+
+    @given(
+        left=KANJI_NAMES_ST,
+        right=KANJI_NAMES_ST,
+        sep=st.one_of(ALWAYS_SEPARATORS_ST, st.just("・"), st.just("和"), st.just("と")),
+    )
+    @example(left="张三", right="李四", sep="／")
+    @example(left="张三", right="李四", sep="＆")
+    @example(left="张三", right="李四", sep="和")
+    @example(left="太郎", right="花子", sep="と")
+    @example(left="太郎", right="花子", sep="・")
+    @example(left="太郎", right="花子", sep="、")
+    def test_joined_cjk_names_always_blocked_in_both_helpers(self, left, right, sep):
+        label = f"{left}{sep}{right}"
+        self.assertIs(True, speaker_identity.is_group_speaker_label(label), label)
+        self.assertIs(True, cast_list._is_cast_group_or_plural_label(label), label)
+
+    @given(parts=st.lists(KATAKANA_PART_ST, min_size=2, max_size=3))
+    @example(parts=["ノラ", "ベルク"])
+    @example(parts=["ジョン", "スミス"])
+    def test_katakana_foreign_names_with_middle_dot_stay_unblocked(self, parts):
+        label = "・".join(parts)
+        self.assertIs(False, speaker_identity.is_group_speaker_label(label), label)
+        self.assertIs(False, cast_list._is_cast_group_or_plural_label(label), label)
+
+    @given(
+        label=st.one_of(MULTILINGUAL_GROUPS_ST, SINGLE_NAMES_ST),
+        case_mode=st.sampled_from(("orig", "lower", "upper")),
+    )
+    @example(label="les gardes", case_mode="lower")
+    @example(label="die Soldaten", case_mode="upper")
+    @example(label="los soldados", case_mode="orig")
+    @example(label="толпа", case_mode="upper")
+    def test_single_source_agreement_and_case_invariance(self, label, case_mode):
+        transformed = label.lower() if case_mode == "lower" else label.upper() if case_mode == "upper" else label
+        si_result = speaker_identity.is_group_speaker_label(transformed)
+        cl_result = cast_list._is_cast_group_or_plural_label(transformed)
+        self.assertEqual(speaker_identity.is_group_speaker_label(label), si_result, transformed)
+        if si_result:
+            self.assertIs(True, cl_result, transformed)
+
+
+if __name__ == "__main__":
+    unittest.main()
