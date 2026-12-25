@@ -21,7 +21,6 @@ counts those so the editor can show them.
 """
 from collections import OrderedDict
 import copy
-import hashlib
 import os
 import re
 import threading
@@ -232,9 +231,9 @@ def resolve_delivery_clips(voice_config, uid_index):
 def get_voice_asset_sha256(value):
     """SHA-256 of a saved reference path, read the way the engine reads it."""
     from tts import _resolve_asset_path
-    from voice_manifest import get_adapter_asset_snapshot
+    from voice_manifest import get_adapter_asset_sha256
     path = value if os.path.isabs(value) else _resolve_asset_path(value)
-    return hashlib.sha256(get_adapter_asset_snapshot(path)[1]).hexdigest()
+    return get_adapter_asset_sha256(path)
 
 
 def _get_clip_dir_path(value):

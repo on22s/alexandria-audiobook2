@@ -29045,6 +29045,18 @@
     , "tests.test_voice_manifest_shape.VoiceManifestShapeTests.test_profiler_empty_and_legacy_shapes_stay_valid_without_model"
     , "tests.test_voice_manifest_shape.VoiceManifestShapeTests.test_real_profiler_process_rejects_mixed_rows_without_traceback"
   ]
+  , "test_voice_manifest_snapshot": [
+    "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_each_asset_limit_applies_before_reading"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_file_that_grows_before_open_is_refused_before_reading"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_growth_past_the_limit_stops_after_one_extra_byte"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_links_to_regular_files_are_refused_before_open"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_non_regular_files_and_pipes_without_a_writer_do_not_block"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_only_complete_files_within_the_limit_are_returned"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_open_flags_descriptor_type_and_cleanup"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_regular_file_swapped_before_open_is_not_read"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_short_read_cannot_return_a_partial_recording_or_digest"
+    , "tests.test_voice_manifest_snapshot.VoiceAssetSnapshotTests.test_snapshot_and_delivery_digest_use_all_bytes_of_the_resolved_file"
+  ]
   , "test_voice_mutation_event_loop": [
     "tests.test_voice_mutation_event_loop.VoiceMutationEventLoopTests.test_all_entry_mutations_yield_while_a_real_file_lock_is_held"
     , "tests.test_voice_mutation_event_loop.VoiceMutationEventLoopTests.test_speaker_validation_file_read_also_runs_off_the_event_loop"

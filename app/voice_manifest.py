@@ -1,8 +1,11 @@
 """Strict, dependency-free reads for standalone Voice Lab manifest writers."""
 import copy
+import hashlib
+import io
 import json
 import os
 import re
+import stat
 
 
 def get_voice_manifest(path):
@@ -224,8 +227,59 @@ def get_updated_adapter_alias_registry(models_dir, previous, renames):
     return {'version': 1, 'aliases': updated}
 
 
-def get_adapter_asset_snapshot(asset_path):
-    """Capture old direct/nested adapter assets; ordinary voice files stay unchanged."""
+# Allow high-rank LoRA weights, but keep voice files at the clone upload limit.
+MAX_ADAPTER_WEIGHT_BYTES = 4 * 1024**3
+MAX_ADAPTER_JSON_BYTES = 32 * 1024**2
+MAX_VOICE_ASSET_BYTES = 512 * 1024**2
+
+
+def _validate_asset_file(info, limit):
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Voice asset must be a regular file')
+    if info.st_size > limit:
+        raise ValueError('Voice asset exceeds the size limit')
+
+
+def _read_asset_file(path, consume):
+    """Feed one regular file to a byte buffer or digest, one block at a time."""
+    suffix = os.path.splitext(path)[1].lower()
+    if suffix in ('.safetensors', '.bin'):
+        limit = MAX_ADAPTER_WEIGHT_BYTES
+    elif suffix == '.json':
+        limit = MAX_ADAPTER_JSON_BYTES
+    else:
+        limit = MAX_VOICE_ASSET_BYTES
+
+    before = os.lstat(path)
+    _validate_asset_file(before, limit)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        _validate_asset_file(opened, limit)
+        if not os.path.samestat(before, opened):
+            raise ValueError('Voice asset changed while opening')
+        if not hasattr(os, 'O_NOFOLLOW') and not os.path.samestat(os.lstat(path), opened):
+            raise ValueError('Voice asset changed while opening')
+        # Read at most one byte past the admitted length, even if a writer keeps appending.
+        total = 0
+        while block := os.read(fd, min(1024 * 1024, opened.st_size + 1 - total)):
+            total += len(block)
+            if total > limit:
+                raise ValueError('Voice asset exceeds the size limit')
+            if total > opened.st_size:
+                raise ValueError('Voice asset changed while reading')
+            consume(block)
+        after = os.fstat(fd)
+        if total != opened.st_size or total != after.st_size or opened.st_mtime_ns != after.st_mtime_ns:
+            raise ValueError('Voice asset changed while reading')
+    finally:
+        os.close(fd)
+
+
+def _read_adapter_asset(asset_path, consume):
+    """Keep the family lock through the last byte of a renamed adapter asset."""
     from pathlib import Path
     from adapter_checkpoint_transaction import ensure_adapter_checkpoint
     from adapter_publication import get_adapter_publication_owner
@@ -243,12 +297,28 @@ def get_adapter_asset_snapshot(asset_path):
             raise ValueError('Adapter reference must name an asset inside a bundle')
         with ensure_adapter_checkpoint(family / relative.parts[0]) as current:
             resolved = current.joinpath(*relative.parts[1:])
-            if (os.path.commonpath([str(current), os.path.realpath(resolved)]) != str(current)
-                    or resolved.is_symlink() or not resolved.is_file()):
+            parent = os.path.realpath(resolved.parent)
+            if (os.path.commonpath([str(current), parent]) != str(current)
+                    or os.path.normcase(parent) != os.path.normcase(str(resolved.parent))):
                 raise ValueError('Adapter reference must be a regular file inside its bundle')
-            return str(resolved), resolved.read_bytes()
-    with open(asset_path, 'rb') as handle:
-        return asset_path, handle.read()
+            _read_asset_file(resolved, consume)
+            return str(resolved)
+    _read_asset_file(asset_path, consume)
+    return asset_path
+
+
+def get_adapter_asset_snapshot(asset_path):
+    """Capture the resolved path and the exact bytes used for playback."""
+    data = io.BytesIO()
+    resolved = _read_adapter_asset(asset_path, data.write)
+    return resolved, data.getvalue()
+
+
+def get_adapter_asset_sha256(asset_path):
+    """Hash the same snapshot without buffering the recording."""
+    digest = hashlib.sha256()
+    _read_adapter_asset(asset_path, digest.update)
+    return digest.hexdigest()
 
 
 def validate_adapter_training_output(adapter_path):
