@@ -1057,6 +1057,7 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
         try:
             system_module._validate_settings_json(doc)
             accepted_by_route = True
-        except Exception:
+        except system_module.HTTPException as exc:
+            self.assertEqual(400, exc.status_code)
             accepted_by_route = False
         self.assertEqual(depth <= 250, accepted_by_route)
