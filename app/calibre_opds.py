@@ -346,7 +346,9 @@ class _HttpResponse:
         self._deadline = deadline
         self._should_cancel = should_cancel
         self.status_code = raw.status
-        self.headers = dict(raw.getheaders())
+        raw_headers = list(raw.getheaders())
+        self._header_pairs = tuple(raw_headers)
+        self.headers = dict(raw_headers)
         self.url = url
 
     def iter_content(self, chunk_size):
@@ -548,6 +550,57 @@ def _transport_get(transport, url, headers, timeout, deadline, should_cancel):
     return transport.get(url, headers, timeout)
 
 
+def _header_key_matches(key, target, target_bytes):
+    if isinstance(key, str):
+        return key.isascii() and key.lower() == target
+    if isinstance(key, (bytes, bytearray)):
+        return key.isascii() and bytes(key).lower() == target_bytes
+    return False
+
+
+def _get_header_values(response, name, *, include_non_str=False):
+    """Return values for HTTP header ``name`` (ASCII case-insensitive)."""
+    target = name.lower()
+    target_bytes = target.encode("ascii")
+    if isinstance(response, _HttpResponse):
+        pairs = response._header_pairs
+    else:
+        headers = getattr(response, "headers", None)
+        if not headers:
+            return []
+        items = getattr(headers, "items", None)
+        if callable(items):
+            pairs = items()
+        else:
+            get = getattr(headers, "get", None)
+            if callable(get):
+                for candidate in (name, target, name.upper()):
+                    value = get(candidate)
+                    if value is not None and (include_non_str or isinstance(value, str)):
+                        return [value]
+                for candidate in (name.encode("ascii"), target_bytes, name.upper().encode("ascii")):
+                    try:
+                        value = get(candidate)
+                    except (AttributeError, TypeError):
+                        continue
+                    if value is not None and (include_non_str or isinstance(value, str)):
+                        return [value]
+            return []
+    return [
+        value for key, value in pairs
+        if _header_key_matches(key, target, target_bytes)
+        and (include_non_str or isinstance(value, str))
+    ]
+
+
+def _get_header(response, name):
+    """Return the first non-empty HTTP header value for ``name`` (case-insensitive)."""
+    for value in _get_header_values(response, name):
+        if value.strip():
+            return value
+    return None
+
+
 def _request(url, *, root_origin, policy, auth, transport, limit, deadline=None,
              should_cancel=None):
     """Single logical GET with manual redirects. Returns (response, final_url).
@@ -581,8 +634,7 @@ def _request(url, *, root_origin, policy, auth, transport, limit, deadline=None,
             raise OpdsError(f"request failed for {safe_url(current)}: {type(exc).__name__}") from exc
         status = getattr(response, "status_code", 0) or 0
         if status in _REDIRECT_STATUSES:
-            location = (getattr(response, "headers", {}) or {}).get("Location") or \
-                       (getattr(response, "headers", {}) or {}).get("location")
+            location = _get_header(response, "Location")
             _close_quietly(response)
             if not location:
                 raise BrokenLinkError(f"redirect without Location for {safe_url(current)}")
@@ -859,9 +911,22 @@ def capture_epub(target, staging_dir, *, root_url=None, policy=None, auth=None,
         # invalid type leaks nothing and touches no other file. If the
         # allocation itself fails the finally below still closes the
         # response and no partial file is left behind.
-        mime = ((getattr(response, "headers", {}) or {}).get("Content-Type") or EPUB_MIME).split(";")[0].strip().lower()
-        if mime not in (EPUB_MIME, "application/octet-stream", "application/zip"):
-            raise ProtectedOrUnsupportedError(f"unsupported download type: {mime}")
+        raw_content_types = []
+        for value in _get_header_values(response, "Content-Type", include_non_str=True):
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ProtectedOrUnsupportedError("unsupported download type: invalid header")
+            if value:
+                raw_content_types.append(value)
+        if not raw_content_types:
+            mime = EPUB_MIME
+        else:
+            mimes = [value.split(";", 1)[0].strip().lower() for value in raw_content_types]
+            for candidate in mimes:
+                if candidate not in (EPUB_MIME, "application/octet-stream", "application/zip"):
+                    raise ProtectedOrUnsupportedError(f"unsupported download type: {candidate}")
+            mime = mimes[0]
         fd, tmp_name = tempfile.mkstemp(prefix="opds-", suffix=".epub", dir=str(staging))
         tmp_path = Path(tmp_name)
         try:
