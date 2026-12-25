@@ -249,11 +249,17 @@ class UnreadablePathTests(unittest.TestCase):
     def test_a_broken_link_or_a_file_as_parent_is_still_missing(self):
         (self.root / 'file').write_bytes(b'book')
         self.assertIsNone(books._get_book_path_info(self.root / 'file' / 'under'))
-        for name in ('state.json', 'annotated_script.json', 'voice_config.json'):
-            (self.root / name).symlink_to(self.root / 'none')
-        empty = books.get_book_snapshot(self.root, allow_missing_script=True)
+        empty = books.get_book_snapshot(self.root / 'file', allow_missing_script=True)
         self.assertEqual((None, {}, 'active_book'), (empty['script_bytes'], empty['voices'], empty['book_id']))
         with self.assertRaises(FileNotFoundError):
+            books.get_book_snapshot(self.root / 'file')
+        for name in ('state.json', 'annotated_script.json', 'voice_config.json'):
+            link = self.root / name
+            link.symlink_to(self.root / 'none')
+            self.assertIsNone(books._get_book_path_info(link, follow_symlinks=True))
+        with self.assertRaisesRegex(ValueError, 'must be a regular file'):
+            books.get_book_snapshot(self.root, allow_missing_script=True)
+        with self.assertRaisesRegex(ValueError, 'must be a regular file'):
             books.get_book_snapshot(self.root)
 
     @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0,
