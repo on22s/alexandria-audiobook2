@@ -2597,6 +2597,20 @@
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_the_script_runs_and_exits_with_its_code"
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_wait_takes_the_lock_once_it_is_released"
   ]
+  , "test_book_state_snapshot_safety": [
+    "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_deep_nested_json_raises_value_error_not_recursion_error"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_non_finite_json_tokens"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_enforces_byte_caps_and_refuses_growth_while_reading"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_fifo_without_hanging_and_refuses_directory"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlink_and_inode_swap_races_at_open"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlinks_for_state_script_and_voices"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_valid_snapshot_and_operation_identity_parity"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_malformed_placeholder_identity_never_raises_type_error"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_non_string_active_book_id_is_always_refused"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_valid_snapshot_inputs_round_trip_and_produce_tokens"
+  ]
   , "test_book_state_streaming": [
     "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_anchors_relative_root_before_finalization"
     , "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_checks_cancellation_after_final_lstat"
@@ -9579,6 +9593,28 @@
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_capability_report_reads_the_real_schema"
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_clone_uploads_the_reference_and_downloads_the_result"
     , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_custom_voice_round_trip_publishes_the_server_audio"
+  ]
+  , "test_external_tts_safety": [
+    "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_252_byte_filename_copies_safely_with_bounded_staged_name"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_enforces_byte_cap_on_precheck_and_streamed_copy_with_cleanup"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_filedata_rejects_url_schemes_and_nul_in_client_and_capabilities"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_property_staged_suffix_is_always_bounded_and_ascii_safe"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_refuses_fifos_and_non_regular_files_without_blocking"
+    , "tests.test_external_tts_safety.ExternalTTSCopyInputsSafetyTests.test_refuses_symlinks_without_copying_target_bytes"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_enum_validation_distinguishes_bool_from_int"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_hypothesis_tests_use_shared_profile"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_protocol_version_rejects_bool_and_float_in_worker_and_client"
+    , "tests.test_external_tts_safety.ExternalTTSStrictTypingTests.test_timeout_rejects_bool_nonpositive_nan_and_inf"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_dispatch_and_worker_recheck_unsafe_urls_before_sdk_construction"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_local_and_mlx_modes_preserve_main_lenience_while_external_stays_strict"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_all_ipv4_link_local_and_mapped_addresses_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_non_http_schemes_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_property_valid_localhost_and_lan_urls_round_trip"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_unsafe_schemes_userinfo_malformed_and_metadata_urls_are_rejected"
+    , "tests.test_external_tts_safety.ExternalTTSUrlValidationTests.test_valid_localhost_lan_and_remote_gradio_urls_still_work"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_property_non_string_predict_shapes_raise_value_error"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_worker_copies_regular_audio_and_refuses_symlink_or_fifo_output"
+    , "tests.test_external_tts_safety.ExternalTTSWorkerResultSafetyTests.test_worker_rejects_malformed_and_int_predict_results_before_isfile"
   ]
   , "test_external_tts_worker_bounds": [
     "tests.test_external_tts_worker_bounds.ExternalWorkerBoundsTests.test_repeated_single_and_batch_timeouts_share_a_bounded_worker_pool"
