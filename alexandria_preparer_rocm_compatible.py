@@ -134,6 +134,7 @@ sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
 from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR
 from preparer_speaker_packages import get_missing_speaker_packages
+from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
 from alexandria_zip_publication import apply_zip_volume_set, ensure_zip_output_ready
@@ -272,13 +273,24 @@ else:
         f"whisper.cpp unavailable (binary={WHISPER_CPP_BIN}, "
         f"model={WHISPER_CPP_MODEL})")
 
+_WHISPERX_LOAD_ERROR: str | None = None
 try:
     from whisperx import asr as whisperx_asr
     from whisperx import alignment as whisperx_alignment
     WHISPERX_AVAILABLE = True
     logger.info("✓ WhisperX-ROCm available")
-except ImportError as e:
-    logger.debug(f"WhisperX not available: {e}")
+except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
+    WHISPERX_AVAILABLE = False
+    whisperx_asr = None
+    whisperx_alignment = None
+    if isinstance(e, ModuleNotFoundError) and e.name == "whisperx":
+        logger.debug(f"WhisperX not available: {e}")
+    else:
+        _WHISPERX_LOAD_ERROR = f"{type(e).__name__}: {e}"
+        logger.warning(
+            f"WhisperX failed to load ({_WHISPERX_LOAD_ERROR}); "
+            "continuing without WhisperX"
+        )
 
 try:
     from intervaltree import IntervalTree, Interval
@@ -1175,16 +1187,56 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
 
 
 
-def log_whisper_cpp_progress(lines, audio_duration, last_lines):
+# Stop whisper.cpp only after this long without live progress/output.
+# A slow CPU transcription that keeps printing advancing output has no wall-clock cap (#4013).
+WHISPER_CPP_SILENCE_LIMIT_SECONDS = 3600
+WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS = 60
+_WHISPER_CPP_STDERR_TAIL_CHARS = 16384
+_WHISPER_CPP_TIMESTAMP_RE = re.compile(
+    r"\[[\d:.]+ --> (\d+):(\d+):(\d+)(?:\.(\d+))?"
+)
+
+
+def _join_thread_interruptible(thread):
+    """Wait for a reader thread while keeping Ctrl+C responsive on POSIX and Windows."""
+    while thread.is_alive():
+        thread.join(0.2)
+
+
+def _collect_whisper_cpp_stderr(stream, tail_chunks, on_activity=None):
+    """Drain stderr concurrently so its pipe cannot deadlock, keeping a bounded tail."""
+    buffered = 0
+    while True:
+        chunk = stream.readline(4096)
+        if not chunk:
+            break
+        if on_activity is not None and chunk.strip():
+            on_activity()
+        tail_chunks.append(chunk)
+        buffered += len(chunk)
+        while len(tail_chunks) > 1 and buffered - len(tail_chunks[0]) >= _WHISPER_CPP_STDERR_TAIL_CHARS:
+            buffered -= len(tail_chunks.popleft())
+
+
+def log_whisper_cpp_progress(lines, audio_duration, last_lines, on_activity=None):
     """Log how far whisper.cpp is, once for every ten minutes of audio. Keep its last lines for an error message."""
     logged = 0
+    max_end_ms = -1
     for line in lines:
         last_lines.append(line)
-        end = re.match(r"\[[\d:.]+ --> (\d+):(\d+):(\d+)", line)
+        end = _WHISPER_CPP_TIMESTAMP_RE.match(line)
         if end is None:
+            if on_activity is not None and line.strip():
+                on_activity()
             continue
-        hours, minutes, seconds = map(int, end.groups())
-        done = hours * 3600 + minutes * 60 + seconds
+        hours, minutes, seconds, frac = end.groups()
+        done = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+        frac_ms = int((frac or "0")[:3].ljust(3, "0"))
+        end_ms = done * 1000 + frac_ms
+        if end_ms > max_end_ms:
+            max_end_ms = end_ms
+            if on_activity is not None:
+                on_activity()
         if done >= logged + 600:
             logged = done
             logger.info(f"  ↳ Progress: {format_duration(done)} of {format_duration(audio_duration)} transcribed")
@@ -1226,25 +1278,150 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
             "--no-prints",
         ]
         started = time.monotonic()
-        # Read the transcript while whisper.cpp prints it. For a long book, this step takes hours.
-        read_end, write_end = os.pipe()
+        # Watch for live progress/output instead of enforcing a fixed wall-clock cap (#4013).
         last_lines = deque(maxlen=20)
-        with open(read_end, encoding="utf-8", errors="replace") as lines:
-            reader = threading.Thread(target=log_whisper_cpp_progress, args=(lines, audio_duration, last_lines))
-            reader.start()
-            try:
-                result = subprocess.run(
-                    command, stdout=write_end, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-                    timeout=max(3600, math.ceil(audio_duration * 2)),
-                    check=False)
-            finally:
-                os.close(write_end)
-                reader.join()
+        stderr_chunks = deque()
+        activity_lock = threading.Lock()
+        activity_count = [0]
+
+        def _record_activity():
+            with activity_lock:
+                activity_count[0] += 1
+
+        process = None
+        stdout_reader = None
+        stderr_reader = None
+        watchdog = None
+        watchdog_stop = threading.Event()
+        timed_out = threading.Event()
+        stop_lock = threading.Lock()
+        stopped = [False]
+        silence_limit = WHISPER_CPP_SILENCE_LIMIT_SECONDS
+        watchdog_interval = WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS
+
+        def stop_worker(timeout=1, interrupt=False):
+            with stop_lock:
+                if process is None or stopped[0]:
+                    return
+                stopped[0] = True
+                stop_owned_subprocess(
+                    process, timeout=timeout, interrupt=interrupt,
+                    force_after_grace=True,
+                )
+
+        def _watchdog():
+            seen = 0
+            silent_ticks = 0
+            while not watchdog_stop.wait(watchdog_interval):
+                with activity_lock:
+                    current = activity_count[0]
+                if current != seen:
+                    seen = current
+                    silent_ticks = 0
+                    continue
+                silent_ticks += 1
+                if silent_ticks * watchdog_interval >= silence_limit:
+                    with stop_lock:
+                        if watchdog_stop.is_set() or stopped[0]:
+                            return
+                        timed_out.set()
+                        stopped[0] = True
+                        if process is not None:
+                            stop_owned_subprocess(
+                                process, timeout=1, force_after_grace=True,
+                            )
+                    return
+
+        try:
+            process = start_owned_subprocess(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+                start_new_session=(os.name == "posix"),
+                creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
+                termination_grace=1,
+            )
+            if os.name == "posix":
+                process._alexandria_pgid = process.pid
+
+            watchdog = threading.Thread(target=_watchdog, daemon=True)
+            watchdog.start()
+
+            if process.stdout is not None:
+                stdout_reader = threading.Thread(
+                    target=log_whisper_cpp_progress,
+                    args=(process.stdout, audio_duration, last_lines, _record_activity),
+                    daemon=True,
+                )
+                stdout_reader.start()
+            if process.stderr is not None:
+                stderr_reader = threading.Thread(
+                    target=_collect_whisper_cpp_stderr,
+                    args=(process.stderr, stderr_chunks, _record_activity),
+                    daemon=True,
+                )
+                stderr_reader.start()
+
+            if stdout_reader is not None:
+                _join_thread_interruptible(stdout_reader)
+            if stderr_reader is not None:
+                _join_thread_interruptible(stderr_reader)
+            while process.poll() is None:
+                try:
+                    process.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
+            returncode = process.wait()
+            with stop_lock:
+                watchdog_stop.set()
+        except KeyboardInterrupt:
+            stop_worker(timeout=1, interrupt=True)
+            raise
+        except BaseException:
+            stop_worker(timeout=1)
+            raise
+        finally:
+            with stop_lock:
+                watchdog_stop.set()
+            if process is not None:
+                try:
+                    if (
+                        process.poll() is None
+                        or (stdout_reader is not None and stdout_reader.is_alive())
+                        or (stderr_reader is not None and stderr_reader.is_alive())
+                    ):
+                        stop_worker(timeout=1)
+                finally:
+                    if watchdog is not None and watchdog.is_alive():
+                        watchdog.join()
+                    if stdout_reader is not None and stdout_reader.is_alive():
+                        stdout_reader.join()
+                    if stderr_reader is not None and stderr_reader.is_alive():
+                        stderr_reader.join()
+                    control = getattr(process, "_alexandria_control", None)
+                    if control is not None:
+                        control.close()
+                    for stream in (process.stdout, process.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError:
+                                pass
+
+        stderr_text = "".join(stderr_chunks)
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(
+                command, silence_limit,
+                output="".join(last_lines),
+                stderr=stderr_text,
+            )
         elapsed = time.monotonic() - started
-        if result.returncode:
-            detail = (result.stderr or "".join(last_lines)).strip()[-2000:]
+        if returncode:
+            detail = (stderr_text or "".join(last_lines)).strip()[-2000:]
             raise RuntimeError(
-                f"whisper.cpp exited with code {result.returncode}: {detail}")
+                f"whisper.cpp exited with code {returncode}: {detail}")
         if not os.path.isfile(output_path):
             raise FileNotFoundError(
                 "whisper.cpp completed without writing its JSON output")
