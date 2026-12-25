@@ -731,19 +731,23 @@ def _get_visible_label_text(segment, media_type):
 
 
 def _get_older_ruby_segments(segments, media_type, *, legacy_joined=False):
-    """Return the segments as versions before #4019 read them, or None if nothing differs."""
-    older, changed = [], False
+    """Return the segments as versions before #4019 read them."""
+    older = []
     for segment in segments:
-        current_text, older_text = (_visible_text(
+        text = _visible_text(
             segment["element"],
             _XHTML_BODY_EXCLUDE if segment.get("in_body") else _get_excluded_tags(media_type),
             skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")),
-            legacy_joined=legacy_joined, older_ruby=older_ruby) for older_ruby in (False, True))
-        if older_text != current_text:
-            segment = {**segment, "text": older_text}
-            changed = True
-        older.append(segment)
-    return older if changed else None
+            legacy_joined=legacy_joined, older_ruby=True)
+        if text:
+            older.append({**segment, "text": text})
+    return older
+
+
+def _has_decomposed_reading(root, excluded):
+    return any(_flow_name(element.tag, excluded) == RUBY_READING_TAG
+               and not unicodedata.is_normalized("NFC", "".join(element.itertext()))
+               for element in root.iter())
 
 
 def _truncate_fallback_label(text, limit=80):
@@ -1400,7 +1404,7 @@ _HIDDEN_WORDS_NOTE = " The EPUB hides"
 _HIDDEN_MARK_RE = re.compile('\x01(\\d+)\x01')
 
 
-def _scan_hidden_elements(read_chapter, path, media_type, legacy_joined):
+def _scan_hidden_elements(read_chapter, path, media_type, legacy_joined, *, older_ruby=False):
     """Collect hidden/<template> word runs for one chapter without scanning visible words yet."""
     root, segments, _full = read_chapter(path, media_type=media_type, legacy_joined=legacy_joined)
     excluded = _get_excluded_tags(media_type)
@@ -1422,7 +1426,8 @@ def _scan_hidden_elements(read_chapter, path, media_type, legacy_joined):
             tail, element.tail = element.tail, None
             parent = ET.Element(f'{{{XHTML_NS}}}div')
             parent.append(element)
-            words = get_spoken_words(_visible_text(parent, policy, legacy_joined=legacy_joined))
+            words = get_spoken_words(_visible_text(
+                parent, policy, legacy_joined=legacy_joined, older_ruby=older_ruby))
             # Hide it again from the text around it, and mark its place there.
             element.set('aria-hidden', 'true')
             element.tail = f'\x01{len(hidden)}\x01{tail or ""}'
@@ -1433,7 +1438,7 @@ def _scan_hidden_elements(read_chapter, path, media_type, legacy_joined):
     return segments, excluded, hidden, after
 
 
-def _place_hidden_runs(segments, excluded, hidden, after, legacy_joined):
+def _place_hidden_runs(segments, excluded, hidden, after, legacy_joined, *, older_ruby=False):
     """Place collected hidden runs among a chapter's visible words."""
     visible, starts = [], []
     runs = [(0, hidden[mark]) for mark in after.get(0, ())]
@@ -1443,7 +1448,7 @@ def _place_hidden_runs(segments, excluded, hidden, after, legacy_joined):
             marked = _visible_text(
                 segment["element"], _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded,
                 skip_titles=bool(segment.get("skip_titles")), in_svg=bool(segment.get("in_svg")),
-                legacy_joined=legacy_joined)
+                legacy_joined=legacy_joined, older_ruby=older_ruby)
             if '\x01' in marked:
                 pieces = _HIDDEN_MARK_RE.split(marked)
                 parts = [get_spoken_words(piece) for piece in pieces[::2]]
@@ -1509,7 +1514,8 @@ def _find_hidden_words(visible, runs, position, spoken, at, ends):
     return None
 
 
-def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries, chunk, matched_words):
+def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries, chunk, matched_words, *,
+                           older_ruby=False):
     """Say what helps when the script holds words that the EPUB hides.
 
     ``chapters`` are the (path, media type, legacy_joined) rows of the last
@@ -1519,12 +1525,13 @@ def _describe_hidden_words(read_chapter, chapters, segment_index, script_entries
     """
     visible, starts, runs, offset = [], [], [], 0
     try:
-        scanned = [(*_scan_hidden_elements(read_chapter, *chapter), chapter[2]) for chapter in chapters]
+        scanned = [(*_scan_hidden_elements(read_chapter, *chapter, older_ruby=older_ruby), chapter[2])
+                   for chapter in chapters]
         if not any(words for _, _, hidden, _, _ in scanned for words in hidden):
             return ""
         for chapter in scanned:
             offset = len(visible)
-            words, starts, hidden_runs = _place_hidden_runs(*chapter)
+            words, starts, hidden_runs = _place_hidden_runs(*chapter, older_ruby=older_ruby)
             visible.extend(words)
             for place, hidden_words in hidden_runs:
                 if runs and runs[-1][0] == offset + place:
@@ -1837,6 +1844,13 @@ class _LazyWords:
             yield self[i]
 
 
+def _get_mismatch(message, chunk, words=0):
+    """Return a refusal that records how many chunks, and words of the next one, fitted before it."""
+    error = ValueError(message)
+    error.fitted = (chunk, words)
+    return error
+
+
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
@@ -1967,10 +1981,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             initial_consumed=consumed)
         if not members:
             first_text = next((s["text"] for s, w in zip(spine_segments, segment_words) if w), "")
-            raise ValueError(
+            raise _get_mismatch(
                 f"A script chunk continues past the end of the previous EPUB file, but the "
                 f"next file does not start with its remaining words (next file starts "
-                f"{first_text[:80]!r}).{_get_note(0, group_start, matched)}")
+                f"{first_text[:80]!r}).{_get_note(0, group_start, matched)}", group_start, matched)
         consumed.update(used)
         _append_group(members, group_start, group_end, True, still_open,
                       spoken_overrides=carry_overrides)
@@ -2002,9 +2016,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if used and not get_spoken_words(mapped_text):
                     consumed.update(used)
                     continue
-            raise ValueError(
+            raise _get_mismatch(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
-                f"(script exhausted)")
+                f"(script exhausted)", cursor)
         end_candidate = _match_chunks(source_words)
         mapped_spoken = None
         if end_candidate is None and source_normalizations:
@@ -2076,10 +2090,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 spine_segments=spine_segments,
                 source_normalizations=source_normalizations, initial_consumed=consumed)
             if len(prefixed) > 1:
-                raise ValueError(
+                raise _get_mismatch(
                     f"More than one navigation label fits the start of audio chunk "
                     f"{script_entries[cursor]['index'] + 1} in book order before spine text "
-                    f"{segment['text'][:80]!r}; refusing to choose one.")
+                    f"{segment['text'][:80]!r}; refusing to choose one.", cursor)
             if prefixed:
                 (members, group_end, used, group_overrides), = prefixed
                 consumed.update(used)
@@ -2096,20 +2110,23 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             structure = _get_structure_hint(element.iter()) if element is not None else ""
             probe = [w for words in script_words[cursor:cursor + 3] for w in words]
             if len(probe) > len(source_words) and probe[:len(source_words)] == source_words:
-                raise ValueError(
+                raise _get_mismatch(
                     f"One script chunk spans multiple spine segments "
                     f"(first spine text {segment['text'][:80]!r} continues beyond one segment); "
                     f"supported mapping is one segment per contiguous chunk range "
                     f"— re-split the chunk or re-align the script.{structure}"
-                    f"{_get_note(segment_index, cursor)}")
+                    f"{_get_note(segment_index, cursor)}", cursor, len(source_words))
             hint = get_word_alignment_score(source_words, probe) if probe else 0.0
-            raise ValueError(
+            fitted = next((position for position, (book, spoken) in enumerate(zip(source_words, probe, strict=False))
+                           if book != spoken), min(len(source_words), len(probe)))
+            raise _get_mismatch(
                 f"No unambiguous synchronization for spine text: {segment['text'][:80]!r} "
                 f"(no exact contiguous normalized coverage; partial hint {hint:.2f}; "
                 f"{_describe_first_difference(source_words, probe)}, "
                 f"at audio chunk {script_entries[cursor]['index'] + 1} in book order){structure}"
                 f"{_get_note(segment_index, cursor)}"
-                f"{_describe_joined_words(segment_words, segment_index, script_words[cursor])}")
+                f"{_describe_joined_words(segment_words, segment_index, script_words[cursor])}",
+                cursor, fitted)
         chunk_indexes = list(range(cursor, end_candidate))
         row = {"fragment": segment["fragment"], "text": segment["text"],
                "segment_index": segment_index,
@@ -4625,6 +4642,15 @@ def _get_clearer_refusal(refusal, older):
     return refusal
 
 
+def _get_further_refusal(refusal, older):
+    """Return the refusal of the ruby rule that fits more of the script."""
+    fitted, older_fitted = (getattr(error, "fitted", None) for error in (refusal, older))
+    # A refusal without this mark comes after every word has fitted.
+    if fitted is not None and (older_fitted is None or older_fitted > fitted):
+        return older
+    return _get_clearer_refusal(refusal, older)
+
+
 def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
     """Return the book with its HTML chapters as XHTML, or None if it has none."""
     opf_path, package, namespace, _manifest, spine, _meta = get_spine_documents(archive_bytes)
@@ -4722,7 +4748,7 @@ def _build_from_either_html(*, retained_epub_bytes, cancel_check=None, **options
     or one made without the HTML parser, can have the words of the older
     reading, so a book that does not fit is read again as it is.
     """
-    build = partial(_build_epub_readaloud, cancel_check=cancel_check, **options)
+    build = partial(_build_by_either_ruby_rule, cancel_check=cancel_check, **options)
     book, refusal, warnings = None, None, []
     try:
         book = _get_xhtml_book(retained_epub_bytes, cancel_check, warnings.append)
@@ -4748,8 +4774,32 @@ def _build_from_either_html(*, retained_epub_bytes, cancel_check=None, **options
         raise error from None
 
 
+def _build_by_either_ruby_rule(**options):
+    """Build with today's ruby rule, then with the rule from before #4019.
+
+    One version of the app read the whole book, so one rule fits its whole
+    script. A chapter alone cannot tell: its new reading can equal the
+    navigation label that an older script speaks before the old words.
+    """
+    decomposed = []
+    try:
+        return _build_epub_readaloud(on_decomposed_reading=decomposed.append, **options)
+    except _ExportCancelledError:
+        raise
+    except ValueError as refusal:
+        if not decomposed:
+            raise
+        try:
+            return _build_epub_readaloud(older_ruby=True, **options)
+        except _ExportCancelledError:
+            raise
+        except ValueError as older:
+            raise _get_further_refusal(refusal, older) from None
+
+
 def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
-                          cancel_check=None, aligned_rows=None, source_normalizations=None):
+                          cancel_check=None, aligned_rows=None, source_normalizations=None,
+                          older_ruby=False, on_decomposed_reading=None):
     """Build the archive from the chapters as they are.
 
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
@@ -4758,6 +4808,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         each entry is {"tokens": [{text, start_time, end_time}]} with
         row-relative seconds. Spoken rows require tokens. Wordless rows
         use their recorded frame bounds. None keeps chunk timing.
+    older_ruby: read every chapter by the ruby rule from before #4019.
+    on_decomposed_reading: called with the path of each chapter that this rule reads differently.
     Returns (epub_bytes, report).
     """
     if not script_entries:
@@ -4797,30 +4849,22 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     cursor = 0
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
-    read_chapter = partial(get_xhtml_segments, retained_epub_bytes, declared_paths=declared_paths,
-                           package_path=opf_path, legacy_bodyless_root=aligned_rows is None)
+    def read_chapter(path, *, media_type, legacy_joined=False):
+        root, segments, full = get_xhtml_segments(
+            retained_epub_bytes, path, media_type=media_type, declared_paths=declared_paths,
+            package_path=opf_path, legacy_bodyless_root=aligned_rows is None, legacy_joined=legacy_joined)
+        if older_ruby:
+            segments = _get_older_ruby_segments(segments, media_type, legacy_joined=legacy_joined)
+        return root, segments, full
+
     recent_chapters = []  # the last synchronized one and those read after it
 
     def get_hidden_note(segment_index, chunk, matched_words):
         return _describe_hidden_words(read_chapter, recent_chapters, segment_index,
-                                      script_entries, chunk, matched_words)
-
-    def get_older_readings(path, mtype, ch_root, ch_segments):
-        """Yield the chapter as older versions read it: tree, segments, legacy_joined."""
-        older = _get_older_ruby_segments(ch_segments, mtype)
-        if older:
-            yield ch_root, older, False
-        excluded_tags = _get_excluded_tags(mtype)
-        if any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS for el in ch_root.iter()):
-            legacy_root, legacy_segments, _ = read_chapter(path, media_type=mtype, legacy_joined=True)
-            if legacy_segments:
-                # A hint counts paragraphs and words as this reading does.
-                recent_chapters[-1] = (path, mtype, True)
-                older = _get_older_ruby_segments(legacy_segments, mtype, legacy_joined=True)
-                yield legacy_root, older or legacy_segments, True
+                                      script_entries, chunk, matched_words, older_ruby=older_ruby)
 
     def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
-                      start_cursor, start_carry, start_consumed, legacy_joined, older_ruby=False):
+                      start_cursor, start_carry, start_consumed, legacy_joined):
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
             ch_segments, script_entries, start=start_cursor, allow_span=True,
             optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
@@ -4992,6 +5036,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             continue
         root, segments, _full = read_chapter(spine_item["path"], media_type=mtype)
         recent_chapters.append((spine_item["path"], mtype, False))
+        if on_decomposed_reading is not None and _has_decomposed_reading(root, _get_excluded_tags(mtype)):
+            on_decomposed_reading(spine_item["path"])
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -5007,30 +5053,32 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             raise
         except ValueError as primary_error:
             _ensure_not_cancelled(cancel_check)
-            # A script saved by an older version may speak the base of a ruby
-            # with a decomposed kana reading (#4019), or lack spaces at newly
-            # separated block/option boundaries (#3702). Retry those exact old
-            # rules for this chapter only; every other mismatch still refuses.
-            refusal = primary_error
-            for old_root, old_segments, legacy_joined in get_older_readings(
-                    spine_item["path"], mtype, root, segments):
-                try:
-                    synced = _sync_chapter(
-                        spine_item["path"], mtype, old_root, old_segments,
-                        start_cursor=cursor, start_carry=carry,
-                        start_consumed=consumed_normalizations, legacy_joined=legacy_joined,
-                        older_ruby=True)
-                except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
-                        UnsafeEpubMember, EpubResourceError):
-                    raise
-                except ValueError as legacy_error:
-                    _ensure_not_cancelled(cancel_check)
-                    refusal = _get_clearer_refusal(refusal, legacy_error)
-                else:
-                    root, segments = old_root, old_segments
-                    break
-            else:
-                raise refusal from None
+            # #3702: a script saved by an older version may lack spaces at
+            # newly separated block/option boundaries. Retry that exact old
+            # boundary rule for this chapter only; every other mismatch still
+            # refuses.
+            excluded_tags = _get_excluded_tags(mtype)
+            if not any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS
+                       for el in root.iter()):
+                raise
+            legacy_root, legacy_segments, _ = read_chapter(
+                spine_item["path"], media_type=mtype, legacy_joined=True)
+            if not legacy_segments:
+                raise
+            # A hint counts paragraphs and words as this reading does.
+            recent_chapters[-1] = (spine_item["path"], mtype, True)
+            try:
+                synced = _sync_chapter(
+                    spine_item["path"], mtype, legacy_root, legacy_segments,
+                    start_cursor=cursor, start_carry=carry,
+                    start_consumed=consumed_normalizations, legacy_joined=True)
+            except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
+                    UnsafeEpubMember, EpubResourceError):
+                raise
+            except ValueError as legacy_error:
+                _ensure_not_cancelled(cancel_check)
+                raise _get_clearer_refusal(primary_error, legacy_error) from None
+            root, segments = legacy_root, legacy_segments
         mapping, cursor, carry, consumed_normalizations, existing_ids = synced
         if not mapping:
             continue

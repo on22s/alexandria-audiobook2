@@ -18267,6 +18267,8 @@
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_nfc_nfd_kana_equivalence"
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_non_kana_readings_keep_base_and_rp_dropped"
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_tests_use_the_shared_profile"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_an_older_script_that_does_not_fit_names_the_real_place"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_an_older_title_page_listed_by_its_reading_still_exports"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_extraction_reads_the_kana_once"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_kana_readings_replace_base_and_return_nfc"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_ruby_end_to_end_extraction_and_read_aloud"

@@ -262,6 +262,77 @@ class RubyTests(unittest.TestCase):
                             with self.assertRaises(ValueError):
                                 _build(epub, qwen=qwen)
 
+    def test_an_older_title_page_listed_by_its_reading_still_exports(self):
+        # The new reading of the title page equals its contents label, which the
+        # older script speaks before the old words. Only the next file shows that.
+        ruby = "<ruby>学校<rt>がっこう</rt></ruby>"
+        split = "<ruby>学校<rt>か<span>゙</span>っこう</rt></ruby>"  # no part of it can be composed alone
+        rest = f'<p id="here">{split}だ。<select><option>一</option><option>二</option></select></p>'
+        cases = (
+            ([f"<h1>{ruby}</h1>", "<p>朝が来た。</p>"], "がっこう", ("がっこう", "学校", "朝が来た。")),
+            (["<p>朝が来た。</p>", f"<p>{ruby}</p>"], 'がっこう</a></li><li><a href="ch1.xhtml">がっこう',
+             ("がっこう", "朝が来た。", "がっこう", "学校")),
+            ([f"<p>朝が来た。</p>{rest}", rest], "朝が来た。", ("朝が来た。", "学校だ。一二", "学校だ。一二")),
+        )
+        for bodies, label, lines in cases:
+            chunks = [{"speaker": "NARRATOR", "text": line, "instruct": ""} for line in lines]
+            for qwen in (False, True):
+                with self.subTest(lines=lines, qwen=qwen), \
+                        mock.patch(f"{__name__}._script", return_value=("", chunks)):
+                    result = _build(_epub(bodies, toc_label=label, lang="ja"), qwen=qwen)
+                    with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                        chapters = [archive.read(f"OEBPS/ch{i}.xhtml").decode() for i in (0, 1)]
+                    self.assertEqual("".join(bodies).count('id="here"'), "".join(chapters).count('id="here"'))
+
+    def test_an_older_script_that_does_not_fit_names_the_real_place(self):
+        # The refusal of the new reading stops at the first decomposed reading.
+        ruby = "<ruby>漢字<rt>がんじ</rt></ruby>"
+        cases = (  # chapters, script from before #4019, what the refusal must name
+            ([f"<p>{ruby}だ。</p><p>次の行。</p>"], ("漢字だ。", "次の章。"), "EPUB '行', spoken '章'"),
+            ([f"<p>{ruby}だ。次の行。</p>"], ("漢字だ。次の章。",), "EPUB '行', spoken '章'"),
+            ([f"<p>{ruby}だ。</p><p>次の行。</p>"], ("漢字だ。",), "script exhausted"),
+            ([f'<p>{ruby}だ。<b hidden="hidden">{ruby}と秘密。</b>次の行。</p>'],
+             ("漢字だ。漢字と秘密。次の行。",), "The EPUB hides '漢 字 と 秘 密' in audio chunk 1"),
+            ([f"<p>{ruby}だ。</p>", "<p>次の行。</p>"], ("漢字だ。次の行。",), "build in Qwen mode"),
+        )
+        for bodies, lines, place in cases:
+            chunks = [{"speaker": "NARRATOR", "text": line, "instruct": ""} for line in lines]
+            with self.subTest(place=place), mock.patch(f"{__name__}._script", return_value=("", chunks)), \
+                    self.assertRaises(ValueError) as refused:
+                _build(_epub(bodies, toc_label="", lang="ja"), qwen=False)
+            with self.subTest(place=place):
+                self.assertIn(place, str(refused.exception))
+        # A new script is refused by the words of the new reading.
+        chunks = [{"speaker": "NARRATOR", "text": "がんじだ。次の章。", "instruct": ""}]
+        with mock.patch(f"{__name__}._script", return_value=("", chunks)), \
+                self.assertRaisesRegex(ValueError, "'がんじだ。次の行。'.*EPUB '行', spoken '章'"):
+            _build(_epub([f"<p>{ruby}だ。次の行。</p>"], toc_label="", lang="ja"), qwen=False)
+        # Cancelling during either try reports cancellation instead of a mismatch refusal.
+        cancel_cases = (
+            ([f"<h1>第一章</h1><p>{ruby}だ。</p><p>次の行。</p>"], "第一章", ("第一章", "漢字だ。", "次の行。"), True),
+            ([f"<p>{ruby}だ。</p>", "<p>次の行。</p>"], "", ("がんじだ。次の行。",), False),
+        )
+        for bodies, label, lines, succeeds in cancel_cases:
+            epub = _epub(bodies, toc_label=label, lang="ja")
+            entries = [{"index": i, "prepared_text": get_spoken_text(line),
+                        "start_frame": i * 24000, "end_frame": (i + 1) * 24000, "sample_rate": 24000}
+                       for i, line in enumerate(lines)]
+            checks = []
+            try:
+                build_epub_readaloud(
+                    retained_epub_bytes=epub, audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
+                    script_entries=entries, cancel_check=lambda c=checks: c.append(1) and False)
+            except ValueError:
+                self.assertFalse(succeeds)
+            self.assertGreater(len(checks), 1)
+            for stop in range(1, len(checks) + 1):
+                seen = []
+                with self.subTest(lines=lines, cancel_at=stop), \
+                        self.assertRaisesRegex(ValueError, "^EPUB read-aloud cancelled.$"):
+                    build_epub_readaloud(
+                        retained_epub_bytes=epub, audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
+                        script_entries=entries, cancel_check=lambda s=stop, c=seen: c.append(1) or len(c) == s)
+
     def test_only_the_reading_is_normalized(self):
         # A name's variant character and a base in NFD stay as the book has them.
         for base in ("\ufa19", "か\u3099"):
