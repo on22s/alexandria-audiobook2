@@ -351,12 +351,13 @@ class LlamaCppStatusTests(unittest.TestCase):
             ("HTTPS://v1.example.com:8443/v1/?q=1#frag", "https://v1.example.com:8443/props"),
             ("http://[::1]:8080/v1", "http://[::1]:8080/props"),
         )
+        seen = []
+        def opener(request, timeout=None):
+            seen.append(request.full_url)
+            return _Ctx(json.dumps(PROPS).encode())
         for base_url, expected_url in cases:
             with self.subTest(base_url=base_url):
-                seen = []
-                def opener(request, timeout=None):
-                    seen.append(request.full_url)
-                    return _Ctx(json.dumps(PROPS).encode())
+                seen.clear()
                 with patch.object(ls, "open_no_redirect", opener):
                     status = ls.get_llama_cpp_status(base_url, "qwen3-14b")
                 self.assertTrue(status["loaded"])

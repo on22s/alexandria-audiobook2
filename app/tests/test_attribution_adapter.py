@@ -360,13 +360,14 @@ class AdapterTransportTest(unittest.TestCase):
         class _Resp(io.BytesIO):
             def __enter__(self): return self
             def __exit__(self, *exc): return False
+        seen = []
+        class _Opener:
+            def open(self, request, timeout=None):
+                seen.append(request.full_url)
+                return _Resp(json.dumps(entries).encode())
         for base_url, expected_url in cases:
             with self.subTest(base_url=base_url):
-                seen = []
-                class _Opener:
-                    def open(self, request, timeout=None):
-                        seen.append(request.full_url)
-                        return _Resp(json.dumps(entries).encode())
+                seen.clear()
                 with patch('urllib.request.build_opener', return_value=_Opener()):
                     self.assertEqual(entries, served_adapters(base_url))
                 self.assertEqual([expected_url], seen)
