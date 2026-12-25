@@ -90,7 +90,10 @@ window.createAudioChannelPicker = (container, file, purpose) => {
             audio.hidden = false;
             status.textContent = t('audio.channel.source-count', '{channels} source channel(s). Preview uses the selected channel; full import/start remains separate.', {channels: response.headers.get('X-Audio-Channels') || '?'});
         } catch (error) {
-            if (!closed && expected === sequence && error.name !== 'AbortError') { status.textContent = error.message || t('audio.channel.preview-failed', 'Preview failed. Select the file again if it expired.'); }
+            if (!closed && expected === sequence && error.name !== 'AbortError') {
+                const detail = error && (error.messageKey || error.message) ? describeApiError(error) : '';
+                status.textContent = detail || t('audio.channel.preview-failed', 'Preview failed. Select the file again if it expired.');
+            }
         } finally {
             if (!closed && expected === sequence) { previewActive = false; button.disabled = disabled; }
         }

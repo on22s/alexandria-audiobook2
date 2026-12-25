@@ -1581,6 +1581,20 @@
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_policy_is_off_by_default_versioned_and_disables_without_parsing_archive"
     , "tests.test_automatic_take_history.AutomaticTakeHistoryTests.test_same_size_rewrite_with_restored_mtime_refuses_before_archiving"
   ]
+  , "test_b2_fe_frontend_safety_js": [
+    "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_format_server_values_pseudo_locale_handles_literal_braces_without_throwing"
+    , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_raw_fetch_handlers_in_app_scripts_and_app_core_preserve_app_error_and_handle_non_json"
+    , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_sound_mixes_context_and_all_nine_modules_translate_api_errors"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_benchmark_status_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_calibre_capture_poll_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_decode_editor_waveform_peaks_times_out_aborts_evicts_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_load_ui_catalog_times_out_aborts_evicts_and_protects_newer_retry"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_poll_logs_and_all_start_polling_callers_pass_finite_timeout"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_speaker_review_refresh_status_times_out_hung_fetch_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_workspace_monitor_times_out_hung_registry_and_task_status_and_recovers"
+    , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_project_list_refresh_failed_has_no_trailing_space_and_separates_button"
+    , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_show_action_errors_and_nearby_throws_translate_across_all_locales"
+  ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
     , "tests.test_background_speakers.AbScoringTest.test_incomplete_pass_two_is_refused"

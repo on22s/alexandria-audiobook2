@@ -64,6 +64,7 @@ const context = {
   clearCastListEditor:()=>{}, loadCastList:async()=>{},
   loadExistingScriptUploads:async()=>{}, escapeHtml:value=>value,
   getActionErrorMessage:(label,error)=>label+': '+error.message,
+  describeApiError:error=>error?.message||String(error),
   FormData:class {append(){}}, encodeURIComponent,
   API:{upload:async()=>{uploads++; if(uploads===1) throw Error('held');
     return {stored_filename:'book.txt'};}, _handleError:async()=>{}},

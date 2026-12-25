@@ -204,7 +204,7 @@ async function restoreEditorTakeSnapshot(record, identity, book) {
         if (identity === getTakeHistoryIdentity() && book === chunkSnapshotBookToken && !isEditorEditPending()) {
             setTakeHistoryStatus(uiMessage('take.restore.requested', 'Restoration requested. Checking saved audio and current voice dependencies; follow the audio task below.'));
         }
-        _startPolling('take_restore', () => API.get('/api/status/audio'), {
+        _startPolling('take_restore', () => API.get('/api/status/audio', {timeoutMs: 10000}), {
             displayLabel: t('take.restore.label', 'Saved take restoration'),
             doneCheck: status => status.running === false,
             onTick: status => {

@@ -526,7 +526,7 @@
             const progEl = document.getElementById('vl-stage-progress');
             const colours = { pending: 'secondary', running: 'primary', done: 'success', failed: 'danger', cancelled: 'warning' };
             const renderLogs = createTaskLogRenderer(logEl);
-            _startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true'), {
+            _startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true', {timeoutMs: 10000}), {
                 doneCheck: s => !s.running,
                 onTick: s => {
                     if (s.health) {
