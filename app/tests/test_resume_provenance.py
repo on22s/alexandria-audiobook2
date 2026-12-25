@@ -68,55 +68,76 @@ class SourceResumeTests(unittest.TestCase):
 
 
 class SelectedPythonTests(unittest.TestCase):
+    @staticmethod
+    def _create_project_venv(root):
+        import os
+        import platform
+        import venv
+        venv_dir = root / 'app' / 'env'
+        venv.EnvBuilder(symlinks=(os.name != 'nt'), with_pip=False).create(str(venv_dir))
+        python = venv_dir / ('Scripts' if os.name == 'nt' else 'bin') / (
+            'python.exe' if os.name == 'nt' else 'python')
+        if os.name == 'nt':
+            site_packages = venv_dir / 'Lib' / 'site-packages'
+        else:
+            matches = list((venv_dir / 'lib').glob('python*/site-packages'))
+            site_packages = matches[0] if matches else venv_dir / 'lib' / 'site-packages'
+        site_packages.mkdir(parents=True, exist_ok=True)
+        return python, site_packages, platform.python_version()
+
     @isolate_git_environment()
     def test_cpu_probe_observes_selected_python_and_package_changes(self):
-        from tests.test_support import write_python_cli_fixture
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'app').mkdir(); repo = Path(__file__).resolve().parents[1]
             for name in ('runtime_info.py', 'benchmark_environment_identity.py'):
                 shutil.copyfile(repo / name, root / 'app' / name)
+            (root / '.gitignore').write_text('app/env/\n__pycache__/\n', encoding='utf-8')
             subprocess.run(['git', 'init', '-q', tmp], check=True, env=get_isolated_git_environment())
-            subprocess.run(['git', '-C', tmp, 'add', 'app'], check=True, env=get_isolated_git_environment())
+            subprocess.run(['git', '-C', tmp, 'add', '.gitignore', 'app'], check=True, env=get_isolated_git_environment())
             subprocess.run(['git', '-C', tmp, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'fixture'], check=True, env=get_isolated_git_environment())
-            python = root / 'selected-python'
+            python, site_packages, expected_version = self._create_project_venv(root)
+            dist_info = site_packages / 'torch-1.0.dist-info'
+            dist_info.mkdir(parents=True, exist_ok=True)
             def install(version):
-                return write_python_cli_fixture(root / 'selected-python', 'import sys,platform\nfrom importlib import metadata\n'
-                    'platform.python_version=lambda:"3.99.fixture"\n'
-                    f'metadata.version=lambda name:{version!r}\nexec(sys.argv[2])\n')
-            python = install('package-v1'); first = env.collect_cpu_environment(tmp, 'local', local_python=str(python))
+                (dist_info / 'METADATA').write_text(
+                    f'Metadata-Version: 2.1\nName: torch\nVersion: {version}\n',
+                    encoding='utf-8')
+            install('package-v1'); first = env.collect_cpu_environment(tmp, 'local', local_python=str(python))
             self.assertEqual(str(python), first['details']['python_executable'])
-            self.assertEqual('3.99.fixture', first['details']['python_version'])
+            self.assertEqual(expected_version, first['details']['python_version'])
             self.assertEqual('package-v1', first['details']['packages']['torch'])
             install('package-v2'); second = env.collect_cpu_environment(tmp, 'local', local_python=str(python))
             self.assertEqual('package-v2', second['details']['packages']['torch'])
             self.assertNotEqual(first['sha256'], second['sha256'])
 
     def test_preflight_and_dispatch_select_same_python(self):
-        selected = '/synthetic/selected-python'
-        for stage in ('voicelab_naming', 'audacity_export', 'm4b_export', 'dataset_builder'):
-            with self.subTest(stage=stage), ExitStack() as stack:
-                for name in ('check_global_gpu_lock', 'save_environment_baseline'):
-                    stack.enter_context(patch.object(benchmark, name))
-                stack.enter_context(patch.object(benchmark, 'load_environment_baseline', return_value=None))
-                cpu = stack.enter_context(patch.object(benchmark, 'collect_cpu_environment', return_value=environment()))
-                tts = stack.enter_context(patch.object(benchmark, 'collect_local_tts_environment', return_value=environment()))
-                benchmark._build_benchmark_preflight(benchmark.BenchmarkPreflightRequest(manifest=manifest(stage, {'local_python': selected})), config={})
-                if stage == 'dataset_builder': self.assertEqual(selected, tts.call_args.args[1])
-                else: self.assertEqual(selected, cpu.call_args.kwargs['local_python'])
-                worker = stack.enter_context(patch.object(runner, 'run_benchmark_worker', return_value={}))
-                settings = {'local_python': selected}
-                if stage == 'voicelab_naming':
-                    fixture = {'entries': []}; fixture['sha256'] = runner._hash_entries(fixture)
-                    runner._run_naming_worker(fixture, 'local', settings, '/synthetic', '')
-                elif stage == 'dataset_builder':
-                    fixture = {'description': 'fixture', 'samples': [], 'global_seed': 1, 'seeds': []}
-                    fixture['sha256'] = runner._hash_entries(fixture)
-                    runner._run_dataset_builder_worker(fixture, 'local', settings, '/synthetic', '', {})
-                else:
-                    fixture = {'chunks': [], 'audio_sha256': {}, 'per_chunk_chapters': False}
-                    fixture['sha256'] = runner._hash_entries(fixture)
-                    runner._run_export_worker(stage, fixture, 'local', settings, '/synthetic', '')
-                self.assertEqual(selected, worker.call_args.args[0][0])
+        with tempfile.TemporaryDirectory() as tmp:
+            python, _, _ = self._create_project_venv(Path(tmp))
+            selected = str(python)
+            for stage in ('voicelab_naming', 'audacity_export', 'm4b_export', 'dataset_builder'):
+                with self.subTest(stage=stage), ExitStack() as stack:
+                    for name in ('check_global_gpu_lock', 'save_environment_baseline'):
+                        stack.enter_context(patch.object(benchmark, name))
+                    stack.enter_context(patch.object(benchmark, 'load_environment_baseline', return_value=None))
+                    cpu = stack.enter_context(patch.object(benchmark, 'collect_cpu_environment', return_value=environment()))
+                    tts = stack.enter_context(patch.object(benchmark, 'collect_local_tts_environment', return_value=environment()))
+                    benchmark._build_benchmark_preflight(benchmark.BenchmarkPreflightRequest(manifest=manifest(stage, {'local_python': selected})), config={})
+                    if stage == 'dataset_builder': self.assertEqual(selected, tts.call_args.args[1])
+                    else: self.assertEqual(selected, cpu.call_args.kwargs['local_python'])
+                    worker = stack.enter_context(patch.object(runner, 'run_benchmark_worker', return_value={}))
+                    settings = {'local_python': selected}
+                    if stage == 'voicelab_naming':
+                        fixture = {'entries': []}; fixture['sha256'] = runner._hash_entries(fixture)
+                        runner._run_naming_worker(fixture, 'local', settings, tmp, '')
+                    elif stage == 'dataset_builder':
+                        fixture = {'description': 'fixture', 'samples': [], 'global_seed': 1, 'seeds': []}
+                        fixture['sha256'] = runner._hash_entries(fixture)
+                        runner._run_dataset_builder_worker(fixture, 'local', settings, tmp, '', {})
+                    else:
+                        fixture = {'chunks': [], 'audio_sha256': {}, 'per_chunk_chapters': False}
+                        fixture['sha256'] = runner._hash_entries(fixture)
+                        runner._run_export_worker(stage, fixture, 'local', settings, tmp, '')
+                    self.assertEqual(selected, worker.call_args.args[0][0])
 
 
 class ExecutionConfigTests(unittest.TestCase):
