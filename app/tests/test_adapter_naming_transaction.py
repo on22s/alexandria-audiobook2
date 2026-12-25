@@ -19,6 +19,7 @@ from adapter_naming_transaction import _apply_adapter_changes_locked, apply_adap
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
                                 can_symlink, get_fixture_process_context,
                                 start_adapter_fixture_process)
+from tests.test_support import HANG_SECONDS
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -180,7 +181,7 @@ class NamingTransactionTests(unittest.TestCase):
 
     def child_crash(self, models, point):
         child = start_adapter_fixture_process(_crash_apply, models, point)
-        child.join(10)
+        child.join(HANG_SECONDS)
         if child.is_alive():
             child.kill(); child.join(5); self.fail('Naming crash fixture hung')
         self.assertEqual(71, child.exitcode)

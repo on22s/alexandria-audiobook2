@@ -16,7 +16,7 @@ import unittest
 
 from tests import test_llm_campaign_ownership as campaign
 from tests.test_subprocess_finally import is_live
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 CHAIN = 'pdnc_context_evidence.sh'
 REPO = Path(__file__).resolve().parents[2]
@@ -127,7 +127,7 @@ p=r/'ab_test_runtime/experiments'/('pdnc_evidence__'+phase+'__local-llamacpp.jso
         for flags, expected in (({'FIXTURE_PREFLIGHT_FAIL':'1'}, 6), ({'FIXTURE_EVALUATOR_RC':'7'}, 7)):
             with self.subTest(flags=flags):
                 process = self.launch(CHAIN, **flags)
-                stdout, stderr = process.communicate(timeout=10)
+                stdout, stderr = process.communicate(timeout=HANG_SECONDS)
                 self.assertEqual(expected, process.returncode, stdout + stderr)
                 self.assertNotIn('CAMPAIGN_DONE', stdout)
                 self.assertFalse(is_live(int((self.root / 'server.pid').read_text())))
@@ -142,7 +142,7 @@ p=r/'ab_test_runtime/experiments'/('pdnc_evidence__'+phase+'__local-llamacpp.jso
 
     def test_cleanup_failure_changes_campaign_status(self):
         process = self.launch(CHAIN, FIXTURE_CLEANUP_FAIL='1')
-        stdout, stderr = process.communicate(timeout=15)
+        stdout, stderr = process.communicate(timeout=HANG_SECONDS)
         self.assertEqual(4, process.returncode, stdout + stderr)
         self.assertFalse(is_live(int((self.root / 'server.pid').read_text())))
         self.assertTrue((self.root / 'stops').exists())

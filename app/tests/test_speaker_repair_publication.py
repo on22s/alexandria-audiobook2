@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 from routers import scripts_library as routes
 from tests import test_saved_book_publication as saved_book_fixture
-from tests.test_support import book_publication_mutations
+from tests.test_support import HANG_SECONDS, book_publication_mutations
 
 
 class SpeakerRepairPublicationTests(unittest.TestCase):
@@ -191,7 +191,7 @@ class SpeakerRepairPublicationTests(unittest.TestCase):
                         self.assertTrue(entered.wait(1));self.assertTrue(worker.is_alive())
                         newest=b'{"Alice":{"voice":"newest assignment","ready":true}}'
                         voice.write_bytes(newest)
-                    finally:fcntl.flock(holder,fcntl.LOCK_UN);worker.join(timeout=3)
+                    finally:fcntl.flock(holder,fcntl.LOCK_UN);worker.join(timeout=HANG_SECONDS)
             self.assertFalse(worker.is_alive());self.assertEqual(200,results[0].status_code,results[0].text)
             self.assertEqual(newest,(root/'scripts'/results[0].json()['voice_config_backup']).read_bytes())
 
@@ -214,7 +214,7 @@ with book_publication_mutations(books,after=die):
 '''
         with self.fixture() as (root,api),TestClient(api) as client:
             before=self.snapshot(root)
-            process=subprocess.run([sys.executable,'-c',worker,str(root)],capture_output=True,text=True,timeout=30)
+            process=subprocess.run([sys.executable,'-c',worker,str(root)],capture_output=True,text=True,timeout=HANG_SECONDS)
             self.assertEqual(77,process.returncode,process.stdout+process.stderr)
             self.assertTrue((root/'scripts'/books.JOURNAL).exists())
             interrupted={str(p.relative_to(root)):p.read_bytes() for p in root.rglob('*')

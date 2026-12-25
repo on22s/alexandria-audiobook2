@@ -12,6 +12,7 @@ from unittest.mock import patch
 from pydub import AudioSegment
 import project
 from project import ProjectManager
+from tests.test_support import HANG_SECONDS
 
 
 class ExportStagingTests(unittest.TestCase):
@@ -148,7 +149,7 @@ class ExportStagingTests(unittest.TestCase):
                  concurrent.futures.ThreadPoolExecutor(2) as pool:
                 futures = [pool.submit(manager.merge_m4b, True, {'title': speaker})
                            for manager, speaker in zip(managers, ['Alice', 'Bob'])]
-                results = [future.result(timeout=20) for future in futures]
+                results = [future.result(timeout=HANG_SECONDS) for future in futures]
             self.assertTrue(all(ok for ok, _ in results), results)
             self.assertEqual(['Alice', 'Bob'], sorted(outputs))
             self.assertEqual(2, len({row[2] for row in inputs}))

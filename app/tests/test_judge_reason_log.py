@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import attribution_prompt_variants as apv
 import judge_reason_log as storage
+from tests.test_support import HANG_SECONDS
 
 if os.environ.get('JUDGE_SOURCE'):
     spec = importlib.util.spec_from_file_location('judge_before', os.environ['JUDGE_SOURCE'])
@@ -147,7 +148,8 @@ class JudgeReasonLogTests(unittest.TestCase):
                 for worker in workers:
                     worker.start()
                 for worker in workers:
-                    worker.join(20)
+                    worker.join(HANG_SECONDS)
+                    self.assertFalse(worker.is_alive(), 'a writer process never finished')
                     self.assertEqual(0, worker.exitcode)
             finally:
                 for worker in workers:

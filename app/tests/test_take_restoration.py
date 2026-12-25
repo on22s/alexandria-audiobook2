@@ -25,6 +25,7 @@ from synthesis_workspace import is_synthesis_workspace_supported
 from take_publication import KEY
 from take_restoration import capture_restore_target, restore_editor_take
 from tests import test_take_publication as publication_cases
+from tests.test_support import HANG_SECONDS
 
 
 class TakeRestorationTests(unittest.TestCase):
@@ -904,9 +905,9 @@ class TakeRestorationTests(unittest.TestCase):
         for journal in (False,True):
             with self.subTest(journal=journal),ExitStack() as stack:
                 entered=threading.Event();release=threading.Event();threads=[];errors=[];heard=[]
-                def render(audio,runtime,text,cancel,directory):
+                def render(audio,runtime,text,cancel,directory,release=release):
                     heard.append(Path(audio).read_bytes());entered.set()
-                    if not release.wait(5):raise TimeoutError('timing fixture never released')
+                    if not release.wait(HANG_SECONDS):raise TimeoutError('timing fixture never released')
                     return dict(display_text=text,spans=[],duration=.3,notice='Declared timing fixture',
                                 provider='declared_cpu_fixture',language='en')
                 stack.enter_context(patch('editor_word_timing.render_word_timing',side_effect=render))

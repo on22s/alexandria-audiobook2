@@ -19,7 +19,7 @@ import three_pass_generate as tp
 import llm_provider as lp
 from lmstudio_settings import get_active_llm_config
 from experiments import three_pass_vs_single as harness
-from tests.test_support import can_symlink
+from tests.test_support import HANG_SECONDS, can_symlink
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -229,6 +229,7 @@ import contextlib,json,os,runpy,sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import tests  # so that a lock it gives up on fails this test
 import lmstudio_settings, llm_provider, attribution_adapter, generate_script
 root=Path(os.environ['ALEXANDRIA_DATA_DIR'])
 text=(root/'book.txt').read_text()
@@ -252,7 +253,7 @@ with patch.object(lmstudio_settings,'ensure_ideal_settings',return_value=(False,
                 root=Path(tmp);(root/'book.txt').write_text(TEXT);cfg=root/'config.json';cfg.write_text(json.dumps(config()));before=cfg.read_bytes()
                 output=root/'result.json'
                 result=subprocess.run([sys.executable,'-c',driver,str(ROOT/'app'/name),str(root/'book.txt'),
-                    '--output',str(output),'--model',MODEL],cwd=ROOT,capture_output=True,text=True,timeout=15,
+                    '--output',str(output),'--model',MODEL],cwd=ROOT,capture_output=True,text=True,timeout=HANG_SECONDS,
                     env={**os.environ,'PYTHONPATH':str(ROOT/'app')+os.pathsep+str(ROOT),'ALEXANDRIA_DATA_DIR':str(root)})
                 self.assertEqual(0,result.returncode,result.stdout+result.stderr)
                 requests=[json.loads(row) for row in (root/'requests.jsonl').read_text().splitlines()]

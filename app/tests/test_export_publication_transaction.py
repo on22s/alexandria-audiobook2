@@ -8,12 +8,13 @@ import unittest
 import export_publication
 import export_quality
 from tests import test_project_export_quality as fixtures
+from tests.test_support import HANG_SECONDS
 
 
 class PublicationTransactionTests(unittest.TestCase):
     def run_bounded(self, code):
         result = subprocess.run([sys.executable, '-c', code], capture_output=True,
-                                text=True, timeout=20)
+                                text=True, timeout=HANG_SECONDS)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_live_lease_identity_thread_lifetime_and_cleanup_are_scoped(self):

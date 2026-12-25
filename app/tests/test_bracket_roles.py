@@ -38,6 +38,7 @@ from tests import test_book_state_transaction as book_state_tests
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
+from tests.test_support import HANG_SECONDS
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -1145,7 +1146,7 @@ if not result.wasSuccessful():
                 for slot in range(2)
             ]
             try:
-                outputs = [proc.communicate(timeout=60) for proc in procs]
+                outputs = [proc.communicate(timeout=HANG_SECONDS) for proc in procs]
             finally:
                 for proc in procs:
                     if proc.poll() is None:

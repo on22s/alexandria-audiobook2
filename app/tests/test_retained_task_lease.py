@@ -11,7 +11,7 @@ import unittest
 from task_ownership import acquire_task_lease, ensure_startup_recovery, TaskOwnershipBusy
 from tests import test_gpu_owner_death
 from tests.test_subprocess_finally import is_live
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 APP = Path(__file__).resolve().parents[1]
 
@@ -32,7 +32,7 @@ class RetainedTaskLeaseTests(unittest.TestCase):
 try:os.fstat(int(sys.argv[2]))
 except OSError:pass
 else:raise AssertionError('worker inherited task ownership descriptor')
-child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])
+child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
 pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getpid(),child.pid]))
 child.wait()
 '''
@@ -56,10 +56,10 @@ core.release_gpu_task_claim('preparer',token)
 '''
         parent = subprocess.Popen([sys.executable,'-c',launcher,str(self.root),worker,'cpu' if cpu_only else 'gpu'],
             env=dict(os.environ,PYTHONPATH=str(APP)),stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        sentinel = subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'])
+        sentinel = subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])
         owner, pids = None, []
         try:
-            deadline=time.monotonic()+5
+            deadline=time.monotonic()+HANG_SECONDS
             while time.monotonic()<deadline and parent.poll() is None and not (owner_path.exists() and pids_path.exists()):
                 time.sleep(.01)
             self.assertTrue(owner_path.exists() and pids_path.exists(),'actual worker tree not admitted')

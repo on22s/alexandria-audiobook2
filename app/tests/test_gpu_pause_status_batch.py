@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 from tests.test_gpu_job import isolated_env, GPU_JOB
-from tests.test_support import requires_linux_queue_tools, get_bash_executable
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools, get_bash_executable
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(os.environ.get('GPU_PAUSE_BASELINE_FILE', ROOT/'gpu_pause.sh'))
@@ -61,7 +61,7 @@ class PauseStatusBatchTests(unittest.TestCase):
                     raise failure
 
     def status(self,env):
-        result=subprocess.run([get_bash_executable(),str(SCRIPT),'status'],env=env,text=True,capture_output=True,timeout=10)
+        result=subprocess.run([get_bash_executable(),str(SCRIPT),'status'],env=env,text=True,capture_output=True,timeout=HANG_SECONDS)
         self.assertEqual(0,result.returncode,result.stderr);return result.stdout
 
     def test_stop_failure_still_closes_both_handles_and_keeps_first_error(self):

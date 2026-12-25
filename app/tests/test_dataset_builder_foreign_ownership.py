@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests import test_dataset_builder_ownership as fixtures
+from tests.test_support import HANG_SECONDS
 
 
 def generate_in_foreign_server(root, ready, release, result):
@@ -52,7 +53,7 @@ class DatasetBuilderForeignOwnershipTests(unittest.TestCase):
                                 args=(str(root), ready, release, result))
             child.start()
             try:
-                self.assertTrue(ready.wait(8), 'foreign server never entered synthetic generation')
+                self.assertTrue(ready.wait(HANG_SECONDS), 'foreign server never entered synthetic generation')
                 before = {p: p.read_bytes() for p in work.iterdir() if p.is_file()}
                 if operation == 'edit_rows':
                     from routers.dataset_builder import get_dataset_row_revision
