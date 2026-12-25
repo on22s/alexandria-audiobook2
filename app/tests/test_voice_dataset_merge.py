@@ -542,6 +542,12 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                     with self.assertRaises(ValueError) as caught:
                         merge_voice_datasets([source], destination)
                     self.assertIs(type(caught.exception), ValueError)
+                    if label in (
+                        "nan_jsonl", "inf_jsonl", "top_1e309_jsonl",
+                        "dup_1e309_jsonl", "dup_neg_1e309_jsonl", "train_meta_1e309",
+                        "depth_65_jsonl", "deep_arr_jsonl", "deep_obj_jsonl", "deep_wrapped_jsonl",
+                    ):
+                        self.assertIn("invalid JSON", str(caught.exception))
                     self.assertEqual(b"prior destination", destination.read_bytes())
                     self.assertEqual([], list(root.glob("*.tmp")))
                     self.assertEqual([], list(root.glob(".*.tmp")))
@@ -729,15 +735,18 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "64-byte limit"):
                     merge_voice_datasets([audio_bomb], root / "out_audio_bomb.zip")
 
-            # Declared oversize separate ref_audio rejected while primary clip fits.
-            clip_limit = len(self.wav_a)
+            # Declared oversize separate ref_audio on a non-selected clip rejected while clips and ref.wav fit.
+            clip_limit = max(len(self.wav_a), len(self.wav_b))
             ref_audio_bomb = root / "ref_audio_bomb.zip"
             with zipfile.ZipFile(ref_audio_bomb, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr(
                     "metadata.jsonl",
-                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": "reference.wav"}) + "\n",
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "first"}) + "\n"
+                    + json.dumps({"audio_filepath": "train/b.wav", "text": "second", "ref_audio": "reference.wav"}) + "\n",
                 )
                 archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("train/b.wav", self.wav_b)
+                archive.writestr("ref.wav", self.wav_a)
                 archive.writestr("reference.wav", self.wav_a + b"\x00" * 64)
             with patch.object(voice_dataset_merge, "MAX_AUDIO_MEMBER_BYTES", clip_limit):
                 with self.assertRaisesRegex(ValueError, f"{clip_limit}-byte limit"):
