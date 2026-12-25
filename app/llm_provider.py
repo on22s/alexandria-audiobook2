@@ -9,6 +9,7 @@ profile settings, while a call's explicit options still take precedence.
 import errno
 import json
 import logging
+import math
 import os
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -52,6 +53,10 @@ def _is_json_nesting_deeper_than(text, limit=None):
             if depth > 0:
                 depth -= 1
     return False
+
+
+def _is_deep_json_document(text):
+    return text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) and _is_json_nesting_deeper_than(text)
 
 
 class MissingAPIKeyError(ValueError):
@@ -106,7 +111,7 @@ def get_reasoning_effort_error(error):
             # surrogate bytes that are invalid in UTF-8.
             try:
                 text = raw.decode(json.detect_encoding(raw))
-                if text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) and _is_json_nesting_deeper_than(text):
+                if _is_deep_json_document(text):
                     return None
                 body = json.loads(
                     text,
@@ -114,7 +119,7 @@ def get_reasoning_effort_error(error):
                 )
             except (UnicodeDecodeError, json.JSONDecodeError):
                 text = raw.decode(charset)
-                if text.lstrip("\ufeff \t\r\n").startswith(("{", "[")) and _is_json_nesting_deeper_than(text):
+                if _is_deep_json_document(text):
                     return None
                 try:
                     body = json.loads(text, object_pairs_hook=get_unique_json_object)
@@ -1303,9 +1308,24 @@ def _reject_manual_json_constant(value):
     raise _RejectedManualJsonError(f"Non-finite JSON constant is not allowed: {value}")
 
 
+def _parse_manual_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise _RejectedManualJsonError(f"Non-finite JSON float is not allowed: {value}")
+    return parsed
+
+
+def _parse_manual_json_object(pairs):
+    try:
+        return get_unique_json_object(pairs)
+    except ValueError as error:
+        raise _RejectedManualJsonError("Duplicate JSON fields are not allowed") from error
+
+
 def _open_manual_json_nofollow(path, flags):
     """Open one bounded regular manual-queue file without following leaf symlinks or blocking."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)
+    before = None
     if not nofollow:
         before = os.lstat(path)
         if not stat.S_ISREG(before.st_mode):
@@ -1316,6 +1336,11 @@ def _open_manual_json_nofollow(path, flags):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise OSError(errno.EINVAL, "Manual LLM queue file must be a regular file")
+        if before is not None and (
+            not before.st_ino
+            or (before.st_dev, before.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise OSError(errno.EINVAL, "Manual LLM queue file changed while opening")
         if info.st_size > _MAX_MANUAL_JSON_BYTES:
             raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
     except BaseException:
@@ -1328,12 +1353,24 @@ def _read_manual_json_locked(path):
     """Read and parse one manual-queue JSON file with bounded depth, size, and finite numbers."""
     try:
         with open(path, "r", encoding="utf-8", opener=_open_manual_json_nofollow) as handle:
-            raw = handle.read(_MAX_MANUAL_JSON_BYTES + 1)
-        if len(raw) > _MAX_MANUAL_JSON_BYTES:
-            raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
+            buffer = getattr(handle, "buffer", None)
+            if buffer is not None:
+                raw_bytes = buffer.read(_MAX_MANUAL_JSON_BYTES + 1)
+                if len(raw_bytes) > _MAX_MANUAL_JSON_BYTES:
+                    raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
+                raw = raw_bytes.decode("utf-8")
+            else:
+                raw = handle.read(_MAX_MANUAL_JSON_BYTES + 1)
+                if len(raw.encode("utf-8")) > _MAX_MANUAL_JSON_BYTES:
+                    raise _RejectedManualJsonError("Manual LLM queue file exceeds size limit")
         if _is_json_nesting_deeper_than(raw, _MAX_MANUAL_JSON_DEPTH):
             raise _RejectedManualJsonError("Manual LLM queue file exceeds nesting depth limit")
-        return json.loads(raw, parse_constant=_reject_manual_json_constant)
+        return json.loads(
+            raw,
+            object_pairs_hook=_parse_manual_json_object,
+            parse_float=_parse_manual_json_float,
+            parse_constant=_reject_manual_json_constant,
+        )
     except RecursionError as error:
         raise _RejectedManualJsonError("Manual LLM queue file exceeds recursion limit") from error
 

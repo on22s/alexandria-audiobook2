@@ -991,6 +991,8 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             ("depth_over_limit_array", ('{"id":"live","messages":' + "[" * depth_limit + "]" * depth_limit + "}").encode("utf-8")),
             ("depth_over_limit_object", ('{"id":"live","m":' + '{"a":' * depth_limit + "1" + "}" * depth_limit + "}").encode("utf-8")),
             ("leading_closers_then_deep", ("]" * 50 + "[" * (depth_limit + 5)).encode("utf-8")),
+            ("partial_close_then_over_limit", ('{"id":"live","a":' + "[" * 49 + "[],[" + "[" * (depth_limit - 50) + "]" * (depth_limit - 50) + "]" * 50 + "}").encode("utf-8")),
+            ("overflow_float_live_dict", (live_owner_prefix + '[1e309]}').encode("utf-8")),
         )
         api = self._build_api()
         for label, payload in hostile_cases:
@@ -1042,6 +1044,11 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             parsed_brackets = llm_provider.read_manual_pending_locked(client.pending_path)
             self.assertEqual(bracket_text, parsed_brackets["messages"][0]["content"])
 
+            # Unclosed string scanner edge cases: escaped newline, trailing lone backslash, trailing bracket.
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"x\\\n' + "[" * (depth_limit + 20)))
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"' + "[" * (depth_limit + 20) + "\\"))
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"[', limit=1))
+
             # Wide sibling containers (breadth > depth_limit, depth == 3) stay accepted.
             wide_pending = {
                 "id": "wide-ok",
@@ -1091,7 +1098,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             def publish_response(_seconds):
                 nonlocal pending_id, polls, bad_payloads
                 polls += 1
-                self.assertLessEqual(polls, 10, "client never accepted the valid response")
+                self.assertLessEqual(polls, 13, "client never accepted the valid response")
                 self.assertFalse(os.path.exists(client.response_path), f"bad response not discarded before poll {polls}")
                 with open(client.pending_path, encoding="utf-8") as handle:
                     pending = json.load(handle)
@@ -1106,6 +1113,9 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                         '{"id":"' + pending_id + '","content":"nan","received":NaN}',
                         '{"id":"' + pending_id + '","content":"inf","received":Infinity}',
                         '{"id":"' + pending_id + '","content":"ninf","received":-Infinity}',
+                        '{"id":"' + pending_id + '","content":"ovf","received":1e309}',
+                        '{"id":"' + pending_id + '","content":"novf","received":-1e309}',
+                        '{"id":"wrong","id":"' + pending_id + '","content":"dup"}',
                     ]
                 self.assertEqual(pending_id, pending["id"])
                 if bad_payloads:
@@ -1119,7 +1129,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                  redirect_stdout(output):
                 response = client.create(model="test", messages=[])
             self.assertEqual(valid_content, response.choices[0].message.content)
-            self.assertEqual(9, polls)
+            self.assertEqual(12, polls)
             self.assertFalse(os.path.exists(client.pending_path))
             self.assertFalse(os.path.exists(client.response_path))
 
@@ -1207,7 +1217,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             client = ManualClient(tmp)
             os.makedirs(client.dir, exist_ok=True)
             pending_file = Path(client.pending_path)
-            for constant in ("NaN", "Infinity", "-Infinity"):
+            for constant in ("NaN", "Infinity", "-Infinity", "1e309", "-1e309"):
                 payload = ('{"id":"live","created":' + constant + "}").encode("utf-8")
                 pending_file.write_bytes(payload)
                 with self.subTest(constant=constant):
@@ -1217,7 +1227,22 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                     self.assertEqual("error.manual_llm.pending_corrupt", raised.exception.message_key)
                     self.assertEqual(payload, pending_file.read_bytes())
 
-            # Size-cap boundary on pending.json (disk fstat and bounded stream read).
+            # Finite floats and multibyte UTF-8 strings stay preserved verbatim.
+            finite_payload = '{"id":"float-ok","created":1234.5,"note":"あ"}'
+            pending_file.write_text(finite_payload, encoding="utf-8")
+            parsed_finite = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(1234.5, parsed_finite["created"])
+            self.assertEqual("あ", parsed_finite["note"])
+
+            dup_payload = b'{"id":"first","id":"second"}'
+            pending_file.write_bytes(dup_payload)
+            with self.assertRaises(core.AppError) as dup_err:
+                llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(503, dup_err.exception.status_code)
+            self.assertEqual("error.manual_llm.pending_corrupt", dup_err.exception.message_key)
+            self.assertEqual(dup_payload, pending_file.read_bytes())
+
+            # Size-cap boundary on pending.json (disk fstat, post-fstat UTF-8 growth, and bounded stream read).
             with patch.object(llm_provider, "_MAX_MANUAL_JSON_BYTES", 64):
                 exact = '{"id":"' + "a" * 55 + '"}'
                 self.assertEqual(64, len(exact.encode("utf-8")))
@@ -1232,7 +1257,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 self.assertEqual("error.manual_llm.pending_corrupt", disk_err.exception.message_key)
                 self.assertEqual(over.encode("utf-8"), pending_file.read_bytes())
 
-                # Multibyte UTF-8: fewer than 64 characters but > 64 bytes on disk (caught by fstat).
+                # Multibyte UTF-8: fewer than 64 characters but > 64 bytes on disk (caught by fstat and byte read).
                 multibyte_over = '{"id":"' + "あ" * 20 + '"}'
                 self.assertLess(len(multibyte_over), 64)
                 self.assertGreater(len(multibyte_over.encode("utf-8")), 64)
@@ -1241,12 +1266,63 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                     llm_provider.read_manual_pending_locked(client.pending_path)
                 self.assertEqual("error.manual_llm.pending_corrupt", multibyte_err.exception.message_key)
 
+                # Post-fstat growth with 4-byte UTF-8 chars still hits the 64-byte cap via buffer.read(65).
+                import stat
+                from unittest.mock import Mock
+                four_byte_over = '{"id":"' + "\U0001f600" * 30 + '"}'
+                self.assertLess(len(four_byte_over), 64)
+                self.assertGreater(len(four_byte_over.encode("utf-8")), 64)
+                pending_file.write_text(four_byte_over, encoding="utf-8")
+                fake_small = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=64)
+                bytes_read = []
+                seen_encodings = []
+                real_open = open
+
+                def spy_open(p, *args, **kwargs):
+                    h = real_open(p, *args, **kwargs)
+                    if os.fspath(p) == client.pending_path and hasattr(h, "buffer"):
+                        seen_encodings.append(kwargs.get("encoding"))
+                        real_buf_read = h.buffer.read
+
+                        class _Buf:
+                            def read(self, n=-1):
+                                data = real_buf_read(n)
+                                bytes_read.append(len(data))
+                                return data
+
+                        class _Wrap:
+                            def __init__(self, inner):
+                                self._inner = inner
+                                self.buffer = _Buf()
+
+                            def __enter__(self):
+                                return self
+
+                            def __exit__(self, *a):
+                                return self._inner.__exit__(*a)
+
+                            def read(self, n=-1):
+                                return self._inner.read(n)
+
+                        return _Wrap(h)
+                    return h
+
+                with patch.object(llm_provider.os, "fstat", return_value=fake_small), \
+                     patch("builtins.open", side_effect=spy_open):
+                    with self.assertRaises(core.AppError) as grow_err:
+                        llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_corrupt", grow_err.exception.message_key)
+                self.assertEqual([65], bytes_read)
+                self.assertEqual(["utf-8"], seen_encodings)
+
                 over_padded = exact + " "
                 self.assertEqual(65, len(over_padded))
-                with patch("builtins.open", return_value=io.StringIO(over_padded)):
-                    with self.assertRaises(core.AppError) as stream_err:
-                        llm_provider.read_manual_pending_locked(client.pending_path)
-                self.assertEqual("error.manual_llm.pending_corrupt", stream_err.exception.message_key)
+                for stream_payload in (over_padded, multibyte_over):
+                    with self.subTest(stream_bytes=len(stream_payload.encode("utf-8"))), \
+                         patch("builtins.open", return_value=io.StringIO(stream_payload)):
+                        with self.assertRaises(core.AppError) as stream_err:
+                            llm_provider.read_manual_pending_locked(client.pending_path)
+                    self.assertEqual("error.manual_llm.pending_corrupt", stream_err.exception.message_key)
 
         # Rejected response whose file already vanished before unlink does not raise FileNotFoundError.
         with tempfile.TemporaryDirectory() as tmp:
@@ -1395,7 +1471,8 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             self.assertEqual(getattr(os, "O_NONBLOCK", 0), flags_seen & getattr(os, "O_NONBLOCK", 0))
             self.assertIn(fd_seen, closed_fds)
 
-            # Windows fallback (no O_NOFOLLOW): lstat rejects symlink before os.open is called.
+            # Windows fallback (no O_NOFOLLOW): lstat rejects symlink before os.open is called,
+            # and fstat must match non-zero (st_dev, st_ino) to block inode-swap TOCTOU.
             fake_symlink = Mock(st_mode=stat.S_IFLNK | 0o777, st_size=0)
             with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
                  patch.object(llm_provider.os, "lstat", return_value=fake_symlink), \
@@ -1403,6 +1480,44 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 with self.assertRaises(core.AppError) as win_sym_err:
                     llm_provider.read_manual_pending_locked(client.pending_path)
             self.assertEqual("error.manual_llm.pending_read_failed", win_sym_err.exception.message_key)
+            for label, before_id, after_id in (
+                ("swapped_ino", (1, 10), (1, 11)),
+                ("swapped_dev", (1, 10), (2, 10)),
+                ("half_zero_before", (1, 0), (1, 10)),
+                ("half_zero_after", (1, 10), (1, 0)),
+                ("both_zero_ino", (1, 0), (1, 0)),
+            ):
+                fake_before = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=before_id[0], st_ino=before_id[1], st_size=16)
+                fake_after = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=after_id[0], st_ino=after_id[1], st_size=16)
+                closed_win_fds = []
+                opened_win_fds = []
+
+                def track_win_open(path, flags, *args, _opened=opened_win_fds, **kwargs):
+                    fd = real_os_open(path, flags, *args, **kwargs)
+                    if os.fspath(path) == client.pending_path:
+                        _opened.append(fd)
+                    return fd
+
+                def track_win_close(fd, _closed=closed_win_fds):
+                    _closed.append(fd)
+                    return real_os_close(fd)
+
+                with self.subTest(win_identity=label), \
+                     patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                     patch.object(llm_provider.os, "lstat", return_value=fake_before), \
+                     patch.object(llm_provider.os, "open", side_effect=track_win_open), \
+                     patch.object(llm_provider.os, "fstat", return_value=fake_after), \
+                     patch.object(llm_provider.os, "close", side_effect=track_win_close):
+                    with self.assertRaises(core.AppError) as win_id_err:
+                        llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_read_failed", win_id_err.exception.message_key)
+                self.assertEqual(1, len(opened_win_fds))
+                self.assertIn(opened_win_fds[0], closed_win_fds)
+            fake_match = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=10, st_size=16)
+            with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                 patch.object(llm_provider.os, "lstat", return_value=fake_match), \
+                 patch.object(llm_provider.os, "fstat", return_value=fake_match):
+                self.assertEqual("regular", llm_provider.read_manual_pending_locked(client.pending_path)["id"])
             os.unlink(client.pending_path)
 
             # ManualClient.create response.json refuses FIFO and leaf symlink without hanging or leaking target.
@@ -1447,6 +1562,18 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
              b'{"note":"\xe9","error":{"message":"reasoning_effort high is not supported","extra":'
              + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
              "application/json; charset=latin-1"),
+            ("bom_whitespace_envelope_over_limit",
+             b'\xef\xbb\xbf \t\r\n{"error":{"message":"reasoning_effort high is not supported","extra":'
+             + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
+             "application/json"),
+            ("whitespace_envelope_over_limit",
+             b' \t\r\n{"error":{"message":"reasoning_effort high is not supported","extra":'
+             + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
+             "application/json"),
+            ("utf16_envelope_over_limit",
+             ('{"error":{"message":"reasoning_effort high is not supported","extra":'
+              + "[" * (depth_limit - 1) + "]" * (depth_limit - 1) + "}}").encode("utf-16"),
+             "application/json"),
         )
         for label, payload, content_type in deep_cases:
             with self.subTest(case=label):
@@ -1457,6 +1584,22 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 )
                 self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
                 self.assertIsNone(llm_provider._decode_script_json_bytes(payload))
+
+        # Deep JSON arrays are stopped before json.loads runs on both UTF-8 and charset-fallback paths.
+        for label, payload, content_type in (
+            ("utf8_array_skip_loads", ("[" * (depth_limit + 1) + "]" * (depth_limit + 1)).encode("utf-8"), "application/json"),
+            ("latin1_array_skip_loads", b'["\xe9",' + b"[" * depth_limit + b"]" * depth_limit + b"]", "application/json; charset=latin-1"),
+        ):
+            with self.subTest(skip_loads=label), \
+                 patch.object(llm_provider.json, "loads", side_effect=AssertionError("must not parse deep array")):
+                response = httpx2.Response(
+                    500, content=payload,
+                    headers={"content-type": content_type},
+                    request=httpx2.Request("POST", "http://127.0.0.1:1234/v1/chat/completions"),
+                )
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+
+        self.assertEqual({"ok": 1}, llm_provider._decode_script_json_bytes('{"ok":1}'.encode("utf-16")))
 
         # Plain-text refusal with many literal brackets still decodes as plain text (UTF-8 and charset fallback).
         for label, content, content_type in (
