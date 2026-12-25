@@ -3605,6 +3605,19 @@
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_two_names_with_the_same_last_word_can_be_one_person"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_without_capitals_a_rare_label_joins_nobody_unless_it_is_part_of_the_name"
   ]
+  , "test_cast_group_multilingual": [
+    "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_all_faker_international_names_unblocked"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_chinese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_english_helper_parity_preserved"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_european_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_incremental_reply_rows_keep_protected_groups_out_of_description_merges"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_individual_non_english_and_control_labels_unblocked"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_long_multilingual_labels_finish_quickly"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_normalization_invariance_case_nfd_and_silent_chars"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_parse_and_merge_reject_multilingual_group_rows"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_valid_individual_multilingual_cast_rows_pass_unblocked"
+  ]
   , "test_cast_identity_collision_ui": [
     "tests.test_cast_identity_collision_ui.CastIdentityCollisionUiTests.test_loaded_and_saved_cast_rows_render_escaped_and_clear_on_clean_load"
   ]
@@ -17612,6 +17625,14 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_in_another_spelling_save_the_text_of_the_book"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
+  ]
+  , "test_property_cast_group_multilingual": [
+    "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_individual_multilingual_names_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_joined_cjk_names_always_blocked_in_both_helpers"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_katakana_foreign_names_with_middle_dot_stay_unblocked"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_multilingual_groups_always_flagged_and_block_merges"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_single_source_agreement_and_case_invariance"
+    , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_comma_adjunct": [
     "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_patterns_match_linear_reference_and_legacy_forms"

@@ -1068,6 +1068,325 @@ def _is_one_person_label(label):
     return bool(_ONE_PERSON_SHAPE_RE.fullmatch(shape))
 
 
+_GROUP_ALWAYS_SEPARATORS = ("/", "&", "+", "\uff0f", "\uff06", "\uff0b", "\u3001")
+_KATAKANA_FOREIGN_NAME_RE = re.compile(
+    r"^[\u30a1-\u30fa\u30fc-\u30fe]+(?:\u30fb[\u30a1-\u30fa\u30fc-\u30fe]+)+$"
+)
+_HAS_CJK_OR_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_HAS_LATIN_OR_CYRILLIC_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
+_MULTILINGUAL_PAREN_TAG_RE = re.compile(
+    r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
+    r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
+    r"ALLE|ZUSAMMEN|GEMEINSAM|EINSTIMMIG|TODOS|TODAS|JUNTOS|JUNTAS|UNÍSONO|UNISONO|ВСЕ|ВМЕСТЕ|"
+    r"УНИСОН|TUTTI|TUTTE|INSIEME)\s*\)"
+    r"|\uff08\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
+    r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
+    r"ALLE|ZUSAMMEN|GEMEINSAM|EINSTIMMIG|TODOS|TODAS|JUNTOS|JUNTAS|UNÍSONO|UNISONO|ВСЕ|ВМЕСТЕ|"
+    r"УНИСОН|TUTTI|TUTTE|INSIEME)\s*\uff09)"
+)
+_CJK_CONJUNCTION_RE = re.compile(r"以及|および|及び|ならびに|並びに|[和与與及跟と]")
+_CJK_PAIR_ATOMS = frozenset("他她我你男女父母兄弟姐妹")
+_JA_HIRAGANA_RA_PLURALS = frozenset(
+    "かれら ぼくら おれら わしら きみら やつら あいつら こいつら そいつら こどもら ひとら おとこら おんなら これら それら あれら".split()
+)
+_JA_TACHI_KANJI_STEMS = tuple(
+    "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 子 村人 兵士 衛兵 兵 市民 住民 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
+    "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 親 者 奴 我".split()
+)
+_CJK_EXACT_GROUP_WORDS = frozenset({"皆", "众", "衆"})
+_CJK_GROUP_SUFFIX_WORDS = tuple((
+    "众人 眾人 人群 群众 群眾 大家 大伙儿 大伙 大夥兒 大夥 所有人 全部人 全员 全員 全体 全體 "
+    "一家人 全家人 全家 一家子 一家老小 双胞胎 雙胞胎 孪生兄弟 孿生兄弟 孪生姐妹 孿生姐妹 双生子 雙生子 "
+    "夫妻 夫妇 夫婦 两口子 兩口子 小两口 老两口 情侣 情侶 兄妹 姐弟 父子 母女 母子 父女 祖孙 祖孫 婆媳 师徒 師徒 主仆 主僕 "
+    "俩人 倆人 两人 兩人 二人 三人 四人 五人 六人 七人 八人 九人 十人 数人 數人 几人 幾人 多人 诸人 諸人 群人 "
+    "一伙人 一夥人 一群人 一帮人 一幫人 一班人 一队人 一隊人 一行人 一众人 一眾人 "
+    "齐声 齊聲 合唱团 合唱團 合唱 合声 合聲 异口同声 異口同聲 诸位 諸位 各位 老百姓 百姓 民众 民眾 大众 大眾 "
+    "听众 聽眾 观众 觀眾 会众 會眾 教众 教眾 帮众 幫眾 官兵 警卫队 警衛隊 军队 軍隊 部队 部隊 卫队 衛隊 "
+    "商队 商隊 船队 船隊 车队 車隊 小队 小隊 队伍 隊伍 团队 團隊 团伙 團夥 陪审团 陪審團 委员会 委員會 议会 議會 警方 "
+    "みんな 皆さん みなさん 皆様 みなさま 皆さま 一同 人々 ひとびと 群衆 大衆 観衆 聴衆 観客 連中 一味 一団 一族 家族 一家 "
+    "カップル ペア 双子 ふたご 三つ子 四つ子 親子 斉唱 異口同音 両方 両者 双方 両名 諸君 方々 かたがた "
+    "数名 複数人 複数名 複数 大勢 老若男女 男女 ふたり さんにん よにん 二名 三名 四名 五名 二人組 三人組 四人組"
+).split())
+_CJK_COUNT_CLASSIFIER_PREFIX_RE = re.compile(
+    r"^(?:(?:两|兩|二|三|四|五|六|七|八|九|十|百|千|万|萬|几|幾|数|數|多|[2-9]|[1-9]\d+)(?:个|個|名|位)"
+    r"|(?:一群|一伙|一夥|一帮|一幫|一队|一隊|一行|一班|一众|一眾|一对|一對|全体|全體|所有|全部|各位|诸位|諸位|複数|大勢|多数))"
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]"
+)
+_CJK_DIGIT_OR_PAIR_PREFIX_RE = re.compile(
+    r"^(?:(?:[2-9]|[1-9]\d+)(?:人|名|人組|兄弟|姐妹|姊妹)"
+    r"|(?:两|兩|二|三|四|五|六|七|八|九|十|几|幾|数|數|多)(?:兄弟|姐妹|姊妹|兄妹|姐弟|父子|母女|母子|父女|夫妻|夫妇|夫婦|双胞胎|雙胞胎))"
+)
+_CJK_LIANG_PREFIX_RE = re.compile(r"^[两兩][\u3400-\u4dbf\u4e00-\u9fff]")
+_CJK_ZHONG_PREFIX_RE = re.compile(
+    r"^[众眾诸諸](?:人|将|將|兵|僧|官|臣|贼|賊|匪|徒|弟子|村民|宾客|賓客|护卫|護衛|侍卫|侍衛|卫兵|衛兵|士兵|丫鬟|位|兄弟|姐妹|长老|長老|百姓|乡亲|鄉親)"
+)
+_JA_PLURAL_NO_PREFIXES = frozenset(
+    "二人 三人 四人 五人 六人 七人 八人 九人 十人 数人 何人 ふたり さんにん よにん 二名 三名 四名 五名 数名 複数 大勢 多く すべて 全て 多数".split()
+)
+_JA_DIGIT_NO_PREFIX_RE = re.compile(r"^(?:[2-9]|[1-9]\d+)[人名]$")
+
+_EU_WORD_RE = re.compile(r"[^\W\d_]+|\d+")
+_EU_CONJUNCTIONS = frozenset({"et", "und", "и"})
+_EU_EN_TITLES = frozenset("mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt".split())
+_EU_PERSONAL_TITLES = _EU_EN_TITLES | frozenset((
+    "monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
+    "senor senora senorita don dona signor signora senhor senhora "
+    "господин госпожа мистер миссис доктор профессор"
+).split())
+_EU_PREPOSITIONS = frozenset((
+    "de du des a au aux dans en avec sur sous par pour chez entre sans del con sin por para al sobre bajo "
+    "desde hacia nel nella dei degli delle dos das no na com sem "
+    "von vom in im aus mit bei beim zu zum zur auf an am fur uber unter vor hinter neben zwischen durch ohne "
+    "из в во на с со у от к ко о об при для без под над перед за между среди через"
+).split())
+_EU_PARTITIVE_PREPOSITIONS = frozenset({"de", "des", "von", "der", "из"})
+_EU_PARTITIVE_QUANTIFIERS = frozenset((
+    "deux trois quatre cinq sept huit neuf dix plusieurs quelques tous toutes "
+    "zwei drei vier funf sechs sieben acht neun zehn alle beide einige mehrere viele "
+    "dos tres cuatro cinco siete ocho nueve diez varios varias algunos algunas muchos muchas todos todas ambos ambas "
+    "два две три четыре пять двое трое четверо пятеро оба обе все несколько многие"
+).split())
+_EU_EXACT_PHRASES = frozenset({
+    ("tout", "le", "monde"), ("la", "police"), ("le", "couple"), ("le", "jury"),
+    ("la", "policia"), ("das", "paar"), ("ein", "paar"), ("das", "team"), ("die", "jury"),
+})
+_EU_COLLECTIVE_OR_PLURAL_HEADS = frozenset((
+    # French
+    "foule foules choeur choeurs chœur chœurs groupe groupes famille familles paire paires quatuor "
+    "jumeaux jumelles triples tous toutes ensemble unisson peuple gens bande troupe troupes equipage equipe "
+    "assemblee conseil comite clerge armee gardes soldats hommes femmes enfants freres soeurs sœurs "
+    "garcons filles amis amies voisins voisines serviteurs domestiques marins eleves etudiants citoyens "
+    "passants invites prisonniers temoins spectateurs auditeurs ouvriers officiers pretres paysans "
+    # German (umlauts preserved, plus ASCII ae/oe/ue variants)
+    "menge menschenmenge chor gruppe gruppen familie familien ehepaar quartett zwillinge drillinge vierlinge "
+    "alle beide zusammen gemeinsam einstimmig leute volk truppe truppen mannschaft besatzung komitee "
+    "ausschuss gericht publikum versammlung gemeinde klerus polizei armee gefolge schar meute sippe haushalt "
+    "geschwister eltern großeltern grosseltern soldaten wachen männer maenner frauen kinder menschen herren "
+    "damen jungen jungs brüder brueder schwestern mütter muetter väter vaeter söhne soehne töchter toechter "
+    "freunde freundinnen nachbarn nachbarinnen fremden offiziere matrosen studenten mitglieder passagiere "
+    "gefangenen zeugen banditen stimmen bauern knechte heere kameraden kollegen kunden patienten kaufleute "
+    "landleute gäste gaeste mägde maegde ältesten aeltesten übrigen uebrigen gefährten gefaehrten anderen "
+    # Spanish / Italian / Portuguese
+    "multitud muchedumbre gentio coro grupo familia pareja gemelos gemelas mellizos mellizas todos todas "
+    "juntos juntas ambos ambas unisono gente pandilla tropa tropas tripulacion equipo consejo jurado asamblea "
+    "clero soldados guardias hombres mujeres ninos ninas chicos chicas padres hermanos hermanas hijos hijas "
+    "amigos amigas vecinos vecinas aldeanos aldeanas ciudadanos sirvientes criados criadas marineros "
+    "estudiantes prisioneros testigos invitados visitantes bandidos sacerdotes oficiales voces ancianos jovenes "
+    "otros otras folla gruppo gemelli gemelle guardie soldati uomini donne bambini tutti tutte insieme "
+    "multidao guardas homens mulheres criancas gemeos gemeas "
+    # Russian (Cyrillic, ё folded to е)
+    "толпа толпы хор группа группы семья семейство пара парочка дуэт трио квартет близнецы двойняшки тройняшки "
+    "все оба обе вместе хором унисон народ люди публика аудитория зрители слушатели банда шайка отряд команда "
+    "экипаж войско войска армия полиция стража охрана совет комитет суд присяжные собрание духовенство прислуга "
+    "челядь родня родственники родители супруги двое трое четверо пятеро шестеро семеро несколько многие "
+    "остальные прочие другие голоса солдаты стражники охранники часовые мужчины женщины дети ребята мальчики "
+    "девочки девушки юноши братья сестры сыновья дочери друзья подруги соседи жители крестьяне сельчане "
+    "горожане граждане слуги горничные рабочие работники офицеры матросы моряки ученики студенты гости "
+    "посетители незнакомцы путники пассажиры пленники узники свидетели прохожие очевидцы разбойники бандиты "
+    "священники монахи старики старухи старейшины воины рыцари господа дамы мужики бабы члены"
+).split())
+_DE_PLURAL_DETERMINERS = frozenset((
+    "die alle beide einige mehrere viele wenige diese jene unsere eure ihre seine meine "
+    "zwei drei vier fünf funf sechs sieben acht neun zehn"
+).split())
+_DE_ZERO_PLURAL_NOUNS = frozenset((
+    "wächter waechter mädchen maedchen besucher diener arbeiter schüler schueler dorfbewohner stadtbewohner "
+    "bewohner bürger buerger sprecher zuschauer zuhörer zuhoerer priester räuber raeuber ritter lehrer "
+    "sänger saenger tänzer taenzer jäger jaeger fischer händler haendler künstler kuenstler wanderer "
+    "reisende reisenden angestellten verwandten bekannten alten"
+).split())
+_FR_PLURAL_DETERMINERS = frozenset(
+    "les plusieurs quelques tous toutes deux trois quatre cinq sept huit neuf dix".split()
+)
+_FR_EXTRA_PLURAL_HEADS = frozenset((
+    "villageois bourgeois voix autres anciens jeunes vieux pauvres riches morts "
+    "deux trois quatre cinq six sept huit neuf dix "
+    "voyageurs chasseurs pecheurs moines chevaliers seigneurs dames messieurs bandits parents"
+).split())
+_FR_EXCLUDED_S_WORDS = frozenset((
+    "jones adams charles james giles miles jules thomas davis lewis harris williams evans rogers brooks "
+    "collins edwards hughes sanders myers ross bates hayes corps news series species lens paris louis denis "
+    "alexis boris morris curtis travis ellis willis francis frances agnes moses jacques georges hans lars "
+    "niels jens anders"
+).split())
+_ES_PLURAL_DETERMINERS = frozenset((
+    "los las estos estas esos esas aquellos aquellas varios varias algunos algunas muchos muchas "
+    "pocos pocas todos todas ambos ambas dos tres cuatro cinco seis siete ocho nueve diez"
+).split())
+_ES_EXTRA_PLURAL_HEADS = frozenset("dos tres cuatro cinco seis siete ocho nueve diez".split())
+_RU_PLURAL_DETERMINERS = frozenset(
+    "два две три четыре пять шесть семь восемь девять десять двое трое четверо пятеро оба обе все несколько многие эти те".split()
+)
+
+
+def has_group_speaker_separator(name):
+    """True if ``name`` contains an explicit multi-speaker separator (#3588).
+
+    Recognizes ASCII (``/``, ``&``, ``+``), fullwidth (``／``, ``＆``, ``＋``),
+    and CJK enumeration separators (``、``, ``・``). Keeps single katakana
+    foreign names joined with ``・`` (such as ``ノラ・ベルク``) unblocked.
+    """
+    text = unicodedata.normalize("NFC", remove_silent_word_characters(str(name or ""))).strip()
+    if not text:
+        return False
+    if any(sep in text for sep in _GROUP_ALWAYS_SEPARATORS):
+        return True
+    if "\u30fb" in text:
+        return not bool(_KATAKANA_FOREIGN_NAME_RE.fullmatch(text))
+    return False
+
+
+def _is_cjk_or_katakana_or_alnum(char):
+    code = ord(char)
+    return (0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF
+            or 0x30A1 <= code <= 0x30FA or code == 0x30FC
+            or (code < 0x3040 and char.isalnum()))
+
+
+def _has_cjk_top_level_conjunction(text):
+    for match in _CJK_CONJUNCTION_RE.finditer(text):
+        conj = match.group(0)
+        start, end = match.span()
+        left = text[:start].strip()
+        right = text[end:].strip()
+        if not left or not right:
+            continue
+        if ("的" in right and "的" not in left) or ("の" in right and "の" not in left):
+            continue
+        spaced = (start > 0 and text[start - 1].isspace()
+                  and end < len(text) and text[end].isspace())
+        if conj in ("以及", "および", "及び", "ならびに", "並びに") or spaced:
+            return True
+        if conj == "と":
+            if _is_cjk_or_katakana_or_alnum(left[-1]) and _is_cjk_or_katakana_or_alnum(right[0]):
+                return True
+        else:
+            if (len(left) >= 2 and len(right) >= 2) or (left in _CJK_PAIR_ATOMS and right in _CJK_PAIR_ATOMS):
+                return True
+    return False
+
+
+def _is_cjk_group_speaker_label(text):
+    if _MULTILINGUAL_PAREN_TAG_RE.search(text.upper()):
+        return True
+    if _has_cjk_top_level_conjunction(text):
+        return True
+    head = text
+    if "的" in head:
+        left, right = head.rsplit("的", 1)
+        left, right = left.strip(), right.strip()
+        if right:
+            if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(left):
+                return True
+            head = right
+    if "の" in head:
+        left, right = head.rsplit("の", 1)
+        left, right = left.strip(), right.strip()
+        if left and right:
+            if left in _JA_PLURAL_NO_PREFIXES or _JA_DIGIT_NO_PREFIX_RE.match(left):
+                return True
+            head = right
+    if not head:
+        return False
+    if head in _CJK_EXACT_GROUP_WORDS:
+        return True
+    if len(head) >= 2 and head[-1] in ("们", "們", "俩", "倆") and _is_cjk_or_katakana_or_alnum(head[-2]):
+        return True
+    if len(head) >= 3 and head.endswith("たち"):
+        return True
+    if len(head) >= 2 and head.endswith("ら"):
+        if head in _JA_HIRAGANA_RA_PLURALS:
+            return True
+        if head != "自ら" and (0x4E00 <= ord(head[-2]) <= 0x9FFF
+                             or 0x30A1 <= ord(head[-2]) <= 0x30FA or head[-2] == "\u30fc"):
+            return True
+    if len(head) >= 2 and head[-1] in ("達", "等") and head != "友達":
+        stem = head[:-1]
+        if any(stem.endswith(suffix) for suffix in _JA_TACHI_KANJI_STEMS):
+            return True
+    if any(head.endswith(word) for word in _CJK_GROUP_SUFFIX_WORDS):
+        return True
+    if _CJK_COUNT_CLASSIFIER_PREFIX_RE.match(head) or _CJK_DIGIT_OR_PAIR_PREFIX_RE.match(head):
+        return True
+    if _CJK_LIANG_PREFIX_RE.match(head) and head not in ("两仪", "兩儀"):
+        return True
+    if _CJK_ZHONG_PREFIX_RE.match(head):
+        return True
+    return False
+
+
+def _fold_eu_word(word):
+    folded = word.lower().replace("ё", "е").replace("œ", "oe")
+    return "".join(
+        _fold_optional_accent(char) if ord(char) >= 128 else char
+        for char in folded
+    )
+
+
+def _is_european_group_speaker_label(text):
+    if _MULTILINGUAL_PAREN_TAG_RE.search(text.upper()):
+        return True
+    matches = list(_EU_WORD_RE.finditer(text))
+    if not matches:
+        return False
+    raw_words = [match.group(0).lower() for match in matches]
+    folded_words = [_fold_eu_word(word) for word in raw_words]
+    if len(folded_words) >= 3:
+        for i in range(1, len(folded_words) - 1):
+            word = folded_words[i]
+            if word in _EU_CONJUNCTIONS:
+                return True
+            if word == "y":
+                after_char = text[matches[i].end():matches[i].end() + 1]
+                if after_char != "." and folded_words[i - 1] not in _EU_EN_TITLES:
+                    return True
+    prep_index = len(folded_words)
+    for i in range(1, len(folded_words) - 1):
+        if folded_words[i] in _EU_PREPOSITIONS or (i >= 2 and folded_words[i] in ("der", "des")):
+            prep_index = i
+            break
+    head_raw = raw_words[:prep_index]
+    head_folded = folded_words[:prep_index]
+    if not head_folded:
+        return False
+    if prep_index < len(folded_words) and folded_words[prep_index] in _EU_PARTITIVE_PREPOSITIONS:
+        if head_folded[-1] in _EU_PARTITIVE_QUANTIFIERS:
+            return True
+    if head_folded[0] in _EU_PERSONAL_TITLES:
+        return False
+    if tuple(head_folded) in _EU_EXACT_PHRASES:
+        return True
+    last_raw = head_raw[-1].replace("ё", "е")
+    last_folded = head_folded[-1]
+    if last_raw in _EU_COLLECTIVE_OR_PLURAL_HEADS or last_folded in _EU_COLLECTIVE_OR_PLURAL_HEADS:
+        return True
+    if len(last_raw) >= 7 and last_raw.endswith("innen"):
+        return True
+    if len(head_folded) >= 2:
+        first_raw = head_raw[0].replace("ё", "е")
+        first_folded = head_folded[0]
+        if first_raw in _DE_PLURAL_DETERMINERS or first_folded in _DE_PLURAL_DETERMINERS:
+            if last_raw in _DE_ZERO_PLURAL_NOUNS:
+                return True
+        if first_folded in _FR_PLURAL_DETERMINERS:
+            if last_folded in _FR_EXTRA_PLURAL_HEADS:
+                return True
+            if (len(last_folded) >= 4 and last_folded[-1] in ("s", "x")
+                    and last_folded not in _FR_EXCLUDED_S_WORDS
+                    and not last_folded.endswith(("ss", "us", "is", "os", "as"))):
+                return True
+        if first_folded in _ES_PLURAL_DETERMINERS:
+            if last_folded in _ES_EXTRA_PLURAL_HEADS:
+                return True
+            if (len(last_folded) >= 4 and last_folded.endswith("s")
+                    and last_folded not in _FR_EXCLUDED_S_WORDS
+                    and not last_folded.endswith(("ss", "us", "is"))):
+                return True
+        if first_raw in _RU_PLURAL_DETERMINERS:
+            return True
+    return False
+
+
 def is_group_mention(name):
     """True if a label contains a group word, even if it names one person, as in 'A MAN IN THE CROWD'."""
     return bool(_GROUP_KEYWORD_RE.search((name or "").upper()))
@@ -1075,15 +1394,26 @@ def is_group_mention(name):
 
 def is_group_speaker_label(name):
     """True if a speaker label denotes multiple characters speaking together
-    (e.g. 'ALICE AND BOB', 'MARA/COLE (DUAL)', 'TWINS', 'CROWD'). Such labels must
-    never be merged into a single character — that would collapse two voices into one.
-    A label that mentions a group but clearly names one person is not a group (#3576)."""
-    n = (name or "").upper()
-    if "/" in n or "&" in n or "+" in n:
+    (e.g. 'ALICE AND BOB', 'MARA/COLE (DUAL)', 'TWINS', 'CROWD', '众人',
+    '村人たち', 'les gardes', 'die Soldaten', 'los soldados', 'толпа'). Such
+    labels must never be merged into a single character — that would collapse
+    two voices into one.
+    A label that mentions a group but clearly names one person is not a group (#3576, #3588)."""
+    if has_group_speaker_separator(name):
         return True
+    cleaned = unicodedata.normalize("NFC", remove_silent_word_characters(str(name or ""))).strip()
+    if not cleaned:
+        return False
+    n = cleaned.upper()
     if re.search(r"\bAND\b", n):
         return True
-    return is_group_mention(n) and not _is_one_person_label(n)
+    if is_group_mention(n) and not _is_one_person_label(n):
+        return True
+    if _HAS_CJK_OR_KANA_RE.search(cleaned) and _is_cjk_group_speaker_label(cleaned):
+        return True
+    if _HAS_LATIN_OR_CYRILLIC_RE.search(cleaned) and _is_european_group_speaker_label(cleaned):
+        return True
+    return False
 
 
 def is_speaker_merge_allowed(variant, canonical):

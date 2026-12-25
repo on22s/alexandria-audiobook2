@@ -1,0 +1,317 @@
+"""Multilingual cast-list and speaker-identity group/plural merge guard tests (#3588).
+
+Verifies Chinese, Japanese, and European group nouns, plural suffixes,
+conjunctions, and fullwidth/CJK separators across speaker_identity and
+cast_list without blocking individual non-English or English character names.
+All test fixtures are synthetic.
+"""
+
+import json
+import time
+import unicodedata
+import unittest
+from pathlib import Path
+
+import cast_list
+import speaker_identity
+import three_pass_generate
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "faker_names.json"
+FAKER_NAMES = sorted({
+    name
+    for pool in json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))["names"].values()
+    for name in pool
+})
+
+CHINESE_GROUP_LABELS = (
+    "众人", "眾人", "村民们", "村民們", "士兵们", "孩子们", "人们", "他们",
+    "两兄弟", "兩兄弟", "三兄弟", "两姐妹", "兄弟俩", "姐妹俩", "父子俩",
+    "一家人", "全家人", "全家", "双胞胎", "雙胞胎", "夫妻", "夫妇", "父子", "母女",
+    "人群", "群众", "群眾", "大家", "大伙", "大伙儿", "所有人", "全员", "全体",
+    "张三和李四", "林黛玉和薛宝钗", "老王和小李", "张三与李四", "张三與李四",
+    "张三跟李四", "张三及李四", "张三以及李四", "张三 和 李四", "他和她",
+    "张三的母亲和李四的父亲", "老和尚和小和尚", "和尚与道士",
+    "张三／李四", "张三＆李四", "张三＋李四", "张三、李四",
+    "两个村民", "两名士兵", "三位老人", "几个孩子", "数名卫兵", "2个强盗",
+    "两个年轻的士兵", "一群村民", "一伙强盗", "全体士兵", "所有村民", "各位来宾",
+    "众将", "众村民", "诸位", "二人", "两人", "三人", "2人", "3人",
+    "村里的村民们", "张三的兄弟们", "张三（合唱）", "张三 (齐声)",
+)
+
+JAPANESE_GROUP_LABELS = (
+    "みんな", "皆", "皆さん", "みなさん", "皆様", "全員", "一同", "群衆", "人々",
+    "村人たち", "衛兵たち", "子供たち", "子どもたち", "僕たち", "私たち", "太郎たち",
+    "村人ら", "彼ら", "彼女ら", "兵士ら", "衛兵ら", "太郎ら", "アリスら", "かれら", "ぼくら",
+    "村人達", "衛兵達", "子供達", "兵士達", "彼達", "私達", "彼等",
+    "二人", "三人", "四人", "ふたり", "2人", "3人", "二人組",
+    "二人の男", "三人の兵士", "数人の村人", "大勢の村人", "複数の兵士",
+    "双子", "ふたご", "夫婦", "親子", "連中", "家族", "一家", "田中一家",
+    "太郎と花子", "田中太郎と佐藤花子", "アリスとボブ", "太郎とアリス", "男と女",
+    "たろう と はなこ", "太郎および花子", "村の男と町の女",
+    "太郎・花子", "田中太郎・佐藤花子", "たろう・はなこ", "村人A・村人B", "ALICE・BOB",
+    "太郎、花子", "太郎／花子", "太郎＆花子", "太郎＋花子",
+    "村の村人たち", "城の衛兵たち", "太郎の友人たち", "太郎（全員）", "太郎 (斉唱)",
+)
+
+EUROPEAN_GROUP_LABELS = (
+    # French
+    "les gardes", "LES GARDES", "Les Gardes", "les soldats", "les villageois",
+    "les hommes", "les femmes", "les enfants", "les jumeaux", "les jumelles",
+    "les gardes du château", "les deux", "deux gardes", "trois soldats",
+    "plusieurs soldats", "quelques villageois", "tous les hommes", "deux des gardes",
+    "la foule", "le chœur", "le choeur", "tout le monde", "la police", "le couple",
+    "le jury", "l'équipe", "Alice et Bob", "M. et Mme Morrel", "le roi et la reine",
+    "Alice (chœur)", "Alice (tous)",
+    # German
+    "die Soldaten", "DIE SOLDATEN", "Die Soldaten", "die Wachen", "die Männer",
+    "die Frauen", "die Kinder", "die Leute", "die Menschen", "die Brüder",
+    "die Schwestern", "die Zwillinge", "die Soldaten der Stadt", "die Wächter",
+    "die Dorfbewohner", "die Mädchen", "die Königinnen", "die Lehrerinnen",
+    "Soldaten", "zwei Männer", "drei Soldaten", "alle Wachen", "beide Brüder",
+    "zwei der Soldaten", "alle von ihnen", "die Menge", "Menschenmenge",
+    "der Chor", "die Familie", "die Polizei", "das Paar", "das Ehepaar",
+    "Hans und Gretel", "Herr und Frau Keller", "Hans (Chor)", "Hans (alle)",
+    # Spanish
+    "los soldados", "LOS SOLDADOS", "Los Soldados", "las mujeres", "los hombres",
+    "los guardias", "los aldeanos", "los niños", "los ninos", "los gemelos",
+    "los soldados del rey", "los dos", "dos soldados", "tres hombres",
+    "varios guardias", "todos los soldados", "dos de los soldados",
+    "la multitud", "el coro", "la familia", "la pareja", "la policía", "el jurado",
+    "Juan y María", "don Diego y doña Inés", "el rey y la reina", "Juan (coro)",
+    # Russian
+    "толпа", "ТОЛПА", "Толпа", "хор", "группа", "семья", "близнецы", "люди",
+    "все", "оба", "обе", "солдаты", "стражники", "мужчины", "женщины", "дети",
+    "братья", "сёстры", "сестры", "друзья", "соседи", "разбойники", "голоса",
+    "два солдата", "две женщины", "три стражника", "двое мужчин", "несколько человек",
+    "все жители", "двое из стражников", "все из них",
+    "Иван и Мария", "Пётр и Павел", "Иван (хором)", "Иван (все)",
+    # Italian / Portuguese
+    "la folla", "gli uomini", "le guardie", "i soldati", "a multidão",
+    "os soldados", "as mulheres",
+)
+
+INDIVIDUAL_NON_ENGLISH_LABELS = (
+    # Chinese names & singular descriptions
+    "林黛玉", "张三", "李四", "王熙凤", "诸葛亮", "郑和", "和珅",
+    "和尚", "老和尚", "小和尚", "大和尚", "王和平", "李和明", "张志和",
+    "二哥", "三爷", "二小姐", "三少爷", "二郎", "三郎", "小二", "老二",
+    "百里明", "万老板", "双儿", "黑衣人", "年轻人", "花园里的男人",
+    "人群中的男人", "村民们的村长", "两兄弟的母亲", "张三和李四的母亲",
+    "师父", "老板", "村民", "士兵", "卫兵", "兄弟", "约翰·史密斯",
+    "温和的老人", "温和男人", "和平使者", "两仪",
+    # Japanese names & singular descriptions
+    "田中太郎", "田中花子", "太郎", "花子", "次郎", "白石しのぶ",
+    "しのぶ", "ほのか", "あやの", "のり子", "若紫", "清",
+    "ノラ・ベルク", "ジョン・スミス", "シャーロック・ホームズ", "メアリー・アン・エヴァンス",
+    "庭の男", "先生", "少年", "紫の上", "隣のおじさん", "あのひと",
+    "社長", "門番の男", "門番", "太った男", "傷のある男", "老婆",
+    "群衆の男", "群衆の中の男", "双子の母", "村人たちの長", "太郎と花子の母",
+    "さくら", "そら", "あきら", "うらら", "たから", "きら", "くらら", "のら", "さら",
+    "白石さくら", "はやと", "みなと", "まこと", "さとる", "さとみ", "ひとみ", "ことみ",
+    "おとこ", "おとうさん", "佐藤ともこ", "田中とみこ", "田中さとる", "みさと様",
+    "伊達", "安達", "林志達", "友達", "子供", "皆川", "三浦", "二宮", "三宅",
+    "和子", "田中和子", "佐藤和也", "山田和夫", "和田太郎", "自ら",
+    # French
+    "Le Comte", "L'Abbé", "La vieille femme", "d'Artagnan", "Mme Morrel",
+    "Monsieur Morrel", "Dantès", "Votre Majesté", "Le capitaine des gardes",
+    "La mère des jumeaux", "Un homme dans la foule", "Le chef du groupe", "Le villageois",
+    # German
+    "die alte Frau", "die Frau", "die Mutter", "die Königin", "die Ärztin",
+    "der alte Mann", "der Hauptmann", "der Schmied", "der Wächter", "das Mädchen",
+    "der Dorfbewohner", "der Bruder", "Frau Keller", "von Aarfeld", "Ludwig von Aarfeld",
+    "Eure Hoheit", "der Hauptmann der Soldaten", "die Mutter der Zwillinge",
+    "ein Mann in der Menge", "Peter Stamm", "die Frau in der Menge",
+    # Spanish
+    "don Diego", "Inés del Río", "señor Ortega", "señora Ortega", "el Capitán",
+    "el policía", "el soldado", "el capitán de los soldados", "la madre de los gemelos",
+    "un hombre en la multitud", "Carlos de los Santos", "María de las Mercedes",
+    # Russian
+    "Анна Петровна", "Родя", "господин Крылов", "высокий мужчина", "Иван", "Мария",
+    "человек в толпе", "капитан стражи", "мать близнецов", "солдат", "стражник",
+    # English false-positive controls
+    "Les Brown", "Les Jones", "Les Miles", "Les Paul", "Des Smith",
+    "John Y. Smith", "Mr. Y Smith", "THE RAT", "ALICE", "ANDREW",
+    "A MAN IN THE CROWD", "THE MOTHER OF THE TWINS", "THE CAPTAIN OF THE GUARDS",
+    "THE MAN FROM LOS ANGELES",
+)
+
+
+class MultilingualCastGroupGuardTests(unittest.TestCase):
+    def test_chinese_group_labels_detected_by_both_helpers(self):
+        for label in CHINESE_GROUP_LABELS:
+            with self.subTest(label=label):
+                self.assertIs(True, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_japanese_group_labels_detected_by_both_helpers(self):
+        for label in JAPANESE_GROUP_LABELS:
+            with self.subTest(label=label):
+                self.assertIs(True, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_european_group_labels_detected_by_both_helpers(self):
+        for label in EUROPEAN_GROUP_LABELS:
+            with self.subTest(label=label):
+                self.assertIs(True, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_individual_non_english_and_control_labels_unblocked(self):
+        for label in INDIVIDUAL_NON_ENGLISH_LABELS:
+            with self.subTest(label=label):
+                self.assertIs(False, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(False, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_all_faker_international_names_unblocked(self):
+        for name in FAKER_NAMES:
+            with self.subTest(name=name):
+                self.assertIs(False, speaker_identity.is_group_speaker_label(name))
+                self.assertIs(False, cast_list._is_cast_group_or_plural_label(name))
+
+    def test_english_helper_parity_preserved(self):
+        # English plural/collective nouns that only cast_list guarded must keep exact main parity.
+        for label in ("THE GUARDS", "THE POLICE", "THE FAMILY", "THE JURY", "THE TEAM", "THE COUPLE"):
+            with self.subTest(label=label):
+                self.assertIs(False, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, cast_list._is_cast_group_or_plural_label(label))
+
+    def test_normalization_invariance_case_nfd_and_silent_chars(self):
+        for label in ("les gardes", "die Soldaten", "los soldados", "толпа", "村人たち", "村民们", "张三／李四"):
+            variants = (
+                label.lower(),
+                label.upper(),
+                f"  {label}  ",
+                unicodedata.normalize("NFD", label),
+                f"\u00ad{label}\u2060",
+            )
+            for variant in variants:
+                with self.subTest(label=label, variant=variant):
+                    self.assertIs(True, speaker_identity.is_group_speaker_label(variant))
+                    self.assertIs(True, cast_list._is_cast_group_or_plural_label(variant))
+
+    def test_parse_and_merge_reject_multilingual_group_rows(self):
+        cases = (
+            ("zh_crowd", "众人说道。张三说道。李四说道。", "众人", ["张三", "李四"]),
+            ("zh_plural", "村民们说道。张三说道。李四说道。", "村民们", ["张三", "李四"]),
+            ("zh_brothers", "两兄弟说道。张三说道。李四说道。", "两兄弟", ["张三", "李四"]),
+            ("zh_family", "一家人说道。张三说道。李四说道。", "一家人", ["张三", "李四"]),
+            ("zh_conj", "张三和李四说道。张三说道。李四说道。", "张三和李四", ["张三", "李四"]),
+            ("zh_fw_slash", "张三／李四说道。张三说道。李四说道。", "张三／李四", ["张三", "李四"]),
+            ("zh_fw_amp", "张三＆李四说道。张三说道。李四说道。", "张三＆李四", ["张三", "李四"]),
+            ("ja_everyone", "みんな言った。太郎は言った。花子は言った。", "みんな", ["太郎", "花子"]),
+            ("ja_tachi", "村人たちは言った。太郎は言った。花子は言った。", "村人たち", ["太郎", "花子"]),
+            ("ja_two", "二人は言った。太郎は言った。花子は言った。", "二人", ["太郎", "花子"]),
+            ("ja_conj", "太郎と花子は言った。太郎は言った。花子は言った。", "太郎と花子", ["太郎", "花子"]),
+            ("ja_dot", "太郎・花子は言った。太郎は言った。花子は言った。", "太郎・花子", ["太郎", "花子"]),
+            ("ja_comma", "太郎、花子は言った。太郎は言った。花子は言った。", "太郎、花子", ["太郎", "花子"]),
+            ("fr_guards", "Alors les gardes parlèrent. Alors Pierre parla. Alors Luc parla.", "les gardes", ["Pierre", "Luc"]),
+            ("de_soldiers", "Nun sprachen die Soldaten. Nun sprach Hans. Nun sprach Peter.", "die Soldaten", ["Hans", "Peter"]),
+            ("es_soldiers", "Ahora los soldados hablaron. Ahora Juan habló. Ahora Pedro habló.", "los soldados", ["Juan", "Pedro"]),
+            ("ru_crowd", "Тут крикнула Толпа. Тут сказал Иван. Тут сказала Мария.", "толпа", ["Иван", "Мария"]),
+        )
+        for tag, text, group_label, aliases in cases:
+            with self.subTest(tag=tag):
+                payload = json.dumps([{"name": group_label, "aliases": aliases}], ensure_ascii=False)
+                parsed = cast_list.parse_cast_list(payload)
+                self.assertEqual(1, len(parsed))
+                expected_name = group_label.upper()
+                expected_aliases = [alias.upper() for alias in aliases]
+
+                # Admission refuses a group row trying to merge two individuals.
+                reason = cast_list._get_group_rows_refusal_reason(parsed, text, set())
+                self.assertEqual(cast_list._GROUP_TOO_MANY_ALIASES_REASON, reason)
+
+                # merge_cast_window drops every alias on the group row.
+                merged, dropped, _ = cast_list.merge_cast_window([], parsed)
+                self.assertEqual([{"name": expected_name, "aliases": []}], merged)
+                self.assertEqual(
+                    [(alias, expected_name, cast_list._SEPARATE_SPEAKER_REASON) for alias in expected_aliases],
+                    dropped,
+                )
+
+                # get_cast_without_refused_aliases drops every alias on the group row.
+                cleaned, refused = cast_list.get_cast_without_refused_aliases(parsed)
+                self.assertEqual([{"name": expected_name, "aliases": []}], cleaned)
+                self.assertEqual(len(expected_aliases), len(refused))
+
+                # _finalize_whole_book_cast keeps the individuals separate from the group.
+                final_cast, *_ = cast_list._finalize_whole_book_cast(parsed, text)
+                by_name = {row["name"]: row["aliases"] for row in final_cast}
+                self.assertEqual([], by_name[expected_name])
+                for alias in expected_aliases:
+                    self.assertNotIn(alias, by_name[expected_name])
+
+                # Alias registry publication refuses saving a group-to-person merge.
+                with self.assertRaises(ValueError):
+                    speaker_identity.get_saveable_alias_graph({expected_name: expected_aliases[0]})
+                self.assertEqual({}, speaker_identity.get_resolved_speaker_merge_map({expected_aliases[0]: expected_name}))
+
+                # three_pass_generate cast loader rejects protected group aliases.
+                with self.assertRaisesRegex(ValueError, "protected cast alias"):
+                    three_pass_generate.get_cast_from_data(parsed)
+
+    def test_valid_individual_multilingual_cast_rows_pass_unblocked(self):
+        cases = (
+            ("zh_person", "林黛玉说道。黛玉说道。林妹妹说道。", "林黛玉", ["黛玉", "林妹妹"]),
+            ("ja_person", "田中太郎は言った。太郎は言った。田中は言った。", "田中太郎", ["太郎", "田中"]),
+            ("ja_katakana_dot", "ノラ・ベルクは言った。ノラは言った。銀狐は言った。", "ノラ・ベルク", ["ノラ", "銀狐"]),
+            ("de_fem_sg", "Nun sprach die alte Frau. Nun sprach Frau Keller. Nun sprach Anna.", "die alte Frau", ["Frau Keller", "Anna"]),
+            ("fr_sg", "Alors le Comte parla. Alors Monsieur Morrel parla.", "le Comte", ["Monsieur Morrel"]),
+            ("es_sg", "Ahora don Diego habló. Ahora Diego habló.", "don Diego", ["Diego"]),
+            ("ru_sg", "Тут Анна Петровна сказала. Тут Анна сказала.", "Анна Петровна", ["Анна"]),
+        )
+        for tag, text, name, aliases in cases:
+            with self.subTest(tag=tag):
+                payload = json.dumps([{"name": name, "aliases": aliases}], ensure_ascii=False)
+                parsed = cast_list.parse_cast_list(payload)
+                expected_name = name.upper()
+                expected_aliases = [alias.upper() for alias in aliases]
+
+                self.assertIsNone(cast_list._get_group_rows_refusal_reason(parsed, text, set()))
+                merged, dropped, _ = cast_list.merge_cast_window([], parsed)
+                self.assertEqual([{"name": expected_name, "aliases": expected_aliases}], merged)
+                self.assertEqual([], dropped)
+
+                cleaned, refused = cast_list.get_cast_without_refused_aliases(parsed)
+                self.assertEqual([{"name": expected_name, "aliases": expected_aliases}], cleaned)
+                self.assertEqual([], refused)
+
+                self.assertEqual(
+                    {expected_aliases[0]: expected_name},
+                    speaker_identity.get_saveable_alias_graph({expected_aliases[0]: expected_name}),
+                )
+
+    def test_incremental_reply_rows_keep_protected_groups_out_of_description_merges(self):
+        text = "衛兵たちは言った。庭の男は言った。太郎は言った。"
+        named, described, dropped = cast_list._get_reply_rows(
+            [{"name": "衛兵たち", "aliases": ["庭の男"]}], [], [], {}, text,
+        )
+        self.assertEqual([{"name": "衛兵たち", "aliases": ["庭の男"]}], named)
+        self.assertEqual([], described)
+        self.assertEqual([], dropped)
+
+        named2, described2, dropped2 = cast_list._get_reply_rows(
+            [{"name": "庭の男", "aliases": ["衛兵たち"]}],
+            [{"name": "衛兵たち", "aliases": []}],
+            [{"name": "衛兵たち", "aliases": []}],
+            {},
+            text,
+        )
+        self.assertEqual([], named2)
+        self.assertEqual([[speaker_identity.get_speaker_identity_key("庭の男")]], described2)
+        self.assertEqual([("衛兵たち", "庭の男", cast_list._SEPARATE_SPEAKER_REASON)], dropped2)
+
+    def test_long_multilingual_labels_finish_quickly(self):
+        started = time.perf_counter()
+        long_cjk = "林" * 20_000
+        long_katakana = "ノラ・" * 5_000 + "ベルク"
+        long_eu = "der alte Mann " * 2_000
+        self.assertIs(False, speaker_identity.is_group_speaker_label(long_cjk))
+        self.assertIs(True, speaker_identity.is_group_speaker_label(long_cjk + "们"))
+        self.assertIs(False, speaker_identity.is_group_speaker_label(long_katakana))
+        self.assertIs(False, speaker_identity.is_group_speaker_label(long_eu))
+        self.assertIs(True, speaker_identity.is_group_speaker_label(long_eu + " und Peter"))
+        self.assertLess(time.perf_counter() - started, 5.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

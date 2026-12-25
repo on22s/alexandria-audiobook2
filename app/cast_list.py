@@ -370,12 +370,12 @@ def _iter_group_tokens(text):
 
 
 def _is_cast_group_or_plural_label(name):
-    """True when ``name`` denotes a group or plural collection of speakers (#3481)."""
-    from speaker_identity import is_group_speaker_label
+    """True when ``name`` denotes a group or plural collection of speakers (#3481, #3588)."""
+    from speaker_identity import has_group_speaker_separator, is_group_speaker_label
     cleaned = remove_silent_word_characters((name or "").strip().upper())
     if not cleaned:
         return False
-    if "/" in cleaned or "&" in cleaned or "+" in cleaned or _GROUP_PAREN_TAG_RE.search(cleaned):
+    if has_group_speaker_separator(cleaned) or _GROUP_PAREN_TAG_RE.search(cleaned):
         return True
     matches = list(_ATTESTATION_TOKEN_RE.finditer(cleaned))
     if not matches:
@@ -1502,16 +1502,17 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         """The key of the person's name in ``cast``. The first label in ``people`` can be a description."""
         return next((key for key in map(get_speaker_identity_key, (person["name"], *person["aliases"])) if key in names), None)
 
+    from three_pass_generate import is_cast_alias_allowed
     for row_number, row in enumerate(reply):
         own = {}
         for label in (row["name"], *row["aliases"]):
             own.setdefault(get_speaker_identity_key(label), label)
         first = next(iter(own))
-        if is_group_mention(row["name"]):
+        if is_group_mention(row["name"]) or not is_cast_alias_allowed(row["name"], "CHARACTER"):
             named.append(row)
             continue
         kind = {key: "held" if is_group_mention(label) else _get_label_kind(label, text) for key, label in own.items()}
-        described.append([key for key in own if kind[key] != "held"])
+        described.append([key for key in own if kind[key] != "held" and is_cast_alias_allowed(own[key], "CHARACTER")])
         closed = [own[key] for key in own if kind[key] in ("closed", "held")]
         leads = [key for key in own if kind[key] == "name"]
         if kind[first] in ("name", "closed"):
