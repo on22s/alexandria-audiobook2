@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile  # noqa: F401 - installs bounded CI profile
 
@@ -39,6 +39,15 @@ _JSON_VALUES = st.recursive(
     ),
     max_leaves=10,
 )
+# Checkpoints near the real shape: random JSON alone never holds a decision.
+_KEYS = st.one_of(st.integers(-2, 12).map(str), st.sampled_from(("01", "\u0662", "x", "")))
+_ACTIONS = st.one_of(st.sampled_from(("keep", "accept", "merge", "edit", "skip")), _JSON_SCALARS, st.lists(_JSON_SCALARS, max_size=2))
+_DECISIONS = st.fixed_dictionaries({"action": _ACTIONS}, optional={
+    "text": st.one_of(st.text(max_size=4), _JSON_SCALARS),
+    "cursor_after": st.one_of(st.integers(0, 9), _JSON_SCALARS),
+    "auto": st.one_of(st.booleans(), _JSON_SCALARS)})
+_CHECKPOINTS = st.fixed_dictionaries({"decisions": st.dictionaries(_KEYS, _DECISIONS, max_size=3)}, optional={
+    "cursor": st.one_of(st.integers(0, 9), _JSON_SCALARS)})
 _NON_DICT_JSON = st.one_of(
     st.none(),
     st.booleans(),
@@ -118,6 +127,8 @@ class CompareCheckpointValidationTests(unittest.TestCase):
             42,
             {},
             {"action": "invented"},
+            {"action": ["keep"]},
+            {"action": {"keep": 1}},
             {"action": "keep", "text": 123},
             {"action": "edit", "text": None},
             {"action": "edit"},
@@ -141,6 +152,35 @@ class CompareCheckpointValidationTests(unittest.TestCase):
                 self.assertEqual({"decisions": {}, "cursor": 0}, loaded)
                 self.assertIn("WARNING: checkpoint", out.getvalue())
                 self.assertIsNone(compare.find_last_manual_idx(loaded["decisions"]))
+
+    def test_a_checkpoint_of_other_inputs_is_refused_even_with_a_bad_decision(self):
+        for decision in ({"action": "edit"}, {"action": "keep", "auto": 1}, {"action": ["keep"]}):
+            with self.subTest(decision=decision):
+                cp = self._write_cp({"decisions": {"0": decision}, "cursor": 1, "identity": {"jsonl": "old"}})
+                original = cp.read_bytes()
+                with self.assertRaisesRegex(SystemExit, "different or older inputs"):
+                    compare.load_checkpoint(self.jsonl, {"jsonl": "new"})
+                self.assertEqual(original, cp.read_bytes())
+
+    def test_a_damaged_checkpoint_is_kept_beside_the_new_one(self):
+        payload = {"decisions": {"0": {"action": "edit", "text": "hours of work"},
+                                 "1": {"action": "keep", "auto": 1}}, "cursor": 9}
+        cp = self._write_cp(payload)
+        original = cp.read_bytes()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            compare.load_checkpoint(self.jsonl)
+            loaded = compare.load_checkpoint(self.jsonl)
+        compare.save_checkpoint(self.jsonl, loaded["decisions"], loaded["cursor"])
+        kept = list(self.root.glob(cp.name + ".damaged-*"))
+        self.assertEqual([original], [path.read_bytes() for path in kept])
+        self.assertIn(kept[0].name, out.getvalue())
+
+        cp.write_bytes(original)
+        with patch.object(Path, "write_bytes", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(SystemExit, "could not be copied.*Nothing was changed"):
+                compare.load_checkpoint(self.jsonl)
+        self.assertEqual(original, cp.read_bytes())
 
     def test_load_checkpoint_accepts_valid_canonical_decisions_and_defaults_missing_fields(self):
         decisions = {
@@ -174,6 +214,8 @@ class CompareCheckpointValidationTests(unittest.TestCase):
             {"cursor": False},
             {"cursor": -1},
             {"decision": {"action": "edit"}},
+            {"decision": {"action": ["keep"]}},
+            {"decision": {"action": {"keep": 1}}},
             {"decision": {"action": "keep", "cursor_after": True}},
             {"decision": {"action": "keep", "text": 99}},
             {"decision": {"action": "skip", "cursor_before": -1}},
@@ -330,6 +372,23 @@ class CompareLoadJsonlTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Invalid JSONL.*line 1"):
                     compare.load_jsonl(str(edge))
 
+    def test_load_jsonl_splits_lines_like_text_mode_and_names_a_non_string_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.jsonl"
+            path.write_bytes('{"text":"a\u2028b\x85c"}\r{"text":"two"}\r\n{"text":"three"}\n'.encode("utf-8"))
+            self.assertEqual([{"text": "a\u2028b\x85c"}, {"text": "two"}, {"text": "three"}],
+                             compare.load_jsonl(str(path)))
+            for value, name in (("null", "NoneType"), ("5", "int")):
+                path.write_text(f'{{"text":"ok"}}\n{{"text":{value}}}\n', encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, f"line 2: expected 'text' to be a string, got {name}"):
+                    compare.load_jsonl(str(path))
+
+    def test_fmt_time_shows_a_question_mark_for_an_unusable_time(self):
+        for value in (None, "x", [], float("inf"), float("nan")):
+            with self.subTest(value=value):
+                self.assertEqual("?", compare.fmt_time(value))
+        self.assertEqual("1h 01m 01s", compare.fmt_time(3661.9))
+
     def test_load_jsonl_preserves_valid_objects_and_skips_blank_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "good.jsonl"
@@ -377,6 +436,24 @@ class CompareResetRangeTests(unittest.TestCase):
                 msg = str(caught.exception)
                 self.assertIn("expected N:M", msg)
                 self.assertNotIn("\x1b", msg)
+
+    def test_main_names_a_missing_input_and_finishes_with_a_non_utf8_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jsonl, source = root / "book.jsonl", root / "book.txt"
+            source.write_text("river stone lantern garden winter copper", encoding="utf-8")
+            argv = ["compare", "--jsonl", str(jsonl), "--source", str(source), "--no-auto-anchor"]
+            with patch.object(sys, "argv", argv), self.assertRaisesRegex(SystemExit, "Cannot read inputs.*book.jsonl"):
+                compare.main()
+
+            jsonl.write_text('{"text":"river stone lantern garden winter copper"}\n', encoding="utf-8")
+            log = root / "book_corrected_review_log.jsonl"
+            log.write_bytes(b"\xff\xfe\n")
+            out = io.StringIO()
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+                compare.main()
+            self.assertIn("(1 manual decisions)", out.getvalue())
+            self.assertEqual(b"\xff\xfe\n", log.read_bytes())
 
     def test_main_reset_range_clamped_and_past_end_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -438,7 +515,11 @@ class ComparePropertyTests(unittest.TestCase):
         self.assertEqual(lo, min(result))
         self.assertEqual(expected_hi, max(result))
 
-    @given(payload=_JSON_VALUES)
+    @given(payload=st.one_of(_CHECKPOINTS, _JSON_VALUES))
+    @example(payload={"decisions": {"0": {"action": ["keep"]}}})
+    @example(payload={"decisions": {"01": {"action": "keep"}}})
+    @example(payload={"decisions": {}, "cursor": -1})
+    @example(payload={"decisions": {"0": {"action": "edit"}}})
     def test_property_load_checkpoint_always_yields_valid_state_and_safe_undo(self, payload):
         with tempfile.TemporaryDirectory() as tmp:
             jsonl = str(Path(tmp) / "book.jsonl")
@@ -454,6 +535,8 @@ class ComparePropertyTests(unittest.TestCase):
                 self.assertTrue(k.isascii() and k.isdecimal() and (k == "0" or not k.startswith("0")))
                 self.assertIsInstance(v, dict)
                 self.assertIn(v.get("action"), ("keep", "accept", "merge", "edit", "skip"))
+                if v["action"] in ("accept", "merge", "edit"):
+                    self.assertIsInstance(v.get("text"), str)
             last_idx = compare.find_last_manual_idx(loaded["decisions"])
             self.assertTrue(last_idx is None or (type(last_idx) is int and last_idx >= 0))
 
