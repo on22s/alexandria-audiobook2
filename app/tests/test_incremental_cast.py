@@ -318,8 +318,8 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertNotIn('private-host', output.getvalue())
                 self.assertIn(message, output.getvalue())
 
-    def test_refused_model_labels_and_finish_metadata_stay_private(self):
-        name = 'PRIVATE-LABEL'
+    def test_finish_metadata_stays_private_and_only_one_line_names_a_refused_label(self):
+        name = 'PRIVATE-LABEL'      # If the cast is empty, the owner of the book must see who was refused and why (#3974).
         unattested = [{'name': name, 'aliases': ['NARRATOR']}]
         for mode, replies, reason in (
                 ('--incremental', [('[]', 'interrupted:' + name)], 'did not complete'),
@@ -336,9 +336,24 @@ class IncrementalCastTests(unittest.TestCase):
                     self.assertEqual(1, self.run_main(source, out, client, mode, '--source-chars', '4', output=output))
                 self.assertEqual(len(replies), len(client.requests))
                 self.assertEqual(b'previous complete cast', out.read_bytes())
-                self.assertNotIn(name, output.getvalue())
+                lines = [line for line in output.getvalue().splitlines() if name in line]
+                self.assertEqual([f'Left out {name}: the text that the model read does not have this name.'] if reason == 'cast is empty' else [], lines)
+                self.assertNotIn('NARRATOR', output.getvalue())
                 self.assertIn(reason, output.getvalue())
                 self.assertIn(name, private.read_text(encoding='utf8'))
+
+    def test_a_name_that_only_one_part_refused_is_not_left_out(self):
+        """The first part has only "the porter", and a later part has "Porter" (#3974). So PORTER is in the cast."""
+        porter = [{'name': 'PORTER', 'aliases': []}]
+        with tempfile.TemporaryDirectory() as directory:
+            source, out, output = Path(directory) / 'book.txt', Path(directory) / 'cast.json', io.StringIO()
+            source.write_text('Then the porter sat.\n\nThen Porter spoke up.\n\n', encoding='utf8')
+            client = Client([porter, porter])
+            with patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'responses.log')):
+                self.assertEqual(0, self.run_main(source, out, client, '--incremental', '--source-chars', '24', output=output))
+            self.assertEqual((2, ['PORTER']), (len(client.requests), [row['name'] for row in json.loads(out.read_text(encoding='utf8'))['cast']]))
+            self.assertIn('refused 1 unattested cast name(s)', output.getvalue())
+            self.assertNotIn('Left out', output.getvalue())
 
     def test_failure_cancellation_empty_result_and_stale_source_preserve_final(self):
         for failure in ('bad', 'truncated', 'cancel', 'empty', 'stale', 'identity'):

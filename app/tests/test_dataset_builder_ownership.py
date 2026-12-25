@@ -26,7 +26,7 @@ class DatasetBuilderOwnershipTests(unittest.TestCase):
             api=FastAPI();api.include_router(routes.router)
             @api.get('/ping')
             async def ping():return {'ok':True}
-            with patch.object(routes,'DATASET_BUILDER_DIR',str(builder)),patch.object(routes,'LORA_DATASETS_DIR',str(output)),patch.object(routes,'process_state',states),patch.object(core,'_task_claims',{}):
+            with patch.object(core,'DATA_DIR',tmp),patch.object(routes,'DATASET_BUILDER_DIR',str(builder)),patch.object(routes,'LORA_DATASETS_DIR',str(output)),patch.object(routes,'process_state',states),patch.object(core,'_task_claims',{}):
                 yield root,builder,work,output,states,api
 
     def test_other_project_status_edits_save_and_named_cancel_do_not_touch_the_active_job(self):

@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 
 from bracket_roles import MODEL_SYSTEM_KEY
 from generate_script import LLMGenParams, get_failover_request_policy
+from quotation_style import QUOTATION_STYLE_KEY
 from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_context_cut_plan, get_saved_plan_fields,
-                                 get_output_estimate_fields, get_segment_chunk_digests, get_segment_chunk_records,
+                                 get_output_estimate_fields, get_quotation_style_fields, get_segment_chunk_digests, get_segment_chunk_records,
                                  three_pass_fingerprint)
 
 
@@ -113,7 +114,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
             cast_sha256=cast_sha256, keep_scope=keep_scope)
     param_fields = {key: value for key, value in vars(resolved_params).items()
                     if isinstance(value, (str, int, float, bool, type(None), list, dict))
-                    and not _is_secret_key(key) and key != "auto_quote_roles"
+                    and not _is_secret_key(key) and key not in ("auto_quote_roles", QUOTATION_STYLE_KEY)
                     # The book's bracket choice only off its default (#2808), so
                     # every receipt admitted before it existed still matches.
                     and not (key == "bracket_roles" and value is None)
@@ -137,6 +138,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
         'chunk_count': len(records),
         **get_saved_plan_fields(relocate_source_cuts, params=resolved_params),
         **get_output_estimate_fields(count_unspaced_scripts, prepared_text),
+        **get_quotation_style_fields(resolved_params),
         'chunk_digests': get_segment_chunk_digests(records),
     })
     return {'spec': spec, 'fingerprint': fingerprint,

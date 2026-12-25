@@ -73,7 +73,10 @@ continues. A description that fits two characters gets its own row.
 
 The builder does not ask about a description that never came first in a row of a reply. It
 also does not ask about a label for one person of many, such as "a man in the crowd". Such
-a label doesn't join two names.
+a label doesn't join two names, even if the two characters have the same family name. So
+"a woman in the crowd [Clara Hart, Hart]" and "Hart [Toby Hart]" stay two rows. But if the
+replies have no full name for either of them, such as "a woman in the crowd [Mabel, Hart]" and
+"Hart [Toby]", the builder can't see that Hart is a family name. Then the two share one row.
 
 One build asks at most 20 questions. After that, the rows stay separate, and the task
 log says that no questions are left. A question uses the same reply budget and the same
@@ -89,6 +92,23 @@ Then Toby gets his own row, so that he does not disappear from the cast. The def
 whole-book mode does the same, but there the name gets no row if a character who claims it
 already has another name in the cast. A group is more than one person. So if a row for a group has
 two names or more, and no other row has them, each of these names gets its own row.
+
+Both modes refuse a label that the text does not have. They also refuse a single word that the
+text has only with a small letter. For example, "the porter" in the text does not prove a
+character with the name "Porter". The label "the porter" is accepted. At the end, the task
+log names the characters that were left out and gives the reason. It shows 20 names for each
+reason and counts the others.
+
+The other names in the row of a refused label stay in the cast. A short name stays with the
+fuller name that has it: "Porter [Hart, Clara Hart]" becomes "Clara Hart [Hart]". Other names
+get a row each, because a refused label does not prove that they are one person. So
+"Sisters [Masha, Olga]" becomes two rows, and "Porter [Hart, Toby]" too. A name that another row
+has stays with that row. A description in the row of a refused label, such as "the guard", is
+left out if the row also has a name. If another part has a row for "Clara", then "Porter
+[Clara, Clara Hart]" adds the full name to it. The full name gets its own row if another
+character claims one of the two, if an answer says that they are two people, or if the row for
+"Clara" has another name that doesn't fit. If there are two names or more, the build adds them after the
+last part. So they can't change who is who in the other parts.
 
 Progress appears in the existing Script task log, including window offsets,
 roster size and estimated input/requested output tokens. Manual transport uses the

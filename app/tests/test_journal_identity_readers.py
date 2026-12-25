@@ -74,6 +74,7 @@ class JournalIdentityCases(unittest.TestCase):
         app.include_router(script.router)
         uploads = root / "uploads"
         patches = (
+            patch.object(core, "DATA_DIR", str(root)),
             patch.object(editor, "project_manager", manager or ProjectManager(str(root))),
             patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")),
             patch.object(editor, "DATA_DIR", str(root)),

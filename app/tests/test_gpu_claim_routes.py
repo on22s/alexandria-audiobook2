@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import tempfile
 import threading
 import unittest
 from unittest.mock import call, patch
@@ -12,7 +13,17 @@ from routers import system, voices, editor
 from tests.test_support import use_private_cpu_fixture_lock
 
 
-class GpuClaimRouteTests(unittest.TestCase):
+class _IsolatedDataDirTestCase(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self._data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._data_dir.cleanup)
+        patcher = patch.object(core, "DATA_DIR", self._data_dir.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class GpuClaimRouteTests(_IsolatedDataDirTestCase):
     @use_private_cpu_fixture_lock()
     def test_connectivity_probe_claims_slot_and_releases_on_success_and_error(self):
         state = copy.deepcopy(core.process_state)
@@ -159,7 +170,7 @@ class GpuClaimRouteTests(unittest.TestCase):
             self.assertFalse(state["lmstudio_optimize"]["running"])
 
 
-class NicknameReservedSubprocessTests(unittest.TestCase):
+class NicknameReservedSubprocessTests(_IsolatedDataDirTestCase):
     def test_nicknames_claim_before_subprocess_and_conflicts_cannot_launch(self):
         import json
         from pathlib import Path
@@ -220,7 +231,7 @@ class NicknameReservedSubprocessTests(unittest.TestCase):
             self.assertEqual([{'speaker':'ALICE','text':'Hello.'}],json.loads(source.read_text()))
 
 
-class PersonaStartPreflightTests(unittest.TestCase):
+class PersonaStartPreflightTests(_IsolatedDataDirTestCase):
     def test_missing_script_and_unknown_speaker_leave_engine_and_task_unchanged(self):
         import json
         from pathlib import Path
@@ -317,7 +328,7 @@ class PersonaStartPreflightTests(unittest.TestCase):
                 self.assertEqual(original,path.read_text())
 
 
-class SingleChunkTaskReportingTests(unittest.TestCase):
+class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
     def run_generation(self, outcome):
         import json
         from pathlib import Path
@@ -458,7 +469,7 @@ class SingleChunkTaskReportingTests(unittest.TestCase):
                 0, admitted_chunk={"text": "Generate this."})
 
 
-class NonGpuTaskReservationTests(unittest.TestCase):
+class NonGpuTaskReservationTests(_IsolatedDataDirTestCase):
     def test_cpu_task_reservations_coexist_with_gpu_jobs_in_both_start_orders(self):
         original = copy.deepcopy(core.process_state)
         for cpu_task in ('chapter_export', 'drift_check', 'audacity_export', 'm4b_export'):
