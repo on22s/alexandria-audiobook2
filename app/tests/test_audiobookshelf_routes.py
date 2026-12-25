@@ -519,12 +519,20 @@ class AbsRouteTests(unittest.TestCase):
         new_base = 'http://127.0.0.1:65534'
         client, patch_dir, patch_keyring = self._client()
 
-        # Symlink to an external file: refused before modifying disk or keyring.
+        # Symlink to an external file: refused at lstat before os.open or touching disk/keyring.
         with tempfile.TemporaryDirectory() as external_dir:
             outside = Path(external_dir, 'outside.txt')
             outside.write_bytes(b'external-content-do-not-copy')
             os.symlink(str(outside), str(cfg_path))
+            real_open_guard = os.open
+
+            def forbid_cfg_open(path, flags, *args, **kwargs):
+                if os.path.abspath(str(path)) == os.path.abspath(cfg_path):
+                    raise AssertionError('os.open should not run when lstat rejects non-regular file')
+                return real_open_guard(path, flags, *args, **kwargs)
+
             with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                    patch.object(os, 'open', side_effect=forbid_cfg_open), \
                     self.assertLogs(editor.logger, level='WARNING') as sym_logs, client:
                 response = client.post('/api/abs/config', json={
                     'base_url': new_base, 'api_key': 'route-secret',
@@ -711,8 +719,16 @@ class AbsRouteTests(unittest.TestCase):
         # Empty DATA_DIR rollback resolves parent directory cleanly instead of failing sync('').
         old_cwd = os.getcwd()
         os.chdir(self.data_dir)
+        synced_dirs = []
+        real_sync = editor._sync_abs_config_dir
+
+        def spy_sync(directory):
+            synced_dirs.append(directory)
+            return real_sync(directory)
+
         try:
             with patch.object(editor, 'DATA_DIR', ''), \
+                    patch.object(editor, '_sync_abs_config_dir', side_effect=spy_sync), \
                     patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
                 response = client.post('/api/abs/config', json={
                     'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
@@ -720,6 +736,9 @@ class AbsRouteTests(unittest.TestCase):
             self.assertEqual(503, response.status_code, response.text)
             self.assertNotIn('could not be restored', response.text)
             self.assertEqual('lib_1', delivery.get_server_config(self.data_dir).get('library_id'))
+            self.assertEqual([os.path.realpath(self.data_dir)],
+                             [os.path.realpath(d) for d in synced_dirs])
+            self.assertTrue(all(d != '' for d in synced_dirs))
         finally:
             os.chdir(old_cwd)
 
