@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Download whisper-base model for offline use."""
 
+import contextlib
+import errno
 import os
 import sys
 import shutil
@@ -16,6 +18,16 @@ ensure_windows_file_identity()  # The recovery receipt keeps a folder's identity
 
 WHISPER_BASE_REPO_ID = "openai/whisper-base"
 _MODEL_REVISIONS_PATH = Path(__file__).resolve().parent / "app" / "model_revisions.json"
+_UNSUPPORTED_DIR_SYNC_ERRNOS = frozenset(
+    code for name in ('EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP')
+    if (code := getattr(errno, name, None)) is not None
+)
+_UNSUPPORTED_HARDLINK_ERRNOS = frozenset(
+    code for name in ('EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV')
+    if (code := getattr(errno, name, None)) is not None
+)
+_LINUX_RENAME_NOREPLACE = 1
+_DARWIN_RENAME_EXCL = 4
 
 
 def get_whisper_base_revision():
@@ -44,6 +56,111 @@ def get_recovery_identity(path, directory=True):
     if not info.st_ino:
         raise ValueError(f"Recovery identity unavailable: {path}")
     return [info.st_dev, info.st_ino]
+
+
+def _sync_directory(path):
+    """Flush directory metadata on platforms that support directory descriptors."""
+    if os.name == 'nt':
+        return
+    flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        dir_fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno in _UNSUPPORTED_DIR_SYNC_ERRNOS:
+            return
+        raise
+    try:
+        os.fsync(dir_fd)
+    except OSError as exc:
+        if exc.errno not in _UNSUPPORTED_DIR_SYNC_ERRNOS:
+            raise
+    finally:
+        os.close(dir_fd)
+
+
+def _rename_noreplace(source, destination):
+    """Atomically move source to destination without overwriting or leaving an empty placeholder."""
+    import ctypes
+
+    source_bytes = os.fsencode(source)
+    destination_bytes = os.fsencode(destination)
+    if b'\0' in source_bytes or b'\0' in destination_bytes:
+        raise ValueError('Invalid recovery receipt path')
+    if sys.platform.startswith('linux'):
+        library = ctypes.CDLL(None, use_errno=True)
+        operation = getattr(library, 'renameat2', None)
+        arguments = (-100, source_bytes, -100, destination_bytes, _LINUX_RENAME_NOREPLACE)
+        argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform == 'darwin':
+        library = ctypes.CDLL(None, use_errno=True)
+        operation = getattr(library, 'renamex_np', None)
+        arguments = (source_bytes, destination_bytes, _DARWIN_RENAME_EXCL)
+        argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, 'Exclusive atomic rename is unavailable')
+    if operation is None:
+        raise OSError(errno.ENOTSUP, 'Exclusive atomic rename is unavailable')
+    operation.argtypes = argtypes
+    operation.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    if operation(*arguments) != 0:
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), destination)
+        raise OSError(err, os.strerror(err), destination)
+
+
+def write_recovery_receipt(receipt_path, identity):
+    """Durably publish a new recovery receipt without overwriting an existing one."""
+    destination = os.fspath(receipt_path)
+    parent = os.path.dirname(destination) or '.'
+    fd, temp_path = tempfile.mkstemp(prefix='.whisper-base-replacement-', suffix='.tmp', dir=parent)
+    created_receipt = False
+    dir_sync_started = False
+    try:
+        try:
+            stream = os.fdopen(fd, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            json.dump(identity, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        if os.name == 'nt':
+            # On Windows, os.rename fails with FileExistsError if destination exists.
+            os.rename(temp_path, destination)
+            created_receipt = True
+            temp_path = None
+        else:
+            try:
+                os.link(temp_path, destination)
+                created_receipt = True
+            except FileExistsError:
+                raise
+            except (NotImplementedError, OSError) as exc:
+                if isinstance(exc, OSError) and exc.errno not in _UNSUPPORTED_HARDLINK_ERRNOS:
+                    raise
+                _rename_noreplace(temp_path, destination)
+                created_receipt = True
+                temp_path = None
+            else:
+                os.unlink(temp_path)
+                temp_path = None
+        dir_sync_started = True
+        _sync_directory(parent)
+    except BaseException:
+        if created_receipt:
+            with contextlib.suppress(OSError):
+                os.unlink(destination)
+                if not dir_sync_started:
+                    _sync_directory(parent)
+        raise
+    finally:
+        if temp_path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(temp_path)
 
 
 def recover_previous_model(model_path, backup_path, receipt_path):
@@ -136,12 +253,16 @@ def download_model():
 
         if os.path.lexists(model_path):
             identity = get_recovery_identity(model_path)
-            with open(receipt_path, 'x', encoding='utf-8') as stream:
-                json.dump(identity, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
+            write_recovery_receipt(receipt_path, identity)
+            try:
+                os.replace(model_path, previous_path)
+            except BaseException:
+                if not os.path.lexists(previous_path):
+                    with contextlib.suppress(OSError):
+                        os.unlink(receipt_path)
+                        _sync_directory(parent)
+                raise
             backup_path = previous_path
-            os.replace(model_path, backup_path)
         try:
             os.replace(staged_path, model_path)
         except BaseException:

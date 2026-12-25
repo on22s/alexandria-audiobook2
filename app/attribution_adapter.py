@@ -29,20 +29,31 @@ import json
 import math
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlunsplit
 from llama_server_identity import is_expected_adapter_path
+from lmstudio_endpoint import get_http_probe_root, parse_http_probe_url
 
 MAX_ADAPTER_RESPONSE_BYTES = 1024 * 1024
 
 
+def _http_origin(parsed):
+    port = parsed.port
+    default_port = 443 if parsed.scheme == 'https' else 80
+    return parsed.scheme, parsed.hostname, default_port if port is None else port
+
+
 class _AdapterRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        def get_origin(url):
-            parsed = urlsplit(url)
-            return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80)
-        if req.has_header('Authorization') and get_origin(req.full_url) != get_origin(newurl):
+        target = parse_http_probe_url(newurl)
+        if target is None:
             return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        if req.has_header('Authorization'):
+            source = parse_http_probe_url(req.full_url)
+            if source is None or _http_origin(source) != _http_origin(target):
+                return None
+        normalized = urlunsplit((target.scheme.lower(), target.netloc,
+                                 target.path, target.query, target.fragment))
+        return super().redirect_request(req, fp, code, msg, headers, normalized)
 
 
 def get_finite_adapter_scale(value):
@@ -108,9 +119,9 @@ def served_adapters(base_url, timeout=10, api_key=None, authorization=None):
     setup. `authorization` is the profile's effective credential and wins over
     a derived bearer when present.
     """
-    root = (base_url or "").rstrip("/")
-    if root.endswith("/v1"):
-        root = root[:-3]
+    root = get_http_probe_root(base_url)
+    if root is None:
+        return None
     try:
         headers = {}
         if authorization:

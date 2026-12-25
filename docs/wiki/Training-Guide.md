@@ -130,7 +130,7 @@ lora_datasets/{name}/
 | **LoRA alpha** | 128 | a scaling factor; the effective strength is alpha ÷ rank (128/32 = 4×, 128/64 = 2×) |
 | **Batch size** | 1 | samples per step; keep it at 1 |
 | **Gradient accumulation** | 8 | simulates a larger batch without more memory |
-| **Language** | English | the codec's language token — **must match the dataset's language** |
+| **Language** | From the dataset | the codec's language token; **must match the dataset's language** |
 
 ### Choosing the rank
 

@@ -64,7 +64,7 @@ class VoiceDesignPreviewRequest(BaseModel):
     description: str
     sample_text: str
     language: Optional[str] = None
-    seed: int = Field(default=-1, ge=-1, le=MAX_DESIGN_SEED,
+    seed: int = Field(default=-1, ge=-1, le=MAX_DESIGN_SEED, strict=True,
                       description="-1 = random; 0..18446744073709551615 = reproducible")
 
 class VoiceDesignSaveRequest(BaseModel):
@@ -74,7 +74,7 @@ class VoiceDesignSaveRequest(BaseModel):
     preview_file: str
     # Optional on purpose: None means the caller did not assert a seed. When
     # supplied it must agree with the server's receipt for this preview.
-    seed: Optional[int] = Field(default=None, ge=-1, le=MAX_DESIGN_SEED)
+    seed: Optional[int] = Field(default=None, ge=-1, le=MAX_DESIGN_SEED, strict=True)
     # Set by the Designer's Edit flow: replace this manifest entry (and its
     # audio) instead of appending a duplicate.
     voice_id: Optional[str] = None

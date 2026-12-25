@@ -78,7 +78,9 @@ def _build_tree(root, modules, requirements=CLEAN_REQUIREMENTS):
 
 
 def _run_check(script):
-    return subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True,
+        encoding='utf-8', errors='replace', check=False)
 
 
 @unittest.skipUnless(HAS_DEPTRY, 'deptry is not installed (install app/requirements-deptry.txt)')
@@ -95,7 +97,8 @@ class DeptryConfigTests(unittest.TestCase):
             report = root / f'{scan}.json'
             completed = subprocess.run(
                 [sys.executable, '-m', 'deptry', *arguments, '-o', str(report)],
-                cwd=root / 'app', capture_output=True, text=True, check=False)
+                cwd=root / 'app', capture_output=True, text=True,
+                encoding='utf-8', errors='replace', check=False)
             cls.results[scan] = (completed.returncode, report, completed.stderr)
 
     @classmethod
@@ -211,8 +214,9 @@ class DeptryExitCodeTests(unittest.TestCase):
             env = dict(os.environ)
             existing = env.get('PYTHONPATH')
             env['PYTHONPATH'] = f'{stub}{os.pathsep}{existing}' if existing else str(stub)
-            completed = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
-                                       env=env, check=False)
+            completed = subprocess.run(
+                [sys.executable, str(script)], capture_output=True, text=True,
+                encoding='utf-8', errors='replace', env=env, check=False)
         self.assertNotEqual(0, completed.returncode, completed.stdout + completed.stderr)
         self.assertIn('full (exit 2)', completed.stderr)
         self.assertIn('production (exit 2)', completed.stderr)
