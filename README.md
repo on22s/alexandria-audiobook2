@@ -1878,6 +1878,8 @@ alexandria-audiobook2/
 - The [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) fork: the OpenAI
   reasoning-model request format and `env:NAME` API keys, ported in #574, and the idea of
   an external TTS server pool (#532).
+- [Pixel Grove](https://github.com/goemon-labs/pixel-grove) by goemon-labs: the pixel art
+  pictures on the page (CC0 1.0). We made the sprite sheets from that art.
 - **Models:** Qwen3-TTS, Qwen3 and Muse-Glimmer.
 - **Annotated text** every attribution number rests on: the Project Dialogism Novel Corpus
   (Vishnubhotla, Hammond, Hirst), RiQuA (Papay & Padó) and DraCor. The PDNC annotations
