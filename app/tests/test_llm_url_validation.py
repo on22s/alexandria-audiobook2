@@ -152,14 +152,13 @@ class LlmUrlValidationTests(unittest.TestCase):
         for label, url in self.REJECTED_LOCAL_AND_THUNDER_URLS:
             with self.subTest(case=label, url=url):
                 if label not in host_policy_only:
-                    self.assertIsNone(settings.normalize_llm_endpoint(url))
-                    self.assertFalse(settings.is_usable_llm_endpoint(url))
+                    self.assertIsNone(settings.normalize_llm_endpoint(url, strict=True))
                 with self.assertRaises(core.LLMConfigError) as raised:
                     core._validate_local_llm_base_url(url)
                 # Userinfo passwords must never be echoed back in error text.
                 self.assertNotIn("user:pass", str(raised.exception))
 
-        # Dot-only hosts and trailing-dot IP literals must not classify as local endpoints.
+        # Dot-only hosts and trailing-dot IP literals must not classify as local or usable endpoints.
         for bad_local in (
             "http://./v1",
             "http://.:8080/v1",
@@ -172,13 +171,32 @@ class LlmUrlValidationTests(unittest.TestCase):
         ):
             with self.subTest(not_local=bad_local):
                 self.assertFalse(settings.is_local_llm_endpoint(bad_local))
+                self.assertFalse(settings.is_usable_llm_endpoint(bad_local))
         self.assertTrue(settings.is_local_llm_endpoint("http://localhost.:1234/v1"))
         self.assertTrue(settings.is_local_llm_endpoint(""))
+
+    def test_a_saved_address_that_setup_refuses_keeps_failover_and_the_cost_warning(self):
+        # A run still dials these saved addresses, so the strict Setup rule must not hide them.
+        local = {"base_url": "http://localhost:1234/v1", "api_key": "x", "model_name": "first"}
+        for suffix in ("/v1?route=west", "/v1\n", "/v1\u00a0", ":/v1"):
+            for prefix in ("https://", "https://user:pass@"):
+                url = prefix + "abc-8000.thundercompute.net" + suffix
+                with self.subTest(url=url):
+                    remote = {"base_url": url, "api_key": "x", "model_name": "second"}
+                    config = {"llm_mode": "local", "llm_failover": True, "llm": local,
+                              "llm_local": local, "llm_remote": remote}
+                    self.assertEqual(url.strip(), settings.normalize_llm_endpoint(url))
+                    self.assertTrue(settings.is_billed_http_profile(remote))
+                    self.assertEqual(remote, settings.get_failover_llm_config(config))
+                    self.assertTrue(settings.is_active_llm_remote(dict(config, llm_mode="remote")))
+                    with self.assertRaises(core.LLMConfigError):
+                        core._validate_local_llm_base_url(url)
 
     def test_valid_local_thunder_and_hosted_urls_remain_accepted(self):
         for label, url in self.VALID_LOCAL_AND_THUNDER_URLS:
             with self.subTest(case=label, url=url):
                 self.assertEqual(url.strip(" "), settings.normalize_llm_endpoint(url))
+                self.assertEqual(url.strip(" "), settings.normalize_llm_endpoint(url, strict=True))
                 self.assertTrue(settings.is_usable_llm_endpoint(url))
                 core._validate_local_llm_base_url(url)
         # Empty base_url remains permitted by _validate_local_llm_base_url (legacy unset profile).

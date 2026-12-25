@@ -61,11 +61,12 @@ class LlmUrlPropertyTests(unittest.TestCase):
         url += ctrl
 
         if userinfo or query or fragment or ctrl:
-            self.assertIsNone(settings.normalize_llm_endpoint(url), repr(url))
+            self.assertIsNone(settings.normalize_llm_endpoint(url, strict=True), repr(url))
             with self.assertRaises(core.LLMConfigError, msg=repr(url)):
                 core._validate_local_llm_base_url(url)
         else:
             self.assertEqual(url, settings.normalize_llm_endpoint(url))
+            self.assertEqual(url, settings.normalize_llm_endpoint(url, strict=True))
             core._validate_local_llm_base_url(url)
 
     @example(".")
@@ -86,6 +87,7 @@ class LlmUrlPropertyTests(unittest.TestCase):
     def test_dot_only_hosts_and_trailing_dot_ipv4_are_rejected(self, host):
         url = f"http://{host}:8080/v1"
         self.assertIsNone(settings.normalize_llm_endpoint(url), repr(url))
+        self.assertIsNone(settings.normalize_llm_endpoint(url, strict=True), repr(url))
         self.assertFalse(settings.is_local_llm_endpoint(url), repr(url))
         with self.assertRaises(core.LLMConfigError, msg=repr(url)):
             core._validate_local_llm_base_url(url)

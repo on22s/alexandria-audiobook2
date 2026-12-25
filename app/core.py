@@ -54,7 +54,7 @@ from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
                             TaskResourceBusy)
-from file_access import get_task_failure_text
+from file_access import get_file_refusal, get_task_failure_text
 from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
                             get_safe_file_name, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
@@ -205,6 +205,8 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
         except FileNotFoundError:
             entries = []
         except (OSError, ValueError, RecursionError) as error:
+            if get_file_refusal(error, path) is not None:
+                raise  # in use, read-only or too deep, not damaged: the app names the reason (#3838)
             _warn_corrupted_json("voice manifest", path, "refusing update", error)
             raise ManifestStorageError(
                 "Voice manifest is unreadable or corrupt; repair it before making changes."
@@ -3144,10 +3146,10 @@ def _validate_local_llm_base_url(base_url: str) -> None:
         return
     from urllib.parse import urlparse
     from lmstudio_settings import normalize_llm_endpoint
-    # The same strict authority/port/control/query/fragment check the failover
-    # predicate and runtime client use: a parser-valid loopback URL with port 0,
-    # userinfo, query, fragment, or raw control characters is refused before dialing.
-    normalized = normalize_llm_endpoint(base_url)
+    # The host and port check that the failover predicate and runtime client use,
+    # plus the rules for an address entered in Setup: userinfo, a query, a
+    # fragment or raw control characters are refused before dialing.
+    normalized = normalize_llm_endpoint(base_url, strict=True)
     if normalized is None:
         raise LLMConfigError(
             "LLM base_url is invalid. Use an http(s) URL without credentials, query, fragment, or control characters."

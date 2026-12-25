@@ -544,10 +544,11 @@ def get_voice_asset_path(base_dir, entry, *, direct_child=False, require_regular
         or "\\" in name
         or ntpath.splitdrive(name)[0]
         or os.path.isabs(name)
-        or len(name.encode("utf-8")) > _MAX_VOICE_ASSET_FILENAME_BYTES
     ):
         _raise_invalid_voice_asset_filename()
-    if direct_child and "/" in name:
+    # Only the publishing paths add a staging suffix. Before 2026-10-02 the app
+    # capped names at 150 characters, not bytes, so a listed voice can be longer.
+    if direct_child and ("/" in name or len(name.encode("utf-8")) > _MAX_VOICE_ASSET_FILENAME_BYTES):
         _raise_invalid_voice_asset_filename()
     parts = name.split("/")
     if any(
@@ -1367,7 +1368,12 @@ def _delete_clone_voice(voice_id):
 
 
 def finish_interrupted_voice_deletions():
-    """At startup: undo or finish a voice deletion that a crash interrupted (#3837)."""
+    """At startup: undo or finish a voice deletion that a crash interrupted (#3837).
+
+    One unreadable list does not stop the other. Its error is raised at the end,
+    so the caller records the skipped step.
+    """
+    skipped = None
     lineage_dir = os.path.join(UPLOADS_DIR, ".reference-cleanup-lineage")
     for manifest_path, folders in ((DESIGNED_VOICES_MANIFEST, (DESIGNED_VOICES_DIR,)),
                                    (CLONE_VOICES_MANIFEST, (CLONE_VOICES_DIR, lineage_dir))):
@@ -1389,3 +1395,6 @@ def finish_interrupted_voice_deletions():
                 get_safe_file_name(manifest_path),
                 get_safe_error(error),
             )
+            skipped = error
+    if skipped is not None:
+        raise skipped

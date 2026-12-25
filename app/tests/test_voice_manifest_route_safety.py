@@ -182,6 +182,48 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
         self._assert_no_path_leak(str(raised.exception))
         self._assert_no_path_leak("\n".join(logs.output))
 
+    def test_a_manifest_that_another_program_holds_is_not_called_corrupt(self):
+        # The rule of #3838. Windows refuses to open a file that another program holds.
+        import file_access
+        refusal = file_access.FileRefusal("Another program has manifest.json open.", "error.file.in_use", {})
+        for manifest_path, call in (
+            (self.designs_manifest, lambda: vd._delete_voice_design("v1")),
+            (self.clones_manifest, lambda: vd._delete_clone_voice("v1")),
+            (self.clones_manifest, lambda: vd._append_manifest_entry(str(self.clones_manifest), {"id": "v2"})),
+            (self.clones_manifest, lambda: vd._find_cleanup_publication("pub-1")),
+        ):
+            raw = json.dumps([{"id": "v1", "filename": "v1.wav"}]).encode("utf-8")
+            manifest_path.write_bytes(raw)
+            held = PermissionError(13, "Permission denied", str(manifest_path))
+            with self.subTest(manifest=manifest_path.parent.name), \
+                    patch.object(core, "_open_regular_manifest_bytes", side_effect=held):
+                with patch.object(core, "get_file_refusal", return_value=refusal), \
+                        self.assertRaises(PermissionError) as raised:
+                    call()
+                self.assertIs(held, raised.exception)
+                # Without a reason for the user it stays the path-free refusal.
+                with self.assertRaises((core.ManifestStorageError, vd.HTTPException)) as refused:
+                    call()
+                self._assert_no_path_leak(str(refused.exception))
+            self.assertEqual(raw, manifest_path.read_bytes())
+
+    def test_a_voice_with_a_long_name_from_an_older_version_can_be_deleted(self):
+        # Until 2026-10-02 the app capped a name at 150 characters, not bytes.
+        name = "\u58f0" * 75 + "_0123456789ab.wav"
+        self.assertGreater(len(name.encode("utf-8")), vd._MAX_VOICE_ASSET_FILENAME_BYTES)
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            for folder, manifest_path, route in (
+                (self.designs_dir, self.designs_manifest, "/api/voice_design/v1"),
+                (self.clones_dir, self.clones_manifest, "/api/clone_voices/v1"),
+            ):
+                with self.subTest(route=route):
+                    (folder / name).write_bytes(b"RIFF")
+                    manifest_path.write_text(json.dumps([{"id": "v1", "filename": name}]), encoding="utf-8")
+                    response = client.delete(route)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertFalse((folder / name).exists())
+                    self.assertEqual([], json.loads(manifest_path.read_text(encoding="utf-8")))
+
     def test_clone_upload_on_corrupt_manifest_returns_409_and_leaves_no_orphan_wav(self):
         payload = fixtures._wav_bytes(fixtures._tone(5.0))
         raw = b"[123]"
@@ -248,7 +290,9 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
                 (self.clones_dir / ".del-gone.wav").write_bytes(b"RIFFremoved")
                 (self.clones_dir / ".del-None.wav").write_bytes(b"RIFFnone")
 
-                with self.assertLogs(vd.logger, "WARNING") as logs:
+                # The start records the skipped step, so the error comes back after both lists.
+                with self.assertLogs(vd.logger, "WARNING") as logs, \
+                        self.assertRaises(core.ManifestStorageError):
                     vd.finish_interrupted_voice_deletions()
 
                 self._assert_no_path_leak("\n".join(logs.output))
@@ -496,6 +540,47 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
                 self.assertEqual(400, raised.exception.status_code)
                 self._assert_no_path_leak(str(raised.exception.detail))
                 self.assertTrue(cleanup_dir.is_dir(), "session dir must survive invalid existing manifest row")
+
+        # A valid already-accepted publication returns already_accepted=True and cleans up its session dir.
+        valid_token = "d" * 32
+        valid_dir = self.uploads_dir / ".reference-cleanup" / valid_token
+        valid_dir.mkdir(parents=True, exist_ok=True)
+        for fname in ("source.wav", "original.wav", "candidate.wav"):
+            (valid_dir / fname).write_bytes(wav_bytes)
+        valid_session = {
+            "token": valid_token,
+            "created": time.time(),
+            "consumed": False,
+            "plan": plan,
+            "plan_digest": plan_dig,
+            "audio_channel": "mix",
+            "publication_id": pub_id,
+            "provenance": provenance,
+            "provenance_digest": prov_dig,
+            "source_filename": "sample.wav",
+            "source_channels": 1,
+            "raw_source_sha256": wav_sha,
+            "normalized_original_sha256": wav_sha,
+            "candidate_sha256": wav_sha,
+            "original_measures": measures,
+            "candidate_measures": measures,
+            "verification": {},
+        }
+        (valid_dir / "session.json").write_text(json.dumps(valid_session), encoding="utf-8")
+        self.clones_manifest.write_text(
+            json.dumps([{"id": "v1", "filename": "v1.wav", "cleanup_receipt": {"publication_id": pub_id}}]),
+            encoding="utf-8",
+        )
+        accepted = vd._accept_cleanup_sync(
+            valid_token,
+            provenance,
+            prov_dig,
+            (wav_sha, wav_sha, wav_sha, plan_dig, prov_dig, "mix"),
+            threading.Event(),
+        )
+        self.assertTrue(accepted["already_accepted"])
+        self.assertEqual("v1", accepted["voice_id"])
+        self.assertFalse(valid_dir.exists(), "valid already-accepted cleanup session dir should be removed")
 
     def test_nonfinite_floats_and_lone_surrogates_in_manifests_never_500(self):
         payloads = (

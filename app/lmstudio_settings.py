@@ -211,28 +211,37 @@ def _has_url_control_char(text: str) -> bool:
     )
 
 
-def normalize_llm_endpoint(base_url):
+def _has_extra_url_part(base_url):
+    """Whether an address holds more than a scheme, host, port and path (#4033)."""
+    text = base_url.strip(" ")
+    authority = text.partition("://")[2].split("/", 1)[0]
+    return (_has_url_control_char(text) or any(ch.isspace() for ch in text)
+            or any(mark in text for mark in "?#\\;")
+            or "@" in authority or authority.endswith(":"))
+
+
+def normalize_llm_endpoint(base_url, *, strict=False):
     """Trim a saved HTTP endpoint for dialing, or None when it is not dialable.
 
-    One answer for the failover predicate and the runtime client (Rule 15): a
-    padded legacy URL stays usable; userinfo, query strings, fragments, raw
-    control characters, backslashes, semicolons, or malformed ports are refused
-    rather than handed to the client to fail obscurely later.
+    One answer for the failover predicate, the cost warning and the runtime
+    client (Rule 15): a padded legacy URL and a gateway's query stay usable, a
+    malformed host or port is refused rather than handed to the client to fail
+    obscurely later.
+
+    ``strict`` is the rule for an address that Setup accepts (#4033): it also
+    refuses userinfo, queries, fragments, path parameters, empty ports,
+    backslashes and control characters. A saved profile that a run still dials
+    must not be judged by it, or its failover and cost warning disappear.
     """
-    if not isinstance(base_url, str) or _has_url_control_char(base_url):
+    if not isinstance(base_url, str) or not base_url.strip():
         return None
-    candidate = base_url.strip(" ")
-    if not candidate:
+    if strict and _has_extra_url_part(base_url):
         return None
-    if any(character.isspace() or ord(character) < 33 for character in candidate):
-        return None
-    if "?" in candidate or "#" in candidate or "\\" in candidate or ";" in candidate:
-        return None
+    candidate = base_url.strip()
     try:
         parsed = urlparse(candidate)
         host = parsed.hostname
-        scheme_at = candidate.find("://")
-        if parsed.scheme not in ("http", "https") or not host or not host.strip(".") or scheme_at < 0:
+        if parsed.scheme not in ("http", "https") or not host or not host.strip("."):
             return None
         if host.endswith("."):
             if host.endswith(".."):
@@ -243,21 +252,11 @@ def normalize_llm_endpoint(base_url):
                 pass
             else:
                 return None
-        authority = candidate[scheme_at + 3:].split("/", 1)[0]
-        if authority.startswith("["):
-            close_bracket = authority.find("]")
-            if close_bracket >= 0 and authority[close_bracket + 1:] == ":":
-                return None
-        elif authority.endswith(":"):
-            return None
-        if (
-            parsed.username is not None
-            or parsed.password is not None
-            or "@" in authority
-            or parsed.query
-            or parsed.fragment
-            or parsed.params
-        ):
+        # urlparse strips tabs/newlines from the netloc before exposing it, so
+        # check the raw authority as written rather than the parsed one.
+        scheme_at = candidate.find("://")
+        authority = candidate[scheme_at + 3:].split("/", 1)[0] if scheme_at >= 0 else candidate
+        if any(character.isspace() or ord(character) < 33 for character in authority):
             return None
         # A parser-valid host can still carry an unusable explicit port.
         if parsed.port == 0:
