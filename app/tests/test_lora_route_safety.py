@@ -20,6 +20,13 @@ from tests.test_support import use_private_cpu_fixture_lock
 
 
 class LoraRouteSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self._data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._data_dir.cleanup)
+        patcher = patch.object(core, 'DATA_DIR', self._data_dir.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def get_state(self):
         state = copy.deepcopy(core.process_state)
         for entry in state.values():

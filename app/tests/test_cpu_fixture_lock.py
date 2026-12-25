@@ -57,6 +57,25 @@ class CpuFixtureLockTests(unittest.TestCase):
             self.assertFalse(private.exists())
             self.assertEqual(original, {key: os.environ[key] for key in original})
 
+    def test_each_test_process_has_its_own_data_folder(self):
+        import subprocess
+        app_dir = Path(__file__).resolve().parents[1]
+        code = "import tests, core, os; assert os.path.isdir(core.DATA_DIR); print(core.DATA_DIR)"
+
+        def get_data_dir(**extra):
+            env = {key: value for key, value in os.environ.items() if key != 'ALEXANDRIA_DATA_DIR'}
+            result = subprocess.run([sys.executable, '-c', code], cwd=app_dir, env=dict(env, **extra),
+                                    capture_output=True, text=True, timeout=120)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            return Path(result.stdout.splitlines()[-1])
+
+        first, second = get_data_dir(), get_data_dir()
+        self.assertNotEqual(first, second)
+        self.assertNotIn(app_dir.parent, (first, second))
+        self.assertEqual([False, False], [first.exists(), second.exists()])
+        with tempfile.TemporaryDirectory() as chosen:
+            self.assertEqual(Path(chosen).resolve(), get_data_dir(ALEXANDRIA_DATA_DIR=chosen).resolve())
+
     def test_private_fixture_lock_marks_env_so_child_tests_keep_it(self):
         import subprocess
         app_dir = str(Path(__file__).resolve().parents[1])

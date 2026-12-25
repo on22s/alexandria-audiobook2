@@ -20,6 +20,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import core
 from core import AppError, handle_app_error
 import delivery_clips
 from delivery_clips import (MAX_DELIVERY_LINES, DeliveryClipRecordError, get_delivery_clip_problems,
@@ -346,6 +347,7 @@ def delivery_book(voices, speakers, *, done=False):
         (root / "voice_config.json").write_text(json.dumps(voices))
         from routers import voices as voice_routes
         stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}))
+        stack.enter_context(patch.object(core, "DATA_DIR", tmp))
         stack.enter_context(patch.object(voice_routes, "VOICE_CONFIG_PATH", str(root / "voice_config.json")))
         stack.enter_context(patch.object(voice_routes, "SCRIPT_PATH", str(root / "annotated_script.json")))
         yield root, manager

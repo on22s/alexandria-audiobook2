@@ -22,7 +22,7 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
             (root/'state.json').write_text(json.dumps({'input_file_path':str(source)}))
             states=copy.deepcopy(core.process_state)
             for state in states.values():state['running']=False
-            for owner,name,value in ((script,'DATA_DIR',tmp),(script,'UPLOADS_DIR',tmp),(script,'SCRIPTS_DIR',tmp),
+            for owner,name,value in ((core,'DATA_DIR',tmp),(script,'DATA_DIR',tmp),(script,'UPLOADS_DIR',tmp),(script,'SCRIPTS_DIR',tmp),
                                      (script,'SCRIPT_PATH',str(root/'annotated_script.json')),
                                      (script,'process_state',states),(core,'process_state',states),
                                      (core,'_task_claims',{}),(core,'_gpu_leases',{})):
