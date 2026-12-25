@@ -27,9 +27,12 @@ Bounded behaviour:
 No route, config persistence or UI lives here; routes live in
 ``routers/script.py`` and call exactly these verbs.
 """
+import errno
 import hashlib
 import io
 import os
+import posixpath
+import stat
 import threading
 import time
 import uuid
@@ -43,6 +46,10 @@ from file_access import get_task_failure_text
 _GLOBAL_STAGING_CAP = 200 * 1024 * 1024
 _DEFAULT_TTL = 600.0
 _DEFAULT_MAX_JOBS = 50
+_ACTIVE_JOB_STATUSES = frozenset(("capturing", "pending", "importing"))
+_TERMINAL_JOB_STATUSES = frozenset((
+    "imported", "completed", "failed", "cancelled", "discarded", "stale", "expired",
+))
 
 
 class ImportRefused(ValueError):
@@ -62,12 +69,24 @@ def _fd_sha256_and_bytes(path, expected_size, max_bytes):
     """Hash + read a staged capture through one open read-only handle.
 
     Returns (sha256, raw_bytes) snapshot. Raises ImportRefused if the file
-    identity or size no longer matches what capture recorded.
+    identity, type or size no longer matches what capture recorded.
     """
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode):
+        raise ImportRefused("Captured file changed since capture; capture again.", 409)
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1), errno.EISDIR):
+            raise ImportRefused("Captured file changed since capture; capture again.", 409) from None
+        raise
     try:
         info = os.fstat(fd)
-        if info.st_size != expected_size:
+        if (not stat.S_ISREG(info.st_mode)
+                or (before.st_ino and info.st_ino and not os.path.samestat(before, info))
+                or info.st_size != expected_size):
             raise ImportRefused("Captured file changed since capture; capture again.", 409)
         digest = hashlib.sha256()
         raw = bytearray()
@@ -84,6 +103,11 @@ def _fd_sha256_and_bytes(path, expected_size, max_bytes):
         return digest.hexdigest(), bytes(raw)
     finally:
         os.close(fd)
+
+
+def _is_encryption_xml_member(name):
+    normalized = posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/")
+    return normalized.casefold() == "meta-inf/encryption.xml"
 
 
 def _validate_epub_bytes(raw):
@@ -104,7 +128,7 @@ def _validate_epub_bytes(raw):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             names = archive.namelist()
-            if "META-INF/encryption.xml" in names:
+            if any(_is_encryption_xml_member(name) for name in names):
                 raise ImportRefused("Protected/encrypted EPUBs are not supported.", 400)
             for member in archive.infolist():
                 if member.flag_bits & 0x1:
@@ -123,6 +147,8 @@ class CalibreImportService:
                  max_jobs=_DEFAULT_MAX_JOBS, clock=None):
         if not isinstance(max_upload_bytes, int) or max_upload_bytes <= 0:
             raise ValueError("max_upload_bytes must be positive")
+        if not isinstance(max_jobs, int) or isinstance(max_jobs, bool) or max_jobs <= 0:
+            raise ValueError("max_jobs must be positive")
         self._data_dir = str(data_dir)
         self._catalog = catalog
         self._cap = min(int(staging_cap), _GLOBAL_STAGING_CAP, max_upload_bytes)
@@ -155,32 +181,129 @@ class CalibreImportService:
         except OSError:
             return False
 
+    def _job_confirmation_tokens_locked(self, job_token, job=None):
+        conf_tokens = []
+        linked = job.get("confirmation_token") if job is not None else None
+        for conf_token, conf in self._confirmations.items():
+            if conf.get("job_token") == job_token or (linked and conf_token == linked):
+                conf_tokens.append(conf_token)
+        return conf_tokens
+
+    def _is_job_import_active_locked(self, job_token, job=None):
+        for conf_token in self._job_confirmation_tokens_locked(job_token, job):
+            conf = self._confirmations.get(conf_token)
+            if conf is not None and conf.get("import_started"):
+                return True
+        return False
+
+    def _remove_job_locked(self, job_token):
+        """Drop one non-active job and its unstarted confirmations; return candidate paths."""
+        paths = []
+        job = self._jobs.pop(job_token, None)
+        if job is not None:
+            if job.get("path"):
+                paths.append(job["path"])
+                job["path"] = None
+            for conf_token in self._job_confirmation_tokens_locked(job_token, job):
+                conf = self._confirmations.get(conf_token)
+                if conf is not None and not conf.get("import_started"):
+                    self._confirmations.pop(conf_token, None)
+                    if conf.get("path"):
+                        paths.append(conf["path"])
+        if self._live_job == job_token:
+            self._live_job = None
+        return paths
+
+    def _remove_confirmation_locked(self, conf_token, now=None):
+        """Drop one unstarted confirmation and clear its job link; return candidate paths."""
+        conf = self._confirmations.pop(conf_token, None)
+        if conf is None:
+            return []
+        job_token = conf.get("job_token")
+        job = self._jobs.get(job_token) if job_token is not None else None
+        if job is not None and job.get("confirmation_token") == conf_token:
+            job["confirmation_token"] = None
+            if conf.get("path") and job.get("path") == conf["path"]:
+                job["path"] = None
+            if job.get("status") == "captured":
+                job["status"] = "stale"
+                if now is not None:
+                    job["updated_at"] = now
+        return [conf["path"]] if conf.get("path") else []
+
+    def _get_evictable_jobs_locked(self):
+        """Return evictable job tokens ordered terminal first, never active."""
+        candidates = []
+        for token, job in self._jobs.items():
+            status = job.get("status")
+            if (token == self._live_job
+                    or status in _ACTIVE_JOB_STATUSES
+                    or self._is_job_import_active_locked(token, job)):
+                continue
+            if status in _TERMINAL_JOB_STATUSES:
+                priority = 0
+            elif status != "captured":
+                priority = 1
+            else:
+                priority = 2
+            candidates.append((priority, job.get("created_at", 0.0), token))
+        candidates.sort()
+        return [token for _priority, _created, token in candidates]
+
+    def _get_evictable_confirmations_locked(self, *, exclude_job_tokens=(),
+                                            exclude_conf_tokens=()):
+        """Return evictable confirmation tokens ordered orphaned/terminal first."""
+        excluded_jobs = set(exclude_job_tokens)
+        excluded_confs = set(exclude_conf_tokens)
+        candidates = []
+        for conf_token, conf in self._confirmations.items():
+            if conf_token in excluded_confs or conf.get("import_started"):
+                continue
+            job_token = conf.get("job_token")
+            if job_token in excluded_jobs or job_token == self._live_job:
+                continue
+            job = self._jobs.get(job_token) if job_token is not None else None
+            if job is not None and job.get("status") in _ACTIVE_JOB_STATUSES:
+                continue
+            if (job is None
+                    or job.get("status") in _TERMINAL_JOB_STATUSES
+                    or job.get("confirmation_token") != conf_token):
+                priority = 0
+            else:
+                priority = 1
+            candidates.append((priority, conf.get("created_at", 0.0), conf_token))
+        candidates.sort()
+        return [conf_token for _priority, _created, conf_token in candidates]
+
+    def _untracked_candidate_paths_locked(self, candidate_paths):
+        tracked = self._tracked_paths_locked()
+        dead = []
+        seen = set()
+        for path in candidate_paths:
+            if path and path not in tracked and path not in seen:
+                seen.add(path)
+                dead.append(path)
+        return dead
+
     def _purge_locked(self, now):
         """Drop expired jobs/confirmations; returns owned paths to delete.
 
         Active capturing workers are only cancelled (their finally owns
         cleanup); importing confirmations keep both record and file.
         """
-        dead = []
+        candidates = []
         for token, job in list(self._jobs.items()):
             if job["status"] in ("capturing", "pending") and now - job["created_at"] > self._ttl:
                 job["cancel"].set()
         for token, job in list(self._jobs.items()):
-            if job["status"] in ("captured", "failed", "cancelled", "discarded", "stale",
-                                 "review_required") \
-                    and now - job["updated_at"] > self._ttl:
-                if job.get("path"):
-                    dead.append(job["path"])
-                    job["path"] = None
-                del self._jobs[token]
-                if self._live_job == token:
-                    self._live_job = None
+            if (job["status"] not in _ACTIVE_JOB_STATUSES
+                    and not self._is_job_import_active_locked(token, job)
+                    and now - job["updated_at"] > self._ttl):
+                candidates.extend(self._remove_job_locked(token))
         for token, conf in list(self._confirmations.items()):
             if now - conf["created_at"] > self._ttl and not conf["import_started"]:
-                if conf.get("path"):
-                    dead.append(conf["path"])
-                del self._confirmations[token]
-        return dead
+                candidates.extend(self._remove_confirmation_locked(token, now=now))
+        return self._untracked_candidate_paths_locked(candidates)
 
     def purge_expired(self):
         """Explicit maintenance: drop expired records and delete owned files.
@@ -250,6 +373,43 @@ class CalibreImportService:
             total = sum(size for _p, size in self._disk_staging_files())
             if total > self._cap:
                 raise ImportRefused("Calibre staging exceeds its cap; capture refused.", 413)
+            jobs_to_evict = max(0, len(self._jobs) - self._max_jobs + 1)
+            evictable_jobs = self._get_evictable_jobs_locked() if jobs_to_evict else []
+            if len(evictable_jobs) < jobs_to_evict:
+                raise ImportRefused(
+                    "Calibre capture capacity is full with active jobs. "
+                    "Wait for them to finish or cancel one first.", 409)
+            chosen_jobs = evictable_jobs[:jobs_to_evict]
+            dropped_confs = set()
+            for jt in chosen_jobs:
+                dropped_confs.update(self._job_confirmation_tokens_locked(jt, self._jobs.get(jt)))
+            remaining_confs = len(self._confirmations) - len(dropped_confs)
+            confs_to_evict = max(0, remaining_confs - (self._max_jobs - 1))
+            chosen_confs = []
+            if confs_to_evict:
+                evictable_confs = self._get_evictable_confirmations_locked(
+                    exclude_conf_tokens=dropped_confs)
+                if len(evictable_confs) < confs_to_evict:
+                    raise ImportRefused(
+                        "Calibre capture capacity is full with active jobs. "
+                        "Wait for them to finish or cancel one first.", 409)
+                chosen_confs = evictable_confs[:confs_to_evict]
+            candidate_paths = []
+            for jt in chosen_jobs:
+                candidate_paths.extend(self._remove_job_locked(jt))
+            for ct in chosen_confs:
+                candidate_paths.extend(self._remove_confirmation_locked(ct, now=started))
+            delete_failed = False
+            for path in self._untracked_candidate_paths_locked(candidate_paths):
+                # Unlock for delete would complicate the reservation;
+                # unlink of one small staged file under the lock keeps
+                # the live-slot accounting atomic.
+                if not self._delete_owned(path):
+                    delete_failed = True
+            if delete_failed:
+                raise ImportRefused(
+                    "Previous Calibre staging residue requires maintenance "
+                    "before another capture.", 409)
             job_token = uuid.uuid4().hex
             job = {"token": job_token, "status": "capturing",
                    "revision": binding["revision"], "created_at": started,
@@ -258,17 +418,6 @@ class CalibreImportService:
                    "preview_token": preview_token, "review_token": None,
                    "review_destination_url": None, "review_operation": None}
             self._jobs[job_token] = job
-            if len(self._jobs) > self._max_jobs:
-                oldest = min(self._jobs, key=lambda k: self._jobs[k]["created_at"])
-                if oldest != job_token:
-                    old = self._jobs.pop(oldest, None)
-                    if old and old.get("path"):
-                        path = old["path"]
-                        old["path"] = None
-                        # Unlock for delete would complicate the reservation;
-                        # unlink of one small staged file under the lock keeps
-                        # the live-slot accounting atomic.
-                        self._delete_owned(path)
             self._live_job = job_token
         worker = threading.Thread(target=self._run_capture, args=(job_token, binding),
                                   daemon=True)
@@ -360,18 +509,35 @@ class CalibreImportService:
                     "sha256": captured.sha256, "size_bytes": captured.size_bytes,
                     "path": captured.path, "provider": provider,
                     "created_at": self._clock(), "import_started": False}
+            evicted_paths = []
             with self._lock:
                 live = self._jobs.get(job_token)
                 if live is None:
                     raise ImportRefused("Capture was discarded; capture again.", 410)
                 if live["cancel"].is_set():
                     raise CancelledError("cancelled")
+                confs_to_evict = max(0, len(self._confirmations) - (self._max_jobs - 1))
+                if confs_to_evict:
+                    evictable_confs = self._get_evictable_confirmations_locked(
+                        exclude_job_tokens=(job_token,))
+                    if len(evictable_confs) < confs_to_evict:
+                        raise ImportRefused(
+                            "Calibre capture capacity is full with active jobs. "
+                            "Wait for them to finish or cancel one first.", 409)
+                    now_mint = self._clock()
+                    candidate_paths = []
+                    for ct in evictable_confs[:confs_to_evict]:
+                        candidate_paths.extend(
+                            self._remove_confirmation_locked(ct, now=now_mint))
+                    evicted_paths = self._untracked_candidate_paths_locked(candidate_paths)
                 self._confirmations[confirmation_token] = conf
                 live["path"] = captured.path
                 live["confirmation_token"] = confirmation_token
                 live["status"] = "captured"
                 live["updated_at"] = self._clock()
             handed_off = True
+            for path in evicted_paths:
+                self._delete_owned(path)
         except CancelledError:
             if not handed_off:
                 self._set_status(job_token, "cancelled", error="Capture cancelled.")
