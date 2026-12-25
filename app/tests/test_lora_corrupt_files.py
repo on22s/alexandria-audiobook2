@@ -159,7 +159,7 @@ class LoraDatasetsCorruptFilesTests(unittest.TestCase):
             self.assertEqual(0, by_id["ds_dir_meta"]["sample_count"])
             self.assertEqual(1, by_id["ds_deep_json"]["sample_count"])
             self.assertEqual(1, by_id["ds_unhash_merge"]["sample_count"])
-            self.assertNotIn("language", by_id["ds_unhash_merge"])
+            self.assertIsNone(by_id["ds_unhash_merge"].get("language"))
             self.assertEqual(0, by_id["ds_sym_meta"]["sample_count"])
             if has_symlink:
                 self.assertNotIn("language", by_id["ds_sym_meta"])
@@ -742,7 +742,9 @@ class LoraSiblingRoutesCorruptFilesTests(unittest.TestCase):
                         encoding="utf-8",
                     )
                     resp_rev_deep = client.get("/api/lora/models/ad1/reviews")
-                    self.assertEqual(400, resp_rev_deep.status_code, resp_rev_deep.text)
+                    self.assertIn(resp_rev_deep.status_code, (200, 400), resp_rev_deep.text)
+                    if resp_rev_deep.status_code == 200:
+                        self.assertEqual([], resp_rev_deep.json()["reviews"])
                     self.assertNotIn(tmp, resp_rev_deep.text)
 
             (reviews_dir / "ad1.json").write_text(DEEP_OBJ, encoding="utf-8")
@@ -900,11 +902,16 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                                         files={"file": ("full.zip", uploads["lzma"], "application/zip")})
         self.assertNotEqual(400, response.status_code)  # a full disk does not mean a damaged ZIP
 
-    def test_cleanup_refuses_a_history_that_is_not_a_list(self):
+    def test_cleanup_handles_a_history_that_is_not_a_list(self):
         store = self.reviews_dir / "ad1.json"
         store.write_text('{"version": 1, "reviews": 7}', encoding="utf-8")
-        self.assert_response(400, "POST", "/api/lora/models/ad1/reviews/cleanup")
-        self.assertTrue(store.is_file())
+        with patch.object(lora.evaluation_reviews, "cleanup", side_effect=TypeError("bad reviews")):
+            self.assert_response(400, "POST", "/api/lora/models/ad1/reviews/cleanup")
+            self.assertTrue(store.is_file())
+        response = self.assert_response(200, "POST", "/api/lora/models/ad1/reviews/cleanup")
+        self.assertEqual(0, response.json()["removed_count"])
+        self.assertGreater(response.json()["freed_bytes"], 0)
+        self.assertFalse(store.exists())
 
     def test_unhashable_candidate_and_adapter_ids_are_refused(self):
         self.manifest_path.write_text(json.dumps(

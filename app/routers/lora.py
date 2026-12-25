@@ -23,7 +23,8 @@ import zlib
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
-from config_settings import load_app_config
+from config_settings import load_app_config, load_app_config_result
+_DEFAULT_LOAD_APP_CONFIG = load_app_config
 
 from dataset_publication import apply_dataset_publication
 from dataset_metadata import get_dataset_metadata, require_dataset_wav
@@ -137,6 +138,12 @@ def _open_regular_text_file(path: str, encoding: str = "utf-8"):
 def _load_lora_app_config_http(path: str) -> dict:
     def _read():
         try:
+            if load_app_config is _DEFAULT_LOAD_APP_CONFIG:
+                result = load_app_config_result(path)
+                if result.read_error is not None or any(
+                    warning.field == "$" for warning in result.warnings
+                ):
+                    raise ValueError("Application configuration could not be read")
             return load_app_config(path)
         except RecursionError as error:
             raise ValueError("Application configuration could not be read") from error

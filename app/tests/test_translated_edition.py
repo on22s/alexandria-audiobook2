@@ -1283,6 +1283,19 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
         real_lstat = os.lstat
         real_stat = os.stat
         real_fstat = os.fstat
+        real_open = os.open
+        real_close = os.close
+        proposal_fds = set()
+
+        def track_oversized_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if os.fspath(path).endswith(f"{oversized_id}.json"):
+                proposal_fds.add(fd)
+            return fd
+
+        def track_oversized_close(fd):
+            proposal_fds.discard(fd)
+            return real_close(fd)
 
         def zero_size_lstat(path, *args, **kwargs):
             info = real_lstat(path, *args, **kwargs)
@@ -1290,6 +1303,7 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                 return SimpleNamespace(
                     st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
                     st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                 )
             return info
 
@@ -1300,19 +1314,23 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                 return SimpleNamespace(
                     st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
                     st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                 )
             return info
 
         def zero_size_fstat(fd):
             info = real_fstat(fd)
-            if stat.S_ISREG(info.st_mode):
+            if fd in proposal_fds and stat.S_ISREG(info.st_mode):
                 return SimpleNamespace(
                     st_mode=info.st_mode, st_ino=info.st_ino, st_dev=info.st_dev,
                     st_size=0, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                 )
             return info
 
         with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", cap), \
+                patch.object(os, "open", side_effect=track_oversized_open), \
+                patch.object(os, "close", side_effect=track_oversized_close), \
                 patch.object(os, "lstat", side_effect=zero_size_lstat), \
                 patch.object(os, "stat", side_effect=zero_size_stat), \
                 patch.object(os, "fstat", side_effect=zero_size_fstat):
@@ -1415,20 +1433,23 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
             for mode_label, fail_kind in (("non_dir", "reg"), ("oserror", "eio")):
                 with self.subTest(dir_fstat=mode_label):
                     captured_dir_fds = []
+                    open_dir_fds = set()
                     closed_fds = []
 
-                    def track_dir_open(path, flags, *args, _fds=captured_dir_fds, **kwargs):
+                    def track_dir_open(path, flags, *args, _fds=captured_dir_fds, _open=open_dir_fds, **kwargs):
                         fd = real_open(path, flags, *args, **kwargs)
                         if os.fspath(path).endswith(translated_edition.PROPOSALS_DIR):
                             _fds.append(fd)
+                            _open.add(fd)
                         return fd
 
-                    def track_close(fd, _closed=closed_fds):
+                    def track_close(fd, _closed=closed_fds, _open=open_dir_fds):
                         _closed.append(fd)
+                        _open.discard(fd)
                         return real_close(fd)
 
-                    def bad_dir_fstat(fd, kind=fail_kind, _fds=captured_dir_fds):
-                        if fd in _fds:
+                    def bad_dir_fstat(fd, kind=fail_kind, _open=open_dir_fds):
+                        if fd in _open:
                             if kind == "eio":
                                 raise OSError(errno.EIO, "simulated dir fstat error")
                             info = real_fstat(fd)
@@ -1436,6 +1457,7 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                                 st_mode=stat.S_IFREG | 0o600,
                                 st_ino=info.st_ino, st_dev=info.st_dev,
                                 st_size=info.st_size, st_mtime=info.st_mtime,
+                                st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                             )
                         return real_fstat(fd)
 
@@ -1473,16 +1495,20 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
 
         # Post-open fstat size guard must refuse BEFORE os.fdopen and close fd.
         opened_file_fds = []
+        active_file_fds = set()
         closed_fds = []
+        real_fdopen = os.fdopen
 
         def spy_file_open(path, flags, *args, **kwargs):
             fd = real_open(path, flags, *args, **kwargs)
             if os.fspath(path).endswith(f"{pid}.json"):
                 opened_file_fds.append(fd)
+                active_file_fds.add(fd)
             return fd
 
         def spy_close(fd):
             closed_fds.append(fd)
+            active_file_fds.discard(fd)
             return real_close(fd)
 
         def small_pre_stat(target, dir_fd=None):
@@ -1491,24 +1517,31 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                 return SimpleNamespace(
                     st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
                     st_size=10, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                 )
             return info
 
         def oversized_fstat(fd):
             info = real_fstat(fd)
-            if fd in opened_file_fds:
+            if fd in active_file_fds:
                 return SimpleNamespace(
                     st_mode=info.st_mode, st_dev=info.st_dev, st_ino=info.st_ino,
                     st_size=exact_size + 1, st_mtime=info.st_mtime,
+                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                 )
             return info
+
+        def guard_fdopen(fd, *args, **kwargs):
+            if fd in active_file_fds:
+                raise AssertionError("must not fdopen")
+            return real_fdopen(fd, *args, **kwargs)
 
         with patch.object(translated_edition, "MAX_PROPOSAL_BYTES", exact_size), \
                 patch.object(translated_edition, "_stat_no_follow", side_effect=small_pre_stat), \
                 patch.object(os, "open", side_effect=spy_file_open), \
                 patch.object(os, "close", side_effect=spy_close), \
                 patch.object(os, "fstat", side_effect=oversized_fstat), \
-                patch.object(os, "fdopen", side_effect=AssertionError("must not fdopen")):
+                patch.object(os, "fdopen", side_effect=guard_fdopen):
             with self.assertRaisesRegex(ValueError, "cannot be read"):
                 translated_edition.get_proposal(str(self.root), pid)
         self.assertEqual(1, len(opened_file_fds))
@@ -1525,16 +1558,19 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
         for label, before_id, opened_id in swap_cases:
             with self.subTest(swap=label):
                 file_fds = []
+                active_swap_fds = set()
                 closed = []
 
-                def open_spy(path, flags, *args, _fds=file_fds, **kwargs):
+                def open_spy(path, flags, *args, _fds=file_fds, _active=active_swap_fds, **kwargs):
                     fd = real_open(path, flags, *args, **kwargs)
                     if os.fspath(path).endswith(f"{pid}.json"):
                         _fds.append(fd)
+                        _active.add(fd)
                     return fd
 
-                def close_spy(fd, _closed=closed):
+                def close_spy(fd, _closed=closed, _active=active_swap_fds):
                     _closed.append(fd)
+                    _active.discard(fd)
                     return real_close(fd)
 
                 def swap_pre_stat(target, dir_fd=None, _id=before_id):
@@ -1543,23 +1579,30 @@ class TranslatedEditionSafetyTests(unittest.TestCase):
                         return SimpleNamespace(
                             st_mode=info.st_mode, st_dev=_id[0], st_ino=_id[1],
                             st_size=info.st_size, st_mtime=info.st_mtime,
+                            st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                         )
                     return info
 
-                def swap_fstat(fd, _fds=file_fds, _id=opened_id):
+                def swap_fstat(fd, _active=active_swap_fds, _id=opened_id):
                     info = real_fstat(fd)
-                    if fd in _fds:
+                    if fd in _active:
                         return SimpleNamespace(
                             st_mode=info.st_mode, st_dev=_id[0], st_ino=_id[1],
                             st_size=info.st_size, st_mtime=info.st_mtime,
+                            st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
                         )
                     return info
+
+                def guard_swap_fdopen(fd, *args, _active=active_swap_fds, **kwargs):
+                    if fd in _active:
+                        raise AssertionError("must not fdopen")
+                    return real_fdopen(fd, *args, **kwargs)
 
                 with patch.object(translated_edition, "_stat_no_follow", side_effect=swap_pre_stat), \
                         patch.object(os, "open", side_effect=open_spy), \
                         patch.object(os, "close", side_effect=close_spy), \
                         patch.object(os, "fstat", side_effect=swap_fstat), \
-                        patch.object(os, "fdopen", side_effect=AssertionError("must not fdopen")):
+                        patch.object(os, "fdopen", side_effect=guard_swap_fdopen):
                     with self.assertRaisesRegex(ValueError, "cannot be read"):
                         translated_edition.get_proposal(str(self.root), pid)
                 self.assertEqual(1, len(file_fds))
