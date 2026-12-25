@@ -56,6 +56,31 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         self.assertEqual(f"&{name};", full_text)
 
     @given(
+        name=st.text(st.sampled_from("abcdeéàüñçøžа章"), min_size=1, max_size=6),
+        declared=st.sampled_from([
+            None, "utf-8", "iso-8859-1", "windows-1252", "iso-8859-15", "windows-1251",
+            "shift_jis", "gb18030", "utf-16", "utf-16-le", "x-unknown",
+        ]),
+        kind=st.sampled_from(["attribute name", "entity"]),
+    )
+    @example(name="é", declared="windows-1252", kind="attribute name")
+    @example(name="é", declared="windows-1252", kind="entity")
+    def test_utf8_bombs_are_refused_whatever_codec_is_declared(self, name, declared, kind):
+        """A wrong declaration never makes a UTF-8 expansion bomb pass a parser."""
+        encoding = f" encoding='{declared}'" if declared else ""
+        dtd, element = {
+            "attribute name": (f"<!ATTLIST b {name} CDATA '{'A' * 20000}'>", "<b/>"),
+            "entity": (f"<!ENTITY {name} '{'A' * 4000}'>", f"<b t='&{name};'/>"),
+        }[kind]
+        raw = (
+            f"<?xml version='1.0'{encoding}?><!DOCTYPE html [{dtd}]>"
+            f"<html xmlns='http://www.w3.org/1999/xhtml'><body>{element * 200}</body></html>"
+        ).encode("utf-8")
+        for parse in (er._parse_safe_epub_xml, er._parse_safe_epub_xhtml_chapter):
+            with self.assertRaises((ValueError, SyntaxError)):  # ET.ParseError is a SyntaxError.
+                parse(raw, "OEBPS/ch1.xhtml")
+
+    @given(
         payload_len=st.integers(min_value=64, max_value=4096),
         limit=st.integers(min_value=1, max_value=4096),
     )

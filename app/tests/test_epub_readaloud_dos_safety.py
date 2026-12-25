@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -635,7 +636,7 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
 
     def test_parameter_and_external_entities_rejected(self):
         for name, decl in (
-            ("parameter", '<!ENTITY % p "x">'),
+            ("external_parameter", '<!ENTITY % p SYSTEM "x.ent">'),
             ("external_system", '<!ENTITY xxe SYSTEM "file:///etc/passwd">'),
             ("obfuscated_nested", '<!ENTITY a "x"><!ENTITY b "&#38;a;&#38;a;">'),
         ):
@@ -648,6 +649,83 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
                 epub = _make_epub(chapter_bytes=doc)
                 with self.assertRaisesRegex(ValueError, "entity|entities"):
                     er.get_xhtml_segments(epub, "OEBPS/ch1.xhtml", media_type="application/xhtml+xml")
+
+    def test_utf8_members_with_a_contradicted_legacy_declaration_are_checked_as_utf8(self):
+        # The accented name is malformed as windows-1252, but the readers recover UTF-8.
+        dtds = {
+            "attribute name": "<!ATTLIST b é CDATA '%s'>" % ("A" * 20000),
+            "entity": "<!ENTITY é '%s'>" % ("A" * 4000),
+        }
+        for declared in ("windows-1252", "iso-8859-1", "utf-8"):
+            for case, dtd in dtds.items():
+                fill = "<b/>" * 2000 if case == "attribute name" else "<b title='&é;'/>" * 2000
+                raw = (
+                    f"<?xml version='1.0' encoding='{declared}'?><!DOCTYPE html [{dtd}]>"
+                    "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>T</title></head>"
+                    f"<body><p>Hello</p>{fill}</body></html>"
+                ).encode("utf-8")
+                with self.subTest(declared=declared, case=case):
+                    with self.assertRaises(er.UnsafeXmlEntityError):
+                        er.get_xhtml_segments(_make_epub(chapter_bytes=raw), "OEBPS/ch1.xhtml")
+                    for parse in (er._parse_safe_epub_xml, er._parse_safe_epub_xhtml_chapter):
+                        with self.assertRaises(er.UnsafeXmlEntityError):
+                            parse(raw, "OEBPS/ch1.xhtml")
+
+    def test_expansion_is_refused_before_the_parser_materializes_it(self):
+        value = "A" * 4000
+        one_attribute = '<!DOCTYPE r [<!ENTITY x "%s">]><r a="%s"/>' % (value, "&x;" * 5000)
+        tracemalloc.start()
+        try:
+            with self.assertRaises(er.UnsafeXmlEntityError):
+                er._validate_xml_entities(one_attribute)
+            self.assertLess(tracemalloc.get_traced_memory()[1], 4 * 1024 * 1024)
+        finally:
+            tracemalloc.stop()
+        # Empty defaults add no bytes, so only the attribute count can refuse them.
+        empty = "".join(f'a{i} CDATA "" ' for i in range(2000))
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+            er._validate_xml_entities(f"<!DOCTYPE r [<!ATTLIST p {empty}>]><r>{'<p/>' * 500}</r>")
+
+    def test_svg_reference_split_between_two_reads_is_counted(self):
+        # 16 references stay under the 64 KiB limit and the 17th passes it.
+        # Split across both the first-to-second read boundary (entity_decl tail)
+        # and the second-to-third read boundary (_scan_entity_growth tail).
+        first = er.EPUB_XML_DECL_MAX_BYTES + 3
+        head = '<!DOCTYPE svg [<!ENTITY x "%s">]><svg>%s' % ("A" * 4000, '<g d="&x;"/>' * 16)
+        for boundary in (first, first + 64 * 1024):
+            for split in (1, 2):
+                opening = '<g d="'
+                padding = " " * (boundary - split - len(opening) - len(head))
+                svg = f'{head}{padding}{opening}&x;"/></svg>'.encode("ascii")
+                self.assertEqual(svg[boundary - split:boundary - split + 3], b"&x;")
+                with self.subTest(boundary=boundary, split=split), self.assertRaises(er.UnsafeXmlEntityError):
+                    er._svg_has_text(io.BytesIO(svg))
+
+    def test_internal_parameter_entities_are_accepted_and_never_expanded(self):
+        # The form that MathML 2.0, appendix A, documents for prefixed MathML.
+        mathml = '<!ENTITY % MATHML.prefixed "INCLUDE"><!ENTITY % MATHML.prefix "mml">'
+        page = (
+            '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html [%s]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>'
+            '<body><p id="p1">Hello world.</p>%s</body></html>'
+        )
+        epub = _make_epub(chapter_bytes=(page % (mathml, "")).encode("utf-8"))
+        _root, segments, _full = er.get_xhtml_segments(epub, "OEBPS/ch1.xhtml")
+        self.assertEqual([segment["text"] for segment in segments], ["Hello world."])
+        hidden = "<!ENTITY % d \"<!ATTLIST b t CDATA '{}'>\">%d;".format("A" * 4000)
+        root = er._parse_safe_epub_xml((page % (hidden, "<b/>" * 2000)).encode("utf-8"), "d.xhtml")
+        self.assertEqual([b.attrib for b in root.iter("{http://www.w3.org/1999/xhtml}b")], [{}] * 2000)
+        # A parameter entity has its own namespace, and its value is never read.
+        shared_name = '<!ENTITY %% x "%s &other;"><!ENTITY x "a">' % ("A" * 4000)
+        er._validate_xml_entities(page % (shared_name, "&x;" * 2000))
+        # A parameter entity sharing a name with a general entity in ATTLIST stays safe.
+        shared_att = '<!ENTITY % a "AAAAAAAAAA"><!ENTITY a "x"><!ATTLIST p d CDATA "&a;">'
+        er._validate_xml_entities(page % (shared_att, "<p/>"))
+        svg = ('<!DOCTYPE svg [%s]><svg><g/></svg>' % mathml).encode("utf-8")
+        self.assertFalse(er._svg_has_text(io.BytesIO(svg)))
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            many = "".join(f'<!ENTITY % p{i} "a">' for i in range(257))
+            er._validate_xml_entities(f"<!DOCTYPE r [{many}]><r/>")
 
 
 class PathAndStreamSafetyTests(unittest.TestCase):
@@ -1606,6 +1684,148 @@ class ParserOutputLimitTests(unittest.TestCase):
         )
         built_clean = self._build(epub_svg_clean)
         er.validate_epub_readaloud(built_clean)
+
+    def test_utf8_recovery_sigil_opf_svg_entity_markup_and_attribute_density_guards(self):
+        # High 1: Latin-1 / cp1252 UTF-8 recovery must not bypass DTD entity or ATTLIST checks.
+        for enc in ("iso-8859-1", "cp1252"):
+            att_doc = (
+                f'<?xml version="1.0" encoding="{enc}"?>'
+                f'<!DOCTYPE html [<!ATTLIST p d CDATA "{"A" * 30000}">]>'
+                f'<html xmlns="http://www.w3.org/1999/xhtml"><body><é/>{"<p/>" * 500}<p>Hi</p></body></html>'
+            ).encode("utf-8")
+            for media in ("application/xhtml+xml", "text/html"):
+                with self.subTest(case="utf8_recovery_attlist", enc=enc, media=media):
+                    with self.assertRaises(er.UnsafeXmlEntityError):
+                        er.get_xhtml_segments(
+                            _make_epub(chapter_bytes=att_doc, chapter_media_type=media),
+                            "OEBPS/ch1.xhtml",
+                            media_type=media,
+                        )
+
+        decls = ['<!ENTITY lol "lol">'] + [
+            f'<!ENTITY lol{i} "{("&" + ("lol" if i == 1 else f"lol{i - 1}") + ";") * 10}">'
+            for i in range(1, 6)
+        ]
+        built = self._build(_make_epub())
+        with zipfile.ZipFile(io.BytesIO(built)) as zf:
+            base_entries = [(i.filename, zf.read(i.filename), i.compress_type, 0) for i in zf.infolist()]
+        doctype_e_xhtml = (
+            '<?xml version="1.0" encoding="iso-8859-1"?>'
+            f'<!DOCTYPE é [{"".join(decls)}]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>'
+            '<body><p id="p1" title="&lol5;">Hello world.</p></body></html>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.validate_epub_readaloud(
+                _make_zip([
+                    (n, doctype_e_xhtml if n == "OEBPS/ch1.xhtml" else d, c, m)
+                    for n, d, c, m in base_entries
+                ])
+            )
+        smil_entries = []
+        for n, d, c, m in base_entries:
+            if n.endswith(".smil"):
+                body = d.decode("utf-8")
+                if body.startswith("<?xml"):
+                    body = body[body.find("?>") + 2:]
+                d = (
+                    '<?xml version="1.0" encoding="iso-8859-1"?>'
+                    f'<!DOCTYPE é [{"".join(decls)}]>'
+                    + body.replace("<body", '<body data-x="&lol5;"', 1)
+                ).encode("utf-8")
+            smil_entries.append((n, d, c, m))
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.validate_epub_readaloud(_make_zip(smil_entries))
+
+        # High 2: Sigil-repaired content.opf must be validated after stripping refines">"#pub-i",
+        # including when the Sigil token splits <!ENTITY itself.
+        sigil_lol_opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE package [ refines">"#pub-i" {"".join(decls)}]>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="uid">urn:uuid:12345678-1234-1234-1234-123456789012</dc:identifier>'
+            '<dc:title>&lol5;</dc:title><dc:language>en</dc:language>'
+            '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>'
+            '</metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>'
+            '<spine><itemref idref="ch1"/></spine></package>'
+        ).encode("utf-8")
+        sigil_epub = _make_epub(opf_bytes=sigil_lol_opf)
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_spine_documents(sigil_epub)
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_epub_language_from_path(io.BytesIO(sigil_epub))
+        sigil_split_token_opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE package [<!ENT refines">"#pub-i"ITY a "{"A" * 4000}">]>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            f'<dc:identifier id="uid">urn:uuid:1</dc:identifier>'
+            f'<dc:title>{"&a;" * 1900}</dc:title><dc:language>en</dc:language>'
+            '</metadata><manifest/><spine/></package>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_spine_documents(_make_epub(opf_bytes=sigil_split_token_opf))
+        sigil_att_opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE package [<!ATTLIST x d CDATA "{"A" * 30000}">]>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<meta refines">"#pub-i" property="p">v</meta>'
+            '<dc:identifier id="uid">urn:uuid:1</dc:identifier>'
+            f'<dc:title>T</dc:title><dc:language>en</dc:language>{"<x/>" * 500}'
+            '</metadata><manifest/><spine/></package>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_spine_documents(_make_epub(opf_bytes=sigil_att_opf))
+
+        # Medium 1: _svg_has_text preserves ET.XMLParser semantics for entities holding markup,
+        # while still blocking elements-inside-entities + ATTLIST and text-entity bombs.
+        svg_ent_text = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<!DOCTYPE svg [<!ENTITY lbl "<text>Hello</text>">]>'
+            b'<svg xmlns="http://www.w3.org/2000/svg">&lbl;</svg>'
+        )
+        self.assertTrue(er._svg_has_text(io.BytesIO(svg_ent_text), resource="OEBPS/ent_text.svg"))
+        svg_ent_comment = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<!DOCTYPE svg [<!ENTITY c "<!-- note -->">]>'
+            b'<svg xmlns="http://www.w3.org/2000/svg"><text>&c;</text></svg>'
+        )
+        self.assertFalse(er._svg_has_text(io.BytesIO(svg_ent_comment), resource="OEBPS/ent_comment.svg"))
+        svg_carried = (
+            f'<?xml version="1.0" encoding="utf-8"?>'
+            f"<!DOCTYPE svg [<!ENTITY e '{'<g/>' * 1000}'><!ATTLIST g d CDATA '{'A' * 30000}'>]>"
+            '<svg xmlns="http://www.w3.org/2000/svg">&e;</svg>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._svg_has_text(io.BytesIO(svg_carried), resource="OEBPS/carried.svg")
+        svg_text_quad = (
+            f'<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE svg [<!ENTITY a "{"A" * 4000}">]>'
+            f'<svg xmlns="http://www.w3.org/2000/svg"><text>{"&a;" * 40}</text></svg>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._svg_has_text(io.BytesIO(svg_text_quad), resource="OEBPS/text_quad.svg")
+
+        # Medium 2: _get_attribute_limit bounds empty-default amplification on large padded docs.
+        att_decl = " ".join(f'a{i:015d} CDATA ""' for i in range(4096))
+        pad = "<!-- " + ("x" * (2 * 1024 * 1024 - 160000)) + " -->"
+        padded_empty = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE html [<!ATTLIST p {att_decl}>]>'
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{pad}{"<p/>" * 495}</body></html>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._parse_safe_epub_xml(padded_empty, "OEBPS/padded_empty.xhtml")
+
+        # Low 1 (R01): ATTLIST scanner stops at internal subset close `]` (body CDATA must not trigger).
+        body_cdata_attlist = self._page(
+            '<!DOCTYPE html [<!ENTITY greet "Hello from DTD">]>',
+            '<![CDATA[<!ATTLIST p d CDATA "&greet;">]]>',
+        ).encode("utf-8")
+        self.assertIsNotNone(er._parse_safe_epub_xml(body_cdata_attlist, "OEBPS/cdata_att.xhtml"))
 
 
 if __name__ == "__main__":

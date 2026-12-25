@@ -90,6 +90,7 @@ from alexandria_alignment import (
     is_xhtml_break,
     is_xhtml_skipped_tag,
     read_epub_member_chunk,
+    repair_sigil_opf_identifier,
     split_xml_tokens,
 )
 from epub_html5 import Html5Reader
@@ -1153,8 +1154,6 @@ def _check_xml_entity_decl(entities, state, name, is_parameter_entity, value,
                            system_id, public_id, notation_name, resource):
     """Enforce one DTD entity-declaration policy across XML and streaming SVG parsers."""
     label = f": {resource}" if resource else ""
-    if is_parameter_entity:
-        raise UnsafeXmlEntityError(f"XML parameter entity declarations are disallowed{label}.")
     if system_id is not None or public_id is not None or notation_name is not None or value is None:
         raise UnsafeXmlEntityError(
             f"External or unparsed XML entity declarations are disallowed{label}.")
@@ -1165,6 +1164,10 @@ def _check_xml_entity_decl(entities, state, name, is_parameter_entity, value,
     state["value_bytes"] += len(val_bytes)
     if state["value_bytes"] > _MAX_XML_ENTITY_TOTAL_VALUE_BYTES:
         raise UnsafeXmlEntityError(f"XML entity declarations exceed the size limit{label}.")
+    if is_parameter_entity:
+        # XHTML with MathML declares them (MathML 2.0, appendix A). Expat never expands
+        # one, because no parser here changes SetParamEntityParsing from NEVER.
+        return
     for match in _XML_GENERAL_ENTITY_REF_RE.finditer(value):
         if match.group(1) not in _PREDEFINED_XML_ENTITIES:
             raise UnsafeXmlEntityError(f"Nested XML entity references are disallowed{label}.")
@@ -1214,9 +1217,9 @@ def _get_attlist_entity_refs(data, pos):
 def _get_attribute_limit(source_bytes):
     """Return how many attributes a parser may emit for ``source_bytes`` of XML.
 
-    A written attribute takes at least six bytes, so only defaults can pass this.
+    A written attribute takes at least five bytes (` a=""`), so only defaults can pass this.
     """
-    return max(16 * 1024, source_bytes)
+    return max(16 * 1024, source_bytes // 5)
 
 
 def _validate_xml_entities(markup, resource=None):
@@ -1244,6 +1247,8 @@ def _validate_xml_entities(markup, resource=None):
         _check_xml_entity_decl(
             entities, state, name, is_parameter_entity, value,
             system_id, public_id, notation_name, resource)
+        if is_parameter_entity:
+            return
         name_bytes = name.encode("utf-8")
         if name_bytes in attlist_entity_refs and entities.get(name_bytes, 0) > 0:
             raise UnsafeXmlEntityError(
@@ -1324,7 +1329,12 @@ def _validate_xml_entities(markup, resource=None):
 
 
 def _validate_raw_xml_entities(raw, resource=None):
-    """Decode shifted or raw XML bytes when needed and reject unsafe entity DTDs."""
+    """Reject unsafe entity DTDs in every text that a reader can take from ``raw``.
+
+    The shared readers know two: the declared codec, and UTF-8 where the bytes
+    contradict that codec. A name that is malformed in one can be valid in the
+    other, so a check of one text says nothing about the other.
+    """
     if not raw:
         return
     if (b'\0' not in raw and not _has_non_ascii_preserving_declaration(raw)
@@ -1351,8 +1361,11 @@ def _validate_raw_xml_entities(raw, resource=None):
             markup = raw.decode(codec, errors='replace')
         except (LookupError, UnicodeError, ValueError):
             markup = raw.decode('utf-8', errors='replace')
-    if '<!ENTITY' in markup or '<!ATTLIST' in markup:
-        _validate_xml_entities(markup, resource)
+    readings = [markup]
+    if not raw.isascii():
+        readings.append(raw.decode('utf-8-sig', errors='replace'))
+    for text in dict.fromkeys(readings):
+        _validate_xml_entities(text, resource)
 
 
 def _parse_safe_epub_xml(raw, resource=None, *, package=False):
@@ -1390,6 +1403,9 @@ def _validate_archive_package_entities(archive, member_index):
         opf_raw = _read_archive_member_bounded(
             archive, full_path, MAX_PUBLICATION_XML_BYTES, member_index=member_index)
         _validate_raw_xml_entities(opf_raw, full_path)
+        repaired_opf = repair_sigil_opf_identifier(opf_raw)
+        if repaired_opf != opf_raw:
+            _validate_raw_xml_entities(repaired_opf, full_path)
 
 
 def _get_projected_markup(markup, **rules):
@@ -3124,10 +3140,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     and expansion-ratio guard. Internal DTD entity declarations are
     validated by the shared :func:`_check_xml_entity_decl` policy and
     quadratic entity amplification is rejected before Expat expands
-    attributes; ``DefaultHandler`` suppresses entity expansion in text
-    while ``SkippedEntityHandler`` treats any non-whitespace declared
-    reference inside ``<text>`` as present text and raises ``ET.ParseError``
-    on undeclared entities. Malformed XML raises ``ET.ParseError``; a declaration
+    attributes or text; bounded internal entities expand normally so
+    markup inside entities matches ``ET.XMLParser``, while
+    ``SkippedEntityHandler`` raises ``ET.ParseError`` on undeclared
+    external-DTD entities. Malformed XML raises ``ET.ParseError``; a declaration
     Expat cannot honour raises ``EpubXmlEncodingError``.
     """
     limit = _get_retained_svg_limit() if max_bytes is None else max_bytes
@@ -3195,10 +3211,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     entity_state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
     seen_attlist_attrs = set()
     attlist_defaults = {}
-    entity_values = {}
     entity_growth = 0
     attlist_total_growth = 0
-    attlist_decls = attributes = 0
+    attlist_decls = attributes = emitted_chars = 0
     entity_tail = ""
     current_chunk_text = ""
     current_window_tail = ""
@@ -3256,19 +3271,20 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             text_depth -= 1
 
     def char_data(data):
-        nonlocal found
+        nonlocal found, emitted_chars
+        if entities:
+            emitted_chars += len(data.encode("utf-8"))
+            if emitted_chars > total_read + max(_MAX_XML_ENTITY_EXPANSION_BYTES, total_read * 2):
+                raise UnsafeXmlEntityError(
+                    f"XML entity expansion exceeds the safety limit{label}.")
         if text_depth and data and data.strip():
             found = True
 
     def skipped_entity(name, is_parameter_entity):
-        nonlocal found
         if is_parameter_entity:
             return
-        if name not in entity_values:
-            # Undeclared, for example &nbsp; under an external DTD: malformed, as in the tree parser.
-            raise ET.ParseError(f"undefined entity &{name};{label}")
-        if text_depth and entity_values[name].strip():
-            found = True
+        # Undeclared, for example &nbsp; under an external DTD: malformed, as in the tree parser.
+        raise ET.ParseError(f"undefined entity &{name};{label}")
 
     def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
         nonlocal max_entity_token, entity_growth, entity_tail
@@ -3276,8 +3292,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         _check_xml_entity_decl(
             entities, entity_state, name, is_parameter_entity, value,
             system_id, public_id, notation_name, resource)
+        if is_parameter_entity:
+            return
         max_entity_token = max(max_entity_token, len(name) + 2)
-        entity_values.setdefault(name, value)
         add = entity_state["str_entities"].get(name, 0)
         if is_new and add > 0:
             refs = current_chunk_text.count(f"&{name};")
@@ -3312,7 +3329,6 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         encoding=get_epub_xml_parser_encoding(chunk),
         namespace_separator="}",
     )
-    parser.DefaultHandler = lambda _data: None
     _tighten_expat_amplification(parser)
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
