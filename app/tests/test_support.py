@@ -549,12 +549,14 @@ class RemoteFilesystemFixture:
         import shlex
         from types import SimpleNamespace
         if command[0] == 'scp':
+            if len(command) not in (3, 4) or (len(command) == 4 and command[1] != '--'):
+                raise AssertionError(f'Unexpected fixture transport: {command}')
             target = command[-1].split(':', 1)[1]
-            shutil.copyfile(command[1], self.get_path(target))
+            shutil.copyfile(command[-2], self.get_path(target))
             return SimpleNamespace(returncode=int(transfer_failure), stderr='transfer refused')
-        if command[0] != 'ssh':
+        if command[0] != 'ssh' or len(command) not in (3, 4) or (len(command) == 4 and command[1] != '--'):
             raise AssertionError(f'Unexpected fixture transport: {command}')
-        arguments = shlex.split(command[2])
+        arguments = shlex.split(command[-1])
         if arguments[:3] == ['mkdir', '-p', '--'] and len(arguments) == 4:
             if not any(arguments[3] == root or arguments[3].startswith(root + '/')
                        for root in self.created):

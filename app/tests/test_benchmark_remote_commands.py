@@ -30,7 +30,8 @@ class BenchmarkRemoteCommandTests(unittest.TestCase):
                 if command[0] == 'scp':
                     return subprocess.CompletedProcess(command, 0, '', '')
                 if len(calls) == 2:
-                    result = subprocess.run([get_bash_executable(), '-c', ' '.join(command[2:])],
+                    self.assertEqual(['ssh', '--', 'fixture-host'], command[:3])
+                    result = subprocess.run([get_bash_executable(), '-c', ' '.join(command[3:])],
                                             capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
                     result.stdout = 'Fixture decorative banner\n' + result.stdout
                     return result
@@ -59,17 +60,19 @@ class BenchmarkRemoteCommandTests(unittest.TestCase):
             def transport(command, **kwargs):
                 calls.append(command)
                 if command[0] == 'scp':
+                    self.assertEqual('--', command[1])
                     return subprocess.CompletedProcess(command, 0, '', '')
-                if shlex.split(command[2])[0] == 'mktemp':
-                    self.assertEqual(['mktemp', '-d', '/tmp/alexandria-lora-training.XXXXXXXXXX'], shlex.split(command[2]))
+                self.assertEqual(['ssh', '--', 'fixture-host'], command[:3])
+                if shlex.split(command[3])[0] == 'mktemp':
+                    self.assertEqual(['mktemp', '-d', '/tmp/alexandria-lora-training.XXXXXXXXXX'], shlex.split(command[3]))
                     return subprocess.CompletedProcess(command, 0, 'Fixture decorative banner\n' + base + '\n', '')
-                if 'mkdir' in ' '.join(command[2:]):
-                    return actual_run([bash, '-c', definition + ' '.join(command[2:])],
+                if 'mkdir' in ' '.join(command[3:]):
+                    return actual_run([bash, '-c', definition + ' '.join(command[3:])],
                                           capture_output=True, text=True, env={**os.environ, "MSYS2_ARG_CONV_EXCL": "*"})
                 return subprocess.CompletedProcess(command, 0,
                     'LORA_TRAINING_BENCHMARK_RESULT={"status":"passed"}\n', '')
             def cleanup(command, **kwargs):
-                self.assertEqual(['ssh', 'fixture-host', shlex.join(['rm', '-rf', '--', base])], command)
+                self.assertEqual(['ssh', '--', 'fixture-host', shlex.join(['rm', '-rf', '--', base])], command)
                 self.assertEqual(30, kwargs['timeout'])
                 return subprocess.CompletedProcess(command, 0, '', '')
             with patch.object(runner, 'run_benchmark_subprocess', side_effect=transport), \
