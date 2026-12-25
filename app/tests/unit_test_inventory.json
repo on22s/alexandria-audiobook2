@@ -13115,6 +13115,20 @@
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_every_language_and_its_guide_say_the_same_steps"
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_the_page_names_the_record_and_the_next_step"
   ]
+  , "test_issue_3971_review_voice_spelling": [
+    "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingPublicationTests.test_issue_3971_publish_keeps_alice_cloned_audio_and_resets_al_different_voice"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingPublicationTests.test_publication_plan_recognizes_alternate_source_spelling_for_aliased_listener"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingPublicationTests.test_publication_plan_recognizes_alternate_spelling_card_in_joined_cards"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingPublicationTests.test_publish_keeps_audio_when_alice_and_al_both_use_same_voice_under_alternate_spellings"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_aliases_ensembles_and_version_states_use_stored_target_spelling_without_cycles"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_alternate_target_spellings_case_accents_punctuation_and_narrator"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_cross_person_space_split_and_damaged_alternate_cards_are_ignored"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_issue_3971_repro_keeps_cloned_voice_saved_under_uppercase_spelling"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_multi_source_mapping_with_root_spelling_preserves_target_voice_regardless_of_order"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_shared_by_chance_and_conflicting_duplicate_cards_stay_safe"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_source_saved_under_alternate_spelling_fills_empty_or_unset_target_without_deleting_source"
+    , "tests.test_issue_3971_review_voice_spelling.ReviewVoiceSpellingUnitTests.test_unset_or_auto_seeded_alternate_spelling_card_takes_joined_chosen_voice"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
@@ -18146,6 +18160,10 @@
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
+  ]
+  , "test_property_issue_3971_review_keeps_audio": [
+    "tests.test_property_issue_3971_review_keeps_audio.ReviewVoiceSpellingPropertyTests.test_alternate_spelling_join_keeps_chosen_voices_and_matching_audio"
+    , "tests.test_property_issue_3971_review_keeps_audio.ReviewVoiceSpellingPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_json_depth": [
     "tests.test_property_json_depth.JsonDepthRuleTests.test_scanned_depth_is_the_depth_of_the_parsed_document"

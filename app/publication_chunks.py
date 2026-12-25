@@ -226,7 +226,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
-    joined_cards, reached = {*joined, *joined.values()}, {}
+    joined_names = {*joined, *joined.values()}
+    joined_cards = joined_names | {get_voice_config_key(name, old_voices) for name in joined_names}
+    reached = {}
     adapters, busy_folders = {}, set()
 
     def can_keep_audio(row, index, voices, old_row, old_index):
