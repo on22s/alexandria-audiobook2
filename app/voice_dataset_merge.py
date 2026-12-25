@@ -20,12 +20,18 @@ from archive_utils import read_zip_member_bounded
 from dataset_metadata import get_training_reference_relative_path
 
 MERGE_VERSION = 7
-MAX_MERGE_MANIFEST_BYTES = 1 * 1024 * 1024
 MAX_METADATA_BYTES = 16 * 1024 * 1024
+# The merge writes one provenance row (about 240 to 300 bytes) per clip into its own manifest,
+# so this limit must hold a whole narrator or the merge is rebuilt on every run.
+MAX_MERGE_MANIFEST_BYTES = MAX_METADATA_BYTES
 MAX_REF_TEXT_BYTES = 1 * 1024 * 1024
 MAX_AUDIO_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 TEMP_PREFIX = ".merge-"
+# zipfile passes on each decompressor's own error. A build can lack lzma, and only 3.14 has zstd.
+DAMAGED_ARCHIVE_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) + tuple(
+    getattr(module, name) for module, name in ((getattr(zipfile, "lzma", None), "LZMAError"),
+                                               (getattr(zipfile, "zstd", None), "ZstdError")) if module)
 
 
 def _reject_nonfinite_json(token: str):
@@ -121,7 +127,8 @@ def _get_validated_audio_filepath(entry: dict, entry_index: int) -> str:
 
 
 def _get_validated_ref_audio(entry: dict, entry_index: int) -> str | None:
-    if "ref_audio" not in entry or entry["ref_audio"] is None:
+    # The trainer reads an empty value as "no reference" (dataset_metadata.py).
+    if entry.get("ref_audio") in (None, ""):
         return None
     return _validate_zip_member_name(
         entry["ref_audio"], label=f"metadata entry {entry_index} ref_audio",
@@ -222,8 +229,7 @@ def is_reusable_merge(destination: Path, sources: list[dict]) -> bool:
                 and version == MERGE_VERSION
                 and _is_valid_source_records(manifest_sources)
                 and manifest_sources == sources)
-    except (OSError, KeyError, ValueError, EOFError, RuntimeError,
-            zipfile.BadZipFile, zlib.error):
+    except (OSError, KeyError, ValueError, *DAMAGED_ARCHIVE_ERRORS):
         return False
 
 
@@ -246,7 +252,7 @@ def _load_metadata(archive: zipfile.ZipFile, name: str = "metadata.jsonl") -> li
         try:
             entry = _loads_json_strict(line)
         except ValueError as error:
-            raise ValueError(f"source archive {name} is invalid JSON on line {line_number}") from error
+            raise ValueError(f"source archive {name} is invalid JSON on line {line_number}: {error}") from error
         if not isinstance(entry, dict):
             raise ValueError(f"source archive {name} line {line_number} must be a JSON object")
         entries.append(entry)
@@ -421,7 +427,7 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
                         provenance.append({"output_audio": output_path,
                                            "source_zip": str(source_path),
                                            "source_audio": original_path})
-                except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
+                except DAMAGED_ARCHIVE_ERRORS as error:
                     raise ValueError("source archive changed or contains malformed members") from error
                 finally:
                     # Only these two possible owners stay open through selection.
@@ -447,7 +453,7 @@ def _merge_voice_datasets_locked(paths: list[Path], destination: Path) -> dict:
             if selected_reference is not None:
                 try:
                     reference, reference_text = _get_reference_pair(*selected_reference)
-                except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
+                except DAMAGED_ARCHIVE_ERRORS as error:
                     raise ValueError("source archive changed or contains malformed reference members") from error
                 if root_reference is not None:
                     output.writestr("ref.wav", reference)

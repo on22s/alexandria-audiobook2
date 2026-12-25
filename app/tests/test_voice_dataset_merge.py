@@ -398,14 +398,14 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for label, payload in (
-                ("exact_2mib", " " * (2 * 1024 * 1024 - 29) + '{"version": 7, "sources": []}'),
-                ("over_2mib", " " * (2 * 1024 * 1024) + '{"version": 7, "sources": []}'),
+                ("one_over", " " * (voice_dataset_merge.MAX_MERGE_MANIFEST_BYTES - 28) + '{"version": 7, "sources": []}'),
+                ("double", " " * (2 * voice_dataset_merge.MAX_MERGE_MANIFEST_BYTES) + '{"version": 7, "sources": []}'),
             ):
                 with self.subTest(case=label):
                     bomb = root / f"{label}.zip"
                     with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
                         archive.writestr("merge_manifest.json", payload)
-                    self.assertLess(bomb.stat().st_size, 16 * 1024)
+                    self.assertLess(bomb.stat().st_size, 64 * 1024)
                     with patch.object(zipfile.ZipFile, "open",
                                       side_effect=AssertionError("must reject oversize manifest before decompression")):
                         self.assertFalse(is_reusable_merge(bomb, []))
@@ -500,7 +500,6 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
             ("ref_audio_dict", {"metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": {"a": 1}}) + "\n", "train/a.wav": self.wav_a}),
             ("ref_audio_int", {"metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": 123}) + "\n", "train/a.wav": self.wav_a}),
             ("ref_audio_bool_false", {"metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": False}) + "\n", "train/a.wav": self.wav_a}),
-            ("ref_audio_empty", {"metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": ""}) + "\n", "train/a.wav": self.wav_a}),
             ("ref_audio_blank", {"metadata.jsonl": json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": "   "}) + "\n", "train/a.wav": self.wav_a}),
             ("dup_clip_bad_ref_audio", {
                 "metadata.jsonl": (
@@ -528,6 +527,19 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                 "train/a.wav": self.wav_a,
                 "ref.wav": self.wav_a,
             }),
+            ("train_meta_row1_bad_ref_audio", {
+                "metadata.jsonl": (
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n"
+                    + json.dumps({"audio_filepath": "train/b.wav", "text": "hi2"}) + "\n"
+                ),
+                "train/metadata.jsonl": (
+                    json.dumps({"audio_filepath": "train/a.wav", "text": "hi"}) + "\n"
+                    + json.dumps({"audio_filepath": "train/b.wav", "text": "hi2", "ref_audio": ["x"]}) + "\n"
+                ),
+                "train/a.wav": self.wav_a,
+                "train/b.wav": self.wav_b,
+                "ref.wav": self.wav_a,
+            }),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -548,6 +560,11 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                         "depth_65_jsonl", "deep_arr_jsonl", "deep_obj_jsonl", "deep_wrapped_jsonl",
                     ):
                         self.assertIn("invalid JSON", str(caught.exception))
+                    if label in (
+                        "nan_jsonl", "inf_jsonl", "top_1e309_jsonl",
+                        "dup_1e309_jsonl", "dup_neg_1e309_jsonl", "train_meta_1e309",
+                    ):
+                        self.assertIn("non-finite", str(caught.exception))
                     self.assertEqual(b"prior destination", destination.read_bytes())
                     self.assertEqual([], list(root.glob("*.tmp")))
                     self.assertEqual([], list(root.glob(".*.tmp")))
@@ -605,6 +622,88 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                 archive.writestr("train/metadata.jsonl", json.dumps({"audio": "train/a.wav", "text": "hi"}) + "\n")
             self.assertEqual("merged", merge_voice_datasets([legacy_audio_source], root / "legacy_audio_out.zip")["status"])
 
+    def test_a_merge_of_a_whole_narrator_is_reused(self):
+        """The reader's limit must hold what the merge itself writes (one manifest row per clip)."""
+        def small_wav(number):
+            output = io.BytesIO()
+            sf.write(output, np.array([number, 7] * 8, dtype=np.int16), 24000, format="WAV", subtype="PCM_16")
+            return output.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "narrator_voice_datasets"
+            root.mkdir()
+            sources = []
+            for volume in range(3):
+                sources.append(root / f"synthetic_narrator_volume_{volume:02d}.zip")
+                names = [f"train/sample_{index:05d}.wav" for index in range(2000)]
+                with zipfile.ZipFile(sources[-1], "w") as archive:
+                    for index, name in enumerate(names):
+                        archive.writestr(name, small_wav(volume * 2000 + index))
+                    archive.writestr("metadata.jsonl", "".join(
+                        json.dumps({"audio_filepath": name, "text": f"Line {volume} {name}."}) + "\n" for name in names))
+            destination = root / "merged.zip"
+            self.assertEqual("merged", merge_voice_datasets(sources, destination)["status"])
+            with zipfile.ZipFile(destination) as archive:
+                self.assertGreater(archive.getinfo("merge_manifest.json").file_size, 1024 * 1024)
+                self.assertGreater(archive.getinfo("metadata.jsonl").file_size, 256 * 1024)
+            published = destination.read_bytes()
+            self.assertEqual("reused", merge_voice_datasets(sources, destination)["status"])
+            self.assertEqual(published, destination.read_bytes())
+
+    def test_realistic_audio_clip_merges_within_audio_cap(self):
+        """A realistic >1.5 MiB voice training clip merges and reuses without hitting the audio cap."""
+        buf = io.BytesIO()
+        samples = np.full(400_000, 0.05, dtype=np.float32)
+        sf.write(buf, samples, 24000, format="WAV", subtype="FLOAT")
+        large_wav = buf.getvalue()
+        self.assertGreater(len(large_wav), 1500 * 1024)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, destination = root / "large_clip.zip", root / "merged.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("train/long_clip.wav", large_wav)
+                archive.writestr(
+                    "metadata.jsonl",
+                    json.dumps({"audio_filepath": "train/long_clip.wav", "text": "Long realistic clip."}) + "\n",
+                )
+            self.assertEqual("merged", merge_voice_datasets([source], destination)["status"])
+            self.assertEqual("reused", merge_voice_datasets([source], destination)["status"])
+
+    def test_an_empty_ref_audio_means_no_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "empty_ref_audio.zip"
+            destination = root / "out.zip"
+            row = json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": ""}) + "\n"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("train/a.wav", self.wav_a)
+                archive.writestr("metadata.jsonl", row)
+                archive.writestr("train/metadata.jsonl", row)
+            self.assertEqual("merged", merge_voice_datasets([source], destination)["status"])
+            self.assertEqual("reused", merge_voice_datasets([source], destination)["status"])
+
+    def test_damaged_members_of_every_compression_are_refused_cleanly(self):
+        methods = [zipfile.ZIP_DEFLATED, zipfile.ZIP_LZMA]
+        if getattr(zipfile, "zstd", None):
+            methods.append(zipfile.ZIP_ZSTANDARD)
+        row = json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "pad": [n * 0.37 for n in range(400)]})
+        with tempfile.TemporaryDirectory() as tmp:
+            for method in methods:
+                for name in ("merge_manifest.json", "metadata.jsonl"):
+                    with self.subTest(method=method, name=name):
+                        path = Path(tmp) / f"{method}_{name}.zip"
+                        with zipfile.ZipFile(path, "w", method) as archive:
+                            archive.writestr(name, row)
+                        damaged = bytearray(path.read_bytes())
+                        start = damaged.find(name.encode()) + len(name)
+                        damaged[start + 20:start + 60] = b"\xff" * 40
+                        path.write_bytes(damaged)
+                        if name == "merge_manifest.json":
+                            self.assertFalse(is_reusable_merge(path, []))
+                        else:
+                            with self.assertRaises(ValueError):
+                                merge_voice_datasets([path], Path(tmp) / "out.zip")
+
     def test_merge_accepts_utf8_bom_metadata_and_ref_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -638,6 +737,7 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
         traversal_paths = [
             "../escape.wav",
             "train/../escape.wav",
+            "./train/a.wav",
             "/etc/passwd",
             "C:/escape.wav",
             "train\\a.wav",
@@ -655,9 +755,15 @@ class VoiceDatasetMergeSafetyTests(unittest.TestCase):
                         with zipfile.ZipFile(source, "w") as archive:
                             archive.writestr("metadata.jsonl", json.dumps(row) + "\n")
                             archive.writestr("train/a.wav", self.wav_a)
-                            archive.writestr(bad_path, self.wav_a)
-                        with self.assertRaises(ValueError):
+                            if "\x00" not in bad_path:
+                                archive.writestr(bad_path, self.wav_a)
+                        with self.assertRaises(ValueError) as caught:
                             merge_voice_datasets([source], dest)
+                        message = str(caught.exception)
+                        self.assertTrue(
+                            "safe relative" in message or "escape" in message,
+                            message,
+                        )
                         self.assertFalse(dest.exists())
 
             for kind in ("metadata", "audio", "ref_wav", "ref_text"):
@@ -1009,7 +1115,8 @@ class VoiceDatasetMergePropertyTests(unittest.TestCase):
     @given(st.one_of(
         _NON_DICT_JSON.map(json.dumps),
         _BAD_PATH_VALUES.map(lambda v: json.dumps({"audio_filepath": v, "text": "hi"})),
-        _BAD_PATH_VALUES.map(lambda v: json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": v})),
+        _BAD_PATH_VALUES.filter(lambda v: v != "").map(
+            lambda v: json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": v})),
     ))
     @example("[1, 2, 3]")
     @example(json.dumps({"audio_filepath": "train/a.wav", "text": "hi", "ref_audio": ["x"]}))
