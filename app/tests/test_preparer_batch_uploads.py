@@ -31,6 +31,7 @@ class PreparerBatchUploadTests(unittest.TestCase):
         stack.enter_context(patch.object(preparer, '_revalidate_voicelab_paths', return_value=None))
         stack.enter_context(patch.object(preparer, 'check_disk_space', return_value=(True, 50)))
         stack.enter_context(patch.object(preparer, 'check_global_gpu_lock'))
+        stack.enter_context(patch.object(core, 'DATA_DIR', str(root)))
         stack.enter_context(patch.object(core, 'process_state', state))
         stack.enter_context(patch.object(core, '_task_claims', {}))
         stack.enter_context(patch.object(core, '_gpu_leases', {}))

@@ -40,6 +40,16 @@ class ScriptRecoveryResponseTests(unittest.TestCase):
                 self.assertIn('--require-matching-checkpoint', calls[0][0])
                 self.assertNotIn('--run-spec-receipt', calls[0][0])
 
+    def test_legacy_retry_ignores_real_task_lock_on_checkout_data_dir(self):
+        import tempfile
+        import core
+        from task_ownership import acquire_task_lease
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            with patch.object(core, 'DATA_DIR', shared_tmp), \
+                    patch.object(script, 'DATA_DIR', shared_tmp):
+                with acquire_task_lease(core.DATA_DIR, 'script', ['script']):
+                    self.test_legacy_retry_requires_current_explicit_confirmation_and_keeps_saved_options()
+
     def test_legacy_retry_confirmation_ui_requires_explicit_choice(self):
         code = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert');

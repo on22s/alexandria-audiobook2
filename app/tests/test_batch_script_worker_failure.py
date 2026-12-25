@@ -51,6 +51,7 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                     (script, "UPLOADS_DIR", str(root)),
                     (script, "SCRIPTS_DIR", str(root)),
                     (script, "DATA_DIR", str(data)),
+                    (core, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(api_logs))):
                 stack.enter_context(patch.object(owner, name, value))
