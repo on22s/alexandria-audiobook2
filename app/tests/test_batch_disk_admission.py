@@ -87,12 +87,15 @@ class BatchDiskAdmissionTests(unittest.TestCase):
                 killed = False
                 waited = False
                 def __init__(self):
-                    self.stdout = self.lines()
-                def lines(self):
-                    with zipfile.ZipFile(output, 'w') as archive:
-                        archive.writestr('metadata.jsonl', json.dumps({'audio_filepath':'train/clip.wav'})+'\n')
-                        archive.writestr('train/clip.wav', b'fixture audio')
-                    yield f'Volume 1 saved: {output}\n'
+                    self.stdout, self.text = self, None
+                def read(self, size):
+                    if self.text is None:
+                        with zipfile.ZipFile(output, 'w') as archive:
+                            archive.writestr('metadata.jsonl', json.dumps({'audio_filepath':'train/clip.wav'})+'\n')
+                            archive.writestr('train/clip.wav', b'fixture audio')
+                        self.text = io.StringIO(f'Volume 1 saved: {output}\n')
+                    return self.text.read(size)
+                def close(self): pass
                 def poll(self): return self.returncode
                 def kill(self): self.killed = True; self.returncode = -9
                 def wait(self): self.waited = True; self.returncode = self.returncode or 0

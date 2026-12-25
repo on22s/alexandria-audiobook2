@@ -54,7 +54,7 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### 第 4 步：等着
 
-每 1 小时音频大约要处理 1 小时。如果你有 3 本各 5 小时的有声书，总共大约 15 小时。见[时间估计](#时间估计)。
+每 1 小时音频大约要处理 3 到 11 小时，取决于模型和显卡。如果你有 3 本各 5 小时的有声书，总共大约 2 到 7 天。见[时间估计](#时间估计)。
 
 ### 第 5 步：查看结果
 
@@ -149,6 +149,7 @@ python alexandria_batch_processor.py \
 - `--fallback-model PATH` - 可选的备用 GGUF 模型，在 `--model` 加载失败时使用（例如 `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`）
 - `--chunk-size SIZE` - 每个分块的目标时长，单位秒（默认 10.0）
 - `--lang CODE` - 转写用的语言代码（默认 en）
+- `--min-snr DB` - 分块的最低信噪比，单位 dB（默认 25，与网页相同）。噪声更大的分块会被丢弃。以前批处理始终使用 15。要用旧的值，请使用 `--min-snr 15`。如果不使用这个选项，以 15 开始的未完成工作会继续使用 15
 - `--force` - 即使 `alexandria_dataset_<name>_<id>.zip` 已存在也重新处理（默认跳过），并删除这些文件未完成的工作
 - `--skip-disk-check` - 跳过批处理磁盘空间准入检查（不校验剩余容量）
 
@@ -213,6 +214,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### 批处理自动停止某个文件时
+
+每个文件需要多久就可以运行多久，几天也可以。如果 Preparer 连续 3 小时没有任何输出，批处理会停止它，因为这说明它已经卡住。批处理会保留已完成的工作，并开始处理下一个文件。要继续处理被停止的文件，请重新运行同一条命令，不要加 `--force`。
 
 ## 实时输出流
 
@@ -404,13 +409,16 @@ Progress: 10/4713 chunks | Elapsed: 7m 40s | Remaining: ~60h 12m
 
 ## 时间估计
 
-按每本 19,500 秒的有声书约 5.5 小时估算：
-- 转写：约 15-20 分钟（GPU 加速）
-- 标注：约 4-5 小时（GPU 加速，每个分块约 46 秒）
+几乎所有时间都花在给分块做标注上。1 小时音频大约有 850 个分块。两个实测速度：
 
-合计 = 每本有声书约 4.5-5.5 小时
+| 模型和显卡 | 每个分块 | 每 1 小时音频 | 一本 5.4 小时的书 |
+|---|---|---|---|
+| Qwen2.5-14B Q6_K，RX 7900 XTX | 12 到 13 秒 | 约 3 小时 | 约 16 小时 |
+| Gemma，RX 9070 XT | 46 秒 | 约 11 小时 | 约 60 小时 |
 
-3 本有声书：总共约 13-16 小时
+这样长度的一本书，转写大约需要 6 到 20 分钟。
+
+处理完 10 个分块后，日志会显示你这台电脑的速度和剩余时间。
 
 ## 故障排查
 
