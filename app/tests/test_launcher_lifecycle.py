@@ -119,6 +119,25 @@ class LauncherLifecycleTests(unittest.TestCase):
         result=self.run_native_case('caller')
         self.assertEqual(3,result['rejected']);self.assertEqual([],result['stops'])
 
+    def test_update_on_stop_filters_running_install_children_with_absolute_paths(self):
+        result=self.run_native_case('update_on_stop_subsets')
+        self.assertEqual(8,result['checkedSubsets'])
+        self.assertTrue(result['curlyDirHandled'])
+
+    def test_second_update_completes_after_stop_and_normal_update_stops_no_children(self):
+        result=self.run_native_case('update_after_stop')
+        self.assertEqual(['stop_writers','git pull','install.js'],result['normal']['steps'])
+        self.assertEqual([],result['normal']['onStopChildren'])
+        self.assertEqual(['stop_writers','git pull','install.js'],result['stopGitPull']['secondSteps'])
+        self.assertEqual([],result['stopGitPull']['onStopChildren'])
+        self.assertEqual([],result['resetIdleOnStopChildren'])
+        for stage,expected_stopped in (('install.js',['install.js']),('torch.js',['install.js','torch.js']),('llama_cpp.js',['install.js','llama_cpp.js'])):
+            with self.subTest(stage=stage):
+                case=result['stopInstall'][stage]
+                self.assertEqual(['stop_writers','git pull','install.js'],case['secondSteps'])
+                self.assertEqual(expected_stopped,case['stoppedOnUserStop'])
+                self.assertEqual([],case['secondCompletionOnStopChildren'])
+
 
 NATIVE_LIFECYCLE = r"""
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
@@ -209,6 +228,85 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
     cp.execFile=original;
     assert.equal(options.timeout,undefined);
     console.log(JSON.stringify({noFixedTimeout:true}));
+  }else if(which==='update_on_stop_subsets'){
+    const names=['install.js','torch.js','llama_cpp.js'];
+    const render=(spec,kernel)=>{
+      assert.equal(spec&&spec.method,'script.stop');const raw=spec.params&&spec.params.uri;
+      return typeof raw==='string'&&/^\{\{.+\}\}$/.test(raw)?new Function('kernel','path',`return ${raw.slice(2,-2)}`)(kernel,path):raw;
+    };
+    const updateSpec=require(path.join(root,'update.js'));assert.ok(updateSpec.on&&updateSpec.on.stop,'update.js must define on.stop');
+    let checkedSubsets=0;
+    for(let mask=0;mask<8;mask++){
+      const want=names.filter((_,b)=>(mask&(1<<b))!==0).map(n=>path.join(root,n)),active=new Set(want);
+      const uris=render(updateSpec.on.stop,{running:u=>active.has(path.resolve(u))});
+      assert.ok(Array.isArray(uris));for(const u of uris){assert.ok(path.isAbsolute(u),`expected absolute path: ${u}`)}
+      assert.deepEqual(uris,want);checkedSubsets++;
+    }
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'alexandria-{curly}-'));
+    try{
+      fs.copyFileSync(path.join(root,'update.js'),path.join(tmp,'update.js'));
+      const copied=require(path.join(tmp,'update.js')),want=names.map(n=>path.join(tmp,n)),active=new Set(want);
+      assert.deepEqual(render(copied.on.stop,{running:u=>active.has(path.resolve(u))}),want);
+      assert.deepEqual(render(copied.on.stop,{running:()=>false}),[]);
+    }finally{fs.rmSync(tmp,{recursive:true,force:true})}
+    console.log(JSON.stringify({checkedSubsets,curlyDirHandled:true}));
+  }else if(which==='update_after_stop'){
+    const [updatePath,installPath,torchPath,llamaPath]=['update.js','install.js','torch.js','llama_cpp.js'].map(n=>path.join(root,n));
+    const updateSpec=require(updatePath);
+    const renderVal=(v,kernel)=>typeof v==='string'&&/^\{\{.+\}\}$/.test(v)?new Function('kernel','path',`return ${v.slice(2,-2)}`)(kernel,path):v;
+    const makeEnv=hold=>{
+      const running={},done={},shells={},onStopChildren=[];
+      const onStopFor=u=>u===updatePath?updateSpec.on&&updateSpec.on.stop:u===installPath?{method:'script.stop',params:{uri:[torchPath,llamaPath]}}:null;
+      const kernel={running:u=>!!running[path.resolve(u)],api:{stop:async r=>{
+        const uri=r.params.uri;if(!path.isAbsolute(uri)){throw new Error('uri must be either an http uri or start with ~/')}
+        await turn();const spec=onStopFor(uri);
+        if(spec){
+          assert.equal(spec.method,'script.stop');const rendered=renderVal(spec.params.uri,kernel),uris=Array.isArray(rendered)?rendered:[rendered];
+          if(uri===updatePath){onStopChildren.push(uris.map(u=>path.basename(u)))}
+          for(const child of uris){Promise.resolve().then(()=>kernel.api.stop({params:{uri:child}}))}
+        }
+        if(shells[uri]){const release=shells[uri];delete shells[uri];release()}
+        delete running[uri];return true;
+      }}};
+      const runShell=async(u,paused)=>{if(paused){await new Promise(resolve=>{shells[u]=resolve})}else{await turn()}};
+      const runChild=(u,fns)=>{running[u]=true;return new Promise(resolve=>{done[u]=resolve;(async()=>{
+        for(const fn of fns()){if(!running[u]){return}await fn();if(!running[u]){if(done[u]){done[u]({})}return}}
+        await kernel.api.stop({params:{uri:u}});if(done[u]){done[u]({})}
+      })()})};
+      const startInstall=()=>runChild(installPath,()=>[
+        ()=>runShell(installPath,hold.stage==='install.js'),
+        ()=>runChild(torchPath,()=>[()=>runShell(torchPath,hold.stage==='torch.js')]),
+        ()=>runChild(llamaPath,()=>[()=>runShell(llamaPath,hold.stage==='llama_cpp.js')])]);
+      const startUpdate=async()=>{
+        await turn();running[updatePath]=true;const steps=[];
+        for(const step of updateSpec.run){
+          if(!running[updatePath]){return steps}
+          if(step.uri==='launcher_lifecycle.js'){steps.push(step.method);await helper[step.method](req('update.js'),()=>{},kernel)}
+          else if(step.method==='shell.run'){steps.push(step.params.message);await runShell(updatePath,hold.stage==='git pull')}
+          else if(step.method==='script.start'){steps.push(step.params.uri);await startInstall()}
+          else{throw new Error(`unexpected step ${step.method}`)}
+          if(!running[updatePath]){return steps}
+        }
+        await kernel.api.stop({params:{uri:updatePath}});return steps;
+      };
+      const drain=async()=>{for(let i=0;i<10;i++){await turn()}};
+      const waitShell=async u=>{for(let i=0;i<50&&!shells[u];i++){await turn()}assert.ok(shells[u],`shell not started: ${path.basename(u)}`)};
+      return {kernel,startUpdate,onStopChildren,drain,waitShell};
+    };
+    const normalEnv=makeEnv({stage:null}),normalSteps=await normalEnv.startUpdate();await normalEnv.drain();
+    const gitHold={stage:'git pull'},gitEnv=makeEnv(gitHold),git1=gitEnv.startUpdate();
+    await gitEnv.waitShell(updatePath);await gitEnv.kernel.api.stop({params:{uri:updatePath}});
+    const gitOnStop=gitEnv.onStopChildren.flat();gitHold.stage=null;const git2=await gitEnv.startUpdate();await git1;await gitEnv.drain();
+    const resetEnv=makeEnv({stage:null});await helper.stop_writers(req('reset.js'),()=>{},resetEnv.kernel);await resetEnv.drain();
+    const stopInstall={};
+    for(const stage of ['install.js','torch.js','llama_cpp.js']){
+      const hold={stage},env=makeEnv(hold),run1=env.startUpdate();
+      await env.waitShell(path.join(root,stage));await env.kernel.api.stop({params:{uri:updatePath}});
+      const stoppedOnUserStop=env.onStopChildren.flat();env.onStopChildren.length=0;await env.drain();
+      hold.stage=null;const run2=await env.startUpdate();await run1;await env.drain();
+      stopInstall[stage]={stoppedOnUserStop,secondSteps:run2,secondCompletionOnStopChildren:env.onStopChildren.flat()};
+    }
+    console.log(JSON.stringify({normal:{steps:normalSteps,onStopChildren:normalEnv.onStopChildren.flat()},stopGitPull:{secondSteps:git2,onStopChildren:gitOnStop},resetIdleOnStopChildren:resetEnv.onStopChildren.flat(),stopInstall}));
   }else{throw new Error('unknown fixture')}
 })().catch(error=>{console.error(error);process.exitCode=1});
 """

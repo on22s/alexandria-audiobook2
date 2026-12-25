@@ -18,6 +18,10 @@ import unittest
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 FIXTURE = Path(__file__).with_name("dropdown_layers_fixture.js")
+EXPECTED_THEMES = (
+    "light", "night", "super-night", "cyberpunk",
+    "bread", "leek", "pc98", "pc98-dark",
+)
 
 
 def find_browser():
@@ -67,7 +71,9 @@ def render_layer_cases():
                        "--disable-dev-shm-usage", "--disable-background-networking",
                        "--no-first-run", "--no-default-browser-check",
                        "--user-data-dir=" + str(Path(directory) / f"profile-{width}"),
-                       "--window-size=1400,900", "--virtual-time-budget=3000",
+                       # 8 themes x bounded dropdown/rAF settle waits need headroom
+                       # even if a regression prevents shown.bs.dropdown from firing.
+                       "--window-size=1400,900", "--virtual-time-budget=10000",
                        "--dump-dom", fixture.as_uri()]
             result = subprocess.run(command, capture_output=True, encoding="utf-8",
                                     errors="replace", timeout=45)
@@ -115,7 +121,25 @@ class DropdownLayerTests(unittest.TestCase):
         self.assert_cases("batchAbove", "stickyBatchAbove")
 
     def test_editor_drawer_and_scrim_block_navigation(self):
-        self.assert_cases("drawerAbove", "scrimAbove")
+        self.assert_cases("drawerMenuOpen", "drawerAbove", "scrimAbove")
 
     def test_modal_blocks_navigation(self):
         self.assert_cases("modalAbove", "backdropAbove")
+
+    def test_dropdown_events_and_scroll_positions_settle_for_every_theme(self):
+        self.assertEqual(len(self.cases), 3 * len(EXPECTED_THEMES))
+        for width in (1280, 1024, 390):
+            themes = tuple(case["theme"] for case in self.cases if case["width"] == width)
+            with self.subTest(width=width):
+                self.assertEqual(themes, EXPECTED_THEMES)
+        self.assert_cases(
+            "navShownEvent", "navHiddenEvent",
+            "batchShownEvent", "batchHiddenEvent",
+            "drawerShownEvent", "drawerMenuOpen", "drawerHiddenEvent",
+            "stickyBatchShownEvent", "stickyBatchHiddenEvent",
+        )
+        for case in self.cases:
+            with self.subTest(width=case["width"], theme=case["theme"]):
+                self.assertEqual(case["navScrollY"], 0, case)
+                self.assertGreaterEqual(case["stickyScrollY"], 400, case)
+                self.assertLessEqual(abs(case["stickyToolbarTop"]), 1, case)

@@ -967,5 +967,707 @@ class ManualPendingOwnershipTests(unittest.TestCase):
             self.assertEqual(original, path.read_bytes())
 
 
+class ManualQueueJsonSafetyTests(unittest.TestCase):
+    def _build_api(self):
+        from fastapi import FastAPI
+        api = FastAPI()
+        api.include_router(script.router)
+        api.add_exception_handler(core.AppError, core.handle_app_error)
+        return api
+
+    def test_deeply_nested_pending_is_corrupt_on_direct_read_and_routes(self):
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from manual_llm_context import apply_manual_cancellation
+        depth_limit = getattr(llm_provider, "_MAX_MANUAL_JSON_DEPTH", 100)
+        live_owner_prefix = (
+            '{"id":"live-deep","sequence":1,"owner_pid":' + str(os.getpid())
+            + ',"owner_thread":' + str(threading.get_ident()) + ',"messages":'
+        )
+        hostile_cases = (
+            ("depth_1500_array", ("[" * 1500 + "]" * 1500).encode("utf-8")),
+            ("depth_1500_object", ('{"a":' * 1500 + "1" + "}" * 1500).encode("utf-8")),
+            ("depth_1500_live_dict", (live_owner_prefix + "[" * 1500 + "]" * 1500 + "}").encode("utf-8")),
+            ("depth_over_limit_array", ('{"id":"live","messages":' + "[" * depth_limit + "]" * depth_limit + "}").encode("utf-8")),
+            ("depth_over_limit_object", ('{"id":"live","m":' + '{"a":' * depth_limit + "1" + "}" * depth_limit + "}").encode("utf-8")),
+            ("leading_closers_then_deep", ("]" * 50 + "[" * (depth_limit + 5)).encode("utf-8")),
+            ("partial_close_then_over_limit", ('{"id":"live","a":' + "[" * 49 + "[],[" + "[" * (depth_limit - 50) + "]" * (depth_limit - 50) + "]" * 50 + "}").encode("utf-8")),
+            ("overflow_float_live_dict", (live_owner_prefix + '[1e309]}').encode("utf-8")),
+        )
+        api = self._build_api()
+        for label, payload in hostile_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                client = ManualClient(directory)
+                os.makedirs(client.dir, exist_ok=True)
+                pending_file = Path(client.pending_path)
+                pending_file.write_bytes(payload)
+                with self.assertRaises(core.AppError) as direct_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual(503, direct_err.exception.status_code)
+                self.assertEqual("error.manual_llm.pending_corrupt", direct_err.exception.message_key)
+                self.assertEqual(payload, pending_file.read_bytes())
+
+                deadline = time.monotonic() + 1
+                with apply_manual_cancellation(lambda limit=deadline: time.monotonic() >= limit):
+                    with self.assertRaises(core.AppError) as create_err:
+                        client.create(model="fixture", messages=[])
+                self.assertEqual(503, create_err.exception.status_code)
+                self.assertEqual("error.manual_llm.pending_corrupt", create_err.exception.message_key)
+                self.assertEqual(payload, pending_file.read_bytes())
+                self.assertFalse(os.path.exists(client.response_path))
+
+                with patch.object(script, "DATA_DIR", directory), \
+                     patch.object(script, "is_manual_request_owner_alive", return_value=True), \
+                     TestClient(api) as http_client:
+                    for method, route, extra in (
+                        ("GET", "/api/manual_llm/pending", {}),
+                        ("POST", "/api/manual_llm/response", {"json": {"id": "live-deep", "content": "Answer"}}),
+                    ):
+                        resp = http_client.request(method, route, **extra)
+                        self.assertEqual(503, resp.status_code, f"{label} {method} {route}: {resp.text[:200]}")
+                        self.assertEqual("error.manual_llm.pending_corrupt", resp.json()["message_key"])
+                self.assertEqual(payload, pending_file.read_bytes())
+
+        # Exact boundary depth and literal brackets inside JSON strings stay accepted.
+        with tempfile.TemporaryDirectory() as directory:
+            client = ManualClient(directory)
+            os.makedirs(client.dir, exist_ok=True)
+            pending_file = Path(client.pending_path)
+            at_boundary = '{"id":"boundary-ok","messages":' + "[" * (depth_limit - 1) + "]" * (depth_limit - 1) + "}"
+            pending_file.write_text(at_boundary, encoding="utf-8")
+            parsed = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual("boundary-ok", parsed["id"])
+
+            bracket_text = '"' + "[" * 200 + '\\"' + "]" * 200 + '"'
+            with_string_brackets = {"id": "string-brackets", "messages": [{"role": "user", "content": bracket_text}]}
+            pending_file.write_text(json.dumps(with_string_brackets), encoding="utf-8")
+            parsed_brackets = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(bracket_text, parsed_brackets["messages"][0]["content"])
+
+            # Unclosed string scanner edge cases: escaped newline, trailing lone backslash, trailing bracket.
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"x\\\n' + "[" * (depth_limit + 20)))
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"' + "[" * (depth_limit + 20) + "\\"))
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than('{"a":"[', limit=1))
+
+            # Wide sibling containers (breadth > depth_limit, depth == 3) stay accepted.
+            wide_pending = {
+                "id": "wide-ok",
+                "messages": [{"role": "user", "content": f"m{i}"} for i in range(depth_limit + 20)],
+                "items": [[] for _ in range(depth_limit + 20)],
+            }
+            pending_file.write_text(json.dumps(wide_pending), encoding="utf-8")
+            parsed_wide = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual("wide-ok", parsed_wide["id"])
+            self.assertEqual(depth_limit + 20, len(parsed_wide["messages"]))
+
+    def test_deeply_nested_pending_during_cleanup_preserves_primary_failure(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            client = ManualClient(directory)
+            primary = RuntimeError("synthetic body failure")
+            observed = {}
+            original_open = open
+
+            def corrupt_then_fail(path, *args, **kwargs):
+                if os.fspath(path) == client.response_path:
+                    observed["pending"] = json.loads(Path(client.pending_path).read_bytes())
+                    Path(client.pending_path).write_bytes(("[" * 1500 + "]" * 1500).encode("utf-8"))
+                    raise primary
+                return original_open(path, *args, **kwargs)
+
+            with patch("builtins.open", side_effect=corrupt_then_fail), \
+                 self.assertLogs("AlexandriaUI", level="ERROR") as logs:
+                with self.assertRaises(RuntimeError) as raised:
+                    client.create(model="fixture", messages=[])
+            self.assertIs(primary, raised.exception)
+            self.assertIn(observed["pending"]["id"], "\n".join(logs.output))
+            self.assertIn("error.manual_llm.pending_corrupt", "\n".join(logs.output))
+
+    def test_deeply_nested_and_nonfinite_responses_are_discarded_until_valid_reply(self):
+        import io
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        depth_limit = getattr(llm_provider, "_MAX_MANUAL_JSON_DEPTH", 100)
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            pending_id = None
+            polls = 0
+            bad_payloads = None
+            valid_content = "[" * 200 + "ok" + "]" * 200
+
+            def publish_response(_seconds):
+                nonlocal pending_id, polls, bad_payloads
+                polls += 1
+                self.assertLessEqual(polls, 14, "client never accepted the valid response")
+                self.assertFalse(os.path.exists(client.response_path), f"bad response not discarded before poll {polls}")
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = json.load(handle)
+                if pending_id is None:
+                    pending_id = pending["id"]
+                    bad_payloads = [
+                        "[" * 1500 + "]" * 1500,
+                        '{"a":' * 1500 + "1" + "}" * 1500,
+                        '{"id":"' + pending_id + '","content":"deep","extra":' + "[" * 1500 + "]" * 1500 + "}",
+                        '{"id":"' + pending_id + '","content":"over","extra":' + "[" * depth_limit + "]" * depth_limit + "}",
+                        "]" * 50 + "[" * (depth_limit + 5),
+                        '{"id":"' + pending_id + '","content":"nan","received":NaN}',
+                        '{"id":"' + pending_id + '","content":"inf","received":Infinity}',
+                        '{"id":"' + pending_id + '","content":"ninf","received":-Infinity}',
+                        '{"id":"' + pending_id + '","content":"ovf","received":1e309}',
+                        '{"id":"' + pending_id + '","content":"novf","received":-1e309}',
+                        '{"id":"wrong","id":"' + pending_id + '","content":"dup"}',
+                        '{"id":"' + pending_id + '","content":"digits","received":' + "9" * 5000 + "}",
+                    ]
+                self.assertEqual(pending_id, pending["id"])
+                if bad_payloads:
+                    Path(client.response_path).write_text(bad_payloads.pop(0), encoding="utf-8")
+                else:
+                    Path(client.response_path).write_text(
+                        json.dumps({"id": pending_id, "content": valid_content}), encoding="utf-8")
+
+            output = io.StringIO()
+            with patch.object(llm_provider.time, "sleep", side_effect=publish_response), \
+                 redirect_stdout(output):
+                response = client.create(model="test", messages=[])
+            self.assertEqual(valid_content, response.choices[0].message.content)
+            self.assertEqual(13, polls)
+            self.assertEqual(12, output.getvalue().count("Warning: manual LLM response is invalid"))
+            self.assertFalse(os.path.exists(client.pending_path))
+            self.assertFalse(os.path.exists(client.response_path))
+
+    def test_partial_response_with_unclosed_brackets_is_preserved_until_complete(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            pending_id = None
+            polls = 0
+            partial_text = None
+
+            def step(_seconds):
+                nonlocal pending_id, polls, partial_text
+                polls += 1
+                self.assertLessEqual(polls, 4, "client did not finish after reply completed")
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = json.load(handle)
+                if pending_id is None:
+                    pending_id = pending["id"]
+                if polls == 1:
+                    partial_text = '{"id":"' + pending_id + '","content":"' + "[" * 200
+                    Path(client.response_path).write_text(partial_text, encoding="utf-8")
+                elif polls == 2:
+                    # Mid-write unclosed string with many literal brackets must not be deleted.
+                    self.assertTrue(os.path.exists(client.response_path))
+                    self.assertEqual(partial_text, Path(client.response_path).read_text(encoding="utf-8"))
+                    Path(client.response_path).write_text(
+                        json.dumps({"id": pending_id, "content": "finished"}), encoding="utf-8")
+
+            with patch.object(llm_provider.time, "sleep", side_effect=step):
+                response = client.create(model="test", messages=[])
+            self.assertEqual("finished", response.choices[0].message.content)
+            self.assertEqual(2, polls)
+
+    def test_json_loads_recursion_error_fallback_is_handled_for_pending_and_response(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            os.makedirs(client.dir, exist_ok=True)
+            Path(client.pending_path).write_text('{"id":"ok"}', encoding="utf-8")
+            with patch.object(llm_provider.json, "loads", side_effect=RecursionError("synthetic stack")):
+                with self.assertRaises(core.AppError) as raised:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(503, raised.exception.status_code)
+            self.assertEqual("error.manual_llm.pending_corrupt", raised.exception.message_key)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            pending_id = None
+            polls = 0
+            real_loads = llm_provider.json.loads
+            raise_once = {"armed": False}
+
+            def maybe_recurse(raw, *args, **kwargs):
+                if raise_once["armed"]:
+                    raise_once["armed"] = False
+                    raise RecursionError("synthetic response recursion")
+                return real_loads(raw, *args, **kwargs)
+
+            def step(_seconds):
+                nonlocal pending_id, polls
+                polls += 1
+                self.assertLessEqual(polls, 4)
+                self.assertFalse(os.path.exists(client.response_path))
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = real_loads(handle.read())
+                pending_id = pending["id"]
+                if polls == 1:
+                    raise_once["armed"] = True
+                    Path(client.response_path).write_text('{"id":"x","content":"a"}', encoding="utf-8")
+                else:
+                    Path(client.response_path).write_text(
+                        json.dumps({"id": pending_id, "content": "recovered"}), encoding="utf-8")
+
+            with patch.object(llm_provider.json, "loads", side_effect=maybe_recurse), \
+                 patch.object(llm_provider.time, "sleep", side_effect=step):
+                response = client.create(model="test", messages=[])
+            self.assertEqual("recovered", response.choices[0].message.content)
+            self.assertEqual(2, polls)
+
+    def test_nonfinite_and_oversized_manual_files_are_rejected(self):
+        import io
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            os.makedirs(client.dir, exist_ok=True)
+            pending_file = Path(client.pending_path)
+            for constant in ("NaN", "Infinity", "-Infinity", "1e309", "-1e309"):
+                payload = ('{"id":"live","created":' + constant + "}").encode("utf-8")
+                pending_file.write_bytes(payload)
+                with self.subTest(constant=constant):
+                    with self.assertRaises(core.AppError) as raised:
+                        llm_provider.read_manual_pending_locked(client.pending_path)
+                    self.assertEqual(503, raised.exception.status_code)
+                    self.assertEqual("error.manual_llm.pending_corrupt", raised.exception.message_key)
+                    self.assertEqual(payload, pending_file.read_bytes())
+
+            # Finite floats, integers, and multibyte UTF-8 strings stay preserved verbatim.
+            finite_payload = '{"id":"float-ok","sequence":7,"created":1234.5,"note":"あ"}'
+            pending_file.write_text(finite_payload, encoding="utf-8")
+            parsed_finite = llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(7, parsed_finite["sequence"])
+            self.assertEqual(1234.5, parsed_finite["created"])
+            self.assertEqual("あ", parsed_finite["note"])
+
+            dup_payload = b'{"id":"first","id":"second"}'
+            pending_file.write_bytes(dup_payload)
+            with self.assertRaises(core.AppError) as dup_err:
+                llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(503, dup_err.exception.status_code)
+            self.assertEqual("error.manual_llm.pending_corrupt", dup_err.exception.message_key)
+            self.assertEqual(dup_payload, pending_file.read_bytes())
+
+            # Size-cap boundary on pending.json (disk fstat, post-fstat UTF-8 growth, and bounded stream read).
+            with patch.object(llm_provider, "_MAX_MANUAL_JSON_BYTES", 64):
+                exact = '{"id":"' + "a" * 55 + '"}'
+                self.assertEqual(64, len(exact.encode("utf-8")))
+                pending_file.write_text(exact, encoding="utf-8")
+                self.assertEqual("a" * 55, llm_provider.read_manual_pending_locked(client.pending_path)["id"])
+
+                # Real fstat rejects >64-byte file before buffer.read touches any bytes.
+                fstat_bytes_read = []
+                real_open = open
+
+                def spy_open(p, *args, _log=fstat_bytes_read, **kwargs):
+                    h = real_open(p, *args, **kwargs)
+                    if os.fspath(p) == client.pending_path and hasattr(h, "buffer"):
+                        real_buf_read = h.buffer.read
+
+                        class _Buf:
+                            def read(self, n=-1):
+                                data = real_buf_read(n)
+                                _log.append(len(data))
+                                return data
+
+                        class _Wrap:
+                            def __init__(self, inner):
+                                self._inner = inner
+                                self.buffer = _Buf()
+
+                            def __enter__(self):
+                                return self
+
+                            def __exit__(self, *a):
+                                return self._inner.__exit__(*a)
+
+                            def read(self, n=-1):
+                                return self._inner.read(n)
+
+                        return _Wrap(h)
+                    return h
+
+                over = '{"id":"' + "a" * 56 + '"}'
+                self.assertEqual(65, len(over.encode("utf-8")))
+                pending_file.write_text(over, encoding="utf-8")
+                with patch("builtins.open", side_effect=spy_open):
+                    with self.assertRaises(core.AppError) as disk_err:
+                        llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_corrupt", disk_err.exception.message_key)
+                self.assertEqual([], fstat_bytes_read)
+                self.assertEqual(over.encode("utf-8"), pending_file.read_bytes())
+
+                # Multibyte UTF-8: fewer than 64 characters but > 64 bytes on disk (caught by fstat and byte read).
+                multibyte_over = '{"id":"' + "あ" * 20 + '"}'
+                self.assertLess(len(multibyte_over), 64)
+                self.assertGreater(len(multibyte_over.encode("utf-8")), 64)
+                pending_file.write_text(multibyte_over, encoding="utf-8")
+                with self.assertRaises(core.AppError) as multibyte_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_corrupt", multibyte_err.exception.message_key)
+
+                # Post-fstat growth with 4-byte UTF-8 chars or trailing space still hits the 64-byte cap via buffer.read(65).
+                import stat
+                from unittest.mock import Mock
+                four_byte_over = '{"id":"' + "\U0001f600" * 30 + '"}'
+                self.assertLess(len(four_byte_over), 64)
+                self.assertGreater(len(four_byte_over.encode("utf-8")), 64)
+                over_padded = exact + " "
+                self.assertEqual(65, len(over_padded))
+                fake_small = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=64)
+                for grow_payload in (four_byte_over, over_padded):
+                    pending_file.write_text(grow_payload, encoding="utf-8")
+                    bytes_read = []
+                    seen_encodings = []
+
+                    def spy_grow_open(p, *args, _bytes=bytes_read, _encs=seen_encodings, **kwargs):
+                        if os.fspath(p) == client.pending_path:
+                            _encs.append(kwargs.get("encoding"))
+                        return spy_open(p, *args, _log=_bytes, **kwargs)
+
+                    with self.subTest(grow_bytes=len(grow_payload.encode("utf-8"))), \
+                         patch.object(llm_provider.os, "fstat", return_value=fake_small), \
+                         patch("builtins.open", side_effect=spy_grow_open):
+                        with self.assertRaises(core.AppError) as grow_err:
+                            llm_provider.read_manual_pending_locked(client.pending_path)
+                    self.assertEqual("error.manual_llm.pending_corrupt", grow_err.exception.message_key)
+                    self.assertEqual([65], bytes_read)
+                    self.assertEqual(["utf-8"], seen_encodings)
+
+                with patch("builtins.open", return_value=io.StringIO(exact)):
+                    self.assertEqual("a" * 55, llm_provider.read_manual_pending_locked(client.pending_path)["id"])
+                for stream_payload in (over_padded, multibyte_over):
+                    with self.subTest(stream_bytes=len(stream_payload.encode("utf-8"))), \
+                         patch("builtins.open", return_value=io.StringIO(stream_payload)):
+                        with self.assertRaises(core.AppError) as stream_err:
+                            llm_provider.read_manual_pending_locked(client.pending_path)
+                    self.assertEqual("error.manual_llm.pending_corrupt", stream_err.exception.message_key)
+
+        # Rejected response whose file already vanished before unlink does not raise FileNotFoundError.
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            pending_id = None
+            polls = 0
+            original_open = open
+
+            def open_with_vanished_bad_reply(path, *args, **kwargs):
+                if os.fspath(path) == client.response_path and polls == 0:
+                    return io.StringIO('{"id":"x","received":NaN}')
+                return original_open(path, *args, **kwargs)
+
+            def supply_real_reply(_seconds):
+                nonlocal pending_id, polls
+                polls += 1
+                self.assertLessEqual(polls, 3)
+                with original_open(client.pending_path, encoding="utf-8") as handle:
+                    pending_id = json.load(handle)["id"]
+                Path(client.response_path).write_text(
+                    json.dumps({"id": pending_id, "content": "after-vanished"}), encoding="utf-8")
+
+            with patch("builtins.open", side_effect=open_with_vanished_bad_reply), \
+                 patch.object(llm_provider.time, "sleep", side_effect=supply_real_reply):
+                reply = client.create(model="test", messages=[])
+            self.assertEqual("after-vanished", reply.choices[0].message.content)
+            self.assertEqual(1, polls)
+
+        # Oversized response.json is discarded and does not stall waiting for a valid reply.
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            pending_id = None
+            polls = 0
+            real_read = llm_provider._read_manual_json_locked
+
+            def capped_for_response(path):
+                if os.fspath(path) == client.response_path:
+                    with patch.object(llm_provider, "_MAX_MANUAL_JSON_BYTES", 128):
+                        return real_read(path)
+                return real_read(path)
+
+            def step(_seconds):
+                nonlocal pending_id, polls
+                polls += 1
+                self.assertLessEqual(polls, 4)
+                self.assertFalse(os.path.exists(client.response_path))
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = json.load(handle)
+                pending_id = pending["id"]
+                if polls == 1:
+                    Path(client.response_path).write_text(
+                        json.dumps({"id": pending_id, "content": "x" * 200}), encoding="utf-8")
+                else:
+                    Path(client.response_path).write_text(
+                        json.dumps({"id": pending_id, "content": "ok"}), encoding="utf-8")
+
+            with patch.object(llm_provider, "_read_manual_json_locked", side_effect=capped_for_response), \
+                 patch.object(llm_provider.time, "sleep", side_effect=step):
+                response = client.create(model="test", messages=[])
+            self.assertEqual("ok", response.choices[0].message.content)
+            self.assertEqual(2, polls)
+
+    def test_manual_queue_refuses_leaf_symlinks_fifos_and_directories_without_blocking(self):
+        from pathlib import Path
+        import stat
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ManualClient(tmp)
+            os.makedirs(client.dir, exist_ok=True)
+            outside = Path(tmp, "outside.json")
+            outside.write_text('{"id":"secret-target","content":"leaked"}', encoding="utf-8")
+
+            # Directory at pending.json -> 503 pending_read_failed.
+            os.mkdir(client.pending_path)
+            with self.assertRaises(core.AppError) as dir_err:
+                llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual(503, dir_err.exception.status_code)
+            self.assertEqual("error.manual_llm.pending_read_failed", dir_err.exception.message_key)
+            os.rmdir(client.pending_path)
+
+            # Real FIFO at pending.json (POSIX): fails fast without hanging.
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(client.pending_path)
+                with self.assertRaises(core.AppError) as fifo_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual(503, fifo_err.exception.status_code)
+                self.assertEqual("error.manual_llm.pending_read_failed", fifo_err.exception.message_key)
+                os.unlink(client.pending_path)
+
+            # Real live & dangling leaf symlinks + symlinked parent dir.
+            symlink_supported = False
+            try:
+                os.symlink(outside, client.pending_path)
+                symlink_supported = True
+            except (OSError, NotImplementedError):
+                symlink_supported = False
+            if symlink_supported:
+                with self.assertRaises(core.AppError) as live_sym_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual(503, live_sym_err.exception.status_code)
+                self.assertEqual("error.manual_llm.pending_read_failed", live_sym_err.exception.message_key)
+                os.unlink(client.pending_path)
+
+                os.symlink(Path(tmp, "missing.json"), client.pending_path)
+                with self.assertRaises(core.AppError) as dead_sym_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual(503, dead_sym_err.exception.status_code)
+                self.assertEqual("error.manual_llm.pending_read_failed", dead_sym_err.exception.message_key)
+                os.unlink(client.pending_path)
+
+                # Symlinked parent directory with a regular pending.json stays readable.
+                Path(client.pending_path).write_text('{"id":"via-parent-link"}', encoding="utf-8")
+                sym_parent = Path(tmp, "alias_data")
+                os.symlink(tmp, sym_parent)
+                via_alias = os.path.join(llm_provider.manual_llm_dir(str(sym_parent)), "pending.json")
+                self.assertEqual("via-parent-link", llm_provider.read_manual_pending_locked(via_alias)["id"])
+                os.unlink(sym_parent)
+
+            # Portable descriptor, flag, and Windows-fallback checks (run on every OS).
+            Path(client.pending_path).write_text('{"id":"regular"}', encoding="utf-8")
+            fake_fifo = Mock(st_mode=stat.S_IFIFO | 0o600, st_size=0)
+            opened_flags = []
+            closed_fds = []
+            real_os_open = os.open
+            real_os_close = os.close
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_os_open(path, flags, *args, **kwargs)
+                if os.fspath(path) == client.pending_path:
+                    opened_flags.append((fd, flags))
+                return fd
+
+            def track_close(fd):
+                closed_fds.append(fd)
+                return real_os_close(fd)
+
+            with patch.object(llm_provider.os, "open", side_effect=track_open), \
+                 patch.object(llm_provider.os, "fstat", return_value=fake_fifo), \
+                 patch.object(llm_provider.os, "close", side_effect=track_close):
+                with self.assertRaises(core.AppError) as mocked_fifo_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual("error.manual_llm.pending_read_failed", mocked_fifo_err.exception.message_key)
+            self.assertEqual(1, len(opened_flags))
+            fd_seen, flags_seen = opened_flags[0]
+            self.assertEqual(getattr(os, "O_NOFOLLOW", 0), flags_seen & getattr(os, "O_NOFOLLOW", 0))
+            self.assertEqual(getattr(os, "O_NONBLOCK", 0), flags_seen & getattr(os, "O_NONBLOCK", 0))
+            self.assertIn(fd_seen, closed_fds)
+
+            # Windows fallback (no O_NOFOLLOW): lstat rejects symlink before os.open is called,
+            # and fstat must match non-zero (st_dev, st_ino) to block inode-swap TOCTOU.
+            fake_symlink = Mock(st_mode=stat.S_IFLNK | 0o777, st_size=0)
+            with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                 patch.object(llm_provider.os, "lstat", return_value=fake_symlink), \
+                 patch.object(llm_provider.os, "open", side_effect=AssertionError("must not open symlink")):
+                with self.assertRaises(core.AppError) as win_sym_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+            self.assertEqual("error.manual_llm.pending_read_failed", win_sym_err.exception.message_key)
+            for label, before_id, after_id in (
+                ("swapped_ino", (1, 10), (1, 11)),
+                ("swapped_dev", (1, 10), (2, 10)),
+                ("half_zero_before", (1, 0), (1, 10)),
+                ("half_zero_after", (1, 10), (1, 0)),
+            ):
+                fake_before = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=before_id[0], st_ino=before_id[1], st_size=16)
+                fake_after = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=after_id[0], st_ino=after_id[1], st_size=16)
+                closed_win_fds = []
+                opened_win_fds = []
+
+                def track_win_open(path, flags, *args, _opened=opened_win_fds, **kwargs):
+                    fd = real_os_open(path, flags, *args, **kwargs)
+                    if os.fspath(path) == client.pending_path:
+                        _opened.append(fd)
+                    return fd
+
+                def track_win_close(fd, _closed=closed_win_fds):
+                    _closed.append(fd)
+                    return real_os_close(fd)
+
+                with self.subTest(win_identity=label), \
+                     patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                     patch.object(llm_provider.os, "lstat", return_value=fake_before), \
+                     patch.object(llm_provider.os, "open", side_effect=track_win_open), \
+                     patch.object(llm_provider.os, "fstat", return_value=fake_after), \
+                     patch.object(llm_provider.os, "close", side_effect=track_win_close):
+                    with self.assertRaises(core.AppError) as win_id_err:
+                        llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_read_failed", win_id_err.exception.message_key)
+                self.assertEqual(1, len(opened_win_fds))
+                self.assertIn(opened_win_fds[0], closed_win_fds)
+            # Google Drive, WebDAV and other FUSE drives on Windows report 0 for every file ID.
+            for label, device, inode in (("file_id", 1, 10), ("no_file_id", 1, 0), ("no_ids_at_all", 0, 0)):
+                fake_match = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=device, st_ino=inode, st_size=16)
+                with self.subTest(win_match=label), \
+                     patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                     patch.object(llm_provider.os, "lstat", return_value=fake_match), \
+                     patch.object(llm_provider.os, "fstat", return_value=fake_match):
+                    self.assertEqual("regular", llm_provider.read_manual_pending_locked(client.pending_path)["id"])
+            os.unlink(client.pending_path)
+
+            # A pipe or link at response.json is thrown away unread, and the run waits for the real reply.
+            def reply(content, path=None):
+                with open(client.pending_path, encoding="utf-8") as handle:
+                    pending = json.load(handle)
+                Path(path or client.response_path).write_text(
+                    json.dumps({"id": pending["id"], "content": content}), encoding="utf-8")
+
+            def plant_live_link():
+                reply("leaked", outside)
+                os.symlink(outside, client.response_path)
+
+            plants = {}
+            if hasattr(os, "mkfifo"):
+                plants["fifo"] = lambda: os.mkfifo(client.response_path)
+            if symlink_supported:
+                plants["live_link"] = plant_live_link
+                plants["dangling_link"] = lambda: os.symlink(Path(tmp, "missing.json"), client.response_path)
+            for label, plant in plants.items():
+                steps = [plant, lambda: self.assertFalse(os.path.lexists(client.response_path)) or reply("real")]
+                with self.subTest(irregular_reply=label), \
+                     patch.object(llm_provider.time, "sleep", side_effect=lambda _s, _steps=steps: _steps.pop(0)()):
+                    answer = client.create(model="test", messages=[])
+                self.assertEqual("real", answer.choices[0].message.content)
+                self.assertFalse(os.path.exists(client.pending_path))
+            self.assertTrue(outside.exists())
+
+            # A reply that another program replaces during the open is read at the next poll, not deleted.
+            opens = []
+
+            def swapped_once(path, flags, _real=llm_provider._open_manual_json_nofollow):
+                if os.fspath(path) == client.response_path and os.path.exists(path):
+                    opens.append(path)
+                    if len(opens) == 1:
+                        fake = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=16)
+                        with patch.object(llm_provider.os, "O_NOFOLLOW", 0, create=True), \
+                             patch.object(llm_provider.os, "lstat", return_value=fake):
+                            return _real(path, flags)
+                return _real(path, flags)
+
+            steps = [lambda: reply("kept"), lambda: self.assertTrue(os.path.exists(client.response_path))]
+            with patch.object(llm_provider, "_open_manual_json_nofollow", side_effect=swapped_once), \
+                 patch.object(llm_provider.time, "sleep", side_effect=lambda _s: steps.pop(0)()):
+                answer = client.create(model="test", messages=[])
+            self.assertEqual("kept", answer.choices[0].message.content)
+            self.assertEqual(2, len(opens))
+
+    def test_depth_scanner_memory_does_not_grow_with_escapes(self):
+        import tracemalloc
+        text = '{"a":"' + '\\n\\"\\\\' * 200_000 + '"}'
+        tracemalloc.start()
+        try:
+            self.assertFalse(llm_provider._is_json_nesting_deeper_than(text))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 4 * len(text))
+
+    def test_sibling_llm_provider_json_readers_reject_deep_payloads_safely(self):
+        import httpx2
+        depth_limit = getattr(llm_provider, "_MAX_JSON_DEPTH", 100)
+        deep_cases = (
+            ("array_1500", ("[" * 1500 + "]" * 1500).encode("utf-8"), "application/json"),
+            ("object_1500", ('{"a":' * 1500 + "1" + "}" * 1500).encode("utf-8"), "application/json"),
+            ("array_over_limit", ("[" * (depth_limit + 1) + "]" * (depth_limit + 1)).encode("utf-8"), "application/json"),
+            ("effort_envelope_1500",
+             ('{"error":{"message":"reasoning_effort high is not supported","extra":'
+              + "[" * 1500 + "]" * 1500 + "}}").encode("utf-8"),
+             "application/json"),
+            ("effort_envelope_over_limit",
+             ('{"error":{"message":"reasoning_effort high is not supported","extra":'
+              + "[" * (depth_limit - 1) + "]" * (depth_limit - 1) + "}}").encode("utf-8"),
+             "application/json"),
+            ("latin1_fallback_over_limit",
+             b'{"note":"\xe9","error":{"message":"reasoning_effort high is not supported","extra":'
+             + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
+             "application/json; charset=latin-1"),
+            ("bom_whitespace_envelope_over_limit",
+             b'\xef\xbb\xbf \t\r\n{"error":{"message":"reasoning_effort high is not supported","extra":'
+             + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
+             "application/json"),
+            ("whitespace_envelope_over_limit",
+             b' \t\r\n{"error":{"message":"reasoning_effort high is not supported","extra":'
+             + b"[" * (depth_limit - 1) + b"]" * (depth_limit - 1) + b"}}",
+             "application/json"),
+            ("utf16_envelope_over_limit",
+             ('{"error":{"message":"reasoning_effort high is not supported","extra":'
+              + "[" * (depth_limit - 1) + "]" * (depth_limit - 1) + "}}").encode("utf-16"),
+             "application/json"),
+        )
+        for label, payload, content_type in deep_cases:
+            with self.subTest(case=label):
+                response = httpx2.Response(
+                    500, content=payload,
+                    headers={"content-type": content_type},
+                    request=httpx2.Request("POST", "http://127.0.0.1:1234/v1/chat/completions"),
+                )
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+                self.assertIsNone(llm_provider._decode_script_json_bytes(payload))
+
+        # Deep JSON arrays are stopped before json.loads runs on both UTF-8 and charset-fallback paths.
+        for label, payload, content_type in (
+            ("utf8_array_skip_loads", ("[" * (depth_limit + 1) + "]" * (depth_limit + 1)).encode("utf-8"), "application/json"),
+            ("latin1_array_skip_loads", b'["\xe9",' + b"[" * depth_limit + b"]" * depth_limit + b"]", "application/json; charset=latin-1"),
+        ):
+            with self.subTest(skip_loads=label), \
+                 patch.object(llm_provider.json, "loads", side_effect=AssertionError("must not parse deep array")):
+                response = httpx2.Response(
+                    500, content=payload,
+                    headers={"content-type": content_type},
+                    request=httpx2.Request("POST", "http://127.0.0.1:1234/v1/chat/completions"),
+                )
+                self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
+
+        self.assertTrue(llm_provider._is_deep_json_document("\ufeff" + "[" * (depth_limit + 1)))
+        self.assertEqual({"ok": 1}, llm_provider._decode_script_json_bytes('{"ok":1}'.encode("utf-16")))
+
+        # Plain-text refusal with many literal brackets still decodes as plain text (UTF-8 and charset fallback).
+        for label, content, content_type in (
+            ("utf8_plain", ("reasoning_effort high is not supported " + "[" * 150).encode("utf-8"), "text/plain"),
+            ("latin1_plain", b"reasoning_effort high is not supported \xe9 " + b"[" * 150, "text/plain; charset=latin-1"),
+        ):
+            with self.subTest(plain=label):
+                plain_refusal = httpx2.Response(
+                    400, content=content, headers={"content-type": content_type},
+                    request=httpx2.Request("POST", "http://127.0.0.1:1234/v1/chat/completions"),
+                )
+                diagnostic = llm_provider.get_reasoning_effort_error(plain_refusal)
+                self.assertIsNotNone(diagnostic)
+                self.assertEqual("error.llm.effort_unsupported", diagnostic["message_key"])
+
+
 if __name__ == "__main__":
     unittest.main()

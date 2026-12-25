@@ -63,7 +63,7 @@ prevents later API gates from being claimed as run.
 From PowerShell, use native Git Bash explicitly (not the WindowsApps WSL alias):
 
 ```powershell
-$env:AA2_PYTHON = 'C:/Users/Mitch/Documents/ChatGPT/aa2 2/windows-hook-venv/Scripts/python.exe'
+$env:AA2_PYTHON = 'C:/Users/<user>/path/to/windows-hook-venv/Scripts/python.exe'
 $env:PYTHONUTF8 = '1'
 & 'C:/Program Files/Git/bin/bash.exe' ./ready.sh --unit-workers 2 --json-report "$env:TEMP/readiness.json"
 & 'C:/Program Files/Git/bin/bash.exe' ./ready.sh --unit-workers 0 --unit-shard-timeout 7200

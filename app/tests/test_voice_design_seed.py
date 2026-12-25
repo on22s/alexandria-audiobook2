@@ -12,16 +12,19 @@ import json
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 from pydantic import ValidationError
 
 import core
 from routers import voice_design
+from tests import hypothesis_profile
 
 
 SEED = 733
@@ -137,15 +140,80 @@ class VoiceDesignSeedTests(unittest.TestCase):
 
     def test_http_range_boundaries_are_422_instead_of_a_500_at_the_rng(self):
         """-1 and [0, 2**64) are portable; 2**64 overflows the engine RNG."""
-        for accepted in (-1, 0, MAX_SEED):
+        for accepted in (-1, 0, 1, MAX_SEED):
             with self.subTest(accepted=accepted):
                 result = self._preview(seed=accepted)
                 self.assertEqual("ok", result["status"])
+                self.assertIs(type(self.engine.calls[-1]["seed"]), int)
+                self.assertEqual(accepted, self.engine.calls[-1]["seed"])
         for rejected in (-2, 2**64):
             with self.subTest(rejected=rejected):
                 response = self._post("/api/voice_design/preview",
                                       {"description": "d", "sample_text": "s", "seed": rejected})
                 self.assertEqual(422, response.status_code, response.text)
+
+    def test_schemas_reject_booleans_floats_and_strings_while_accepting_strict_ints(self):
+        base_save = {"name": "v", "description": "d", "sample_text": "s", "preview_file": "p.wav"}
+        for accepted in (-1, 0, 1, MAX_SEED):
+            for model_cls, kwargs in (
+                (voice_design.VoiceDesignPreviewRequest, {"description": "d", "sample_text": "s", "seed": accepted}),
+                (voice_design.VoiceDesignSaveRequest, {**base_save, "seed": accepted}),
+            ):
+                with self.subTest(model=model_cls.__name__, accepted=accepted):
+                    req = model_cls(**kwargs)
+                    self.assertIs(type(req.seed), int)
+                    self.assertEqual(accepted, req.seed)
+        self.assertIsNone(voice_design.VoiceDesignSaveRequest(**base_save, seed=None).seed)
+        self.assertIsNone(voice_design.VoiceDesignSaveRequest(**base_save).seed)
+        for rejected in (True, False, -2, MAX_SEED + 1, 1.5, 1.0, "1"):
+            for model_cls, kwargs in (
+                (voice_design.VoiceDesignPreviewRequest, {"description": "d", "sample_text": "s", "seed": rejected}),
+                (voice_design.VoiceDesignSaveRequest, {**base_save, "seed": rejected}),
+            ):
+                with self.subTest(model=model_cls.__name__, rejected=rejected):
+                    with self.assertRaises(ValidationError):
+                        model_cls(**kwargs)
+        with self.assertRaises(ValidationError):
+            voice_design.VoiceDesignPreviewRequest(description="d", sample_text="s", seed=None)
+
+    def test_preview_route_rejects_non_strict_seeds_with_422_before_rendering(self):
+        for rejected in (True, False, -2, MAX_SEED + 1, 1.5, 1.0, "1", None):
+            with self.subTest(rejected=rejected):
+                self.engine.calls.clear()
+                response = self._post(
+                    "/api/voice_design/preview",
+                    {"description": "warm", "sample_text": "hi", "seed": rejected},
+                )
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual([], self.engine.calls)
+
+    def test_save_route_accepts_valid_seeds_and_none_and_rejects_non_strict_seeds_with_422(self):
+        preview_files = {}
+        for accepted in (-1, 0, 1, MAX_SEED):
+            with self.subTest(accepted=accepted):
+                preview = self._preview(seed=accepted, language="English")
+                preview_file = preview["audio_url"].rsplit("/", 1)[-1]
+                preview_files[accepted] = preview_file
+                response = self._save(preview_file, seed=accepted)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(accepted, self._entries()[-1]["seed"])
+        null_response = self._save(preview_files[1], seed=None)
+        self.assertEqual(200, null_response.status_code, null_response.text)
+        self.assertEqual(1, self._entries()[-1]["seed"])
+        saved_count = len(self._entries())
+        for preview_file, rejected in (
+            (preview_files[1], True),
+            (preview_files[0], False),
+            (preview_files[1], -2),
+            (preview_files[1], MAX_SEED + 1),
+            (preview_files[1], 1.5),
+            (preview_files[1], 1.0),
+            (preview_files[1], "1"),
+        ):
+            with self.subTest(rejected=rejected):
+                response = self._save(preview_file, seed=rejected)
+                self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(saved_count, len(self._entries()))
 
     # --- preview -> engine ---------------------------------------------------
 
@@ -362,6 +430,66 @@ class VoiceDesignSeedTests(unittest.TestCase):
             response = self._save(canonical)
         self.assertEqual(400, response.status_code, response.text)
         self.assertEqual([], self._entries())
+
+
+class VoiceDesignSeedPropertyTests(unittest.TestCase):
+    """Property tests for strict integer seed validation on preview and save schemas."""
+
+    def test_uses_shared_hypothesis_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(configured)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    @given(seed=st.integers(min_value=-1, max_value=MAX_SEED))
+    @example(seed=-1)
+    @example(seed=0)
+    @example(seed=1)
+    @example(seed=MAX_SEED)
+    def test_valid_int_seeds_round_trip_with_exact_int_type(self, seed):
+        preview = voice_design.VoiceDesignPreviewRequest(
+            description="d", sample_text="s", seed=seed)
+        save = voice_design.VoiceDesignSaveRequest(
+            name="v", description="d", sample_text="s", preview_file="p.wav", seed=seed)
+        preview_json = voice_design.VoiceDesignPreviewRequest.model_validate_json(
+            json.dumps({"description": "d", "sample_text": "s", "seed": seed}))
+        save_json = voice_design.VoiceDesignSaveRequest.model_validate_json(
+            json.dumps({"name": "v", "description": "d", "sample_text": "s",
+                        "preview_file": "p.wav", "seed": seed}))
+        for model in (preview, save, preview_json, save_json):
+            self.assertIs(type(model.seed), int)
+            self.assertEqual(seed, model.seed)
+
+    @given(
+        seed=st.one_of(
+            st.booleans(),
+            st.floats(allow_nan=False, allow_infinity=False),
+            st.integers(min_value=-1, max_value=MAX_SEED).map(str),
+            st.text(max_size=12),
+            st.integers(max_value=-2),
+            st.integers(min_value=MAX_SEED + 1),
+        )
+    )
+    @example(seed=True)
+    @example(seed=False)
+    @example(seed=1.5)
+    @example(seed=1.0)
+    @example(seed="1")
+    @example(seed=-2)
+    @example(seed=MAX_SEED + 1)
+    def test_non_int_and_out_of_range_seeds_are_rejected(self, seed):
+        with self.assertRaises(ValidationError):
+            voice_design.VoiceDesignPreviewRequest(description="d", sample_text="s", seed=seed)
+        with self.assertRaises(ValidationError):
+            voice_design.VoiceDesignSaveRequest(
+                name="v", description="d", sample_text="s", preview_file="p.wav", seed=seed)
+        preview_payload = json.dumps({"description": "d", "sample_text": "s", "seed": seed})
+        save_payload = json.dumps({"name": "v", "description": "d", "sample_text": "s",
+                                   "preview_file": "p.wav", "seed": seed})
+        with self.assertRaises(ValidationError):
+            voice_design.VoiceDesignPreviewRequest.model_validate_json(preview_payload)
+        with self.assertRaises(ValidationError):
+            voice_design.VoiceDesignSaveRequest.model_validate_json(save_payload)
 
 
 if __name__ == "__main__":

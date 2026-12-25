@@ -147,7 +147,7 @@ class SweepPaginationTests(unittest.TestCase):
             self.assertEqual([first, second], audit.open_items("owner/name"))
         run.assert_called_once_with(
             ["gh", "api", "--paginate", "--slurp", "/repos/owner/name/issues?state=open&per_page=100"],
-            capture_output=True, text=True, timeout=180)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
 
     def test_cli_sweep_explains_a_missing_cli(self):
         with mock.patch.dict(os.environ, {}, clear=True), \

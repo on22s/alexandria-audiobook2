@@ -30,7 +30,7 @@ La app usa tres modelos Qwen3-TTS:
 
 | modelo | ID | se usa para |
 |---|---|---|
-| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B` | 9 voces integradas que siguen instrucciones de interpretación |
+| **CustomVoice** | `Qwen3-TTS-12Hz-1.7B-CustomVoice` | 9 voces integradas que siguen instrucciones de interpretación |
 | **Base** | `Qwen3-TTS-12Hz-1.7B-Base` | clonar una voz a partir de audio de referencia, y voces LoRA |
 | **VoiceDesign** | `Qwen3-TTS-12Hz-1.7B-VoiceDesign` | crear una voz a partir de una descripción de texto |
 
