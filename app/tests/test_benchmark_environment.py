@@ -36,16 +36,17 @@ class BenchmarkEnvironmentTests(unittest.TestCase):
     def test_local_worktree_identity_changes_with_untracked_source_content(self):
         def run(argv, **kwargs):
             outputs = {"status": "?? app/new.py\n", "diff": b"",
-                       "ls-files": "app/new.py\n"}
+                       "ls-files": b"app/new.py\x00"}
             return type("Result", (), {"returncode": 0, "stdout": outputs[argv[3]]})()
-        with patch.object(benchmark_environment.subprocess, "run", side_effect=run), \
-             patch.object(Path, "is_file", return_value=True), \
-             patch.object(Path, "read_bytes", return_value=b"first"):
-            first = benchmark_environment._get_local_worktree_identity("/repo")
-        with patch.object(benchmark_environment.subprocess, "run", side_effect=run), \
-             patch.object(Path, "is_file", return_value=True), \
-             patch.object(Path, "read_bytes", return_value=b"second"):
-            second = benchmark_environment._get_local_worktree_identity("/repo")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, "app", "new.py")
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"first")
+            with patch.object(benchmark_environment.subprocess, "run", side_effect=run):
+                first = benchmark_environment._get_local_worktree_identity(tmp)
+            target.write_bytes(b"second")
+            with patch.object(benchmark_environment.subprocess, "run", side_effect=run):
+                second = benchmark_environment._get_local_worktree_identity(tmp)
         self.assertTrue(first["dirty"])
         self.assertNotEqual(first["sha256"], second["sha256"])
 

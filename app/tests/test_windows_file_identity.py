@@ -315,6 +315,7 @@ FIELDS = frozenset(('st_dev', 'st_ino', 'st_ctime', 'st_ctime_ns'))
 SAME_SOURCE = {
     'alexandria_run_manifest.py': 'an inherited lock against its path',
     'alexandria_zip_publication.py': 'ZIP volumes, path against path',
+    'app/benchmark_environment_identity.py': 'an untracked file, path against open file',
     'app/experiments/validation_helpers.py': 'evidence of one validation run',
     'tools/api_fuzz/guard/apifuzz_guard.py': 'Linux only',
     'tools/api_fuzz/sandbox.py': 'Linux only',
