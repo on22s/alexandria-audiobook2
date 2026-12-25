@@ -617,45 +617,83 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "must be a regular file"):
                     voice_profiler.get_safe_voice_manifest(str(path))
 
-            # Unchanged file with st_ino == 0 (Windows FAT32/WebDAV/virtual volume) succeeds.
-            zero_ino_same = SimpleNamespace(
+            # Equal (dev, 0) on Windows FAT32/WebDAV/virtual volume succeeds when size/mtime match.
+            zero_dev7 = SimpleNamespace(
                 st_mode=real_st.st_mode,
                 st_ino=0,
-                st_dev=real_st.st_dev,
+                st_dev=7,
                 st_size=real_st.st_size,
                 st_mtime_ns=real_st.st_mtime_ns,
                 st_reparse_tag=0,
             )
-            nonzero_ino_same = SimpleNamespace(
+            zero_dev8 = SimpleNamespace(
                 st_mode=real_st.st_mode,
-                st_ino=real_st.st_ino or 12345,
-                st_dev=real_st.st_dev,
+                st_ino=0,
+                st_dev=8,
                 st_size=real_st.st_size,
                 st_mtime_ns=real_st.st_mtime_ns,
                 st_reparse_tag=0,
             )
-            with patch.object(voice_profiler.os, "lstat", return_value=zero_ino_same), \
-                 patch.object(voice_profiler.os, "fstat", return_value=zero_ino_same):
+            mixed_dev7_101 = SimpleNamespace(
+                st_mode=real_st.st_mode,
+                st_ino=101,
+                st_dev=7,
+                st_size=real_st.st_size,
+                st_mtime_ns=real_st.st_mtime_ns,
+                st_reparse_tag=0,
+            )
+            with patch.object(voice_profiler.os, "lstat", return_value=zero_dev7), \
+                 patch.object(voice_profiler.os, "fstat", return_value=zero_dev7):
                 self.assertEqual([{"id": "ok"}], voice_profiler.get_safe_voice_manifest(str(path)))
 
-            # Windows lstat returning st_ino == 0 while fstat returns real file index succeeds.
-            with patch.object(voice_profiler.os, "lstat", return_value=zero_ino_same), \
-                 patch.object(voice_profiler.os, "fstat", return_value=nonzero_ino_same):
-                self.assertEqual([{"id": "ok"}], voice_profiler.get_safe_voice_manifest(str(path)))
+            # Cross-device (7, 0) vs (8, 0) and mixed (7, 0) vs (7, 101) MUST be refused.
+            for label, before_st, opened_st in (
+                ("cross_device", zero_dev7, zero_dev8),
+                ("mixed_zero_to_nonzero", zero_dev7, mixed_dev7_101),
+                ("mixed_nonzero_to_zero", mixed_dev7_101, zero_dev7),
+            ):
+                with self.subTest(label=label), \
+                     patch.object(voice_profiler.os, "lstat", return_value=before_st), \
+                     patch.object(voice_profiler.os, "fstat", return_value=opened_st):
+                    with self.assertRaisesRegex(ValueError, "changed while opening"):
+                        voice_profiler.get_safe_voice_manifest(str(path))
 
             # Modified mtime with st_ino == 0 is still detected and refused.
             zero_ino_changed = SimpleNamespace(
                 st_mode=real_st.st_mode,
                 st_ino=0,
-                st_dev=real_st.st_dev,
+                st_dev=7,
                 st_size=real_st.st_size,
                 st_mtime_ns=real_st.st_mtime_ns + 1_000_000_000,
                 st_reparse_tag=0,
             )
-            with patch.object(voice_profiler.os, "lstat", return_value=zero_ino_same), \
+            with patch.object(voice_profiler.os, "lstat", return_value=zero_dev7), \
                  patch.object(voice_profiler.os, "fstat", return_value=zero_ino_changed):
                 with self.assertRaisesRegex(ValueError, "changed while opening"):
                     voice_profiler.get_safe_voice_manifest(str(path))
+
+            # After-read fd size/mtime changes are refused even if bytes read match opened size.
+            after_mtime_changed = SimpleNamespace(
+                st_mode=real_st.st_mode,
+                st_ino=real_st.st_ino,
+                st_dev=real_st.st_dev,
+                st_size=real_st.st_size,
+                st_mtime_ns=real_st.st_mtime_ns + 1_000_000,
+                st_reparse_tag=0,
+            )
+            after_size_changed = SimpleNamespace(
+                st_mode=real_st.st_mode,
+                st_ino=real_st.st_ino,
+                st_dev=real_st.st_dev,
+                st_size=real_st.st_size + 1,
+                st_mtime_ns=real_st.st_mtime_ns,
+                st_reparse_tag=0,
+            )
+            for label, after_st in (("after_mtime", after_mtime_changed), ("after_size", after_size_changed)):
+                with self.subTest(label=label), \
+                     patch.object(voice_profiler.os, "fstat", side_effect=[real_st, after_st]):
+                    with self.assertRaisesRegex(ValueError, "changed while reading"):
+                        voice_profiler.get_safe_voice_manifest(str(path))
 
             # Non-zero inode swap with identical size and mtime is refused.
             swapped_ino = SimpleNamespace(
@@ -719,6 +757,37 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed while reading"):
                     voice_profiler.get_safe_voice_manifest(str(path))
 
+            # Post-read Windows st_ino == 0 cross-device and mixed identity swaps are refused.
+            class _NoFollowOsWithFstat(_NoFollowOs):
+                def __init__(self, lstat_seq, opened_st):
+                    super().__init__(lstat_seq)
+                    self._opened_st = opened_st
+
+                def fstat(self, _fd):
+                    return self._opened_st
+
+            def _mk_st(dev, ino):
+                return SimpleNamespace(
+                    st_mode=real_st.st_mode,
+                    st_ino=ino,
+                    st_dev=dev,
+                    st_size=real_st.st_size,
+                    st_mtime_ns=real_st.st_mtime_ns,
+                    st_reparse_tag=0,
+                )
+
+            with patch.object(voice_profiler, "os", _NoFollowOsWithFstat([_mk_st(7, 0), _mk_st(7, 0)], _mk_st(7, 0))):
+                self.assertEqual([{"id": "win"}], voice_profiler.get_safe_voice_manifest(str(path)))
+            for label, opened_st, after_st in (
+                ("post_cross_device", _mk_st(7, 0), _mk_st(8, 0)),
+                ("post_mixed_zero_to_nonzero", _mk_st(7, 0), _mk_st(7, 101)),
+                ("post_mixed_nonzero_to_zero", _mk_st(7, 101), _mk_st(7, 0)),
+            ):
+                with self.subTest(label=label), \
+                     patch.object(voice_profiler, "os", _NoFollowOsWithFstat([opened_st, after_st], opened_st)):
+                    with self.assertRaisesRegex(ValueError, "changed while reading"):
+                        voice_profiler.get_safe_voice_manifest(str(path))
+
     def test_retry_policy_retries_unlocked_atomic_replace_but_not_locked_reads(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -781,6 +850,157 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                     str(path), {"id": "shared_old"}, EXPECTED_ROUNDED_FEATURES, "Profile"
                 )
             self.assertEqual(ambig_hist, path.read_text(encoding="utf-8"))
+
+            conflict_doc = json.dumps([
+                {"id": "v1"},
+                {"id": "v2", "previous_ids": ["v1"]},
+            ])
+            path.write_text(conflict_doc, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous historical adapter ID"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path), {"id": "v1"}, EXPECTED_ROUNDED_FEATURES, "Profile"
+                )
+            self.assertEqual(conflict_doc, path.read_text(encoding="utf-8"))
+
+            # Alias mapping old -> new when BOTH old and new still exist in live_manifest is ambiguous.
+            (root / ADAPTER_ID_ALIASES_FILE).write_text(
+                json.dumps({"version": 1, "aliases": {"v_old": "v_new"}}), encoding="utf-8"
+            )
+            split_alias_doc = json.dumps([{"id": "v_new"}, {"id": "v_old"}])
+            path.write_text(split_alias_doc, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous historical adapter ID"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path), {"id": "v_old"}, EXPECTED_ROUNDED_FEATURES, "Profile"
+                )
+            self.assertEqual(split_alias_doc, path.read_text(encoding="utf-8"))
+            (root / ADAPTER_ID_ALIASES_FILE).unlink()
+
+            casefold_dup = json.dumps([{"id": "Foo"}, {"id": "foo"}])
+            path.write_text(casefold_dup, encoding="utf-8")
+            with patch.object(voice_profiler.os.path, "normcase", side_effect=lambda s: s.lower()):
+                with self.assertRaisesRegex(ValueError, "duplicate adapter ID"):
+                    voice_profiler.apply_profile_manifest_update(
+                        str(path), {"id": "foo"}, EXPECTED_ROUNDED_FEATURES, "Profile"
+                    )
+            self.assertEqual(casefold_dup, path.read_text(encoding="utf-8"))
+
+            path.write_text(json.dumps([{"id": "Foo"}]), encoding="utf-8")
+            with patch.object(voice_profiler.os.path, "normcase", side_effect=lambda s: s.lower()):
+                self.assertTrue(
+                    voice_profiler.apply_profile_manifest_update(
+                        str(path), {"id": "foo"}, EXPECTED_ROUNDED_FEATURES, "Casefold"
+                    )
+                )
+
+    def test_lone_surrogates_and_huge_int_features_rejected_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "manifest.json"
+            # Valid astral UTF-16 surrogate pair decodes cleanly to a scalar code point.
+            path.write_bytes(b'[{"id": "v1", "voice_profile": "Warm \\ud83d\\ude00"}]')
+            self.assertEqual([{"id": "v1", "voice_profile": "Warm \U0001f600"}],
+                             voice_profiler.get_safe_voice_manifest(str(path)))
+
+            for bad_bytes in (
+                b'[{"id": "\\ud800"}]',
+                b'[{"id": "v1", "voice_profile": "a\\ud800b", "voice_features": {"mean_f0": 130.0}}]',
+                b'[{"a\\ud800b": 1}]',
+            ):
+                with self.subTest(bad_bytes=bad_bytes):
+                    path.write_bytes(bad_bytes)
+                    with self.assertRaisesRegex(ValueError, "lone surrogates"):
+                        voice_profiler.get_safe_voice_manifest(str(path))
+
+            # main() with a lone-surrogate manifest fails cleanly (rc=1, no unhandled UnicodeEncodeError).
+            path.write_bytes(b'[{"id": "v1", "voice_profile": "a\\ud800b", "voice_features": {"mean_f0": 130.0}}]')
+            out_csv = root / "profiles.csv"
+            out_log = io.StringIO()
+            with patch.object(sys, "argv", [
+                "voice_profiler.py", "--manifest", str(path), "--output_csv", str(out_csv),
+            ]), contextlib.redirect_stdout(out_log):
+                self.assertEqual(1, voice_profiler.main())
+            self.assertIn("manifest unreadable", out_log.getvalue())
+            self.assertFalse(out_csv.exists())
+
+            path.write_text(json.dumps([{"id": "v1"}]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "valid Unicode string"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path), {"id": "v1"}, EXPECTED_ROUNDED_FEATURES, "bad\ud800"
+                )
+            with self.assertRaisesRegex(ValueError, "valid Unicode string"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path),
+                    {"id": "v1"},
+                    {**EXPECTED_ROUNDED_FEATURES, "pitch_status": "bad\ud800"},
+                    "Profile",
+                )
+            with self.assertRaisesRegex(ValueError, "finite number"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path), {"id": "v1"}, {**EXPECTED_ROUNDED_FEATURES, "mean_f0": 10**400}, "Profile"
+                )
+
+    def test_external_adapter_pending_journal_blocks_get_live_target_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext = root / "ext_models"
+            ext.mkdir()
+            (ext / NAMING_PUBLICATION_JOURNAL).write_text('{"phase": "publish"}', encoding="utf-8")
+            (ext / ADAPTER_ID_ALIASES_FILE).write_text(
+                json.dumps({"version": 1, "aliases": {"old_ext": "new_ext"}}), encoding="utf-8"
+            )
+            manifest_path = root / "manifest.json"
+            manifest_path.write_text(
+                json.dumps([{"id": "old_ext", "adapter_path": str(ext / "old_ext")}]),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "recovery is required"):
+                voice_profiler._get_live_target_entry(
+                    str(root), str(manifest_path), {"id": "old_ext", "adapter_path": str(ext / "old_ext")}
+                )
+
+    def test_concurrent_profile_completion_skips_llm_and_end_csv_uses_locked_reload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [
+                {"id": "v1", "dataset_id": "narrator_one_book", "zip_source": "v1.zip"},
+                {"id": "v2", "dataset_id": "narrator_two_book", "zip_source": "v2.zip"},
+            ]
+            llm_calls = []
+
+            def profile_v2_during_v1(*_args, **_kwargs):
+                llm_calls.append(1)
+                manifest_path = root / "manifest.json"
+                with lock_adapter_naming(str(root), str(manifest_path)):
+                    current = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    current[1]["voice_profile"] = "Already profiled concurrently"
+                    current[1]["voice_features"] = EXPECTED_ROUNDED_FEATURES
+                    manifest_path.write_text(json.dumps(current), encoding="utf-8")
+                return "Profile v1"
+
+            rc, manifest_path, _, logs = _run_profiler_main(
+                root, rows, llm_side_effect=profile_v2_during_v1
+            )
+            self.assertEqual(0, rc, logs)
+            self.assertEqual(1, len(llm_calls))
+            self.assertIn("already profiled", logs)
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual("Already profiled concurrently", saved[1]["voice_profile"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [{"id": "v1", "dataset_id": "narrator_one_book", "zip_source": "v1.zip"}]
+            real_commit = voice_profiler.apply_profile_manifest_update
+
+            def commit_then_plant_journal(*args, **kwargs):
+                res = real_commit(*args, **kwargs)
+                (root / NAMING_PUBLICATION_JOURNAL).write_text('{"phase": "publish"}', encoding="utf-8")
+                return res
+
+            with patch.object(voice_profiler, "apply_profile_manifest_update", side_effect=commit_then_plant_journal):
+                rc, _, csv_path, logs = _run_profiler_main(root, rows)
+            self.assertEqual(1, rc, logs)
+            self.assertIn("recovery is required", logs)
+            self.assertFalse(csv_path.exists())
 
     def test_cli_dangling_symlink_and_no_todo_pending_recovery_fail_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -114,22 +114,31 @@ def _parse_finite_float(token: str) -> float:
     return value
 
 
-def _is_json_depth_exceeded(value, max_depth: int = MAX_MANIFEST_JSON_DEPTH) -> bool:
-    """Iteratively test whether container nesting exceeds max_depth."""
+def _has_lone_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _validate_safe_json_value(value, label: str, max_depth: int = MAX_MANIFEST_JSON_DEPTH) -> None:
+    """Iteratively enforce container depth and reject lone surrogate code points."""
     stack = [(value, 0)]
     while stack:
         current, depth = stack.pop()
-        if isinstance(current, dict):
+        if isinstance(current, str):
+            if _has_lone_surrogate(current):
+                raise ValueError(f"{label} JSON must not contain lone surrogates")
+        elif isinstance(current, dict):
             depth += 1
             if depth > max_depth:
-                return True
-            stack.extend((item, depth) for item in current.values())
+                raise ValueError(f"{label} JSON exceeds maximum nesting depth")
+            for key, item in current.items():
+                if isinstance(key, str) and _has_lone_surrogate(key):
+                    raise ValueError(f"{label} JSON must not contain lone surrogates")
+                stack.append((item, depth))
         elif isinstance(current, (list, tuple)):
             depth += 1
             if depth > max_depth:
-                return True
+                raise ValueError(f"{label} JSON exceeds maximum nesting depth")
             stack.extend((item, depth) for item in current)
-    return False
 
 
 def _read_regular_file_bounded(
@@ -176,11 +185,7 @@ def _read_regular_file_bounded(
                 if (
                     opened.st_size != before.st_size
                     or opened.st_mtime_ns != before.st_mtime_ns
-                    or (
-                        before.st_ino
-                        and opened.st_ino
-                        and (opened.st_dev != before.st_dev or opened.st_ino != before.st_ino)
-                    )
+                    or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
                 ):
                     raise _FileChangedError(f"{label} changed while opening")
                 handle = os.fdopen(fd, "rb")
@@ -214,11 +219,7 @@ def _read_regular_file_bounded(
                 if (
                     after_path.st_size != opened.st_size
                     or after_path.st_mtime_ns != opened.st_mtime_ns
-                    or (
-                        opened.st_ino
-                        and after_path.st_ino
-                        and (after_path.st_dev != opened.st_dev or after_path.st_ino != opened.st_ino)
-                    )
+                    or (after_path.st_dev, after_path.st_ino) != (opened.st_dev, opened.st_ino)
                 ):
                     raise _FileChangedError(f"{label} changed while reading")
             return raw
@@ -240,8 +241,7 @@ def _loads_safe_json(raw: bytes, label: str, max_depth: int = MAX_MANIFEST_JSON_
         )
     except RecursionError as error:
         raise ValueError(f"{label} JSON exceeds maximum nesting depth") from error
-    if _is_json_depth_exceeded(data, max_depth):
-        raise ValueError(f"{label} JSON exceeds maximum nesting depth")
+    _validate_safe_json_value(data, label, max_depth)
     return data
 
 
@@ -319,23 +319,6 @@ def _find_matching_manifest_index(
         canonical_id = alias_map.get(target_key, target_id)
         canonical_key = os.path.normcase(canonical_id)
 
-        search_ids = [canonical_id] if canonical_id == target_id else [canonical_id, target_id]
-        for candidate_id in search_ids:
-            exact = [idx for idx, row in enumerate(live_manifest) if row.get("id") == candidate_id]
-            if len(exact) == 1:
-                return exact[0]
-            if len(exact) > 1:
-                raise ValueError("duplicate adapter ID in manifest")
-            candidate_key = os.path.normcase(candidate_id)
-            folded = [
-                idx for idx, row in enumerate(live_manifest)
-                if _is_identified_row(row) and os.path.normcase(row["id"]) == candidate_key
-            ]
-            if len(folded) == 1:
-                return folded[0]
-            if len(folded) > 1:
-                raise ValueError("duplicate adapter ID in manifest")
-
         history_keys = {target_key, canonical_key}
         by_history = [
             idx for idx, row in enumerate(live_manifest)
@@ -345,6 +328,29 @@ def _find_matching_manifest_index(
                 for prev in row["previous_ids"]
             )
         ]
+
+        search_ids = [canonical_id] if canonical_id == target_id else [canonical_id, target_id]
+        matched_by_id = []
+        for candidate_id in search_ids:
+            candidate_key = os.path.normcase(candidate_id)
+            folded = [
+                idx for idx, row in enumerate(live_manifest)
+                if _is_identified_row(row) and os.path.normcase(row["id"]) == candidate_key
+            ]
+            if len(folded) > 1:
+                raise ValueError("duplicate adapter ID in manifest")
+            if len(folded) == 1:
+                matched_by_id.append(folded[0])
+
+        distinct_id_matches = list(dict.fromkeys(matched_by_id))
+        if len(distinct_id_matches) > 1:
+            raise ValueError("ambiguous historical adapter ID in manifest")
+        if len(distinct_id_matches) == 1:
+            match_idx = distinct_id_matches[0]
+            if any(idx != match_idx for idx in by_history):
+                raise ValueError("ambiguous historical adapter ID in manifest")
+            return match_idx
+
         if len(by_history) == 1:
             return by_history[0]
         if len(by_history) > 1:
@@ -382,9 +388,11 @@ def _validate_voice_features_finite(voice_features: dict) -> None:
     if not isinstance(voice_features, dict):
         raise ValueError("voice_features must be a JSON object")
     for key, value in voice_features.items():
+        if not isinstance(key, str) or _has_lone_surrogate(key):
+            raise ValueError("voice_features keys must be valid Unicode strings")
         if key == "pitch_status":
-            if not isinstance(value, str):
-                raise ValueError("voice_features pitch_status must be a string")
+            if not isinstance(value, str) or _has_lone_surrogate(value):
+                raise ValueError("voice_features pitch_status must be a valid Unicode string")
             continue
         if type(value) is bool or not isinstance(value, (int, float)):
             raise ValueError(f"voice_features {key} must be a finite number")
@@ -416,6 +424,7 @@ def _resolve_matching_manifest_index(
     if isinstance(adapter_path, str) and adapter_path.strip():
         adapter_parent = os.path.dirname(os.path.abspath(adapter_path))
         if os.path.normcase(adapter_parent) != os.path.normcase(models_dir):
+            _require_adapter_publication_recovered(adapter_parent)
             external_aliases = _get_safe_adapter_alias_map(adapter_parent)
             if external_aliases:
                 return _find_matching_manifest_index(live_manifest, target_entry, external_aliases)
@@ -435,7 +444,9 @@ def _get_live_target_entry(
         match_index = _resolve_matching_manifest_index(models_dir, live_manifest, target_entry, alias_map)
         if match_index is None:
             return None
-        return copy.deepcopy(live_manifest[match_index])
+        live_row = live_manifest[match_index]
+        _require_row_checkpoint_recovered(models_dir, live_row, alias_map)
+        return copy.deepcopy(live_row)
 
 
 def apply_profile_manifest_update(
@@ -450,8 +461,8 @@ def apply_profile_manifest_update(
     False when the row was concurrently deleted before commit.
     """
     _validate_voice_features_finite(voice_features)
-    if voice_profile is not None and not isinstance(voice_profile, str):
-        raise ValueError("voice_profile must be a string")
+    if voice_profile is not None and (not isinstance(voice_profile, str) or _has_lone_surrogate(voice_profile)):
+        raise ValueError("voice_profile must be a valid Unicode string")
     manifest_abs = os.path.abspath(manifest_path)
     models_dir = os.path.dirname(manifest_abs)
     with lock_adapter_naming(models_dir, manifest_abs):
@@ -1152,7 +1163,7 @@ def main() -> int:
                         if (row := profile_csv_row(entry)) is not None]
             try:
                 atomic_csv_write(csv_rows, args.output_csv)
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 print(f"ERROR: unable to write profile CSV: {get_safe_error(e)}", flush=True)
                 return 1
             print(f"CSV: {get_safe_file_name(args.output_csv)}")
@@ -1303,7 +1314,7 @@ def main() -> int:
         csv_rows = [row for entry in live_manifest if (row := profile_csv_row(entry)) is not None]
         try:
             atomic_csv_write(csv_rows, args.output_csv)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             print(f"ERROR: unable to write profile CSV: {get_safe_error(e)}", flush=True)
             return 1
         print(f"\nCSV: {get_safe_file_name(args.output_csv)}")
