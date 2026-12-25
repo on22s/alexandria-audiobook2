@@ -3113,6 +3113,16 @@
     , "tests.test_bracket_html.BracketHtmlTests.test_crossed_items_expire_with_the_list"
     , "tests.test_bracket_html.BracketHtmlTests.test_damaged_known_attributes_are_neither_messages_nor_dialogue"
     , "tests.test_bracket_html.BracketHtmlTests.test_optional_groups_need_their_own_parent"
+    , "tests.test_bracket_html.OversizedNumericCharrefTests.test_5000_digit_decimal_and_hex_charrefs_do_not_crash_entry_points"
+    , "tests.test_bracket_html.OversizedNumericCharrefTests.test_damaged_unknown_and_custom_attribute_edge_tags"
+    , "tests.test_bracket_html.OversizedNumericCharrefTests.test_guard_holds_even_at_minimum_int_max_str_digits"
+    , "tests.test_bracket_html.OversizedNumericCharrefTests.test_leading_zeros_and_boundary_codepoints_preserve_html5_semantics"
+    , "tests.test_bracket_html.OversizedNumericCharrefTests.test_malformed_incomplete_multiple_and_named_entities_keep_parity"
+  ]
+  , "test_bracket_html_properties": [
+    "tests.test_bracket_html_properties.BracketHtmlPropertyTests.test_normal_attribute_unescaping_matches_stdlib_htmlparser"
+    , "tests.test_bracket_html_properties.BracketHtmlPropertyTests.test_oversized_numeric_charrefs_never_raise_and_match_clamped_value"
+    , "tests.test_bracket_html_properties.BracketHtmlPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_bracket_roles": [
     "tests.test_bracket_roles.BatchOutputTests.test_a_book_published_as_cancel_arrives_keeps_its_choice"
