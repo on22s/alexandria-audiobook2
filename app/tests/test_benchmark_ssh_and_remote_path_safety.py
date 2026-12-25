@@ -1,6 +1,7 @@
 """Security tests for benchmark SSH/SCP option injection and remote staging paths (#4141)."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import posixpath
@@ -83,6 +84,9 @@ class BenchmarkSshAndScpSafetyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     runner.get_remote_copy_command("/tmp/src.wav", bad, "/tmp/dst.wav")
 
+        with self.assertRaisesRegex(ValueError, r"Host name from ~/\.ssh/config, without user@ or a port"):
+            validation.validate_benchmark_ssh_alias("user@tnr-0")
+
     def test_get_remote_benchmark_command_rejects_bad_arguments(self):
         for bad_args in ([], (), "echo ok", [123], ["echo", "a\x00b"], None):
             with self.subTest(bad_args=bad_args):
@@ -107,12 +111,6 @@ class BenchmarkSshAndScpSafetyTests(unittest.TestCase):
         )
         # Windows drive paths, POSIX absolute paths, and sub/a:b paths keep their form.
         self.assertEqual(
-            ["scp", "--", r"C:\synthetic\dataset\nested/audio.wav", "tnr-0:/tmp/dst.wav"],
-            runner.get_remote_copy_command(
-                r"C:\synthetic\dataset\nested/audio.wav", "tnr-0", "/tmp/dst.wav"
-            ),
-        )
-        self.assertEqual(
             ["scp", "--", "/tmp/a:b.wav", "tnr-0:/tmp/dst.wav"],
             runner.get_remote_copy_command("/tmp/a:b.wav", "tnr-0", "/tmp/dst.wav"),
         )
@@ -122,14 +120,14 @@ class BenchmarkSshAndScpSafetyTests(unittest.TestCase):
         )
         # Single-letter colon prefixes and backslash-colon relative paths must be disambiguated on POSIX.
         with patch.object(runner, "os", SimpleNamespace(path=SimpleNamespace(sep="/"))):
-            for rel_colon in ("a:b.wav", "C:file.wav", r"dir\a:b.wav", r"\a:b.wav"):
+            for rel_colon in ("a:b.wav", "C:file.wav", r"C:\file.wav", r"dir\a:b.wav", r"\a:b.wav"):
                 with self.subTest(posix_rel=rel_colon):
                     self.assertEqual(
                         ["scp", "--", "./" + rel_colon, "tnr-0:/tmp/dst.wav"],
                         runner.get_remote_copy_command(rel_colon, "tnr-0", "/tmp/dst.wav"),
                     )
         with patch.object(runner, "os", SimpleNamespace(path=SimpleNamespace(sep="\\"))):
-            for win_local in ("C:file.wav", r"dir\a:b.wav"):
+            for win_local in ("C:file.wav", r"C:\synthetic\dataset\nested/audio.wav", r"dir\a:b.wav"):
                 with self.subTest(win_local=win_local):
                     self.assertEqual(
                         ["scp", "--", win_local, "tnr-0:/tmp/dst.wav"],
@@ -423,7 +421,8 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
             (proj / "...wav").write_bytes(b"RIFFdata")
 
             # Valid relative paths work, including literal dot-prefixed filenames.
-            for rel in ("sample.wav", "sub/clip.wav", "..data.wav", "...wav"):
+            for rel in ("sample.wav", "sub/clip.wav", "..data.wav", "...wav",
+                        "./sample.wav", "sub/./clip.wav", "sub//clip.wav"):
                 with self.subTest(valid=rel):
                     self.assertEqual(
                         os.path.realpath(str(proj / rel)),
@@ -464,10 +463,7 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                 "sub/../sample.wav",
                 "..",
                 ".",
-                "./sample.wav",
-                "sub/./clip.wav",
-                "sub//clip.wav",
-                "sample.wav/",
+                "./",
                 "sample.wav\x00",
                 "sample\n.wav",
                 "sample\r.wav",
@@ -488,7 +484,9 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
             sub = proj / "dataset"
             sub.mkdir(parents=True)
             self.assertEqual(os.path.realpath(str(proj)), validation.get_benchmark_directory_path(str(proj), "."))
-            self.assertEqual(os.path.realpath(str(sub)), validation.get_benchmark_directory_path(str(proj), "dataset"))
+            for rel in ("dataset", "dataset/", "./dataset"):
+                with self.subTest(valid=rel):
+                    self.assertEqual(os.path.realpath(str(sub)), validation.get_benchmark_directory_path(str(proj), rel))
             self.assertEqual(
                 os.path.realpath(str(sub)),
                 validation.get_benchmark_directory_path(str(proj), str(sub), allow_absolute=True),
@@ -519,6 +517,9 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
             "/tmp/alexandria-export-deadbeef/nested/sample.wav",
             validation.get_remote_staging_path(root, "nested/sample.wav"),
         )
+        for rel in ("./nested/sample.wav", "nested//sample.wav", "nested/./sample.wav"):
+            with self.subTest(rel=rel):
+                self.assertEqual(root + "/nested/sample.wav", validation.get_remote_staging_path(root, rel))
         for bad_rel in (
             "/etc/passwd",
             "/tmp/alexandria-export-deadbeef/sample.wav",
@@ -526,9 +527,7 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
             "sub/../sample.wav",
             "..",
             ".",
-            "./sample.wav",
-            "sub//sample.wav",
-            "sample.wav/",
+            "./",
             "C:\\sample.wav",
             "C:sample.wav",
             "\\\\host\\share\\a.wav",
@@ -692,6 +691,13 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                             bad_setting,
                             "tnr-0",
                         )
+                    for key in ("remote_root", "remote_python"):
+                        with self.subTest(export_setting=key, bad=bad_setting), \
+                             patch.object(runner, "_validate_export_fixture"), self.assertRaises(ValueError):
+                            runner._run_export_worker(
+                                "audacity_export",
+                                {"sha256": "a" * 64, "chunks": [], "audio_sha256": {"sample.wav": digest}},
+                                "thunder", {**settings, key: bad_setting}, str(proj), "tnr-0")
                     with self.subTest(bad_model_path=bad_setting), self.assertRaises(ValueError):
                         runner._run_profiling_worker(
                             {"zip_path": "sample.wav", "zip_sha256": digest, "model_sha256": digest},
@@ -760,8 +766,17 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                  patch.object(tts_worker, "ensure_adapter_generation_snapshot", side_effect=_snap) as snap_mock, \
                  patch.dict(_sys.modules, torch=SimpleNamespace(manual_seed=lambda seed: None)):
                 res = tts_worker.execute_payload(lora_payload, str(proj / "out-lora"))
-            self.assertEqual("failed", res[0]["status"])
-            snap_mock.assert_not_called()
+                self.assertEqual("failed", res[0]["status"])
+                snap_mock.assert_not_called()
+                # The runner stages an adapter at an absolute path under the asset root: that must load.
+                tts_worker.execute_payload(lora_payload, str(proj / "out-lora"), asset_root=str(proj))
+                snap_mock.assert_called_once_with(os.path.realpath(str(adapter)))
+                # An absolute clone reference is only for staged assets too.
+                clone_payload = {"repetitions": 1, "fixtures": [{
+                    "id": "clone-1", "voice_type": "clone", "text": "Hello", "seed": 1, "speaker": "C",
+                    "ref_text": "x", "ref_audio": str(sample), "ref_audio_sha256": digest}]}
+                res = tts_worker.execute_payload(clone_payload, str(proj / "out-clone"))
+                self.assertIn("outside the project", res[0]["error"])
 
             # 5. Export refuses a second bad key before transferring the first valid key.
             with patch.object(runner, "_validate_export_fixture"), \
@@ -780,6 +795,124 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                         str(proj),
                         "tnr-0",
                     )
+
+    def test_training_dataset_spellings_that_the_app_trains_still_benchmark(self):
+        """"./" names, "//" names, "dataset/" and a contained absolute folder worked before #4141."""
+        import benchmark_fixtures as fixtures
+        for audio, dataset_arg in (("wavs/clip{}.wav", "dataset/"), ("./wavs/clip{}.wav", "./dataset"),
+                                   ("wavs//clip{}.wav", None)):
+            with self.subTest(audio=audio, dataset=dataset_arg), tempfile.TemporaryDirectory() as tmp:
+                root = Path(os.path.realpath(tmp))
+                wavs = root / "dataset" / "wavs"
+                wavs.mkdir(parents=True)
+                rows = []
+                for index in range(4):
+                    (wavs / f"clip{index}.wav").write_bytes(b"RIFF%d" % index)
+                    rows.append(json.dumps({"audio_filepath": audio.format(index), "text": f"Line {index}."}))
+                (root / "dataset" / "metadata.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+                fixture = fixtures.build_lora_training_manifest(
+                    [{"dataset_path": dataset_arg or str(root / "dataset"), "sample_count": 4}], str(root))["fixtures"][0]
+                self.assertEqual("dataset", fixture["dataset_path"])
+                runner._validate_lora_training_fixture(fixture, str(root))
+                self.assertFalse([key for key in fixture["audio_sha256"] if "\\" in key])
+                copied = []
+
+                def transport(command, copied=copied, **kwargs):
+                    if command[0] == "scp":
+                        copied.append(command[-1].split(":", 1)[1])
+                    return SimpleNamespace(returncode=0, stdout="/tmp/alexandria-lora-training.abcdefghij\n", stderr="")
+
+                with patch.object(runner, "run_benchmark_subprocess", side_effect=transport), \
+                     patch.object(runner.subprocess, "run", side_effect=transport), \
+                     patch.object(runner, "run_benchmark_worker", return_value={"status": "passed"}):
+                    runner._run_lora_training_worker(
+                        fixture, "thunder", {"remote_root": "/remote", "remote_python": "/remote/python"}, str(root), "tnr-0")
+                staged = "/tmp/alexandria-lora-training.abcdefghij/"
+                self.assertEqual({staged + "metadata.jsonl", *(f"{staged}wavs/clip{i}.wav" for i in range(4))}, set(copied))
+
+        # Windows-built training manifest normalizes reference_relative separators to "/" for remote staging.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(os.path.realpath(tmp))
+            wavs = root / "dataset" / "wavs"
+            wavs.mkdir(parents=True)
+            (wavs / "clip0.wav").write_bytes(b"RIFF0")
+            (root / "dataset" / "metadata.jsonl").write_text(
+                json.dumps({"audio_filepath": "wavs/clip0.wav", "text": "Line 0."}) + "\n",
+                encoding="utf-8",
+            )
+            real_relpath = os.path.relpath
+
+            def win_relpath(path, start=os.curdir):
+                return real_relpath(path, start).replace("/", "\\")
+
+            win_os = SimpleNamespace(
+                sep="\\",
+                path=SimpleNamespace(
+                    abspath=os.path.abspath,
+                    realpath=os.path.realpath,
+                    splitext=os.path.splitext,
+                    basename=os.path.basename,
+                    relpath=win_relpath,
+                ),
+            )
+            with patch.object(fixtures, "os", win_os):
+                fixture = fixtures.build_lora_training_manifest(
+                    [{"dataset_path": "dataset", "sample_count": 1}], str(root)
+                )["fixtures"][0]
+            self.assertEqual("wavs/clip0.wav", fixture["reference_audio"])
+            self.assertEqual(["wavs/clip0.wav"], list(fixture["audio_sha256"]))
+            self.assertFalse([key for key in fixture["audio_sha256"] if "\\" in key])
+
+        # Contained absolute paths given to non-export builders normalize to relative paths.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(os.path.realpath(tmp))
+            ref = root / "sub" / "ref.wav"
+            ref.parent.mkdir()
+            ref.write_bytes(b"RIFF")
+            adapter = root / "adapters" / "voice1"
+            adapter.mkdir(parents=True)
+            for name in ("adapter_config.json", "adapter_model.safetensors", "ref_sample.wav", "training_meta.json"):
+                (adapter / name).write_bytes(b"{}")
+            dedup_ds = root / "dedup_ds"
+            dedup_ds.mkdir()
+            rows = []
+            for i in range(2):
+                (dedup_ds / f"c{i}.wav").write_bytes(b"RIFF%d" % i)
+                rows.append(json.dumps({"audio_filepath": f"c{i}.wav", "text": f"L{i}"}))
+            (dedup_ds / "metadata.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            z = root / "voice.zip"
+            z.write_bytes(b"PK")
+            m = root / "model.gguf"
+            m.write_bytes(b"GGUF")
+
+            self.assertEqual(
+                "sub/ref.wav",
+                fixtures.build_tts_clone_manifest(
+                    [{"ref_audio": str(ref), "text": "Hi", "ref_text": "Ref"}], str(root)
+                )["fixtures"][0]["ref_audio"].replace("\\", "/"),
+            )
+            self.assertEqual(
+                "adapters/voice1",
+                fixtures.build_tts_lora_manifest(
+                    [{"adapter_path": str(adapter), "text": "Hi"}], str(root)
+                )["fixtures"][0]["adapter_path"].replace("\\", "/"),
+            )
+            self.assertEqual(
+                "sub/ref.wav",
+                fixtures.build_voicelab_preparer_manifest(
+                    [{"audio_path": str(ref)}], str(root)
+                )["fixtures"][0]["audio_path"].replace("\\", "/"),
+            )
+            self.assertEqual(
+                "dedup_ds",
+                fixtures.build_voicelab_dedup_manifest(
+                    [{"dataset_path": str(dedup_ds), "samples_per_volume": 1}], str(root)
+                )["fixtures"][0]["dataset_path"].replace("\\", "/"),
+            )
+            prof = fixtures.build_voicelab_profiling_manifest(
+                [{"zip_path": str(z), "model_path": str(m)}], str(root)
+            )["fixtures"][0]
+            self.assertEqual(("voice.zip", "model.gguf"), (prof["zip_path"], prof["model_path"]))
 
     def test_valid_thunder_remote_staging_and_command_parity(self):
         """Valid Thunder remote export/clone commands preserve exact payloads and remote targets."""
@@ -923,14 +1056,17 @@ class BenchmarkSshAndPathPropertyTests(unittest.TestCase):
             ).filter(lambda s: s not in (".", "..")),
             min_size=1,
             max_size=4,
-        )
+        ),
+        joiner=st.sampled_from(["/", "//", "/./"]),
+        lead=st.sampled_from(["", "./"]),
     )
-    @example(segments=["nested", "sample.wav"])
-    @example(segments=["..data.wav"])
-    def test_valid_relative_remote_staging_paths_always_stay_strictly_inside_root(self, segments):
+    @example(segments=["nested", "sample.wav"], joiner="/", lead="")
+    @example(segments=["..data.wav"], joiner="/", lead="")
+    @example(segments=["wavs", "clip0.wav"], joiner="//", lead="./")
+    def test_valid_relative_remote_staging_paths_always_stay_strictly_inside_root(self, segments, joiner, lead):
         root = "/tmp/alexandria-export-deadbeef"
         rel = "/".join(segments)
-        remote_path = validation.get_remote_staging_path(root, rel)
+        remote_path = validation.get_remote_staging_path(root, lead + joiner.join(segments))
         self.assertTrue(remote_path.startswith(root + "/"))
         self.assertEqual(posixpath.normpath(remote_path), remote_path)
         self.assertEqual(posixpath.join(root, rel), remote_path)

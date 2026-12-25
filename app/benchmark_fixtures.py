@@ -181,7 +181,7 @@ def build_tts_clone_manifest(fixtures, root_dir, repetitions=1, targets=None,
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one clone fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        ref_path = get_benchmark_file_path(root_dir, fixture.get("ref_audio") or "")
+        ref_path = get_benchmark_file_path(root_dir, fixture.get("ref_audio") or "", allow_absolute=True)
         relative_ref = os.path.relpath(ref_path, root_dir)
         ref_digest = get_file_sha256(ref_path)
         selected = {"voice_type": "clone", "text": fixture.get("text"),
@@ -214,7 +214,8 @@ def build_tts_lora_manifest(fixtures, root_dir, repetitions=1, targets=None,
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one LoRA fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        adapter_path = get_benchmark_directory_path(root_dir, fixture.get("adapter_path") or ".")
+        adapter_path = get_benchmark_directory_path(
+            root_dir, fixture.get("adapter_path") or ".", allow_absolute=True)
         artifact_hashes = {}
         for filename in required_files:
             artifact_path = get_adapter_artifact_path(adapter_path, filename)
@@ -273,7 +274,8 @@ def build_lora_training_manifest(fixtures, root_dir, repetitions=1, targets=None
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one LoRA training fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        dataset_path = get_benchmark_directory_path(root_dir, fixture.get("dataset_path") or ".")
+        dataset_path = get_benchmark_directory_path(
+            root_dir, fixture.get("dataset_path") or ".", allow_absolute=True)
         metadata_path = get_benchmark_file_path(dataset_path, "metadata.jsonl")
         sample_count = get_lora_training_sample_count(fixture.get("sample_count", 8))
         with open(metadata_path, "rb") as metadata_file:
@@ -285,7 +287,8 @@ def build_lora_training_manifest(fixtures, root_dir, repetitions=1, targets=None
             audio_path = get_benchmark_training_audio_path(dataset_path, relative_audio)
             audio_hashes[relative_audio] = get_file_sha256(audio_path)
         reference = get_training_reference_path(dataset_path, entries)
-        reference_relative = os.path.relpath(reference, dataset_path)
+        # The key is also a remote file name, so Windows must write it with "/" too.
+        reference_relative = os.path.relpath(reference, dataset_path).replace(os.sep, "/")
         audio_hashes[reference_relative] = get_file_sha256(reference)
         all_entries = _load_jsonl_entries(metadata_raw, "LoRA training")
         samples = [{**entry, 'audio_path': get_benchmark_training_audio_path(
@@ -318,7 +321,7 @@ def build_voicelab_preparer_manifest(fixtures, root_dir, repetitions=1,
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one preparer fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        audio_path = get_benchmark_file_path(root_dir, fixture.get("audio_path") or "")
+        audio_path = get_benchmark_file_path(root_dir, fixture.get("audio_path") or "", allow_absolute=True)
         audio_sha256 = get_file_sha256(audio_path)
         selected = {"audio_path": os.path.relpath(audio_path, root_dir),
                     "audio_sha256": audio_sha256,
@@ -344,7 +347,8 @@ def build_voicelab_dedup_manifest(fixtures, root_dir, repetitions=1,
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one dedup fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        dataset_path = get_benchmark_directory_path(root_dir, fixture.get("dataset_path") or ".")
+        dataset_path = get_benchmark_directory_path(
+            root_dir, fixture.get("dataset_path") or ".", allow_absolute=True)
         metadata_path = get_benchmark_file_path(dataset_path, "metadata.jsonl")
         samples_per_volume = fixture.get("samples_per_volume", 4)
         with open(metadata_path, "rb") as metadata_file:
@@ -377,8 +381,8 @@ def build_voicelab_profiling_manifest(fixtures, root_dir, repetitions=1,
     if not isinstance(fixtures, list) or not fixtures:
         raise ValueError("at least one profiling fixture is required")
     for index, fixture in enumerate(fixtures, 1):
-        zip_path = get_benchmark_file_path(root_dir, fixture.get("zip_path") or "")
-        model_path = get_benchmark_file_path(root_dir, fixture.get("model_path") or "")
+        zip_path = get_benchmark_file_path(root_dir, fixture.get("zip_path") or "", allow_absolute=True)
+        model_path = get_benchmark_file_path(root_dir, fixture.get("model_path") or "", allow_absolute=True)
         zip_sha256 = get_file_sha256(zip_path)
         model_sha256 = get_file_sha256(model_path)
         selected = {"zip_path": os.path.relpath(zip_path, root_dir),

@@ -21,7 +21,8 @@ def _has_control_or_nul(value: str) -> bool:
 def validate_benchmark_ssh_alias(ssh_alias) -> str:
     """Require a literal SSH host alias safe against ssh/scp option or URI injection."""
     if not isinstance(ssh_alias, str) or not _SSH_ALIAS_RE.fullmatch(ssh_alias):
-        raise ValueError("Invalid SSH host alias")
+        raise ValueError(
+            "Invalid SSH host alias: use a Host name from ~/.ssh/config, without user@ or a port")
     return ssh_alias
 
 
@@ -34,7 +35,11 @@ def validate_remote_digest_token(digest, description="benchmark digest") -> str:
 
 def validate_benchmark_relative_path(name, *, allow_dot=False, allow_backslash=True,
                                      description="benchmark path") -> str:
-    """Require a clean relative path with no drive, UNC, root, traversal, or control chars."""
+    """Require a relative path with no drive, UNC, root, traversal, or control chars.
+
+    "./clip.wav", "wavs//clip.wav" and "dataset/" name the same file as their plain
+    form and cannot leave the root, so they stay valid, as they are for training.
+    """
     if not isinstance(name, str) or not name or _has_control_or_nul(name):
         raise ValueError(f"{description} must be a safe relative path")
     if os.path.isabs(name) or name.startswith(("/", "\\")):
@@ -44,10 +49,9 @@ def validate_benchmark_relative_path(name, *, allow_dot=False, allow_backslash=T
         raise ValueError(f"{description} must be a safe relative path")
     if not allow_backslash and "\\" in name:
         raise ValueError(f"{description} must be a safe relative path")
-    if allow_dot and name == ".":
-        return name
     normalized = name.replace("\\", "/") if allow_backslash else name
-    if any(part in ("", ".", "..") for part in normalized.split("/")):
+    parts = [part for part in normalized.split("/") if part not in ("", ".")]
+    if ".." in parts or (not parts and not allow_dot):
         raise ValueError(f"{description} must be a safe relative path")
     return name
 
@@ -70,9 +74,8 @@ def get_remote_staging_path(remote_root, relative_path) -> str:
         relative_path, allow_dot=False, allow_backslash=False,
         description="remote staging path",
     )
-    remote_path = posixpath.join(remote_root, relative_path)
-    normalized = posixpath.normpath(remote_path)
-    if normalized != remote_path or not normalized.startswith(remote_root + "/"):
+    remote_path = posixpath.normpath(posixpath.join(remote_root, relative_path))
+    if not remote_path.startswith(remote_root + "/"):
         raise ValueError("remote staging path escapes its staging root")
     return remote_path
 

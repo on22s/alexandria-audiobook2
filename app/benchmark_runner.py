@@ -52,11 +52,6 @@ from find_nicknames import find_nicknames
 from speaker_identity import get_case_folded
 
 
-def _validate_ssh_alias(ssh_alias):
-    """Validate an SSH host alias via the shared benchmark validation policy."""
-    return validate_benchmark_ssh_alias(ssh_alias)
-
-
 def _validate_remote_path_setting(value, description):
     """Reject empty, non-string, traversal, backslash, or control-character remote settings."""
     if (not isinstance(value, str) or not value
@@ -68,7 +63,7 @@ def _validate_remote_path_setting(value, description):
 
 def get_remote_benchmark_command(ssh_alias, arguments):
     """Pass one shell-quoted command string through SSH's remote shell."""
-    alias = _validate_ssh_alias(ssh_alias)
+    alias = validate_benchmark_ssh_alias(ssh_alias)
     if (not isinstance(arguments, (list, tuple)) or not arguments
             or any(not isinstance(arg, str) or "\x00" in arg for arg in arguments)):
         raise ValueError("Remote benchmark command arguments must be non-empty strings without NUL bytes")
@@ -77,7 +72,7 @@ def get_remote_benchmark_command(ssh_alias, arguments):
 
 def get_remote_copy_command(local_path, ssh_alias, remote_path):
     """Build an option-injection-safe scp command targeting a clean POSIX remote path."""
-    alias = _validate_ssh_alias(ssh_alias)
+    alias = validate_benchmark_ssh_alias(ssh_alias)
     if (not isinstance(local_path, str) or not local_path
             or _has_control_or_nul(local_path)):
         raise ValueError("Invalid local path for remote copy")
@@ -85,7 +80,7 @@ def get_remote_copy_command(local_path, ssh_alias, remote_path):
     local_source = local_path
     win_path = PureWindowsPath(local_source)
     is_windows = os.path.sep == "\\"
-    is_windows_drive_path = bool(win_path.drive and (is_windows or win_path.root))
+    is_windows_drive_path = is_windows and bool(win_path.drive)
     if (not local_source.startswith("/")
             and not (is_windows and local_source.startswith("\\"))
             and not is_windows_drive_path):
@@ -266,7 +261,7 @@ def _run_tts_worker(payload, target, settings, root_dir, output_dir, ssh_alias):
         _validate_remote_path_setting(output_dir, "remote_output_dir")
         if output_dir.startswith("-"):
             raise ValueError("Invalid remote_output_dir")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         worker_payload = _stage_remote_tts_assets(payload, root_dir, ssh_alias)
     asset_root = worker_payload.pop("_asset_root", None) if target != "local" else None
     try:
@@ -338,7 +333,7 @@ def _stage_remote_tts_assets(payload, root_dir, ssh_alias):
     """Copy runtime assets to a newly created private remote temp directory."""
     if not ssh_alias:
         raise ValueError("Thunder SSH alias is required to stage TTS assets")
-    _validate_ssh_alias(ssh_alias)
+    validate_benchmark_ssh_alias(ssh_alias)
     staged = copy.deepcopy(payload)
     staged.pop("_asset_root", None)
     fixtures = staged.get("fixtures", [])
@@ -464,7 +459,7 @@ def _run_lora_training_worker(fixture, target, settings, root_dir, ssh_alias):
                 raise ValueError("Thunder training requires remote_root, remote_python, and SSH alias")
             _validate_remote_path_setting(remote_root, "remote_root")
             _validate_remote_path_setting(python_executable, "remote_python")
-            _validate_ssh_alias(ssh_alias)
+            validate_benchmark_ssh_alias(ssh_alias)
             dataset_rel = validate_benchmark_relative_path(
                 fixture["dataset_path"], allow_dot=True, allow_backslash=True,
                 description="training dataset_path",
@@ -766,7 +761,7 @@ def _run_preparer_worker(fixture, target, settings, root_dir, ssh_alias):
             raise ValueError("Thunder preparer requires remote_root, remote_python, and SSH alias")
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         audio_rel = validate_benchmark_relative_path(
             fixture["audio_path"], allow_dot=False, allow_backslash=True,
             description="preparer audio_path",
@@ -824,7 +819,7 @@ def _run_dedup_worker(fixture, target, settings, root_dir, ssh_alias):
                 raise ValueError("Thunder dedup requires remote_root, remote_python, and SSH alias")
             _validate_remote_path_setting(remote_root, "remote_root")
             _validate_remote_path_setting(python_executable, "remote_python")
-            _validate_ssh_alias(ssh_alias)
+            validate_benchmark_ssh_alias(ssh_alias)
             dataset_rel = validate_benchmark_relative_path(
                 fixture["dataset_path"], allow_dot=True, allow_backslash=True,
                 description="dedup dataset_path",
@@ -897,7 +892,7 @@ def _run_profiling_worker(fixture, target, settings, root_dir, ssh_alias):
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
         _validate_remote_path_setting(model_path, "remote_model_path")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         validate_benchmark_relative_path(
             fixture["zip_path"], allow_dot=False, allow_backslash=True,
             description="profiling zip_path",
@@ -958,7 +953,7 @@ def _run_naming_worker(fixture, target, settings, root_dir, ssh_alias):
             raise ValueError("Thunder naming requires remote_root and SSH alias")
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         script = get_voice_lab_script_path(remote_root, "name_voices.py", remote=True)
         worker = posixpath.join(remote_root, "app", "naming_benchmark.py")
     payload = {"fixture": fixture, "python": python_executable, "script": script}
@@ -1165,7 +1160,7 @@ def _run_export_worker(stage, fixture, target, settings, root_dir, ssh_alias):
             raise ValueError("Thunder export requires remote_root, remote_python, and SSH alias")
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         fixture_digest = validate_remote_digest_token(
             fixture["sha256"], "export fixture digest"
         )
@@ -1217,7 +1212,7 @@ def _run_dataset_builder_worker(fixture, target, settings, root_dir, ssh_alias,
             raise ValueError("Thunder Dataset Builder requires remote_root, remote_python, and SSH alias")
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
-        _validate_ssh_alias(ssh_alias)
+        validate_benchmark_ssh_alias(ssh_alias)
         worker = posixpath.join(remote_root, "app", "dataset_builder_benchmark.py")
     payload = {"fixture": fixture, "tts": tts_config}
     worker_command = [python_executable, worker, "--payload-stdin"]
@@ -1401,7 +1396,7 @@ def _run_llm_worker(stage, payload, settings, ssh_alias):
         raise ValueError(f"Thunder {stage} requires remote_root, remote_python, and SSH alias")
     _validate_remote_path_setting(remote_root, "remote_root")
     _validate_remote_path_setting(remote_python, "remote_python")
-    _validate_ssh_alias(ssh_alias)
+    validate_benchmark_ssh_alias(ssh_alias)
     command = get_remote_benchmark_command(ssh_alias, [
         remote_python, posixpath.join(remote_root, "app", "llm_benchmark_worker.py"),
         "--stage", stage, "--payload-stdin"])
