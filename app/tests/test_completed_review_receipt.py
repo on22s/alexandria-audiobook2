@@ -2,9 +2,13 @@
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from tests import hypothesis_profile as _hypothesis_profile
+from hypothesis import example, given, strategies as st
 from tests import test_llm_review_regressions as fixtures
 
 class CompletedReviewReceiptTests(unittest.TestCase):
@@ -476,3 +480,425 @@ class LegacyReceiptContextTests(unittest.TestCase):
             written = json.loads(Path(review._checkpoint_path(output)).read_text())
             self.assertEqual(canonical, written['execution_sha256'],
                              'future writes must use the canonical digest')
+
+
+class ReceiptJsonAndFileSafetyTests(unittest.TestCase):
+    def _sample_fact(self, output_path, digest):
+        import completed_review_receipt as receipts
+        return receipts.build_review_fact(
+            str(output_path), str(output_path), digest, digest, 'a' * 64,
+            {'aliases': None, 'voice': None},
+            {key: 0 for key in receipts.REVIEW_SUMMARY_FIELDS},
+            settings_fingerprint='b' * 64, entries_before=1, entries_after=1)
+
+    def _nested_json_text(self, depth, kind):
+        if kind == 'list':
+            return '[' * depth + '1' + ']' * depth
+        if kind == 'dict':
+            return '{"a":' * depth + '1' + '}' * depth
+        if depth == 1:
+            return '{"version":1}'
+        return '{"version":1,"extra":' + '[' * (depth - 1) + '1' + ']' * (depth - 1) + '}'
+
+    def test_deep_nested_receipt_does_not_raise_recursion_error(self):
+        import completed_review_receipt as receipts
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'annotated_script.json'
+            entries = [{'speaker': 'ANN', 'text': 'Synthetic line.', 'instruct': ''}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipt_path = Path(receipts.get_review_receipt_path(str(output)))
+            fact = self._sample_fact(output, digest)
+            for kind in ('list', 'dict', 'receipt_extra'):
+                deep = self._nested_json_text(1500, kind)
+                with self.subTest(kind=kind):
+                    receipt_path.write_text(deep, encoding='utf-8')
+                    self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                    self.assertIsNone(receipts.load_review_receipt_document(str(output)))
+                    self.assertIsNone(receipts.read_durable_review_fact(str(output), 'forward'))
+                    matched, reason, identity = receipts.read_validated_completed_review(
+                        str(output), str(output), digest, 'settings')
+                    self.assertFalse(matched)
+                    self.assertTrue(reason.startswith('completed-review receipt unavailable:'), reason)
+                    self.assertIsNone(identity['output_sha256'])
+
+                    receipts.invalidate_flat_review_receipt(str(output), direction='backward')
+                    self.assertFalse(receipt_path.exists())
+
+                    receipt_path.write_text(deep, encoding='utf-8')
+                    receipts.save_completed_review_receipt(
+                        str(output), str(output), digest, digest, 'settings')
+                    self.assertTrue(receipts.get_completed_review_match(
+                        str(output), str(output), digest, 'settings')[0])
+
+                    receipt_path.write_text(deep, encoding='utf-8')
+                    receipts.save_durable_review_fact(str(output), 'forward', fact)
+                    self.assertIsNotNone(receipts.read_durable_review_fact(str(output), 'forward'))
+
+                    receipt_path.write_text(deep, encoding='utf-8')
+                    receipts.invalidate_flat_review_receipt(str(output), direction='forward')
+                    self.assertFalse(receipt_path.exists())
+
+    def test_deep_nested_output_script_does_not_raise_recursion_error(self):
+        import completed_review_receipt as receipts
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'annotated_script.json'
+            entries = [{'speaker': 'ANN', 'text': 'Synthetic line.', 'instruct': ''}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest, digest, 'settings')
+            for payload in (
+                '[' * 1500 + '1' + ']' * 1500,
+                '[{"text":"ok","nested":' + '[' * 1500 + '1' + ']' * 1500 + '}]',
+            ):
+                with self.subTest(prefix=payload[:12]):
+                    output.write_text(payload, encoding='utf-8')
+                    matched, reason, identity = receipts.read_validated_completed_review(
+                        str(output), str(output), digest, 'settings')
+                    self.assertFalse(matched)
+                    self.assertTrue(reason.startswith('completed-review receipt unavailable:'), reason)
+                    self.assertIsNone(identity['output_sha256'])
+
+    def test_recursion_error_from_json_decoder_or_fingerprint_is_caught_on_all_runtimes(self):
+        import completed_review_receipt as receipts
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'annotated_script.json'
+            entries = [{'text': 'Synthetic line.'}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest, digest, 'settings')
+            receipt_path = receipts.get_review_receipt_path(str(output))
+            with patch.object(receipts.json, 'loads', side_effect=RecursionError('decoder limit')):
+                self.assertIsNone(receipts._read_receipt_unlocked(receipt_path))
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: RecursionError', reason)
+            with patch.object(receipts, 'get_review_entries_fingerprint',
+                              side_effect=RecursionError('encoder limit')):
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: RecursionError', reason)
+
+    def test_depth_boundary_accepts_max_depth_and_rejects_one_deeper(self):
+        import completed_review_receipt as receipts
+        limit = receipts.MAX_RECEIPT_JSON_DEPTH
+        self.assertFalse(receipts._is_json_nesting_exceeded(None, limit))
+        self.assertFalse(receipts._is_json_nesting_exceeded(1, 0))
+        self.assertFalse(receipts._is_json_nesting_exceeded({}, 1))
+        self.assertTrue(receipts._is_json_nesting_exceeded({}, 0))
+        self.assertFalse(receipts._is_json_nesting_exceeded([{}], 2))
+        self.assertTrue(receipts._is_json_nesting_exceeded([{}], 1))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'annotated_script.json'
+            receipt_path = Path(receipts.get_review_receipt_path(str(output)))
+            for kind in ('dict', 'receipt_extra'):
+                with self.subTest(kind=kind):
+                    receipt_path.write_text(self._nested_json_text(limit, kind), encoding='utf-8')
+                    self.assertIsInstance(receipts._read_receipt_unlocked(str(receipt_path)), dict)
+                    receipt_path.write_text(self._nested_json_text(limit + 1, kind), encoding='utf-8')
+                    self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+            nested_ok = 1
+            for _ in range(limit - 2):
+                nested_ok = [nested_ok]
+            entries_ok = [{'text': 'Boundary ok.', 'nested': nested_ok}]
+            output.write_text(json.dumps(entries_ok), encoding='utf-8')
+            digest_ok = receipts.get_review_entries_fingerprint(entries_ok)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest_ok, digest_ok, 'settings')
+            self.assertTrue(receipts.read_validated_completed_review(
+                str(output), str(output), digest_ok, 'settings')[0])
+
+            entries_deep = [{'text': 'Too deep.', 'nested': [nested_ok]}]
+            output.write_text(json.dumps(entries_deep), encoding='utf-8')
+            digest_deep = receipts.get_review_entries_fingerprint(entries_deep)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest_deep, digest_deep, 'settings')
+            matched, reason, _identity = receipts.read_validated_completed_review(
+                str(output), str(output), digest_deep, 'settings')
+            self.assertFalse(matched)
+            self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+    def test_non_finite_json_constants_and_utf8_bom_rejected_consistently(self):
+        import completed_review_receipt as receipts
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'annotated_script.json'
+            entries = [{'text': 'Finite line.'}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest, digest, 'settings')
+            receipt_path = Path(receipts.get_review_receipt_path(str(output)))
+            valid_receipt_bytes = receipt_path.read_bytes()
+            valid_receipt = json.loads(valid_receipt_bytes.decode('utf-8'))
+
+            for token in ('NaN', 'Infinity', '-Infinity'):
+                with self.subTest(receipt_constant=token):
+                    corrupt = json.dumps(valid_receipt)[:-1] + f', "bad": {token}}}'
+                    receipt_path.write_text(corrupt, encoding='utf-8')
+                    self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                    matched, reason, _identity = receipts.read_validated_completed_review(
+                        str(output), str(output), digest, 'settings')
+                    self.assertFalse(matched)
+                    self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            receipt_path.write_bytes(valid_receipt_bytes)
+            for token in ('NaN', 'Infinity', '-Infinity'):
+                with self.subTest(output_constant=token):
+                    output.write_text(f'[{{"text": "bad", "score": {token}}}]', encoding='utf-8')
+                    matched, reason, _identity = receipts.read_validated_completed_review(
+                        str(output), str(output), digest, 'settings')
+                    self.assertFalse(matched)
+                    self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            receipt_path.write_bytes(b'\xef\xbb\xbf' + valid_receipt_bytes)
+            self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+            matched, reason, _identity = receipts.read_validated_completed_review(
+                str(output), str(output), digest, 'settings')
+            self.assertFalse(matched)
+            self.assertEqual('completed-review receipt unavailable: JSONDecodeError', reason)
+
+            receipt_path.write_bytes(valid_receipt_bytes)
+            output.write_bytes(b'\xef\xbb\xbf' + json.dumps(entries).encode('utf-8'))
+            matched, reason, _identity = receipts.read_validated_completed_review(
+                str(output), str(output), digest, 'settings')
+            self.assertFalse(matched)
+            self.assertEqual('completed-review receipt unavailable: JSONDecodeError', reason)
+
+    def test_refuses_symlinks_fifos_directories_and_oversized_files(self):
+        import completed_review_receipt as receipts
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / 'book.json'
+            entries = [{'text': 'Regular file.'}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest, digest, 'settings')
+            receipt_path = Path(receipts.get_review_receipt_path(str(output)))
+            valid_receipt_bytes = receipt_path.read_bytes()
+            valid_output_bytes = output.read_bytes()
+
+            # Directory at receipt path (must reject via lstat before os.open)
+            receipt_path.unlink()
+            receipt_path.mkdir()
+            with patch.object(receipts.os, 'open',
+                              side_effect=AssertionError('must reject non-regular before os.open')):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                self.assertFalse(receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')[0])
+            receipt_path.rmdir()
+            receipt_path.write_bytes(valid_receipt_bytes)
+
+            # Symlink at receipt leaf and output leaf; symlinked parent directory still works
+            outside_receipt = root / 'outside_receipt.json'
+            outside_receipt.write_bytes(valid_receipt_bytes)
+            outside_output = root / 'outside_book.json'
+            outside_output.write_bytes(valid_output_bytes)
+            symlink_supported = True
+            try:
+                receipt_path.unlink()
+                receipt_path.symlink_to(outside_receipt)
+            except (OSError, NotImplementedError):
+                symlink_supported = False
+                receipt_path.write_bytes(valid_receipt_bytes)
+            if symlink_supported:
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                self.assertFalse(receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')[0])
+                receipts.invalidate_flat_review_receipt(str(output), direction='backward')
+                self.assertFalse(receipt_path.is_symlink())
+                self.assertTrue(outside_receipt.exists())
+
+                linked_output = root / 'linked_book.json'
+                linked_output.symlink_to(outside_output)
+                linked_receipt = Path(receipts.get_review_receipt_path(str(linked_output)))
+                linked_receipt.write_bytes(json.dumps({
+                    **json.loads(valid_receipt_bytes.decode('utf-8')),
+                    'input_path': str(linked_output), 'output_path': str(linked_output),
+                }).encode('utf-8'))
+                self.assertFalse(receipts.read_validated_completed_review(
+                    str(linked_output), str(linked_output), digest, 'settings')[0])
+
+                real_dir = root / 'real_dir'
+                real_dir.mkdir()
+                alias_dir = root / 'alias_dir'
+                alias_dir.symlink_to(real_dir, target_is_directory=True)
+                aliased_output = alias_dir / 'book.json'
+                aliased_output.write_bytes(valid_output_bytes)
+                receipts.save_completed_review_receipt(
+                    str(aliased_output), str(aliased_output), digest, digest, 'settings')
+                self.assertTrue(receipts.read_validated_completed_review(
+                    str(aliased_output), str(aliased_output), digest, 'settings')[0])
+                receipt_path.write_bytes(valid_receipt_bytes)
+
+            # Real FIFO on POSIX does not block
+            if hasattr(os, 'mkfifo'):
+                receipt_path.unlink()
+                os.mkfifo(receipt_path)
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                self.assertFalse(receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')[0])
+                receipts.invalidate_flat_review_receipt(str(output), direction='backward')
+                self.assertFalse(receipt_path.exists())
+                receipt_path.write_bytes(valid_receipt_bytes)
+
+            # Portable TOCTOU fstat non-regular guard and fd cleanup on fdopen error
+            real_fstat = os.fstat
+            def fake_fifo_fstat(fd):
+                info = real_fstat(fd)
+                return os.stat_result((stat.S_IFIFO | 0o600, *info[1:]))
+            with patch.object(receipts.os, 'fstat', side_effect=fake_fifo_fstat):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+
+            seen_flags = []
+            real_open = os.open
+            def spy_open(path, flags, *args, **kwargs):
+                seen_flags.append(flags)
+                return real_open(path, flags, *args, **kwargs)
+            with patch.object(receipts.os, 'open', side_effect=spy_open):
+                self.assertIsInstance(receipts._read_receipt_unlocked(str(receipt_path)), dict)
+            self.assertEqual(1, len(seen_flags))
+            for attr in ('O_NOFOLLOW', 'O_NONBLOCK', 'O_BINARY'):
+                if hasattr(os, attr):
+                    self.assertTrue(seen_flags[0] & getattr(os, attr), attr)
+
+            closed_fds = []
+            real_close = os.close
+            def spy_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+            with patch.object(receipts.os, 'fdopen', side_effect=OSError('fdopen failed')), \
+                    patch.object(receipts.os, 'close', side_effect=spy_close):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+            self.assertEqual(1, len(closed_fds))
+
+            # Exact size boundary and growing-file read guard for both receipt and output
+            receipt_size = len(valid_receipt_bytes)
+            with patch.object(receipts, 'MAX_RECEIPT_BYTES', receipt_size):
+                self.assertIsInstance(receipts._read_receipt_unlocked(str(receipt_path)), dict)
+                self.assertTrue(receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')[0])
+            with patch.object(receipts, 'MAX_RECEIPT_BYTES', receipt_size - 1):
+                real_fdopen = os.fdopen
+                class _NoReadStream:
+                    def __init__(self, inner):
+                        self._inner = inner
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, *exc):
+                        return self._inner.__exit__(*exc)
+                    def fileno(self):
+                        return self._inner.fileno()
+                    def read(self, *args, **kwargs):
+                        raise AssertionError('must reject oversized file before read')
+                with patch.object(receipts.os, 'fdopen',
+                                  side_effect=lambda fd, mode='rb', *a, **k: _NoReadStream(real_fdopen(fd, mode, *a, **k))):
+                    self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            output_size = len(valid_output_bytes)
+            with patch.object(receipts, 'MAX_REVIEW_OUTPUT_BYTES', output_size):
+                self.assertTrue(receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')[0])
+            with patch.object(receipts, 'MAX_REVIEW_OUTPUT_BYTES', output_size - 1):
+                matched, reason, _identity = receipts.read_validated_completed_review(
+                    str(output), str(output), digest, 'settings')
+                self.assertFalse(matched)
+                self.assertEqual('completed-review receipt unavailable: ValueError', reason)
+
+            def fake_small_fstat(fd):
+                info = real_fstat(fd)
+                return os.stat_result((*info[:6], 0, *info[7:]))
+            receipt_path.write_bytes(valid_receipt_bytes + b' ')
+            with patch.object(receipts, 'MAX_RECEIPT_BYTES', receipt_size), \
+                    patch.object(receipts.os, 'fstat', side_effect=fake_small_fstat):
+                self.assertIsNone(receipts._read_receipt_unlocked(str(receipt_path)))
+            receipt_path.write_bytes(valid_receipt_bytes)
+
+    def test_malformed_paths_unhashable_fingerprint_and_non_mutating_save_durable_fact(self):
+        import completed_review_receipt as receipts
+        self.assertFalse(receipts._receipt_path_matches('', os.getcwd()))
+        self.assertFalse(receipts._receipt_path_matches('book\x00.json', 'book\x00.json'))
+        self.assertIsNone(receipts._absolute_string_path('/tmp/book\x00.json'))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'book.json'
+            entries = [{'text': 'Line.'}]
+            output.write_text(json.dumps(entries), encoding='utf-8')
+            digest = receipts.get_review_entries_fingerprint(entries)
+            receipts.save_completed_review_receipt(
+                str(output), str(output), digest, digest, 'settings')
+            receipt_path = Path(receipts.get_review_receipt_path(str(output)))
+            valid = json.loads(receipt_path.read_text(encoding='utf-8'))
+
+            for bad_fp, query_fp in ((['unhashable'], 'settings'), (None, None)):
+                with self.subTest(bad_fp=bad_fp, query_fp=query_fp):
+                    receipt_path.write_text(json.dumps({**valid, 'fingerprint': bad_fp}), encoding='utf-8')
+                    matched, reason, _identity = receipts.read_validated_completed_review(
+                        str(output), str(output), digest, query_fp)
+                    self.assertFalse(matched)
+                    self.assertEqual('completed-review settings changed', reason)
+
+            receipt_path.write_text(json.dumps(valid), encoding='utf-8')
+            fact = self._sample_fact(output, digest)
+            caller_facts = {'existing': {'kept': True}}
+            top_level = {'version': 1, 'facts': caller_facts}
+            receipts.save_durable_review_fact(str(output), 'forward', fact, top_level=top_level)
+            self.assertEqual({'existing': {'kept': True}}, caller_facts)
+
+            with patch.object(receipts, '_read_receipt_unlocked',
+                              side_effect=AssertionError('forward invalidation must not read receipt')):
+                receipts.invalidate_flat_review_receipt(str(output), direction='forward')
+            self.assertFalse(receipt_path.exists())
+
+
+class ReceiptDepthPropertyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.output = Path(self.temp.name) / 'book.json'
+        entries = [{'text': 'Synthetic property line.'}]
+        self.output.write_text(json.dumps(entries), encoding='utf-8')
+        import completed_review_receipt as receipts
+        self.digest = receipts.get_review_entries_fingerprint(entries)
+        self.receipt_path = Path(receipts.get_review_receipt_path(str(self.output)))
+
+    def test_hypothesis_profile_active(self):
+        self.assertIsNotNone(_hypothesis_profile.ACTIVE_SETTINGS)
+
+    @given(
+        depth=st.integers(min_value=1, max_value=1600),
+        kind=st.sampled_from(('list', 'dict', 'receipt_extra')),
+    )
+    @example(depth=100, kind='receipt_extra')
+    @example(depth=101, kind='receipt_extra')
+    @example(depth=1500, kind='list')
+    @example(depth=1500, kind='dict')
+    @example(depth=1500, kind='receipt_extra')
+    def test_receipt_readers_enforce_depth_bound_without_recursion_error(self, depth, kind):
+        import completed_review_receipt as receipts
+        if kind == 'list':
+            payload = '[' * depth + '1' + ']' * depth
+        elif kind == 'dict':
+            payload = '{"a":' * depth + '1' + '}' * depth
+        elif depth == 1:
+            payload = '{"version":1}'
+        else:
+            payload = '{"version":1,"extra":' + '[' * (depth - 1) + '1' + ']' * (depth - 1) + '}'
+        self.receipt_path.write_text(payload, encoding='utf-8')
+        loaded = receipts._read_receipt_unlocked(str(self.receipt_path))
+        limit = getattr(receipts, 'MAX_RECEIPT_JSON_DEPTH', 100)
+        if depth > limit or kind == 'list':
+            self.assertIsNone(loaded)
+        else:
+            self.assertIsInstance(loaded, dict)
+        matched, _reason, _identity = receipts.read_validated_completed_review(
+            str(self.output), str(self.output), self.digest, 'settings')
+        self.assertFalse(matched)

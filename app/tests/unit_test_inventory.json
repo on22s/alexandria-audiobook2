@@ -4933,6 +4933,15 @@
     , "tests.test_completed_review_receipt.LegacyReceiptContextTests.test_rotated_referenced_credential_refuses_receipt_and_checkpoint"
     , "tests.test_completed_review_receipt.LegacyReceiptContextTests.test_secondary_credential_equivalence_decides_historical_matching"
     , "tests.test_completed_review_receipt.LegacyReceiptContextTests.test_unresolved_header_reference_refuses_legacy_matching"
+    , "tests.test_completed_review_receipt.ReceiptDepthPropertyTests.test_hypothesis_profile_active"
+    , "tests.test_completed_review_receipt.ReceiptDepthPropertyTests.test_receipt_readers_enforce_depth_bound_without_recursion_error"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_deep_nested_output_script_does_not_raise_recursion_error"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_deep_nested_receipt_does_not_raise_recursion_error"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_depth_boundary_accepts_max_depth_and_rejects_one_deeper"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_malformed_paths_unhashable_fingerprint_and_non_mutating_save_durable_fact"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_non_finite_json_constants_and_utf8_bom_rejected_consistently"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_recursion_error_from_json_decoder_or_fingerprint_is_caught_on_all_runtimes"
+    , "tests.test_completed_review_receipt.ReceiptJsonAndFileSafetyTests.test_refuses_symlinks_fifos_directories_and_oversized_files"
   ]
   , "test_compute_dtype": [
     "tests.test_compute_dtype.ComputeDtypeTests.test_amd_apus_load_in_fp32"
