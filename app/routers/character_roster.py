@@ -17,6 +17,7 @@ from character_roster_snapshot import (MAX_ROSTER_BYTES, DOMAIN, get_character_r
 from project_scope_admission import ensure_scope_admission
 from source_evidence import MAX_SOURCE_CHARS, MAX_QUOTE_CHARS, _require_keys, _require_text
 from json_metadata import get_unique_json_object as _get_unique_object
+from voice_storage import raise_book_record_fault
 
 router = APIRouter(prefix='/api/character_roster')
 
@@ -141,6 +142,7 @@ def _run_operation(operation, raw=None, selection=None):
     except TimeoutError as error:
         raise HTTPException(status_code=409, detail='Book or cast is busy; try again after the current operation') from error
     except (ValueError, OSError, RecursionError) as error:
+        raise_book_record_fault(error)
         detail = get_character_roster_error_detail(error)
         raise HTTPException(status_code=409, detail=detail) from error
 

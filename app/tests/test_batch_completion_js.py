@@ -65,17 +65,18 @@ vm.runInContext(source.slice(begin,source.indexOf('// --- Persona Generation ---
 '''
         self.run_js(r'''
 ctx.pollReviewBatch();
-for(const [statuses,cancel,label,counts] of [
- [['done','failed','incomplete','pending'],false,'incomplete','1 completed, 1 failed, 0 cancelled, 2 unfinished'],
- [['done','done'],false,'complete','2 completed, 0 failed, 0 cancelled, 0 unfinished'],
- [['done','cancelled','pending'],true,'stopped','1 completed, 0 failed, 1 cancelled, 1 unfinished'],
- [[],false,'incomplete','0 completed, 0 failed, 0 cancelled, 0 unfinished']]){
- const state={running:false,cancel,tasks:statuses.map(status=>({status}))};const before=JSON.stringify(state);poll.onDone(state);
+for(const [statuses,status,label,counts] of [  // The server clears `cancel` when the job stops, and says 'cancelled' in `status`.
+ [['done','failed','incomplete','pending'],'idle','incomplete','1 completed, 1 failed, 0 cancelled, 2 unfinished'],
+ [['done','done'],'idle','complete','2 completed, 0 failed, 0 cancelled, 0 unfinished'],
+ [['done','cancelled','pending'],'cancelled','stopped','1 completed, 0 failed, 1 cancelled, 1 unfinished'],
+ [['done','pending'],'cancelled','stopped','1 completed, 0 failed, 0 cancelled, 1 unfinished'],
+ [[],'idle','incomplete','0 completed, 0 failed, 0 cancelled, 0 unfinished']]){
+ const state={running:false,cancel:false,status,tasks:statuses.map(status=>({status}))};const before=JSON.stringify(state);poll.onDone(state);
  assert.strictEqual(el('review-batch-status-msg').innerHTML,`<span class="${label==='complete'?'text-success':'text-warning'}">Batch review ${label}: ${counts}.</span>`);
  assert.strictEqual(el('btn-review-batch-start').disabled,false);assert.strictEqual(el('btn-pause-batch-review').style.display,'none');assert.strictEqual(el('btn-cancel-batch-review').style.display,'none');
  assert.strictEqual(recovery.at(-1)[2],state);assert.strictEqual(notifications.at(-1),'batch_review');assert.strictEqual(JSON.stringify(state),before);
 }
-assert.strictEqual(recovery.length,4);assert.strictEqual(notifications.length,4);
+assert.strictEqual(recovery.length,5);assert.strictEqual(notifications.length,5);
 ''', setup)
 
     def test_batch_option_checkboxes_keep_merge_and_discovery_consistent(self):
