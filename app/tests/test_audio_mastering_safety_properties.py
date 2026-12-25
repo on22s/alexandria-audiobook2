@@ -1,4 +1,5 @@
 """Hypothesis property tests for atomic mastering writes and FFmpeg path normalization (#4185)."""
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -217,7 +218,7 @@ class AudioMasteringSafetyPropertyTests(unittest.TestCase):
                     raise KeyboardInterrupt('interrupted')
                 if failure_stage == 'cancel':
                     cancelled = True
-                return {'mode': 'linear', 'sha256': '0' * 64}
+                return {'mode': 'linear', 'sha256': hashlib.sha256(b'NEW_STAGED_DATA').hexdigest()}
 
             real_fsync = os.fsync
             real_replace = os.replace

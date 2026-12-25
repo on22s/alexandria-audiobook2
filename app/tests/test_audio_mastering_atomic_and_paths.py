@@ -482,21 +482,20 @@ class AtomicMasteringWriteTests(unittest.TestCase):
             self.assertFalse((sub_a / 'out.wav').exists())
             self.assertEqual(b'prior_parent_a', (root / 'parent_a_moved' / 'out.wav').read_bytes())
 
-            # 4. Staged file mutated during verification (size/mtime changed)
+            # 4. Staged file mutated before report with size-only change (restored mtime, matching report sha256)
+            # so staged_info.st_size != staged_encoded_info.st_size is independently caught (M15).
             dest4 = root / 'staged_mut.wav'
             dest4.write_bytes(b'prior_staged_mut')
 
             def mutate_staged(staged_path, *args, **kwargs):
-                res = real_report(staged_path, *args, **kwargs)
                 before_stat = os.lstat(staged_path)
                 with open(staged_path, 'ab') as handle:
                     handle.write(b'TAMPERED')
-                # Restore original mtime so size-only tampering is independently caught (M15).
                 os.utime(staged_path, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
-                return res
+                return real_report(staged_path, *args, **kwargs)
 
             with patch.object(mastering, 'get_mastering_report', side_effect=mutate_staged):
-                with self.assertRaisesRegex(ValueError, 'staged output changed'):
+                with self.assertRaisesRegex(ValueError, 'staged output changed during verification'):
                     mastering.export_mastered_pcm(raw, dest4, settings, options)
             self.assertEqual(b'prior_staged_mut', dest4.read_bytes())
             self.assertEqual([], list(root.glob('.mastering-*')))
@@ -633,6 +632,99 @@ class AtomicMasteringWriteTests(unittest.TestCase):
             self.assertTrue(long_output.is_file())
             self.assertEqual(mastering.get_audio_sha256(long_output), report['sha256'])
             self.assertEqual([], list(root.glob('.mastering-*')))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
+    def test_finished_file_follows_umask_and_overwrite_keeps_its_mode(self):
+        options = {'loudness': -18, 'true_peak': -2}
+        for umask, new_mode, old_mode in ((0o022, 0o644, 0o600), (0o027, 0o640, 0o664)):
+            with self.subTest(umask=oct(umask)), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                raw = root / 'in.pcm'
+                _write_tone_pcm(raw)
+                existing = root / 'existing.wav'
+                existing.write_bytes(b'prior')
+                os.chmod(existing, old_mode)
+                previous = os.umask(umask)
+                try:
+                    mastering.export_mastered_pcm(raw, root / 'new.wav', _default_settings('wav'), options)
+                    mastering.export_mastered_pcm(raw, existing, _default_settings('wav'), options)
+                finally:
+                    os.umask(previous)
+                self.assertEqual(oct(new_mode), oct(stat.S_IMODE((root / 'new.wav').stat().st_mode)))
+                self.assertEqual(oct(old_mode), oct(stat.S_IMODE(existing.stat().st_mode)))
+
+        # Matching mode skips fchmod (covers filesystems like exFAT), and read-only 0444 is refused cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / 'in.pcm'
+            _write_tone_pcm(raw)
+            same_mode_dest = root / 'same.wav'
+            same_mode_dest.write_bytes(b'prior_same')
+            os.chmod(same_mode_dest, 0o644)
+            ro_dest = root / 'readonly.wav'
+            ro_dest.write_bytes(b'prior_ro')
+            os.chmod(ro_dest, 0o444)
+            previous = os.umask(0o022)
+            try:
+                with patch.object(mastering.os, 'fchmod') as mock_fchmod:
+                    mastering.export_mastered_pcm(raw, same_mode_dest, _default_settings('wav'), options)
+                mock_fchmod.assert_not_called()
+                if os.geteuid() != 0:
+                    with self.assertRaises(RuntimeError):
+                        mastering.export_mastered_pcm(raw, ro_dest, _default_settings('wav'), options)
+                    self.assertEqual(b'prior_ro', ro_dest.read_bytes())
+                    self.assertEqual('0o444', oct(stat.S_IMODE(ro_dest.stat().st_mode)))
+                    self.assertEqual([], list(root.glob('.mastering-*')))
+            finally:
+                os.umask(previous)
+                os.chmod(ro_dest, 0o644)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
+    def test_mastered_export_has_the_same_mode_as_an_unmastered_export(self):
+        from pydub.generators import Sine
+        from audio_export import export_audio_segment
+        segment = Sine(440, sample_rate=24000).to_audio_segment(duration=1500).apply_gain(-20)
+        for fmt in ('mp3', 'wav'):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
+                modes = {}
+                previous = os.umask(0o022)
+                try:
+                    for name, mastered in (('plain', None), ('mastered', {'loudness': -18, 'true_peak': -2})):
+                        output = Path(tmp) / f'{name}.{fmt}'
+                        export_audio_segment(segment, output, fmt, lambda: False, mastering=mastered)
+                        modes[name] = oct(stat.S_IMODE(output.stat().st_mode))
+                finally:
+                    os.umask(previous)
+                self.assertEqual({'plain': '0o644', 'mastered': '0o644'}, modes)
+
+    def test_staging_never_reuses_an_existing_name_and_fallback_keeps_extension(self):
+        self.assertFalse(mastering._supports_dir_fd_ops(None))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Non-dir_fd fallback creates a sibling temp file with the requested format suffix.
+            fb_path, fb_fd = mastering._create_staged_file(root, 'mp3', dir_fd=None)
+            try:
+                self.assertEqual(root.resolve(), fb_path.parent.resolve())
+                self.assertTrue(fb_path.name.startswith('.mastering-'))
+                self.assertTrue(fb_path.name.endswith('.mp3'))
+            finally:
+                os.close(fb_fd)
+                fb_path.unlink()
+
+            if not mastering._DIR_FD_OPS_SUPPORTED:
+                return
+            taken = root / '.mastering-taken.wav'
+            taken.write_bytes(b'BYSTANDER')
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with patch.object(mastering.secrets, 'token_hex', side_effect=['taken', 'free']):
+                    staged_path, staged_fd = mastering._create_staged_file(root, 'wav', dir_fd=root_fd)
+                os.close(staged_fd)
+                staged_path.unlink()
+            finally:
+                os.close(root_fd)
+            self.assertEqual('.mastering-free.wav', staged_path.name)
+            self.assertEqual(b'BYSTANDER', taken.read_bytes())
 
     def test_anchors_staging_replace_and_cleanup_to_pinned_parent_fd(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -956,6 +1048,80 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                     self._assert_staged_now_field_mutation_refused(
                         root, raw, settings, options, real_stat_entry, field, delta
                     )
+
+            # 5. Same-size, same-mtime in-place byte tamper during get_mastering_report (Neon Low 1)
+            dest_same_tick = root / 'same_tick.wav'
+            dest_same_tick.write_bytes(b'prior_same_tick')
+
+            def tamper_same_size_same_mtime(staged_path, *args, **kwargs):
+                res = real_report(staged_path, *args, **kwargs)
+                st = os.lstat(staged_path)
+                data = bytearray(Path(staged_path).read_bytes())
+                data[-16:] = bytes(b ^ 0xFF for b in data[-16:])
+                with open(staged_path, 'r+b') as fh:
+                    fh.seek(0)
+                    fh.write(data)
+                os.utime(staged_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                return res
+
+            with patch.object(mastering, 'get_mastering_report', side_effect=tamper_same_size_same_mtime):
+                with self.assertRaisesRegex(ValueError, 'staged output changed during verification'):
+                    mastering.export_mastered_pcm(raw, dest_same_tick, settings, options)
+            self.assertEqual(b'prior_same_tick', dest_same_tick.read_bytes())
+            self.assertEqual([], list(root.glob('.mastering-*')))
+
+            # 6. Two-way parent swap A->B->A during get_mastering_report (Neon Low 1)
+            # and early pinned destination check right after _open_pinned_parent_dir (N11).
+            if (os.name != 'nt' and hasattr(os, 'O_DIRECTORY') and hasattr(os, 'O_NOFOLLOW')
+                    and mastering._DIR_FD_OPS_SUPPORTED):
+                aba_a = root / 'aba_a'
+                aba_b = root / 'aba_b'
+                aba_a.mkdir()
+                aba_b.mkdir()
+                dest_aba = aba_a / 'out.wav'
+                dest_aba.write_bytes(b'prior_aba')
+                alt_wav = root / 'alt_tone.wav'
+                _write_tone_wav(alt_wav, frames=24000)
+                alt_bytes = alt_wav.read_bytes()
+
+                def swap_aba_during_report(staged_path, *args, **kwargs):
+                    (aba_b / Path(staged_path).name).write_bytes(alt_bytes)
+                    moved = root / 'aba_a_moved'
+                    aba_a.rename(moved)
+                    aba_b.rename(aba_a)
+                    try:
+                        return real_report(staged_path, *args, **kwargs)
+                    finally:
+                        aba_a.rename(aba_b)
+                        moved.rename(aba_a)
+
+                with patch.object(mastering, 'get_mastering_report', side_effect=swap_aba_during_report):
+                    with self.assertRaisesRegex(ValueError, 'staged output changed during verification'):
+                        mastering.export_mastered_pcm(raw, dest_aba, settings, options)
+                self.assertEqual(b'prior_aba', dest_aba.read_bytes())
+                self.assertEqual([], list(aba_a.glob('.mastering-*')))
+
+                dest_early_pin = root / 'early_pin.wav'
+                dest_early_pin.write_bytes(b'prior_early')
+                real_pin = mastering._open_pinned_parent_dir
+
+                def swap_dest_to_dir_during_pin(parent, parent_info):
+                    fd = real_pin(parent, parent_info)
+                    dest_early_pin.unlink()
+                    dest_early_pin.mkdir()
+                    return fd
+
+                with patch.object(mastering, '_open_pinned_parent_dir', side_effect=swap_dest_to_dir_during_pin), \
+                        patch.object(mastering, 'get_loudness_measurements') as mock_measure:
+                    with self.assertRaisesRegex(ValueError, 'regular file'):
+                        mastering.export_mastered_pcm(raw, dest_early_pin, settings, options)
+                    mock_measure.assert_not_called()
+
+            # 7. Valid bytes output_path succeeds cleanly.
+            bytes_out = root / 'bytes_out.wav'
+            rep_bytes = mastering.export_mastered_pcm(raw, os.fsencode(bytes_out), settings, options)
+            self.assertEqual(mastering.get_audio_sha256(bytes_out), rep_bytes['sha256'])
+            self.assertEqual([], list(root.glob('.mastering-*')))
 
     def _assert_staged_now_field_mutation_refused(
         self, root, raw, settings, options, real_stat_entry, field, delta
@@ -1290,6 +1456,11 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
                         ['ffmpeg', '-y', '-i', Path('./--'), '-c:a', 'aac', Path('./-in-dd.m4b')], 1.0
                     )
                     m4b_encode.encode_m4b(['--', Path('./-exe-dd.m4b')], 1.0)
+                    # '--' earlier than prefix[-1] (N15) and '--' at command[1].
+                    m4b_encode.encode_m4b(
+                        ['ffmpeg', '-y', '-i', Path('./-i'), '--', '-not-an-opt', Path('./-mid-dd.m4b')], 1.0
+                    )
+                    m4b_encode.encode_m4b(['ffmpeg', '--', Path('./-idx1-dd.m4b')], 1.0)
 
                 # b'--': -nostats and -progress appear BEFORE b'--'
                 self.assertLess(captured_cmds[0].index('-nostats'), captured_cmds[0].index(b'--'))
@@ -1300,6 +1471,18 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
                 # Executable named '--' stays at cmd[0]
                 self.assertEqual('--', captured_cmds[2][0])
                 self.assertEqual('-nostats', captured_cmds[2][1])
+                # '--' earlier than prefix[-1]: -nostats and -progress appear BEFORE '--' (N15)
+                self.assertLess(captured_cmds[3].index('-nostats'), captured_cmds[3].index('--'))
+                self.assertLess(captured_cmds[3].index('-progress'), captured_cmds[3].index('--'))
+                # '--' at command[1]: -nostats and -progress appear BEFORE '--'
+                self.assertLess(captured_cmds[4].index('-nostats'), captured_cmds[4].index('--'))
+                self.assertLess(captured_cmds[4].index('-progress'), captured_cmds[4].index('--'))
+                # Trailing '-i' at command[-2] must not swallow output path command[-1].
+                prefix_trail, out_trail = m4b_encode._normalize_encode_command(
+                    ['ffmpeg', '-y', '-i', Path('./-trail.m4b')]
+                )
+                self.assertEqual(['ffmpeg', '-y', '-i'], prefix_trail)
+                self.assertEqual(os.path.abspath('-trail.m4b'), out_trail)
             finally:
                 os.chdir(orig_cwd)
 

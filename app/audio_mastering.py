@@ -22,19 +22,13 @@ ensure_windows_file_identity()
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
 _UNSUPPORTED_DIR_FSYNC_ERRNOS = frozenset(
-    code for name in ('EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP')
-    if (code := getattr(errno, name, None)) is not None
+    code for name in ('EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP') if (code := getattr(errno, name, None)) is not None
 )
-# CPython registers renameat support under os.rename in os.supports_dir_fd;
-# os.replace uses the same renameat implementation and accepts src_dir_fd/dst_dir_fd.
-# Capture once after ensure_windows_file_identity() so test patches on os.open/os.stat
-# do not disable dir_fd anchoring.
+# CPython registers renameat under os.rename in os.supports_dir_fd; os.replace uses it too.
+# Capture once after ensure_windows_file_identity() so test patches on os.open do not disable it.
 _DIR_FD_OPS_SUPPORTED = (
-    os.open in os.supports_dir_fd
-    and os.stat in os.supports_dir_fd
-    and os.stat in os.supports_follow_symlinks
-    and os.rename in os.supports_dir_fd
-    and os.unlink in os.supports_dir_fd
+    os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd
 )
 
 
@@ -73,6 +67,7 @@ def _get_output_media_paths(path):
 
 
 def _normalize_ffmpeg_input_args(input_args):
+    # All callers pass local media paths after -i (not lavfi or device specs).
     arguments = list(input_args)
     normalized = []
     index = 0
@@ -89,11 +84,8 @@ def _normalize_ffmpeg_input_args(input_args):
 
 
 def _is_link_or_reparse(info):
-    return bool(
-        stat.S_ISLNK(info.st_mode)
-        or (getattr(info, 'st_reparse_tag', 0) & _NAME_SURROGATE_TAG_BIT)
-        or (getattr(info, 'st_file_attributes', 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
-    )
+    return bool(stat.S_ISLNK(info.st_mode) or (getattr(info, 'st_reparse_tag', 0) & _NAME_SURROGATE_TAG_BIT)
+                or (getattr(info, 'st_file_attributes', 0) & _FILE_ATTRIBUTE_REPARSE_POINT))
 
 
 def _is_same_file_identity(first, second):
@@ -132,12 +124,12 @@ def _create_staged_file(parent, fmt, *, dir_fd=None):
     if dir_fd is None:
         staged_fd, staged_name = tempfile.mkstemp(prefix='.mastering-', suffix='.' + fmt, dir=str(parent))
         return Path(os.path.abspath(staged_name)), staged_fd
-    flags = (os.O_RDWR | os.O_CREAT | os.O_EXCL
-             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
     for _ in range(64):
         candidate = f'.mastering-{secrets.token_hex(8)}.{fmt}'
         try:
-            staged_fd = os.open(candidate, flags, 0o600, dir_fd=dir_fd)
+            # The umask decides, as for every other export: this file becomes the audiobook.
+            staged_fd = os.open(candidate, flags, 0o666, dir_fd=dir_fd)
         except FileExistsError:
             continue
         return Path(os.path.abspath(os.path.join(str(parent), candidate))), staged_fd
@@ -165,21 +157,26 @@ def _unlink_staged_if_owned(staged_path, expected_info, parent, parent_info, *, 
         pass
 
 
-def _fsync_staged_regular_file(staged_path, expected_info, *, dir_fd=None):
+def _fsync_staged_regular_file(staged_path, expected_info, *, dir_fd=None, expected_sha256=None, cancel_check=None):
     before = _stat_entry(staged_path, dir_fd=dir_fd)
     if (_is_link_or_reparse(before) or not stat.S_ISREG(before.st_mode)
             or not _is_same_file_identity(before, expected_info)):
         raise ValueError('Mastering staged output is not the expected regular file.')
-    flags = (os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
-             | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+    flags = os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
     fd = os.open(staged_path.name, flags, dir_fd=dir_fd) if dir_fd is not None else os.open(staged_path, flags)
     try:
         opened = os.fstat(fd)
-        if (not stat.S_ISREG(opened.st_mode)
-                or not _is_same_file_identity(before, opened)
+        if (not stat.S_ISREG(opened.st_mode) or not _is_same_file_identity(before, opened)
                 or opened.st_size != before.st_size):
             raise ValueError('Mastering staged output changed before sync.')
         os.fsync(fd)
+        if expected_sha256 is not None:
+            digest = hashlib.sha256()
+            while chunk := os.read(fd, 1024 * 1024):
+                ensure_audio_export_active(cancel_check)
+                digest.update(chunk)
+            if digest.hexdigest() != expected_sha256:
+                raise ValueError('Mastering staged output changed during verification.')
         return opened
     finally:
         os.close(fd)
@@ -278,7 +275,7 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
     destination = Path(get_direct_spelling(normalized_output))
     parent = destination.parent
     parent_info = _check_output_parent(parent)
-    _check_output_destination(destination)
+    destination_info = _check_output_destination(destination)
     parent_fd = _open_pinned_parent_dir(parent, parent_info)
     pinned_dir_fd = parent_fd if _supports_dir_fd_ops(parent_fd) else None
     staged_path = None
@@ -286,7 +283,7 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
     replaced = False
     try:
         if pinned_dir_fd is not None:
-            _check_output_destination(destination, dir_fd=pinned_dir_fd)
+            destination_info = _check_output_destination(destination, dir_fd=pinned_dir_fd)
         codec = 'libmp3lame' if fmt == 'mp3' else {1: 'pcm_u8', 2: 'pcm_s16le', 4: 'pcm_s32le'}[width]
         from audio_encoding_layout import get_audio_encoding_layout
         output_layout = get_audio_encoding_layout(fmt, rate, channels)
@@ -306,6 +303,10 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
         staged_path, staged_fd = _create_staged_file(parent, fmt, dir_fd=pinned_dir_fd)
         try:
             staged_created_info = os.fstat(staged_fd)
+            if pinned_dir_fd is not None and destination_info is not None:
+                kept_mode = stat.S_IMODE(destination_info.st_mode) & 0o777
+                if stat.S_IMODE(staged_created_info.st_mode) != kept_mode:
+                    os.fchmod(staged_fd, kept_mode)
         finally:
             os.close(staged_fd)
         if not stat.S_ISREG(staged_created_info.st_mode):
@@ -317,7 +318,10 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
                 or staged_encoded_info.st_size <= 0):
             raise ValueError('Mastering staged output changed during encoding.')
         report = get_mastering_report(staged_path, options, before, stderr, cancel_check)
-        staged_info = _fsync_staged_regular_file(staged_path, staged_created_info, dir_fd=pinned_dir_fd)
+        staged_info = _fsync_staged_regular_file(
+            staged_path, staged_created_info, dir_fd=pinned_dir_fd,
+            expected_sha256=report['sha256'], cancel_check=cancel_check,
+        )
         if (staged_info.st_size != staged_encoded_info.st_size
                 or staged_info.st_mtime_ns != staged_encoded_info.st_mtime_ns):
             raise ValueError('Mastering staged output changed during verification.')
