@@ -4798,6 +4798,7 @@
   , "test_ci_workflow_hygiene": [
     "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_apt_retry_loops_skip_sleeping_after_final_failed_attempt"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_colab_python_313_job_is_scheduled_non_blocking_and_sha_pinned"
+    , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_cron_validator_rejects_out_of_range_and_malformed_expressions"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_deptry_monthly_declares_timeouts_and_renders_unindented_issue_body"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_external_tts_and_sound_assets_path_filters_match_tracked_files"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_locale_sensitive_test_modules_pass_explicit_utf8_encoding"

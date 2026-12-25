@@ -42,6 +42,7 @@ permissions:
 jobs:
   unit:
     name: unit (${{ matrix.shard }})
+    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 50
     strategy:
@@ -248,6 +249,7 @@ jobs:
   # run here without the dependency install and report a stale index first.
   # Shard 1 still runs them inside the shared verifier; nothing moved out.
   derived-files:
+    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -285,7 +287,7 @@ jobs:
   # Stable job name: this is the one check that means "the whole suite passed".
   test:
     needs: [unit, derived-files, windows-portability]
-    if: always()
+    if: always() && !(github.event_name == 'schedule' && github.workflow == 'tests')
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
     defaults:
@@ -391,7 +393,7 @@ jobs:
           tests.test_script_preflight -v
 
   windows-owner:
-    if: ${{ !inputs.linux_only }}
+    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -508,7 +510,7 @@ jobs:
         run: python -m unittest tests.test_windows_owner_close_deadline -v
 
   windows-portability:
-    if: ${{ !inputs.linux_only }}
+    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:

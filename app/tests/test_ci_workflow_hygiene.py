@@ -23,6 +23,56 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 CRON_FIVE_FIELDS_RE = re.compile(r"^\S+\s+\S+\s+\S+\s+\S+\s+\S+$")
+CRON_FIELD_RANGES = (
+    (0, 59),  # minute
+    (0, 23),  # hour
+    (1, 31),  # day of month
+    (1, 12),  # month
+    (0, 7),   # day of week
+)
+OWN_SCHEDULE_GUARD = "!(github.event_name == 'schedule' && github.workflow == 'tests')"
+EXPECTED_COLAB_IF = (
+    "github.event_name == 'schedule' && github.workflow == 'tests'"
+    " && !inputs.linux_only && !inputs.python_version"
+)
+
+
+def _is_ascii_digits(token: str) -> bool:
+    return bool(token) and token.isascii() and token.isdigit()
+
+
+def _is_valid_cron_expression(expr: str) -> bool:
+    if not CRON_FIVE_FIELDS_RE.fullmatch(expr):
+        return False
+    for field, (low, high) in zip(expr.split(), CRON_FIELD_RANGES, strict=True):
+        for part in field.split(","):
+            if "/" in part:
+                base, step_raw = part.split("/", 1)
+                if not _is_ascii_digits(step_raw) or int(step_raw) <= 0:
+                    return False
+            else:
+                base = part
+            if base == "*":
+                continue
+            if "-" in base:
+                start_raw, end_raw = base.split("-", 1)
+                if not (_is_ascii_digits(start_raw) and _is_ascii_digits(end_raw)):
+                    return False
+                start, end = int(start_raw), int(end_raw)
+                if not (low <= start <= end <= high):
+                    return False
+            elif not _is_ascii_digits(base) or not (low <= int(base) <= high):
+                return False
+    return True
+
+
+def _strip_gha_expr_wrapper(expr: str) -> str:
+    stripped = expr.strip()
+    if stripped.startswith("${{") and stripped.endswith("}}"):
+        return stripped[3:-2].strip()
+    return stripped
+
+
 APT_RETRY_WORKFLOWS = (
     ("tests.yml", "unit", "Install system libraries (pydub)"),
     ("sound-assets.yml", "native", "Install FFmpeg on Linux"),
@@ -250,7 +300,8 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         self.assertTrue(schedules)
         for entry in schedules:
             self.assertIsInstance(entry, dict)
-            self.assertRegex(entry.get("cron", ""), CRON_FIVE_FIELDS_RE)
+            cron = entry.get("cron", "")
+            self.assertTrue(_is_valid_cron_expression(cron), f"invalid cron expression: {cron!r}")
 
         jobs = workflow["jobs"]
         self.assertIn("colab-python-313", jobs)
@@ -262,11 +313,22 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         self.assertNotIn("permissions", job)
         self.assertNotIn("continue-on-error", job)
 
-        condition = job.get("if", "")
-        self.assertIn("github.event_name == 'schedule'", condition)
-        self.assertIn("github.workflow == 'tests'", condition)
-        self.assertIn("!inputs.linux_only", condition)
-        self.assertIn("!inputs.python_version", condition)
+        self.assertEqual(EXPECTED_COLAB_IF, _strip_gha_expr_wrapper(job.get("if", "")))
+
+        expected_other_ifs = {
+            "unit": OWN_SCHEDULE_GUARD,
+            "derived-files": OWN_SCHEDULE_GUARD,
+            "test": f"always() && {OWN_SCHEDULE_GUARD}",
+            "windows-owner": f"!inputs.linux_only && {OWN_SCHEDULE_GUARD}",
+            "windows-portability": f"!inputs.linux_only && {OWN_SCHEDULE_GUARD}",
+        }
+        for other_name, expected_if in expected_other_ifs.items():
+            with self.subTest(other_job=other_name):
+                self.assertEqual(
+                    expected_if,
+                    _strip_gha_expr_wrapper(jobs[other_name].get("if", "")),
+                    f"{other_name} must skip tests.yml's own schedule without breaking callers",
+                )
 
         steps = job.get("steps") or []
         uses_steps = [step for step in steps if isinstance(step, dict) and "uses" in step]
@@ -300,7 +362,11 @@ class CiWorkflowHygieneTests(unittest.TestCase):
             self.assertEqual("3.13", (Path(tmp) / "colab-python-version").read_text(encoding="utf-8").strip())
 
         combined_runs = "\n".join(
-            step["run"] for step in steps if isinstance(step, dict) and isinstance(step.get("run"), str)
+            line
+            for step in steps
+            if isinstance(step, dict) and isinstance(step.get("run"), str)
+            for line in step["run"].splitlines()
+            if not line.lstrip().startswith("#")
         )
         self.assertIn("sys.version_info[:2] == (3, 13)", combined_runs)
         self.assertIn("'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu'", combined_runs)
@@ -351,6 +417,25 @@ class CiWorkflowHygieneTests(unittest.TestCase):
                         self.assertEqual(0, done.returncode, done.stderr)
                         checked += 1
         self.assertGreaterEqual(checked, 20)
+
+    def test_cron_validator_rejects_out_of_range_and_malformed_expressions(self):
+        for valid in ("37 7 * * 0", "0 8 * * 1-5", "*/15 0-23 1,15 1-12 0,6"):
+            with self.subTest(valid=valid):
+                self.assertTrue(_is_valid_cron_expression(valid))
+        for invalid in (
+            "99 99 * * *",
+            "60 7 * * 0",
+            "37 24 * * 0",
+            "37 7 0 * 0",
+            "37 7 * 13 0",
+            "37 7 * * 8",
+            "37 7 * * 0/0",
+            "37 7 5-2 * 0",
+            "37 7 * *",
+            "² 7 * * 0",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(_is_valid_cron_expression(invalid))
 
     def test_locale_sensitive_test_modules_pass_explicit_utf8_encoding(self):
         for path in LOCALE_SENSITIVE_TESTS:
