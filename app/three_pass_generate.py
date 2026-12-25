@@ -10,6 +10,7 @@ from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifes
 from script_recovery_guard import (RECOVERY_CAST_INVALIDATED_DETAIL, SCRIPT_PATH_NAME,
                                    is_script_recovery_cast_invalidated)
 import hashlib
+import functools
 import itertools
 import json
 import math
@@ -77,7 +78,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, get_book_spelled_rows,
                           matches_auto_quote_roles,
-                          get_range_reach, get_system_quote_analysis, is_apostrophe_shaped,
+                          get_marks_reading, get_range_reach, get_system_quote_analysis, is_apostrophe_shaped,
                           get_earlier_quote_analysis, is_same_quote_reading, is_segment_quality_accepted,
                           validate_segment_for_controls, is_turn_after_pause,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
@@ -93,6 +94,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           analyze_outer_quote_regions, split_outer_quote_regions,
                           QUOTE_MARKS, QUOTE_PRESEGMENTED, QUOTE_PRESEGMENTED_REPAIRED,
                           QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_FORCED)
+from quotation_style import get_book_style, is_book_style, QUOTATION_STYLE_KEY, respell_marks
 from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
@@ -385,7 +387,8 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
         delivery_direction=generation_settings.get("delivery_direction", "off"),
         bracket_roles=generation_settings.get("bracket_roles"),
-        model_system=is_model_system_allowed(generation_settings))
+        model_system=is_model_system_allowed(generation_settings),
+        quotation_style=generation_settings.get(QUOTATION_STYLE_KEY))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
         config, "pass1")
     params.instruct_system_prompt, params.instruct_user_prompt_template = resolve_three_pass_prompt(
@@ -1669,9 +1672,9 @@ def get_segment_analysis(chunk, params, analysis=None):
     if (roles and roles.get("angle", "narration") != "narration" and "<" in chunk
             and "html_lines" not in (analysis or {}) and not (analysis or {}).get("initial_depth")):
         return next(iter_chunk_quote_analyses([chunk], auto_quote_roles=get_segment_auto_quote_policy(params),
-                                              bracket_roles=roles))
-    return analysis or analyze_outer_quote_regions(
-        chunk, auto_quote_roles=get_segment_auto_quote_policy(params), earlier_reading=False)
+                                              bracket_roles=roles, style=params.quotation_style))
+    return analysis or next(iter_chunk_quote_analyses(
+        [chunk], auto_quote_roles=get_segment_auto_quote_policy(params), style=getattr(params, "quotation_style", None)))
 
 
 def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_analysis=None):
@@ -1685,8 +1688,8 @@ def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_anal
 def get_quote_gate_prompt(system_prompt, params, *, chunk=None, quote_analysis=None):
     """Append the run's quote-policy override to the active pass-1 prompt."""
     if chunk and get_segment_auto_quote_policy(params):
-        analysis = quote_analysis or analyze_outer_quote_regions(
-            chunk, auto_quote_roles=params.auto_quote_roles, earlier_reading=False)
+        analysis = quote_analysis or next(iter_chunk_quote_analyses(
+            [chunk], auto_quote_roles=params.auto_quote_roles, style=params.quotation_style))
         if analysis.get("auto_quote_spans"):
             return get_auto_segment_prompt(system_prompt)
     if params.quoted_must_be_spoken and params.unquoted_must_be_narrator:
@@ -1828,6 +1831,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
     the segment repair transform, the segment fidelity gate (optionally wrapped),
     and trigram-only near-miss capture. Callers build sys_prompt/user_prompt so
     the two paths can't diverge in how they invoke the gate (findings #10, #11)."""
+    marks, first_analysis = (quote_analysis or {}).get("marks"), quote_analysis
     if validate is None:
         validate = lambda entries: validate_segment_for_params(
             chunk, entries, params, quote_analysis=quote_analysis)
@@ -1860,6 +1864,19 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             return get_bounded_params(allowance)
 
     def repair(entries):
+        nonlocal chunk, quote_analysis
+        if not marks:
+            return repair_rows(entries)
+        chunk, rows, quote_analysis = get_marks_reading(chunk, entries, first_analysis)
+        if quote_analysis.get("wrong_speech_end"):
+            return {"entries": entries, "changes": []}  # Without its marks this reply would look like a right one.
+        repaired = repair_rows(rows)
+        repaired.setdefault("changes", []).extend(
+            {"entry_number": number, "code": "stripped_dialogue_delimiters"}
+            for number, (old, new) in enumerate(zip(entries, rows, strict=True), 1) if len(new["text"]) < len(old["text"].strip()))
+        return {**repaired, "entries": respell_marks(repaired["entries"], marks.text)}
+
+    def repair_rows(entries):
         repaired = repair_typed(entries)
         if get_segment_auto_quote_policy(params) is True:
             # Save the text of the book where the reply only types it another way (#3784).
@@ -1888,7 +1905,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             reading = get_system_quote_analysis(chunk, repaired["entries"], reading,
                                                 auto_quote_roles=policy)
         stripped = ()
-        if policy is True:
+        if policy is True and not marks:
             repaired["entries"], stripped = _strip_kept_speech_marks(chunk, repaired["entries"], reading)
             repaired.setdefault("changes", []).extend(
                 {"entry_number": number, "code": "stripped_dialogue_delimiters"} for number in sorted(stripped))
@@ -1996,6 +2013,27 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         near_miss_sink=near_miss_sink)
 
 
+def _reads_copy(step):
+    """Give `step` the copy of the chunk in the American style, if its analysis has one, and its rows the marks of the book."""
+    @functools.wraps(step)
+    def run_step(client, model_name, chunk, *args, params=None, quote_analysis=None, **options):
+        if params is None:
+            params = next(value for value in args if isinstance(value, LLMGenParams))
+        else:
+            options["params"] = params
+        quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
+        marks = quote_analysis.get("marks")
+        if marks is None or chunk == marks.copy:
+            return step(client, model_name, chunk, *args, quote_analysis=quote_analysis, **options)
+        rows = step(client, model_name, marks.copy, *args, quote_analysis=quote_analysis, **options)
+        near_misses = options.get("near_miss_sink")
+        if near_misses:
+            near_misses[:] = [(respell_marks(found, marks.text), quality) for found, quality in near_misses]
+        return respell_marks(rows, marks.text)
+    return run_step
+
+
+@_reads_copy
 def segment_chunk(client, model_name, chunk, params, max_retries=4,
                   near_miss_sink=None, failure_sink=None, attempt_sink=None,
                   quote_analysis=None, attempt_observer=None, piece_start=0):
@@ -2005,7 +2043,8 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     exhaustion."""
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
     sys_prompt, usr_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
-    user_prompt = get_segment_user_prompt(usr_template.format(chunk=chunk), quote_analysis)
+    marks = quote_analysis.get("marks")
+    user_prompt = get_segment_user_prompt(usr_template.format(chunk=marks.text if marks else chunk), quote_analysis)
     if params.segmentation == "lexical":
         quote_analysis = classify_lexical_quote_regions(chunk, quote_analysis)
     attempts = []
@@ -2160,10 +2199,11 @@ def get_step1_quote_decisions(chunks, controls, quote_analyses=None, *, count=No
         return controls.get(key) if isinstance(controls, Mapping) else getattr(controls, key)
 
     if quote_analyses is None:
+        # Only a saved run comes without its analyses, and one without a style is from before the styles.
+        bracket_roles, style = (controls.get(key) if isinstance(controls, Mapping) else getattr(controls, key, None)
+                                for key in ("bracket_roles", QUOTATION_STYLE_KEY))
         quote_analyses = iter_chunk_quote_analyses(
-            chunks, auto_quote_roles=get_segment_auto_quote_policy(controls),
-            bracket_roles=(controls.get("bracket_roles") if isinstance(controls, Mapping)
-                           else getattr(controls, "bracket_roles", None)))
+            chunks, auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=bracket_roles, style=style or "")
     pairs = itertools.islice(zip(chunks, quote_analyses), count)
     return [quote_regions_decision(
         read("segmentation"), chunk, analysis, read("quoted_must_be_spoken"), read("unquoted_must_be_narrator"),
@@ -2197,6 +2237,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                           *, title_context, auto_quote_roles):
     if mode == "llm":
         return None, None, "llm_mode"
+    if marks := analysis.get("marks"):
+        chunk = marks.copy  # The regions and the roles of the analysis are those of the copy.
     if mode != "quotes" and analysis.get("html_hints"):
         return None, None, "html_or_story"
     if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
@@ -2519,6 +2561,7 @@ def is_permanent_script_failure(attempts):
         for attempt in attempts)
 
 
+@_reads_copy
 def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
@@ -2591,8 +2634,13 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     pieces, blockers = [], []
     # Splitting cannot prove a reading the whole chunk could not vouch
     # for. Both halves still get their own model attempts.
+    # split_failed_chunk strips the separator and both outside edges.
+    # Anchor each half to its own edge, even for identical paragraphs.
+    starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
+    marks = quote_analysis.get("marks")
+    parts_marks = marks and [marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)]
     analyses = iter_chunk_quote_analyses(
-        parts, auto_quote_roles=get_segment_auto_quote_policy(params),
+        parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
         bracket_roles=getattr(params, "bracket_roles", None),
         initial_depth=quote_analysis.get("initial_depth", 0),
         initial_outer_opener=quote_analysis.get("initial_outer_opener"),
@@ -2600,9 +2648,6 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         unverified_parent=is_marks_split_unvouched(quote_analysis),
         previous_tail=quote_analysis.get("previous_quote_tail", ""),
         after_pause=is_turn_after_pause(quote_analysis))
-    # split_failed_chunk strips the separator and both outside edges.
-    # Anchor each half to its own edge, even for identical paragraphs.
-    starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
     for part, part_analysis, start in zip(parts, analyses, starts, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
@@ -3018,6 +3063,25 @@ def get_output_estimate_fields(count_unspaced_scripts, source_text):
     if count_unspaced_scripts and _UNSPACED_SCRIPT_CHARACTER.search(source_text):
         return {OUTPUT_ESTIMATE_KEY: UNSPACED_OUTPUT_ESTIMATE}
     return {}
+
+
+def get_run_quotation_style(source_text, plan, params, saved=None):
+    """-> the style in which a run reads the quotation marks of its book (`quotation_style.get_book_style`).
+
+    `saved` is the receipt spec or the checkpoint fingerprint of a run that has started. It names its style. Without one
+    the book keeps the reading that it had before there were styles, so a saved book never changes its voices.
+    """
+    if saved is None:
+        return get_book_style(source_text) if get_segment_auto_quote_policy(params, plan) is True else ""
+    style = saved.get(QUOTATION_STYLE_KEY, "")
+    if style and not is_book_style(style):
+        raise ValueError("Saved generation has an unknown quotation style.")
+    return style
+
+
+def get_quotation_style_fields(params):
+    """-> the field that a saved run records. A run from before there were styles has none, and gets none."""
+    return {QUOTATION_STYLE_KEY: params.quotation_style} if getattr(params, QUOTATION_STYLE_KEY, None) else {}
 
 
 def get_inert_parser_fields(saved, plan, params):
@@ -3440,7 +3504,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                 chunks = metrics['chunks']
                 current = list(iter_chunk_quote_analyses(
                     chunks, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
-                    bracket_roles=params.bracket_roles))
+                    bracket_roles=params.bracket_roles, style=params.quotation_style))
                 if not all(map(is_same_quote_reading, chunks, analyses, current)):
                     analyses, forecast = current, None
             return {
@@ -3752,7 +3816,7 @@ def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
     if analyses is None:
         analyses = iter_chunk_quote_analyses(
             chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
-            bracket_roles=params.bracket_roles)
+            bracket_roles=params.bracket_roles, style=params.quotation_style)
     for index, (chunk, analysis) in enumerate(zip(chunks, analyses, strict=True)):
         if check_source_cuts and records is not None:
             cut = get_admitted_segment_cut(
@@ -4062,7 +4126,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         compact_user_prompt_template=settings.get("compact_user_prompt_template"),
         reasoning_effort=settings.get("reasoning_effort"),
         reasoning_allowance=settings.get("reasoning_allowance", 0),
-        bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings))
+        bracket_roles=settings.get("bracket_roles"), model_system=is_model_system_allowed(settings),
+        quotation_style=settings.get(QUOTATION_STYLE_KEY))
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
     instruct_context_chars = settings.get("instruct_context_chars", 0)
@@ -4318,6 +4383,7 @@ def _validate_segment_with_context(chunk, entries, params, quote_analysis, befor
     return report
 
 
+@_reads_copy
 def segment_chunk_with_context(client, model_name, chunk, before, after, params,
                                max_retries=2, near_miss_sink=None,
                                quote_analysis=None, attempt_observer=None):
@@ -4327,9 +4393,8 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
     near-miss into near_miss_sink like the normal segment path. Returns
     [{type,text}] or []."""
     sys_prompt, _ = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
-    user_prompt = _get_rescue_user_prompt(chunk, before, after)
-
-    quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
+    marks = quote_analysis.get("marks")
+    user_prompt = _get_rescue_user_prompt(marks.text if marks else chunk, before, after)
 
     def validate(entries):
         # Fidelity gate PLUS a context-bleed guard: a target-correct output that
@@ -5095,7 +5160,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
     if run_spec_receipt:
         count_unspaced_scripts = get_layout_output_estimate(run_spec_receipt["spec"])
-    plan = get_context_cut_plan(plan, chunk_size, params)
+    plan, saved = get_context_cut_plan(plan, chunk_size, params), None
     if plan is None:
         if output_path and get_segment_auto_quote_policy(params):
             try:
@@ -5108,7 +5173,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             fresh_native = get_fresh_native_cut_plan(chunk_size, params)
             if fresh_native and output_path:
                 try:
-                    plan, _, _ = get_output_source_cut_plan(output_path, source_text, fresh_native)
+                    plan, saved, _ = get_output_source_cut_plan(output_path, source_text, fresh_native)
                 except (OSError, ValueError):
                     plan = fresh_native
             elif fresh_native:
@@ -5118,7 +5183,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
         # Auto's parse gate would now decide quotes differently from admission.
         raise RuntimeError('The quote-role parser changed after admission; saved progress was preserved.')
-    params = copy_run_params(params, auto_quote_roles=(
+    if run_spec_receipt:
+        style = get_run_quotation_style(source_text, plan, params, run_spec_receipt["spec"])
+    elif saved is not None or params.quotation_style is None:
+        style = get_run_quotation_style(source_text, plan, params, saved and saved["fingerprint"])
+    else:
+        style = params.quotation_style
+    params = copy_run_params(params, quotation_style=style, auto_quote_roles=(
         get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles))
     if getattr(params, "cast_aliases", False):
         params = copy_run_params(params, cast_alias_groups=(cast or {}).get("alias_groups"))
@@ -5156,7 +5227,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
     quote_analyses = list(iter_chunk_quote_analyses(
-        chunks, auto_quote_roles=get_segment_auto_quote_policy(params), bracket_roles=params.bracket_roles))
+        chunks, auto_quote_roles=get_segment_auto_quote_policy(params), bracket_roles=params.bracket_roles,
+        style=params.quotation_style))
     # The quotes Auto's parse gate left to the Step 1 model (#2625), for the manifest.
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
@@ -5178,6 +5250,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
         native.update(get_saved_plan_fields(plan, params=params))
         native.update(get_output_estimate_fields(count_unspaced_scripts, source_text))
+        native.update(get_quotation_style_fields(params))
         return native
 
     if run_spec_receipt is not None:
@@ -7283,6 +7356,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 relocate = saved_plan
             count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     params.auto_quote_roles = get_auto_quote_policy(relocate)
+    try:
+        params.quotation_style = get_run_quotation_style(
+            book, relocate, params, admitted_receipt['spec'] if admitted_receipt else saved_checkpoint and saved_checkpoint['fingerprint'])
+    except ValueError as error:
+        raise RunRefusal("saved_layout_unreadable",
+                         f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
         **({"relocate_source_cuts": relocate, "count_unspaced_scripts": count_unspaced}
