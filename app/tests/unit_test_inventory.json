@@ -8567,7 +8567,8 @@
     , "tests.test_epub_readaloud_conformance.R6CoverageTests.test_repeated_paragraphs_structural_identity"
   ]
   , "test_epub_readaloud_dos_properties": [
-    "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_internal_entity_never_expands_in_get_xhtml_segments"
+    "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_exceeds_expansion_ratio_matches_exact_fraction_without_overflow"
+    , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_internal_entity_never_expands_in_get_xhtml_segments"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_nested_entity_chains_are_always_rejected"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_stream_retained_member_enforces_byte_budget"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_svg_has_text_respects_max_bytes_boundary"
@@ -8593,6 +8594,16 @@
     , "tests.test_epub_readaloud_dos_safety.RetainedLimitsAndZipBombTests.test_svg_spine_item_over_limit_fails_closed_in_build"
     , "tests.test_epub_readaloud_dos_safety.RetainedLimitsAndZipBombTests.test_validate_epub_readaloud_rejects_zip_bomb_symlink_and_entity_bomb_smil"
     , "tests.test_epub_readaloud_dos_safety.RetainedLimitsAndZipBombTests.test_xhtml_book_caps_css_skips_remote_css_and_non_html_spine"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_archive_limit_member_limit_and_preflight_audio_distinction"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_attlist_entity_and_fixed_quadratic_expansion_rejected_everywhere"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_attlist_literal_default_bombs_and_unicode_prefixes_rejected"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_benign_and_commented_attlist_declarations_accepted"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_build_epub_readaloud_enforces_cumulative_stream_budget"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_corrupt_zstandard_and_extra_zip_errors_translated_to_bad_zip"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_ratio_checks_reject_non_finite_limits_and_huge_sizes_without_overflow"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_svg_skipped_entity_and_entity_count_value_boundaries"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_xhtml_book_respects_retained_xml_limit_and_skips_scheme_only_css"
+    , "tests.test_epub_readaloud_dos_safety.Round2PrecheckSecurityAndMutationTests.test_zip_entry_encrypted_directory_payload_preopen_and_nonseekable_guards"
   ]
   , "test_epub_readaloud_multibody": [
     "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_a_chunk_across_bodies_refuses_rather_than_wrapping_html"

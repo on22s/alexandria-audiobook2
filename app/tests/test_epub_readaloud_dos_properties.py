@@ -3,6 +3,7 @@
 Kept in a separate module so test_epub_readaloud_dos_safety.py stays bare-Python CI safe.
 Synthetic inputs only.
 """
+from fractions import Fraction
 import io
 import unittest
 import zipfile
@@ -118,6 +119,31 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         if size <= budget:
             with zipfile.ZipFile(io.BytesIO(out_buf.getvalue())) as check:
                 self.assertEqual(payload, check.read("OEBPS/asset.bin"))
+
+    @given(
+        expanded=st.one_of(
+            st.integers(min_value=0, max_value=10**9),
+            st.integers(min_value=10**305, max_value=10**320),
+        ),
+        compressed=st.one_of(
+            st.integers(min_value=0, max_value=10**9),
+            st.integers(min_value=10**305, max_value=10**320),
+        ),
+        max_ratio=st.one_of(
+            st.integers(min_value=1, max_value=10**6),
+            st.floats(min_value=1e-6, max_value=1e308, allow_nan=False, allow_infinity=False),
+        ),
+    )
+    @example(expanded=10**310, compressed=10, max_ratio=1000)
+    @example(expanded=10**310, compressed=10, max_ratio=1000.0)
+    @example(expanded=10**400, compressed=100, max_ratio=1e308)
+    @example(expanded=100, compressed=10**310, max_ratio=10.5)
+    def test_exceeds_expansion_ratio_matches_exact_fraction_without_overflow(
+        self, expanded, compressed, max_ratio
+    ):
+        """_exceeds_expansion_ratio matches exact rational math for arbitrarily large sizes."""
+        expected = Fraction(expanded, max(1, compressed)) > Fraction(max_ratio)
+        self.assertEqual(expected, er._exceeds_expansion_ratio(expanded, compressed, max_ratio))
 
 
 if __name__ == "__main__":
