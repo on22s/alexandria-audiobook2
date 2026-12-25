@@ -13816,7 +13816,9 @@
     "tests.test_lora_test_pending_js.LoraTestPendingJsTests.test_pending_failure_retry_and_success"
   ]
   , "test_lora_training_benchmark": [
-    "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_execute_fixture_rejects_changed_audio_before_training"
+    "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_execute_fixture_decodes_utf8_and_invalid_bytes_under_non_utf8_locale"
+    , "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_execute_fixture_passes_utf8_replace_encoding_to_subprocess"
+    , "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_execute_fixture_rejects_changed_audio_before_training"
     , "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_execute_fixture_verifies_produced_adapter_and_reports_metrics"
     , "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_existing_output_symlink_cannot_redirect_training_outside_root"
     , "tests.test_lora_training_benchmark.LoraTrainingBenchmarkTests.test_fixture_id_cannot_delete_outside_output_root"
@@ -25431,6 +25433,12 @@
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_split_heading_drops_facts_that_describe_the_whole_entry"
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_titled_heading_rule"
   ]
+  , "test_train_lora_subprocess_encoding": [
+    "tests.test_train_lora_subprocess_encoding.TrainLoraSubprocessEncodingTests.test_get_code_lineage_decodes_utf8_and_invalid_bytes_under_non_utf8_locale"
+    , "tests.test_train_lora_subprocess_encoding.TrainLoraSubprocessEncodingTests.test_get_code_lineage_passes_utf8_replace_encoding_to_both_git_calls"
+    , "tests.test_train_lora_subprocess_encoding.TrainLoraSubprocessEncodingTests.test_get_training_audio_duration_decodes_utf8_and_invalid_bytes_under_non_utf8_locale"
+    , "tests.test_train_lora_subprocess_encoding.TrainLoraSubprocessEncodingTests.test_get_training_audio_duration_passes_utf8_replace_encoding_to_ffprobe"
+  ]
   , "test_train_split": [
     "tests.test_train_split.LibraryContaminationTest.test_the_contamination_signature_is_detectable"
     , "tests.test_train_split.LibraryContaminationTest.test_unreadable_metadata_is_not_counted_either_way"
@@ -27530,6 +27538,8 @@
     "tests.test_voice_reference.ConfiguredReferenceWorkerTests.test_actual_ranking_uses_runtime_voice_lab_python_and_preserves_config"
     , "tests.test_voice_reference.ConfiguredReferenceWorkerTests.test_malformed_runtime_voice_lab_config_declines_with_diagnostic"
     , "tests.test_voice_reference.ConfiguredReferenceWorkerTests.test_missing_or_failed_configured_worker_keeps_no_opinion_behavior"
+    , "tests.test_voice_reference.ConfiguredReferenceWorkerTests.test_speaker_similarities_decodes_utf8_and_invalid_bytes_under_non_utf8_locale"
+    , "tests.test_voice_reference.ConfiguredReferenceWorkerTests.test_speaker_similarities_passes_utf8_replace_encoding_to_subprocess"
     , "tests.test_voice_reference.EffectiveReferenceSampleTests.test_capped_sample_requires_three_clips_before_similarity_or_recommendation"
     , "tests.test_voice_reference.MedoidSelectionTest.test_a_clean_dataset_yields_a_high_score"
     , "tests.test_voice_reference.MedoidSelectionTest.test_a_truncated_result_is_refused"

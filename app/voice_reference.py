@@ -198,7 +198,8 @@ def _speaker_similarities(pairs, timeout=600, *, dataset_root=None):
         try:
             out = subprocess.run(
                 [python_bin, script], input=json.dumps(resolved_pairs),
-                capture_output=True, text=True, timeout=remaining, cwd=APP)
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=remaining, cwd=APP)
         except (subprocess.SubprocessError, OSError):
             return None
         if out.returncode != 0:
