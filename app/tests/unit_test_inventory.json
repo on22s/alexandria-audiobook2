@@ -8762,6 +8762,10 @@
   , "test_expected_prosody_fusion": [
     "tests.test_expected_prosody_fusion.ExpectedProsodyFusionTests.test_chinese_templates_keep_canonical_directions"
     , "tests.test_expected_prosody_fusion.ExpectedProsodyFusionTests.test_japanese_accent_templates_place_the_fall_after_the_nucleus"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_consonant_onset_n_is_not_counted_as_a_mora"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_describe_reports_single_phrase_for_onset_n_word"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_mora_counts_and_accents_ignore_all_onset_consonants"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_moraic_nasals_devoiced_vowels_geminates_and_controls_are_counted"
   ]
   , "test_experiment_audio_cleanup": [
     "tests.test_experiment_audio_cleanup.ExperimentAudioCleanupTests.test_dataset_consistency_cleanup_on_success_missing_metadata_metric_error_and_exception"
