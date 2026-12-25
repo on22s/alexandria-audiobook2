@@ -22,7 +22,7 @@ class PersistenceTests(unittest.TestCase):
                     state=json.loads((work/'state.json').read_text());state['samples'][1]['status']=status;(work/'state.json').write_text(json.dumps(state))
                     prior=output/'voice';prior.mkdir(parents=True);(prior/'prior.txt').write_text('prior complete dataset')
                     app=FastAPI();app.include_router(db.router)
-                    with patch.object(db,'DATASET_BUILDER_DIR',str(builder)),patch.object(db,'LORA_DATASETS_DIR',str(output)),patch.object(db,'process_state',{'dataset_builder':{'running':False}}),TestClient(app) as client:
+                    with patch.object(db,'DATASET_BUILDER_DIR',str(builder)),patch.object(db,'LORA_DATASETS_DIR',str(output)),patch.object(db,'process_state',{'dataset_builder':{'running':False}}),patch.object(core,'DATA_DIR',tmp),TestClient(app) as client:
                         response=client.post('/api/dataset_builder/save',json={'name':'voice','ref_index':index})
                     self.assertEqual(400,response.status_code,response.text);self.assertIn('reference',response.json()['detail'].lower())
                     self.assertEqual(['prior.txt'],[p.name for p in prior.iterdir()]);self.assertEqual('prior complete dataset',(prior/'prior.txt').read_text())
@@ -31,7 +31,7 @@ class PersistenceTests(unittest.TestCase):
                 builder,work,output=builder_tests.DatasetReferenceIndexTests()._prepare(Path(tmp));app=FastAPI();app.include_router(db.router)
                 payload={'name':'voice'}
                 if index is not None: payload['ref_index']=index
-                with patch.object(db,'DATASET_BUILDER_DIR',str(builder)),patch.object(db,'LORA_DATASETS_DIR',str(output)),patch.object(db,'process_state',{'dataset_builder':{'running':False}}),TestClient(app) as client:
+                with patch.object(db,'DATASET_BUILDER_DIR',str(builder)),patch.object(db,'LORA_DATASETS_DIR',str(output)),patch.object(db,'process_state',{'dataset_builder':{'running':False}}),patch.object(core,'DATA_DIR',tmp),TestClient(app) as client:
                     response=client.post('/api/dataset_builder/save',json=payload)
                 self.assertEqual(200,response.status_code,response.text)
                 self.assertEqual((work/f'sample_{(index or 0):03d}.wav').read_bytes(),(output/'voice/ref.wav').read_bytes())

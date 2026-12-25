@@ -95,6 +95,9 @@ class GpuGuardTest(unittest.TestCase):
 
     def test_api_claim_holds_queue_lock_until_task_finishes(self):
         import core
+        data_dir_patch = patch.object(core, 'DATA_DIR', self.tmp.name)
+        data_dir_patch.start()
+        self.addCleanup(data_dir_patch.stop)
         key = '_test_api_gpu_lease'
         core.process_state[key] = {'running': False, 'logs': []}
         core.GPU_TASKS.add(key)
@@ -113,6 +116,9 @@ class GpuGuardTest(unittest.TestCase):
 
     def test_failed_worker_start_releases_claim_immediately(self):
         import core
+        data_dir_patch = patch.object(core, 'DATA_DIR', self.tmp.name)
+        data_dir_patch.start()
+        self.addCleanup(data_dir_patch.stop)
         key = '_test_failed_gpu_worker_start'
         core.process_state[key] = {'running': False, 'logs': []}
         core.GPU_TASKS.add(key)
@@ -128,6 +134,9 @@ class GpuGuardTest(unittest.TestCase):
 
     def test_api_claim_refuses_a_queued_job_without_reserving_task(self):
         import core
+        data_dir_patch = patch.object(core, 'DATA_DIR', self.tmp.name)
+        data_dir_patch.start()
+        self.addCleanup(data_dir_patch.stop)
         self._hold()
         key = '_test_api_gpu_collision'
         core.process_state[key] = {'running': False, 'logs': []}

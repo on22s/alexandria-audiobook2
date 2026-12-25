@@ -237,6 +237,12 @@
     return document.getElementById(channel.statusId);
   }
 
+  // For css/pixel-art.css: no picture beside a build that stopped without a result.
+  function markBuild(channel, state) {
+    var el = statusEl(channel);
+    if (el && el.dataset) { el.dataset.build = state; }
+  }
+
   function setBusy(channel, busy) {
     channel.busy = busy;
     if (!busy) { channel.pollingPaused = false; }
@@ -244,6 +250,7 @@
     if (buildBtn) { buildBtn.disabled = busy; }
     var cancelBtn = channel.cancelId ? document.getElementById(channel.cancelId) : null;
     if (cancelBtn) { cancelBtn.style.display = busy ? '' : 'none'; }
+    markBuild(channel, busy ? 'running' : 'stopped');
   }
 
   function isCurrent(channel, taskId) {
@@ -300,6 +307,7 @@
         setBusy(channel, false);
         if (result.status === 'done') {
           statusEl(channel).textContent = channel.doneMessage();
+          markBuild(channel, 'done');
           if (channel.downloadUrl) {
             var anchor = document.createElement('a');
             anchor.href = channel.downloadUrl;
@@ -434,6 +442,7 @@
       // Clears channel.busy too: the fenced old callbacks can no longer
       // run their own setBusy(false), so admission would stay stuck (#1808).
       setBusy(channel, false);
+      markBuild(channel, 'idle');
     });
   }
 

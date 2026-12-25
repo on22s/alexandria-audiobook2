@@ -2,6 +2,7 @@
 import copy
 import contextlib
 from peft import LoraConfig  # Load real CPU configuration support before scoped torch providers.
+import scipy.signal  # noqa: F401 - librosa loads it late, and it reads torch.Tensor.
 from tests.test_support import apply_test_module_providers, write_test_adapter
 import io
 import json

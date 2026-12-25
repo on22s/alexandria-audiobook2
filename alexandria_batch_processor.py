@@ -21,12 +21,13 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from alexandria_run_manifest import get_unfinished_work_lines, sync_run_directory
+from alexandria_run_manifest import get_unfinished_work_lines, list_unfinished_work, sync_run_directory
 from alexandria_zip_publication import (ensure_zip_output_ready, ensure_zip_family_readable, ensure_zip_archive_readable,
                                         ZipPublicationError)
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
 from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
+from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR, validate_preparer_numeric_settings
 from review_startup import WORKER_STDIO_ENCODING, ensure_stdout_prints_all_text, worker_environment
 from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
 
@@ -411,16 +412,50 @@ def ensure_completed_volume_receipt(audio_file, output_name, previous_volumes,
             return volumes
         return []
 
+# A worker is stopped only after this long without any output. A run with progress has no time limit (#3944).
+# The longest silence of a healthy worker is about one hour (guessed for a slow computer). It comes from a step
+# that reports only every few minutes of audio, the start of a large model or the decoding of a day of audio.
+WORKER_SILENCE_LIMIT_SECONDS = 3 * 3600
+WATCHDOG_INTERVAL_SECONDS = 60
+# On a pipe, Python holds back what print() writes, and a model download shows nothing at all until it ends.
+WORKER_PROGRESS_ENVIRONMENT = {"PYTHONUNBUFFERED": "1", "TQDM_POSITION": "-1", "TQDM_MININTERVAL": "30"}
+
+
+class WorkerOutput:
+    """The lines of a worker. pieces and waiting tell the watchdog whether the worker is silent."""
+
+    def __init__(self, stream):
+        self.stream, self.pieces, self.waiting = stream, 0, True
+
+    def _handle(self, line):
+        self.waiting = False  # A terminal can hold print() for hours. Then the worker waits for us.
+        yield line
+        self.waiting = True
+
+    def __iter__(self):
+        line = []
+        while piece := self.stream.read(1):  # Not a whole line: progress bars and dots have no line end.
+            self.pieces += 1
+            if piece == "\n":
+                yield from self._handle("".join(line))
+                line = []
+            else:
+                line.append(piece)
+        if line:
+            yield from self._handle("".join(line))
+
+
 class BatchProcessor:
     SUPPORTED_FORMATS = {'.wav', '.mp3', '.m4a', '.m4b', '.flac', '.ogg'}
 
     def __init__(self, model_path, chunk_size=10.0, language="en", force=False,
                  fallback_model=None, source_folder=None, source_path=None,
                  source_threshold=0.65, keep_unaligned=False, allow_no_source=False,
-                 skip_disk_check=False):
+                 skip_disk_check=False, min_snr=None):
         self.model_path = model_path
         self.fallback_model = fallback_model
         self.chunk_size = chunk_size
+        self.min_snr = min_snr  # None: the Preparer decides, because unfinished work goes on with its own limit.
         self.language = language
         self.force = force  # If True, reprocess even if output exists
         # Source-guided mode is per-file: each audio file looks up a matching
@@ -686,6 +721,8 @@ class BatchProcessor:
         ]
         if self.fallback_model:
             cmd.extend(["--fallback-model", self.fallback_model])
+        if self.min_snr is not None:
+            cmd.extend(["--min-snr", str(self.min_snr)])
         # The Preparer goes on with this book's unfinished work, and moves other work aside (#3901).
         if self.force:
             cmd.append("--force")
@@ -742,7 +779,7 @@ class BatchProcessor:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,  # Merge stderr into stdout for ordering
                 # The preparer writes what this reads. ffmpeg, which it starts, writes UTF-8 too.
-                env=worker_environment(None),
+                env={**worker_environment(None), **WORKER_PROGRESS_ENVIRONMENT},
                 encoding=WORKER_STDIO_ENCODING,
                 errors="replace",
                 bufsize=1,  # Line-buffered
@@ -752,27 +789,29 @@ class BatchProcessor:
             if os.name == "posix":
                 process._alexandria_pgid = process.pid
 
-            # Stream output line by line in real-time. `for line in process.stdout`
-            # blocks on readline, so an inline deadline check can't fire while the
-            # child hangs silently (no output). Use a watchdog thread that kills
-            # the process at the deadline regardless of whether it's emitting.
-            timeout_secs = 3600 * 24  # 24 hour hard cap
-            deadline = time.monotonic() + timeout_secs
+            # Stream output line by line in real-time. The read blocks while the child
+            # is silent, so an inline check can't fire. Use a watchdog thread. It counts
+            # its own waits: on Windows the clock goes on while the computer sleeps.
+            output = WorkerOutput(process.stdout)
             timed_out = threading.Event()
 
             def _watchdog():
-                while not watchdog_stop.is_set() and process.poll() is None:
-                    if time.monotonic() > deadline:
+                seen = silent_secs = 0
+                while not watchdog_stop.wait(WATCHDOG_INTERVAL_SECONDS):
+                    if output.pieces != seen or not output.waiting:
+                        seen, silent_secs = output.pieces, 0
+                        continue
+                    silent_secs += WATCHDOG_INTERVAL_SECONDS
+                    if silent_secs >= WORKER_SILENCE_LIMIT_SECONDS:
                         timed_out.set()
                         stop_worker()
                         return
-                    watchdog_stop.wait(5)
 
             watchdog = threading.Thread(target=_watchdog, daemon=True)
             watchdog.start()
 
-            for line in process.stdout:
-                line = line.rstrip()
+            for line in output:
+                line = line.replace("\x1b[A", "").rstrip()  # A progress bar would move the cursor up.
                 if line:
                     print(line, flush=True)  # Real-time display
                     staged = re.search(r"Volume \d+ staged:.*\(staged_bytes=(\d+)\)", line)
@@ -796,7 +835,7 @@ class BatchProcessor:
 
             process.wait()
             if timed_out.is_set():
-                raise subprocess.TimeoutExpired(cmd, timeout_secs)
+                raise subprocess.TimeoutExpired(cmd, WORKER_SILENCE_LIMIT_SECONDS)
             returncode = process.returncode
 
             logger.info("─" * 70 + " [subprocess output ends]")
@@ -859,12 +898,25 @@ class BatchProcessor:
             self.total_time += elapsed_secs
 
         except subprocess.TimeoutExpired:
-            logger.error(f"✗ TIMEOUT: {Path(audio_file).name} exceeded 24 hours")
+            reason = f"Stopped because it printed nothing for {WORKER_SILENCE_LIMIT_SECONDS // 3600} hours. "
+            # A worker that hangs at once has not moved the work of other books aside, and not looked for its own.
+            work = next((work for work in list_unfinished_work("dataset_temp")
+                         if work.is_from({"audio": source_identity})), None)
+            if work is not None:
+                reason += f"The finished work is kept in {work.path}. "
+                if work.path.name == "dataset_temp":
+                    reason += ("If another book runs after this one, a folder dataset_temp_kept_... beside it has the "
+                               "work. ")
+                reason += "To go on with it, run the same command again, without --force."
+            else:
+                reason += ("It had not finished a step that can be kept, for example the transcription. "
+                           "To try again, run the same command again.")
+            logger.error(f"✗ TIMEOUT: {Path(audio_file).name}: {reason}")
             if process:
                 stop_worker()
             self.results["failed"].append({
                 "file": audio_file,
-                "reason": "Timeout (>24 hours)"
+                "reason": reason
             })
         except KeyboardInterrupt:
             logger.warning(f"⚠ INTERRUPTED: User cancelled processing of {Path(audio_file).name}")
@@ -1073,6 +1125,13 @@ def main():
         help="Target chunk size in seconds (default: 10.0)"
     )
     parser.add_argument(
+        "--min-snr",
+        type=int,
+        help="Minimum signal-to-noise ratio in dB for a chunk to be kept "
+             f"(default: {DEFAULT_MIN_SNR}; unfinished work that began with {OLD_DEFAULT_MIN_SNR}, "
+             "the default before, goes on with it)"
+    )
+    parser.add_argument(
         "--lang",
         default="en",
         help="Language code (default: en)"
@@ -1156,6 +1215,10 @@ def main():
         parser.error("--chunk-size must be a finite positive number")
     if not math.isfinite(args.source_threshold) or not 0 <= args.source_threshold <= 1:
         parser.error("--source-threshold must be a finite number between 0 and 1")
+    try:
+        validate_preparer_numeric_settings({"min_snr": args.min_snr})
+    except ValueError as error:
+        parser.error(str(error))
 
     processor = BatchProcessor(
         model_path=args.model,
@@ -1169,6 +1232,7 @@ def main():
         keep_unaligned=args.keep_unaligned,
         allow_no_source=args.allow_no_source,
         skip_disk_check=args.skip_disk_check,
+        min_snr=args.min_snr,
     )
 
     try:

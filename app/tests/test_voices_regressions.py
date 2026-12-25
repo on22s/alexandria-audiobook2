@@ -78,17 +78,21 @@ class VoicesTests(unittest.TestCase):
             config_path = os.path.join(tmp, "voice_config.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
-                 patch.object(voices_module, "check_global_gpu_lock"), \
-                 patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                 patch.object(voices_module, "run_process"):
-                result = asyncio.run(voices_module.recover_persona(tasks, voices_module.PersonaRecoveryRequest(
-                    speaker="Hero", resume=True,
-                    persona_json='{"description":"steady", "ref_text":"I am ready."}')))
-            self.assertEqual("resuming", result["status"])
-            self.assertEqual(1, len(tasks.tasks))
-            self.assertIn("--recovered-speaker", tasks.tasks[0].args[2].args[0])
+            try:
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
+                     patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
+                     patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
+                     patch.object(voices_module, "run_process"):
+                    result = asyncio.run(voices_module.recover_persona(tasks, voices_module.PersonaRecoveryRequest(
+                        speaker="Hero", resume=True,
+                        persona_json='{"description":"steady", "ref_text":"I am ready."}')))
+                self.assertEqual("resuming", result["status"])
+                self.assertEqual(1, len(tasks.tasks))
+                self.assertIn("--recovered-speaker", tasks.tasks[0].args[2].args[0])
+            finally:
+                core_module.release_pending_task_claims()
 
     def test_dynamic_narrator_strategy_resolves_focus_voice(self):
         narrator = {"type": "custom", "voice": "Ryan", "narrator_strategy": "focus"}
@@ -129,7 +133,6 @@ class VoicesTests(unittest.TestCase):
             "NARRATOR", config, {"narrator_gender": "female"})
         self.assertEqual("Serena", resolved["NARRATOR"]["voice"])
 
-
     def test_empty_version_config_inherits_voice_without_nested_version_bookkeeping(self):
         for base in [{"type": "custom", "voice": "Serena", "seed": "42"},
                      {"type": "clone", "ref_audio": "reference.wav", "ref_text": "Words"}]:
@@ -151,6 +154,86 @@ class VoicesTests(unittest.TestCase):
                 self.assertEqual(current["versions"]["old"], saved["versions"]["old"])
                 self.assertEqual(current["active_version"], saved["active_version"])
                 self.assertEqual(base["type"], saved["type"])
+
+    def test_saved_version_does_not_override_card_alias_with_null_or_copy_alias(self):
+        """A saved version never wipes a later alias with alias_of=None and save_voice_version omits alias (#3701)."""
+        ben = {
+            "type": "custom", "voice": "Eric", "alias_of": "ANNA",
+            "versions": {"v1": {"type": "custom", "voice": "Eric", "alias_of": None}},
+            "version_timeline": [{"from_index": 3, "version_id": "v1"}],
+        }
+        anna = {"type": "custom", "voice": "Ryan"}
+        voices = {"BEN": ben, "ANNA": anna}
+        # Lines 0..2 and line 3+ (with version v1) all resolve through BEN's alias to ANNA.
+        for chunk_index in (0, 3):
+            effective = tts_module.voice_config_for_chunk(voices, "BEN", chunk_index)
+            resolved = tts_module.get_resolved_speaker("BEN", effective)
+            self.assertEqual("ANNA", resolved, chunk_index)
+            self.assertEqual("Ryan", effective[resolved]["voice"], chunk_index)
+        # Explicit non-empty version alias and explicit empty-string alias clear both stay supported.
+        explicit = {"type": "custom", "voice": "Eric", "versions": {"v1": {"type": "custom", "alias_of": "ANNA"}}}
+        self.assertEqual("ANNA", tts_module.get_voice_config_for_version(explicit, "v1").get("alias_of"))
+        cleared = {"type": "custom", "voice": "Eric", "alias_of": "ANNA",
+                   "versions": {"v1": {"type": "custom", "voice": "Dylan", "alias_of": ""}}}
+        self.assertEqual("", tts_module.get_voice_config_for_version(cleared, "v1").get("alias_of"))
+        # A card from an old release has its link in `alias`. An empty text ends it, also beside a null.
+        old = {"type": "custom", "voice": "Eric", "alias": "ANNA", "versions": {
+            "ended": {"type": "custom", "alias_of": "", "alias": None}, "kept": {"type": "custom", "alias": None}}}
+        self.assertIsNone(tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "ended")))
+        self.assertEqual("ANNA", tts_module.get_voice_alias(tts_module.get_voice_config_for_version(old, "kept")))
+        # Saving a version from a card with alias_of=None or alias_of='ANNA' never copies alias_of into the version.
+        for link in ({"alias_of": None}, {"alias_of": "ANNA"}, {"alias": "ANNA"}):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp:
+                script_path = os.path.join(tmp, "script.json")
+                voice_path = os.path.join(tmp, "voices.json")
+                Path(script_path).write_text(json.dumps([{"speaker": "BEN"}, {"speaker": "ANNA"}]))
+                Path(voice_path).write_text(json.dumps({
+                    "BEN": {"type": "custom", "voice": "Eric", **link},
+                    "ANNA": anna,
+                }))
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+                    result = asyncio.run(voices_module.save_voice_version(
+                        "BEN", voices_module.VoiceVersionRequest(version_id="v1", age_group="adult")))
+                self.assertNotIn("alias_of", result["versions"]["v1"])
+                self.assertNotIn("alias", result["versions"]["v1"])
+
+    def test_narrator_strategy_on_title_case_survives_uppercase_card(self):
+        """A strategy saved on Narrator still runs after NARRATOR gets its own card (#3843)."""
+        narrator = {
+            "type": "custom", "voice": "Aiden", "narrator_strategy": "gender",
+            "versions": {
+                "f": {"type": "custom", "voice": "Serena", "gender": "female"},
+                "m": {"type": "custom", "voice": "Dylan", "gender": "male"},
+            },
+        }
+        own = {"type": "custom", "voice": "Ryan"}
+        for card in (own, {**own, "narrator_strategy": "global"}, {**own, "narrator_strategy": ""}):
+            config = {"NARRATOR": card, "Narrator": narrator, "narrator": {"type": "custom", "voice": "Eric"}}
+            self.assertEqual("Narrator", tts_module.get_configured_narrator_spelling(config))
+            # The strategy is for Narrator. Another spelling with its own card keeps its own voice.
+            for speaker, voice in (("Narrator", "Serena"), ("NARRATOR", "Ryan"), ("narrator", "Eric")):
+                resolved = tts_module.resolve_narrator_voice_config(speaker, config, {"narrator_gender": "female"})
+                self.assertEqual((voice, "Ryan"), (resolved[speaker]["voice"], resolved["NARRATOR"]["voice"]), speaker)
+                row = {"speaker": speaker, "narrator_gender": "female"}
+                name, rendered, _ = tts_module.get_chunk_render_voice_selection(config, speaker, row, 0)
+                self.assertEqual(voice, rendered[name]["voice"], speaker)
+        alone = tts_module.resolve_narrator_voice_config("NARRATOR", {"Narrator": narrator}, {"narrator_gender": "male"})
+        self.assertEqual("Dylan", alone["NARRATOR"]["voice"])
+        selection = tts_module.get_row_narrator_selection(config, {"narrator_gender": "male"}, 0)
+        self.assertIsNotNone(selection)
+        self.assertEqual("Dylan", selection[1]["voice"])
+        # Guards: NARRATOR still wins when both hold a strategy, when NARRATOR holds an alias, or when malformed.
+        both = {"NARRATOR": {"type": "custom", "voice": "Ryan", "narrator_strategy": "focus"},
+                "Narrator": narrator, "HERO": {"type": "custom", "voice": "Eric"}}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(both))
+        self.assertEqual("Eric", tts_module.resolve_narrator_voice_config(
+            "NARRATOR", both, {"focus_speaker": "HERO", "narrator_gender": "female"})["NARRATOR"]["voice"])
+        aliased = {"NARRATOR": {"alias_of": "HERO"}, "Narrator": narrator, "HERO": {"type": "custom", "voice": "Eric"}}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(aliased))
+        malformed = {"NARRATOR": "broken", "Narrator": narrator}
+        self.assertEqual("NARRATOR", tts_module.get_configured_narrator_spelling(malformed))
+        self.assertIs(malformed, tts_module.resolve_narrator_voice_config("Narrator", malformed, {"narrator_gender": "female"}))
 
     def test_voice_versions_and_candidates_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,19 +302,23 @@ class VoicesTests(unittest.TestCase):
             script_path = os.path.join(tmp, "script.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
-                 patch.object(voices_module, "check_global_gpu_lock"), \
-                 patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                 patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
-                 patch.object(voices_module, "run_process"):
-                result = asyncio.run(voices_module.generate_personas(
-                    tasks, voices_module.GeneratePersonasRequest(speaker="Hero", age_group="teen")))
-            self.assertEqual("started", result["status"])
-            self.assertIn("--speaker", tasks.tasks[0].args[2].args[0])
-            self.assertIn("Hero", tasks.tasks[0].args[2].args[0])
-            self.assertIn("--age-group", tasks.tasks[0].args[2].args[0])
-            self.assertIn("teen", tasks.tasks[0].args[2].args[0])
+            try:
+                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
+                     patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
+                     patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
+                     patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
+                     patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
+                     patch.object(voices_module, "run_process"):
+                    result = asyncio.run(voices_module.generate_personas(
+                        tasks, voices_module.GeneratePersonasRequest(speaker="Hero", age_group="teen")))
+                self.assertEqual("started", result["status"])
+                self.assertIn("--speaker", tasks.tasks[0].args[2].args[0])
+                self.assertIn("Hero", tasks.tasks[0].args[2].args[0])
+                self.assertIn("--age-group", tasks.tasks[0].args[2].args[0])
+                self.assertIn("teen", tasks.tasks[0].args[2].args[0])
+            finally:
+                core_module.release_pending_task_claims()
 
     def test_has_a_voice_means_a_persona_or_an_assigned_voice_not_a_bare_entry(self):
         """The Voices tab writes a default custom entry for every character on
@@ -274,6 +361,7 @@ class VoicesTests(unittest.TestCase):
                 with patch.object(voices_module, "SCRIPT_PATH", script_path), \
                      patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
                      patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
                      patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices_module, "run_process"):

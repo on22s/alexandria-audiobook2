@@ -364,6 +364,7 @@ class RecoveryTests(unittest.TestCase):
 
             with patch.object(script_module, "SCRIPT_PATH", script_path), \
                  patch.object(script_module, "DATA_DIR", tmp), \
+                 patch.object(core, "DATA_DIR", tmp), \
                  patch.object(script_module, "three_pass_refusal", return_value=None), \
                  patch.object(script_module, "check_global_gpu_lock"), \
                  patch.object(script_module, "get_active_reasoning_effort", return_value=None), \
@@ -415,6 +416,7 @@ class RecoveryTests(unittest.TestCase):
             script_path = writer(tmp)
             with patch.object(script_module, "SCRIPT_PATH", script_path), \
                  patch.object(script_module, "DATA_DIR", tmp), \
+                 patch.object(core, "DATA_DIR", tmp), \
                  patch.object(script_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
                 script_module.process_state["script"]["running"] = False
                 try:

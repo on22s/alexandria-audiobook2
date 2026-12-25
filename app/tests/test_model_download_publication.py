@@ -239,9 +239,10 @@ module.download_model()
         transformers.AutoModelForSpeechSeq2Seq = types.SimpleNamespace(from_pretrained=lambda *_args,**_kwargs:Model())
         transformers.AutoProcessor = types.SimpleNamespace(from_pretrained=lambda *_args,**_kwargs:Processor())
         hub = types.ModuleType('huggingface_hub')
-        def snapshot_download(repo_id, local_dir, allow_patterns):
+        def snapshot_download(repo_id, local_dir, allow_patterns, revision=None):
             assert repo_id == 'openai/whisper-base'
             assert set(allow_patterns) == {'*.json', '*.txt', 'model.safetensors'}
+            assert isinstance(revision, str) and len(revision) == 40
             Model().save_pretrained(local_dir)
             return local_dir
         hub.snapshot_download = snapshot_download
@@ -305,6 +306,7 @@ module.download_model()
             (root/'download_model.py').write_text((ROOT/'download_model.py').read_text())
             (root/'app').mkdir()
             (root/'app/windows_file_identity.py').write_text((ROOT/'app/windows_file_identity.py').read_text())
+            (root/'app/model_revisions.json').write_text((ROOT/'app/model_revisions.json').read_text())
             (root/'transformers.py').write_text('''from pathlib import Path
 class Model:
     def save_pretrained(self,path):
@@ -323,7 +325,8 @@ class AutoProcessor:
     def from_pretrained(*args,**kwargs):return Processor()
 ''')
             (root/'huggingface_hub.py').write_text('''from pathlib import Path
-def snapshot_download(repo_id,local_dir,allow_patterns):
+def snapshot_download(repo_id,local_dir,allow_patterns,revision=None):
+    assert isinstance(revision, str) and len(revision) == 40
     Path(local_dir,'config.json').write_text('fixture')
     Path(local_dir,'model.safetensors').write_bytes(b'fixture')
     return local_dir

@@ -215,6 +215,7 @@ class ReviewEstimateParityTests(unittest.TestCase):
                 stack.enter_context(redirect_stdout(io.StringIO()))
                 for module in (core, script):
                     stack.enter_context(patch.object(module, "process_state", state))
+                stack.enter_context(patch.object(core, "DATA_DIR", tmp))
                 stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
                 stack.enter_context(patch.object(core, "_gpu_leases", {}))
                 stack.enter_context(patch.object(core, "_task_claims", {}))

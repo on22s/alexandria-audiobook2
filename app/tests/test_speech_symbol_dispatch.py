@@ -170,3 +170,19 @@ class SpeechSymbolDispatchTests(unittest.TestCase):
                 drops = [change for change in rendered['transformations'] if change['type'] == 'dropped_unspeakable']
                 self.assertIn(glyph, drops[0]['symbols'])
                 self.assertEqual(original, entry)
+
+    def test_spaced_music_notes_leave_a_sung_line(self):
+        """The notes around a song can have spaces between them (#3935)."""
+        for source, expected in (
+            ('♪ La la ♪', 'La la'),
+            ('♪♪ La la ♪♪', 'La la'),
+            ('♪ ♪ La la ♪ ♪', 'La la'),
+            ('♫ ♪ La la ♪ ♫', 'La la'),
+            ('♪\u3000♪ らら ♪\u3000♪', 'らら'),
+            ('♪ La ♪ la ♪', 'La ♪ la'),
+        ):
+            with self.subTest(source=source):
+                part, = get_speakable_entries([{'speaker': 'A', 'text': source, 'instruct': ''}])
+                self.assertEqual((expected, SUNG_HINT), (part['text'], part['instruct']))
+        part, = get_speakable_entries([{'speaker': 'A', 'text': 'He hummed ♪ ♪ softly.', 'instruct': ''}])
+        self.assertEqual(('He hummed ♪ ♪ softly.', ''), (part['text'], part['instruct']))
