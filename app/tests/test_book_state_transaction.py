@@ -2149,12 +2149,12 @@ class BookPersonaBindingTests(BookProtocolCases, unittest.TestCase):
             root = Path(tmp)
             (root / 'state.json').write_bytes(b'{"active_book_id":"same-book"}')
             (root / 'annotated_script.json').write_bytes(b'[]')
-            real_read_bytes = Path.read_bytes
-            def deny_script(path):
-                if path.name == 'annotated_script.json':
+            real_open = books.os.open
+            def deny_script(path, *args, **kwargs):
+                if Path(path).name == 'annotated_script.json':
                     raise PermissionError('fixture unreadable script')
-                return real_read_bytes(path)
-            with patch.object(Path, 'read_bytes', deny_script):
+                return real_open(path, *args, **kwargs)
+            with patch.object(books.os, 'open', deny_script):
                 with self.assertRaises(PermissionError):
                     books.get_book_snapshot(tmp)
                 snapshot = books.get_book_snapshot(
