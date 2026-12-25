@@ -64,7 +64,7 @@ from core import (
     get_library_pool,
     get_stored_member_key,
     get_trait_assignment_metadata,
-    process_state,
+    process_state, set_running_task_flag,
     project_manager,
     require_readable_cast,
     run_process,
@@ -2307,7 +2307,8 @@ async def cancel_persona():
     if not process_state["persona"]["running"]:
         return {"status": "idle"}
 
-    process_state["persona"]["cancel"] = True
+    if not set_running_task_flag(process_state["persona"], "cancel"):
+        return {"status": "idle"}
     process_state["persona"]["logs"].append("[CANCEL] Cancellation requested")
 
     proc = process_state["persona"].get("process")
