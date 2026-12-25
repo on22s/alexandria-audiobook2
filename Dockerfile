@@ -77,9 +77,10 @@ EXPOSE 4200
 
 # Compose can mount new folders or older files owned by root over the image's
 # writable folders. Change only mismatched owners and leave symlink targets
-# alone. Drop privileges before both cache preparation and the app.
+# alone. Run chown from each matched directory so it does not look up parent
+# paths again. Drop privileges before both cache preparation and the app.
 ENTRYPOINT ["sh", "-c", "uid=$(id -u) || exit 1; if [ \"$uid\" = 0 ]; then \
-    find /alexandria/runtime /alexandria/config /alexandria/cache ! -user alexandria -exec chown -h alexandria:alexandria {} + || echo 'Could not give all data files to alexandria (UID 1000).' >&2; \
+    PATH=/usr/bin:/bin find /alexandria/runtime /alexandria/config /alexandria/cache ! -user alexandria -execdir chown -h alexandria:alexandria {} + || echo 'Could not give all data files to alexandria (UID 1000).' >&2; \
     export HOME=/var/lib/alexandria; \
     exec setpriv --reuid=alexandria --regid=alexandria --init-groups \"$@\"; \
     fi; exec \"$@\"", "entrypoint"]

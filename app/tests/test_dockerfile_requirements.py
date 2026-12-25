@@ -664,13 +664,18 @@ class DockerfileRequirementTests(unittest.TestCase):
                 path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
                 path.chmod(0o755)
             env = dict(os.environ, PATH=tmp, TEST_UID=str(uid), HOME="/caller")
-            cmd = [shutil.which("sh"), *self.entrypoint[1:], "probe", arg, "last"]
+            # Verify the fixed PATH, then let the fixture substitute its stand-ins.
+            shell, option, script, name = self.entrypoint
+            repair_path = "PATH=/usr/bin:/bin find "
+            self.assertIn(repair_path, script)
+            script = script.replace(repair_path, "find ", 1)
+            cmd = [shutil.which(shell), option, script, name, "probe", arg, "last"]
             result = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual("", result.stderr)
             expected = [
                 "find /alexandria/runtime /alexandria/config /alexandria/cache ! -user alexandria "
-                "-exec chown -h alexandria:alexandria {} +",
+                "-execdir chown -h alexandria:alexandria {} +",
                 "setpriv --reuid=alexandria --regid=alexandria --init-groups",
                 "/var/lib/alexandria",
             ] if uid == 0 else ["/caller"]
