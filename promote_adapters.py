@@ -22,12 +22,14 @@ cleanup. All writers coordinate through the shared manifest lock.
 """
 import argparse
 import datetime
+import errno
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -42,10 +44,18 @@ from adapter_publication import (
     sync_adapter_tree as _sync_tree,
     save_adapter_publication_bytes as _save_bytes,
 )
-from link_check import is_link_or_junction
+from link_check import _NAME_SURROGATE_TAG_BIT, is_link_or_junction
 from utils import atomic_json_write, file_lock
-from gate_campaign import get_campaign_gate_evidence, get_campaign_gate_evidence_snapshot
-from voice_manifest import get_adapter_id_map_locked, get_resolved_adapter_manifest_rows_locked
+from gate_campaign import (
+    JOURNAL_NAME as GATE_CAMPAIGN_JOURNAL_NAME,
+    get_campaign_gate_evidence,
+    get_campaign_gate_evidence_snapshot,
+)
+from voice_manifest import (
+    ADAPTER_ID_ALIASES_FILE,
+    get_adapter_id_map_locked,
+    get_resolved_adapter_manifest_rows_locked,
+)
 MODELS = os.path.join(REPO, "lora_models")
 GATES = os.path.join(REPO, "ab_test_runtime", "experiments")
 SOURCE = os.path.join(REPO, "ab_test_runtime", "retrain_honest")
@@ -110,10 +120,8 @@ MIN_ECAPA = 0.45
 # enforce the same limits before json.loads() or copy.deepcopy() can recurse.
 MAX_JSON_DEPTH = 64
 MAX_JSON_BYTES = 16 * 1024 * 1024
-_JSON_STRUCT_TOKEN_RE = re.compile(
-    r'"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*|[{\[\]}]',
-    re.DOTALL,
-)
+_JSON_OUTSIDE_TOKEN_RE = re.compile(r'["{}\[\]]')
+_JSON_STRING_TOKEN_RE = re.compile(r'["\\]')
 _TRAINING_META_INT_FIELDS = ("epochs_run", "sample_count", "num_samples", "lora_r")
 _TRAINING_META_FLOAT_FIELDS = ("final_loss", "best_loss", "lr")
 _TRAINING_META_FIELDS = (
@@ -153,14 +161,31 @@ def _check_json_nesting_depth(text, max_depth=None):
     """Reject JSON text whose container nesting exceeds max_depth before decode."""
     limit = MAX_JSON_DEPTH if max_depth is None else max_depth
     depth = 0
-    for match in _JSON_STRUCT_TOKEN_RE.finditer(text):
-        token = match.group(0)
-        if token in ("{", "["):
-            depth += 1
-            if depth > limit:
-                raise ValueError(f"JSON nesting depth exceeds limit ({limit})")
-        elif token in ("}", "]"):
-            if depth > 0:
+    in_string = False
+    pos = 0
+    while True:
+        if in_string:
+            match = _JSON_STRING_TOKEN_RE.search(text, pos)
+            if match is None:
+                return
+            if match.group(0) == "\\":
+                pos = match.end() + 1
+            else:
+                in_string = False
+                pos = match.end()
+        else:
+            match = _JSON_OUTSIDE_TOKEN_RE.search(text, pos)
+            if match is None:
+                return
+            token = match.group(0)
+            pos = match.end()
+            if token == '"':
+                in_string = True
+            elif token in ("{", "["):
+                depth += 1
+                if depth > limit:
+                    raise ValueError(f"JSON nesting depth exceeds limit ({limit})")
+            elif depth > 0:
                 depth -= 1
 
 
@@ -187,26 +212,92 @@ def _ensure_json_container_depth(value, max_depth=None):
         frames.append(children)
 
 
-def _read_bounded_json_text(path, *, max_bytes=None):
+def _json_file_version(info):
+    """Return an identity snapshot that stays compatible with Windows st_ino == 0."""
+    return (
+        stat.S_IFMT(info.st_mode),
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+    )
+
+
+def _is_non_regular_or_link(info):
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return (
+        stat.S_ISLNK(info.st_mode)
+        or not stat.S_ISREG(info.st_mode)
+        or bool(reparse and getattr(info, "st_file_attributes", 0) & reparse)
+        or bool(getattr(info, "st_reparse_tag", 0) & _NAME_SURROGATE_TAG_BIT)
+    )
+
+
+def _read_bounded_json_bytes(path, *, max_bytes=None):
+    """Read one bounded regular JSON file without following symlinks or blocking on FIFOs."""
     limit = MAX_JSON_BYTES if max_bytes is None else max_bytes
-    chunks = []
-    total = 0
-    with open(path, "rb") as handle:
-        while True:
-            chunk = handle.read(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > limit:
+    info = os.lstat(path)
+    if _is_non_regular_or_link(info):
+        raise ValueError("JSON file must be a regular file")
+    if info.st_size > limit:
+        raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
+    before = _json_file_version(info)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno in (
+            errno.ELOOP,
+            errno.EISDIR,
+            getattr(errno, "EMLINK", -1),
+            getattr(errno, "ENXIO", -1),
+        ):
+            raise ValueError("JSON file must be a regular file") from exc
+        raise
+    try:
+        stream = os.fdopen(descriptor, "rb")
+        descriptor = None
+        with stream:
+            opened = os.fstat(stream.fileno())
+            if _is_non_regular_or_link(opened):
+                raise ValueError("JSON file must be a regular file")
+            if opened.st_size > limit:
                 raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
-            chunks.append(chunk)
-    return b"".join(chunks).decode("utf-8")
+            if _json_file_version(opened) != before:
+                raise ValueError("JSON file changed while opening")
+            chunks = []
+            total = 0
+            remaining = limit + 1
+            while remaining > 0:
+                chunk = stream.read(min(65536, remaining))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            after = os.fstat(stream.fileno())
+            if total != opened.st_size or _json_file_version(after) != before:
+                raise ValueError("JSON file changed while reading")
+            return b"".join(chunks)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
-def _load_json_file(path, *, max_depth=None, max_bytes=None,
-                    reject_nonfinite=True, reject_duplicates=True):
-    """Read and decode a bounded UTF-8 JSON file with strict safety checks."""
-    text = _read_bounded_json_text(path, max_bytes=max_bytes)
+def _read_bounded_json_text(path, *, max_bytes=None):
+    return _read_bounded_json_bytes(path, max_bytes=max_bytes).decode("utf-8")
+
+
+def _parse_json_bytes(raw, *, max_depth=None,
+                      reject_nonfinite=True, reject_duplicates=True):
+    text = raw.decode("utf-8")
     _check_json_nesting_depth(text, max_depth=max_depth)
     kwargs = {}
     if reject_nonfinite:
@@ -220,13 +311,51 @@ def _load_json_file(path, *, max_depth=None, max_bytes=None,
         raise ValueError("JSON nesting depth exceeds recursion limit") from exc
 
 
+def _load_json_file(path, *, max_depth=None, max_bytes=None,
+                    reject_nonfinite=True, reject_duplicates=True):
+    """Read and decode a bounded UTF-8 JSON file with strict safety checks."""
+    raw = _read_bounded_json_bytes(path, max_bytes=max_bytes)
+    return _parse_json_bytes(
+        raw,
+        max_depth=max_depth,
+        reject_nonfinite=reject_nonfinite,
+        reject_duplicates=reject_duplicates,
+    )
+
+
 def _validate_gate_file_json(path):
-    """Bound gate JSON size/depth and duplicate keys; score finiteness is checked by check()."""
-    if os.path.exists(path):
-        _load_json_file(path, reject_nonfinite=False, reject_duplicates=True)
+    """Bound gate JSON (and campaign journal/members); score finiteness is checked by check()."""
+    if not os.path.lexists(path):
+        return None
+    raw = _read_bounded_json_bytes(path)
+    _parse_json_bytes(raw, reject_nonfinite=False, reject_duplicates=True)
+    base = os.path.basename(path)
+    if base.startswith("gate_promote__") and base.endswith(".json"):
+        parent = os.path.dirname(path)
+        campaign_path = os.path.join(parent, GATE_CAMPAIGN_JOURNAL_NAME)
+        if os.path.lexists(campaign_path):
+            campaign = _load_json_file(campaign_path)
+            members = campaign.get("members") if isinstance(campaign, dict) else None
+            name = base[len("gate_promote__"):-len(".json")]
+            if isinstance(members, dict) and name in members:
+                for member in members:
+                    if (isinstance(member, str) and member and member not in (".", "..")
+                            and os.path.basename(member) == member
+                            and "/" not in member and "\\" not in member):
+                        sibling = os.path.join(parent, f"gate_promote__{member}.json")
+                        if sibling != path and os.path.lexists(sibling):
+                            _load_json_file(sibling, reject_nonfinite=False, reject_duplicates=True)
+    return hashlib.sha256(raw).hexdigest()
 
 
-def _get_adapter_id_map_locked():
+def _get_adapter_id_map_locked(*, manifest_validated=False):
+    aliases_path = os.path.join(MODELS, ADAPTER_ID_ALIASES_FILE)
+    if os.path.lexists(aliases_path):
+        _load_json_file(aliases_path)
+    elif not manifest_validated:
+        manifest_path = os.path.join(MODELS, "manifest.json")
+        if os.path.lexists(manifest_path):
+            _load_json_file(manifest_path)
     try:
         return get_adapter_id_map_locked(MODELS)
     except RecursionError as exc:
@@ -355,7 +484,7 @@ def shipped_scores():
                 raise ValueError("fidelity evidence ecapa must be a finite number")
             scores[adapter] = ecapa
         manifest = os.path.join(MODELS, "manifest.json")
-        if os.path.exists(manifest):
+        if os.path.lexists(manifest):
             entries = _load_json_file(manifest)
             if not isinstance(entries, list):
                 raise ValueError("manifest must be a JSON list")
@@ -371,7 +500,7 @@ def shipped_scores():
                     if not isinstance(entry_id, str) or not entry_id:
                         raise ValueError("manifest row id must be a non-empty string")
                     if aliases is None:
-                        aliases = _get_adapter_id_map_locked()
+                        aliases = _get_adapter_id_map_locked(manifest_validated=True)
                     current = aliases.get(os.path.normcase(entry_id), entry_id)
                     scores[current] = gate_ecapa
                     for old, target in aliases.items():
@@ -385,7 +514,7 @@ def shipped_scores():
 
 def get_gate_evidence(path):
     """Read a gate object, refusing unreadable or malformed evidence."""
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         return None
     try:
         _validate_gate_file_json(path)
@@ -552,10 +681,10 @@ def _recover_publication_locked():
                 raise ValueError("invalid publication recovery directory")
         manifest = os.path.join(MODELS, "manifest.json")
         snapshot = os.path.join(workspace, "manifest.before")
-        if os.path.islink(snapshot):
-            raise ValueError("invalid publication manifest snapshot")
-        with open(snapshot, "rb") as handle:
-            original = handle.read()
+        try:
+            original = _read_bounded_json_bytes(snapshot)
+        except ValueError as exc:
+            raise ValueError("invalid publication manifest snapshot") from exc
         manifest_sha = journal.get("manifest_sha256")
         if not isinstance(manifest_sha, str) or hashlib.sha256(original).hexdigest() != manifest_sha:
             raise ValueError("publication manifest snapshot is corrupt")
@@ -773,15 +902,19 @@ def promote(names, stamp, dry_run):
             _validate_component(name)
             try:
                 gate_path = get_gate_result_path(name)
-                _validate_gate_file_json(gate_path)
+                expected_digest = _validate_gate_file_json(gate_path)
                 gate, digest = get_campaign_gate_evidence_snapshot(gate_path)
+                if expected_digest is not None and digest != expected_digest:
+                    raise ValueError("gate evidence changed during validation")
                 _ensure_json_container_depth(gate)
                 gate_records[name] = {"path": os.path.realpath(gate_path), "sha256": digest}
                 shipped_gate = None
                 if GATE_PREFIX == UNSEEN_PREFIX:
                     shipped_path = os.path.join(GATES, f"{UNSEEN_PREFIX}{name}__shipped.json")
-                    _validate_gate_file_json(shipped_path)
+                    expected_shipped_digest = _validate_gate_file_json(shipped_path)
                     shipped_gate, shipped_digest = get_campaign_gate_evidence_snapshot(shipped_path)
+                    if expected_shipped_digest is not None and shipped_digest != expected_shipped_digest:
+                        raise ValueError("shipped gate evidence changed during validation")
                     _ensure_json_container_depth(shipped_gate)
                     shipped_gates[name] = {"path": os.path.realpath(shipped_path), "sha256": shipped_digest,
                                            "ecapa": get_shipped_unseen_score(shipped_gate)}
@@ -844,7 +977,7 @@ def update_manifest(promoted, stamp, source_paths=None):
         source = (source_paths.get(entry_id) if source_paths is not None
                   else get_adapter_source(entry_id))
         meta = os.path.join(source, "training_meta.json") if source else ""
-        if meta and os.path.exists(meta):
+        if meta and os.path.lexists(meta):
             fresh = _load_training_meta(meta)
             for field in _TRAINING_META_FIELDS:
                 if field in fresh:
@@ -873,11 +1006,11 @@ def revert_manifest(names, stamp, backup_names=None):
     update_manifest overwrote are recoverable.
     """
     path = os.path.join(MODELS, "manifest.json")
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         return 0
     receipt_path = os.path.join(BACKUPS, f"{stamp}.json")
     previous = {}
-    if os.path.exists(receipt_path):
+    if os.path.lexists(receipt_path):
         try:
             previous = _load_receipt_previous_scores(receipt_path)
         except (OSError, ValueError):
@@ -890,7 +1023,7 @@ def revert_manifest(names, stamp, backup_names=None):
             continue
         backup_name = (backup_names or {}).get(name, name)
         meta = os.path.join(backup_dir(stamp), backup_name, "training_meta.json")
-        if os.path.exists(meta):
+        if os.path.lexists(meta):
             original_loaded = True
             try:
                 original = _load_training_meta(meta)

@@ -16904,6 +16904,7 @@
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_gate_evidence_promote_check_and_source_handle_deep_duplicate_and_bad_types"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_recover_publication_locked_rejects_deep_nonfinite_bool_and_unhashable_journals"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_recursion_error_symlinks_and_pending_journal_hashes_and_promote_rollback"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_regular_file_guards_secondary_json_depth_and_zero_revert_score"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_revert_manifest_handles_malformed_and_non_dict_receipts"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_revert_manifest_handles_malformed_and_non_dict_training_meta"
     , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_shipped_scores_rejects_malformed_deep_nonfinite_and_duplicate_inputs"

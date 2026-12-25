@@ -626,10 +626,17 @@ class UnreadablePromotionEvidenceTests(unittest.TestCase):
                         damaged.write_text('{broken')
                     snapshot = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
                     real_open = builtins.open
+                    real_os_open = os.open
                     def open_evidence(path, *args, **kwargs):
                         if failure == 'permission' and Path(path) == damaged:
                             raise PermissionError('evidence access denied')
                         return real_open(path, *args, **kwargs)
+                    def os_open_evidence(path, *args, _failure=failure, _damaged=damaged,
+                                         _real_os_open=real_os_open, **kwargs):
+                        if (_failure == 'permission' and not isinstance(path, int)
+                                and Path(os.fsdecode(path)) == _damaged):
+                            raise PermissionError('evidence access denied')
+                        return _real_os_open(path, *args, **kwargs)
                     diagnostics = io.StringIO()
                     with patch.object(promote_adapters, 'MODELS', str(models)), \
                          patch.object(promote_adapters, 'GATES', str(gates)), \
@@ -637,6 +644,7 @@ class UnreadablePromotionEvidenceTests(unittest.TestCase):
                          patch.object(promote_adapters, 'GATE_PREFIX', prefix), \
                          patch.object(promote_adapters, 'get_adapter_source', return_value=str(source)), \
                          patch('builtins.open', side_effect=open_evidence), \
+                         patch('os.open', side_effect=os_open_evidence), \
                          contextlib.redirect_stderr(diagnostics):
                         self.assertEqual(1, promote_adapters.promote(['voice'], 'refused', False))
                     self.assertIn('evidence', diagnostics.getvalue())
@@ -1326,6 +1334,7 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
                     self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
 
             # promote() catches RecursionError and deep passing dicts from get_campaign_gate_evidence_snapshot.
+            import hashlib as _hashlib
             (gates / "library_voice_fidelity_n10.json").write_text(
                 json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
             for mode in ("recursion", "deep_gate", "deep_unseen"):
@@ -1342,21 +1351,26 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
                                           side_effect=RecursionError("simulated")):
                             self.assertEqual(1, promote_adapters.promote(["voice"], "s1", False))
                     elif mode == "deep_gate":
+                        gate_sha = _hashlib.sha256(gate_file.read_bytes()).hexdigest()
                         with patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
                              patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
-                                          return_value=(deep_passing_gate, "0" * 64)):
+                                          return_value=(deep_passing_gate, gate_sha)):
                             self.assertEqual(1, promote_adapters.promote(["voice"], "s2", False))
                     else:
-                        (gates / "unseen_gate__voice__clean.json").write_text(
+                        clean_file = gates / "unseen_gate__voice__clean.json"
+                        shipped_file = gates / "unseen_gate__voice__shipped.json"
+                        clean_file.write_text(
                             json.dumps({"passed": True, "median_ecapa": 0.8}), encoding="utf-8")
-                        (gates / "unseen_gate__voice__shipped.json").write_text(
+                        shipped_file.write_text(
                             json.dumps({"median_ecapa": 0.4}), encoding="utf-8")
+                        clean_sha = _hashlib.sha256(clean_file.read_bytes()).hexdigest()
+                        shipped_sha = _hashlib.sha256(shipped_file.read_bytes()).hexdigest()
                         with patch.object(promote_adapters, "GATE_PREFIX", promote_adapters.UNSEEN_PREFIX), \
                              patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
                                           side_effect=[
                                               ({"passed": True, "median_ecapa": 0.9,
-                                                "generation_failures": 0, "adapter": str(source)}, "0" * 64),
-                                              (deep_shipped_gate, "1" * 64),
+                                                "generation_failures": 0, "adapter": str(source)}, clean_sha),
+                                              (deep_shipped_gate, shipped_sha),
                                           ]):
                             self.assertEqual(1, promote_adapters.promote(["voice"], "s3", False))
 
@@ -1382,7 +1396,6 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
                 (workspace / sub).mkdir(parents=True, exist_ok=True)
             snap_bytes = manifest.read_bytes()
             (workspace / "manifest.before").write_bytes(snap_bytes)
-            import hashlib as _hashlib
             snap_sha = _hashlib.sha256(snap_bytes).hexdigest()
             for bad_field, pattern in (
                 ({"manifest_sha256": 123, "original_bundle_sha256": {"voice": "a"}}, "manifest snapshot"),
@@ -1425,6 +1438,285 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
             self.assertEqual(weights_before, (models / "voice" / "adapter_model.safetensors").read_bytes())
             self.assertEqual(manifest_before, manifest.read_bytes())
             self.assertFalse((backups / "badmeta.json").exists())
+
+    def test_regular_file_guards_secondary_json_depth_and_zero_revert_score(self):
+        import contextlib
+        import errno as _errno
+        import io
+        import stat as _stat
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "models"
+            gates = root / "gates"
+            backups = root / "backups"
+            source = root / "source"
+            for folder in (models, gates, backups, source):
+                folder.mkdir()
+
+            sample = models / "sample.json"
+            sample.write_text('{"num_samples": 7}', encoding="utf-8")
+
+            # Windows zero-inode regular files stay accepted; reparse tags/flags are rejected.
+            real_lstat = os.lstat
+            real_fstat = os.fstat
+            def fake_stat_zero_ino(st):
+                return SimpleNamespace(
+                    st_mode=st.st_mode,
+                    st_dev=st.st_dev,
+                    st_ino=0,
+                    st_size=st.st_size,
+                    st_mtime_ns=st.st_mtime_ns,
+                    st_file_attributes=0,
+                    st_reparse_tag=0,
+                )
+            with patch.object(promote_adapters.os, "lstat",
+                              side_effect=lambda p: fake_stat_zero_ino(real_lstat(p))), \
+                 patch.object(promote_adapters.os, "fstat",
+                              side_effect=lambda fd: fake_stat_zero_ino(real_fstat(fd))):
+                self.assertEqual({"num_samples": 7}, promote_adapters._load_json_file(str(sample)))
+
+            reparse_flag = getattr(_stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            with patch.object(_stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True), \
+                 patch.object(promote_adapters.os, "lstat", return_value=SimpleNamespace(
+                     st_mode=_stat.S_IFREG | 0o644, st_dev=1, st_ino=0, st_size=1,
+                     st_mtime_ns=1, st_file_attributes=reparse_flag, st_reparse_tag=0)):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    promote_adapters._load_json_file(str(sample))
+            with patch.object(promote_adapters.os, "lstat", return_value=SimpleNamespace(
+                st_mode=_stat.S_IFREG | 0o644, st_dev=1, st_ino=0, st_size=1,
+                st_mtime_ns=1, st_file_attributes=0, st_reparse_tag=0xA0000003)):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    promote_adapters._load_json_file(str(sample))
+
+            # Pre/post-open identity changes and O_NOFOLLOW/O_NONBLOCK/ELOOP/ENXIO failures.
+            seen_flags = []
+            real_os_open = os.open
+            def capture_open(path, flags, *args, **kwargs):
+                seen_flags.append(flags)
+                return real_os_open(path, flags, *args, **kwargs)
+            with patch.object(promote_adapters.os, "open", side_effect=capture_open):
+                promote_adapters._load_json_file(str(sample))
+            expected_mask = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            self.assertEqual(expected_mask, seen_flags[0] & expected_mask)
+            for err_code in (_errno.ELOOP, _errno.EISDIR, getattr(_errno, "ENXIO", _errno.ELOOP)):
+                with self.subTest(err_code=err_code), \
+                     patch.object(promote_adapters.os, "open", side_effect=OSError(err_code, "blocked")):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        promote_adapters._load_json_file(str(sample))
+
+            st_real = real_lstat(sample)
+            with patch.object(promote_adapters.os, "fstat", return_value=SimpleNamespace(
+                st_mode=st_real.st_mode, st_dev=st_real.st_dev, st_ino=st_real.st_ino,
+                st_size=st_real.st_size, st_mtime_ns=st_real.st_mtime_ns + 1)):
+                with self.assertRaisesRegex(ValueError, "changed while opening"):
+                    promote_adapters._load_json_file(str(sample))
+            calls = []
+            def fstat_flip(fd):
+                st = real_fstat(fd)
+                calls.append(1)
+                if len(calls) == 1:
+                    return st
+                return SimpleNamespace(
+                    st_mode=st.st_mode, st_dev=st.st_dev, st_ino=st.st_ino,
+                    st_size=st.st_size, st_mtime_ns=st.st_mtime_ns + 1)
+            with patch.object(promote_adapters.os, "fstat", side_effect=fstat_flip):
+                with self.assertRaisesRegex(ValueError, "changed while reading"):
+                    promote_adapters._load_json_file(str(sample))
+
+            if os.path.exists("/dev/zero"):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    promote_adapters._load_json_file("/dev/zero")
+
+            if hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"):
+                fifo = root / "pipe.json"
+                os.mkfifo(fifo)
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    promote_adapters._read_bounded_json_text(str(fifo))
+                journal_fifo = models / promote_adapters.CLI_PUBLICATION_JOURNAL
+                os.mkfifo(journal_fifo)
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        promote_adapters._recover_publication_locked()
+                journal_fifo.unlink()
+
+            if hasattr(os, "symlink"):
+                outside = root / "outside.json"
+                outside.write_text('{"passed": true, "median_ecapa": 0.9}', encoding="utf-8")
+                linked = root / "linked.json"
+                try:
+                    linked.symlink_to(outside)
+                except OSError:
+                    pass
+                else:
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        promote_adapters._load_json_file(str(linked))
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.assertIsNone(promote_adapters.get_gate_evidence(str(linked)))
+                broken = root / "broken.json"
+                try:
+                    broken.symlink_to(root / "does_not_exist.json")
+                except OSError:
+                    pass
+                else:
+                    with contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertIsNone(promote_adapters.get_gate_evidence(str(broken)))
+                    self.assertIn("regular file", err.getvalue())
+                    broken_models = root / "broken_models"
+                    broken_models.mkdir()
+                    (broken_models / "manifest.json").symlink_to(root / "does_not_exist.json")
+                    with patch.object(promote_adapters, "MODELS", str(broken_models)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)):
+                        with self.assertRaisesRegex(ValueError, "regular file"):
+                            promote_adapters.revert_manifest({"voice"}, "zero")
+
+            # Deep secondary metadata (aliases, manifest via id map, campaign journal & siblings).
+            (gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
+            (models / "manifest.json").write_text(
+                json.dumps([{"id": "voice", "gate_ecapa": 0.7}]), encoding="utf-8")
+            deep_aliases = '{"version": 1, "aliases": {}, "junk": ' + "[" * 1200 + "]" * 1200 + "}"
+            (models / "adapter_id_aliases.json").write_text(deep_aliases, encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(promote_adapters.shipped_scores())
+            self.assertIn("nesting depth exceeds limit", err.getvalue())
+            (models / "adapter_id_aliases.json").unlink()
+
+            deep_manifest_dir = root / "deep_manifest_models"
+            deep_manifest_dir.mkdir()
+            (deep_manifest_dir / "manifest.json").write_text(
+                '[{"id": "voice", "junk": ' + "[" * 1200 + "]" * 1200 + "}]", encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(deep_manifest_dir)):
+                with self.assertRaisesRegex(ValueError, "nesting depth exceeds limit"):
+                    promote_adapters.get_publication_adapter_names_locked(["voice"])
+
+            deep_campaign = (
+                '{"schema_version": 1, "campaign_id": "c", "status": "complete", '
+                '"members": {"other": {"adapter": "a", "dataset": "d"}}, "junk": '
+                + "[" * 1200 + "]" * 1200 + "}"
+            )
+            (gates / "regate_provenance_campaign.json").write_text(deep_campaign, encoding="utf-8")
+            gate_file = gates / "gate_promote__voice.json"
+            gate_file.write_text(
+                json.dumps({"passed": True, "median_ecapa": 0.9, "generation_failures": 0}),
+                encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+            self.assertIn("nesting depth exceeds limit", err.getvalue())
+
+            # Campaign sibling gate with depth 1200 is pre-validated before gate_campaign reads it.
+            (gates / "regate_provenance_campaign.json").write_text(json.dumps({
+                "schema_version": 1,
+                "campaign_id": "c",
+                "status": "complete",
+                "members": {
+                    "voice": {"adapter": "a", "dataset": "d"},
+                    "sibling": {"adapter": "b", "dataset": "d"},
+                },
+            }), encoding="utf-8")
+            (gates / "gate_promote__sibling.json").write_text(
+                '{"passed": true, "junk": ' + "[" * 1200 + "]" * 1200 + "}", encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+            self.assertIn("nesting depth exceeds limit", err.getvalue())
+            (gates / "gate_promote__sibling.json").unlink()
+            (gates / "regate_provenance_campaign.json").unlink()
+
+            # promote() rejects gate and unseen shipped-gate bytes changed between validation and snapshot.
+            write_test_adapter(models / "voice", value=1)
+            write_test_adapter(source, value=2)
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                 patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                              return_value=({"passed": True, "median_ecapa": 0.9,
+                                             "generation_failures": 0}, "f" * 64)), \
+                 contextlib.redirect_stderr(io.StringIO()) as err, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(1, promote_adapters.promote(["voice"], "toctou", False))
+            self.assertIn("changed during validation", err.getvalue())
+
+            import hashlib as _hashlib
+            clean_unseen = gates / "unseen_gate__voice__clean.json"
+            shipped_unseen = gates / "unseen_gate__voice__shipped.json"
+            clean_unseen.write_text(
+                json.dumps({"passed": True, "median_ecapa": 0.9, "generation_failures": 0}),
+                encoding="utf-8")
+            shipped_unseen.write_text(
+                json.dumps({"median_ecapa": 0.4, "generation_failures": 0}),
+                encoding="utf-8")
+            clean_sha = _hashlib.sha256(clean_unseen.read_bytes()).hexdigest()
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", promote_adapters.UNSEEN_PREFIX), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                 patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                              side_effect=[
+                                  ({"passed": True, "median_ecapa": 0.9,
+                                    "generation_failures": 0}, clean_sha),
+                                  ({"median_ecapa": 0.4, "generation_failures": 0}, "e" * 64),
+                              ]), \
+                 contextlib.redirect_stderr(io.StringIO()) as err, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(1, promote_adapters.promote(["voice"], "toctou-unseen", False))
+            self.assertIn("changed during validation", err.getvalue())
+
+            # _recover_publication_locked rejects FIFO manifest.before without hanging.
+            if hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"):
+                ws_fifo = models / ".promotion-snapfifo"
+                for sub in ("originals", "failed", "staged"):
+                    (ws_fifo / sub).mkdir(parents=True, exist_ok=True)
+                os.mkfifo(ws_fifo / "manifest.before")
+                journal_snap = models / promote_adapters.CLI_PUBLICATION_JOURNAL
+                journal_snap.write_text(json.dumps({
+                    "version": 1,
+                    "operation": "promotion",
+                    "status": "pending",
+                    "stamp": "snapfifo",
+                    "workspace": ".promotion-snapfifo",
+                    "backup_root": os.path.realpath(str(backups)),
+                    "names": ["voice"],
+                    "manifest_present": True,
+                    "manifest_sha256": "0" * 64,
+                    "original_bundle_sha256": {"voice": "1" * 64},
+                }), encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    with self.assertRaisesRegex(ValueError, "invalid publication manifest snapshot"):
+                        promote_adapters._recover_publication_locked()
+                journal_snap.unlink()
+                (ws_fifo / "manifest.before").unlink()
+
+            # revert_manifest preserves finite zero (0.0) shipped_ecapa from receipts.
+            manifest = models / "manifest.json"
+            manifest.write_text(json.dumps([
+                {"id": "voice", "gate_ecapa": 0.88, "retrained_at": "zero"},
+            ]), encoding="utf-8")
+            (backups / "zero.json").write_text(json.dumps({
+                "adapters": [{"adapter": "voice", "shipped_ecapa": 0.0}],
+            }), encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)):
+                self.assertEqual(1, promote_adapters.revert_manifest({"voice"}, "zero"))
+            reverted = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(0.0, reverted[0]["gate_ecapa"])
+
+            # Scanner edge cases: unterminated string, trailing backslash, escaped quote/backslash.
+            promote_adapters._check_json_nesting_depth('"' + "[" * 200)
+            promote_adapters._check_json_nesting_depth('"' + "[" * 200 + "\\")
+            promote_adapters._check_json_nesting_depth('{"a": "\\"' + "[" * 65 + '", "b": []}')
+            promote_adapters._check_json_nesting_depth('{"a": "\\\\"' + ', "b": ' + "[" * 63 + "]" * 63 + "}")
+            with self.assertRaises(ValueError):
+                promote_adapters._check_json_nesting_depth('{"a": "\\\\"' + ', "b": ' + "[" * 64 + "]" * 64 + "}")
 
 
 if __name__ == "__main__":
