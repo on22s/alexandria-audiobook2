@@ -1,0 +1,143 @@
+name: Docker smoke test
+
+# Monthly and on-demand verification that Dockerfile builds cleanly and the
+# container starts without a GPU and serves GET / with HTTP 200 (#3716).
+# Kept off pull_request because the unpacked PyTorch CUDA base image (~7.4 GB)
+# plus installed Python packages (~3 GB) takes several minutes and needs extra
+# runner disk headroom.
+on:
+  schedule:
+    # 09:37 UTC on the 5th of every month (off :00 and separate from deptry on the 3rd).
+    - cron: '37 9 5 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  docker-smoke:
+    name: docker-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE_NAME: alexandria-smoke:ci
+      CONTAINER_NAME: alexandria-smoke-test
+      HOST_PORT: "4200"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check runner disk space
+        run: |
+          set -euo pipefail
+          echo "=== Initial disk space ==="
+          df -h /
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          avail_gb=$((avail_kb / 1024 / 1024))
+          echo "Available on /: ${avail_gb} GiB"
+          # The unpacked base image (~7.4 GB) plus Python packages (~3 GB) and
+          # Docker layer extraction need more headroom than the ~14 GB free on a
+          # stock ubuntu-24.04 runner. Remove unused preinstalled SDKs if needed.
+          if [ "${avail_gb}" -lt 20 ] && [ "${GITHUB_ACTIONS:-}" = "true" ] && sudo -n true 2>/dev/null; then
+            echo "Freeing unused runner SDK toolchains for Docker image headroom..."
+            sudo rm -rf \
+              /usr/local/lib/android \
+              /usr/share/dotnet \
+              /opt/ghc \
+              /usr/local/.ghcup \
+              /usr/share/swift \
+              /opt/hostedtoolcache/CodeQL
+            echo "=== Disk space after cleanup ==="
+            df -h /
+            avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+            avail_gb=$((avail_kb / 1024 / 1024))
+            echo "Available on / after cleanup: ${avail_gb} GiB"
+          fi
+          if [ "${avail_gb}" -lt 16 ]; then
+            echo "::error::Insufficient free disk space on /: ${avail_gb} GiB available, need at least 16 GiB for the ~7.4 GB base image, ~3 GB packages, and Docker layer extraction."
+            exit 1
+          fi
+
+      - name: Build Docker image
+        run: |
+          set -euo pipefail
+          docker build --pull --no-cache --progress=plain -f Dockerfile -t "${IMAGE_NAME}" .
+          docker image inspect --format 'Built {{.Id}} ({{.Size}} bytes)' "${IMAGE_NAME}"
+
+      - name: Start CPU-only container and poll GET /
+        run: |
+          set -euo pipefail
+          body_file=$(mktemp)
+          trap 'rm -f "${body_file}"' EXIT
+
+          # Omit --rm so the failure step can still inspect and dump logs if
+          # startup exits early; the always() cleanup step removes the container.
+          docker run -d \
+            --init \
+            --name "${CONTAINER_NAME}" \
+            -e CUDA_VISIBLE_DEVICES="" \
+            -e HIP_VISIBLE_DEVICES="" \
+            -e ROCR_VISIBLE_DEVICES="" \
+            -p "127.0.0.1:${HOST_PORT}:4200" \
+            "${IMAGE_NAME}"
+
+          url="http://127.0.0.1:${HOST_PORT}/"
+          max_attempts=60
+          sleep_seconds=2
+          for attempt in $(seq 1 "${max_attempts}"); do
+            state=$(docker inspect --format '{{.State.Status}}' "${CONTAINER_NAME}" 2>/dev/null || echo "missing")
+            case "${state}" in
+              exited|dead|removing|missing)
+                echo "::error::Container ${CONTAINER_NAME} stopped before becoming ready (state: ${state})."
+                exit 1
+                ;;
+            esac
+
+            status=$(curl -s --noproxy '127.0.0.1' -o "${body_file}" -w '%{http_code}' --connect-timeout 2 --max-time 5 "${url}" || true)
+            status="${status:-000}"
+            if [ "${status}" = "200" ]; then
+              if [ ! -s "${body_file}" ] || ! grep -qi '<html' "${body_file}"; then
+                echo "::error::GET / returned HTTP 200 without an HTML body."
+                exit 1
+              fi
+              echo "GET / returned HTTP 200 on attempt ${attempt}/${max_attempts} ($(wc -c < "${body_file}") bytes)."
+              exit 0
+            fi
+
+            echo "Attempt ${attempt}/${max_attempts}: HTTP ${status} (container state: ${state})"
+            if [ "${attempt}" -lt "${max_attempts}" ]; then
+              sleep "${sleep_seconds}"
+            fi
+          done
+
+          echo "::error::Timed out waiting for GET ${url} to return HTTP 200 after ${max_attempts} attempts."
+          exit 1
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
+            docker container inspect --format 'Container state: status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}} error={{.State.Error}}' "${CONTAINER_NAME}"
+            echo "=== Container logs (${CONTAINER_NAME}) ==="
+            docker logs --timestamps "${CONTAINER_NAME}" 2>&1 || true
+          else
+            echo "Container ${CONTAINER_NAME} was not created before failure."
+          fi
+
+      - name: Clean up Docker container and image
+        if: always()
+        run: |
+          set -euo pipefail
+          docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+          docker image rm -f "${IMAGE_NAME}" >/dev/null 2>&1 || true
+          df -h /
