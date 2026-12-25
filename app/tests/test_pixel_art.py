@@ -52,14 +52,16 @@ CASES = [
     ('upload', 'nothing runs', '', ('storybook', '3')),
     ('upload', 'the upload failed', MESSAGE.format('#upload-status', 'text-danger'), 'hidden'),
     ('upload', 'the script is made', SCRIPT, 'hidden'),
+    ('upload', 'the book was loaded', MESSAGE.format('#upload-status', 'text-success'), ('storybook', '3')),
+    ('upload', 'a refusal without a colour', "$('#upload-status').textContent = 'x';", 'hidden'),
+    ('upload', 'saved progress could not be checked', "$('#script-ingest-feedback').dataset.state = 'unavailable';", 'hidden'),
     ('script', 'nothing runs', '', None),
     ('script', 'the script is made', SCRIPT + SHOW.format('#btn-cancel-script'), ('typewriter', 'infinite')),
     ('script', 'the review runs', SCRIPT + SHOW.format('#btn-cancel-review'), ('deep_thinking', 'infinite')),
-    ('script', 'a batch review runs', SCRIPT + SHOW.format('#btn-cancel-batch-review'), ('deep_thinking', 'infinite')),
     ('script', 'nicknames are searched', SCRIPT + SHOW.format('#btn-cancel-nick'), ('detective', 'infinite')),
     ('script', 'the cast list is made', SCRIPT + SHOW.format('#btn-cancel-cast-list'), ('detective', 'infinite')),
     *[('script', f'{button} shows Resume', SCRIPT + SHOW.format('#btn-cancel-review') + PAUSED.format(button), ('sleepstatus', 'infinite'))
-      for button in ('#btn-pause-script', '#btn-pause-nick', '#btn-pause-review', '#btn-pause-batch-review')],
+      for button in ('#btn-pause-script', '#btn-pause-nick', '#btn-pause-review')],
     ('script', 'a hidden button still says Resume', SCRIPT + PAUSED.format('#btn-pause-nick')
      + "$('#btn-pause-nick').style.display = 'none';", ('typewriter', 'infinite')),
     ('script', 'waits for a pasted reply', SCRIPT + "$('#manual-llm-panel').hidden = false; $('#manual-llm-submit').disabled = false;",
@@ -69,6 +71,7 @@ CASES = [
     ('voices', 'the list has voices', "$('#voices-list').innerHTML = '<div class=\"card\">x</div>';", ('masquerade', '0')),
     ('voices', 'the list is empty', "$('#voices-list').innerHTML = '<div class=\"alert alert-info\">x</div>';", ('masquerade', '3')),
     ('voices', 'personas are made', SHOW.format('#btn-cancel-personas'), ('masquerade', 'infinite')),
+    ('voices', 'an unsaved draft waits', MESSAGE.format('#voice-save-drafts', 'alert'), None),
     ('designer', 'nothing runs', '', ('synthesizer', '3')),
     ('designer', 'a preview is made', "$('#design-status').innerHTML = '<i class=\"fas fa-spinner fa-spin\"></i>x';", ('synthesizer', 'infinite')),
     ('designer', 'the preview failed', MESSAGE.format('#design-status', 'text-danger'), 'hidden'),
@@ -97,6 +100,8 @@ CASES = [
      ('questcomplete', '3', 'pixel-art-done')),
     ('dataset', 'partly made, nothing runs', DATASET + "$('#dsb-btn-cancel').style.display = 'none';", ('microphone', '0')),
     ('dataset', 'runs', DATASET + SHOW.format('#dsb-btn-cancel'), ('microphone', 'infinite')),
+    *[('dataset', f'{status} has a warning', DATASET + MESSAGE.format(status, 'alert'), 'hidden')
+      for status in ('#dsb-project-load-status', '#dsb-project-list-status')],
     ('editor', 'nothing runs', '', ('microphone', '0')),
     ('editor', 'audio is made', SHOW.format('#btn-cancel-render'), ('microphone', 'infinite')),
     ('editor', 'audio is made, the page was reloaded', MERGE, ('microphone', 'infinite')),
@@ -104,6 +109,10 @@ CASES = [
     ('result', 'no book yet', '', ('headphones', '3')),
     ('result', 'the first merge', MERGE, ('soundconsole', 'infinite')),
     ('result', 'the book is done', BOOK, ('trophy', '3', 'pixel-art-done')),
+    ('result', 'a merge failed next to an older book', BOOK + "$('#audio-logs').textContent = 'x';", ('trophy', '0', 'pixel-art-done')),
+    *[('result', f'{status} stopped without a result', BOOK + f"$('{status}').dataset.build = 'stopped';", 'hidden')
+      for status in ('#readalong-status', '#readaloud-status')],
+    ('result', 'a read-along build is done', BOOK + "$('#readalong-status').dataset.build = 'done';", ('trophy', '3', 'pixel-art-done')),
     ('result', 'the book is merged again', BOOK + MERGE, ('soundconsole', 'infinite', 'pixel-art-done')),
     ('result', 'the book could not be checked', "$('#audio-empty-state').dataset.i18n = 'audio.final.check-failed';", 'hidden'),
     ('result', 'an export failed', BOOK + MESSAGE.format('#chapter-status', 'text-danger'), 'hidden'),
@@ -210,7 +219,7 @@ class RenderedPictureTests(unittest.TestCase):
         self.assertEqual({1280, 390}, set(self.pages))
         for width, page in self.pages.items():
             self.assertEqual(len(CASES), len(page['cases']))
-            for (place, state, _, expected), got in zip(CASES, page['cases']):
+            for (place, state, _, expected), got in zip(CASES, page['cases'], strict=True):
                 with self.subTest(width=width, place=place, state=state):
                     self.assertEqual(expected is None, got['off'], got)
                     if expected == 'hidden':
@@ -222,14 +231,14 @@ class RenderedPictureTests(unittest.TestCase):
 
     def test_one_picture_at_a_time(self):
         for page in self.pages.values():
-            for case, got in zip(CASES, page['cases']):
+            for case, got in zip(CASES, page['cases'], strict=True):
                 with self.subTest(place=case[0], state=case[1]):
                     self.assertLessEqual(got['shown'], 1)
 
     def test_a_place_keeps_its_size_when_its_picture_changes(self):
         for width, page in self.pages.items():
             sizes = {}
-            for case, got in zip(CASES, page['cases']):
+            for case, got in zip(CASES, page['cases'], strict=True):
                 if not got['off']:
                     sizes.setdefault(case[0], set()).add((got['width'], got['height']))
                     self.assertEqual('none', got['events'])
@@ -253,7 +262,7 @@ class RenderedPictureTests(unittest.TestCase):
 
     def test_a_picture_shows_one_sharp_frame_and_pushes_nothing_aside(self):
         for width, page in self.pages.items():
-            for case, got in zip(CASES, page['cases']):
+            for case, got in zip(CASES, page['cases'], strict=True):
                 if not got['off']:
                     with self.subTest(width=width, place=case[0], state=case[1]):
                         self.assertEqual(('hidden', 'pixelated', True), (got['cut'], got['sharp'], got['inside']))
@@ -262,7 +271,7 @@ class RenderedPictureTests(unittest.TestCase):
 
     def test_reduced_motion_keeps_the_pictures_still(self):
         self.assertEqual([], self.still['frames'])
-        for case, got, moving in zip(CASES, self.still['cases'], self.pages[1280]['cases']):
+        for case, got, moving in zip(CASES, self.still['cases'], self.pages[1280]['cases'], strict=True):
             with self.subTest(place=case[0], state=case[1]):
                 self.assertEqual((moving['off'], moving.get('visible'), moving.get('picture')), (got['off'], got.get('visible'), got.get('picture')))
                 self.assertIn(got.get('movement'), (None, 'none'))
@@ -328,7 +337,8 @@ class SlotTests(unittest.TestCase):
                        "player.style.display = response.ok ? 'block' : 'none'", "setUiMessage(empty, 'audio.final.check-failed'",
                        "'failed' ? 'text-danger' : outcome === 'cancelled' ? 'text-warning' : 'text-success'",
                        "document.getElementById('manual-llm-submit').disabled = false", "translated.className = 'ui-safety-primary'",
-                       "active.paused ? ` <span class=\"badge bg-warning"):
+                       "active.paused ? ` <span class=\"badge bg-warning", "markBuild(channel, busy ? 'running' : 'stopped')", "markBuild(channel, 'done')",
+                       "node.dataset.state = scriptIngestFeedback"):
             with self.subTest(signal=signal):
                 self.assertIn(signal, code)
 

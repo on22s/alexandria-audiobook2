@@ -113,6 +113,7 @@ function renderScriptIngestFeedback() {
         : scriptIngestFeedback === 'empty' ? t('script.ingest.no-book', 'No book selected. Choose a source to begin; no script has been published.')
         : scriptIngestFeedback === 'unavailable' ? t('script.ingest.unavailable', 'Saved progress could not be verified. Refresh after resolving the reported problem; no completion is inferred.') : '';
     node.textContent = joinUiSentences([text, scriptIngestDetail]);
+    if (node.dataset) { node.dataset.state = scriptIngestFeedback || ''; } // css/pixel-art.css reads it
 }
 
 function refreshScriptIngestFacts() {
