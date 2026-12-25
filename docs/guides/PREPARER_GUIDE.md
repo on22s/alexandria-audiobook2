@@ -201,8 +201,9 @@ Rough rule of thumb on an AMD Radeon RX 9070 XT:
 - **Listening to the audio** (turning sounds into words): ~1 minute per hour
   of audiobook.
 - **Labelling the clips** (the slow part): about 10 hours per 1 hour of
-  audiobook. So a typical 6-hour audiobook takes around 60 hours of
-  computer time. You can leave it running overnight; if you need the GPU
+  audiobook with Gemma. So a typical 6-hour audiobook takes around 60 hours of
+  computer time. Qwen2.5-14B took about 3 hours per 1 hour of audiobook on an
+  RX 7900 XTX. You can leave it running overnight; if you need the GPU
   back, press **Ctrl+C** to stop and use `--resume` later.
 
 
@@ -264,6 +265,7 @@ This runs the **full 3-phase pipeline** (ASR → Enrich → Annotate). The enric
 ### Optional
 - `--fallback-model PATH` — Backup GGUF model used if `--model` fails to load
 - `--chunk-size SECONDS` — Target duration per chunk in seconds (default: `10.0`)
+- `--min-snr DB`: the lowest signal-to-noise ratio of a chunk, in dB (default: `25`, as on the web page). Noisier chunks are left out. Before, the default on the command line was `15`. To get the old value, use `--min-snr 15`. Unfinished work that began with `15` goes on with `15` if you don't use this option
 - `--lang CODE`: the language of the recording (default: `en`). Set it for every recording that is not in English. The preparer writes this language on each row of `metadata.jsonl`, and Voice Lab and the Training tab train the voice in it. Before the first run in another language, do the steps in [Other languages](#other-languages).
 - `--output PATH` — Output ZIP path (default: `alexandria_dataset.zip`)
 - `--resume`: go on with this book's unfinished work, and stop if there is none. Without `--resume`, the run goes on with unfinished work that it finds, or starts from scratch
