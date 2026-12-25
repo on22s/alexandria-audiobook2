@@ -26931,6 +26931,25 @@
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_phase_output_keeps_artifacts_without_parent_paths"
     , "tests.test_voice_analysis_phase_completion.VoiceAnalysisPhaseCompletionTests.test_unique_narrator_without_plot_is_done_using_actual_output_group_key"
   ]
+  , "test_voice_analysis_safety": [
+    "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_cleans_up_temp_on_failures_and_interrupt"
+    , "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_concurrent_writers_use_distinct_temp_files"
+    , "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_dir_fsync_ignores_unsupported_and_propagates_eio"
+    , "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_multi_zip_unique_cluster_cleans_up_on_error"
+    , "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_unlink_permission_error_retries_after_chmod"
+    , "tests.test_voice_analysis_safety.ApplyUniqueCopySafetyTests.test_apply_unique_copy_uses_short_fixed_prefix_and_fsyncs_before_replace"
+    , "tests.test_voice_analysis_safety.AuditAtomicWriteTests.test_audit_main_passes_allow_nonatomic_fallback_false_for_every_json_write"
+    , "tests.test_voice_analysis_safety.AuditAtomicWriteTests.test_audit_main_rebuilds_corrupt_non_utf8_cached_report"
+    , "tests.test_voice_analysis_safety.AuditAtomicWriteTests.test_audit_main_refuses_exdev_nonatomic_fallback_for_per_zip_report"
+    , "tests.test_voice_analysis_safety.AuditAtomicWriteTests.test_completed_analysis_phase_ignores_deeply_nested_json"
+    , "tests.test_voice_analysis_safety.BoundedWavPropertyTests.test_wav_member_cap_boundary_matches_loader_and_audit"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_audit_zip_caps_spoofed_header_zip_bomb"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_audit_zip_rejects_oversize_before_decompression_and_audits_valid_sibling"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_load_wav_from_zip_caps_spoofed_header_zip_bomb"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_load_wav_from_zip_rejects_oversize_before_decompression"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_load_wav_from_zip_valid_wavs_preserve_samples_and_borrow_archive"
+    , "tests.test_voice_analysis_safety.BoundedZipReadTests.test_run_dedup_and_run_analyze_handle_oversized_member_cleanly"
+  ]
   , "test_voice_analysis_small_projection": [
     "tests.test_voice_analysis_small_projection.SmallProjectionTests.test_one_and_two_rows_need_no_umap_and_preserve_pair_distance"
     , "tests.test_voice_analysis_small_projection.SmallProjectionTests.test_three_rows_avoid_spectral_failure_and_larger_rows_keep_default_init"
