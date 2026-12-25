@@ -169,15 +169,15 @@ class BenchmarkProfileTransportTests(unittest.TestCase):
             result = runner._run_llm_worker('script_generation', payload,
                 {'remote_root': '/remote with spaces', 'remote_python': '/venv/python'}, 'fixture-host')
         command = run.call_args.args[0]
-        remote = shlex.split(command[2])
-        self.assertEqual(['ssh', 'fixture-host'], command[:2])
+        self.assertEqual(['ssh', '--', 'fixture-host'], command[:3])
+        remote = shlex.split(command[3])
         self.assertEqual(['/venv/python', '/remote with spaces/app/llm_benchmark_worker.py',
                           '--stage', 'script_generation', '--payload-stdin'], remote)
-        self.assertNotIn('fixture-secret', command[2])
+        self.assertNotIn('fixture-secret', command[3])
         self.assertEqual(payload, json.loads(run.call_args.kwargs['input']))
         self.assertEqual(before, payload)
         self.assertEqual([{'status': 'passed'}], result)
-        self.assertLess(len(command[2]), 200)
+        self.assertLess(len(command[3]), 200)
 
     def test_remote_profile_preserves_options_resolves_local_reference_and_keeps_input(self):
         profile = copy.deepcopy(PROFILE)
