@@ -463,10 +463,89 @@ class DocxPreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cycle or depth limit'):
             docx.extract_docx_preview(styled_archive(''.join(tall_then_short_parts), tall_then_short_body))
 
-        # Iterative property validation preserves document-order error precedence.
+        # Iterative property validation preserves document-order error precedence, including nested containers.
         order_body = '<w:p><w:pPr><w:pStyle w:val="missing"/><w:vanish/></w:pPr><w:r><w:t>Hello</w:t></w:r></w:p>'
         with self.assertRaisesRegex(ValueError, 'Unresolved DOCX style: missing'):
             docx.extract_docx_preview(styled_archive(f'<w:styles xmlns:w="{docx.W}"/>', order_body))
+        nested_order_body = (
+            '<w:p><w:pPr><w:pPr><w:pStyle w:val="missing"/><w:vanish/></w:pPr></w:pPr>'
+            '<w:r><w:t>Hello</w:t></w:r></w:p>'
+        )
+        with self.assertRaisesRegex(ValueError, 'Unresolved DOCX style: missing'):
+            docx.extract_docx_preview(styled_archive(f'<w:styles xmlns:w="{docx.W}"/>', nested_order_body))
+
+        # Iterative property validation refuses stray text on both root and nested property elements.
+        with self.assertRaisesRegex(ValueError, 'text outside a text run'):
+            docx.validate_properties(
+                docx.parse_xml(f'<w:pPr xmlns:w="{docx.W}">stray</w:pPr>'.encode('utf-8')),
+                lambda _value, _kind: None,
+            )
+        nested_text_body = '<w:p><w:pPr><w:b>stray</w:b></w:pPr><w:r><w:t>Hello</w:t></w:r></w:p>'
+        with self.assertRaisesRegex(ValueError, 'text outside a text run'):
+            docx.extract_docx_preview(styled_archive(f'<w:styles xmlns:w="{docx.W}"/>', nested_text_body))
+
+        # Cache hit must return stored height (not 0), and pStyle edges must propagate height.
+        for edge_mode in ('basedOn', 'pStyle'):
+            def edge(target, mode=edge_mode):
+                if mode == 'basedOn':
+                    return f'<w:basedOn w:val="{target}"/>'
+                return f'<w:pPr><w:pStyle w:val="{target}"/></w:pPr>'
+
+            height_parts = [
+                f'<w:styles xmlns:w="{docx.W}">',
+                f'<w:style w:type="paragraph" w:styleId="gp">{edge("p")}</w:style>',
+                f'<w:style w:type="paragraph" w:styleId="p">{edge("mid")}</w:style>',
+            ]
+            for idx in range(62):
+                sid = 'mid' if idx == 0 else f't{idx}'
+                height_parts.append(f'<w:style w:type="paragraph" w:styleId="{sid}">{edge(f"t{idx + 1}")}</w:style>')
+            height_parts.append('<w:style w:type="paragraph" w:styleId="t62"/></w:styles>')
+            height_body = (
+                '<w:p><w:pPr><w:pStyle w:val="mid"/></w:pPr><w:r><w:t>1</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="p"/></w:pPr><w:r><w:t>2</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="gp"/></w:pPr><w:r><w:t>3</w:t></w:r></w:p>'
+            )
+            with self.subTest(height_prop_mode=edge_mode), self.assertRaisesRegex(ValueError, 'cycle or depth limit'):
+                docx.extract_docx_preview(styled_archive(''.join(height_parts), height_body))
+
+        # Memoization must persist across body paragraphs and for height-0 leaf styles.
+        repeated_body = ''.join(
+            '<w:p><w:pPr><w:pStyle w:val="s0"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>'
+            for _ in range(50)
+        )
+        repeated_raw = styled_archive(diamond_styles_xml(63, mode='pStyle'), repeated_body)
+        run_with_docx_call_budget(repeated_raw, 40 * 63 + 50 * 20 + 400)
+        leaf_styles = (
+            f'<w:styles xmlns:w="{docx.W}">'
+            '<w:style w:type="paragraph" w:styleId="leaf"><w:rPr><w:b/></w:rPr></w:style>'
+            '</w:styles>'
+        )
+        leaf_body = ''.join(
+            '<w:p><w:pPr><w:pStyle w:val="leaf"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>'
+            for _ in range(60)
+        )
+        leaf_raw = styled_archive(leaf_styles, leaf_body)
+        leaf_calls_seen = 0
+        orig_validate = docx.validate_properties
+
+        def counting_validate(node, check_style):
+            nonlocal leaf_calls_seen
+            leaf_calls_seen += 1
+            return orig_validate(node, check_style)
+
+        with patch.object(docx, 'validate_properties', side_effect=counting_validate):
+            docx.extract_docx_preview(leaf_raw)
+        # 60 body <w:pPr> calls + 1 validated leaf <w:rPr> call (not 60).
+        self.assertEqual(61, leaf_calls_seen)
+
+        # Unsupported style child tag (outside STYLE_METADATA_TAGS) must be refused on used styles.
+        bad_tag_styles = (
+            f'<w:styles xmlns:w="{docx.W}">'
+            '<w:style w:type="paragraph" w:styleId="s0"><w:tblPr/></w:style>'
+            '</w:styles>'
+        )
+        with self.assertRaisesRegex(ValueError, 'Unsupported DOCX used style: .*tblPr'):
+            docx.extract_docx_preview(styled_archive(bad_tag_styles))
 
         # Type mismatch on an already-memoized style still raises type mismatch, even when depth would overflow.
         mismatch_styles = (
@@ -573,6 +652,11 @@ class DocxPreviewTests(unittest.TestCase):
             '<w:style w:type="paragraph" w:styleId="s2"><w:basedOn w:val="s3"/></w:style>'
             '<w:style w:type="paragraph" w:styleId="s3"/>'
             '<w:style w:type="paragraph" w:styleId="bad"><w:basedOn w:val="bad"/></w:style>'
+            '<w:style w:type="paragraph" w:styleId="partial_bad">'
+            '<w:basedOn w:val="s3"/><w:rPr><w:vanish/></w:rPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="cyc_after_leaf">'
+            '<w:basedOn w:val="s3"/><w:pPr><w:pStyle w:val="cyc_back"/></w:pPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="cyc_back"><w:basedOn w:val="cyc_after_leaf"/></w:style>'
             '</w:styles>'
         ).encode('utf-8'))
         with patch.object(docx, 'MAX_DEPTH', 3):
@@ -587,6 +671,31 @@ class DocxPreviewTests(unittest.TestCase):
             self.assertIsNone(checker('s1', 'paragraph'))
             with self.assertRaisesRegex(ValueError, 'cycle or depth limit'):
                 checker('s2', 'paragraph', chain=('s3',))
+            # Synthetic chain length counts toward MAX_DEPTH.
+            with self.assertRaisesRegex(ValueError, 'cycle or depth limit'):
+                checker('s2', 'paragraph', chain=('u', 'v'))
+            # Partial child validation before an error must never poison the memo.
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'Unsupported DOCX property'):
+                    checker('partial_bad', 'paragraph')
+
+        # Active set must remove only the finished node, not ancestors, so cycles stop immediately.
+        full_checker = docx.get_style_checker({'word/styles.xml': styles_root})
+        cyc_calls = 0
+
+        def cyc_profile(frame, event, _arg):
+            nonlocal cyc_calls
+            if event == 'call' and frame.f_code.co_filename == docx.__file__:
+                cyc_calls += 1
+
+        previous = sys.getprofile()
+        sys.setprofile(cyc_profile)
+        try:
+            with self.assertRaisesRegex(ValueError, 'cycle'):
+                full_checker('cyc_after_leaf', 'paragraph')
+        finally:
+            sys.setprofile(previous)
+        self.assertLessEqual(cyc_calls, 16)
 
     def test_nested_property_containers_in_deep_style_chain_do_not_recurse_overflow(self):
         nest = 25
