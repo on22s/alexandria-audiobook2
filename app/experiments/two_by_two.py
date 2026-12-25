@@ -20,6 +20,7 @@ import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from openai import OpenAI
 from generate_script import LLMGenParams
+from experiments.scoring import alias_groups, same_speaker
 from three_pass_generate import (attribute_batch, build_roster,
                                  get_deterministic_named_entry)
 from experiments.manifest import ExperimentRecord
@@ -40,11 +41,10 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 cp = load_generation_delta_checkpoint(M + MODEL + "/" + BOOK + "/result.json.threepass_checkpoint.json")
 seg, named = cp["segmented"], [e for e in (cp.get("named") or []) if e]
 roster = build_roster(named, src)
-AL = [{"RUDEUS", "RUDI"}, {"SYLPHY", "SYLPHIETTE"}]
+AL = alias_groups(gold)
 
 def same(a, b):
-    a, b = (a or "").upper(), (b or "").upper()
-    return a == b or any(a in g and b in g for g in AL)
+    return same_speaker(a, b, AL)
 
 def norm(t): return re.sub(r"\W+", "", t or "").lower()
 want = {norm(g["line"]): g["expected_speaker"] for g in gold["entries"]}

@@ -44,7 +44,7 @@ class ClosedSetHarnessTests(unittest.TestCase):
                 'named': [{'speaker': name, 'text': line} for name in names]}))
             gold = root / 'app/fixtures/attribution_gold_mini.json'
             gold.parent.mkdir(parents=True)
-            gold.write_text(json.dumps({'entries': [{'id': 'quote1', 'line': line, 'expected_speaker': 'ANNA'}], 'aliases': []}))
+            gold.write_text(json.dumps({'synthetic': True, 'entries': [{'id': 'quote1', 'line': line, 'expected_speaker': 'ANNA'}], 'aliases': []}))
             experiments = root / 'ab_test_runtime/experiments'
             experiments.mkdir(parents=True)
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(root)], check=True, env=get_isolated_git_environment())

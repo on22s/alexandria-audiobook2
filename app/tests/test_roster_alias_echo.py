@@ -32,7 +32,7 @@ class StripRosterAliasEchoTests(unittest.TestCase):
 
     def test_parentheses_that_are_not_an_alias_tail_are_kept(self):
         # A name with its own parenthetical is not our roster format.
-        self.assertEqual("KOYOMI (VAMPIRE)", strip_roster_alias_echo("KOYOMI (VAMPIRE)"))
+        self.assertEqual("JELVO (VAMPIRE)", strip_roster_alias_echo("JELVO (VAMPIRE)"))
         self.assertEqual("(also: X) EMMA", strip_roster_alias_echo("(also: X) EMMA"))
 
     def test_non_strings_pass_through(self):

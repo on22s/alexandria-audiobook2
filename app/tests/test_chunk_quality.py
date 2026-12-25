@@ -251,9 +251,9 @@ class ChunkQualityTests(unittest.TestCase):
 
     def test_inline_illustration_caption_is_removed_with_evidence(self):
         source = ("Narration before. Illustration from Volume 10, coloring by "
-                  "Norvak (source) Subaru continued speaking.")
+                  "Norvak (source) Vunaro continued speaking.")
         normalized, changes = normalize_known_source_corruptions(source)
-        self.assertEqual("Narration before. Subaru continued speaking.", normalized)
+        self.assertEqual("Narration before. Vunaro continued speaking.", normalized)
         self.assertEqual("illustration_caption", changes[0]["rule"])
         self.assertIn("Norvak", changes[0]["before"])
 
@@ -278,13 +278,13 @@ class ChunkQualityTests(unittest.TestCase):
 
     def test_homoglyph_word_normalizes_with_location_evidence(self):
         padding = "The narrator continued speaking calmly for a while. " * 10
-        original = padding + "\nSubаru answered."  # Cyrillic а
+        original = padding + "\nVunаro answered."  # Cyrillic а
 
         normalized, changes = normalize_homoglyph_words(original)
 
-        self.assertEqual(padding + "\nSubaru answered.", normalized)
+        self.assertEqual(padding + "\nVunaro answered.", normalized)
         self.assertEqual(1, len(changes))
-        self.assertEqual(("Subаru", "Subaru", "homoglyph", 2, 1),
+        self.assertEqual(("Vunаro", "Vunaro", "homoglyph", 2, 1),
                          (changes[0]["before"], changes[0]["after"],
                           changes[0]["rule"], changes[0]["line"],
                           changes[0]["column"]))
@@ -327,24 +327,24 @@ class ChunkQualityTests(unittest.TestCase):
         source = (
             "﻿Manifesto.\n\n"
             "Hello, this is a translator. Some notes about this project.\n\n"
-            "P.S. Much thanks to Joy Kirbs from Discord for aiding me in redesigning the covers.\n\n"
+            "P.S. Thanks to the volunteer who provided the diagrams.\n\n"
             "Table of Contents for Volume 1.\n\n"
             "Chapter 1 - The Beginning.\n\n"
             "Original Web Novel Chapter ― Complete.\n\n"
             "Original Translation by Someone ― Complete.\n\n"
-            "The dragon carriage rattles along quietly as it continues down the highway."
+            "A yellow tram rounded the bend behind the post office."
         )
 
         stripped, removed = generate_script.strip_known_front_matter(source)
 
         self.assertEqual(
-            "The dragon carriage rattles along quietly as it continues down the highway.",
+            "A yellow tram rounded the bend behind the post office.",
             stripped)
         self.assertGreater(removed["removed_chars"], 0)
         self.assertTrue(source.startswith("﻿Manifesto."))
 
     def test_strip_known_front_matter_leaves_normal_books_untouched(self):
-        source = "The dragon carriage rattles along quietly as it continues down the highway."
+        source = "A yellow tram rounded the bend behind the post office."
 
         stripped, removed = generate_script.strip_known_front_matter(source)
 
@@ -513,7 +513,7 @@ class ChunkQualityTests(unittest.TestCase):
         self.assertIn("low_source_token_recall", {item["code"] for item in report["findings"]})
 
     def test_introduced_hiragana_reports_codepoint(self):
-        report = validate_chunk_quality("Subaru saw a cat", [_entry("Subあru saw a cat")])
+        report = validate_chunk_quality("Vunaro saw a cat", [_entry("Vunあro saw a cat")])
         finding = next(item for item in report["findings"]
                        if item["code"] == "unsupported_unicode_character")
         self.assertEqual("U+3042", finding["characters"][0]["codepoint"])

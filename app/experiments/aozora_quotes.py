@@ -1,8 +1,7 @@
 """Extract Japanese quotations from Aozora text, ready for attribution annotation.
 
 WHY. Every method result in GOALS.md is measured on ENGLISH prose. The four
-"Japanese light novels" are English translations - `attribution_gold_seriesa16`
-line 0 reads "In the future when things get tough..." - so an application built
+"Japanese light novels" are English translations, so an application built
 for Japanese audiobooks has never been evaluated on a Japanese sentence. The
 one annotated Japanese corpus, BCCWJ-SpeakersInfo, is behind a NINJAL
 registration. Aozora Bunko is public domain and needs no permission.

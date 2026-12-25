@@ -34,6 +34,7 @@ import collections, glob, json, os, sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, REPO + "/app")
+from experiments.private_data_guard import is_counts_only_summary, require_private_json
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
 BOOKS = ("seriesb03", "setcx18", "seriesa16", "seriesd3")
@@ -54,6 +55,8 @@ def main():
     cascade_deltas = collections.defaultdict(list)
     for path in sorted(glob.glob(LEDGER + "/cascade__*.json")):
         doc = json.load(open(path))
+        if is_counts_only_summary(doc):
+            continue
         book = next((b for b in BOOKS if b in os.path.basename(path)), "?")
         by = arm_scores(doc)
         if "cascade" not in by or "cheap-w1" not in by:
@@ -71,7 +74,8 @@ def main():
     distill = {}
     dpath = LEDGER + "/distill_eval__thunder-a6000-distill.json"
     if os.path.exists(dpath):
-        doc = json.load(open(dpath))
+        doc = require_private_json(dpath, require_list_key="rows",
+                                   label="distill eval artifact")
         per = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
         for row in doc["rows"]:
             book = row["id"].split(":")[0]
