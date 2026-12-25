@@ -145,7 +145,7 @@ class QueueRotationTests(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("next", qlog.read_text())
 
-    def _run_gpu_pause(self, root, qlog, flag, *args, stub_smi=False):
+    def _run_gpu_pause(self, root, qlog, flag, *args, stub_smi=False, cwd=None, extra_env=None, preexec_fn=None):
         env = {
             key: value
             for key, value in os.environ.items()
@@ -166,12 +166,16 @@ class QueueRotationTests(unittest.TestCase):
                     stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
                     stub.chmod(0o755)
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
             ["bash", str(REPO / "gpu_pause.sh"), *args],
             env=env,
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=10,
+            preexec_fn=preexec_fn,
         )
 
     def test_pause_resume_and_status_happy_path_and_idempotent_resume(self):
@@ -212,7 +216,20 @@ class QueueRotationTests(unittest.TestCase):
             self.assertIn("queue released", again.stdout)
             self.assertEqual(2, qlog.read_text(encoding="utf-8").count("RESUMED  queue released by gpu_pause"))
 
+            # Leading-dash flag directories and names must be handled as paths, not options.
+            dash_flag = "-dir/gpu_paused"
+            dash_on = self._run_gpu_pause(root, qlog, dash_flag, "on", cwd=root)
+            self.assertEqual(0, dash_on.returncode, dash_on.stderr)
+            self.assertTrue((root / dash_flag).is_file())
+            dash_off = self._run_gpu_pause(root, qlog, dash_flag, "off", cwd=root)
+            self.assertEqual(0, dash_off.returncode, dash_off.stderr)
+            self.assertFalse((root / dash_flag).exists())
+
     def test_pause_on_fails_without_logging_when_flag_dir_or_file_cannot_be_written(self):
+        import resource
+        import signal
+        import time
+
         sentinel = "2026-10-01T00:00:00Z QUEUED   sentinel\n"
         cases = (
             "parent_is_file",
@@ -221,6 +238,11 @@ class QueueRotationTests(unittest.TestCase):
             "readonly_flag_file",
             "flag_is_directory",
             "flag_is_dev_null",
+            "flag_is_symlink_to_regular",
+            "flag_is_dangling_symlink",
+            "flag_is_fifo",
+            "write_error_no_empty_flag",
+            "date_fails",
         )
         for case in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
@@ -228,6 +250,9 @@ class QueueRotationTests(unittest.TestCase):
                 qlog = root / "q.log"
                 qlog.write_text(sentinel, encoding="utf-8")
                 restore_modes = []
+                symlink_target = None
+                extra_env = None
+                preexec_fn = None
                 try:
                     if case == "parent_is_file":
                         blocker = root / "notadir"
@@ -255,38 +280,116 @@ class QueueRotationTests(unittest.TestCase):
                         flag.mkdir()
                     elif case == "flag_is_dev_null":
                         flag = Path("/dev/null")
+                    elif case == "flag_is_symlink_to_regular":
+                        symlink_target = root / "target.txt"
+                        symlink_target.write_text("keep-me\n", encoding="utf-8")
+                        flag = root / "flag_link"
+                        flag.symlink_to(symlink_target)
+                    elif case == "flag_is_dangling_symlink":
+                        symlink_target = root / "missing_target.txt"
+                        flag = root / "dangling_link"
+                        flag.symlink_to(symlink_target)
+                    elif case == "flag_is_fifo":
+                        flag = root / "flag_fifo"
+                        os.mkfifo(flag)
+                    elif case == "write_error_no_empty_flag":
+                        flag = root / "fsize_paused"
 
-                    result = self._run_gpu_pause(root, qlog, flag, "on")
-                    self.assertNotEqual(0, result.returncode, f"expected failure for {case}: stdout={result.stdout!r}")
+                        def limit_fsize():
+                            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+                            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+                        preexec_fn = limit_fsize
+                    elif case == "date_fails":
+                        bin_dir = root / "bin"
+                        bin_dir.mkdir()
+                        fake_date = bin_dir / "date"
+                        fake_date.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                        fake_date.chmod(0o755)
+                        extra_env = {"PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
+                        flag = root / "date_fail_paused"
+
+                    result = self._run_gpu_pause(
+                        root, qlog, flag, "on", extra_env=extra_env, preexec_fn=preexec_fn
+                    )
+                    self.assertEqual(1, result.returncode, f"expected rc=1 for {case}: stdout={result.stdout!r} stderr={result.stderr!r}")
                     self.assertTrue(result.stderr.strip(), f"expected stderr diagnostic for {case}")
                     if case in ("parent_is_file", "readonly_dir_mkdir"):
                         self.assertIn("cannot create pause flag directory", result.stderr)
+                    elif case == "date_fails":
+                        self.assertIn("cannot determine pause timestamp", result.stderr)
                     else:
                         self.assertIn("cannot write pause flag", result.stderr)
                     self.assertNotIn("queue paused", result.stdout)
                     self.assertEqual(sentinel, qlog.read_text(encoding="utf-8"))
-                    if case in ("parent_is_file", "readonly_dir_mkdir", "readonly_dir_write"):
+                    if case in ("parent_is_file", "readonly_dir_mkdir", "readonly_dir_write", "write_error_no_empty_flag", "date_fails"):
                         self.assertFalse(flag.exists())
                     elif case == "readonly_flag_file":
                         self.assertEqual("original\n", flag.read_text(encoding="utf-8"))
                     elif case == "flag_is_directory":
                         self.assertTrue(flag.is_dir())
+                    elif case == "flag_is_symlink_to_regular":
+                        self.assertEqual("keep-me\n", symlink_target.read_text(encoding="utf-8"))
+                        self.assertTrue(flag.is_symlink())
+                    elif case == "flag_is_dangling_symlink":
+                        self.assertFalse(symlink_target.exists())
+                        self.assertTrue(flag.is_symlink())
                     absent_qlog = root / "absent.log"
-                    absent_result = self._run_gpu_pause(root, absent_qlog, flag, "on")
-                    self.assertNotEqual(0, absent_result.returncode)
+                    absent_result = self._run_gpu_pause(
+                        root, absent_qlog, flag, "on", extra_env=extra_env, preexec_fn=preexec_fn
+                    )
+                    self.assertEqual(1, absent_result.returncode)
                     self.assertFalse(absent_qlog.exists())
                 finally:
                     for path, mode in reversed(restore_modes):
                         path.chmod(mode)
 
+        # Failed `on --now` flag creation must not signal the running job.
+        with self.subTest(case="on_now_flag_write_fails"), tempfile.TemporaryDirectory() as tmp:
+            import shlex
+            root = Path(tmp)
+            wrapper = root / "gpu_job.sh"
+            got_term = root / "got_term"
+            ready = root / "ready"
+            wrapper.write_text(
+                "#!/bin/bash\n"
+                f"trap 'echo TERM > {shlex.quote(str(got_term))}; exit 0' TERM\n"
+                f"echo ready > {shlex.quote(str(ready))}\n"
+                "while :; do sleep 0.1; done\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            child = subprocess.Popen([str(wrapper), "now_victim"], start_new_session=True)
+            try:
+                deadline = time.monotonic() + 3
+                while not ready.exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists())
+                qlog = root / "q.log"
+                start_line = "2026-10-01T00:00:00Z START    now_victim\n"
+                qlog.write_text(start_line, encoding="utf-8")
+                blocker = root / "notadir"
+                blocker.write_text("x", encoding="utf-8")
+                result = self._run_gpu_pause(root, qlog, blocker / "gpu_paused", "on", "--now")
+                time.sleep(0.2)
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIsNone(child.poll())
+                self.assertFalse(got_term.exists())
+                self.assertEqual(start_line, qlog.read_text(encoding="utf-8"))
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGTERM)
+                child.wait(timeout=5)
+
     def test_pause_off_fails_without_logging_when_flag_cannot_be_removed(self):
         sentinel = "2026-10-01T00:00:00Z PAUSED   queue held by gpu_pause\n"
-        for case in ("flag_is_directory", "readonly_dir_existing_flag", "unsearchable_parent_dir"):
+        for case in ("flag_is_directory", "readonly_dir_existing_flag", "unsearchable_parent_dir", "broken_symlink_readonly_dir", "date_fails"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 qlog = root / "q.log"
                 qlog.write_text(sentinel, encoding="utf-8")
                 restore_modes = []
+                extra_env = None
                 try:
                     if case == "flag_is_directory":
                         flag = root / "flag_dir"
@@ -305,22 +408,45 @@ class QueueRotationTests(unittest.TestCase):
                         flag.write_text("2026-10-01T00:00:00Z\n", encoding="utf-8")
                         locked_dir.chmod(0o000)
                         restore_modes.append((locked_dir, 0o755))
+                    elif case == "broken_symlink_readonly_dir":
+                        ro_dir = root / "ro_broken"
+                        ro_dir.mkdir()
+                        flag = ro_dir / "broken_paused"
+                        flag.symlink_to(root / "no_such_target")
+                        ro_dir.chmod(0o555)
+                        restore_modes.append((ro_dir, 0o755))
+                    elif case == "date_fails":
+                        bin_dir = root / "bin"
+                        bin_dir.mkdir()
+                        fake_date = bin_dir / "date"
+                        fake_date.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                        fake_date.chmod(0o755)
+                        extra_env = {"PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
+                        flag = root / "date_fail_paused"
+                        flag.write_text("2026-10-01T00:00:00Z\n", encoding="utf-8")
 
-                    result = self._run_gpu_pause(root, qlog, flag, "off")
-                    self.assertNotEqual(0, result.returncode, f"expected failure for {case}: stdout={result.stdout!r}")
+                    result = self._run_gpu_pause(root, qlog, flag, "off", extra_env=extra_env)
+                    self.assertEqual(1, result.returncode, f"expected rc=1 for {case}: stdout={result.stdout!r} stderr={result.stderr!r}")
                     self.assertTrue(result.stderr.strip(), f"expected stderr diagnostic for {case}")
-                    self.assertIn("cannot remove pause flag", result.stderr)
+                    if case == "date_fails":
+                        self.assertIn("cannot determine resume timestamp", result.stderr)
+                    else:
+                        self.assertIn("cannot remove pause flag", result.stderr)
                     self.assertNotIn("queue released", result.stdout)
                     self.assertEqual(sentinel, qlog.read_text(encoding="utf-8"))
                     absent_qlog = root / "absent.log"
-                    absent_result = self._run_gpu_pause(root, absent_qlog, flag, "off")
-                    self.assertNotEqual(0, absent_result.returncode)
+                    absent_result = self._run_gpu_pause(root, absent_qlog, flag, "off", extra_env=extra_env)
+                    self.assertEqual(1, absent_result.returncode)
                     self.assertFalse(absent_qlog.exists())
                 finally:
                     for path, mode in reversed(restore_modes):
                         path.chmod(mode)
                 if case == "flag_is_directory":
                     self.assertTrue(flag.is_dir())
+                elif case == "broken_symlink_readonly_dir":
+                    self.assertTrue(flag.is_symlink())
+                elif case == "date_fails":
+                    self.assertFalse(flag.exists())
                 else:
                     self.assertTrue(flag.is_file())
 

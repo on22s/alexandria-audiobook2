@@ -111,7 +111,7 @@ case "${1:-status}" in
         echo "gpu_pause: cannot create pause flag directory '$flag_dir'" >&2
         exit 1
     fi
-    if [ -e "$FLAG" ] && [ ! -f "$FLAG" ]; then
+    if [ -L "$FLAG" ] || { [ -e "$FLAG" ] && [ ! -f "$FLAG" ]; }; then
         echo "gpu_pause: cannot write pause flag '$FLAG' (not a regular file)" >&2
         exit 1
     fi
@@ -119,7 +119,27 @@ case "${1:-status}" in
         echo "gpu_pause: cannot determine pause timestamp" >&2
         exit 1
     }
-    if ! printf '%s\n' "$pause_stamp" > "$FLAG" || [ ! -f "$FLAG" ]; then
+    write_ok=0
+    if [ ! -e "$FLAG" ] && [ ! -L "$FLAG" ]; then
+        set -C
+        if exec 3>"$FLAG"; then
+            set +C
+            if printf '%s\n' "$pause_stamp" >&3; then
+                exec 3>&-
+                write_ok=1
+            else
+                exec 3>&-
+                rm -f -- "$FLAG" 2>/dev/null || :
+            fi
+        else
+            set +C
+        fi
+    else
+        if printf '%s\n' "$pause_stamp" > "$FLAG"; then
+            write_ok=1
+        fi
+    fi
+    if [ "$write_ok" -ne 1 ] || [ -L "$FLAG" ] || [ ! -f "$FLAG" ]; then
         echo "gpu_pause: cannot write pause flag '$FLAG'" >&2
         exit 1
     fi
