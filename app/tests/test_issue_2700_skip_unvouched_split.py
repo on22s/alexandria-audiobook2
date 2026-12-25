@@ -237,12 +237,12 @@ CORRECT_SKIPS = {
 
 
 class SkipUnvouchedSplitTests(unittest.TestCase):
-    def _failed_segment(self, source, *, off=(), chunk_size=None, fail_unless=None):
+    def _failed_segment(self, source, *, off=(), chunk_size=None, fail_unless=None, is_auto=False):
         """Fail Pass 1 through the worker. `fail_unless`: only a segment
         request holding that text is answered; every other chunk fails."""
         case = {"case": "issue-2700", "inputs": {}, "order": [], "expected": {},
                 "observed": {}, "artifacts": {}, "comparison": {}}
-        config = _config(force_segment_llm=True, custom_chunk=chunk_size)
+        config = _config(force_segment_llm=not is_auto, custom_chunk=chunk_size)
         for control in off:
             config["generation"][control] = False
         harness = _Harness(case, config=config, source_text=source)
@@ -305,6 +305,25 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
             with self.subTest(source=label):
                 self._assert_refused(*self._failed_segment(source), findings=(
                     UNRESOLVED_REFUSAL if label in UNRESOLVED_SOURCES else REFUSAL))
+
+    def test_skip_refuses_an_end_that_a_plural_possessive_can_be(self):
+        # In a British book `boys’` and a closer look the same, so only a reply can say where this speech ends.
+        story = "\n\n".join(f"‘The boat is {word},’ said Mara." for word in ("late", "old", "dry", "full", "gone", "here"))
+        self._assert_refused(*self._failed_segment(f"{story}\n\n‘Go to the boys’ boat, said Idris. The rain went on.", is_auto=True))
+        # A rule calls the motto narration, and the marks alone make it speech. The same book in American marks refuses too.
+        self._assert_refused(*self._failed_segment(f"{story}\n\nHe copied the motto ‘We never close.’ in paint.", is_auto=True))
+        # Skip still saves a name in the book's marks, and a motto in marks that are no speech marks of the book.
+        swedish = story.replace("‘", "”").replace("’", "”")
+        for source, rows in (
+                (f"{story}\n\nShe saw the ‘Tern’ and went home.",
+                 [("NARRATOR", "said Mara.\n\nShe saw the"), ("SPOKEN", "Tern"), ("NARRATOR", "and went home.")]),
+                (f"{swedish}\n\nHe copied the motto ‘We never close.’ in paint.",
+                 [("NARRATOR", "said Mara.\n\nHe copied the motto ‘We never close.’ in paint.")])):
+            with self.subTest(source=source):
+                harness, path, checkpoint = self._failed_segment(source, is_auto=True)
+                self.assertEqual(200, self._skip(harness, checkpoint).status_code)
+                saved = json.loads(path.read_text())["segmented"][-len(rows):]
+                self.assertEqual(rows, [(row["type"], row["text"]) for row in saved])
 
     def test_a_quote_control_turned_off_does_not_license_the_split(self):
         # The controls set what the model's rows are checked against; they do

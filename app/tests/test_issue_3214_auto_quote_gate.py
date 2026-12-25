@@ -4005,13 +4005,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                 for system in (False, True):
                     self.params.model_system = system
                     with self.subTest(middle=middle, lead=lead, system=system):
-                        analysis = list(pq.iter_chunk_quote_analyses(chunks))[len(lead) + 1]
                         decision = worker.get_step1_quote_decisions(chunks, self.params)[len(lead) + 1]
                         self.assertEqual(None if system else settled, decision[1])
                         paragraphs = middle.split("\n\n")
-                        for mark, passed in (("+", passes), ("-", False)):
-                            self.assertIs(passed, worker.validate_segment_for_params(
-                                middle, read_reply(*(mark + text for text in paragraphs)), self.params, analysis)["passed"])
+                        # The reading of a book with a clear style knows the inner quotations.
+                        for style, mark, passed in (("", "+", passes), ("", "-", False), ("‘’", "+", True), ("‘’", "-", False)):
+                            analysis = list(pq.iter_chunk_quote_analyses(chunks, style=style))[len(lead) + 1]
+                            with self.subTest(style=style, mark=mark):
+                                self.assertIs(passed, worker.validate_segment_for_params(
+                                    middle, read_reply(*(mark + text for text in paragraphs)), self.params, analysis)["passed"])
 
     def test_narration_after_a_misread_inner_quotation_is_read_as_before(self):
         # The missing ” in the first line leaves a turn open in the reading, although the speech ends there.
