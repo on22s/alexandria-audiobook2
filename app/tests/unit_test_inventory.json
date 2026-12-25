@@ -3381,6 +3381,7 @@
   ]
   , "test_cast_identity_graph": [
     "tests.test_cast_identity_graph.CastPropertyTests.test_a_build_in_parts_joins_nobody_and_loses_nobody"
+    , "tests.test_cast_identity_graph.CastPropertyTests.test_a_refused_label_does_the_same_if_another_part_has_the_name"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_refused_label_never_joins_two_people"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_shared_label_without_an_answer_joins_nobody"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_whole_book_build_only_adds_lost_names"
@@ -3396,6 +3397,7 @@
     , "tests.test_cast_identity_graph.PartsTests.test_a_message_names_the_row_of_the_reply"
     , "tests.test_cast_identity_graph.PartsTests.test_a_person_keeps_the_name_that_the_other_parts_use"
     , "tests.test_cast_identity_graph.PartsTests.test_a_refused_label_makes_no_later_reply_fail"
+    , "tests.test_cast_identity_graph.PartsTests.test_a_refused_label_stays_nobody_if_another_part_has_the_name"
     , "tests.test_cast_identity_graph.PartsTests.test_a_title_of_many_people_does_not_slow_the_build"
     , "tests.test_cast_identity_graph.PartsTests.test_an_unclear_answer_does_not_split_a_person"
     , "tests.test_cast_identity_graph.PartsTests.test_each_case_of_the_issues"

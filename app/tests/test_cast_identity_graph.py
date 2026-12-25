@@ -3,6 +3,7 @@
 A whole-book build uses the merge and its last steps. A build in parts uses the same merge for names, and _get_people for
 descriptions and titles. The rule for both: two people never get one voice because a label fits both. All texts are invented.
 """
+import itertools
 import json
 import random
 import re
@@ -64,8 +65,12 @@ class Model:
 
 
 def build_parts(windows, text, people=(), clear=True):
-    """(cast, dropped, model, windows of the report) of a build in parts. The finished cast must be one that a book accepts."""
-    parts, model = [f"Window {number}. {text}\n\n" for number in range(len(windows))], Model(windows, people, clear)
+    """(cast, dropped, model, windows of the report) of a build in parts. The finished cast must be one that a book accepts.
+
+    ``text`` is the text of each part, or a list with a text of the same length for each part.
+    """
+    texts = [text] * len(windows) if isinstance(text, str) else text
+    parts, model = [f"Window {number}. {part}\n\n" for number, part in enumerate(texts)], Model(windows, people, clear)
     with patch.object(cast_list, "log_malformed_cast_reply"):
         cast, report, dropped = cast_list.request_incremental_cast(model, "fixture", "".join(parts), len(parts[0]), 8000)
     if cast:
@@ -83,6 +88,7 @@ def build_whole(rows, text):
 
 GUARD, TALL, CROWD, WOMAN = "THE GUARD", "THE TALL MAN", "A MAN IN THE CROWD", "A WOMAN IN THE CROWD"
 COOK = "COOK"        # The text has "the cook" only, so this label is no name, and the build refuses it (#3974).
+LANDLADY = "LANDLADY"
 NOBODY = (CROWD, WOMAN, "ONE OF THE CROWD", COOK)      # Many people can have such a label in one book.
 ENGLISH = write_text("Toby, Toby Hart, Clara Hart, Tobias, Mr. Hart, Hart, Miles, Miles Vane, Milo, Edward, Edward Bell, Harriet Bell, Bell, "
                      "Lionel, Mabel, Ned, Louis, the guard, the tall man, a man in the crowd, a woman in the crowd, one of the crowd, the Captain, "
@@ -171,6 +177,12 @@ PARTS = {
         ENGLISH, [[("MR. HART", ["TOBY HART"])], [(COOK, ["TOBY", "TOBY HART"])]], [], ["MR. HART|TOBY HART|TOBY"], 0),
     "#3974 the same with the refused label first and the family name": (
         ENGLISH, [[(COOK, ["TOBY", "TOBY HART"])], [("HART", ["TOBY HART"])]], [], ["HART|TOBY HART|TOBY"], 0),
+    "#3974 a family name with the full name, and then two refused labels": (
+        ENGLISH, [[("HART", ["TOBY HART"])], [(LANDLADY, ["TOBY HART"])], [(COOK, ["TOBY", "TOBY HART"])]], [], ["HART|TOBY HART|TOBY"], 0),
+    "#3974 a full name that two people claim, and a refused label": (
+        ENGLISH, [[("HART", ["TOBY HART", TALL])], [("MR. HART", [TALL])], [(COOK, ["TOBY", "TOBY HART"])]], [], ["HART|TOBY HART|TOBY", "MR. HART"], 0),
+    "#3974 a man in the crowd with two names, and a refused label before both": (     # A doubt, so two rows. One row here would join two men in the crowd elsewhere.
+        ENGLISH, [[(CROWD, ["TOBY", "HART"])], [(COOK, ["TOBY", "HART"])]], [], [CROWD + "|TOBY", "HART"], 0),
     "#3974 an answer 'two people' about the other label of a row": (
         ENGLISH, [[("TOBY", [GUARD])], [(COOK, ["TOBY HART", "TOBY"])], [("TOBY HART", ["TOBY"])]], ["TOBY|" + GUARD, "TOBY HART"], ["TOBY|" + GUARD, "TOBY HART"], 1),
     "#3974 a short name behind a refused label that two people have": (
@@ -487,6 +499,12 @@ WHOLE = {
     "a full name that two others have": (
         ENGLISH, [(GUARD, ["MILES", "TOBY HART"]), ("HART", ["TOBY HART"]), ("MR. HART", ["TOBY HART"]), (GUARD, ["TOBY HART", "NED"])],
         [GUARD, "MILES", "NED", "HART", "MR. HART"], []),
+    "#3974 two men with one description, and a refused label before both": (
+        ENGLISH, [("THE OLD MAN", ["MR. HART"]), ("THE OLD MAN", ["MILES VANE"]), (COOK, ["HART", "MR. HART"]), (COOK, ["MILES", "MILES VANE"])],
+        ["THE OLD MAN", "MR. HART", "MILES VANE"], []),
+    "#3974 one description for a man and somebody with two names, and a refused label before both": (
+        ENGLISH, [(LANDLADY, ["TOBY HART"]), ("THE OLD MAN", ["MILES VANE"]), (COOK, ["TOBY HART", "TOBY"]), ("THE OLD MAN", ["MR. HART", "TOBY HART"]), (COOK, ["MILES VANE"])],
+        ["THE OLD MAN", "MILES VANE", "MR. HART|TOBY HART"], []),
     "a title that three rows have": (ENGLISH, [("THE DOCTOR", ["THE CAPTAIN"]), ("TOBY", ["THE CAPTAIN"]), ("MILES", ["THE CAPTAIN"])],
                                      ["THE DOCTOR", "TOBY", "MILES"], []),
     "two short names of one person": (ENGLISH, [("TOBY", ["TOBY HART"]), ("HART", ["TOBY HART"])], ["TOBY", "HART"], []),
@@ -512,7 +530,7 @@ class WholeBookTests(unittest.TestCase):
                 self.assertEqual({frozenset(row.split("|")) for row in before + lost}, get_groups(cast))
                 self.assertEqual(lost, [row["name"] for row in cast[len(before):]])
                 missing = {label for name, aliases in rows for label in (name, *aliases)} - set().union(*get_groups(cast))
-                self.assertLessEqual(missing - {COOK, "THE HARTS", "КАПИТАН", "СЁСТРЫ", "名無し", "무명"}, {alias for alias, _, _ in dropped})
+                self.assertLessEqual(missing - {COOK, LANDLADY, "THE HARTS", "КАПИТАН", "СЁСТРЫ", "名無し", "무명"}, {alias for alias, _, _ in dropped})
 
 
 class RefusedNameTests(unittest.TestCase):
@@ -559,6 +577,16 @@ class PartsTests(unittest.TestCase):
         """TOBY HART behind COOK is a new alias of TOBY, whom another part has. The row stays the row of TOBY (#3974)."""
         for windows in ([[("TOBY", [])], [(COOK, ["TOBY HART", "TOBY"])]], [[(COOK, ["TOBY HART", "TOBY"])], [("TOBY", [])]]):
             self.assertEqual([{"name": "TOBY", "aliases": ["TOBY HART"]}], build_parts(windows, ENGLISH)[0])
+
+    def test_a_refused_label_stays_nobody_if_another_part_has_the_name(self):
+        """The part with the reply has "the cook", or no Basil. If another part has "old Cook" or Basil, that changes nothing for this reply (#3974)."""
+        person = frozenset({"MR. HART", "TOBY HART", "TOBY"})
+        for label, old, new in ((COOK, "the cook", "old Cook"), ("BASIL", "Louis", "Basil")):
+            for order, later in itertools.product((1, -1), ([("MILES", [])], [(label, [])])):
+                with self.subTest(label=label, order=order, later=later):
+                    windows = [[("MR. HART", ["TOBY HART"])], [(label[:2] + "\u00ad" + label[2:], ["TOBY", "TOBY HART"])]][::order]
+                    cast = build_parts([*windows, later], [ENGLISH, ENGLISH, ENGLISH.replace(old, new)])[0]
+                    self.assertEqual({person, frozenset({later[0][0]})}, get_groups(cast))
 
     def test_an_unclear_answer_does_not_split_a_person(self):
         """Only the answer "two people" keeps the names behind COOK apart. A reply without an answer does not (#3974)."""
@@ -858,6 +886,15 @@ class CastPropertyTests(unittest.TestCase):
                     leads.setdefault(label, set()).add(name)
             self.assertLessEqual({label for label, names in leads.items() if len(names) == 1 and label not in ("HART", "CLARA", "TOBY", "MILES")},
                                  set().union(*get_groups(cast), set()))
+
+    @given(replies=st.lists(st.lists(st.tuples(st.sampled_from([COOK, COOK, "HART", "TOBY", "MR. HART", "CLARA HART", GUARD]), st.lists(st.sampled_from(
+        ["TOBY HART", "TOBY", "MR. HART", "CLARA HART", "MABEL", "HART", GUARD]), max_size=3, unique=True)).map(
+        lambda row: (row[0], [alias for alias in row[1] if alias != row[0]])), min_size=1, max_size=2), min_size=1, max_size=3))
+    @example(replies=[[("MR. HART", ["TOBY HART"])], [(COOK, ["TOBY", "TOBY HART"])]])
+    def test_a_refused_label_does_the_same_if_another_part_has_the_name(self, replies):
+        """COOK is refused by the part of its reply. So it doesn't matter if a later part has "old Cook" (#3974)."""
+        small, name = (build_parts([*replies, [("MILES", [])]], [ENGLISH] * len(replies) + [last])[0] for last in (ENGLISH, ENGLISH.replace("the cook", "old Cook")))
+        self.assertEqual(small, name)
 
     @given(windows=st.lists(st.tuples(st.sampled_from([[], ["ANNE KELLER"], ["ANNE OF THE HILL"]]), st.sampled_from([[], ["ANNE HART"]]), st.booleans(), st.booleans()).map(
         lambda reply: [("ANNE", [name]) if leads else (name, ["ANNE"]) for names, leads in zip(reply[:2], reply[2:], strict=True) for name in names]).filter(bool),

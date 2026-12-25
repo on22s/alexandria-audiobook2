@@ -950,6 +950,15 @@ def get_cast_attested_in_source(cast, source_text, *, prior_keys=(), contested=(
     return kept_cast, dropped_aliases, refused_names
 
 
+def _get_marked_rows(rows, refused_names):
+    """The ``rows`` of a reply, each with ``is_refused``: True if the text that the model read doesn't have the row's name (#3974).
+
+    The last steps of a build can't find that out again: another part can have "Captain Hart", and this one only "the captain".
+    """
+    refused = {name for name, _ in refused_names}
+    return [{**row, "is_refused": remove_silent_word_characters(row["name"].strip().upper()) in refused} for row in rows]
+
+
 def get_cast_without_refused_aliases(cast):
     """(cast, dropped): the model's list minus the aliases generation would refuse (#1913).
 
@@ -1225,17 +1234,20 @@ def get_cast_without_chance_joins(cast, dropped, replies, text):
     connect them through names. A name connects its rows unless two characters claim it as an alias. A description that
     two people claim gets its own row. If the book doesn't show that a label is a description, the cast row stays.
     """
-    labels, rows_with, claimants = {}, {}, {}
-    in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+    labels, rows_with, claimants, nobody, with_short_name = {}, {}, {}, {}, set()
     for row in (row for reply in replies for row in reply):
         keyed = {get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])}
-        # PORTER is nobody if the book has only "the porter". So PORTER [TOBY, TOBY HART] is no second owner of TOBY HART (#3974).
-        is_refused = next(iter(keyed)) not in in_cast and not get_cast_label_attestation(row["name"], text)
+        is_refused = row.get("is_refused")
         for key, label in keyed.items():
             labels[key] = label
-            rows_with.setdefault(key, set()).add(frozenset(keyed))
-            is_no_claim = is_refused and any(_is_part_of(other, label) for other in keyed.values() if other != label)
-            claimants.setdefault(key, set()).update([] if is_no_claim else [next(iter(keyed))])
+            rows_with.setdefault(key, set()).add(frozenset([*keyed][1:] if is_refused and len(keyed) > 1 else keyed))
+            claimants.setdefault(key, set())
+            (nobody if is_refused else claimants).setdefault(key, set()).add(next(iter(keyed)))
+            if is_refused and any(_is_part_of(other, label) for other in keyed.values() if other != label):
+                with_short_name.add(key)
+    # PORTER is nobody if his part has only "the porter". So with PORTER [TOBY, TOBY HART], no refused label is a second owner of TOBY HART (#3974).
+    for key in nobody.keys() - with_short_name:
+        claimants[key] |= nobody[key]
 
     def is_description(key):
         return _get_label_style(labels[key], text) == "words"
@@ -2303,7 +2315,7 @@ def _finalize_whole_book_cast(cast, text):
         dropped.append((alias, owner, reason))
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
-    final_cast, dropped = _get_finished_cast(final_cast, dropped, [cast], attested, text)
+    final_cast, dropped = _get_finished_cast(final_cast, dropped, [_get_marked_rows(cast, refused_names)], attested, text)
     return final_cast, dropped, private_unattested, refused_names
 
 
@@ -2428,9 +2440,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             if terminal:
                 break
             continue
-        replies.append(contribution)
+        reply = contribution
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
-            contribution, part, prior_keys=prior_keys, contested=contested)
+            reply, part, prior_keys=prior_keys, contested=contested)
+        replies.append(_get_marked_rows(reply, unattested_names))
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
             if _is_private_dropped_alias_reason(bad_reason):
                 log_malformed_cast_reply(
