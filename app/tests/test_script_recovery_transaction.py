@@ -33,6 +33,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             states=copy.deepcopy(core.process_state)
             for state in states.values():state['running']=False
             for owner,name,value in ((script,'SCRIPT_PATH',path),(script,'DATA_DIR',tmp),
+                                     (core,'DATA_DIR',tmp),
                                      (script,'CONFIG_PATH',str(root/'config.json')),
                                      (script,'process_state',states),(core,'process_state',states),
                                      (core,'_task_claims',{}),(core,'_gpu_leases',{})):

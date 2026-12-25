@@ -55,7 +55,7 @@ class VoiceLabStageValidationTests(unittest.TestCase):
     def test_valid_preflight_keeps_existing_token_gate_and_request_unchanged(self):
         app = FastAPI()
         app.include_router(v.router)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(v, 'DATA_DIR', tmp), \
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core, 'DATA_DIR', tmp), patch.object(v, 'DATA_DIR', tmp), \
              patch.object(v, '_load_voicelab_config', return_value={'zips_dir': tmp}), \
              patch.object(core, 'claim_gpu_task') as claim, TestClient(app) as client:
             preflight = client.post('/api/voicelab/preflight', json={'stages': ['name']})
@@ -71,7 +71,7 @@ class VoiceLabStageValidationTests(unittest.TestCase):
         # and START must refuse the old review. An untouched rebuild keeps it.
         import os
         from pathlib import Path
-        with tempfile.TemporaryDirectory() as tmp, patch.object(v, 'DATA_DIR', tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core, 'DATA_DIR', tmp), patch.object(v, 'DATA_DIR', tmp):
             root = Path(tmp)
             (root / 'Narrator').mkdir(); (root / '_deduped').mkdir()
             model = root / 'model.gguf'
@@ -110,7 +110,7 @@ class VoiceLabStageValidationTests(unittest.TestCase):
                 self.assertIn('inputs changed', caught.exception.detail)
 
     def test_canonical_copy_reaches_commands_and_queued_worker_without_input_mutation(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(v, 'DATA_DIR', tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core, 'DATA_DIR', tmp), patch.object(v, 'DATA_DIR', tmp):
             cfg = {'zips_dir': tmp, 'rocm_python': sys.executable}
             request = v.VoiceLabRequest(stages=['name', 'quality', 'name'], zips_dir=tmp, device='cpu')
             before = request.model_dump()

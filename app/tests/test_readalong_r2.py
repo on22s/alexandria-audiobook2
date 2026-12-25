@@ -467,6 +467,7 @@ class ReadalongR2RouteTests(unittest.TestCase):
         app.include_router(editor_module.router)
         app.include_router(script_module.router)
         patches = [
+            patch("core.DATA_DIR", tmp),
             patch.object(editor_module, "DATA_DIR", tmp),
             patch.object(editor_module, "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
             patch.object(editor_module, "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),

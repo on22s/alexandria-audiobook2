@@ -81,6 +81,7 @@ class VoicesTests(unittest.TestCase):
             with patch.object(voices_module, "SCRIPT_PATH", script_path), \
                  patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
                  patch.object(voices_module, "check_global_gpu_lock"), \
+                 patch.object(core_module, "DATA_DIR", tmp), \
                  patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
                  patch.object(voices_module, "run_process"):
                 result = asyncio.run(voices_module.recover_persona(tasks, voices_module.PersonaRecoveryRequest(
@@ -222,6 +223,7 @@ class VoicesTests(unittest.TestCase):
             with patch.object(voices_module, "SCRIPT_PATH", script_path), \
                  patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                  patch.object(voices_module, "check_global_gpu_lock"), \
+                 patch.object(core_module, "DATA_DIR", tmp), \
                  patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
                  patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
                  patch.object(voices_module, "run_process"):
@@ -274,7 +276,8 @@ class VoicesTests(unittest.TestCase):
                 with patch.object(voices_module, "SCRIPT_PATH", script_path), \
                      patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
-                     patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
+                     patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
                      patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices_module, "run_process"):
                     asyncio.run(voices_module.generate_personas(
