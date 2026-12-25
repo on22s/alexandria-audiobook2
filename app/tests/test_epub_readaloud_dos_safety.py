@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -1121,12 +1122,13 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
         )
         self.assertTrue(er._svg_has_text(io.BytesIO(svg_ent), resource="OEBPS/lbl.svg"))
 
-        decls_64 = "".join(f'<!ENTITY e{i} "a">' for i in range(64))
-        ok_64 = f'<!DOCTYPE r [{decls_64}]><r/>'
-        er._validate_xml_entities(ok_64, "OEBPS/64.xhtml")
-        decls_65 = decls_64 + '<!ENTITY e64 "a">'
+        # 256 leaves room for a chapter that declares all 252 HTML 4 entities.
+        decls_256 = "".join(f'<!ENTITY e{i} "a">' for i in range(256))
+        er._validate_xml_entities(f'<!DOCTYPE r [{decls_256}]><r/>', "OEBPS/256.xhtml")
         with self.assertRaises(er.UnsafeXmlEntityError):
-            er._validate_xml_entities(f'<!DOCTYPE r [{decls_65}]><r/>', "OEBPS/65.xhtml")
+            er._validate_xml_entities(
+                f'<!DOCTYPE r [{decls_256}<!ENTITY e256 "a">]><r/>', "OEBPS/257.xhtml"
+            )
 
         ok_4096 = f'<!DOCTYPE r [<!ENTITY v "{"A" * 4096}">]><r/>'
         er._validate_xml_entities(ok_4096, "OEBPS/4096.xhtml")
@@ -1230,6 +1232,380 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
                     audio_filename="audiobook.mp3",
                     script_entries=_script_entries(),
                 )
+
+
+class ParserOutputLimitTests(unittest.TestCase):
+    """The entity check follows what the parser emits, in linear time (#4167)."""
+
+    @staticmethod
+    def _page(dtd, body):
+        return (
+            f'<?xml version="1.0" encoding="utf-8"?>{dtd}'
+            '<html xmlns="http://www.w3.org/1999/xhtml">'
+            f'<head><title>T</title></head><body><p id="p1">Hello world.</p>{body}</body></html>'
+        )
+
+    @staticmethod
+    def _build(epub):
+        return er.build_epub_readaloud(
+            retained_epub_bytes=epub,
+            audio_bytes=b"\xff\xfbx" * 16,
+            audio_filename="audiobook.mp3",
+            script_entries=_script_entries(),
+        )[0]
+
+    def test_unclosed_tokens_take_linear_time(self):
+        cases = {
+            "quote_22": '<!ATTLIST p ' + "a" * 22 + ' "]>',
+            "quote_200": '<!ATTLIST p ' + "a" * 200 + ' "]>',
+        }
+        cases.update(
+            {token: token * (48 * 1024 // len(token)) for token in ("<!--", "<?", "<!ATTLIST ")}
+        )
+        for name, tail in cases.items():
+            with self.subTest(token=name):
+                start = time.perf_counter()
+                er._validate_xml_entities(
+                    '<!DOCTYPE r [<!ENTITY a "x"><!ATTLIST p d CDATA "y">' + tail
+                )
+                self.assertLess(time.perf_counter() - start, 0.5)
+        # Well-formed: an XML lesson whose apostrophes sit on both sides of a CDATA opener.
+        lesson = self._page(
+            "", "<p>don't</p><![CDATA[it's <!ENTITY a> <!ATTLIST " + "a" * 22 + ' " ]]>'
+        )
+        start = time.perf_counter()
+        er.get_literal_xhtml_markup(lesson)
+        self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_defaults_inside_entities_empty_defaults_long_attnames_and_implied_cap(self):
+        long_name = "a" * 4000
+        carried = (
+            f"<!DOCTYPE html [<!ENTITY e '{'<p/>' * 1000}'><!ATTLIST p d CDATA '{'A' * 30000}'>]>",
+            "&e;" * 15,
+        )
+        empty = (
+            "<!DOCTYPE html [<!ATTLIST p "
+            + " ".join(f'a{i} CDATA ""' for i in range(1000))
+            + ">]>",
+            "<p/>" * 10000,
+        )
+        plain = (f"<!DOCTYPE html [<!ENTITY e '{'<p/>' * 1000}'>]>", "&e;" * 100)
+        long_attr_val = (f'<!DOCTYPE html [<!ATTLIST p {long_name} CDATA "x">]>', "<p/>" * 1900)
+        long_attr_empty = (f'<!DOCTYPE html [<!ATTLIST p {long_name} CDATA "">]>', "<p/>" * 1900)
+        long_attr_stacked = (
+            "<!DOCTYPE html [<!ATTLIST p "
+            + " ".join(f'{long_name}_{i} CDATA ""' for i in range(18))
+            + ">]>",
+            "<p/>",
+        )
+        for name, (dtd, body) in {
+            "carried": carried,
+            "empty": empty,
+            "plain": plain,
+            "long_attr_val": long_attr_val,
+            "long_attr_empty": long_attr_empty,
+            "long_attr_stacked": long_attr_stacked,
+        }.items():
+            with self.subTest(case=name), self.assertRaises(er.UnsafeXmlEntityError):
+                er._parse_safe_epub_xml(self._page(dtd, body).encode("utf-8"))
+
+        # Single-attribute 80 MB bomb on 1 MB padded XML must fail fast before materialization.
+        padded_single_attr = (
+            f'<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE html [<!ENTITY m "{"A" * 4000}">]>'
+            f'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            f'<!-- {"p" * (1024 * 1024)} -->'
+            f'<p title="{"&m;" * 20000}">hi</p></body></html>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._parse_safe_epub_xml(padded_single_attr, "OEBPS/padded_attr.xhtml")
+
+        # #IMPLIED flood cap: 4096 accepted, 4097 rejected in both XML and SVG.
+        ok_implied = (
+            "<!DOCTYPE html [<!ATTLIST p "
+            + " ".join(f"a{i} CDATA #IMPLIED" for i in range(4096))
+            + ">]>"
+        )
+        self.assertIsNotNone(er._parse_safe_epub_xml(self._page(ok_implied, "").encode("utf-8")))
+        too_many_implied = (
+            "<!DOCTYPE html [<!ATTLIST p "
+            + " ".join(f"a{i} CDATA #IMPLIED" for i in range(4097))
+            + ">]>"
+        )
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "too many attributes"):
+            er._parse_safe_epub_xml(self._page(too_many_implied, "").encode("utf-8"))
+
+        # Same SVG ATTLIST empty-default, long-attname, and #IMPLIED bounds.
+        for svg_case, svg_bytes in (
+            (
+                "svg_empty_defaults",
+                (
+                    "<!DOCTYPE svg [<!ATTLIST g "
+                    + " ".join(f'a{i} CDATA ""' for i in range(1000))
+                    + '>]><svg xmlns="http://www.w3.org/2000/svg">'
+                    + "<g/>" * 10000
+                    + "</svg>"
+                ).encode("utf-8"),
+            ),
+            (
+                "svg_long_attname_val",
+                (
+                    f'<!DOCTYPE svg [<!ATTLIST g {long_name} CDATA "x">]>'
+                    f'<svg xmlns="http://www.w3.org/2000/svg">{"<g/>" * 1900}</svg>'
+                ).encode("utf-8"),
+            ),
+            (
+                "svg_long_attname_empty",
+                (
+                    f'<!DOCTYPE svg [<!ATTLIST g {long_name} CDATA "">]>'
+                    f'<svg xmlns="http://www.w3.org/2000/svg">{"<g/>" * 1900}</svg>'
+                ).encode("utf-8"),
+            ),
+            (
+                "svg_implied_4097",
+                (
+                    "<!DOCTYPE svg [<!ATTLIST g "
+                    + " ".join(f"a{i} CDATA #IMPLIED" for i in range(4097))
+                    + '>]><svg xmlns="http://www.w3.org/2000/svg"><g/></svg>'
+                ).encode("utf-8"),
+            ),
+        ):
+            with self.subTest(svg_case=svg_case), self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg_bytes), resource=f"OEBPS/{svg_case}.svg")
+
+    def test_mismatched_multibyte_and_unknown_declarations_checked_and_literal(self):
+        bomb = self._page(f'<!DOCTYPE html [<!ENTITY a "{"A" * 4000}">]>', '<p title="&a;"/>' * 60)
+        for codec in ("u16", "utf_32", "x-unknown", "utf-16-le", "utf-16-be", "utf_16", "utf-32", "utf-32-le"):
+            with self.subTest(check="raw", codec=codec), self.assertRaises(er.UnsafeXmlEntityError):
+                er._validate_raw_xml_entities(bomb.replace("utf-8", codec, 1).encode("utf-8"))
+
+        # Mismatched multibyte declarations over 8-bit UTF-8 must keep benign entities literal
+        # and reject ATTLIST / quadratic / billion-laughs bombs in get_xhtml_segments.
+        decls = ['<!ENTITY lol "lol">'] + [
+            f'<!ENTITY lol{i} "{("&" + ("lol" if i == 1 else f"lol{i - 1}") + ";") * 10}">'
+            for i in range(1, 6)
+        ]
+        lol5_dtd = "<!DOCTYPE html [" + "".join(decls) + "]>"
+        att_dtd = f'<!DOCTYPE html [<!ATTLIST p d CDATA "{"A" * 3500}">]>'
+        quad_dtd = f'<!DOCTYPE html [<!ENTITY a "{"A" * 4000}">]>'
+        for codec in ("utf-16-le", "utf-16-be", "utf_16", "u16", "utf-32", "utf_32", "utf-32-le"):
+            for media in ("application/xhtml+xml", "text/html"):
+                benign = (
+                    f'<?xml version="1.0" encoding="{codec}"?>'
+                    '<!DOCTYPE html [<!ENTITY x "EXPANDED">]>'
+                    '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>&x;</p></body></html>'
+                ).encode("utf-8")
+                with self.subTest(kind="literal", codec=codec, media=media):
+                    _r, segments, full = er.get_xhtml_segments(
+                        _make_epub(chapter_bytes=benign, chapter_media_type=media),
+                        "OEBPS/ch1.xhtml",
+                        media_type=media,
+                    )
+                    self.assertEqual(["&x;"], [s["text"] for s in segments])
+                    self.assertEqual("&x;", full)
+                for bomb_kind, dtd, body in (
+                    ("attlist", att_dtd, "<p/>" * 500),
+                    ("quad", quad_dtd, '<p title="&a;"/>' * 60),
+                    ("lol5", lol5_dtd, "<p>&lol5;</p>"),
+                ):
+                    raw_bomb = (
+                        f'<?xml version="1.0" encoding="{codec}"?>{dtd}'
+                        f'<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>'
+                    ).encode("utf-8")
+                    with self.subTest(kind=bomb_kind, codec=codec, media=media):
+                        with self.assertRaises(er.UnsafeXmlEntityError):
+                            er.get_xhtml_segments(
+                                _make_epub(chapter_bytes=raw_bomb, chapter_media_type=media),
+                                "OEBPS/ch1.xhtml",
+                                media_type=media,
+                            )
+
+    def test_checked_package_matches_parsed_package_including_nested_rootfile_and_zstd(self):
+        opf_bomb = (
+            '<!DOCTYPE package [<!ENTITY a "' + "A" * 4000 + '">]>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="uid">urn:uuid:1</dc:identifier>'
+            '<dc:title>' + "&a;" * 1900 + "</dc:title><dc:language>en</dc:language>"
+            "</metadata><manifest/><spine/></package>"
+        ).encode("utf-8")
+        containers = {
+            "nested_wrapper": (
+                b'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><x>'
+                b'<rootfile full-path="OEBPS/content.opf"/></x></container>'
+            ),
+            "foreign_root": (
+                b'<root xmlns="urn:other">'
+                b'<rootfile xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+                b'full-path="OEBPS/content.opf"/></root>'
+            ),
+        }
+        for label, container in containers.items():
+            epub = _make_epub(opf_bytes=opf_bomb, container_bytes=container)
+            with self.subTest(container=label):
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er.get_epub_language_from_path(io.BytesIO(epub))
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er.get_spine_documents(epub)
+
+        # Opus F8: validate_epub_readaloud must also run package entity validation on OPF.
+        built = self._build(_make_epub())
+        with zipfile.ZipFile(io.BytesIO(built)) as zf:
+            entries = [
+                (i.filename, opf_bomb if i.filename == "OEBPS/content.opf" else zf.read(i.filename), i.compress_type, 0)
+                for i in zf.infolist()
+            ]
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.validate_epub_readaloud(_make_zip(entries))
+
+        # Native Python 3.14+: corrupt ZIP_ZSTANDARD OPF via nested container must not leak ZstdError.
+        zstd_type = getattr(zipfile, "ZIP_ZSTANDARD", None)
+        if zstd_type is not None:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("META-INF/container.xml", containers["nested_wrapper"], compress_type=zipfile.ZIP_STORED)
+                zf.writestr("OEBPS/content.opf", b"<package/>" * 80, compress_type=zstd_type)
+            raw_zstd_zip = buf.getvalue()
+            with zipfile.ZipFile(io.BytesIO(raw_zstd_zip)) as zf:
+                opf_info = zf.getinfo("OEBPS/content.opf")
+                opf_data_offset = opf_info.header_offset + 30 + len(opf_info.filename.encode("utf-8"))
+            corrupt = bytearray(raw_zstd_zip)
+            corrupt[opf_data_offset] ^= 0xFF
+            corrupt_bytes = bytes(corrupt)
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                er.get_epub_language_from_path(io.BytesIO(corrupt_bytes))
+            with self.assertRaises(er.EpubCorruptStreamError):
+                er.get_spine_documents(corrupt_bytes)
+
+    def test_svg_non_ascii_entities_chunk_splits_code43_and_text_parity(self):
+        def has_text(dtd, body, *, encoding="utf-8"):
+            decl = f'<?xml version="1.0" encoding="{encoding}"?>'
+            return er._svg_has_text(
+                io.BytesIO(f'{decl}<!DOCTYPE svg {dtd}><svg xmlns="http://www.w3.org/2000/svg">{body}</svg>'.encode(encoding))
+            )
+
+        for name in ("é", "à", "章"):
+            with self.subTest(name=name), self.assertRaises(er.UnsafeXmlEntityError):
+                has_text(f'[<!ENTITY {name} "{"A" * 4000}">]', f'<g d="&{name};"/>' * 40)
+
+        # Single-byte cp1251 Cyrillic entity name must also be caught.
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            has_text(f'[<!ENTITY а "{"A" * 4000}">]', '<g d="&а;"/>' * 40, encoding="cp1251")
+
+        # 2.1 MB padded UTF-8 SVG with non-ASCII entity name (spans chunks & tests mid-char split).
+        pad = "<!-- " + ("p" * (65536 - 10)) + " -->"
+        refs_u8 = '<g d="&章;"/>' * 40
+        padded_utf8_svg = (
+            f'<?xml version="1.0" encoding="utf-8"?>'
+            f'<!DOCTYPE svg [<!ENTITY 章 "{"A" * 4000}">]>'
+            f'<svg xmlns="http://www.w3.org/2000/svg">{pad * 33}'
+            f'{refs_u8}</svg>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._svg_has_text(io.BytesIO(padded_utf8_svg), resource="OEBPS/padded_u8.svg")
+
+        # Expat amplification breach (code 43) translates to UnsafeXmlEntityError and fails build closed.
+        class _AmpParser:
+            def Parse(self, _data, _is_final=False):
+                err = er.expat.ExpatError("limit on input amplification factor (from DTD and entities) breached")
+                err.code = er._EXPAT_AMPLIFICATION_ERROR
+                err.lineno = 1
+                err.offset = 1
+                raise err
+
+        with patch.object(er.expat, "ParserCreate", return_value=_AmpParser()):
+            with self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(b'<svg xmlns="http://www.w3.org/2000/svg"/>'), resource="OEBPS/amp.svg")
+
+        svg_amp_epub = _make_epub(
+            extra_manifest='<item id="s1" href="amp.svg" media-type="image/svg+xml"/>',
+            extra_spine='<itemref idref="s1"/>',
+            extra_entries=[("OEBPS/amp.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>', zipfile.ZIP_DEFLATED, 0)],
+        )
+        orig_parser_create = er.expat.ParserCreate
+
+        def _amp_on_svg(*args, **kwargs):
+            if kwargs.get("namespace_separator") == "}":
+                return _AmpParser()
+            return orig_parser_create(*args, **kwargs)
+
+        with patch.object(er.expat, "ParserCreate", side_effect=_amp_on_svg):
+            with self.assertRaises(er.UnsafeXmlEntityError):
+                self._build(svg_amp_epub)
+
+        # Text parity: whitespace-only entity -> False, predefined &amp; -> True, undeclared -> ParseError.
+        self.assertFalse(has_text('[<!ENTITY sp " ">]', "<text>&sp;</text>"))
+        self.assertTrue(has_text("", "<text>&amp;</text>"))
+        with self.assertRaises(er.ET.ParseError):
+            has_text('PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd"', "<text>&nbsp;</text>")
+
+    def test_valid_books_with_252_html4_entities_and_blank_stored_files_export(self):
+        names = "<!DOCTYPE html [" + "".join(f'<!ENTITY e{i} "&#{160 + i};">' for i in range(252)) + "]>"
+        self._build(_make_epub(chapter_bytes=self._page(names, "").encode("utf-8")))
+        blank = b"\0" * (3 << 20)
+        built = self._build(
+            _make_epub(
+                extra_manifest='<item id="b" href="b.bin" media-type="application/octet-stream"/>',
+                extra_entries=[("OEBPS/b.bin", blank, zipfile.ZIP_STORED, 0)],
+            )
+        )
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertEqual(blank, archive.read("OEBPS/b.bin"))
+
+    def test_ratio_boundary_open_fd_size_bound_and_normalized_svg_media_type(self):
+        # Opus F8: exact 1000:1 passes (> not >=), 1001:1 fails across entry, read, and stream.
+        exact_1000 = zipfile.ZipInfo("OEBPS/exact.bin")
+        exact_1000.file_size = 10000
+        exact_1000.compress_size = 10
+        er._validate_zip_member_entry(exact_1000, max_ratio=1000)
+
+        over_1000 = zipfile.ZipInfo("OEBPS/over.bin")
+        over_1000.file_size = 10001
+        over_1000.compress_size = 10
+        with self.assertRaisesRegex(ValueError, "expansion ratio"):
+            er._validate_zip_member_entry(over_1000, max_ratio=1000)
+
+        # Stored 20-byte member has exact ratio 1:1 (20/20): max_ratio=1 passes, max_ratio=0.99 fails.
+        stored_zip = _make_zip([("OEBPS/r.bin", b"A" * 20, zipfile.ZIP_STORED, 0)])
+        with zipfile.ZipFile(io.BytesIO(stored_zip)) as src:
+            with patch.object(er, "EPUB_MAX_EXPANSION_RATIO", 1):
+                self.assertEqual(b"A" * 20, er._read_archive_member_bounded(src, "OEBPS/r.bin", 100))
+                with zipfile.ZipFile(io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as dst:
+                    self.assertEqual(20, er._stream_retained_member(src, dst, "OEBPS/r.bin", max_ratio=1))
+            with patch.object(er, "EPUB_MAX_EXPANSION_RATIO", 0.99):
+                with self.assertRaisesRegex(ValueError, "expansion ratio"):
+                    er._read_archive_member_bounded(src, "OEBPS/r.bin", 100)
+            with zipfile.ZipFile(io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as dst:
+                with self.assertRaisesRegex(ValueError, "expansion ratio"):
+                    er._stream_retained_member(src, dst, "OEBPS/r.bin", max_ratio=0.99)
+
+        # Neon Low 1 (N12): open regular file descriptor exceeding MAX_RETAINED_EPUB_BYTES fails closed.
+        import readalong_export
+        with tempfile.TemporaryFile() as fh:
+            fh.write(_make_epub())
+            fh.seek(0)
+            with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 64):
+                with self.assertRaisesRegex(ValueError, "regular-file size bound"):
+                    er.get_epub_language_from_path(fh)
+
+        # Neon Low 1 (N13): mixed-case / parameterized SVG media type still hits streaming SVG probe.
+        svg_with_text = b'<svg xmlns="http://www.w3.org/2000/svg"><text>Label</text></svg>'
+        svg_no_text = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
+        epub_svg_text = _make_epub(
+            extra_manifest='<item id="s1" href="pic.svg" media-type="IMAGE/SVG+XML; charset=utf-8"/>',
+            extra_spine='<itemref idref="s1"/>',
+            extra_entries=[("OEBPS/pic.svg", svg_with_text, zipfile.ZIP_DEFLATED, 0)],
+        )
+        with self.assertRaisesRegex(ValueError, "SVG spine documents with text"):
+            self._build(epub_svg_text)
+
+        epub_svg_clean = _make_epub(
+            extra_manifest='<item id="s1" href="pic.svg" media-type="IMAGE/SVG+XML; charset=utf-8"/>',
+            extra_spine='<itemref idref="s1"/>',
+            extra_entries=[("OEBPS/pic.svg", svg_no_text, zipfile.ZIP_DEFLATED, 0)],
+        )
+        built_clean = self._build(epub_svg_clean)
+        er.validate_epub_readaloud(built_clean)
 
 
 if __name__ == "__main__":

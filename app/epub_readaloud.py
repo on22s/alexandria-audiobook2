@@ -129,21 +129,25 @@ MAX_EPUB_READALOUD_SVG_BYTES = 16 * 1024 * 1024
 MAX_INLINE_STACK_CELLS = 1024 * 1024
 MAX_SENTENCE_CLONE_BYTES = MAX_EPUB_READALOUD_XML_BYTES
 MAX_SENTENCE_SOURCE_CHARS = 200000
-_MAX_XML_ENTITY_DECLARATIONS = 64
+# HTML 4 names 252 entities, and a chapter may list them all in its DOCTYPE.
+_MAX_XML_ENTITY_DECLARATIONS = 256
+_MAX_XML_ATTRIBUTE_DECLARATIONS = 4096
 _MAX_XML_ENTITY_TOTAL_VALUE_BYTES = 4096
 _MAX_XML_ENTITY_EXPANSION_BYTES = 64 * 1024
 _MAX_XML_ENTITY_AMPLIFICATION_FACTOR = 4
 _PREDEFINED_XML_ENTITIES = frozenset({'amp', 'lt', 'gt', 'quot', 'apos'})
 _ASCII_PRESERVING_CODECS = frozenset({'utf-8', 'utf-8-sig', 'ascii', 'iso8859-1', 'cp1252'})
+_UTF16_32_CODECS = frozenset({
+    'utf-16', 'utf-16-le', 'utf-16-be',
+    'utf-32', 'utf-32-le', 'utf-32-be',
+})
+_EXPAT_AMPLIFICATION_ERROR = getattr(expat.errors, 'codes', {}).get(
+    'limit on input amplification factor (from DTD and entities) breached', 43)
+_XML_ATTLIST_FREE_NAME_BYTES = 16
 _XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
 _XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
-_XML_DTD_END_OR_ATTLIST_BYTES_RE = re.compile(
-    rb'<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>|"[^"]*"|\'[^\']*\'|'
-    rb'(<!ATTLIST\b(?:[^>"\']+|"[^"]*"|\'[^\']*\')*>)|(\]\s*>)',
-    re.S,
-)
-_XML_QUOTED_VALUE_BYTES_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
-_XML_START_TAG_BYTES_RE = re.compile(rb'<([^\s<>/?!][^>\s/]*)')
+_XML_DTD_TOKEN_BYTES_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
+_XML_DTD_CLOSERS = {b'<!--': b'-->', b'<?': b'?>', b'"': b'"', b"'": b"'"}
 _XML_ATTLIST_LITERAL_MIN_BYTES = 64
 _PREDEFINED_XML_ENTITY_BYTES = frozenset(name.encode('ascii') for name in _PREDEFINED_XML_ENTITIES)
 _zstd_error = getattr(getattr(zipfile, 'zstd', None), 'ZstdError', None)
@@ -1118,7 +1122,7 @@ class UnsafeXmlEntityError(ValueError):
 
 
 class _DoctypeChecked(Exception):
-    """Sentinel raised to stop the prolog-only entity scan once the DTD ends."""
+    """Sentinel raised to stop the entity scan of a document that declares nothing."""
 
 
 def _has_non_ascii_preserving_declaration(raw):
@@ -1131,6 +1135,18 @@ def _has_non_ascii_preserving_declaration(raw):
     if is_unusable_epub_codec(declared):
         return False
     return codecs.lookup(declared).name not in _ASCII_PRESERVING_CODECS
+
+
+def _will_multibyte_fallback_decode(raw):
+    """Return True when Expat's multibyte refusal lets parse_epub_xhtml_chapter decode raw."""
+    if get_epub_xml_parser_encoding(raw):
+        return False
+    declared, present, unterminated = get_epub_declared_encoding(raw)
+    if unterminated or not present or declared is None or is_unusable_epub_codec(declared):
+        return False
+    if declared.lower() == 'utf-16':
+        return False
+    return codecs.lookup(declared).name in _UTF16_32_CODECS
 
 
 def _check_xml_entity_decl(entities, state, name, is_parameter_entity, value,
@@ -1168,6 +1184,41 @@ def _tighten_expat_amplification(parser):
             float(_MAX_XML_ENTITY_AMPLIFICATION_FACTOR))
 
 
+def _get_attlist_entity_refs(data, pos):
+    """Return the entities that the internal subset's ATTLIST declarations reference.
+
+    Expat expands them before it reports the default. Every step moves forward
+    and an unclosed token ends the scan, so the time stays linear.
+    """
+    refs, in_attlist = set(), False
+    while (token := _XML_DTD_TOKEN_BYTES_RE.search(data, pos)) is not None:
+        kind, pos = token.group(), token.end()
+        closer = _XML_DTD_CLOSERS.get(kind)
+        if closer is not None:
+            end = data.find(closer, pos)
+            if end < 0:
+                break  # Malformed: Expat stops at the same token.
+            if in_attlist and len(kind) == 1:
+                refs.update(
+                    ref.group(1)
+                    for ref in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(data, pos, end)
+                )
+            pos = end + len(closer)
+        elif kind == b']':
+            break
+        else:
+            in_attlist = kind != b'>'
+    return refs - _PREDEFINED_XML_ENTITY_BYTES
+
+
+def _get_attribute_limit(source_bytes):
+    """Return how many attributes a parser may emit for ``source_bytes`` of XML.
+
+    A written attribute takes at least six bytes, so only defaults can pass this.
+    """
+    return max(16 * 1024, source_bytes)
+
+
 def _validate_xml_entities(markup, resource=None):
     """Reject billion-laughs, nested, parameter, external, or quadratic entity bombs."""
     if '<!ENTITY' not in markup and '<!ATTLIST' not in markup:
@@ -1175,26 +1226,19 @@ def _validate_xml_entities(markup, resource=None):
     data = encode_epub_markup_as_utf8(markup, preserve_declaration_limit=True)
     label = f": {resource}" if resource else ""
     attlist_entity_refs = set()
-    if b'<!ENTITY' in data and b'<!ATTLIST' in data:
-        for token in _XML_DTD_END_OR_ATTLIST_BYTES_RE.finditer(data):
-            if token.group(2) is not None:
-                break
-            decl = token.group(1)
-            if decl is None:
-                continue
-            for q_match in _XML_QUOTED_VALUE_BYTES_RE.finditer(decl):
-                q_val = q_match.group(1) if q_match.group(1) is not None else q_match.group(2)
-                for ref_match in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(q_val):
-                    ref_name = ref_match.group(1)
-                    if ref_name not in _PREDEFINED_XML_ENTITY_BYTES:
-                        attlist_entity_refs.add(ref_name)
     parser = expat.ParserCreate(encoding='utf-8')
-    parser.DefaultHandler = lambda _data: None
     _tighten_expat_amplification(parser)
     entities = {}
     state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
-    seen_attlist_attrs = set()
-    attlist_defaults = {}
+    attlist_defaults, seen_defaults = {}, set()
+    attlist_decls = emitted = attributes = 0
+    # Growth over the source: at most 4x and 64 KiB for a short document, 2x for a long one.
+    limit = len(data) + max(2 * len(data), min(
+        _MAX_XML_ENTITY_EXPANSION_BYTES, max(4096, len(data) * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR)))
+
+    def start_doctype(_name, _system_id, _public_id, has_internal_subset):
+        if has_internal_subset:
+            attlist_entity_refs.update(_get_attlist_entity_refs(data, parser.CurrentByteIndex + 1))
 
     def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
         _check_xml_entity_decl(
@@ -1206,96 +1250,103 @@ def _validate_xml_entities(markup, resource=None):
                 f"XML ATTLIST default entity expansion is disallowed{label}.")
 
     def attlist_decl(elname, attname, _typ, default, _required):
-        if not default:
+        nonlocal attlist_decls
+        # Expat visits every declared attribute again at each start tag.
+        attlist_decls += 1
+        if attlist_decls > _MAX_XML_ATTRIBUTE_DECLARATIONS:
+            raise UnsafeXmlEntityError(f"XML document declares too many attributes{label}.")
+        if default is None:
             return
-        key = (elname, attname)
-        if key in seen_attlist_attrs:
-            return
-        seen_attlist_attrs.add(key)
-        local_bytes = elname.rsplit(":", 1)[-1].encode("utf-8")
-        dbytes = len(default.encode("utf-8"))
-        total = attlist_defaults.get(local_bytes, 0) + dbytes
-        attlist_defaults[local_bytes] = total
-        if total > _MAX_XML_ENTITY_EXPANSION_BYTES:
-            raise UnsafeXmlEntityError(
-                f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-
-    def end_doctype():
-        body_bytes = data[parser.CurrentByteIndex:]
-        limit = min(
-            _MAX_XML_ENTITY_EXPANSION_BYTES,
-            max(4096, len(data) * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR),
-        )
-        if any(entities.values()):
-            growth = 0
-            for match in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(body_bytes):
-                add = entities.get(match.group(1), 0)
-                if add:
-                    growth += add
-                    if growth > limit:
-                        raise UnsafeXmlEntityError(
-                            f"XML entity expansion exceeds the safety limit{label}.")
-        if attlist_defaults:
-            max_default = max(attlist_defaults.values())
-            if max_default > limit:
+        if (elname, attname) not in seen_defaults:
+            seen_defaults.add((elname, attname))
+            att_cost = len(default.encode('utf-8')) + max(
+                0, len(attname.encode('utf-8')) - _XML_ATTLIST_FREE_NAME_BYTES)
+            attlist_defaults[elname] = attlist_defaults.get(elname, 0) + att_cost
+            if attlist_defaults[elname] > _MAX_XML_ENTITY_EXPANSION_BYTES:
                 raise UnsafeXmlEntityError(
                     f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-            total_attlist_limit = max(_MAX_XML_ENTITY_EXPANSION_BYTES, len(data) * 2)
-            if (len(body_bytes) // 3) * max_default > min(limit, total_attlist_limit):
-                large_growth = 0
-                total_growth = 0
-                for match in _XML_START_TAG_BYTES_RE.finditer(body_bytes):
-                    local = match.group(1).rsplit(b":", 1)[-1]
-                    dbytes = attlist_defaults.get(local, 0)
-                    if not dbytes:
-                        continue
-                    total_growth += dbytes
-                    if dbytes >= _XML_ATTLIST_LITERAL_MIN_BYTES:
-                        large_growth += dbytes
-                        if large_growth > limit:
-                            raise UnsafeXmlEntityError(
-                                f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-                    if total_growth > total_attlist_limit:
-                        raise UnsafeXmlEntityError(
-                            f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-        raise _DoctypeChecked
 
-    def start_element(_name, _attrs):
-        # XML 1.0 forbids DOCTYPE after the root start tag; stop scanning here.
-        raise _DoctypeChecked
+    def end_doctype():
+        # Pre-check raw body references before Expat materializes a huge single attribute.
+        if not any(entities.values()):
+            return
+        body_bytes = data[parser.CurrentByteIndex:]
+        growth = 0
+        for match in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(body_bytes):
+            add = entities.get(match.group(1), 0)
+            if add:
+                growth += add
+                if len(data) + growth > limit:
+                    raise UnsafeXmlEntityError(
+                        f"XML entity expansion exceeds the safety limit{label}.")
 
+    # Count what the parser really emits. That covers an entity in text or in an
+    # attribute, a default on any element, long attribute names, and elements inside entities.
+    def count_output(size):
+        nonlocal emitted
+        emitted += size
+        if emitted > limit:
+            raise UnsafeXmlEntityError(f"XML entity expansion exceeds the safety limit{label}.")
+
+    def start_element(name, attrs):
+        if not entities and not attlist_defaults:
+            # XML 1.0 forbids DOCTYPE after the root start tag; stop scanning here.
+            raise _DoctypeChecked
+        nonlocal attributes
+        attributes += len(attrs)
+        if attributes > _get_attribute_limit(len(data)):
+            raise UnsafeXmlEntityError(
+                f"XML ATTLIST default expansion exceeds the safety limit{label}.")
+        count_output(
+            len(name.encode('utf-8')) + 3 + sum(
+                max(0, len(k.encode('utf-8')) - _XML_ATTLIST_FREE_NAME_BYTES)
+                + len(v.encode('utf-8'))
+                for k, v in attrs.items()
+            )
+        )
+
+    parser.StartDoctypeDeclHandler = start_doctype
     parser.EntityDeclHandler = entity_decl
     parser.AttlistDeclHandler = attlist_decl
     parser.EndDoctypeDeclHandler = end_doctype
     parser.StartElementHandler = start_element
+    parser.CharacterDataHandler = lambda text: count_output(len(text.encode('utf-8')))
     try:
         parser.Parse(data, True)
     except _DoctypeChecked:
         return
-    except expat.ExpatError:
+    except expat.ExpatError as error:
+        if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():
+            raise UnsafeXmlEntityError(
+                f"XML entity expansion exceeds the safety limit{label}.") from error
         # Malformed XML syntax keeps the caller's normal ParseError path.
         return
 
 
-def _validate_raw_xml_entities(raw, resource=None, *, package=False):
+def _validate_raw_xml_entities(raw, resource=None):
     """Decode shifted or raw XML bytes when needed and reject unsafe entity DTDs."""
     if not raw:
         return
     if (b'\0' not in raw and not _has_non_ascii_preserving_declaration(raw)
             and b'<!ENTITY' not in raw and b'<!ATTLIST' not in raw):
         return
-    if get_epub_markup_refusal(raw, resource, package=package) is not None:
-        return
-    if get_epub_declaration_refusal(raw) is not None:
-        return
-    if not is_epub_declaration_usable(raw):
-        return
+    # Check a member that the parser would refuse as well: navigation repair can
+    # rewrite its declaration and parse it.
     try:
         markup = decode_epub_markup(raw, resource=resource, package=True)
     except ValueError:
-        declared, present, _unterminated = get_epub_declared_encoding(raw)
-        codec = (declared if present and declared is not None
-                 and not is_unusable_epub_codec(declared) else 'utf-8')
+        if raw.startswith(codecs.BOM_UTF16_LE):
+            codec = 'utf-16-le'
+        elif raw.startswith(codecs.BOM_UTF16_BE):
+            codec = 'utf-16-be'
+        elif b'\x00' in raw[:64] and len(raw) >= 2:
+            codec = 'utf-16-le' if raw[1] == 0 else 'utf-16-be'
+        else:
+            declared, present, _unterminated = get_epub_declared_encoding(raw)
+            codec = (declared if present and declared is not None
+                     and not is_unusable_epub_codec(declared)
+                     and codecs.lookup(declared).name not in _UTF16_32_CODECS
+                     else 'utf-8')
         try:
             markup = raw.decode(codec, errors='replace')
         except (LookupError, UnicodeError, ValueError):
@@ -1306,13 +1357,13 @@ def _validate_raw_xml_entities(raw, resource=None, *, package=False):
 
 def _parse_safe_epub_xml(raw, resource=None, *, package=False):
     """Validate XML entities before delegating to :func:`parse_epub_xml`."""
-    _validate_raw_xml_entities(raw, resource, package=package)
+    _validate_raw_xml_entities(raw, resource)
     return parse_epub_xml(raw, resource, package=package)
 
 
 def _parse_safe_epub_xhtml_chapter(raw, resource=None, *, errors='replace', package=False):
     """Validate XML entities before delegating to :func:`parse_epub_xhtml_chapter`."""
-    _validate_raw_xml_entities(raw, resource, package=package)
+    _validate_raw_xml_entities(raw, resource)
     return parse_epub_xhtml_chapter(raw, resource, errors=errors, package=package)
 
 
@@ -1324,13 +1375,13 @@ def _validate_archive_package_entities(archive, member_index):
     container_raw = _read_archive_member_bounded(
         archive, 'META-INF/container.xml', MAX_PUBLICATION_XML_BYTES,
         member_index=member_index)
-    _validate_raw_xml_entities(container_raw, 'META-INF/container.xml', package=True)
+    _validate_raw_xml_entities(container_raw, 'META-INF/container.xml')
     try:
         container = parse_epub_xml(container_raw, 'META-INF/container.xml', package=True)
     except (ET.ParseError, EpubXmlEncodingError, EpubMarkupRefusal):
         return
-    container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
-    for rootfile in container.findall(container_ns + 'rootfiles/' + container_ns + 'rootfile'):
+    # Select it exactly as get_epub_package does, or the check reads another file.
+    for rootfile in container.findall('.//{%s}rootfile' % CONTAINER_NS)[:1]:
         full_path = rootfile.get('full-path')
         if not full_path or not is_safe_epub_member_name(full_path):
             continue
@@ -1338,8 +1389,7 @@ def _validate_archive_package_entities(archive, member_index):
             continue
         opf_raw = _read_archive_member_bounded(
             archive, full_path, MAX_PUBLICATION_XML_BYTES, member_index=member_index)
-        _validate_raw_xml_entities(opf_raw, full_path, package=True)
-        break
+        _validate_raw_xml_entities(opf_raw, full_path)
 
 
 def _get_projected_markup(markup, **rules):
@@ -1465,14 +1515,20 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             refusal = get_epub_declaration_refusal(raw)
             if refusal is not None:
                 raise refusal
-            if is_epub_declaration_usable(raw):
-                _validate_raw_xml_entities(raw, path)
-                markup = decode_epub_markup(raw, resource=path)
-                if '<!ENTITY' in markup or '<!ATTLIST' in markup:
-                    _validate_xml_entities(markup, path)
-                if construct.search(markup):
-                    raw = encode_epub_markup_as_utf8(
-                        _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+            _validate_raw_xml_entities(raw, path)
+            if is_epub_declaration_usable(raw) or _will_multibyte_fallback_decode(raw):
+                try:
+                    markup = decode_epub_markup(raw, resource=path)
+                except EpubMarkupRefusal:
+                    raise
+                except (LookupError, UnicodeError, ValueError):
+                    markup = None
+                if markup is not None:
+                    if '<!ENTITY' in markup or '<!ATTLIST' in markup:
+                        _validate_xml_entities(markup, path)
+                    if construct.search(markup):
+                        raw = encode_epub_markup_as_utf8(
+                            _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
         root = _parse_safe_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
@@ -2970,10 +3026,10 @@ def _read_archive_member_bounded(archive, name, max_bytes, *, member_index=None)
     return raw
 
 
-def _read_archive_xml_bounded(archive, name, max_bytes, *, member_index=None, package=False):
+def _read_archive_xml_bounded(archive, name, max_bytes, *, member_index=None):
     """Read one bounded XML archive member and reject unsafe entity declarations."""
     raw = _read_archive_member_bounded(archive, name, max_bytes, member_index=member_index)
-    _validate_raw_xml_entities(raw, name, package=package)
+    _validate_raw_xml_entities(raw, name)
     return raw
 
 
@@ -3069,8 +3125,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     validated by the shared :func:`_check_xml_entity_decl` policy and
     quadratic entity amplification is rejected before Expat expands
     attributes; ``DefaultHandler`` suppresses entity expansion in text
-    while ``SkippedEntityHandler`` treats any reference inside ``<text>``
-    as present text. Malformed XML raises ``ET.ParseError``; a declaration
+    while ``SkippedEntityHandler`` treats any non-whitespace declared
+    reference inside ``<text>`` as present text and raises ``ET.ParseError``
+    on undeclared entities. Malformed XML raises ``ET.ParseError``; a declaration
     Expat cannot honour raises ``EpubXmlEncodingError``.
     """
     limit = _get_retained_svg_limit() if max_bytes is None else max_bytes
@@ -3107,7 +3164,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         if refusal is not None:
             raise refusal
 
-    # Determine stream decoding mode for entity-reference amplification checks.
+    # Determine stream decoding mode matching Expat so non-ASCII entity names
+    # (UTF-8, UTF-16, or declared single-byte codecs) match.
     if chunk.startswith(codecs.BOM_UTF16_LE):
         scan_codec, scan_skip = 'utf-16-le', 2
     elif chunk.startswith(codecs.BOM_UTF16_BE):
@@ -3115,8 +3173,21 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     elif b'\x00' in chunk[:64] and len(chunk) >= 2:
         scan_codec = 'utf-16-le' if chunk[1] == 0 else 'utf-16-be'
         scan_skip = 0
+    elif chunk.startswith(codecs.BOM_UTF8):
+        scan_codec, scan_skip = 'utf-8', 3
     else:
-        scan_codec, scan_skip = 'latin-1', 0
+        declared, present, unterminated = get_epub_declared_encoding(chunk)
+        if present and declared and not unterminated and not is_unusable_epub_codec(declared):
+            codec_name = codecs.lookup(declared).name
+            scan_codec = 'utf-8' if codec_name in _UTF16_32_CODECS else codec_name
+        else:
+            scan_codec = 'utf-8'
+        scan_skip = 0
+    try:
+        scan_decoder = codecs.getincrementaldecoder(scan_codec)('replace')
+    except LookupError:
+        scan_codec = 'utf-8'
+        scan_decoder = codecs.getincrementaldecoder('utf-8')('replace')
 
     found = False
     text_depth = 0
@@ -3124,35 +3195,28 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     entity_state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
     seen_attlist_attrs = set()
     attlist_defaults = {}
+    entity_values = {}
     entity_growth = 0
     attlist_total_growth = 0
+    attlist_decls = attributes = 0
     entity_tail = ""
-    utf16_carry = b""
+    current_chunk_text = ""
+    current_window_tail = ""
     max_entity_token = 0
-    current_chunk = chunk
     chunk_start_offset = 0
 
-    def _decode_scan_slice(raw_slice, *, update_carry=True):
-        nonlocal utf16_carry
-        if scan_codec.startswith('utf-16'):
-            buf = (utf16_carry + raw_slice) if update_carry else raw_slice
-            usable = len(buf) & ~1
-            if update_carry:
-                utf16_carry = buf[usable:]
-            return buf[:usable].decode(scan_codec, errors='replace')
-        return raw_slice.decode('latin-1')
-
     def _scan_entity_growth(raw_slice):
-        nonlocal entity_growth, entity_tail
+        nonlocal entity_growth, entity_tail, current_chunk_text, current_window_tail
         if not raw_slice:
+            current_chunk_text = ""
+            current_window_tail = entity_tail
             return
-        if not any(entities.values()):
-            # Advance utf16_carry on UTF-16 streams so chunks after <!ENTITY> align.
-            if scan_codec.startswith('utf-16'):
-                _decode_scan_slice(raw_slice, update_carry=True)
-            return
-        piece = _decode_scan_slice(raw_slice, update_carry=True)
+        piece = scan_decoder.decode(raw_slice, False)
+        current_chunk_text = piece
         window = entity_tail + piece
+        current_window_tail = window
+        if not any(entities.values()):
+            return
         str_entities = entity_state["str_entities"]
         for match in _XML_GENERAL_ENTITY_REF_RE.finditer(window):
             if match.end() <= len(entity_tail):
@@ -3165,8 +3229,12 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                         f"XML entity expansion exceeds the safety limit{label}.")
         entity_tail = window[-max_entity_token:] if max_entity_token else ""
 
-    def start_element(tag, _attrs):
-        nonlocal text_depth, entity_growth, attlist_total_growth
+    def start_element(tag, attrs):
+        nonlocal text_depth, entity_growth, attlist_total_growth, attributes
+        attributes += len(attrs)
+        if attributes > _get_attribute_limit(total_read):
+            raise UnsafeXmlEntityError(
+                f"XML ATTLIST default expansion exceeds the safety limit{label}.")
         local = tag.rsplit("}", 1)[-1]
         add = attlist_defaults.get(local, 0)
         if add:
@@ -3192,9 +3260,14 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         if text_depth and data and data.strip():
             found = True
 
-    def skipped_entity(_name, is_parameter_entity):
+    def skipped_entity(name, is_parameter_entity):
         nonlocal found
-        if not is_parameter_entity and text_depth:
+        if is_parameter_entity:
+            return
+        if name not in entity_values:
+            # Undeclared, for example &nbsp; under an external DTD: malformed, as in the tree parser.
+            raise ET.ParseError(f"undefined entity &{name};{label}")
+        if text_depth and entity_values[name].strip():
             found = True
 
     def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
@@ -3204,33 +3277,31 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             entities, entity_state, name, is_parameter_entity, value,
             system_id, public_id, notation_name, resource)
         max_entity_token = max(max_entity_token, len(name) + 2)
+        entity_values.setdefault(name, value)
         add = entity_state["str_entities"].get(name, 0)
         if is_new and add > 0:
-            offset = max(0, parser.CurrentByteIndex - chunk_start_offset)
-            if scan_codec.startswith('utf-16'):
-                if chunk_start_offset == 0 and offset < scan_skip:
-                    offset = scan_skip
-                if (chunk_start_offset + offset) & 1:
-                    offset += 1
-            tail_piece = _decode_scan_slice(current_chunk[offset:], update_carry=False)
-            refs = tail_piece.count(f"&{name};")
+            refs = current_chunk_text.count(f"&{name};")
             if refs:
                 entity_growth += refs * add
                 if entity_growth > _MAX_XML_ENTITY_EXPANSION_BYTES:
                     raise UnsafeXmlEntityError(
                         f"XML entity expansion exceeds the safety limit{label}.")
-            if len(tail_piece) >= len(entity_tail):
-                entity_tail = tail_piece[-max_entity_token:] if max_entity_token else ""
+            entity_tail = current_window_tail[-max_entity_token:] if max_entity_token else ""
 
     def attlist_decl(elname, attname, _typ, default, _required):
-        if not default:
+        nonlocal attlist_decls
+        attlist_decls += 1
+        if attlist_decls > _MAX_XML_ATTRIBUTE_DECLARATIONS:
+            raise UnsafeXmlEntityError(f"XML document declares too many attributes{label}.")
+        if default is None:
             return
         key = (elname, attname)
         if key in seen_attlist_attrs:
             return
         seen_attlist_attrs.add(key)
         local = elname.rsplit(":", 1)[-1]
-        dbytes = len(default.encode("utf-8"))
+        dbytes = len(default.encode("utf-8")) + max(
+            0, len(attname.encode("utf-8")) - _XML_ATTLIST_FREE_NAME_BYTES)
         total = attlist_defaults.get(local, 0) + dbytes
         attlist_defaults[local] = total
         if total > _MAX_XML_ENTITY_EXPANSION_BYTES:
@@ -3258,7 +3329,6 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                 raise _ExportCancelledError("EPUB read-aloud cancelled.")
             if not chunk:
                 break
-            current_chunk = chunk
             scan_slice = chunk[scan_skip:] if chunk_start_offset == 0 and scan_skip else chunk
             _scan_entity_growth(scan_slice)
             parser.Parse(chunk, False)
@@ -3274,6 +3344,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                 raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
         parser.Parse(b"", True)
     except expat.ExpatError as error:
+        if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():
+            raise UnsafeXmlEntityError(
+                f"XML entity expansion exceeds the safety limit{label}.") from error
         parse_error = ET.ParseError(str(error))
         parse_error.code = error.code
         parse_error.position = (error.lineno, error.offset)
@@ -3290,7 +3363,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
 
 
 def _stream_retained_member(source_archive, out_archive, name, cancel_check=None,
-                            *, max_bytes=None, max_ratio=EPUB_MAX_EXPANSION_RATIO):
+                            *, max_bytes=None, max_ratio=EPUB_MAX_EXPANSION_RATIO,
+                            compress_type=zipfile.ZIP_DEFLATED):
     """Stream one retained asset with known-size ZipInfo and ratio/size caps.
 
     Supplying the declared ``file_size`` lets zipfile choose ZIP64
@@ -3311,7 +3385,7 @@ def _stream_retained_member(source_archive, out_archive, name, cancel_check=None
     if info.file_size > budget:
         raise ValueError("Retained EPUB expands beyond the archive limit.")
     zinfo = zipfile.ZipInfo(name, date_time=info.date_time)
-    zinfo.compress_type = zipfile.ZIP_DEFLATED
+    zinfo.compress_type = compress_type
     zinfo.file_size = info.file_size
     zinfo.compress_size = 0
     zinfo.header_offset = 0
@@ -4558,7 +4632,7 @@ def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None, *, prep
     if ncx_path not in member_index:
         return []
     raw = _read_archive_xml_bounded(
-        archive, ncx_path, _get_retained_xml_limit(), member_index=member_index, package=True)
+        archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     if prepare_navigation is get_epub_navigation_export_bytes:
         read = partial(_read_archive_xml_bounded, archive, max_bytes=_get_retained_xml_limit(),
                        member_index=member_index)
@@ -6003,8 +6077,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             elif info.filename in retained_ncx:
                 # A reader may use the EPUB 2 fallback even beside a valid EPUB 3 nav.
                 raw = _read_archive_xml_bounded(
-                    source, info.filename, _get_retained_xml_limit(),
-                    member_index=member_index, package=True)
+                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
                 output_members[info.filename] = prepare_navigation(raw, info.filename, retained_only=True)
             else:
                 # Non-XML assets are streamed at write time below, so a
@@ -6054,28 +6127,41 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_paths,
                                  output_members, retained_stream, container, audio_path_in_epub,
                                  {record["smil_path"] for record in smil_records})
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as out:
-        out.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)
-        for name, data in output_members.items():
-            if name == 'mimetype':
-                continue
-            out.writestr(name, data)
-        if retained_stream:
-            # Streamed copy with cancellation polls: a cancelled
-            # build aborts here and the in-memory buffer is discarded
-            # before any publication. No force_zip64: small entries
-            # keep ordinary local headers (payload parity is the
-            # guarantee; ZIP container metadata may differ from a
-            # buffered writestr in data-descriptor framing only).
-            with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
-                remaining_stream_budget = _get_retained_archive_limit()
-                for name in retained_stream:
-                    _ensure_not_cancelled(cancel_check)
-                    copied = _stream_retained_member(
-                        source, out, name, cancel_check=cancel_check,
-                        max_bytes=remaining_stream_budget)
-                    remaining_stream_budget = max(0, remaining_stream_budget - copied)
+    def write_archive(stored):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as out:
+            out.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)
+            for name, data in output_members.items():
+                if name == 'mimetype':
+                    continue
+                out.writestr(name, data, compress_type=zipfile.ZIP_STORED if name in stored else None)
+            if retained_stream:
+                # Streamed copy with cancellation polls: a cancelled
+                # build aborts here and the in-memory buffer is discarded
+                # before any publication. No force_zip64: small entries
+                # keep ordinary local headers (payload parity is the
+                # guarantee; ZIP container metadata may differ from a
+                # buffered writestr in data-descriptor framing only).
+                with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
+                    remaining_stream_budget = _get_retained_archive_limit()
+                    for name in retained_stream:
+                        _ensure_not_cancelled(cancel_check)
+                        copied = _stream_retained_member(
+                            source, out, name, cancel_check=cancel_check,
+                            max_bytes=remaining_stream_budget,
+                            **({'compress_type': zipfile.ZIP_STORED} if name in stored else {}))
+                        remaining_stream_budget = max(0, remaining_stream_budget - copied)
+        return buffer, {
+            info.filename for info in out.infolist()
+            if info.filename not in stored
+            and _exceeds_expansion_ratio(info.file_size, info.compress_size, EPUB_MAX_EXPANSION_RATIO)
+        }
+
+    buffer, blank = write_archive(frozenset())
+    if blank:
+        # A blank stored picture deflates past the ratio that the validator accepts.
+        _ensure_not_cancelled(cancel_check)
+        buffer, _ = write_archive(blank)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
     # Retained nav counts have always required labels. NCX conversion now
