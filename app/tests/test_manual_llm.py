@@ -1249,45 +1249,19 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 pending_file.write_text(exact, encoding="utf-8")
                 self.assertEqual("a" * 55, llm_provider.read_manual_pending_locked(client.pending_path)["id"])
 
-                over = '{"id":"' + "a" * 56 + '"}'
-                self.assertEqual(65, len(over.encode("utf-8")))
-                pending_file.write_text(over, encoding="utf-8")
-                with self.assertRaises(core.AppError) as disk_err:
-                    llm_provider.read_manual_pending_locked(client.pending_path)
-                self.assertEqual("error.manual_llm.pending_corrupt", disk_err.exception.message_key)
-                self.assertEqual(over.encode("utf-8"), pending_file.read_bytes())
-
-                # Multibyte UTF-8: fewer than 64 characters but > 64 bytes on disk (caught by fstat and byte read).
-                multibyte_over = '{"id":"' + "あ" * 20 + '"}'
-                self.assertLess(len(multibyte_over), 64)
-                self.assertGreater(len(multibyte_over.encode("utf-8")), 64)
-                pending_file.write_text(multibyte_over, encoding="utf-8")
-                with self.assertRaises(core.AppError) as multibyte_err:
-                    llm_provider.read_manual_pending_locked(client.pending_path)
-                self.assertEqual("error.manual_llm.pending_corrupt", multibyte_err.exception.message_key)
-
-                # Post-fstat growth with 4-byte UTF-8 chars still hits the 64-byte cap via buffer.read(65).
-                import stat
-                from unittest.mock import Mock
-                four_byte_over = '{"id":"' + "\U0001f600" * 30 + '"}'
-                self.assertLess(len(four_byte_over), 64)
-                self.assertGreater(len(four_byte_over.encode("utf-8")), 64)
-                pending_file.write_text(four_byte_over, encoding="utf-8")
-                fake_small = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=64)
-                bytes_read = []
-                seen_encodings = []
+                # Real fstat rejects >64-byte file before buffer.read touches any bytes.
+                fstat_bytes_read = []
                 real_open = open
 
-                def spy_open(p, *args, **kwargs):
+                def spy_open(p, *args, _log=fstat_bytes_read, **kwargs):
                     h = real_open(p, *args, **kwargs)
                     if os.fspath(p) == client.pending_path and hasattr(h, "buffer"):
-                        seen_encodings.append(kwargs.get("encoding"))
                         real_buf_read = h.buffer.read
 
                         class _Buf:
                             def read(self, n=-1):
                                 data = real_buf_read(n)
-                                bytes_read.append(len(data))
+                                _log.append(len(data))
                                 return data
 
                         class _Wrap:
@@ -1307,16 +1281,55 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                         return _Wrap(h)
                     return h
 
-                with patch.object(llm_provider.os, "fstat", return_value=fake_small), \
-                     patch("builtins.open", side_effect=spy_open):
-                    with self.assertRaises(core.AppError) as grow_err:
+                over = '{"id":"' + "a" * 56 + '"}'
+                self.assertEqual(65, len(over.encode("utf-8")))
+                pending_file.write_text(over, encoding="utf-8")
+                with patch("builtins.open", side_effect=spy_open):
+                    with self.assertRaises(core.AppError) as disk_err:
                         llm_provider.read_manual_pending_locked(client.pending_path)
-                self.assertEqual("error.manual_llm.pending_corrupt", grow_err.exception.message_key)
-                self.assertEqual([65], bytes_read)
-                self.assertEqual(["utf-8"], seen_encodings)
+                self.assertEqual("error.manual_llm.pending_corrupt", disk_err.exception.message_key)
+                self.assertEqual([], fstat_bytes_read)
+                self.assertEqual(over.encode("utf-8"), pending_file.read_bytes())
 
+                # Multibyte UTF-8: fewer than 64 characters but > 64 bytes on disk (caught by fstat and byte read).
+                multibyte_over = '{"id":"' + "あ" * 20 + '"}'
+                self.assertLess(len(multibyte_over), 64)
+                self.assertGreater(len(multibyte_over.encode("utf-8")), 64)
+                pending_file.write_text(multibyte_over, encoding="utf-8")
+                with self.assertRaises(core.AppError) as multibyte_err:
+                    llm_provider.read_manual_pending_locked(client.pending_path)
+                self.assertEqual("error.manual_llm.pending_corrupt", multibyte_err.exception.message_key)
+
+                # Post-fstat growth with 4-byte UTF-8 chars or trailing space still hits the 64-byte cap via buffer.read(65).
+                import stat
+                from unittest.mock import Mock
+                four_byte_over = '{"id":"' + "\U0001f600" * 30 + '"}'
+                self.assertLess(len(four_byte_over), 64)
+                self.assertGreater(len(four_byte_over.encode("utf-8")), 64)
                 over_padded = exact + " "
                 self.assertEqual(65, len(over_padded))
+                fake_small = Mock(st_mode=stat.S_IFREG | 0o600, st_dev=1, st_ino=1, st_size=64)
+                for grow_payload in (four_byte_over, over_padded):
+                    pending_file.write_text(grow_payload, encoding="utf-8")
+                    bytes_read = []
+                    seen_encodings = []
+
+                    def spy_grow_open(p, *args, _bytes=bytes_read, _encs=seen_encodings, **kwargs):
+                        if os.fspath(p) == client.pending_path:
+                            _encs.append(kwargs.get("encoding"))
+                        return spy_open(p, *args, _log=_bytes, **kwargs)
+
+                    with self.subTest(grow_bytes=len(grow_payload.encode("utf-8"))), \
+                         patch.object(llm_provider.os, "fstat", return_value=fake_small), \
+                         patch("builtins.open", side_effect=spy_grow_open):
+                        with self.assertRaises(core.AppError) as grow_err:
+                            llm_provider.read_manual_pending_locked(client.pending_path)
+                    self.assertEqual("error.manual_llm.pending_corrupt", grow_err.exception.message_key)
+                    self.assertEqual([65], bytes_read)
+                    self.assertEqual(["utf-8"], seen_encodings)
+
+                with patch("builtins.open", return_value=io.StringIO(exact)):
+                    self.assertEqual("a" * 55, llm_provider.read_manual_pending_locked(client.pending_path)["id"])
                 for stream_payload in (over_padded, multibyte_over):
                     with self.subTest(stream_bytes=len(stream_payload.encode("utf-8"))), \
                          patch("builtins.open", return_value=io.StringIO(stream_payload)):
@@ -1599,6 +1612,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 )
                 self.assertIsNone(llm_provider.get_reasoning_effort_error(response))
 
+        self.assertTrue(llm_provider._is_deep_json_document("\ufeff" + "[" * (depth_limit + 1)))
         self.assertEqual({"ok": 1}, llm_provider._decode_script_json_bytes('{"ok":1}'.encode("utf-16")))
 
         # Plain-text refusal with many literal brackets still decodes as plain text (UTF-8 and charset fallback).
