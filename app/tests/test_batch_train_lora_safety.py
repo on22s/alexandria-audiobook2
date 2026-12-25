@@ -673,8 +673,8 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                 output = Path(args.models_dir) / "speaker_100"
 
                 class FakeTrainer:
-                    def __init__(self, command, **kwargs):
-                        write_test_adapter(output)
+                    def __init__(self, command, *, target=output, **kwargs):
+                        write_test_adapter(target)
                         self.stdout = io.StringIO("[EPOCH] 1/2 avg_loss=2.5000\n")
                         self.returncode = 0
 
