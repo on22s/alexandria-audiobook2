@@ -355,7 +355,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         with patch('tests.test_support.ensure_adapter_fixture_context', return_value=context), \
              patch('time.monotonic', side_effect=[0, 60, 60]):
             with self.assertRaisesRegex(AssertionError, 'timed out initializing'):
-                start_adapter_fixture_process(_wait_to_be_killed)
+                start_adapter_fixture_process(_wait_to_be_killed, startup_timeout=60)
         process.start.assert_called_once_with()
         process.kill.assert_called_once_with()
         process.join.assert_called_once_with(5)

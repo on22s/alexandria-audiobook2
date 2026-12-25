@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from tests.test_support import skip_unless_symlink
+from tests.test_support import HANG_SECONDS, skip_unless_symlink
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -33,7 +33,7 @@ class ERowCacheTests(unittest.TestCase):
 args=sys.argv;root=pathlib.Path(os.environ['FIXTURE_ROOT'])
 limit=int(args[args.index('--limit')+1]);out=pathlib.Path(args[args.index('--out')+1])
 mode=os.environ.get('FIXTURE_MODE','success')
-if mode=='timeout':time.sleep(10)
+if mode=='timeout':time.sleep(300)
 if mode=='noop':raise SystemExit(0)
 if out.exists() and json.loads(out.read_text()).get('run_identity',{}).get('limit',limit)!=limit:raise SystemExit(2)
 rows=limit-1 if mode=='partial' else limit
@@ -54,7 +54,7 @@ raise SystemExit(4 if os.environ.get('FIXTURE_MODE')=='score_fail' else 0)
         return path
 
     def run_chain(self,name,**env):
-        return subprocess.run(['bash',str(self.root/'run_chains'/name)],cwd=self.root.parent,env=dict(self.env,**env),capture_output=True,text=True,timeout=15)
+        return subprocess.run(['bash',str(self.root/'run_chains'/name)],cwd=self.root.parent,env=dict(self.env,**env),capture_output=True,text=True,timeout=HANG_SECONDS)
 
     @skip_unless_symlink
     def test_widened_run_preserves_previous_measurement_and_resumes_each_scoped_sample(self):

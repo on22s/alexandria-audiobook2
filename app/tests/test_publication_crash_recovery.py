@@ -22,6 +22,7 @@ import project_scope_exports as exports
 from book_state_transaction import ensure_book_state
 from routers import editor
 from tests import test_project_export_quality
+from tests.test_support import HANG_SECONDS
 
 OLD = b'previous complete artifact'
 NEW = b'new complete artifact'
@@ -96,7 +97,7 @@ class PublicationCrashTests(unittest.TestCase):
             result = validate_audacity_export(path, *args, **kwargs)
             staged.append(Path(path))
             ready.set()
-            if not release.wait(15):
+            if not release.wait(HANG_SECONDS):
                 raise TimeoutError('fixture did not release validated Audacity stage')
             return result
 
@@ -142,7 +143,7 @@ class PublicationCrashTests(unittest.TestCase):
                 release.set()
                 if not reaped:
                     os.waitpid(pid, 0)
-            self.assertTrue(builder.result(timeout=10)[0])
+            self.assertTrue(builder.result(timeout=HANG_SECONDS)[0])
         self.assertEqual((200, raw), self._status('/api/export_audacity'))
         self.assertFalse(staged[0].parent.exists())
 

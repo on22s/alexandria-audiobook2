@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, call, patch
 import run_isolated_api_tests as runner
+from tests.test_support import HANG_SECONDS
 
 
 class IsolatedApiPortTests(unittest.TestCase):
@@ -38,7 +39,7 @@ print('PORT_OWNERSHIP='+json.dumps({'port':runner.get_isolated_server_port(Path(
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run([sys.executable,'-c',probe], cwd=Path(runner.__file__).parent,
                                     env=dict(os.environ,ALEXANDRIA_DATA_DIR=tmp),
-                                    capture_output=True,text=True,timeout=20)
+                                    capture_output=True,text=True,timeout=HANG_SECONDS)
             self.assertEqual(0,result.returncode,result.stderr)
             line=next(line for line in result.stdout.splitlines() if line.startswith('PORT_OWNERSHIP='))
             self.port_artifact=json.loads(line.split('=',1)[1])

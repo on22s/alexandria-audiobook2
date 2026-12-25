@@ -33,6 +33,7 @@ import tempfile
 from unittest import mock
 
 import calibre_opds as opds
+from tests.test_support import HANG_SECONDS
 
 EPUB_BYTES = b"PK\x03\x04" + b"synthetic-epub-payload" * 64
 ATOM = 'xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:dc="http://purl.org/dc/terms/"'
@@ -110,7 +111,9 @@ class RawOpdsServer:
         with self._lock:
             handlers = list(self._handlers)
         for handler in handlers:
-            handler.join(timeout=10)
+            handler.join(timeout=HANG_SECONDS)
+            if handler.is_alive():
+                self._record_error("stop", TimeoutError("a connection handler never ended"))
         if self.errors:
             raise AssertionError(f"RawOpdsServer errors: {self.errors}")
 

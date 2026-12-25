@@ -15,7 +15,7 @@ Case folding is NOT the same hazard and must keep working: the live config has
 eleven pairs like EMILIA/Emilia and NOT-SATELLA/Not-Satella that are one
 character each and rely on being merged.
 """
-from tests.test_support import assert_file_lock_released, use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, assert_file_lock_released, use_private_cpu_fixture_lock
 import os
 import json
 import sys
@@ -513,14 +513,18 @@ class PersonaFoldFallbackTests(unittest.TestCase):
         self.assertEqual([], designed)
         self.assertEqual("ANNA", resolved["José"])
 
-    def test_both_spellings_present_keeps_the_alias_and_designs_the_plain_one(self):
+    def test_both_spellings_present_follow_the_saved_alias(self):
+        # A voice for JOSE alone gave one person two voices, and
+        # `require_one_voice_per_person` then refused to start audio (#3728).
+        import voice_collisions
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
                   "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
         saved, designed, resolved = self._run(voices, ["JOSÉ", "JOSE"])
-        self.assertEqual(["JOSE"], designed)
+        self.assertEqual([], designed)
         self.assertEqual("ANNA", resolved["JOSÉ"])
-        self.assertEqual("JOSE", resolved["JOSE"])
-        self.assertEqual("ANNA", saved["JOSÉ"]["alias_of"])
+        self.assertEqual("ANNA", resolved["JOSE"])
+        self.assertEqual(voices, {name: saved[name] for name in voices})
+        voice_collisions.require_one_voice_per_person(saved, ["JOSÉ", "JOSE"], ["JOSÉ", "JOSE"])
 
     def test_a_true_explicit_alias_is_still_excluded(self):
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
@@ -530,25 +534,39 @@ class PersonaFoldFallbackTests(unittest.TestCase):
         self.assertEqual("ANNA", resolved["JOSE"])
         self.assertEqual("ANNA", saved["JOSE"]["alias_of"])
 
-    def test_multiword_and_mixed_case_plain_spellings_get_mains_personas(self):
+    def test_two_plain_spellings_share_one_new_persona(self):
+        # MARIA and Maria are one person, so the run designs one voice for both (#3728).
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
                   "MARÍA": {"alias_of": "ANNA", "seed": -1}}
         saved, designed, resolved = self._run(voices, ["MARIA", "Maria"])
-        self.assertEqual(["MARIA", "Maria"], designed)
+        self.assertEqual(["MARIA"], designed)
+        self.assertEqual("design", saved["MARIA"]["type"])
         for plain in ("MARIA", "Maria"):
-            self.assertEqual("design", saved[plain]["type"])
-            self.assertEqual(plain, resolved[plain])
+            self.assertEqual("MARIA", resolved[plain])
+        self.assertEqual(voices, {name: saved[name] for name in voices})
 
     def test_the_fold_still_merges_when_no_human_alias_exists(self):
         # The positive control for the fold itself: without a human decision on
         # the accented spelling the #2378 merge is the intended behaviour, and
         # JOSE receives JOSÉ's voice through the exact lookup.
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
-                  "JOSÉ": {"type": "custom", "voice": "Eric"}}
+                  "JOSÉ": {"type": "clone", "ref_audio": "jose.wav", "ref_text": "Yes."}}
         saved, designed, resolved = self._run(voices, ["JOSE"])
         self.assertEqual([], designed)
         self.assertEqual("JOSÉ", saved["JOSE"]["alias_of"])
         self.assertEqual("JOSÉ", resolved["JOSE"])
+
+    def test_a_stock_preset_of_the_other_spelling_is_no_voice_to_merge_with(self):
+        # A run replaces a preset on the speaker's own card, so a preset on the other
+        # spelling does not leave the speaker without a persona either (#3728).
+        for argv in (["generate_personas.py"], ["generate_personas.py", "--speaker", "JOSE"]):
+            for preset in ({"type": "custom", "voice": "Eric"},
+                           {"type": "custom", "voice": "Eric", "seed": 5}):
+                with self.subTest(argv=argv, preset=preset):
+                    saved, designed, resolved = self._run({"JOSÉ": preset}, ["JOSE"], argv)
+                    self.assertEqual(["JOSE"], designed)
+                    self.assertEqual("JOSE", resolved["JOSE"])
+                    self.assertEqual(preset, saved["JOSÉ"])
 
     def test_a_configured_target_keeps_its_own_voice_and_is_designed(self):
         # #2464 A1 (Sol gate 4, high): the targeted speaker has its own
@@ -570,21 +588,15 @@ class PersonaFoldFallbackTests(unittest.TestCase):
                 self.assertEqual(target, resolved[target])
                 self.assertEqual(sibling, resolved[sibling])
 
-    def test_the_fold_still_serves_a_target_without_its_own_entry(self):
-        # The positive control #2464 A1 must not take away: the target has no
-        # configured entry of its own, so the accent sibling still serves it
-        # through the fold (the disclosed #2378 merge). Seeded and unseeded
-        # sibling entries behave the same.
-        for sibling_value in ({"type": "custom", "voice": "Eric"},
-                              {"type": "custom", "voice": "Eric", "seed": 5}):
-            with self.subTest(sibling=sibling_value):
-                voices = {"JOSÉ": sibling_value}
-                saved, designed, resolved = self._run(
-                    voices, ["JOSE"],
-                    ["generate_personas.py", "--speaker", "JOSE"])
-                self.assertEqual([], designed)
-                self.assertEqual("JOSÉ", saved["JOSE"]["alias_of"])
-                self.assertEqual("JOSÉ", resolved["JOSE"])
+    def test_a_named_target_without_its_own_entry_gets_its_own_voice(self):
+        # The user pressed Regenerate for JOSE. A link to the card of JOSÉ, who has no
+        # lines, would change nothing that the user can hear. The old card stays.
+        sibling = {"type": "clone", "ref_audio": "jose.wav", "ref_text": "Yes."}
+        saved, designed, resolved = self._run(
+            {"JOSÉ": sibling}, ["JOSE"], ["generate_personas.py", "--speaker", "JOSE"])
+        self.assertEqual(["JOSE"], designed)
+        self.assertEqual("JOSE", resolved["JOSE"])
+        self.assertEqual(sibling, saved["JOSÉ"])
 
     def test_an_alias_check_proposal_does_not_replace_a_configured_voice(self):
         # #2464 A1 also reaches the --alias-check path: the batch resolution
@@ -863,7 +875,7 @@ with patch.object(personas,'run_advanced_persona_generation',side_effect=advance
                 root=Path(tmp);(root/'case.json').write_text(json.dumps(case))
                 script=root/'annotated_script.json';script.write_text(json.dumps([{'speaker':name,'text':'Hello there, my friend.'} for name in case['speakers']]))
                 before=script.read_bytes();cast=root/'voice_config.json';cast.write_text(json.dumps(case['initial']))
-                result=subprocess.run([sys.executable,'-c',worker,tmp],capture_output=True,text=True,timeout=15)
+                result=subprocess.run([sys.executable,'-c',worker,tmp],capture_output=True,text=True,timeout=HANG_SECONDS)
                 output=result.stdout+result.stderr
                 current=case.get('late',case['initial'])
                 if case.get('failed'):

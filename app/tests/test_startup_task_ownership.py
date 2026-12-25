@@ -19,6 +19,7 @@ from routers import voices, lora
 from project import ProjectManager
 from run_history import get_run, start_run
 from task_ownership import acquire_task_lease, ensure_startup_recovery, TaskOwnershipBusy
+from tests.test_support import HANG_SECONDS
 
 APP = Path(__file__).resolve().parents[1]
 OWNER = '''import json, pathlib, sys, time
@@ -68,10 +69,11 @@ class StartupTaskOwnershipTests(unittest.TestCase):
                 process.kill()
             process.communicate(timeout=5)
         self.addCleanup(cleanup)
-        deadline = time.monotonic()+5
+        deadline = time.monotonic()+HANG_SECONDS
         while not (self.root/'owner-ready').is_file() and process.poll() is None and time.monotonic()<deadline:
             time.sleep(.01)
         if not (self.root/'owner-ready').is_file():
+            process.kill()
             self.fail('native core claim did not start: '+str(process.communicate(timeout=5)))
         return process
 

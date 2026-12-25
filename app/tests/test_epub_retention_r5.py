@@ -22,6 +22,7 @@ import zipfile
 from fastapi import FastAPI, UploadFile
 import httpx
 from routers import script
+from tests.test_support import HANG_SECONDS
 
 TEXT = b'Shareable source paragraph.'
 
@@ -425,7 +426,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     release.set()
                 with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 3)
+                    await asyncio.wait_for(task, HANG_SECONDS)
             await upload.close()
             self.assertEqual(before, _snapshot(uploads))
             self.assertTrue((uploads / 'book.source.epub').exists())

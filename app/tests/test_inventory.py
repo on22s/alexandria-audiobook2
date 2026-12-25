@@ -1,4 +1,4 @@
-from tests.test_support import get_isolated_git_environment, isolate_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment, isolate_git_environment
 import ast
 import atexit
 import contextlib
@@ -566,6 +566,7 @@ class TestInventoryTests(unittest.TestCase):
             shutil.copyfile(app / 'skip_registry.py', root / 'skip_registry.py')
             shutil.copyfile(Path(__file__), root / 'tests/test_inventory.py')
             shutil.copyfile(Path(__file__).with_name('test_support.py'), root / 'tests/test_support.py')
+            shutil.copyfile(Path(__file__).with_name('lock_watch.py'), root / 'tests/lock_watch.py')
             (root / 'tests/test_small.py').write_text('import unittest\nclass Small(unittest.TestCase):\n def test_small(self): pass\n')
             (root / 'tests/test_heavy.py').write_text('import torch\n')
             inventory = root / 'tests/unit_test_inventory.json'
@@ -1861,7 +1862,7 @@ class ResourceHygieneInventoryTests(unittest.TestCase):
             input="",
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=3 * HANG_SECONDS,  # 26 s at a load of 47, 84 s on a third of a core
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertNotIn("ResourceWarning", result.stderr)
