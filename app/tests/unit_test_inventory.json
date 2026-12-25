@@ -19291,6 +19291,7 @@
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_exact_matching_refuses_lookalikes_and_regex_metacharacters"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_failing_or_empty_regen_paths_exits_nonzero_safely"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_generated_file_with_remaining_conflict_marker_is_refused"
+    , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_fails_safely_when_python_lookup_fails_or_is_empty"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_from_head_merge_still_resolves_cleanly"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_malformed_closing_marker_at_eof_is_refused"
     , "tests.test_resolve_generated.ResolveGeneratedTest.test_goals_pointer_conflict_with_non_head_labels_is_refused"

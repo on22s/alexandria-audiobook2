@@ -82,10 +82,41 @@ class ResolveGeneratedTest(unittest.TestCase):
     def test_it_refuses_when_a_real_file_conflicts_alongside_generated_ones(self):
         """A mixed merge must not be half-resolved."""
         self.write("RESULTS_INDEX.md", "base\n")
-        self.conflicting_merge("app/tts.py")
+        self.write("app/static/i18n/ui.en.json", "base\n")
+        self.write("app/tts.py", "base\n")
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "base")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("RESULTS_INDEX.md", "side\n")
+        self.write("app/static/i18n/ui.en.json", "side\n")
+        self.write("app/tts.py", "side\n")
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "side")
+        self.git("checkout", "-q", "main")
+        self.write("RESULTS_INDEX.md", "main\n")
+        self.write("app/static/i18n/ui.en.json", "main\n")
+        self.write("app/tts.py", "main\n")
+        self.git("add", "-A"); self.git("commit", "-q", "-m", "main")
+        self.git("merge", "side", check=False)
+        with open(os.path.join(self.repo, "RESULTS_INDEX.md"), "rb") as fh:
+            index_before = fh.read()
+        with open(os.path.join(self.repo, "app/static/i18n/ui.en.json"), "rb") as fh:
+            ui_before = fh.read()
+        with open(os.path.join(self.repo, "app/tts.py"), "rb") as fh:
+            tts_before = fh.read()
         result = self.run_script()
-        self.assertEqual(2, result.returncode)
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
         self.assertIn("app/tts.py", result.stdout)
+        self.assertNotIn("RESULTS_INDEX.md", result.stdout)
+        self.assertNotIn("app/static/i18n/ui.en.json", result.stdout)
+        with open(os.path.join(self.repo, "RESULTS_INDEX.md"), "rb") as fh:
+            self.assertEqual(index_before, fh.read())
+        with open(os.path.join(self.repo, "app/static/i18n/ui.en.json"), "rb") as fh:
+            self.assertEqual(ui_before, fh.read())
+        with open(os.path.join(self.repo, "app/tts.py"), "rb") as fh:
+            self.assertEqual(tts_before, fh.read())
+        self.assertEqual(
+            ["RESULTS_INDEX.md", "app/static/i18n/ui.en.json", "app/tts.py"],
+            sorted(self.git("diff", "--name-only", "--diff-filter=U").stdout.splitlines()),
+        )
 
     def test_it_reports_when_nothing_is_conflicted(self):
         self.write("README.md", "hi\n")
@@ -396,7 +427,8 @@ class ResolveGeneratedTest(unittest.TestCase):
                 finally:
                     self.repo = orig
 
-        # A --paths entry with regex/glob metacharacters matches only itself literally.
+        # A --paths entry with regex/glob metacharacters matches only itself literally
+        # and does not stage unstaged edits in a glob-matching neighbor.
         for candidate, expect_rc in (
             ("foo+bar[1].json", 0),
             ("foooobar1.json", 2),
@@ -414,7 +446,11 @@ class ResolveGeneratedTest(unittest.TestCase):
                         paths=("foo+bar[1].json",),
                         regen_body='printf "clean\\n" > \'foo+bar[1].json\'',
                     )
+                    if expect_rc == 0:
+                        self.write("foo+bar1.json", "user-committed\n")
                     self.conflicting_merge(candidate)
+                    if expect_rc == 0:
+                        self.write("foo+bar1.json", "user-unstaged-edit\n")
                     with open(os.path.join(tmp, candidate), "rb") as fh:
                         before = fh.read()
                     result = self.run_script()
@@ -425,10 +461,35 @@ class ResolveGeneratedTest(unittest.TestCase):
                             self.assertEqual(before, fh.read())
                     else:
                         self.assertEqual("clean", self.git("show", f":{candidate}").stdout.strip())
+                        self.assertEqual("user-committed", self.git("show", ":foo+bar1.json").stdout.strip())
+                        with open(os.path.join(tmp, "foo+bar1.json"), encoding="utf-8") as fh:
+                            self.assertEqual("user-unstaged-edit\n", fh.read())
                 finally:
                     self.repo = orig
 
-        # A GOALS.md pointer-only conflict alongside GOALSXmd must refuse GOALSXmd.
+        # A --paths entry containing spaces resolves and stages literally.
+        with tempfile.TemporaryDirectory() as tmp:
+            orig = self.repo
+            try:
+                self.repo = tmp
+                self.git("init", "-q", "-b", "main")
+                self.git("config", "user.email", "t@example.com")
+                self.git("config", "user.name", "t")
+                spaced = "dir with spaces/file.json"
+                self._install_stub_regen(
+                    tmp,
+                    paths=(spaced,),
+                    regen_body=f'printf "clean\\n" > \'{spaced}\'',
+                )
+                self.conflicting_merge(spaced)
+                result = self.run_script()
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual("", self.git("diff", "--name-only", "--diff-filter=U").stdout.strip())
+                self.assertEqual("clean", self.git("show", f":{spaced}").stdout.strip())
+            finally:
+                self.repo = orig
+
+        # A filename that looks like an echo flag must still be refused.
         with tempfile.TemporaryDirectory() as tmp:
             orig = self.repo
             try:
@@ -437,25 +498,48 @@ class ResolveGeneratedTest(unittest.TestCase):
                 self.git("config", "user.email", "t@example.com")
                 self.git("config", "user.name", "t")
                 self._install_stub_regen(tmp)
-                self.write("GOALS.md", "met goals begin at line 10\nprose\n")
-                self.write("GOALSXmd", "base\n")
-                self.git("add", "-A"); self.git("commit", "-q", "-m", "base")
-                self.git("checkout", "-q", "-b", "side")
-                self.write("GOALS.md", "met goals begin at line 11\nprose\n")
-                self.write("GOALSXmd", "side\n")
-                self.git("add", "-A"); self.git("commit", "-q", "-m", "side")
-                self.git("checkout", "-q", "main")
-                self.write("GOALS.md", "met goals begin at line 12\nprose\n")
-                self.write("GOALSXmd", "main\n")
-                self.git("add", "-A"); self.git("commit", "-q", "-m", "main")
-                self.git("merge", "side", check=False)
+                self.conflicting_merge("-n")
                 result = self.run_script()
                 self.assertEqual(2, result.returncode, result.stdout + result.stderr)
                 self.assertIn("REFUSING", result.stdout)
-                self.assertIn("GOALSXmd", result.stdout)
+                self.assertIn("-n", result.stdout)
                 self.assertFalse(os.path.exists(os.path.join(tmp, "regen_called")))
             finally:
                 self.repo = orig
+
+        # A GOALS.md pointer-only conflict alongside GOALSXmd or docs/GOALS.md must refuse without editing GOALS.md.
+        for neighbor in ("GOALSXmd", "docs/GOALS.md"):
+            with self.subTest(neighbor=neighbor), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    self._install_stub_regen(tmp)
+                    self.write("GOALS.md", "met goals begin at line 10\nprose\n")
+                    self.write(neighbor, "base\n")
+                    self.git("add", "-A"); self.git("commit", "-q", "-m", "base")
+                    self.git("checkout", "-q", "-b", "side")
+                    self.write("GOALS.md", "met goals begin at line 11\nprose\n")
+                    self.write(neighbor, "side\n")
+                    self.git("add", "-A"); self.git("commit", "-q", "-m", "side")
+                    self.git("checkout", "-q", "main")
+                    self.write("GOALS.md", "met goals begin at line 12\nprose\n")
+                    self.write(neighbor, "main\n")
+                    self.git("add", "-A"); self.git("commit", "-q", "-m", "main")
+                    self.git("merge", "side", check=False)
+                    with open(os.path.join(tmp, "GOALS.md"), "rb") as fh:
+                        goals_before = fh.read()
+                    result = self.run_script()
+                    self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                    self.assertIn("REFUSING", result.stdout)
+                    self.assertIn(neighbor, result.stdout)
+                    with open(os.path.join(tmp, "GOALS.md"), "rb") as fh:
+                        self.assertEqual(goals_before, fh.read())
+                    self.assertFalse(os.path.exists(os.path.join(tmp, "regen_called")))
+                finally:
+                    self.repo = orig
 
     def test_failing_or_empty_regen_paths_exits_nonzero_safely(self):
         """A broken or empty --paths helper fails non-zero and leaves conflicts untouched."""
@@ -503,6 +587,54 @@ class ResolveGeneratedTest(unittest.TestCase):
                         "app/static/i18n/ui.en.json",
                         self.git("diff", "--name-only", "--diff-filter=U").stdout,
                     )
+                finally:
+                    self.repo = orig
+
+    def test_goals_pointer_conflict_fails_safely_when_python_lookup_fails_or_is_empty(self):
+        """A broken or empty --python lookup exits non-zero without editing GOALS.md."""
+        cases = (
+            ("exit_nonzero", "echo 'no interpreter' >&2; exit 1", "no interpreter"),
+            ("empty", "exit 0", "interpreter path was empty"),
+        )
+        for label, body, expected_err in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                orig = self.repo
+                try:
+                    self.repo = tmp
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.email", "t@example.com")
+                    self.git("config", "user.name", "t")
+                    regen_path = os.path.join(tmp, "tools", "regen_derived.sh")
+                    os.makedirs(os.path.dirname(regen_path), exist_ok=True)
+                    regen_marker = os.path.join(tmp, "ran_regen")
+                    regen_marker_bash = get_bash_path(regen_marker)
+                    write_bash_fixture(
+                        regen_path,
+                        "#!/bin/bash\n"
+                        'if [ "${1:-}" = "--paths" ]; then\n'
+                        "  printf '%s\\n' RESULTS_INDEX.md\n"
+                        "  exit 0\n"
+                        "fi\n"
+                        'if [ "${1:-}" = "--python" ]; then\n'
+                        f"  {body}\n"
+                        "fi\n"
+                        f"touch '{regen_marker_bash}'\n"
+                        "exit 0\n",
+                    )
+                    copy_bash_fixture(
+                        os.path.join(REPO, "tools", "stage_derived.sh"),
+                        os.path.join(tmp, "tools", "stage_derived.sh"),
+                    )
+                    self.write("RESULTS_INDEX.md", "ok\n")
+                    self._goals_pointer_conflict_with_labels("HEAD", "side")
+                    with open(os.path.join(tmp, "GOALS.md"), "rb") as fh:
+                        before = fh.read()
+                    result = self.run_script()
+                    self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertIn(expected_err, result.stderr)
+                    self.assertFalse(os.path.exists(regen_marker))
+                    with open(os.path.join(tmp, "GOALS.md"), "rb") as fh:
+                        self.assertEqual(before, fh.read())
                 finally:
                     self.repo = orig
 
