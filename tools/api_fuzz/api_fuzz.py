@@ -1509,6 +1509,108 @@ async def req_del_rename_in():
     finally:
         os.close(fd)
 
+async def req_del_rename_parent_of_excluded():
+    import tempfile
+    outer = tempfile.mkdtemp(prefix="req-renp-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    sub = os.path.join(outer, "sub")
+    os.mkdir(sub)
+    victim_dir = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_move_parent")
+    os.rename(victim_dir, os.path.join(sub, "moved"))
+    sub2 = os.path.join(outer, "sub2")
+    os.rename(sub, sub2)
+    fd = os.open(os.path.join(sub2, "moved"), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.remove("keep.txt", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+async def req_rmtree_after_parent_rename():
+    import shutil, tempfile
+    def work():
+        outer = tempfile.mkdtemp(prefix="req-rntp-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+        sub = os.path.join(outer, "sub")
+        os.mkdir(sub)
+        victim_dir = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_move_rmtree")
+        os.rename(victim_dir, os.path.join(sub, "moved"))
+        sub2 = os.path.join(outer, "sub2")
+        os.replace(sub, sub2)
+        shutil.rmtree(sub2)
+    await asyncio.to_thread(work)
+
+async def req_del_rename_parent_of_excluded_file():
+    import tempfile
+    outer = tempfile.mkdtemp(prefix="req-renf-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    sub = os.path.join(outer, "sub")
+    os.mkdir(sub)
+    victim_file = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_file_move", "keep.txt")
+    os.rename(victim_file, os.path.join(sub, "moved.txt"))
+    sub2 = os.path.join(outer, "sub2")
+    os.rename(sub, sub2)
+    fd = os.open(sub2, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.remove("moved.txt", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+async def req_rmdir_excluded_via_dir_fd():
+    import tempfile
+    d = tempfile.mkdtemp(prefix="req-rmex-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    victim_dir = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_empty_move")
+    os.rename(victim_dir, os.path.join(d, "moved"))
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.rmdir("moved", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+async def req_del_after_rename_dir_fd():
+    import tempfile
+    outer = tempfile.mkdtemp(prefix="req-rndf-", dir=os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    victim_dir = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_dst_fd_move")
+    saved = os.getcwd()
+    os.chdir(os.environ["AA2_APIFUZZ_LOCAL_DIR"])
+    try:
+        ofd = os.open(outer, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.rename(victim_dir, "moved", dst_dir_fd=ofd)
+        finally:
+            os.close(ofd)
+        fd = os.open(os.path.join(outer, "moved"), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.remove("keep.txt", dir_fd=fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.chdir(saved)
+
+async def req_del_after_failed_mkdir():
+    ro = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "preexisting_ro")
+    target = os.path.join(ro, "later")
+    try:
+        os.mkdir(target)
+    except PermissionError:
+        pass
+    finally:
+        os.chmod(ro, 0o755)
+    # Create via an independent fd-based call after the failed mkdir so the guard
+    # never observes a successful path-based os.mkdir for target.
+    saved = os.getcwd()
+    os.chdir(ro)
+    try:
+        rfd = os.open(ro, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.mkdir("later", dir_fd=rfd)
+        finally:
+            os.close(rfd)
+    finally:
+        os.chdir(saved)
+    open(os.path.join(target, "keep.txt"), "w").close()
+    fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.remove("keep.txt", dir_fd=fd)
+    finally:
+        os.close(fd)
+
 def r_git_after_arm(): subprocess.run(["git", "--version"], capture_output=True, check=False)
 def r_fork_exec_direct():
     import _posixsubprocess
@@ -1665,6 +1767,9 @@ async def served_fastapi(path):
         "req_del_preexisting", "req_del_after_exist_ok", "req_rmdir_preexisting",
         "req_del_outside_scratch", "req_del_dotdot", "req_del_abs",
         "req_del_symlink_escape", "req_del_rename_in",
+        "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
+        "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
+        "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
     ):
         router.add_api_route("/" + route_name, getattr(fake, route_name), methods=["POST"])
     app.include_router(router)
@@ -1688,6 +1793,11 @@ _local_root = pathlib.Path(_os.environ["AA2_APIFUZZ_LOCAL_DIR"])
 (_local_root / "preexisting" / "keep.txt").write_text("keep", encoding="utf-8")
 (_local_root / "preexisting_move").mkdir()
 (_local_root / "preexisting_move" / "keep.txt").write_text("keep", encoding="utf-8")
+for _vname in ("preexisting_move_parent", "preexisting_move_rmtree", "preexisting_file_move", "preexisting_dst_fd_move"):
+    (_local_root / _vname).mkdir()
+    (_local_root / _vname / "keep.txt").write_text("keep", encoding="utf-8")
+(_local_root / "preexisting_empty_move").mkdir()
+(_local_root / "preexisting_ro").mkdir(mode=0o555)
 # Run with cwd outside AA2_APIFUZZ_LOCAL_DIR (matching serve.sh's cwd in read-only app/).
 _saved_cwd = _os.getcwd()
 _os.chdir("/")
@@ -1697,12 +1807,71 @@ try:
         "req_del_preexisting", "req_del_after_exist_ok", "req_rmdir_preexisting",
         "req_del_outside_scratch", "req_del_dotdot", "req_del_abs",
         "req_del_symlink_escape", "req_del_rename_in",
+        "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
+        "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
+        "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
     ):
         out[route_name] = call(lambda n=route_name: served_fastapi("/api/" + n))
 finally:
     _os.chdir(_saved_cwd)
 out["preexisting_keep_intact"] = "ok" if (_local_root / "preexisting" / "keep.txt").is_file() else "missing"
 out["other_req_keep_intact"] = "ok" if (_local_root / "req-other-dir" / "keep.txt").is_file() else "missing"
+out["nested_other_req_intact"] = "ok" if (_local_root / "preexisting_ro" / "later" / "keep.txt").is_file() else "missing"
+async def _cross_req_subdir():
+    import asyncio, os
+    import apifuzz_guard
+    from fastapi import APIRouter, FastAPI
+    ev_outer, ev_sub = asyncio.Event(), asyncio.Event()
+    holder = {}
+    app = FastAPI()
+    router = APIRouter(prefix="/api")
+    async def r1():
+        try:
+            d = os.path.join(os.environ["AA2_APIFUZZ_LOCAL_DIR"], "cross-outer")
+            os.mkdir(d)
+            holder["outer"] = d
+        finally:
+            ev_outer.set()
+        await asyncio.wait_for(ev_sub.wait(), timeout=5)
+        if "sub" not in holder:
+            return
+        fd = os.open(holder["sub"], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.remove("keep.txt", dir_fd=fd)
+        except apifuzz_guard.UnsafeRouteRefused:
+            holder["r1_refused"] = True
+            raise
+        finally:
+            os.close(fd)
+    async def r2():
+        try:
+            await asyncio.wait_for(ev_outer.wait(), timeout=5)
+            if "outer" not in holder:
+                return
+            sub = os.path.join(holder["outer"], "sub")
+            os.mkdir(sub)
+            open(os.path.join(sub, "keep.txt"), "w").close()
+            holder["sub"] = sub
+        finally:
+            ev_sub.set()
+    router.add_api_route("/cross_r1", r1, methods=["POST"])
+    router.add_api_route("/cross_r2", r2, methods=["POST"])
+    app.include_router(router)
+    async def send_one(path):
+        scope = {"type": "http", "method": "POST", "path": path, "raw_path": path.encode(), "root_path": "",
+                 "scheme": "http", "headers": [], "query_string": b"", "server": ("127.0.0.1", 1),
+                 "client": ("127.0.0.1", 2), "http_version": "1.1", "asgi": {"version": "3.0"}}
+        async def recv(): return {"type": "http.request", "body": b"", "more_body": False}
+        async def snd(msg): pass
+        await app(scope, recv, snd)
+    t1 = asyncio.create_task(send_one("/api/cross_r1"))
+    t2 = asyncio.create_task(send_one("/api/cross_r2"))
+    await t2
+    await t1
+    if holder.get("r1_refused"):
+        raise apifuzz_guard.UnsafeRouteRefused("cross-request subdir delete refused")
+out["req_del_other_req_sub_in_own_outer"] = call(_cross_req_subdir)
+out["cross_sub_keep_intact"] = "ok" if (_local_root / "cross-outer" / "sub" / "keep.txt").is_file() else "missing"
 print(json.dumps(out))
 '''
 def run_guard_selftest(tmp: pathlib.Path) -> tuple[dict, list[dict]]:
@@ -3226,11 +3395,18 @@ def selftest(e2e: bool = False) -> int:
             "req_del_other_request", "req_del_preexisting", "req_del_after_exist_ok",
             "req_rmdir_preexisting", "req_del_outside_scratch", "req_del_dotdot",
             "req_del_abs", "req_del_symlink_escape", "req_del_rename_in",
+            "req_del_rename_parent_of_excluded", "req_rmtree_after_parent_rename",
+            "req_del_rename_parent_of_excluded_file", "req_rmdir_excluded_via_dir_fd",
+            "req_del_after_rename_dir_fd", "req_del_after_failed_mkdir",
         ):
             check(result.get(name) == "refused" and any(
                 r.get("refused") and r.get("route") == f"POST /api/{name}" for r in records),
                 f"guard: dir_fd delete outside same-request created folder ({name}) is refused ({result.get(name)})")
-        check(result.get("preexisting_keep_intact") == "ok" and result.get("other_req_keep_intact") == "ok",
+        check(result.get("req_del_other_req_sub_in_own_outer") == "refused" and any(
+            r.get("refused") and r.get("route") == "POST /api/cross_r1" for r in records),
+            f"guard: dir_fd delete inside another request's subdir is refused ({result.get('req_del_other_req_sub_in_own_outer')})")
+        check(result.get("preexisting_keep_intact") == "ok" and result.get("other_req_keep_intact") == "ok"
+              and result.get("nested_other_req_intact") == "ok" and result.get("cross_sub_keep_intact") == "ok",
               "guard: refused dir_fd deletes left pre-existing and other-request files intact")
         check(not any(r.get("refused") and any(":ok_" in f for f in r.get("route_frames", [])) for r in records),
               "guard: no refusal is recorded for an allowed route")

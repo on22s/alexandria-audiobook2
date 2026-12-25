@@ -147,11 +147,12 @@ _ROUTE_CLASSES = {"starlette.routing": "Route", "fastapi.routing": "APIRoute"}
 # variables follow the request into its tasks and into asyncio.to_thread and
 # anyio worker threads, so a refusal in a worker thread still names its route.
 _ROUTE: contextvars.ContextVar[str] = contextvars.ContextVar("apifuzz_route", default="")
-# Directories freshly created during the current HTTP request (under _S.write_roots),
-# and paths renamed into them from outside. Each request gets fresh sets in
-# Route.handle, which follow into asyncio.to_thread and anyio worker threads.
-_REQUEST_DIRS: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
-    "apifuzz_request_dirs", default=None
+# Directory (st_dev, st_ino) pairs freshly created during the current HTTP
+# request (under _S.write_roots), and paths renamed into them from outside.
+# Each request gets fresh sets in Route.handle, which follow into
+# asyncio.to_thread and anyio worker threads.
+_REQUEST_DIR_INODES: contextvars.ContextVar[set[tuple[int, int]] | None] = contextvars.ContextVar(
+    "apifuzz_request_dir_inodes", default=None
 )
 _REQUEST_EXCLUDED: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
     "apifuzz_request_excluded", default=None
@@ -315,8 +316,8 @@ def _is_allowed_write(path) -> bool:
         return False
 
 
-def _resolve_dir_fd(dir_fd: int) -> str | None:
-    """Return the canonical path of an open directory descriptor, or None."""
+def _resolve_dir_fd(dir_fd: int) -> tuple[str, tuple[int, int]] | None:
+    """Return (canonical path, (st_dev, st_ino)) of an open dir fd, or None."""
     if isinstance(dir_fd, bool) or not isinstance(dir_fd, int) or dir_fd < 0:
         return None
     prev_busy = getattr(_local, "busy", False)
@@ -330,39 +331,38 @@ def _resolve_dir_fd(dir_fd: int) -> str | None:
         path_stat = os.stat(real)
         if (fd_stat.st_dev, fd_stat.st_ino) != (path_stat.st_dev, path_stat.st_ino):
             return None
-        return real
+        return real, (fd_stat.st_dev, fd_stat.st_ino)
     except OSError:
         return None
     finally:
         _local.busy = prev_busy
 
 
-def _drop_subtree(paths: set[str], target: str) -> None:
-    prefix = target + os.sep
-    for item in [p for p in paths if p == target or p.startswith(prefix)]:
-        paths.discard(item)
+def _canonical_entry_path(path) -> str:
+    """Canonicalize a path's parent directory without following its final component."""
+    decoded = os.fsdecode(path)
+    if not decoded or "\0" in decoded:
+        return ""
+    parent, base = os.path.split(os.path.abspath(decoded))
+    return os.path.join(os.path.realpath(parent), base) if base else os.path.realpath(parent)
 
 
-def _record_request_mkdir(path) -> None:
-    """Record a directory about to be created by the current request."""
-    created = _REQUEST_DIRS.get()
+def _record_created_dir(path) -> None:
+    """Record the (st_dev, st_ino) of a directory just created by this request."""
+    created = _REQUEST_DIR_INODES.get()
     if created is None or isinstance(path, int) or path is None:
         return
     prev_busy = getattr(_local, "busy", False)
     _local.busy = True
     try:
-        decoded = os.fsdecode(path)
-        if not decoded or os.path.lexists(decoded):
+        real = os.path.realpath(os.fsdecode(path))
+        if real in _S.write_roots or not _under(real, _S.write_roots):
             return
-        real = os.path.realpath(decoded)
-        if (real in _S.write_roots or not _under(real, _S.write_roots)
-                or os.path.lexists(real) or not os.path.isdir(os.path.dirname(real))):
+        info = os.lstat(real)
+        if not stat.S_ISDIR(info.st_mode):
             return
-        excluded = _REQUEST_EXCLUDED.get()
         with _dirs_lock:
-            if excluded is not None:
-                excluded.discard(real)
-            created.add(real)
+            created.add((info.st_dev, info.st_ino))
     except (OSError, TypeError, ValueError):
         return
     finally:
@@ -370,25 +370,27 @@ def _record_request_mkdir(path) -> None:
 
 
 def _track_request_rmdir(path) -> None:
-    """Stop treating a removed directory as created by this request."""
-    created = _REQUEST_DIRS.get()
+    """Stop treating a removed directory inode as created by this request."""
+    created = _REQUEST_DIR_INODES.get()
     if created is None or isinstance(path, int) or path is None:
         return
     prev_busy = getattr(_local, "busy", False)
     _local.busy = True
     try:
         real = os.path.realpath(os.fsdecode(path))
+        info = os.lstat(real)
+        key = (info.st_dev, info.st_ino)
     except (OSError, TypeError, ValueError):
         return
     finally:
         _local.busy = prev_busy
     with _dirs_lock:
-        _drop_subtree(created, real)
+        created.discard(key)
 
 
 def _track_request_rename(src, dst) -> None:
-    """Drop moved-out request dirs and mark targets renamed in from outside them."""
-    created = _REQUEST_DIRS.get()
+    """Remap excluded paths moved under a renamed parent and exclude external sources."""
+    created = _REQUEST_DIR_INODES.get()
     excluded = _REQUEST_EXCLUDED.get()
     if created is None or excluded is None:
         return
@@ -397,29 +399,52 @@ def _track_request_rename(src, dst) -> None:
     prev_busy = getattr(_local, "busy", False)
     _local.busy = True
     try:
-        real_src = os.path.realpath(os.fsdecode(src))
-        real_dst = os.path.realpath(os.fsdecode(dst))
+        real_src = _canonical_entry_path(src)
+        real_dst = _canonical_entry_path(dst)
+        if not real_src or not real_dst:
+            return
+        try:
+            src_stat = os.lstat(real_src)
+        except OSError:
+            src_stat = None
+        parent_stat = None
+        if src_stat is not None and not stat.S_ISDIR(src_stat.st_mode):
+            try:
+                parent_stat = os.lstat(os.path.dirname(real_src))
+            except OSError:
+                parent_stat = None
     except (OSError, TypeError, ValueError):
         return
     finally:
         _local.busy = prev_busy
     with _dirs_lock:
-        src_created = _under(real_src, created) and not _under(real_src, excluded)
-        _drop_subtree(created, real_src)
+        if src_stat is None:
+            src_created = False
+        elif stat.S_ISDIR(src_stat.st_mode):
+            src_created = ((src_stat.st_dev, src_stat.st_ino) in created
+                           and not _under(real_src, excluded))
+        else:
+            src_created = (parent_stat is not None and stat.S_ISDIR(parent_stat.st_mode)
+                           and (parent_stat.st_dev, parent_stat.st_ino) in created
+                           and not _under(real_src, excluded))
+        prefix = real_src + os.sep
+        for item in [p for p in excluded if p == real_src or p.startswith(prefix)]:
+            excluded.add(real_dst + item[len(real_src):])
         if not src_created:
-            _drop_subtree(created, real_dst)
-            if _under(real_dst, created):
-                excluded.add(real_dst)
+            excluded.add(real_dst)
 
 
 def _is_allowed_request_dir_fd_delete(event: str, path, dir_fd) -> bool:
     """Allow a dir_fd delete only inside a folder created by the same request (#4004)."""
-    created = _REQUEST_DIRS.get()
+    created = _REQUEST_DIR_INODES.get()
     excluded = _REQUEST_EXCLUDED.get()
     if created is None or excluded is None or isinstance(path, int) or path is None:
         return False
-    dir_real = _resolve_dir_fd(dir_fd)
-    if dir_real is None or not _under(dir_real, _S.write_roots):
+    resolved = _resolve_dir_fd(dir_fd)
+    if resolved is None:
+        return False
+    dir_real, dir_key = resolved
+    if not _under(dir_real, _S.write_roots):
         return False
     prev_busy = getattr(_local, "busy", False)
     _local.busy = True
@@ -436,20 +461,30 @@ def _is_allowed_request_dir_fd_delete(event: str, path, dir_fd) -> bool:
         parent_real = os.path.realpath(os.path.join(dir_real, parent_rel)) if parent_rel else dir_real
         if not _under(parent_real, _S.write_roots):
             return False
-        target = os.path.join(parent_real, base)
-        with _dirs_lock:
-            created_snap = tuple(created)
-            excluded_snap = tuple(excluded)
-        if not created_snap:
+        parent_stat = os.lstat(parent_real)
+        if not stat.S_ISDIR(parent_stat.st_mode):
             return False
-        if not (_under(dir_real, created_snap) and _under(parent_real, created_snap)):
+        parent_key = (parent_stat.st_dev, parent_stat.st_ino)
+        target = os.path.join(parent_real, base)
+        target_key = None
+        if event in ("os.rmdir", "shutil.rmtree"):
+            target_stat = os.lstat(target)
+            if not stat.S_ISDIR(target_stat.st_mode):
+                return False
+            target_key = (target_stat.st_dev, target_stat.st_ino)
+        with _dirs_lock:
+            created_snap = frozenset(created)
+            excluded_snap = tuple(excluded)
+        if not created_snap or dir_key not in created_snap or parent_key not in created_snap:
+            return False
+        if target_key is not None and target_key not in created_snap:
             return False
         if (_under(dir_real, excluded_snap) or _under(parent_real, excluded_snap)
                 or _under(target, excluded_snap)):
             return False
-        if event == "os.rmdir":
+        if event == "os.rmdir" and target_key is not None:
             with _dirs_lock:
-                _drop_subtree(created, target)
+                created.discard(target_key)
         return True
     except (OSError, TypeError, ValueError):
         return False
@@ -493,9 +528,7 @@ def _audit(event: str, args) -> None:
                 continue
             if not _is_allowed_write(path):
                 _refuse("write", event, repr(path))
-        if event == "os.mkdir" and (len(args) <= 2 or args[2] in (None, -1)):
-            _record_request_mkdir(args[0])
-        elif event == "os.rmdir":
+        if event == "os.rmdir":
             _track_request_rmdir(args[0])
         elif event == "os.rename" and len(args) >= 2:
             src_fd = args[2] if len(args) > 2 else -1
@@ -503,7 +536,7 @@ def _audit(event: str, args) -> None:
             if src_fd in (None, -1) and dst_fd in (None, -1):
                 _track_request_rename(args[0], args[1])
             else:
-                created = _REQUEST_DIRS.get()
+                created = _REQUEST_DIR_INODES.get()
                 if created is not None:
                     with _dirs_lock:
                         created.clear()
@@ -521,6 +554,32 @@ def _audit(event: str, args) -> None:
     elif event in _CTYPES_EVENTS:
         if _armed():
             _refuse("ctypes", event, repr(args)[:200])
+
+
+def _patch_mkdir() -> None:
+    """Record directory inodes only after os.mkdir succeeds (no failed-mkdir poisoning)."""
+    orig_mkdir = os.mkdir
+
+    class _MkdirWrapper:
+        # A callable instance avoids descriptor binding when pathlib assigns
+        # ``mkdir = os.mkdir`` inside ``_NormalAccessor`` on Python 3.10.
+        def __call__(self, path, mode: int = 0o777, *, dir_fd=None):
+            raw_path = path if isinstance(path, int) else os.fspath(path)
+            if dir_fd is None:
+                result = orig_mkdir(raw_path, mode)
+            else:
+                result = orig_mkdir(raw_path, mode, dir_fd=dir_fd)
+            if dir_fd in (None, -1) and not getattr(_local, "busy", False):
+                _record_created_dir(raw_path)
+            return result
+
+    wrapper = _MkdirWrapper()
+    functools.update_wrapper(wrapper, orig_mkdir)
+    os.mkdir = wrapper  # ty: ignore[invalid-assignment]
+    pathlib_mod = sys.modules.get("pathlib")
+    accessor = getattr(pathlib_mod, "_NormalAccessor", None)
+    if accessor is not None and getattr(accessor, "mkdir", None) is orig_mkdir:
+        accessor.mkdir = wrapper
 
 
 def _patch_fork_exec() -> None:
@@ -709,13 +768,13 @@ def _patch_route_handle(module, cls_name: str) -> None:
     @functools.wraps(orig)
     async def handle(self, scope, receive, send):
         token = _ROUTE.set(f"{scope.get('method')} {self.path}")
-        dirs_token = _REQUEST_DIRS.set(set())
+        dirs_token = _REQUEST_DIR_INODES.set(set())
         excluded_token = _REQUEST_EXCLUDED.set(set())
         try:
             return await orig(self, scope, receive, send)
         finally:
             _REQUEST_EXCLUDED.reset(excluded_token)
-            _REQUEST_DIRS.reset(dirs_token)
+            _REQUEST_DIR_INODES.reset(dirs_token)
             _ROUTE.reset(token)
 
     route_cls.handle = handle
@@ -787,6 +846,7 @@ def install() -> None:
     import ctypes  # noqa: F401
 
     _patch_threads()
+    _patch_mkdir()
     _patch_fork_exec()
     _patch_asyncio()
     sys.meta_path.insert(0, _Finder())
