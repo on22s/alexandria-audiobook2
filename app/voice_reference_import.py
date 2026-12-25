@@ -45,7 +45,6 @@ MAX_CLIPPING_RATIO = 0.01
 MAX_SILENCE_RATIO = 0.5
 MIN_PEAK = 0.05
 
-_REPARSE_POINT_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _SPECIAL_OPEN_ERRNOS = frozenset(
     c for c in (errno.ELOOP, errno.EISDIR, getattr(errno, "EMLINK", None),
@@ -74,10 +73,10 @@ def _lstat_or_none(path: str) -> os.stat_result | None:
 
 
 def _is_reparse_point(info: os.stat_result) -> bool:
-    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", _REPARSE_POINT_ATTR)
-    file_attrs = getattr(info, "st_file_attributes", 0) or 0
+    # Match link_check.py (#3807): only Windows name-surrogate reparse tags
+    # redirect paths (symlinks/junctions); OneDrive/WOF/dedup stay real files.
     reparse_tag = getattr(info, "st_reparse_tag", 0) or 0
-    return bool((reparse_attr and (file_attrs & reparse_attr)) or (reparse_tag & _NAME_SURROGATE_TAG_BIT))
+    return bool(reparse_tag & _NAME_SURROGATE_TAG_BIT)
 
 
 def _same_stat_identity(before: os.stat_result, after: os.stat_result, *, is_dir: bool = False) -> bool:
@@ -281,7 +280,7 @@ def _write_normalized_audio_atomic(audio, abs_dst: str, parent_dir: str,
         tmp_after = _lstat_or_none(tmp_path)
         if (tmp_after is None or stat.S_ISLNK(tmp_after.st_mode) or _is_reparse_point(tmp_after)
                 or not stat.S_ISREG(tmp_after.st_mode) or tmp_after.st_nlink > 1
-                or not _same_stat_identity(tmp_before, tmp_after, is_dir=False)):
+                or not _same_file_snapshot(tmp_before, tmp_after)):
             raise ValueError("staged audio file changed before replace")
 
         try:
@@ -307,12 +306,12 @@ def normalize_reference_audio(src, dst, channel="mix"):
     """Decode any container (pydub/ffmpeg) and write 24 kHz mono 16-bit WAV.
 
     Raises ValueError when decoding, normalising, or exporting fails."""
-    from pydub import AudioSegment
-
     abs_dst, parent_dir, _ = _normalize_file_path(dst, label="destination")
     tracker = _ACTIVE_IMPORT_TRACKER.get()
     if tracker is not None and tracker.dst_abs == abs_dst:
         tracker.entered_normalize = True
+    from pydub import AudioSegment
+
     abs_src, _, _ = _normalize_file_path(src, label="source audio")
     parent_before = _validate_destination_parent(parent_dir)
     dst_before = _validate_destination_path(abs_dst)

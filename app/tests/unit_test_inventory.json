@@ -28358,7 +28358,7 @@
     "tests.test_voice_reference_import_properties.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
     , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_formatted_errors_never_leak_host_paths"
     , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_import_reference_audio_leaves_no_orphan_on_any_exception"
-    , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_is_reparse_point_matches_attribute_and_surrogate_bits"
+    , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_is_reparse_point_matches_name_surrogate_bit"
     , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_normalize_file_path_rejects_malformed_inputs"
     , "tests.test_voice_reference_import_properties.VoiceReferenceImportPropertyTests.test_same_stat_identity_windows_cloud_drive_contract"
   ]

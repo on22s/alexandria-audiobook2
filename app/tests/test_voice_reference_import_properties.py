@@ -16,7 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from tests import hypothesis_profile
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 import voice_reference_import as vri
 
 
@@ -117,11 +117,15 @@ class VoiceReferenceImportPropertyTests(unittest.TestCase):
         else:
             self.assertTrue(result)
 
+    @example(attrs=0x410, tag=0x9000001A)  # OneDrive cloud folder
+    @example(attrs=0x420, tag=0x80000017)  # Windows WOF-compressed file
+    @example(attrs=0x410, tag=0x0)         # Cloud folder without reparse tag
+    @example(attrs=0x410, tag=0xA0000003)  # Windows junction / mount point
+    @example(attrs=0x400, tag=0xA000000C)  # Windows symlink
     @given(attrs=_UINT32, tag=_UINT32)
-    def test_is_reparse_point_matches_attribute_and_surrogate_bits(self, attrs, tag):
+    def test_is_reparse_point_matches_name_surrogate_bit(self, attrs, tag):
         info = SimpleNamespace(st_file_attributes=attrs, st_reparse_tag=tag)
-        reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-        expected = bool((reparse_attr and (attrs & reparse_attr)) or (tag & 0x20000000))
+        expected = bool(tag & 0x20000000)
         self.assertEqual(expected, vri._is_reparse_point(info))
 
     @given(

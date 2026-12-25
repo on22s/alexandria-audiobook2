@@ -382,14 +382,14 @@ class ReferenceImportSafetyTests(unittest.TestCase):
             self.assertTrue(any("regular file" in p for p in problems), problems)
             self.assertTrue(stat.S_ISFIFO(os.lstat(fifo_dst).st_mode))
 
-        # Portable mocks for FIFO and Windows reparse points (both attributes and tags).
+        # Portable mocks for FIFO and Windows name-surrogate reparse points (junctions and symlinks).
         real_lstat = os.lstat
         sample = real_lstat(src)
         cases = [
             ("fifo", {"st_mode": stat.S_IFIFO | 0o600}, "regular file"),
-            ("reparse_attr", {"st_file_attributes": 0x400}, "reparse point"),
-            ("reparse_symlink_tag", {"st_reparse_tag": 0xA0000003}, "reparse point"),
-            ("reparse_mount_tag", {"st_reparse_tag": 0xA000000C}, "reparse point"),
+            ("reparse_mount_tag", {"st_file_attributes": 0x400, "st_reparse_tag": 0xA0000003}, "reparse point"),
+            ("reparse_symlink_tag", {"st_file_attributes": 0x400, "st_reparse_tag": 0xA000000C}, "reparse point"),
+            ("reparse_wsl_tag", {"st_file_attributes": 0x400, "st_reparse_tag": 0xA000001D}, "reparse point"),
         ]
         for label, overrides, expected in cases:
             with self.subTest(case=label):
@@ -434,14 +434,14 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.normalize_reference_audio(str(src), str(link_dir / "out.wav"))
             self.assertEqual([], list(real_dir.iterdir()))
 
-        # Windows junction / reparse parent directory mock.
+        # Windows junction / name-surrogate reparse parent directory mock.
         real_dir = self.root / "junction_dir"
         real_dir.mkdir()
         real_lstat = os.lstat
         dir_info = real_lstat(real_dir)
         for label, overrides in (
-            ("reparse_attr", {"st_file_attributes": 0x410}),
-            ("reparse_tag", {"st_reparse_tag": 0xA000000C}),
+            ("junction_tag", {"st_file_attributes": 0x410, "st_reparse_tag": 0xA0000003}),
+            ("symlink_tag", {"st_file_attributes": 0x410, "st_reparse_tag": 0xA000000C}),
         ):
             with self.subTest(parent_case=label):
                 fake_parent = self._stat_clone(dir_info, **overrides)
@@ -486,6 +486,43 @@ class ReferenceImportSafetyTests(unittest.TestCase):
         self.assertAlmostEqual(4.0, measures["duration_s"], places=1)
         self.assertTrue(dst.is_file())
         self.assertEqual([], [p for p in self.root.iterdir() if p.name.startswith(".ref_import_")])
+
+        # Non-surrogate Windows reparse tags (OneDrive cloud folders/files, WOF compression, dedup)
+        # must stay allowed even when FILE_ATTRIBUTE_REPARSE_POINT (0x400) and st_ino == 0 are set.
+        for label, tag in (
+            ("onedrive_cloud", 0x9000001A),
+            ("onedrive_hydrated", 0x9000601A),
+            ("onedrive_tag_zero", 0),
+            ("wof_compressed", 0x80000017),
+            ("ntfs_dedup", 0x80000013),
+        ):
+            with self.subTest(non_surrogate=label):
+                cloud_dir = self.root / f"cloud_{label}"
+                cloud_dir.mkdir()
+                cloud_src = cloud_dir / "src.wav"
+                cloud_src.write_bytes(src.read_bytes())
+                cloud_dst = cloud_dir / "dst.wav"
+                cloud_dir_abs = os.path.abspath(cloud_dir)
+
+                def non_surrogate_lstat(path, *, d_abs=cloud_dir_abs, tg=tag):
+                    info = real_lstat(path)
+                    p_abs = os.path.abspath(path)
+                    if p_abs == d_abs:
+                        return self._stat_clone(
+                            info, st_dev=777, st_ino=0, st_file_attributes=0x410, st_reparse_tag=tg,
+                        )
+                    if p_abs.startswith(d_abs + os.sep):
+                        return self._stat_clone(
+                            info, st_dev=777, st_ino=0, st_file_attributes=0x420, st_reparse_tag=tg,
+                        )
+                    return info
+
+                with patch.object(vri.os, "lstat", side_effect=non_surrogate_lstat), \
+                     patch.object(vri.os, "fstat", side_effect=cloud_fstat):
+                    c_measures, c_problems = vri.import_reference_audio(str(cloud_src), str(cloud_dst))
+                self.assertEqual([], c_problems)
+                self.assertEqual(24000, c_measures["sample_rate"])
+                self.assertTrue(cloud_dst.is_file())
 
     def test_windows_cloud_drive_zero_inode_refuses_st_dev_and_metadata_changes(self):
         src = self._make_good_src()
@@ -721,14 +758,14 @@ class ReferenceImportSafetyTests(unittest.TestCase):
         self.assertEqual(b"EDITED_CONCURRENTLY_SAME_INODE", dst_inplace.read_bytes())
         self.assertEqual([], [p for p in self.root.iterdir() if p.name.startswith(".ref_import_")])
 
-        # 6. Staged temp file marked as a Windows reparse point before os.replace is refused.
+        # 6. Staged temp file marked as a Windows surrogate reparse point before os.replace is refused.
         dst_tmp_reparse = self.root / "tmp_reparse.wav"
         real_lstat = os.lstat
 
         def tmp_reparse_lstat(path):
             info = real_lstat(path)
             if os.path.basename(path).startswith(".ref_import_"):
-                return self._stat_clone(info, st_file_attributes=0x400)
+                return self._stat_clone(info, st_file_attributes=0x400, st_reparse_tag=0xA000000C)
             return info
 
         with patch.object(vri.os, "lstat", side_effect=tmp_reparse_lstat):
@@ -736,6 +773,57 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.normalize_reference_audio(str(src), str(dst_tmp_reparse))
         self.assertFalse(dst_tmp_reparse.exists())
         self.assertEqual([], [p for p in self.root.iterdir() if p.name.startswith(".ref_import_")])
+
+        # 6b. Staged temp file modified in place (same inode, changed size/mtime) before replace is refused.
+        dst_tmp_inplace = self.root / "tmp_inplace_tamper.wav"
+        tampered_tmp = {"done": False}
+
+        def tamper_tmp_before_replace(path):
+            if not tampered_tmp["done"] and os.path.basename(path).startswith(".ref_import_"):
+                tampered_tmp["done"] = True
+                with open(path, "r+b") as handle:
+                    handle.seek(0)
+                    handle.write(b"TAMPERED_TEMP_CONTENT")
+                    handle.truncate()
+            return real_lstat(path)
+
+        with patch.object(vri.os, "lstat", side_effect=tamper_tmp_before_replace):
+            measures, problems = vri.import_reference_audio(str(src), str(dst_tmp_inplace))
+        self.assertEqual({}, measures)
+        self.assertTrue(any("staged audio file changed" in p for p in problems), problems)
+        self.assertFalse(dst_tmp_inplace.exists())
+        self.assertEqual([], [p for p in self.root.iterdir() if p.name.startswith(".ref_import_")])
+
+        # 6c. Parent directory swapped to a Windows junction before cleanup must not unlink tmp_path.
+        junc_stage_dir = self.root / "junc_stage"
+        junc_stage_dir.mkdir()
+        junc_stage_abs = os.path.abspath(junc_stage_dir)
+        junc_armed = {"active": False}
+        junc_unlinks = []
+        real_unlink = os.unlink
+
+        def arm_junc_export(audio_obj, target, **kwargs):
+            real_export(audio_obj, target, **kwargs)
+            junc_armed["active"] = True
+
+        def junc_lstat(path):
+            info = real_lstat(path)
+            if junc_armed["active"] and os.path.abspath(path) == junc_stage_abs:
+                return self._stat_clone(info, st_file_attributes=0x410, st_reparse_tag=0xA0000003)
+            return info
+
+        def spy_junc_unlink(path):
+            junc_unlinks.append(str(path))
+            return real_unlink(path)
+
+        with patch.object(AudioSegment, "export", arm_junc_export), \
+             patch.object(vri.os, "lstat", side_effect=junc_lstat), \
+             patch.object(vri.os, "unlink", side_effect=spy_junc_unlink):
+            with self.assertRaisesRegex(ValueError, "reparse point"):
+                vri.normalize_reference_audio(str(src), str(junc_stage_dir / "out.wav"))
+        self.assertEqual([], junc_unlinks)
+        for leftover in junc_stage_dir.iterdir():
+            leftover.unlink()
 
         # 7. Swapped symlinked parent_dir during staging must never unlink tmp_path through the symlink.
         from tests.test_support import can_symlink
@@ -865,7 +953,8 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.import_reference_audio(str(src), str(dst_post_race))
         self.assertEqual(b"CONCURRENT_D", dst_post_race.read_bytes())
 
-        # Post-normalize same-inode in-place modification by another writer must also be preserved.
+        # Post-normalize same-inode in-place modification by another writer must also be preserved
+        # (both size change with preserved mtime, and same-size rewrite with changed mtime).
         dst_post_inplace = self.root / "post_norm_inplace.wav"
 
         def append_inplace_then_fail(_path):
@@ -879,6 +968,50 @@ class ReferenceImportSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "measure after inplace edit"):
                 vri.import_reference_audio(str(src), str(dst_post_inplace))
         self.assertTrue(dst_post_inplace.read_bytes().endswith(b"EXTRA"))
+
+        dst_post_mtime = self.root / "post_norm_mtime.wav"
+
+        def bump_mtime_same_size_then_fail(_path):
+            before = os.lstat(dst_post_mtime)
+            os.utime(dst_post_mtime, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+            raise RuntimeError("measure after mtime bump")
+
+        with patch.object(vri, "measure_reference_audio", side_effect=bump_mtime_same_size_then_fail):
+            with self.assertRaisesRegex(RuntimeError, "measure after mtime bump"):
+                vri.import_reference_audio(str(src), str(dst_post_mtime))
+        self.assertTrue(dst_post_mtime.exists())
+
+        # Failure while importing pydub must not delete a concurrently created dst.
+        import builtins
+        dst_pydub_fail = self.root / "pydub_import_race.wav"
+        real_import = builtins.__import__
+
+        def fail_pydub_import(name, *args, **kwargs):
+            if name == "pydub":
+                dst_pydub_fail.write_bytes(b"CONCURRENT_DURING_IMPORT")
+                raise ImportError("pydub unavailable")
+            return real_import(name, *args, **kwargs)
+
+        with patch.object(builtins, "__import__", side_effect=fail_pydub_import):
+            with self.assertRaisesRegex(ImportError, "pydub unavailable"):
+                vri.import_reference_audio(str(src), str(dst_pydub_fail))
+        self.assertEqual(b"CONCURRENT_DURING_IMPORT", dst_pydub_fail.read_bytes())
+
+        # Nested normalize_reference_audio to a different destination must not clobber outer tracker.
+        dst_outer = self.root / "outer_dst.wav"
+        dst_inner = self.root / "inner_dst.wav"
+        real_normalize = vri.normalize_reference_audio
+
+        def nested_other_dst_during_measure(_path):
+            real_normalize(str(src), str(dst_inner))
+            raise RuntimeError("outer measure failed after nested normalize")
+
+        with patch.object(vri, "measure_reference_audio", side_effect=nested_other_dst_during_measure):
+            with self.assertRaisesRegex(RuntimeError, "outer measure failed after nested normalize"):
+                vri.import_reference_audio(str(src), str(dst_outer))
+        self.assertTrue(dst_inner.exists())
+        self.assertFalse(dst_outer.exists())
+        dst_inner.unlink()
 
         # Pre-existing regular dst modified concurrently during a failed decode must remain intact.
         dst_pre_mod = self.root / "preexisting_mod.wav"
@@ -902,10 +1035,12 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.import_reference_audio(str(src), str(dst_fsync_ki))
         self.assertFalse(dst_fsync_ki.exists())
 
-        # Cleanup refuses to unlink if parent or dst becomes a reparse point or parent identity changes.
+        # Cleanup refuses to unlink if parent or dst becomes a surrogate reparse point,
+        # non-regular file, or parent identity changes.
+        import stat as stat_mod
         real_lstat = os.lstat
         parent_abs = os.path.abspath(self.root)
-        for guard_case in ("parent_reparse", "parent_inode", "dst_reparse"):
+        for guard_case in ("parent_reparse", "parent_inode", "dst_reparse", "dst_fifo"):
             with self.subTest(cleanup_guard=guard_case):
                 dst_guard = self.root / f"cleanup_{guard_case}.wav"
                 dst_guard_abs = os.path.abspath(dst_guard)
@@ -921,11 +1056,13 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                         return info
                     p_abs = os.path.abspath(path)
                     if case == "parent_reparse" and p_abs == parent_abs:
-                        return self._stat_clone(info, st_file_attributes=0x410)
+                        return self._stat_clone(info, st_file_attributes=0x410, st_reparse_tag=0xA0000003)
                     if case == "parent_inode" and p_abs == parent_abs:
                         return self._stat_clone(info, st_ino=info.st_ino + 1)
                     if case == "dst_reparse" and p_abs == target_abs:
-                        return self._stat_clone(info, st_file_attributes=0x400)
+                        return self._stat_clone(info, st_file_attributes=0x400, st_reparse_tag=0xA000000C)
+                    if case == "dst_fifo" and p_abs == target_abs:
+                        return self._stat_clone(info, st_mode=stat_mod.S_IFIFO | 0o600)
                     return info
 
                 with patch.object(vri, "measure_reference_audio", side_effect=fail_and_arm), \
@@ -1036,9 +1173,9 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.measure_reference_audio(str(fifo_src))
             self.assertLess(time.monotonic() - started, 5.0)
 
-        # Windows reparse point on src / measure path.
+        # Windows name-surrogate reparse point on src / measure path.
         real_lstat = os.lstat
-        reparse_src = self._stat_clone(real_lstat(good), st_file_attributes=0x400)
+        reparse_src = self._stat_clone(real_lstat(good), st_file_attributes=0x400, st_reparse_tag=0xA000000C)
 
         def mock_reparse_lstat(path):
             if os.path.abspath(path) == os.path.abspath(good):
@@ -1107,6 +1244,21 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.measure_reference_audio(str(good))
         self.assertEqual(opened_fds, closed_fds)
 
+        # Open-time lstat regular -> fstat non-regular (same identity) closes fd and refuses read.
+        opened_fds.clear()
+        closed_fds.clear()
+
+        def non_regular_open_fstat(fd):
+            st = real_fstat(fd)
+            return self._stat_clone(st, st_mode=stat.S_IFIFO | 0o600)
+
+        with patch.object(vri.os, "open", side_effect=track_open), \
+             patch.object(vri.os, "close", side_effect=track_close), \
+             patch.object(vri.os, "fstat", side_effect=non_regular_open_fstat):
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                vri.measure_reference_audio(str(good))
+        self.assertEqual(opened_fds, closed_fds)
+
         # fdopen failure inside _open_regular_read_stream closes the raw fd cleanly.
         opened_fds.clear()
         closed_fds.clear()
@@ -1157,11 +1309,11 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.normalize_reference_audio(str(good), str(dst))
         self.assertFalse(dst.exists())
 
-        # Post-decode source verification catches reparse point or non-regular mode changes.
+        # Post-decode source verification catches surrogate reparse point or non-regular mode changes.
         good_abs = os.path.abspath(good)
         for post_case, overrides in (
-            ("reparse_attr", {"st_file_attributes": 0x400}),
-            ("reparse_tag", {"st_reparse_tag": 0xA0000003}),
+            ("reparse_symlink_tag", {"st_file_attributes": 0x400, "st_reparse_tag": 0xA000000C}),
+            ("reparse_mount_tag", {"st_file_attributes": 0x400, "st_reparse_tag": 0xA0000003}),
             ("fifo_mode", {"st_mode": stat.S_IFIFO | 0o600}),
         ):
             with self.subTest(post_decode_src=post_case):
@@ -1267,9 +1419,14 @@ class ReferenceImportSafetyTests(unittest.TestCase):
                 vri.measure_reference_audio(str(cyc / "a.wav"))
             self.assertNotIn("private_host_dir_marker_9182", str(ctx.exception))
 
-        # Inline paths (filename=None), filename2-only OSErrors, and normalise CalledProcessError are redacted.
+        # Inline paths (POSIX and Windows backslash, filename=None), filename2-only OSErrors,
+        # and normalise CalledProcessError are redacted.
         inline_err = vri._format_decode_error(PermissionError(f"cannot read {secret_dir}/inline.wav"))
         self.assertNotIn("private_host_dir_marker_9182", inline_err)
+        win_inline_err = vri._format_decode_error(
+            PermissionError(r"cannot read C:\Users\private_host_dir_marker_9182\inline.wav")
+        )
+        self.assertNotIn("private_host_dir_marker_9182", win_inline_err)
         two_arg_err = vri._format_decode_error(OSError(errno.EACCES, f"cannot read {secret_dir}/two.wav"))
         self.assertNotIn("private_host_dir_marker_9182", two_arg_err)
         norm_cpe = vri._format_normalise_error(subprocess.CalledProcessError(1, ["ffmpeg", "-i", str(missing)]))
