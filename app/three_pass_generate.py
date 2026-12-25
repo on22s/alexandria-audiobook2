@@ -77,6 +77,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_paragraph_initial_opener,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, get_auto_quote_reply_spans, get_book_spelled_rows,
+                          get_divider_reconciled_rows,
                           matches_auto_quote_roles,
                           get_marks_reading, get_range_reach, get_system_quote_analysis, is_apostrophe_shaped,
                           get_earlier_quote_analysis, is_same_quote_reading, is_segment_quality_accepted,
@@ -1878,16 +1879,20 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
 
     def repair_rows(entries):
         repaired = repair_typed(entries)
+        # Save the text of the book where the reply only types it another way (#3784), and its scene dividers (#3271).
         if get_segment_auto_quote_policy(params) is True:
-            # Save the text of the book where the reply only types it another way (#3784).
             spelled = get_book_spelled_rows(chunk, entries, quote_analysis or {})
-            if spelled is not entries:
-                respelled = repair_typed(spelled)
-                if validate_segment_for_params(chunk, respelled["entries"], params, quote_analysis=quote_analysis)["passed"]:
-                    changed = ({"entry_number": number, "code": "restored_book_spelling"}
-                               for number, (new, old) in enumerate(zip(spelled, entries, strict=True), 1) if new is not old)
-                    respelled.setdefault("changes", []).extend(changed)
-                    return respelled
+        else:
+            spelled = get_divider_reconciled_rows(
+                chunk, entries, quote_analysis, unquoted_must_be_narrator=params.unquoted_must_be_narrator)
+        if spelled is not entries:
+            respelled = repair_typed(spelled)
+            if validate_segment_for_params(chunk, respelled["entries"], params, quote_analysis=quote_analysis)["passed"]:
+                typed = {id(row) for row in entries}
+                changed = ({"entry_number": number, "code": "restored_book_spelling"}
+                           for number, row in enumerate(spelled, 1) if id(row) not in typed)
+                respelled.setdefault("changes", []).extend(changed)
+                return respelled
         return repaired
 
     def repair_typed(entries):

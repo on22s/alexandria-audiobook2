@@ -25,9 +25,11 @@ from quotation_style import (BookMarks, Doubt, get_book_style, get_plain_copy, g
 from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
                         TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS, split_sentences)
 from review_script import normalize_text
+from scene_breaks import is_scene_break_ornament
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
                                     remove_silent_word_characters_with_offsets)
+from speech_policy import MUSIC_CHARS, SPEECH_BREAKS
 # Import the fidelity thresholds and introduced-character check from the
 # single-pass gate so pass 1 tracks any recalibration there automatically
 # (e.g. the 0.84->0.82 near-miss floor history) instead of drifting.
@@ -6194,20 +6196,12 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
     return stop, begin, set(marks).difference(ended, opened, silent)
 
 
-# Allowed scene-divider characters (#3271). Everything outside this whitelist
-# — including real letters/digits, quote marks (keeping “______” as a censored
-# word), brackets, ellipses, sentence punctuation, and music cues — is rejected.
-_DIVIDER_MUSIC_CHARS = frozenset("♪♫")
-_DIVIDER_STRONG_CHARS = frozenset("*＊∗⁎⁑⁂※_＿•◦‣∙")
+# A reply can use other symbols or Markdown escapes for a divider (#3271).
+# Keep quotation marks, sentence punctuation and music cues out of this repair.
+_DIVIDER_SIGNS = frozenset(SPEECH_BREAKS + "＊∗⁎⁑⁂※＿")
 _DIVIDER_RULE_CHARS = frozenset("-–—―‒−－~～〜=≡#+·・･")
 _DIVIDER_ESCAPE_TARGETS = frozenset("*_-~=#")
 _DIVIDER_VARIATION_SELECTORS = frozenset("\ufe0e\ufe0f")
-
-
-def _is_divider_ornament_char(char):
-    """Box-drawing, block-element, geometric-shape, and dingbat ornament glyphs."""
-    return (("\u2500" <= char <= "\u25ff" or "\u2600" <= char <= "\u27bf")
-            and char not in _DIVIDER_MUSIC_CHARS)
 
 
 def _is_divider_only_text(text, *, for_source=False):
@@ -6217,38 +6211,40 @@ def _is_divider_only_text(text, *, for_source=False):
     cleaned = unicodedata.normalize("NFC", remove_silent_word_characters(text)).strip()
     if not cleaned or "\n" in cleaned or "\r" in cleaned:
         return False
-    strong = zero = rule = other_symbol = 0
+    symbol = zero = rule = 0
     escaped = False
     for index, char in enumerate(cleaned):
         if escaped:
             escaped = False
             if char not in _DIVIDER_ESCAPE_TARGETS:
                 return False
-            strong += char in _DIVIDER_STRONG_CHARS
-            rule += char not in _DIVIDER_STRONG_CHARS
+        elif char.isspace():
             continue
-        if char.isspace():
-            continue
-        if char == "\\":
+        elif char == "\\":
             escaped = True
+            continue
         elif char in _DIVIDER_VARIATION_SELECTORS:
             if index == 0 or cleaned[index - 1].isspace():
                 return False
-        elif char == "〇":
+            continue
+        if char == "〇":
             zero += 1
-        elif char in _DIVIDER_STRONG_CHARS or _is_divider_ornament_char(char):
-            strong += 1
         elif char in _DIVIDER_RULE_CHARS:
             rule += 1
-        elif char not in _DIVIDER_MUSIC_CHARS and unicodedata.category(char) == "So":
-            other_symbol += 1
+        elif char not in MUSIC_CHARS and (char in _DIVIDER_SIGNS or "\u2500" <= char <= "\u27bf"
+                                          or unicodedata.category(char) == "So"):
+            symbol += 1
         else:
             return False
     if escaped:
         return False
-    if for_source:
-        return strong >= 1 or zero >= 2 or rule >= 3 or other_symbol >= 2 or (zero >= 1 and rule >= 2)
-    return (strong + zero + rule + other_symbol) >= 1
+    if not for_source:
+        return True
+    # A row of ideographic zeros has word tokens. Keep its exact spelling,
+    # even though the voice does not treat a numeral as an ornament.
+    if zero:
+        return zero >= 2 or rule >= 2
+    return (symbol > 0 or rule >= 3) and is_scene_break_ornament(cleaned)
 
 
 def _is_span_inside_quote(source_text, start, end, analysis):
@@ -6338,22 +6334,17 @@ def _map_divider_source_positions(non_div_source, out_non_div, dividers):
             if blocks and blocks[-1].a + blocks[-1].size == source_len and blocks[-1].b + blocks[-1].size == out_len:
                 out_pos = out_len
         else:
-            for idx, b in enumerate(blocks):
+            for b in blocks:
                 if b.a < src_pos < b.a + b.size:
                     out_pos = b.b + (src_pos - b.a)
-                    break
-                if (b.a + b.size == src_pos and idx + 1 < len(blocks)
-                        and blocks[idx + 1].a == src_pos and b.b + b.size == blocks[idx + 1].b):
-                    out_pos = blocks[idx + 1].b
                     break
         if out_pos is not None:
             mapped.append((out_pos, div_start, div_text))
     return mapped
 
 
-def _get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *,
-                                 unquoted_must_be_narrator=True, allow_dropped=True):
-    """Return a copy of `entries` with divider-only entries reconciled to `source_text` (#3271)."""
+def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, unquoted_must_be_narrator=True):
+    """Restore rewritten or missing scene dividers at their source word boundaries (#3271)."""
     if (not isinstance(source_text, str) or not isinstance(entries, list) or not entries
             or any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or not row["text"].strip()
                    for row in entries)):
@@ -6368,19 +6359,20 @@ def _get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *,
                                          else row_type in ("NARRATOR", "SPOKEN"))
 
     source_div_positions = {src_pos for src_pos, _, _ in dividers}
-    source_has_word_div_tokens = any(
-        token and (set(token) <= {"_"} or set(token) <= {"〇"}) for token in non_div_source)
     out_non_div, descriptors, blocked_out_positions = [], [], set()
     for row in entries:
         text, eligible = row["text"], can_be_divider_row(row)
         if _is_divider_only_text(text, for_source=False):
             cur = len(out_non_div)
             row_toks = tokens(text)
-            if eligible and not (source_has_word_div_tokens and cur not in source_div_positions and row_toks
-                                 and non_div_source[cur:cur + len(row_toks)] == row_toks):
+            # A quoted blank can immediately follow a missing divider. Its
+            # SPOKEN row accounts for the next word, not for the divider.
+            matches_word = bool(row_toks) and non_div_source[cur:cur + len(row_toks)] == row_toks
+            spoken_word = row.get("type") == "SPOKEN" and matches_word
+            if eligible and not spoken_word and not (matches_word and cur not in source_div_positions):
                 descriptors.append(("div", cur))
             else:
-                if not eligible:
+                if not eligible and not spoken_word:
                     blocked_out_positions.add(cur)
                 out_non_div.extend(row_toks)
                 descriptors.append(("regular", cur, len(out_non_div), eligible))
@@ -6409,19 +6401,25 @@ def _get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *,
     for out_pos, _div_start, div_text in mapped:
         by_pos[out_pos].append(div_text)
 
-    matched_entry, matched_line = {}, {}
+    matched_entry, matched_line, has_stray = {}, {}, False
     for entry_idx, desc in enumerate(descriptors):
         if desc[0] == "div" and by_pos.get(desc[1]):
             matched_entry[entry_idx] = by_pos[desc[1]].popleft()
+        elif desc[0] == "div":
+            has_stray = True
         elif desc[0] == "multiline":
             for line_idx, line_desc in enumerate(desc[1]):
                 if line_desc[0] == "div_line" and by_pos.get(line_desc[1]):
                     matched_line[(entry_idx, line_idx)] = by_pos[line_desc[1]].popleft()
+                elif line_desc[0] == "div_line":
+                    has_stray = True
+    if has_stray:
+        by_pos.clear()  # Restoring a moved divider as well would double it.
 
     rebuilt, changed, emitted_dropped = [], False, set()
 
     def pop_dropped(out_pos):
-        if not allow_dropped or out_pos in blocked_out_positions or out_pos in emitted_dropped:
+        if out_pos in blocked_out_positions or out_pos in emitted_dropped:
             return ()
         remaining = by_pos.get(out_pos)
         if not remaining:
@@ -6499,10 +6497,11 @@ def get_book_spelled_rows(source, entries, analysis):
     hears that, and it says nothing about the words, the voices or the borders between the rows. Those stay as the reply
     has them, and what stands between the words comes from the book. So the gate judges only what can be heard, and
     Step 1 saves the text of the book. A mark that the reply left out stays out if it can end a speech or is an apostrophe.
+    A scene divider that the reply left out comes back as a row, so the result can have more rows (#3271).
     """
     if not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
         return entries
-    entries = _get_divider_reconciled_rows(source, entries, analysis, allow_dropped=False)
+    entries = get_divider_reconciled_rows(source, entries, analysis)
     spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
     is_copy = analysis.get("chunk_quote_context", {}).get("is_copy")
     if is_copy:
@@ -8478,9 +8477,9 @@ def validate_segment_for_controls(
     if not quality["passed"] and bracket_roles and model_system and isinstance(entries, list):
         # A rewritten or dropped divider before a SYSTEM row shifts token
         # positions seen by get_system_quote_analysis above (#3271).
-        reconciled = _get_divider_reconciled_rows(
+        reconciled = get_divider_reconciled_rows(
             source_text, entries, base_analysis,
-            unquoted_must_be_narrator=unquoted_must_be_narrator, allow_dropped=True)
+            unquoted_must_be_narrator=unquoted_must_be_narrator)
         if reconciled is not entries:
             reconciled_quality = validate_segment_for_controls(
                 source_text, reconciled, quote_analysis=base_analysis,
@@ -10744,9 +10743,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             "message": "the row ends or goes on with a speech where the quotation marks do not allow it"}]}
     if report["passed"] or not entries:
         return report
-    reconciled = _get_divider_reconciled_rows(
+    reconciled = get_divider_reconciled_rows(
         source_text, entries, quote_analysis,
-        unquoted_must_be_narrator=unquoted_must_be_narrator, allow_dropped=True)
+        unquoted_must_be_narrator=unquoted_must_be_narrator)
     if reconciled is not entries:
         divider_report = _validate_typed_segment_quality(source_text, reconciled, quote_analysis, **options)
         if divider_report["passed"]:

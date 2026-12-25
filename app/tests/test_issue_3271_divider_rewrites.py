@@ -1,8 +1,12 @@
 """Step 1 scene-divider symbol rewrites and drops (#3271). Synthetic text only."""
 import copy
 import unittest
+from dataclasses import replace
 
 import pass_quality as pq
+import three_pass_generate as worker
+from generate_script import LLMGenParams
+from tests.test_issue_2928_comma_quotes import get_client
 
 
 def _rows(*pairs):
@@ -512,6 +516,113 @@ class DividerSymbolRewriteTests(unittest.TestCase):
                   ("NARRATOR", " **_ "),
                   ("NARRATOR", "Bob opened the window.")),
         )["passed"])
+
+
+class DividerRestoreTests(unittest.TestCase):
+    """Step 1 saves the divider of the book, so that the voice keeps the pause of a scene break."""
+
+    def run_step1(self, source, rows, params):
+        analysis = next(pq.iter_chunk_quote_analyses(
+            [source], auto_quote_roles=worker.get_segment_auto_quote_policy(params), style=""))
+        return worker.segment_chunk(get_client(rows), "stub", source, params, max_retries=0, quote_analysis=analysis)
+
+    def test_a_rewritten_or_dropped_divider_is_saved_as_the_book_has_it(self):
+        last = _rows(("SPOKEN", "Hello,"), ("NARRATOR", "Alice said."), ("NARRATOR", "Bob opened the window."))
+        auto = LLMGenParams(segmentation="auto")
+        title, plain = "He read “The Book” aloud.", "Alice walked to the door."  # Only Auto keeps a title in narration.
+        for params, text in ((auto, title), (auto, plain), (replace(auto, model_system=True), title),
+                             (replace(auto, segmentation="llm"), plain)):
+            first = _rows(("NARRATOR", text))
+            for divider in ("***", "■", "◇ ◇ ◇", "---", "___", "〇 〇 〇"):
+                source = f"{text}\n\n{divider}\n\n“Hello,” Alice said.\n\nBob opened the window."
+                for edit in (None, "**_", "—", "〇"):
+                    mid = [] if edit is None else _rows(("NARRATOR", edit))
+                    with self.subTest(segmentation=params.segmentation, system=params.model_system, text=text, divider=divider, edit=edit):
+                        saved = self.run_step1(source, [*first, *mid, *last], params)
+                        self.assertEqual([*first, *_rows(("NARRATOR", divider)), *last], saved)
+
+    def test_a_quoted_blank_does_not_block_the_divider_before_it(self):
+        for params in (LLMGenParams(segmentation="auto"), LLMGenParams(segmentation="llm"),
+                       LLMGenParams(segmentation="llm", unquoted_must_be_narrator=False)):
+            for before in (True, False):
+                lines = ["___", "“______”"] if before else ["“______”", "___"]
+                source = "\n\n".join(lines)
+                expected = _rows(("NARRATOR", "___"), ("SPOKEN", "______"))
+                with self.subTest(mode=params.segmentation, strict=params.unquoted_must_be_narrator, before=before):
+                    saved = self.run_step1(source, _rows(("SPOKEN", "______")), params)
+                    self.assertEqual(expected if before else expected[::-1], saved)
+                    for bad in ("_______", "---", r"\_\_\_\_\_\_"):
+                        self.assertFalse(self.run_step1(source, _rows(("SPOKEN", bad)), params))
+
+    def test_a_permitted_spoken_divider_keeps_its_role_and_the_book_symbol(self):
+        source = "Alice waited.\n\n***\n\nBob slept."
+        rows = _rows(("NARRATOR", "Alice waited."), ("SPOKEN", "〇"), ("NARRATOR", "Bob slept."))
+        params = LLMGenParams(segmentation="llm", unquoted_must_be_narrator=False)
+        self.assertEqual([rows[0], {"type": "SPOKEN", "text": "***"}, rows[2]],
+                         self.run_step1(source, rows, params))
+        self.assertFalse(self.run_step1(source, rows, replace(params, unquoted_must_be_narrator=True)))
+
+    def test_literal_mode_checks_the_words_after_the_divider_is_restored(self):
+        for mode in ("auto", "llm"):
+            params = LLMGenParams(segmentation=mode, literal_source_preserving=True)
+            for divider, edit in (("***", "**_"), ("__", None)):
+                source = f"Alice waited.\n\n{divider}\n\nBob slept."
+                first, last = ("NARRATOR", "Alice waited."), ("NARRATOR", "Bob slept.")
+                mid = [] if edit is None else [("NARRATOR", edit)]
+                with self.subTest(mode=mode, divider=divider):
+                    self.assertEqual(_rows(first, ("NARRATOR", divider), last),
+                                     self.run_step1(source, _rows(first, *mid, last), params))
+                    self.assertFalse(self.run_step1(source, _rows(first, *mid, ("NARRATOR", "Bob left.")), params))
+
+    def test_source_ornaments_require_a_scene_break_and_three_marks_for_a_rule(self):
+        rows = _rows(("NARRATOR", "Rain fell."), ("NARRATOR", "**_"), ("NARRATOR", "Snow fell."))
+        for line in ("---", "― ― ―", "🐉 🐉", "◆", "❤", "❤️", "★", "○", "〇〇", "〇--"):
+            with self.subTest(divider=line):
+                source = f"Rain fell.\n\n{line}\n\nSnow fell."
+                self.assertEqual(line, pq.get_divider_reconciled_rows(source, rows)[1]["text"])
+        for line in ("--", "― ―", "☎", "✓", "+++", "###", "〇", "〇-", "🐉", "♪", "♫", "“______”", "___?",
+                     "\ufe0f◆", "◆ \ufe0f", "◆\\", "\\◆"):
+            with self.subTest(protected=line):
+                source = f"Rain fell.\n\n{line}\n\nSnow fell."
+                self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+        for cue in ("♪", "♫", "♪ ♪"):
+            with self.subTest(reply=cue):
+                reply = [rows[0], {"type": "NARRATOR", "text": cue}, rows[-1]]
+                self.assertIs(reply, pq.get_divider_reconciled_rows("Rain fell.\n\n***\n\nSnow fell.", reply))
+
+    def test_the_last_or_first_word_must_match_to_restore_a_divider_at_that_edge(self):
+        for at_start in (True, False):
+            source = "***\n\nRain fell." if at_start else "Rain fell.\n\n***"
+            near = "Snow fell." if at_start else "Rain stopped."
+            far = "Rain came down." if at_start else "Heavy snow fell."
+            clipped = "Fell." if at_start else "Rain."
+            extra = "More rain fell." if at_start else "Rain fell again."
+            for reply in (near, clipped, extra, "Snow stopped."):
+                rows = _rows(("NARRATOR", reply))
+                with self.subTest(at_start=at_start, reply=reply):
+                    self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+            rows = _rows(("NARRATOR", far))
+            saved = pq.get_divider_reconciled_rows(source, rows)
+            self.assertEqual(["***", far] if at_start else [far, "***"], [row["text"] for row in saved])
+
+    def test_a_divider_dropped_inside_one_row_comes_back_between_its_paragraphs(self):
+        saved = self.run_step1("Alice walked to the door.\n\n***\n\nBob opened the window.",
+                               _rows(("NARRATOR", "Alice walked to the door. Bob opened the window.")),
+                               LLMGenParams(segmentation="auto"))
+        self.assertEqual("Alice walked to the door.\n\n***\n\nBob opened the window.", saved[0]["text"])
+
+    def test_a_moved_divider_is_not_doubled(self):
+        first, last = _rows(("NARRATOR", "Alice walked to the door."), ("NARRATOR", "Bob opened the window."))
+        for moved in ([first, last, *_rows(("NARRATOR", "***"))], [first, *_rows(("NARRATOR", "Bob opened the window.\n\n***"))]):
+            saved = self.run_step1("Alice walked to the door.\n\n***\n\nBob opened the window.", moved, LLMGenParams(segmentation="auto"))
+            self.assertEqual(1, sum(row["text"].count("***") for row in saved))
+
+    def test_bracket_roles_read_system_marks_behind_a_rewritten_divider(self):
+        report = pq.validate_segment_for_controls(
+            '◇\n\nHP "+10\n\n"Bob walked opened." Door slowly bob.',
+            _rows(("NARRATOR", "__"), ("SYSTEM", 'HP "+10'), ("SPOKEN", "Bob walked opened."), ("NARRATOR", "Door slowly bob.")),
+            auto_quote_roles=True, bracket_roles={"angle": "speech"}, model_system=True)
+        self.assertTrue(report["passed"], report["findings"])
 
 
 if __name__ == "__main__":

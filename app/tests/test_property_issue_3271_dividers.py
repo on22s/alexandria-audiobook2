@@ -41,6 +41,8 @@ class DividerPropertyTests(unittest.TestCase):
     @example(first="Alice walked to the door.", second="Bob opened the window.",
              source_div="***", edit="**_", with_system=True)
     @example(first="Alice walked to the door.", second="Bob opened the window.",
+             source_div="***", edit="〇", with_system=False)
+    @example(first="Alice walked to the door.", second="Bob opened the window.",
              source_div="__", edit=None, with_system=True)
     @example(first="Alice walked to the door.", second="Bob opened the window.",
              source_div="__", edit=r"\_\_", with_system=True)
@@ -65,6 +67,8 @@ class DividerPropertyTests(unittest.TestCase):
         rows = [*prefix, *mid, {"type": "NARRATOR", "text": second}]
         snapshot = copy.deepcopy(rows)
         report = pq.validate_segment_quality(source, rows, model_system=with_system)
+        saved = pq.get_book_spelled_rows(source, rows, {})
+        self.assertEqual([*prefix, {"type": "NARRATOR", "text": source_div}, rows[-1]], saved)
         self.assertEqual(rows, snapshot)
         self.assertTrue(report["passed"], report["findings"])
 
