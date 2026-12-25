@@ -9,10 +9,10 @@ from audio_validation import GeneratedAudioError, validate_generated_audio
 from book_state_transaction import get_book_operation_token
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import get_tts_model_settings
-from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_generation_inputs,
+from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
-from pronunciation import validate_occurrence_pronunciation_rules
+from pronunciation import OccurrenceAnchorConflict, validate_occurrence_pronunciation_rules
 from replaced_voice_lines import get_chunk_voice_sound
 from speaker_identity import get_joined_names
 from speech_text import get_prelexicon_speech_normalization
@@ -27,9 +27,11 @@ from tts import (get_chunk_render_voice_selection, get_render_speaker, get_voice
                  is_voice_config_present, iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
 
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
+# A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
+_SIGN_READINGS = (True, SIGNS_OF_3768)
 
 
-def _matches_publication(manager, row, index, voices, proof):
+def _matches_publication(manager, row, index, voices, proof, sign_readings=_SIGN_READINGS):
     """Check stored evidence without loading an engine or issuing a new proof."""
     deps = proof['dependencies']
     synthesis = row.get('synthesis_receipt')
@@ -59,13 +61,16 @@ def _matches_publication(manager, row, index, voices, proof):
             break
     else:
         return False
-    preparation = get_occurrence_speech_projection(row, index, voices, settings)
-    preparation.pop('context')
     policy = settings.get('synthesis_windows')
-    plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
-    return (plan is not None and plan.text_sha256 == proof['speech_sha256']
-            and get_recovery_digest(preparation) == deps['pronunciation_sha256']
-            and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256'])
+    for contextual_breaks in sign_readings:
+        preparation = get_occurrence_speech_projection(row, index, voices, settings, contextual_breaks)
+        preparation.pop('context')
+        plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
+        if (plan is not None and plan.text_sha256 == proof['speech_sha256']
+                and get_recovery_digest(preparation) == deps['pronunciation_sha256']
+                and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256']):
+            return True
+    return False
 
 
 def _can_keep_row(manager, row, token):
@@ -77,8 +82,15 @@ def _can_keep_row(manager, row, token):
             if 'input_digest' in receipt and receipt['input_digest'] != get_speech_verification_chunk_digest(row):
                 return False
     if row.get('pronunciation_rules') is not None:
-        prepared = get_prelexicon_speech_normalization(row['text'])['text']
-        validate_occurrence_pronunciation_rules(row['pronunciation_rules'], row['uid'], row['text'], prepared)
+        inputs = row['pronunciation_rules'], row['uid'], row['text']
+        try:
+            validate_occurrence_pronunciation_rules(*inputs, get_prelexicon_speech_normalization(row['text'])['text'])
+        except OccurrenceAnchorConflict:
+            if not row.get('audio_path'):
+                raise
+            # A take from before #3831 has its rules on the words of that time.
+            validate_occurrence_pronunciation_rules(
+                *inputs, get_prelexicon_speech_normalization(row['text'], SIGNS_OF_3768)['text'])
     proof = row.get('take_publication')
     if row.get('audio_path') or row.get('status') == 'done' or proof:
         path = Path(manager.root_dir) / row['audio_path']
@@ -101,7 +113,8 @@ def _get_engine_request(manager, row, index, voices, adapters, busy_folders):
     speaker, effective, _ = get_chunk_render_voice_selection(voices, row.get('speaker'), row, index)
     settings, words = get_tts_model_settings(manager._read_config()), row.get('text')
     if row.get('pronunciation_rules'):  # a rule can be limited to a speaker or a voice
-        words = get_occurrence_speech_projection(row, index, voices, settings)['text']
+        words = [get_occurrence_speech_projection(row, index, voices, settings, contextual_breaks)['text']
+                 for contextual_breaks in _SIGN_READINGS]
     if not is_voice_config_present(speaker, effective):
         return words, None, None
     card = effective[speaker]
@@ -328,7 +341,8 @@ def get_interrupted_chunk_status(manager, chunks, index, *, voices=None, book_to
             resolve_timeline_anchors(manager.get_voice_config_for_update(), chunks)
             if voices is None else voices
         )
-        if (not _matches_publication(manager, row, index, resolved_voices, proof)
+        # A render would say today's words, so only a take with those words is made again.
+        if (not _matches_publication(manager, row, index, resolved_voices, proof, sign_readings=(True,))
                 or not _is_take_made_again_today(manager, row, index, resolved_voices, proof)):
             return 'pending'
         full_path = manager.get_existing_chunk_audio_path(row)

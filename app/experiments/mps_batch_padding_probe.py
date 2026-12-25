@@ -230,6 +230,8 @@ def main():
     import torch
     if not (getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()):
         sys.exit("refusing: Apple MPS is not available on this machine")
+    import qwen_tts_compat
+    qwen_tts_compat.ensure_qwen_tts_compat()
     from qwen_tts import Qwen3TTSModel
     from huggingface_hub import snapshot_download
     from experiments.provenance import provenance
