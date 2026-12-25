@@ -491,6 +491,7 @@ fs.promises.rm = async (target, opts) => {{
                     self.assertEqual('3.10', (self.app / '.env-previous' / 'version').read_text())
                     self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                     self.assertEqual('', done['shown'])
+                    self.assertNotIn('Could not remove', done['log'])
 
             # (e) Stop during rename_folder(previous, live) retry sleep on the recovery path.
             with self.subTest(case='recovery_rename_retry', why=why):
@@ -574,6 +575,43 @@ fs.promises.rm = async (target, opts) => {{
                 done = self.call_race('select', setup=setup)
                 self.assertEqual('no answer', done['value'])
                 self.assertEqual('', done['shown'])
+
+            # (i) Synchronous Stop inside ondata before fs.promises.rm leaves .env-next intact.
+            with self.subTest(case='sync_stop_in_ondata_before_rm', why=why):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const runDirect = (target, k, cb) => target.select({{params: {{environment: 'app'}}}}, (part, type) => {{
+  if (part && part.raw && part.raw.includes('Removing app/.env-next')) {{
+    {stop}
+  }}
+  return cb(part, type);
+}}, k);
+'''
+                done = self.call_race('select', setup=setup, direct=True)
+                self.assertEqual('no answer', done['value'])
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+            # (j) Dropping kernel.memory.local during await stops cleanly without throwing.
+            if why == 'Stop':
+                with self.subTest(case='memory_local_dropped'):
+                    self._reset_app_envs()
+                    self.environment('env', '3.10')
+                    self.environment('.env-next', '3.14')
+                    (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                    setup = '''
+const origStop = api.stop;
+api.stop = async arg => {
+  await origStop(arg);
+  delete kernel.memory.local;
+};
+'''
+                    done = self.call_race('select', setup=setup)
+                    self.assertEqual('no answer', done['value'])
+                    self.assertIsNone(done.get('error'))
+                    self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
 
     def test_stopped_confirm_and_give_up_do_not_delete_next_runs_folder(self):
         """Stop during confirm() or give_up() never deletes a newer run's .env-next or notifies (#4034)."""
@@ -782,6 +820,7 @@ fs.promises.rm = async (target, opts) => {{
                     self.assertEqual('3.10', (self.app / 'env' / 'version').read_text())
                     self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                     self.assertEqual('', done['shown'])
+                    self.assertNotIn('Could not remove', done['log'])
 
             # (e) Stop during replace_live() rename_folder(live, previous) fails immediately without sleeping or retrying.
             with self.subTest(case='replace_live_rename_live_retry', why=why):
@@ -915,6 +954,86 @@ fs.promises.rename = async (from, to) => {{
                 self.assertEqual(1, done['extra'].get('rollbackTries'))
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
+
+            # (j) Direct replace_live() with missing live suppresses rm errors after Stop.
+            with self.subTest(case='direct_replace_live_missing_live_rm_error', why=why):
+                self._reset_app_envs()
+                self.environment('.env-next', '3.14')
+                (self.app / '.env-next' / 'marker.txt').write_text('run2')
+                setup = f'''
+const run1 = {{}};
+local[installer] = run1;
+fs.promises.rm = async () => {{ {stop} throw new Error('EACCES'); }};
+const place = {{
+  folder: appDir, live: path.join(appDir, 'env'), next: path.join(appDir, '.env-next'),
+  previous: path.join(appDir, '.env-previous'), wait: path.join(appDir, '.env-wait'),
+  renewed: [], user: 'the app', button: 'Install', failed: ''
+}};
+const runDirect = (target, k, cb) => target.replace_live(place, cb, run1, k);
+'''
+                done = self.call_race('replace_live', setup=setup, direct=True)
+                self.assertTrue(done['settled'])
+                self.assertIsNone(done.get('value'))
+                self.assertIsNone(done.get('error'))
+                self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
+
+        # (k) Live probe and program_starts() server terminate when Stop occurs mid-probe.
+        with self.subTest(case='live_probe_and_program_starts_killed_on_stop'):
+            self._reset_app_envs()
+            self.real_environment('.env-next', dict(STUBS, torch=NO_CARD))
+            pid_file = self.root / 'app.pid'
+            tmp_pid = self.root / 'app.pid.tmp'
+            (self.app / 'app.py').write_text(
+                f'import os, time\nwith open({str(tmp_pid)!r}, "w") as f:\n'
+                '    f.write(f"{os.getpid()} {os.getppid()}")\n'
+                f'os.replace({str(tmp_pid)!r}, {str(pid_file)!r})\n'
+                'time.sleep(20)\n'
+                'print("Uvicorn running on", flush=True)\n'
+            )
+            script = '''
+const fs = require('fs');
+const path = require('path');
+const root = process.argv[1];
+const pidFile = process.argv[2];
+const installer = path.join(root, 'install.js');
+const local = {};
+const PE = require(path.join(root, 'python_environment.js'));
+const kernel = {platform: 'linux', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
+let settled = false;
+new PE().activate({params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel)
+  .then(() => { settled = true; }, () => { settled = true; });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const deadline = Date.now() + 10000;
+const timer = setInterval(() => {
+  if (fs.existsSync(pidFile)) {
+    clearInterval(timer);
+    const [appPid, probePid] = fs.readFileSync(pidFile, 'utf8').trim().split(/\\s+/).map(Number);
+    local[installer] = {};
+    const checkDeadline = Date.now() + 3000;
+    const check = setInterval(() => {
+      const appAlive = alive(appPid);
+      const probeAlive = alive(probePid);
+      if ((!appAlive && !probeAlive) || Date.now() > checkDeadline) {
+        clearInterval(check);
+        if (appAlive) { try { process.kill(appPid, 'SIGKILL'); } catch (_) {} }
+        if (probeAlive) { try { process.kill(probePid, 'SIGKILL'); } catch (_) {} }
+        console.log(JSON.stringify({settled, appAliveAfterStop: appAlive, probeAliveAfterStop: probeAlive}));
+        process.exit(0);
+      }
+    }, 50);
+  } else if (Date.now() > deadline) {
+    clearInterval(timer);
+    console.log(JSON.stringify({error: 'app.py did not start'}));
+    process.exit(1);
+  }
+}, 25);
+'''
+            proc = subprocess.run(['node', '-e', script, str(self.root), str(pid_file)],
+                                  capture_output=True, text=True, timeout=20, check=True)
+            out = json.loads(proc.stdout.strip())
+            self.assertFalse(out['settled'])
+            self.assertFalse(out['appAliveAfterStop'])
+            self.assertFalse(out['probeAliveAfterStop'])
 
     def test_two_overlapping_select_runs_leave_second_runs_next_folder_intact(self):
         """End-to-end two-run interleaving: stopped run 1 resumes after run 2 creates .env-next and leaves it intact."""

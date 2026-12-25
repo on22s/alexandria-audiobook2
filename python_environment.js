@@ -171,7 +171,7 @@ print(json.dumps({"version": "%d.%d" % sys.version_info[:2] + final,
 // A package can crash Python, so there is an answer after each step. llama_cpp
 // is built for one processor and is the likeliest to crash: it is last.
 const get_capability_probe = ({ packages, user, ready }) => `
-import importlib, json, os, subprocess, sys, tempfile, threading
+import importlib, json, os, signal, subprocess, sys, tempfile, threading
 found = {}
 def check(name, works):
     try:
@@ -193,22 +193,40 @@ def loads(name):
     return True
 def program_starts():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
+        extra = {"start_new_session": True} if os.name != "nt" else {}
         server = subprocess.Popen(
             [sys.executable, *sys.argv[2:]], cwd=sys.argv[1], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace",
-            env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"))
-        limit = threading.Timer(180, server.kill)
-        limit.start()
+            env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"),
+            **extra)
+        def stop_server():
+            if os.name != "nt":
+                try:
+                    os.killpg(server.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                server.kill()
+            except OSError:
+                pass
+        def on_term(signum, frame):
+            raise SystemExit(128 + signum)
+        limit = threading.Timer(180, stop_server)
+        prev_term = None
         lines = []
         try:
+            prev_term = signal.signal(signal.SIGTERM, on_term)
+            limit.start()
             for line in server.stdout:
                 lines.append(line)
                 if ${JSON.stringify(ready)} in line:
                     return True
         finally:
             limit.cancel()
-            server.kill()
+            stop_server()
             server.wait()
+            if prev_term is not None:
+                signal.signal(signal.SIGTERM, prev_term)
         print("${user} does not start:", *lines[-15:])
         return False
 def gpu_calculates():
@@ -239,9 +257,26 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
     return null
   }
   const python = path.join(folder, process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
-  const result = await runFile(python, ["-c", probe, ...args], {
-    cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true
-  }).catch(error => error)
+  const controller = new AbortController()
+  const watcher = kernel ? setInterval(() => {
+    if (is_over(run, kernel)) {
+      clearInterval(watcher)
+      controller.abort()
+    }
+  }, 100) : null
+  if (watcher && watcher.unref) {
+    watcher.unref()
+  }
+  let result
+  try {
+    result = await runFile(python, ["-c", probe, ...args], {
+      cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: controller.signal
+    }).catch(error => error)
+  } finally {
+    if (watcher) {
+      clearInterval(watcher)
+    }
+  }
   if (is_over(run, kernel)) {
     return null
   }
@@ -280,6 +315,9 @@ async function remove_folder(folder, ondata, run, kernel) {
   }
   const name = get_name(folder)
   ondata({ raw: `Removing ${name}...\r\n` })
+  if (is_over(run, kernel)) {
+    return false
+  }
   try {
     await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 })
     return true
@@ -584,7 +622,14 @@ class PythonEnvironment {
     }
     if (!fs.existsSync(live)) {
       // A link to a disk that is gone stops the rename.
-      await fs.promises.rm(live, { force: true })
+      try {
+        await fs.promises.rm(live, { force: true })
+      } catch (error) {
+        if (is_over(run, kernel)) {
+          return
+        }
+        throw error
+      }
       if (is_over(run, kernel)) {
         return
       }
