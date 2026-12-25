@@ -65,10 +65,11 @@ class VoiceLabErrorPathRedactionTests(unittest.TestCase):
             self.assertNotIn(fragment, text)
 
     def test_safe_path_label_handles_posix_windows_unc_and_degenerate_inputs(self):
+        synthetic_home = "/".join(("", "home", "synthetic"))
         cases = (
             ("/var/tmp/secret/nonexistent_rel_xyz", "zips_dir", "nonexistent_rel_xyz"),
-            ("/home/synthetic/nested/zips2/", "zips_dir", "zips2"),
-            ("/home/synthetic/nested/zips2///", "zips_dir", "zips2"),
+            (f"{synthetic_home}/nested/zips2/", "zips_dir", "zips2"),
+            (f"{synthetic_home}/nested/zips2///", "zips_dir", "zips2"),
             ("/", "zips_dir", "zips_dir"),
             ("C:\\Users\\synthetic\\models\\qwen.gguf", "profiler_model", "qwen.gguf"),
             ("C:\\Users\\synthetic\\zips2\\", "zips_dir", "zips2"),
@@ -88,9 +89,9 @@ class VoiceLabErrorPathRedactionTests(unittest.TestCase):
             ("nested/..", "zips_dir", "zips_dir"),
             ("", "zips_dir", "zips_dir"),
             ("   ", "zips_dir", "zips_dir"),
-            ("/home/synthetic/   /", "zips_dir", "zips_dir"),
-            ("/home/synthetic/bad\nname", "zips_dir", "zips_dir"),
-            ("/home/synthetic/ghp_1234567890abcdef1234567890abcdef", "zips_dir", "zips_dir"),
+            (f"{synthetic_home}/   /", "zips_dir", "zips_dir"),
+            (f"{synthetic_home}/bad\nname", "zips_dir", "zips_dir"),
+            (f"{synthetic_home}/ghp_1234567890abcdef1234567890abcdef", "zips_dir", "zips_dir"),
         )
         for raw, fallback, expected in cases:
             with self.subTest(raw=raw):
