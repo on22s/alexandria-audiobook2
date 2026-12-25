@@ -111,6 +111,16 @@ class OriginTests(unittest.TestCase):
                                   origins=CORS + [None, 123, " https://audio.example.com "]))
         self.assertIsNone(refusal(referer="https://[2606:4700:4700::2222]:8443/app",
                                   origins=CORS + ["https://[2606:4700:4700::2222]:8443"]))
+        # A pasted URL in the setting keeps working; only its origin counts.
+        for setting in ("https://audio.example.com/", " https://audio.example.com/app ",
+                        "HTTPS://Audio.Example.com:443/?x=1", "https://audio.example.com#top"):
+            self.assertIsNone(refusal(origin="https://audio.example.com", origins=[setting]), setting)
+            self.assertIsNone(refusal(referer="https://audio.example.com/app", origins=[setting]), setting)
+            self.assertEqual("origin", refusal(origin="https://audio.example.com:8443", origins=[setting]), setting)
+            self.assertEqual("origin", refusal(origin="https://audio.example.com/", origins=[setting]), setting)
+        for setting in ("https://evil.com@audio.example.com/", "https://audio.example.com:0/",
+                        "https://other.example.com/audio.example.com", "*", "/", ""):
+            self.assertEqual("origin", refusal(origin="https://audio.example.com", origins=[setting]), setting)
 
     def test_same_origin_ipv6_referer_matches_origin_with_and_without_port(self):
         cases = (
@@ -198,7 +208,6 @@ class OriginTests(unittest.TestCase):
             "http://127.0.0.1\t:8000/",
             "http://127.0.0.1\r\n:8000/",
             " http://[::1]:8000/",
-            "http://[::1]:8000/a\x00b",
             "http://[::1]:/",
             "http://.localhost:8000/",
             "http://..localhost:8000/",
@@ -207,8 +216,14 @@ class OriginTests(unittest.TestCase):
         ):
             self.assertEqual("origin", refusal(host="box:8000", referer=bad_ref), bad_ref)
         self.assertFalse(is_allowed_source(123, "127.0.0.1:8000"))
+        self.assertTrue(is_allowed_source("http://192.168.1.5:8080", "box:8000"))
+        self.assertFalse(is_allowed_source("http://8.8.8.8:8080", "box:8000"))
         self.assertIsNone(refusal(host="127.0.0.1:8000", referer="http://127.0.0.1:8000/user@home?a=1#frag"))
         self.assertIsNone(refusal(host="[::1]:8000", referer="HTTP://[::1]:8000/@user/page?a=1#frag"))
+        # The path of a Referer decides nothing: raw UTF-8 "\u00e0" arrives as "\u00c3\u00a0".
+        for path in ("voil\u00c3\u00a0", "\u00c3\u0085", "a b", "a\x00b"):
+            self.assertIsNone(refusal(host="8.8.8.8", referer=f"http://8.8.8.8/{path}"), path)
+            self.assertEqual("origin", refusal(host="8.8.8.8", referer=f"http://8.8.4.4/{path}"), path)
 
 
 class AppGateTests(unittest.TestCase):
@@ -366,15 +381,18 @@ class RequestOriginPropertyTests(unittest.TestCase):
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
     @example(method="POST", host="[::1]:8000", source_host="[::1]:8000",
-             scheme="http", path="/", same_host=True, allow_source=False)
+             scheme="http", path="/", same_host=True, allow_source=False, pasted_url=False)
     @example(method="POST", host="[::1]", source_host="[::1]",
-             scheme="http", path="/", same_host=True, allow_source=False)
+             scheme="http", path="/", same_host=True, allow_source=False, pasted_url=False)
     @example(method="POST", host="[2606:4700:4700::1111]:8000",
              source_host="[2606:4700:4700::1111]:8000",
-             scheme="http", path="/api", same_host=True, allow_source=False)
+             scheme="http", path="/api", same_host=True, allow_source=False, pasted_url=False)
     @example(method="POST", host="[2606:4700:4700::1111]:8000",
              source_host="[2606:4700:4700::2222]:8000",
-             scheme="http", path="/api", same_host=False, allow_source=False)
+             scheme="http", path="/api", same_host=False, allow_source=False, pasted_url=False)
+    @example(method="POST", host="127.0.0.1:4200",
+             source_host="[2606:4700:4700::2222]:8000",
+             scheme="https", path="/", same_host=False, allow_source=True, pasted_url=True)
     @given(
         method=st.sampled_from(["POST", "PUT", "PATCH", "DELETE"]),
         host=_HOST_WITH_OPTIONAL_PORT,
@@ -383,14 +401,16 @@ class RequestOriginPropertyTests(unittest.TestCase):
         path=st.sampled_from(["/", "/api/x", "/api/x?a=1", "/page#frag"]),
         same_host=st.booleans(),
         allow_source=st.booleans(),
+        pasted_url=st.booleans(),
     )
     def test_origin_and_referer_agree_across_hosts_including_ipv6(
-        self, method, host, source_host, scheme, path, same_host, allow_source
+        self, method, host, source_host, scheme, path, same_host, allow_source, pasted_url
     ):
         effective_source = host if same_host else source_host
         origin = f"{scheme}://{effective_source}"
         referer = f"{origin}{path}"
-        allowed_origins = (origin,) if allow_source else ()
+        # the setting may be the bare origin or a pasted URL with a path
+        allowed_origins = ((referer if pasted_url else origin),) if allow_source else ()
 
         origin_refusal = get_request_refusal(method, host, origin, None, allowed_origins)
         referer_refusal = get_request_refusal(method, host, None, referer, allowed_origins)

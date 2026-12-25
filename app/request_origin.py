@@ -24,6 +24,7 @@ off by default. So every request passes two checks here:
 One pure function decides; app.py only turns its answer into a response.
 """
 import ipaddress
+import re
 from urllib.parse import urlsplit
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS", "TRACE")
@@ -57,19 +58,19 @@ def _split_host(value):
 
 
 def _split_origin(value, allow_path=False):
-    """Origin (or Referer when allow_path=True) -> (scheme, hostname, port), or None."""
-    if not isinstance(value, str) or not value or _has_disallowed_control_or_space(value):
+    """Origin -> (scheme, hostname, port with default filled), or None.
+
+    allow_path=True ignores what follows the authority: a Referer has a path, and
+    a configured origin may be a pasted URL such as "https://audio.example.com/".
+    """
+    if not isinstance(value, str):
         return None
-    try:
-        parts = urlsplit(value)
-    except ValueError:
+    scheme, _, rest = value.partition("://")
+    scheme = scheme.lower()
+    authority = re.split("[/?#]", rest, maxsplit=1)[0]
+    if scheme not in DEFAULT_PORTS or (authority != rest and not allow_path):
         return None
-    scheme = parts.scheme.lower()
-    if scheme not in DEFAULT_PORTS:
-        return None
-    if not allow_path and value[len(scheme):] != f"://{parts.netloc}":
-        return None
-    host_parts = _split_host(parts.netloc)
+    host_parts = _split_host(authority)
     if not host_parts:
         return None
     hostname, port = host_parts
@@ -105,7 +106,7 @@ def is_allowed_source(source, host, allowed_origins=()):
     if not split:
         return False
     scheme, hostname, port = split
-    allowed = {_split_origin(o.strip()) for o in allowed_origins if isinstance(o, str)}
+    allowed = {_split_origin(o.strip(), allow_path=True) for o in allowed_origins if isinstance(o, str)}
     if split in allowed:
         return True
     own = _split_host(host)
