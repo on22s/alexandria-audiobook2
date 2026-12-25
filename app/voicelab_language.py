@@ -333,6 +333,8 @@ _MAX_TRANSCRIPT_ROWS = 200
 _MAX_TRANSCRIPT_CHARS = 40_000
 MAX_DATASET_METADATA_BYTES = 32 * 1024 * 1024
 MAX_TRAINING_META_BYTES = 1024 * 1024
+MAX_JSON_DEPTH = 256
+_JSON_STRUCT_RE = re.compile(r'[\[\]{}"\\]')
 
 # A few clips in another language are normal in a book: at most 3.5% of the clips in 114 English
 # and 44 other public-domain books read as another language. Above this share, ask.
@@ -614,6 +616,31 @@ def _get_contradiction(language: str, texts: Iterable[str]) -> DatasetLanguageRe
                            (language, named) if named else (language,), "contradicted")
 
 
+def _loads_json_bounded(text: str, max_depth: int = MAX_JSON_DEPTH) -> object:
+    """Decode JSON with a fixed nesting cap so Python 3.10 and 3.14 behave alike."""
+    if text.count("[") + text.count("{") > max_depth:
+        depth = 0
+        in_string = False
+        pos = 0
+        while (match := _JSON_STRUCT_RE.search(text, pos)) is not None:
+            token = match.group()
+            pos = match.end()
+            if in_string:
+                if token == "\\":
+                    pos += 1
+                elif token == '"':
+                    in_string = False
+            elif token == '"':
+                in_string = True
+            elif token in "[{":
+                depth += 1
+                if depth > max_depth:
+                    raise RecursionError(f"JSON nesting exceeds {max_depth}-level limit")
+            elif token in "]}":
+                depth = max(0, depth - 1)
+    return json.loads(text)
+
+
 def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
     entries: list[dict] = []
     raw = raw.removeprefix(b"\xef\xbb\xbf")
@@ -626,9 +653,9 @@ def _parse_jsonl_bytes(raw: bytes) -> list[dict]:
         if not text:
             continue
         try:
-            item = json.loads(text)
-        except RecursionError:
-            continue
+            item = _loads_json_bounded(text)
+        except RecursionError as error:
+            raise ValueError(f"metadata.jsonl exceeds {MAX_JSON_DEPTH}-level JSON nesting limit") from error
         if isinstance(item, dict):
             entries.append(item)
     return entries
@@ -729,7 +756,7 @@ def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dic
         if "merge_manifest.json" in names:
             manifest_raw = read("merge_manifest.json")
             try:
-                loaded = json.loads(manifest_raw.decode("utf-8-sig"))
+                loaded = _loads_json_bounded(manifest_raw.decode("utf-8-sig"))
             except (ValueError, RecursionError):
                 loaded = None
             merge_manifest = loaded if isinstance(loaded, dict) else {}
@@ -738,15 +765,28 @@ def _read_dataset_files(source: str | os.PathLike[str]) -> tuple[list[dict], dic
 
 def _get_source_label(source_path: str) -> str:
     """Return "narrator/file.zip", the name the Voice Lab page shows for a source ZIP."""
-    is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", source_path)
-    return "/".join((PureWindowsPath if is_windows else PurePosixPath)(source_path).parts[-2:])
+    cleaned = source_path.strip()
+    if not cleaned or not cleaned.strip("/\\"):
+        return ""
+    is_windows = re.match(r"[A-Za-z]:[\\/]|\\\\", cleaned)
+    parsed = (PureWindowsPath if is_windows else PurePosixPath)(cleaned)
+    if not parsed.name or not parsed.name.strip("/\\"):
+        return ""
+    parts = [part for part in parsed.parts if part != parsed.anchor and part.strip("/\\")]
+    return "/".join(parts[-2:])
 
 
 def _get_merged_sources(merge_manifest: Mapping[str, object]) -> list[str]:
     """List the page's names of the source ZIPs that dedup merged into one dataset."""
     sources = merge_manifest.get("sources")
-    return [_get_source_label(row["path"]) for row in (sources if isinstance(sources, list) else [])
-            if isinstance(row, dict) and isinstance(row.get("path"), str) and row["path"].strip()]
+    labels: list[str] = []
+    if isinstance(sources, list):
+        for row in sources:
+            if isinstance(row, dict) and isinstance(row.get("path"), str):
+                label = _get_source_label(row["path"])
+                if label:
+                    labels.append(label)
+    return labels
 
 
 def get_merged_source_labels(zip_path: str | os.PathLike[str]) -> list[str]:
@@ -834,7 +874,9 @@ def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mappin
             output_audio = row.get("output_audio")
             source_zip = row.get("source_zip")
             if isinstance(output_audio, str) and output_audio and isinstance(source_zip, str):
-                source_of[output_audio] = _get_source_label(source_zip)
+                label = _get_source_label(source_zip)
+                if label:
+                    source_of[output_audio] = label
     groups: dict[str, list[Mapping[str, object]]] = {}
     for row in rows:
         audio_filepath = row.get("audio_filepath")
@@ -920,7 +962,7 @@ def resolve_adapter_language(
     try:
         if not is_link_or_junction(adapter_path):
             raw = _read_bounded_file(adapter_path / "training_meta.json", MAX_TRAINING_META_BYTES)
-            loaded = json.loads(raw.decode("utf-8-sig"))
+            loaded = _loads_json_bounded(raw.decode("utf-8-sig"))
             if isinstance(loaded, dict):
                 meta = loaded
     except (OSError, ValueError, RecursionError):

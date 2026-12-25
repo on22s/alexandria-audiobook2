@@ -609,7 +609,7 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
         self.assertIsInstance(result, vl.DatasetLanguageResolution)
         labels = vl._get_merged_sources(manifest)
         self.assertIsInstance(labels, list)
-        self.assertTrue(all(isinstance(item, str) and item for item in labels))
+        self.assertTrue(all(isinstance(item, str) and item.strip() and item.strip("/\\") for item in labels))
 
     def test_merged_zip_with_unhashable_and_non_string_paths_does_not_crash(self):
         english_line = "The old man walked slowly along the quiet road before the rain started."
@@ -671,6 +671,58 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
             self.assertEqual("recorded", res.source)
             self.assertEqual("german", res.training_language)
 
+            # Empty output_audio must never match an empty audio_filepath.
+            empty_audio = Path(tmp) / "empty_audio.zip"
+            with zipfile.ZipFile(empty_audio, "w") as zf:
+                zf.writestr(
+                    "metadata.jsonl",
+                    json.dumps({"audio_filepath": "", "text": german, "language": "de"}) + "\n",
+                )
+                zf.writestr(
+                    "merge_manifest.json",
+                    json.dumps({
+                        "sources": [{"path": "reader/dup.zip"}],
+                        "provenance": [{"output_audio": "", "source_zip": "reader/dup.zip"}],
+                    }),
+                )
+            empty_res = vl.resolve_dataset_language(empty_audio, choices={"reader/dup.zip": "japanese"})
+            self.assertEqual(("recorded", "german"), (empty_res.source, empty_res.training_language))
+
+            # Whitespace-only or root-only source_zip must not create a phantom group.
+            for bad_label in ("   ", "/", "\\", "///", r"C:\\"):
+                with self.subTest(bad_source_zip=bad_label):
+                    ws_source = Path(tmp) / f"bad_src_{abs(hash(bad_label))}.zip"
+                    with zipfile.ZipFile(ws_source, "w") as zf:
+                        zf.writestr(
+                            "metadata.jsonl",
+                            json.dumps({"audio_filepath": "train/a.wav", "text": german, "language": "de"}) + "\n",
+                        )
+                        zf.writestr(
+                            "merge_manifest.json",
+                            json.dumps({
+                                "sources": [{"path": "reader/vol1.zip"}],
+                                "provenance": [{"output_audio": "train/a.wav", "source_zip": bad_label}],
+                            }),
+                        )
+                    ws_res = vl.resolve_dataset_language(ws_source, choices={bad_label: "japanese"})
+                    self.assertEqual(("recorded", "german"), (ws_res.source, ws_res.training_language))
+
+            # Bare root or separator paths in manifest sources must be rejected cleanly.
+            self.assertEqual(
+                ["reader/vol1.zip"],
+                vl._get_merged_sources({
+                    "sources": [
+                        {"path": "/"},
+                        {"path": "\\"},
+                        {"path": "///"},
+                        {"path": "   "},
+                        {"path": "."},
+                        {"path": r"C:\\"},
+                        {"path": "/srv/zips/reader/vol1.zip"},
+                    ]
+                }),
+            )
+
     def test_deep_nested_json_handled_consistently_without_recursion_error(self):
         deep_array = "[" * 1500 + "0" + "]" * 1500
         deep_object = '{"a":' * 1500 + "1" + "}" * 1500
@@ -689,27 +741,62 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
                 self.assertEqual(("korean", "korean", "trained"),
                                  (fallback_voice.dataset_language, fallback_voice.training_language, fallback_voice.source))
 
-            # 2. Deep metadata.jsonl skips malformed deep rows cleanly without RecursionError or ValueError.
-            for idx, payload in enumerate((deep_array, deep_object)):
+            # 2. Deep metadata.jsonl fails loudly with ValueError on both Python 3.10 and 3.14,
+            #    including dicts that carry valid top-level fields alongside deep nesting.
+            deep_row = (
+                '{"text": "' + german + '", "language": "de", "extra": '
+                + "[" * 1500 + "0" + "]" * 1500 + "}"
+            )
+            for idx, payload in enumerate((deep_array, deep_object, deep_row)):
                 z_deep = root / f"deep_meta_{idx}.zip"
                 with zipfile.ZipFile(z_deep, "w") as zf:
                     zf.writestr("metadata.jsonl", payload + "\n")
-                res = vl.resolve_dataset_language(z_deep)
-                self.assertEqual("uncertain", res.source)
-                self.assertIsNone(res.training_language)
+                with self.assertRaisesRegex(ValueError, "nesting limit"):
+                    vl.resolve_dataset_language(z_deep)
 
-                # Valid row alongside deep row still resolves cleanly.
+                # Deep conflicting row alongside a valid row must not be silently dropped.
                 z_mixed = root / f"deep_meta_mixed_{idx}.zip"
                 with zipfile.ZipFile(z_mixed, "w") as zf:
                     zf.writestr(
                         "metadata.jsonl",
-                        payload + "\n" + json.dumps({"audio_filepath": "a.wav", "text": german, "language": "de"}) + "\n",
+                        json.dumps({"audio_filepath": "a.wav", "text": german, "language": "de"}) + "\n"
+                        + payload + "\n",
                     )
-                res_mixed = vl.resolve_dataset_language(z_mixed)
-                self.assertEqual(("recorded", "german"), (res_mixed.source, res_mixed.training_language))
+                with self.assertRaisesRegex(ValueError, "nesting limit"):
+                    vl.resolve_dataset_language(z_mixed)
 
-            # 3. Deep merge_manifest.json falls back to non-merged resolution cleanly.
-            for idx, payload in enumerate((deep_array, deep_object)):
+            # Brackets and escaped quotes/backslashes inside JSON strings do not miscount nesting depth.
+            bracket_str = '\\"' + "[" * 300 + "]" * 300
+            z_str = root / "brackets_in_string.zip"
+            with zipfile.ZipFile(z_str, "w") as zf:
+                zf.writestr(
+                    "metadata.jsonl",
+                    json.dumps({"text": bracket_str, "language": "de"}) + "\n",
+                )
+            self.assertEqual("german", vl.resolve_dataset_language(z_str).training_language)
+
+            # Escaped backslash before closing quote still ends the string so subsequent deep nesting is caught.
+            escaped_bs_deep = (
+                '{"text": "\\\\", "language": "de", "extra": '
+                + "[" * (vl.MAX_JSON_DEPTH + 1) + "0" + "]" * (vl.MAX_JSON_DEPTH + 1) + "}"
+            )
+            with self.assertRaisesRegex(ValueError, "nesting limit"):
+                vl._parse_jsonl_bytes((escaped_bs_deep + "\n").encode("utf-8"))
+
+            # Exact nesting boundary: MAX_JSON_DEPTH succeeds, MAX_JSON_DEPTH + 1 is rejected.
+            exact_depth = '{"language": "de", "extra": ' + "[" * (vl.MAX_JSON_DEPTH - 1) + "0" + "]" * (vl.MAX_JSON_DEPTH - 1) + "}"
+            self.assertEqual(1, len(vl._parse_jsonl_bytes((exact_depth + "\n").encode("utf-8"))))
+            over_depth = '{"language": "de", "extra": ' + "[" * vl.MAX_JSON_DEPTH + "0" + "]" * vl.MAX_JSON_DEPTH + "}"
+            with self.assertRaisesRegex(ValueError, "nesting limit"):
+                vl._parse_jsonl_bytes((over_depth + "\n").encode("utf-8"))
+
+            # 3. Deep merge_manifest.json falls back to non-merged resolution cleanly on both runtimes.
+            deep_manifest_with_top = (
+                '{"sources":[{"path":"reader/vol1.zip"}],'
+                '"provenance":[{"output_audio":"a.wav","source_zip":"reader/vol1.zip"}],'
+                '"extra":' + "[" * 1500 + "0" + "]" * 1500 + "}"
+            )
+            for idx, payload in enumerate((deep_array, deep_object, deep_manifest_with_top)):
                 z_mm = root / f"deep_manifest_{idx}.zip"
                 with zipfile.ZipFile(z_mm, "w") as zf:
                     zf.writestr("metadata.jsonl", json.dumps({"audio_filepath": "a.wav", "text": german, "language": "de"}) + "\n")
@@ -717,6 +804,15 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
                 res_mm = vl.resolve_dataset_language(z_mm)
                 self.assertEqual(("recorded", "german"), (res_mm.source, res_mm.training_language))
                 self.assertEqual([], vl.get_merged_source_labels(z_mm))
+
+            # Deep training_meta.json with a valid top-level language also falls back identically.
+            deep_adapter_top = root / "adapter_deep_top"
+            deep_adapter_top.mkdir()
+            (deep_adapter_top / "training_meta.json").write_text(
+                '{"language":"japanese","extra":' + "[" * 1500 + "0" + "]" * 1500 + "}",
+                encoding="utf-8",
+            )
+            self.assertEqual("english", vl.resolve_adapter_language(deep_adapter_top).training_language)
 
             # 4. Simulate RecursionError directly so Python 3.14 exercises the except clause too.
             adapter_sim = root / "adapter_sim"
@@ -726,7 +822,8 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
                 voice_sim = vl.resolve_adapter_language(adapter_sim, {"language": "french"})
                 self.assertEqual(("french", "french", "trained"),
                                  (voice_sim.dataset_language, voice_sim.training_language, voice_sim.source))
-                self.assertEqual([], vl._parse_jsonl_bytes(b'{"text": "hi"}\n'))
+                with self.assertRaisesRegex(ValueError, "nesting limit"):
+                    vl._parse_jsonl_bytes(b'{"text": "hi"}\n')
 
     def test_oversized_zip_members_and_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -795,15 +892,45 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
                 self.assertEqual(("german", "german", "trained"),
                                  (voice.dataset_language, voice.training_language, voice.source))
 
+            # File growing past max_bytes after fstat is still capped at max_bytes + 1 and rejected.
+            grow_dir = root / "grow_dir"
+            grow_dir.mkdir()
+            grow_file = grow_dir / "metadata.jsonl"
+            grow_file.write_bytes(b" " * 10)
+            orig_fstat = os.fstat
+
+            class _ShrunkStat:
+                def __init__(self, real):
+                    self._real = real
+
+                @property
+                def st_mode(self):
+                    return self._real.st_mode
+
+                @property
+                def st_size(self):
+                    return 2
+
+            with patch.object(vl.os, "fstat", side_effect=lambda fd: _ShrunkStat(orig_fstat(fd))):
+                with self.assertRaisesRegex(ValueError, "limit"):
+                    vl._read_bounded_file(grow_file, 4)
+
     def test_zip_symlink_member_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "symlink_member.zip"
-            with zipfile.ZipFile(archive, "w") as zf:
-                info = zipfile.ZipInfo("metadata.jsonl")
-                info.external_attr = (0o120777 << 16)
-                zf.writestr(info, "/etc/passwd")
-            with self.assertRaisesRegex(ValueError, "regular file"):
-                vl.resolve_dataset_language(archive)
+            for label, mode in (
+                ("symlink", 0o120777),
+                ("fifo", 0o010644),
+                ("dir", 0o040755),
+                ("chr", 0o020644),
+            ):
+                with self.subTest(member_type=label):
+                    archive = Path(tmp) / f"{label}_member.zip"
+                    with zipfile.ZipFile(archive, "w") as zf:
+                        info = zipfile.ZipInfo("metadata.jsonl")
+                        info.external_attr = (mode << 16)
+                        zf.writestr(info, "/etc/passwd")
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        vl.resolve_dataset_language(archive)
 
     def test_invalid_utf8_and_utf8_bom_handling(self):
         german = "Am frühen Morgen war der ruhige Hafen noch im grauen Nebel und wir gingen los."
@@ -904,6 +1031,44 @@ class VoiceLabLanguageSafetyTests(unittest.TestCase):
             adapter_dir_link = root / "adapter_dir_link"
             create_test_symlink_or_skip(adapter_dir_link, outside_adapter, target_is_directory=True)
             self.assertEqual("english", vl.resolve_adapter_language(adapter_dir_link).training_language)
+
+            # 6. Dangling symlink metadata files are refused rather than silently ignored.
+            ds_dangling = root / "ds_dangling"
+            ds_dangling.mkdir()
+            create_test_symlink_or_skip(ds_dangling / "metadata.jsonl", root / "missing_target.jsonl")
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                vl.resolve_dataset_language(ds_dangling)
+
+            # 7. Defense-in-depth inside _open_regular_file: O_NOFOLLOW, O_NONBLOCK, ELOOP, and S_ISREG.
+            regular_file = root / "regular.txt"
+            regular_file.write_bytes(b"ok")
+            seen_flags: list[int] = []
+            real_open = os.open
+
+            def spy_open(target, flags):
+                seen_flags.append(flags)
+                return real_open(target, flags)
+
+            with patch.object(vl.os, "open", side_effect=spy_open):
+                with vl._open_regular_file(regular_file) as handle:
+                    self.assertEqual(b"ok", handle.read())
+            if hasattr(os, "O_NOFOLLOW"):
+                self.assertTrue(seen_flags[-1] & os.O_NOFOLLOW)
+            if hasattr(os, "O_NONBLOCK"):
+                self.assertTrue(seen_flags[-1] & os.O_NONBLOCK)
+
+            with patch.object(vl, "is_link_or_junction", return_value=False):
+                with patch.object(vl.os, "open", side_effect=OSError(vl.errno.ELOOP, "loop")):
+                    with self.assertRaisesRegex(ValueError, "symlink"):
+                        vl.resolve_dataset_language(link_zip)
+
+            class _FifoStat:
+                st_mode = vl.stat.S_IFIFO | 0o644
+                st_size = 0
+
+            with patch.object(vl.os, "fstat", side_effect=lambda _fd: _FifoStat()):
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    vl._open_regular_file(regular_file)
 
     def test_validate_dataset_language_choices_rejects_non_mapping(self):
         with self.assertRaises(ValueError):
