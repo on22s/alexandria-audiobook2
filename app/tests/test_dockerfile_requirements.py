@@ -364,6 +364,8 @@ class DockerfileRequirementTests(unittest.TestCase):
 
     def test_container_startup_runs_sequentially_and_execs_app_to_receive_sigterm(self):
         """Startup waits for prepare_librosa_cache.py, then execs app/app.py as top-level PID for SIGTERM."""
+        # A suite started in the background ignores SIGINT, and a shell cannot trap a signal that it inherits as ignored.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         cmd = get_dockerfile_cmd_argv(self.dockerfile, ROOT, self.ignore)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
