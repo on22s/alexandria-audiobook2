@@ -18,7 +18,7 @@ from routers import scripts_library as routes
 from tests import test_saved_book_publication as fixtures
 from tests.test_upload_publication_source import epub, TEXT
 from tests.test_m4b_cover_admission import image_bytes
-from tests.test_support import intercept_book_publications
+from tests.test_support import HANG_SECONDS, intercept_book_publications
 from book_state_transaction import apply_book_input_selection, get_book_operation_token
 from script_selection_binding import BINDING_NAME, capture_generation_selection, publish_generated_script
 
@@ -660,7 +660,7 @@ with intercept_book_publications(books,after=die):
             publish_controlled_script_edit(str(root), current, edited)
             before = fixtures.SavedBookPublicationTests().artifacts(root)
             binding_before = (root / BINDING_NAME).read_bytes()
-            result = subprocess.run([sys.executable, '-c', worker, str(root)], capture_output=True, text=True, timeout=30)
+            result = subprocess.run([sys.executable, '-c', worker, str(root)], capture_output=True, text=True, timeout=HANG_SECONDS)
             self.assertEqual(77, result.returncode, result.stderr)
             self.assertTrue((root / books.JOURNAL).exists())
             self.assertEqual(409, client.get('/api/scripts').status_code)

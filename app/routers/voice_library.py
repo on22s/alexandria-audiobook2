@@ -49,6 +49,7 @@ from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
 from tts import VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version
+from replaced_voice_lines import get_card_for_new_voice, get_voice_card_entry
 from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_with_seeds, get_entry_with_current_candidate,
                               get_narrator_selection, get_played_seed, get_versions_in_changes, get_voice_candidate,
                               has_voice_to_save, is_chosen_by_narration, is_same_voice)
@@ -492,6 +493,7 @@ def get_cast_apply_notes(before, after, cast_voices, applied):
 
     A note says what is on the card. It never says what a line sounds like, because a
     saved book has no line list here."""
+    before = {**before, **{char: get_card_for_new_voice(before, char) for char in applied}}
     return [note for char in applied for note in (
         *_get_alias_notes(char, before, after),
         *_get_version_notes(char, get_card_with_seeds(char, before.get(char) or {}, get_played_seed(after[char]),
@@ -554,6 +556,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         raise AppError(409, f"The voices that this cast has for {characters} are damaged, so this book was not "
                             "changed. Choose other cast voices for these characters, then apply the cast again.",
                        key="error.voice.cast_member_damaged", values={"characters": characters})
+    current_config = {**current_config, **{char: get_card_for_new_voice(current_config, char) for char in cast_voices}}
     result_config = {**current_config, **cast_voices}
     for char in sorted(cast_voices):
         # Every new card is there now, so the order of the mapping does not decide which alias stays.
@@ -941,8 +944,8 @@ def _save_voice_library_sync(request):
         require_readable_cast(lib, cast_name)
         saved = {"cast": [], "shared": []}
         for char in request.characters:
-            config = voice_config.get(char)
-            if not config:
+            _, config = get_voice_card_entry(voice_config, char, same_person_only=True)
+            if not isinstance(config, dict) or not config:
                 continue
             try:
                 key = get_cast_member_key(char, book_id)

@@ -13,6 +13,7 @@ from script_selection_binding import publish_generated_script
 from tests import test_review15_regressions as prior
 from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
+from tests.test_support import HANG_SECONDS
 
 gap = prior.gap
 
@@ -54,9 +55,11 @@ class Review18Regressions(unittest.TestCase):
                 patch.object(gap.script, 'run_process', side_effect=dispatch), \
                 ThreadPoolExecutor(max_workers=1) as executor:
             reply = executor.submit(case._post, '')
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + HANG_SECONDS
             while not ready.exists() and not reply.done() and time.monotonic() < deadline:
                 time.sleep(.01)
+            if not ready.exists() and not reply.done():
+                case._post('cancel')   # or the executor waits for the hung worker for ever
             self.assertTrue(ready.exists(), task['logs'])
             checkpoint = gap.script.get_current_generation_checkpoint()
             self.assertEqual(('segment', 1), (checkpoint['stage'], checkpoint['chunks_done']))

@@ -11,6 +11,7 @@ it raises SkipTest when fork is unavailable. Consumers opt in separately.
 
 from contextlib import ExitStack, contextmanager, nullcontext
 import functools
+import gc
 from http.server import BaseHTTPRequestHandler
 import inspect
 import json
@@ -32,9 +33,43 @@ import uuid
 from unittest.mock import patch
 
 from api_test_support import use_private_cpu_fixture_lock
+from tests.lock_watch import HANG_SECONDS
 
 
 logger = logging.getLogger(__name__)
+
+
+def get_cpu_seconds(call):
+    """Return the CPU time of call(), which other programs hardly change.
+
+    The garbage collector stays off: a full collection takes longer the more a test
+    process holds, and it would count for the call during which it happens to run.
+    """
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        started = time.process_time()
+        call()
+        return time.process_time() - started
+    finally:
+        if was_on:
+            gc.enable()
+
+
+def assert_linear_time(case, read, get_text, count):
+    """Fail if read() takes far longer than four times as long for four times the text.
+
+    It takes 4 times as long if its time is linear, 16 times if it is quadratic, and 8
+    times is the limit. A number of seconds would be a limit for the computer instead.
+    """
+    text, long_text = get_text(count), get_text(4 * count)
+    small = large = float('inf')
+    for _ in range(3):   # a disturbed run is only ever slower
+        small = min(small, get_cpu_seconds(lambda: read(text)))
+        large = min(large, get_cpu_seconds(lambda: read(long_text)))
+        if large < 8 * small + .05:
+            return
+    case.fail(f'{small:.3f} s became {large:.3f} s for four times the text')
 
 
 def keep_html5_helper():
@@ -89,7 +124,7 @@ def capture_script_worker_starts(callback=None):
             yield run
         finally:
             for thread in workers:
-                thread.join(timeout=15)
+                thread.join(timeout=HANG_SECONDS)
                 if thread.is_alive():
                     raise AssertionError('Script worker did not exit before fixture teardown')
 
@@ -695,7 +730,7 @@ def _start_adapter_fixture_child(context, payload, args, deadline, attempt):
     return process
 
 
-def start_adapter_fixture_process(target, *args, startup_timeout=60):
+def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS):
     """Start a real adapter worker process; bound imports separately from work.
 
     Full-suite discovery followed by a cold Windows spawn can spend over ten
@@ -1232,6 +1267,21 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
 
 
 class FixtureCapabilityTests(unittest.TestCase):
+    def test_growth_and_not_the_speed_of_the_computer_decides_about_linear_time(self):
+        from types import SimpleNamespace
+        for power, seconds, disturbed in ((1, .001, 0), (1, 1, 0), (1, 1, 900), (2, .001, 0), (2, 1, 0)):
+            now, delays = [0], [disturbed, 0]   # the longer text is the second one read
+            def read(text, now=now, delays=delays, power=power, seconds=seconds):
+                now[0] += seconds * (len(text) / 5) ** power + (delays.pop() if delays else 0)
+            with self.subTest(power=power, seconds=seconds, disturbed=disturbed), \
+                    patch(__name__ + '.time', SimpleNamespace(process_time=lambda now=now: now[0])):
+                if power == 1:
+                    assert_linear_time(self, read, 'word '.__mul__, 10)
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'for four times the text'):
+                        assert_linear_time(self, read, 'word '.__mul__, 10)
+                self.assertTrue(gc.isenabled())
+
     def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as tmp:

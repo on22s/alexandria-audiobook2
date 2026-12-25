@@ -18,6 +18,7 @@ import adapter_naming_transaction as transaction
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, get_adapter_publication_recovery_command
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
                                 skip_unless_symlink, start_adapter_fixture_process)
+from tests.test_support import HANG_SECONDS
 
 
 def tree_bytes(root):
@@ -170,7 +171,7 @@ class AdapterDeletionTransactionTests(unittest.TestCase):
                 (root / 'manifest.json').write_bytes(self.before_manifest)
                 (root / 'manifest.json.bak').write_bytes(self.before_backup)
                 process = start_adapter_fixture_process(crash_delete, root, point)
-                process.join(5)
+                process.join(HANG_SECONDS)
                 try:
                     self.assertFalse(process.is_alive())
                     self.assertEqual(71, process.exitcode)

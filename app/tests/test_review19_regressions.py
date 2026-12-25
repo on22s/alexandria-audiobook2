@@ -12,6 +12,7 @@ from tests import test_review16_regressions as start_over_control
 from tests import test_review18_regressions as lifecycle
 from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
+from tests.test_support import HANG_SECONDS
 
 gap = prior.gap
 
@@ -153,7 +154,7 @@ class Review19Regressions(unittest.TestCase):
             release = threading.Event()
 
             def delayed(*worker_args, **worker_kwargs):
-                if not release.wait(10):
+                if not release.wait(HANG_SECONDS):
                     raise AssertionError('Start Over worker was never joined')
                 callback(*worker_args, **worker_kwargs)
                 dispatched.append(claim)

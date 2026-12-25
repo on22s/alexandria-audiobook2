@@ -10,12 +10,14 @@ from unittest.mock import patch
 from routers import script
 from review_script import _checkpoint_path
 from tests import test_saved_destination_ownership as fixtures
+from tests.test_support import HANG_SECONDS
 
 
 SAVE_IN_FOREIGN_SERVER = '''import json,sys
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import tests  # so that a lock it gives up on fails this test
 import core
 from routers import scripts_library as library
 from utils import file_lock
@@ -34,7 +36,7 @@ with TestClient(api) as client:
 class ForeignBatchDestinationTests(unittest.TestCase):
     def save_in_foreign_server(self, root, name):
         result = subprocess.run([sys.executable, '-c', SAVE_IN_FOREIGN_SERVER, str(root), name],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout.splitlines()[-1])
 

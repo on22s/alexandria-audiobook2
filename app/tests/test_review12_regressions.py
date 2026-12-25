@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 import book_state_transaction as books
 import llm_provider
 from tests import test_review11_regressions as prior
-from tests.test_support import FramedHttpFixtureHandler, capture_script_worker_starts
+from tests.test_support import HANG_SECONDS, FramedHttpFixtureHandler, capture_script_worker_starts
 
 fixtures = prior.fixtures
 core = prior.core
@@ -99,7 +99,7 @@ class Review12Regressions(unittest.TestCase):
             env=dict(os.environ, PYTHONPATH=str(APP_DIR), ALEXANDRIA_DATA_DIR=str(h.root),
                      AA2_TEST_EXIT_AFTER_CHECKPOINT=str(int(exit_after_checkpoint)),
                      AA2_TEST_FAIL_HANDOFF_CLEANUP=str(int(fail_handoff_cleanup))),
-            capture_output=True, timeout=25)
+            capture_output=True, timeout=HANG_SECONDS)
 
     def _assert_seed(self, h):
         receipt = script.run_spec_receipt.load_receipt(h.root)
@@ -124,6 +124,7 @@ class Review12Regressions(unittest.TestCase):
             response = test._start_over(h)
         self.assertEqual(200, response.status_code, response.text)
         dispatch.assert_called_once()
+        self.assertEqual(2, len(outcomes), 'the worker child did not finish')
         receipt = script.run_spec_receipt.load_receipt(h.root)
         self.assertEqual(('started', receipt['run_id']), outcomes[0])
         self.assertEqual(0, outcomes[1].returncode, outcomes[1].stderr + outcomes[1].stdout)
