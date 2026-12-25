@@ -6,8 +6,8 @@ from experiments.custom_voice_instruct_drift import ANCHOR, instruct_for, strip_
 
 class ArmTests(unittest.TestCase):
     def test_no_timbre_removes_only_identity_words(self):
-        self.assertEqual("Exhausted realization; low voice cracking slightly under stress.",
-                         strip_timbre("Exhausted realization; breathy, low voice cracking slightly under stress."))
+        self.assertEqual("Tired farewell; low voice fading near the end.",
+                         strip_timbre("Tired farewell; breathy, low voice fading near the end."))
         self.assertEqual("Cold fury, barely contained, voice tight",
                          strip_timbre("Cold fury, barely contained, voice tight"))
         self.assertEqual("neutral", strip_timbre("Gravelly, breathy."))

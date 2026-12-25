@@ -1,30 +1,7 @@
-"""How much of the book actually reaches the script.
+"""Compare the source and generated script as multisets of words.
 
-WHY NOTHING MEASURED THIS. `review_script.check_text_loss` compares the
-review's OUTPUT against the review's INPUT - the batch the entries were built
-from - so it is a tautology with respect to the book, and its 0.95 threshold
-guards a comparison that structurally cannot see book-level loss. Goal 5.3's
-`norm_text` deletes every non-alphanumeric character before pairing arms, so it
-cannot see punctuation change either. Between them, no metric in this
-repository has ever compared the script to the SOURCE.
-
-WHAT IT FOUND, first run, seven books of the shipped single-pass arm: coverage
-0.969 to 0.993, never 1.0. On `setcx18` that is 2,618 source words that never
-reach the script - and the missing tokens are `the`, `a`, `her`, `said`, plus
-character names (`kamijou` 57 times, `carissa` 29), so it is ordinary prose and
-dialogue, not front matter being dropped on purpose.
-
-WHAT THIS IS NOT. It is a WORD-MULTISET measure and it does not know where a
-missing word went. A word absent here may have been deliberately dropped
-(headers, page numbers), silently rewritten by the model, or lost at a chunk
-seam. `missing_tokens` is reported per book precisely so a human can tell those
-apart rather than trusting the ratio. Do not quote the ratio as "N% of the
-prose is lost" without reading them.
-
-ORDER IS NOT CHECKED EITHER. Two scripts with the same words in a different
-order score identically. That is deliberate: the pipeline legitimately
-reorders nothing, but it does re-chunk, and a stricter sequence measure would
-report differences that are not losses.
+Missing words may reflect intentional exclusions. A matching count cannot
+establish that the script preserved word order or punctuation.
 """
 import argparse
 import collections

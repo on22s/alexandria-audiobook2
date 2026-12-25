@@ -115,7 +115,7 @@ File: `app/project.py:158`
 unmapped characters are reported. The only production caller binds that value
 as `_review` and discards it. No other production path consumes it.
 
-Example: `Eris pouts ⌘` returns `["⌘"]` for review, but the character remains
+Example: `Teva pouts ⌘` returns `["⌘"]` for review, but the character remains
 in TTS text and no warning or review record is surfaced.
 
 Recommended fix: propagate review characters to a preflight/reporting layer
@@ -276,7 +276,7 @@ monologue must remain third-person, and the monologue must remain dialogue.
 
 File: `app/build_scoring_sheet.py:106`
 
-Speaker values are compared raw. `RUDI` and `rudi ` are marked as different,
+Speaker values are compared raw. `ZAVI` and `zavi ` are marked as different,
 although the accuracy scorer already treats case and surrounding whitespace as
 irrelevant.
 

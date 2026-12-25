@@ -7,7 +7,7 @@ NAME="silky_baritone_30s_m"
 ROOT="$REPO/ab_test_runtime/retrain_honest/$NAME"
 WORK="$REPO/ab_test_runtime/second_english_eval/$NAME"
 BUILD="$WORK/build.json"
-OUT="$REPO/ab_test_runtime/experiments/second_english__${NAME}_generate.json"
+OUT="$REPO/ab_test_runtime/local_only/experiments/second_english__${NAME}_generate.json"
 SCORE="$REPO/ab_test_runtime/experiments/prosody_second_english__${NAME}.json"
 
 mkdir -p "$WORK" "$(dirname "$OUT")"

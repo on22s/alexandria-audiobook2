@@ -1,47 +1,7 @@
-"""Does attributing a whole exchange at once beat attributing each line alone -
-and if it does, is it the ORDER that helps or just seeing the lines together?
+"""Compare independent lines with chronological and shuffled exchanges.
 
-Where this comes from. Blind adjudication of the rows every model fails found
-twenty cases of unmarked alternating dialogue where the models do not guess
-randomly, they converge on the WRONG TURN: all nine runs answered MOGUZO where
-the answer was RANTA. 64% of seriesb03's gold lines abut another spoken segment
-with no narration between them. Production attributes batches of 25 entries
-independently and never sees its own decisions.
-
-The obvious fix - hand the model the previous speaker - was tested and did
-nothing. `committed_history` moved accuracy by exactly zero rows with the TRUE
-previous speaker supplied free (63.5% none, 63.5% oracle). That result is what
-makes this experiment worth running rather than redundant: sequential state was
-not the missing ingredient, so if turn-taking structure is usable at all it has
-to be used jointly - assigning a whole exchange as one interdependent set,
-where "these two alternate" can constrain both ends at once.
-
-THE CONTROL IS THE POINT. A joint arm that beats independent decoding proves
-almost nothing on its own, because it changes two things simultaneously: the
-model sees more text at once, AND it sees the lines in order. The shuffled arm
-holds the first constant and destroys the second - identical lines, identical
-scene, identical prompt shape, presented in a fixed-seed random order and
-mapped back by explicit line ids.
-
-Readings, fixed before running:
-
-  chrono > independent AND chrono > shuffled   order carries usable signal;
-                                               sequential/joint decoding is the
-                                               fix and the alternation pattern
-                                               is exploitable
-  chrono ~ shuffled, both > independent        co-presentation helps, ORDER does
-                                               not; ship joint decoding but drop
-                                               the turn-taking story entirely
-  both ~ independent                           co-presentation adds nothing;
-                                               the alternating-error pattern is
-                                               a symptom, not a lever - retire
-                                               this line of attack
-  shuffled > chrono                            suspect the id mapping before
-                                               believing it
-
-Scoring is restricted to gold lines, but the model attributes every line in the
-scene: a joint decision that only had to cover the scored lines would not be
-the joint decision production would make.
+Shuffling preserves the extra context but breaks turn order. Map responses
+back to line IDs and score only lines with known speakers.
 """
 import collections
 import json, os, random, re, sys, time
@@ -187,9 +147,9 @@ def ask_scene(scene, order):
                 m = re.match(r"\s*(\d+)\s*[:.\-]\s*(.+?)\s*$", line)
                 if not m:
                     continue
-                # The 70B answers "1: **33**: RUDI" - its own sequence number,
+                # The 70B answers "1: **33**: ZAVI" - its own sequence number,
                 # then the id it was given, then the name. Taking the first
-                # capture as the name yielded "**33**: RUDI", which scored
+                # capture as the name yielded "**33**: ZAVI", which scored
                 # wrong while looking answered: 9.4% accuracy that passed the
                 # unanswered guard. The name is whatever follows the LAST
                 # separator, with markdown stripped.
@@ -315,13 +275,8 @@ answers = {arm: {r["id"]: r["correct"] for r in record.rows if r["arm"] == arm}
            for arm in by_arm}
 
 
-# Same guard the width gate carries: an arm that answered almost nothing is an
-# environment or parsing failure, not a null result, and must not be written as
-# though it were one. The 70B joint run reached 0.0% and validated without it.
-# Two guards, because the first one was not enough. "Unanswered" caught the
-# arm that returned nothing; it did not catch the arm that returned
-# "**33**: RUDI" for every row - answered, parsed, and scored 9.4%. An answer
-# that is not a roster name is a parse failure wearing a result's clothes.
+# Check empty answers and nonempty parser errors separately. A stray
+# sequence number can make an answer look complete but miss the roster.
 _ROSTER = {r.upper() for r in roster} | {"UNKNOWN"}
 for _arm, (_hit, _n) in by_arm.items():
     _rows = [r for r in record.rows if r["arm"] == _arm]

@@ -203,14 +203,21 @@ def main():
         REPO, "ab_test_runtime", "lexicon_scan", "checkpoint.json"))
     ap.add_argument("--candidates", default=os.path.join(
         REPO, "ab_test_runtime", "experiments", "lexicon_corpus_candidates.json"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "lexicon_attributed.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path, require_private_json,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/lexicon_attributed.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
-    with open(args.checkpoint, encoding="utf-8") as handle:
-        done = json.load(handle).get("done", {})
-    with open(args.candidates, encoding="utf-8") as handle:
-        candidates = json.load(handle)["candidates"]
+    done = require_private_json(
+        args.checkpoint, required_keys=("done",), label="lexicon scan checkpoint",
+    ).get("done", {})
+    candidates = require_private_json(
+        args.candidates, require_list_key="candidates",
+        label="lexicon corpus candidates",
+    )["candidates"]
     wanted = {c["term"] for c in candidates}
 
     # One OPF read per book that actually contributed terms.

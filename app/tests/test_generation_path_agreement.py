@@ -81,7 +81,7 @@ class ReplacementPolicyAgreementTest(unittest.TestCase):
 class DuplicateBlockAgreementTest(unittest.TestCase):
     """Every caller must treat a source-repeated block as faithful."""
 
-    TITLE = "seriesb of Fantasy and Ash: Volume 3"
+    TITLE = "The Lantern Harbour Tales: Volume 3"
 
     def _texts_and_source(self):
         texts = [self.TITLE.casefold()] * 4

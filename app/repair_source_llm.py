@@ -5,8 +5,8 @@ setcx18 from context alone and stops, because what is left genuinely cannot be
 settled by pattern:
 
     coup d??tat        an apostrophe and an e-acute
-    the dust away?     an ellipsis, or a dash
-    the knights? view  a plural possessive, or a closing quote
+    the rope loose?    an ellipsis, or a dash
+    the sailors? view  a plural possessive, or a closing quote
 
 A rule that guessed here would replace a lost character with a confidently
 wrong one, which is worse than leaving it visible. Reading the surrounding
@@ -32,11 +32,11 @@ setcx18 against qwen3-14b, roughly half the accepted answers were wrong on
 inspection:
 
     correct:  "English translation (c) 2019"        -> copyright sign
-              "blew the dust away..."               -> ellipsis
-              "the knights' vision"                 -> possessive apostrophe
-    wrong:    "(c)KAZUMA KAMACHI 2009"              -> answered opening quote
-              "Haimura, Kiyotaka, 1973- illustrator" -> answered copyright sign
-              "giggle, \"Well, what will..."          -> answered apostrophe
+              "shook the rope loose..."             -> ellipsis
+              "the sailors' ledger"                 -> possessive apostrophe
+    wrong:    "(c)TEVA VANTOR 2009"                 -> answered opening quote
+              "Osk, Mirela, 1973- illustrator"       -> answered copyright sign
+              "laugh, \"So, who can..."              -> answered apostrophe
 
 An earlier prompt did worse still, defaulting to an apostrophe nearly
 everywhere. Rewriting it with an explicit decision order raised the number of
