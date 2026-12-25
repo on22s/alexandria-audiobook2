@@ -729,6 +729,33 @@ def _get_visible_label_text(segment, media_type):
         in_svg=bool(segment.get("in_svg")))
 
 
+def _get_decomposed_readings(tree, excluded):
+    return [node for node in tree.iter() if _flow_name(node.tag, excluded) == RUBY_READING_TAG
+            and not {"\u3099", "\u309a"}.isdisjoint("".join(node.itertext()))]
+
+
+def _get_older_ruby_segments(segments, media_type, *, legacy_joined=False):
+    """Return the segments as versions before #4019 read them, or None if nothing differs.
+
+    Those versions spoke the base of a ruby whose kana reading is decomposed.
+    """
+    older, changed = [], False
+    for segment in segments:
+        excluded = (_XHTML_BODY_EXCLUDE if segment.get("in_body")
+                    else _get_excluded_tags(media_type))
+        if _get_decomposed_readings(segment["element"], excluded):
+            # The published tree keeps its text. Any reading that is not kana keeps the base.
+            clone = copy.deepcopy(segment["element"])
+            for reading in _get_decomposed_readings(clone, excluded):
+                reading.text, reading[:] = "-", []
+            segment = {**segment, "text": _visible_text(
+                clone, excluded, skip_titles=bool(segment.get("skip_titles")),
+                in_svg=bool(segment.get("in_svg")), legacy_joined=legacy_joined)}
+            changed = True
+        older.append(segment)
+    return older if changed else None
+
+
 def _truncate_fallback_label(text, limit=80):
     """Cut a fallback excerpt at a word boundary without splitting a combining sequence."""
     if len(text) <= limit:
@@ -4788,6 +4815,20 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         return _describe_hidden_words(read_chapter, recent_chapters, segment_index,
                                       script_entries, chunk, matched_words)
 
+    def get_older_readings(path, mtype, ch_root, ch_segments):
+        """Yield the chapter as older versions read it: tree, segments, legacy_joined."""
+        older = _get_older_ruby_segments(ch_segments, mtype)
+        if older:
+            yield ch_root, older, False
+        excluded_tags = _get_excluded_tags(mtype)
+        if any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS for el in ch_root.iter()):
+            legacy_root, legacy_segments, _ = read_chapter(path, media_type=mtype, legacy_joined=True)
+            if legacy_segments:
+                # A hint counts paragraphs and words as this reading does.
+                recent_chapters[-1] = (path, mtype, True)
+                older = _get_older_ruby_segments(legacy_segments, mtype, legacy_joined=True)
+                yield legacy_root, older or legacy_segments, True
+
     def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
                       start_cursor, start_carry, start_consumed, legacy_joined):
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
@@ -4976,32 +5017,29 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             raise
         except ValueError as primary_error:
             _ensure_not_cancelled(cancel_check)
-            # #3702: a script saved by an older version may lack spaces at
-            # newly separated block/option boundaries. Retry that exact old
-            # boundary rule for this chapter only; every other mismatch still
-            # refuses.
-            excluded_tags = _get_excluded_tags(mtype)
-            if not any(_flow_name(el.tag, excluded_tags) in _LEGACY_JOINED_TAGS
-                       for el in root.iter()):
-                raise
-            legacy_root, legacy_segments, _ = read_chapter(
-                spine_item["path"], media_type=mtype, legacy_joined=True)
-            if not legacy_segments:
-                raise
-            # A hint counts paragraphs and words as this reading does.
-            recent_chapters[-1] = (spine_item["path"], mtype, True)
-            try:
-                synced = _sync_chapter(
-                    spine_item["path"], mtype, legacy_root, legacy_segments,
-                    start_cursor=cursor, start_carry=carry,
-                    start_consumed=consumed_normalizations, legacy_joined=True)
-            except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
-                    UnsafeEpubMember, EpubResourceError):
-                raise
-            except ValueError as legacy_error:
-                _ensure_not_cancelled(cancel_check)
-                raise _get_clearer_refusal(primary_error, legacy_error) from None
-            root, segments = legacy_root, legacy_segments
+            # A script saved by an older version may speak the base of a ruby
+            # with a decomposed kana reading (#4019), or lack spaces at newly
+            # separated block/option boundaries (#3702). Retry those exact old
+            # rules for this chapter only; every other mismatch still refuses.
+            refusal = primary_error
+            for old_root, old_segments, legacy_joined in get_older_readings(
+                    spine_item["path"], mtype, root, segments):
+                try:
+                    synced = _sync_chapter(
+                        spine_item["path"], mtype, old_root, old_segments,
+                        start_cursor=cursor, start_carry=carry,
+                        start_consumed=consumed_normalizations, legacy_joined=legacy_joined)
+                except (_ExportCancelledError, EpubMarkupRefusal, EpubXmlEncodingError,
+                        UnsafeEpubMember, EpubResourceError):
+                    raise
+                except ValueError as legacy_error:
+                    _ensure_not_cancelled(cancel_check)
+                    refusal = _get_clearer_refusal(refusal, legacy_error)
+                else:
+                    root, segments = old_root, old_segments
+                    break
+            else:
+                raise refusal from None
         mapping, cursor, carry, consumed_normalizations, existing_ids = synced
         if not mapping:
             continue

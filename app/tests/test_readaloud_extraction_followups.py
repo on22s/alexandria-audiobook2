@@ -14,6 +14,7 @@ import unicodedata
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
+from unittest import mock
 
 from hypothesis import example, given, strategies as st
 
@@ -215,6 +216,35 @@ class RubyTests(unittest.TestCase):
         _build(epub, qwen=False)
         clips = _clips(_build(epub, qwen=True), "ch0")
         self.assertEqual(3, len(clips), clips)
+
+    def test_script_saved_before_nfd_readings_still_exports(self):
+        # Before #4019 a decomposed reading was dropped, so an older script speaks the base.
+        ruby = "<ruby>漢<rt>か\u3099ん</rt>字<rt>じ</rt></ruby>"
+        for extra, older_words in (("", ""), ("<center>one</center><center>two</center>", "onetwo")):
+            body = f"<h1>第一章</h1><p>{ruby}を読んだ。</p>{extra}<p>次の行。</p>"
+            epub = _epub([body], toc_label="第一章", lang="ja")
+            for older, exports in (("漢じを読んだ。", True), ("漢字を読んだ。", False), ("感じを読んだ。", False)):
+                lines = [line for line in ("第一章", older, older_words, "次の行。") if line]
+                chunks = project.group_into_chunks(
+                    [{"speaker": "NARRATOR", "text": line, "instruct": ""} for line in lines])
+                for qwen in (False, True):
+                    with self.subTest(older=older, extra=extra, qwen=qwen), \
+                            mock.patch(f"{__name__}._script", return_value=("", chunks)):
+                        if exports:
+                            with zipfile.ZipFile(io.BytesIO(_build(epub, qwen=qwen))) as archive:
+                                published = archive.read("OEBPS/ch0.xhtml").decode()
+                            self.assertIn("か\u3099ん", published)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "No unambiguous synchronization"):
+                                _build(epub, qwen=qwen)
+
+    def test_only_the_reading_is_normalized(self):
+        # A name's variant character and a base in NFD stay as the book has them.
+        for base in ("\ufa19", "か\u3099"):
+            self.assertEqual(base * 2, get_ruby_spoken_text([(base, "gloss"), (base, None)]))
+        # NFKC would split these four accepted kana signs into other characters.
+        for reading in "゛゜ゟヿ":
+            self.assertEqual("が" + reading, get_ruby_spoken_text([("漢", "か\u3099" + reading)]))
 
 
 _KANA_ALPHABET = "".join(
