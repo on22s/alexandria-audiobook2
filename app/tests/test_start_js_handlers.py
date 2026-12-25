@@ -153,6 +153,7 @@ const descriptor = require(resolved);
 const steps = descriptor.run;
 const event = JSON.parse(process.argv[2]);
 const seedLocal = JSON.parse(process.argv[3]);
+const nullShellInput = JSON.parse(process.argv[4] || 'false');
 
 const port = 51842;
 const local = { ...seedLocal };
@@ -176,11 +177,7 @@ function render(value) {
 function evalWhen(whenExpr) {
   if (!whenExpr) return true;
   if (typeof whenExpr === 'string' && whenExpr.startsWith('{{') && whenExpr.endsWith('}}')) {
-    try {
-      return Boolean(eval(whenExpr.slice(2, -2)));
-    } catch {
-      return false;
-    }
+    return Boolean(eval(whenExpr.slice(2, -2)));
   }
   return Boolean(whenExpr);
 }
@@ -206,7 +203,7 @@ for (const step of steps) {
     }
     input = null;
   } else if (step.method === 'shell.run') {
-    input = { id: 1, response: '', stdout: '', event: event ?? undefined };
+    input = nullShellInput ? null : { id: 1, response: '', stdout: '', event: event ?? undefined };
   } else if (step.method === 'script.return') {
     input = step.params;
     // Pinokio stops only when the returned object carries a truthy error.
@@ -318,7 +315,7 @@ class StartJsHandlersTests(unittest.TestCase):
     def evaluate_chunks(self, *chunks: str) -> dict[str, object]:
         return self._evaluator.evaluate(self.start_js_path(), chunks, mode='chunks')
 
-    def run_steps(self, event, seed_local=None) -> dict[str, object]:
+    def run_steps(self, event, seed_local=None, *, null_shell_input=False) -> dict[str, object]:
         result = subprocess.run(
             [
                 'node',
@@ -327,6 +324,7 @@ class StartJsHandlersTests(unittest.TestCase):
                 self.start_js_path(),
                 json.dumps(event),
                 json.dumps(seed_local or {}),
+                json.dumps(null_shell_input),
             ],
             capture_output=True,
             text=True,
@@ -352,6 +350,11 @@ class StartJsHandlersTests(unittest.TestCase):
                 'multi_sgr_ipv6',
                 'INFO:     Uvicorn running on \x1b[0m\x1b[32;1mhttp://[::1]:51842\x1b[0m\n',
                 'http://[::1]:51842',
+            ),
+            (
+                'colon_sgr_ipv4',
+                'INFO:     Uvicorn running on \x1b[38:2::0:255:0mhttp://127.0.0.1:51842\x1b[0m\n',
+                'http://127.0.0.1:51842',
             ),
             (
                 'trailing_ansi_no_space',
@@ -399,6 +402,7 @@ class StartJsHandlersTests(unittest.TestCase):
             ('ipv4_loopback', 'INFO:     Uvicorn running on http://127.0.0.1:4200 (Press CTRL+C to quit)\n', 'http://127.0.0.1:4200'),
             ('localhost', 'INFO:     Uvicorn running on http://localhost:51842 (Press CTRL+C to quit)\n', 'http://localhost:51842'),
             ('ipv6_loopback', 'INFO:     Uvicorn running on http://[::1]:51842 (Press CTRL+C to quit)\n', 'http://[::1]:51842'),
+            ('ipv6_uppercase', 'INFO:     Uvicorn running on http://[2001:DB8::1]:51842 (Press CTRL+C to quit)\n', 'http://[2001:DB8::1]:51842'),
             ('ipv4_wildcard', 'INFO:     Uvicorn running on http://0.0.0.0:4200 (Press CTRL+C to quit)\n', 'http://0.0.0.0:4200'),
             ('ipv4_mapped_ipv6', 'INFO:     Uvicorn running on http://[::ffff:127.0.0.1]:4200\n', 'http://[::ffff:127.0.0.1]:4200'),
             ('hostname_hyphen', 'INFO:     Uvicorn running on http://my-host.local:8080\r\n', 'http://my-host.local:8080'),
@@ -436,6 +440,7 @@ class StartJsHandlersTests(unittest.TestCase):
             ('tab_error', '  File "app.py", line 4\n    x = 1\nTabError: inconsistent use of tabs and spaces in indentation\n'),
             ('winerror_10048', 'ERROR:    [WinError 10048] Only one usage of each socket address (protocol/network address/port) is normally permitted\n'),
             ('winerror_10013_bare', '[WinError 10013] An attempt was made to access a socket in a way forbidden by its access permissions\n'),
+            ('winerror_10049_bare', '[WinError 10049] The requested address is not valid in its context\n'),
             ('errno_13_bind', "ERROR:    [Errno 13] error while attempting to bind on address ('127.0.0.1', 80): permission denied\n"),
             ('errno_2_standalone', "python: can't open file 'app.py': [Errno 2] No such file or directory\n"),
             ('errno_13_standalone', '[Errno 13] Permission denied\n'),
@@ -443,8 +448,15 @@ class StartJsHandlersTests(unittest.TestCase):
             ('address_in_use_lowercase', 'bind failed: address already in use\n'),
             ('bind_without_errno', "ERROR:    error while attempting to bind on address ('127.0.0.1', 4200)\n"),
             ('bash_command_not_found', 'bash: line 1: python: command not found\n'),
+            ('bash_python314_not_found', 'bash: line 1: python3.14: command not found\n'),
             ('zsh_command_not_found', 'zsh:1: command not found: python\n'),
             ('sh_python_not_found', 'sh: 1: python: not found\n'),
+            ('venv_python_no_such_file', 'app/env/bin/python: No such file or directory\n'),
+            ('bash_venv_python_no_such_file', 'bash: app/env/bin/python: No such file or directory\n'),
+            ('env_python_no_such_file', "/usr/bin/env: 'python': No such file or directory\n"),
+            ('zsh_venv_python_no_such_file', 'zsh: no such file or directory: app/env/bin/python\n'),
+            ('zsh_venv_python_permission_denied', 'zsh: permission denied: app/env/bin/python\n'),
+            ('bash_venv_python_permission_denied', 'bash: app/env/bin/python: Permission denied\n'),
             ('windows_cmd_not_recognized', "'python' is not recognized as an internal or external command,\noperable program or batch file.\n"),
             ('windows_cmd_double_quoted', '"python.exe" is not recognized as an internal or external command,\n'),
             ('powershell_not_recognized', "python : The term 'python' is not recognized as the name of a cmdlet, function, script file, or operable program.\n"),
@@ -470,8 +482,17 @@ class StartJsHandlersTests(unittest.TestCase):
             'INFO:     errno_count=0\n',
             'INFO:     WinError_helper=ok\n',
             'INFO:     SyntaxErrorHelper loaded\n',
+            'INFO:     IndentationErrorHelper loaded\n',
+            'INFO:     TabErrorHelper loaded\n',
+            'INFO:     [WinError 100480] custom label\n',
+            'INFO:     [Errno 13a] custom label\n',
+            'WARNING:  Preserving state; startup step book_recovery was skipped: [WinError 32] file in use\n',
+            'WARNING:  Preserving state; startup step book_recovery was skipped: [WinError 5] access denied\n',
             'bash: conda: command not found\n',
+            'bash: conda: No such file or directory\n',
             'zsh:1: command not found: conda\n',
+            'zsh:1: command not found: python-dotenv\n',
+            'zsh:1: command not found: python3-config\n',
             "'conda' is not recognized as an internal or external command,\n",
             'WARNING:  no errors during startup\n',
             'Auth: HTTP Basic Auth enabled (ALEXANDRIA_AUTH_PASSWORD is set)\n',
@@ -508,6 +529,12 @@ class StartJsHandlersTests(unittest.TestCase):
         self.assertIn('script.return', crashed['ran'])
         self.assertIsNotNone(crashed['stoppedWithError'])
         self.assertNotEqual('', str(crashed['stoppedWithError']).strip())
+
+        null_input = self.run_steps(None, null_shell_input=True)
+        self.assertNotIn('url', null_input['local'])
+        self.assertEqual([], null_input['setUrlCalls'])
+        self.assertIn('script.return', null_input['ran'])
+        self.assertIsNotNone(null_input['stoppedWithError'])
 
         empty_capture = self.run_steps(['Uvicorn running on ', ''])
         self.assertNotIn('url', empty_capture['local'])

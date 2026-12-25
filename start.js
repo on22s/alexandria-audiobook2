@@ -25,12 +25,12 @@ module.exports = {
           // Capture the serving announcement after Uvicorn has bound the app.
           // Leading SGR codes are skipped; trailing whitespace or ESC proves
           // the port is complete and keeps ANSI codes out of local.url.
-          event: "/Uvicorn running on (?:\\x1b\\[[0-9;]*m)*(http:\\/\\/(?:\\[[0-9A-Fa-f:.]+\\]|[0-9A-Za-z.-]+):[0-9]+)(?:\\s|\\x1b)/",
+          event: "/Uvicorn running on (?:\\x1b\\[[0-9;:]*m)*(http:\\/\\/(?:\\[[0-9A-Fa-f:.]+\\]|[0-9A-Za-z.-]+):[0-9]+)(?:\\s|\\x1b)/",
           done: true
         }, {
           // Stop visibly instead of leaving "Starting" waiting for a URL
           // after a Python/import/syntax/bind/startup failure.
-          event: "/(ModuleNotFoundError|ImportError|SyntaxError\\b|IndentationError\\b|TabError\\b|WinError \\d+\\b|Errno \\d+\\b|Address already in use|error while attempting to bind|Application startup failed|Fatal Python error|python(?:\\.exe|\\d[\\d.]*)?:\\s*(?:command )?not found|command not found:\\s*python(?:\\.exe|\\d[\\d.]*)?\\b|['\\x22]?python(?:\\.exe|\\d[\\d.]*)?['\\x22]?\\s+is not recognized as (?:an internal or external command|the name of a cmdlet)|Traceback \\(most recent call last\\):)/i",
+          event: "/(ModuleNotFoundError|ImportError|SyntaxError\\b|IndentationError\\b|TabError\\b|WinError (?:10013|10048|10049)\\b|Errno \\d+\\b|Address already in use|error while attempting to bind|Application startup failed|Fatal Python error|['\\x22]?python(?:\\.exe|\\d[\\d.]*)?['\\x22]?:\\s*(?:(?:command )?not found|no such file or directory|permission denied)|(?:command not found|no such file or directory|permission denied):\\s*(?:[^\\s:]*[\\\\/])?python(?:\\.exe|\\d[\\d.]*)?(?![0-9._-])|['\\x22]?python(?:\\.exe|\\d[\\d.]*)?['\\x22]?\\s+is not recognized as (?:an internal or external command|the name of a cmdlet)|Traceback \\(most recent call last\\):)/i",
           break: true
         }]
       }
