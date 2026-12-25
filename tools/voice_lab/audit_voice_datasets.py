@@ -18,11 +18,14 @@ APP_DIR = Path(__file__).resolve().parents[2] / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 from utils import atomic_json_write
+from archive_utils import read_zip_member_bounded
 from audio_validation import validate_finite_audio_values
 from voice_dataset_merge import get_decoded_pcm_hash, get_file_fingerprint
 
 
 REPORT_VERSION = 2
+# Cap expanded per-clip WAV reads (matches app/audio_take_history.MAX_AUDIO_BYTES).
+MAX_WAV_MEMBER_BYTES = 64 * 1024**2
 THRESHOLDS = {
     "duration_min_seconds": 1.0,
     "duration_max_seconds": 30.0,
@@ -124,7 +127,8 @@ def audit_zip(path: Path, fingerprint: dict) -> dict:
         names = sorted(name for name in archive.namelist() if name.lower().endswith(".wav"))
         for name in names:
             try:
-                metrics, pcm_hash = get_clip_metrics(archive.read(name))
+                wav_bytes = read_zip_member_bounded(archive, name, MAX_WAV_MEMBER_BYTES)
+                metrics, pcm_hash = get_clip_metrics(wav_bytes)
                 clips.append({"path": name, "metrics": metrics, "pcm_sha256": pcm_hash,
                               "warnings": get_clip_warnings(metrics)})
             except Exception as error:
@@ -178,7 +182,7 @@ def main() -> int:
         existing = {}
         try:
             existing = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
             pass
         if not args.overwrite and is_reusable_report(existing, fingerprint):
             report = existing
@@ -186,7 +190,7 @@ def main() -> int:
         else:
             print(f"[{index}/{len(zips)}] AUDIT {path.name}", flush=True)
             report = audit_zip(path, fingerprint)
-            atomic_json_write(report, str(report_path))
+            atomic_json_write(report, str(report_path), allow_nonatomic_fallback=False)
         reports.append(report)
     summary = build_summary(reports)
     atomic_json_write(summary, str(output / "summary.json"), allow_nonatomic_fallback=False)
