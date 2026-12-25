@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 import tests.hypothesis_profile  # noqa: F401 - activates deterministic CI profile
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from tests.test_voicelab_pipeline_scripts import voice_profiler
 from voice_manifest import ADAPTER_ID_ALIASES_FILE
@@ -49,7 +49,46 @@ _NON_STRING_DATASET_ID = st.one_of(
 )
 
 
+_EXAMPLE_FEATURES = {
+    "pitch_status": "measured",
+    "mean_f0": 135.0,
+    "std_f0": 18.0,
+    "mean_rms": 0.04,
+    "speaking_rate": 3.5,
+    "mean_centroid": 1900.0,
+    "smoothness": 0.42,
+    "flatness": 0.03,
+}
+
+
 class VoiceProfilerPropertyTests(unittest.TestCase):
+    @example(
+        other_ids=["concurrent_voice"],
+        target_id="v1",
+        renamed_id=None,
+        delete_target=False,
+        extra_field=7,
+        features=_EXAMPLE_FEATURES,
+        profile_text="Warm baritone.",
+    )
+    @example(
+        other_ids=["v2"],
+        target_id="v1",
+        renamed_id="v1_renamed",
+        delete_target=False,
+        extra_field="kept",
+        features=_EXAMPLE_FEATURES,
+        profile_text="Warm baritone.",
+    )
+    @example(
+        other_ids=["v_keep"],
+        target_id="v1",
+        renamed_id=None,
+        delete_target=True,
+        extra_field=None,
+        features=_EXAMPLE_FEATURES,
+        profile_text="Should not resurrect.",
+    )
     @given(
         other_ids=st.lists(_SAFE_ID, min_size=0, max_size=6, unique=True),
         target_id=_SAFE_ID,
@@ -130,6 +169,9 @@ class VoiceProfilerPropertyTests(unittest.TestCase):
                 else:
                     self.assertNotIn("voice_profile", updated_row)
 
+    @example(dataset_id=123)
+    @example(dataset_id=None)
+    @example(dataset_id="narrator_jane_q_public_example_book_b012345678_char1_vol01")
     @given(
         dataset_id=st.one_of(
             _NON_STRING_DATASET_ID,
@@ -152,6 +194,8 @@ class VoiceProfilerPropertyTests(unittest.TestCase):
         self.assertIsNotNone(row)
         self.assertEqual(narrator, row["narrator"])
 
+    @example(depth=100)
+    @example(depth=101)
     @given(depth=st.integers(min_value=2, max_value=140))
     def test_manifest_json_depth_bound_is_exact_at_max_manifest_json_depth(self, depth):
         # Construct [{"nested": [[[...]]]}] with total container nesting depth == `depth`.
@@ -167,6 +211,8 @@ class VoiceProfilerPropertyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "nesting depth"):
                 voice_profiler._loads_safe_json(raw, "manifest")
 
+    @example(bad_key="mean_f0", bad_val=float("nan"))
+    @example(bad_key="mean_rms", bad_val=float("inf"))
     @given(
         bad_key=st.sampled_from([
             "mean_f0", "std_f0", "mean_rms", "speaking_rate", "mean_centroid", "smoothness", "flatness"

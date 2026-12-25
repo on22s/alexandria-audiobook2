@@ -281,28 +281,58 @@ def _is_identified_row(row: dict) -> bool:
     return isinstance(row_id, str) and bool(row_id)
 
 
-def _require_row_checkpoint_recovered(
+def _get_row_adapter_family(
     models_dir: str,
-    live_row: dict,
-    alias_map: dict[str, str],
-) -> None:
-    adapter_path = live_row.get("adapter_path")
+    row: dict,
+    models_aliases: dict[str, str],
+) -> tuple[str, dict[str, str], str | None]:
+    """Return (adapter_root, alias_map, adapter_abs) after fencing any external root."""
+    adapter_path = row.get("adapter_path")
     if isinstance(adapter_path, str) and adapter_path.strip():
         adapter_abs = os.path.abspath(adapter_path)
         adapter_parent = os.path.dirname(adapter_abs)
         if os.path.normcase(adapter_parent) != os.path.normcase(models_dir):
             _require_adapter_publication_recovered(adapter_parent)
-        if is_adapter_checkpoint_recovery_pending(adapter_abs):
-            raise ValueError("checkpoint recovery is required before updating manifest")
-        return
+            return adapter_parent, _get_safe_adapter_alias_map(adapter_parent), adapter_abs
+        return models_dir, models_aliases, adapter_abs
+    return models_dir, models_aliases, None
+
+
+def _require_row_checkpoint_recovered(
+    models_dir: str,
+    live_row: dict,
+    alias_map: dict[str, str],
+) -> None:
+    adapter_root, family_aliases, adapter_abs = _get_row_adapter_family(
+        models_dir, live_row, alias_map
+    )
+    candidates = []
+    if adapter_abs is not None:
+        candidates.append(adapter_abs)
+        adapter_name = os.path.basename(adapter_abs)
+        if adapter_name:
+            resolved_name = family_aliases.get(os.path.normcase(adapter_name), adapter_name)
+            try:
+                validate_adapter_name(resolved_name)
+            except ValueError:
+                resolved_name = None
+            if resolved_name is not None:
+                candidates.append(os.path.join(adapter_root, resolved_name))
     if _is_identified_row(live_row):
         row_id = live_row["id"]
-        resolved_id = alias_map.get(os.path.normcase(row_id), row_id)
+        resolved_id = family_aliases.get(os.path.normcase(row_id), row_id)
         try:
             validate_adapter_name(resolved_id)
         except ValueError:
-            return
-        candidate = os.path.join(models_dir, resolved_id)
+            resolved_id = None
+        if resolved_id is not None:
+            candidates.append(os.path.join(adapter_root, resolved_id))
+    seen = set()
+    for candidate in candidates:
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key in seen:
+            continue
+        seen.add(key)
         if is_adapter_checkpoint_recovery_pending(candidate):
             raise ValueError("checkpoint recovery is required before updating manifest")
 
@@ -352,7 +382,17 @@ def _find_matching_manifest_index(
             return match_idx
 
         if len(by_history) == 1:
-            return by_history[0]
+            match_idx = by_history[0]
+            matched_row = live_manifest[match_idx]
+            if _is_identified_row(matched_row):
+                matched_key = os.path.normcase(matched_row["id"])
+                same_current = [
+                    idx for idx, row in enumerate(live_manifest)
+                    if _is_identified_row(row) and os.path.normcase(row["id"]) == matched_key
+                ]
+                if len(same_current) > 1:
+                    raise ValueError("duplicate adapter ID in manifest")
+            return match_idx
         if len(by_history) > 1:
             raise ValueError("ambiguous historical adapter ID in manifest")
         return None
@@ -417,18 +457,18 @@ def _resolve_matching_manifest_index(
     target_entry: dict,
     alias_map: dict[str, str],
 ) -> int | None:
-    match_index = _find_matching_manifest_index(live_manifest, target_entry, alias_map)
-    if match_index is not None:
-        return match_index
-    adapter_path = target_entry.get("adapter_path")
-    if isinstance(adapter_path, str) and adapter_path.strip():
-        adapter_parent = os.path.dirname(os.path.abspath(adapter_path))
-        if os.path.normcase(adapter_parent) != os.path.normcase(models_dir):
-            _require_adapter_publication_recovered(adapter_parent)
-            external_aliases = _get_safe_adapter_alias_map(adapter_parent)
-            if external_aliases:
-                return _find_matching_manifest_index(live_manifest, target_entry, external_aliases)
-    return None
+    adapter_root, family_aliases, _ = _get_row_adapter_family(
+        models_dir, target_entry, alias_map
+    )
+    if os.path.normcase(adapter_root) == os.path.normcase(models_dir):
+        return _find_matching_manifest_index(live_manifest, target_entry, alias_map)
+    effective_aliases = dict(alias_map)
+    for old_key, new_id in family_aliases.items():
+        existing = effective_aliases.get(old_key)
+        if existing is not None and os.path.normcase(existing) != os.path.normcase(new_id):
+            raise ValueError("ambiguous historical adapter ID in manifest")
+        effective_aliases[old_key] = new_id
+    return _find_matching_manifest_index(live_manifest, target_entry, effective_aliases)
 
 
 def _get_live_target_entry(

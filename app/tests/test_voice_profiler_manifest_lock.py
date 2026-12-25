@@ -884,6 +884,18 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                     )
             self.assertEqual(casefold_dup, path.read_text(encoding="utf-8"))
 
+            # by_history fallback without alias file still rejects duplicate current ID.
+            hist_dup = json.dumps([
+                {"id": "v2", "previous_ids": ["v1"]},
+                {"id": "v2"},
+            ])
+            path.write_text(hist_dup, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate adapter ID"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path), {"id": "v1"}, EXPECTED_ROUNDED_FEATURES, "Profile"
+                )
+            self.assertEqual(hist_dup, path.read_text(encoding="utf-8"))
+
             path.write_text(json.dumps([{"id": "Foo"}]), encoding="utf-8")
             with patch.object(voice_profiler.os.path, "normcase", side_effect=lambda s: s.lower()):
                 self.assertTrue(
@@ -934,10 +946,111 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                     {**EXPECTED_ROUNDED_FEATURES, "pitch_status": "bad\ud800"},
                     "Profile",
                 )
+            with self.assertRaisesRegex(ValueError, "valid Unicode string"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(path),
+                    {"id": "v1"},
+                    {**EXPECTED_ROUNDED_FEATURES, "k\ud800": 1.0},
+                    "Profile",
+                )
             with self.assertRaisesRegex(ValueError, "finite number"):
                 voice_profiler.apply_profile_manifest_update(
                     str(path), {"id": "v1"}, {**EXPECTED_ROUNDED_FEATURES, "mean_f0": 10**400}, "Profile"
                 )
+
+    def test_renamed_adapter_path_checkpoint_swap_and_external_split_alias_are_fenced(self):
+        # Real batch_train_lora + name_voices rename leaves adapter_path at the pre-rename dir.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_test_adapter(root / "narrator_a_1700000000")
+            manifest_path = root / "manifest.json"
+            orig_row = {
+                "id": "narrator_a_1700000000",
+                "name": "narrator_a",
+                "dataset_id": "narrator_a",
+                "zip_source": "a.zip",
+                "adapter_path": str((root / "narrator_a_1700000000").resolve()),
+            }
+            manifest_path.write_text(json.dumps([orig_row]), encoding="utf-8")
+            with lock_adapter_naming(str(root), str(manifest_path)):
+                renamed = copy.deepcopy([orig_row])
+                renamed[0]["id"] = "warm_baritone_40s_m"
+                renamed[0]["name"] = "warm_baritone_40s_m"
+                apply_adapter_naming_locked(
+                    str(root),
+                    str(manifest_path),
+                    renamed,
+                    [("narrator_a_1700000000", "warm_baritone_40s_m")],
+                )
+            before_bytes = manifest_path.read_bytes()
+            (root / "warm_baritone_40s_m" / CHECKPOINT_SWAP_JOURNAL).write_text(
+                '{"operation": "promote"}', encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "checkpoint recovery is required"):
+                voice_profiler._get_live_target_entry(str(root), str(manifest_path), orig_row)
+            with self.assertRaisesRegex(ValueError, "checkpoint recovery is required"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(manifest_path), orig_row, EXPECTED_ROUNDED_FEATURES, "Blocked"
+                )
+            self.assertEqual(before_bytes, manifest_path.read_bytes())
+
+        # External adapter_path alias resolves before checking .checkpoint_swap.json and split aliases.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext = root / "ext_models"
+            ext.mkdir()
+            write_test_adapter(ext / "new_ext")
+            (ext / "new_ext" / CHECKPOINT_SWAP_JOURNAL).write_text(
+                '{"operation": "promote"}', encoding="utf-8"
+            )
+            (ext / ADAPTER_ID_ALIASES_FILE).write_text(
+                json.dumps({"version": 1, "aliases": {"old_ext": "new_ext"}}), encoding="utf-8"
+            )
+            manifest_path = root / "manifest.json"
+            row = {"id": "old_ext", "adapter_path": str(ext / "old_ext"), "zip_source": "e.zip"}
+            original = json.dumps([row])
+            manifest_path.write_text(original, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "checkpoint recovery is required"):
+                voice_profiler._get_live_target_entry(str(root), str(manifest_path), row)
+            with self.assertRaisesRegex(ValueError, "checkpoint recovery is required"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(manifest_path), row, EXPECTED_ROUNDED_FEATURES, "Blocked"
+                )
+            self.assertEqual(original, manifest_path.read_text(encoding="utf-8"))
+
+            # Also when row id differs from adapter_path basename, adapter_path alias still fences.
+            labeled_row = {"id": "custom_label", "adapter_path": str(ext / "old_ext"), "zip_source": "e.zip"}
+            manifest_path.write_text(json.dumps([labeled_row]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "checkpoint recovery is required"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(manifest_path), labeled_row, EXPECTED_ROUNDED_FEATURES, "Blocked"
+                )
+
+            # Remove checkpoint swap, add split alias rows in manifest: must fail loudly.
+            (ext / "new_ext" / CHECKPOINT_SWAP_JOURNAL).unlink()
+            split_doc = json.dumps([
+                row,
+                {"id": "new_ext", "adapter_path": str(ext / "new_ext")},
+            ])
+            manifest_path.write_text(split_doc, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous historical adapter ID"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(manifest_path), row, EXPECTED_ROUNDED_FEATURES, "Blocked"
+                )
+            self.assertEqual(split_doc, manifest_path.read_text(encoding="utf-8"))
+
+            # Conflicting root vs external alias targets for the same old ID must fail loudly.
+            (root / ADAPTER_ID_ALIASES_FILE).write_text(
+                json.dumps({"version": 1, "aliases": {"old_ext": "different_root_target"}}),
+                encoding="utf-8",
+            )
+            single_doc = json.dumps([row])
+            manifest_path.write_text(single_doc, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous historical adapter ID"):
+                voice_profiler.apply_profile_manifest_update(
+                    str(manifest_path), row, EXPECTED_ROUNDED_FEATURES, "Blocked"
+                )
+            self.assertEqual(single_doc, manifest_path.read_text(encoding="utf-8"))
 
     def test_external_adapter_pending_journal_blocks_get_live_target_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -949,10 +1062,23 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                 json.dumps({"version": 1, "aliases": {"old_ext": "new_ext"}}), encoding="utf-8"
             )
             manifest_path = root / "manifest.json"
+            for live_id in ("old_ext", "new_ext"):
+                with self.subTest(live_id=live_id):
+                    manifest_path.write_text(
+                        json.dumps([{"id": live_id, "adapter_path": str(ext / live_id)}]),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "recovery is required"):
+                        voice_profiler._get_live_target_entry(
+                            str(root), str(manifest_path), {"id": "old_ext", "adapter_path": str(ext / "old_ext")}
+                        )
+
+            # Even if external alias file is corrupt/symlinked, pending journal is raised first.
             manifest_path.write_text(
-                json.dumps([{"id": "old_ext", "adapter_path": str(ext / "old_ext")}]),
+                json.dumps([{"id": "new_ext", "adapter_path": str(ext / "new_ext")}]),
                 encoding="utf-8",
             )
+            (ext / ADAPTER_ID_ALIASES_FILE).write_text("not-json", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "recovery is required"):
                 voice_profiler._get_live_target_entry(
                     str(root), str(manifest_path), {"id": "old_ext", "adapter_path": str(ext / "old_ext")}
@@ -1000,6 +1126,19 @@ class VoiceProfilerSafeRegularFileJsonTests(unittest.TestCase):
                 rc, _, csv_path, logs = _run_profiler_main(root, rows)
             self.assertEqual(1, rc, logs)
             self.assertIn("recovery is required", logs)
+            self.assertFalse(csv_path.exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [{"id": "v1", "dataset_id": "narrator_one_book", "zip_source": "v1.zip"}]
+            with patch.object(
+                voice_profiler,
+                "atomic_csv_write",
+                side_effect=UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed"),
+            ):
+                rc, _, csv_path, logs = _run_profiler_main(root, rows)
+            self.assertEqual(1, rc, logs)
+            self.assertIn("unable to write profile CSV", logs)
             self.assertFalse(csv_path.exists())
 
     def test_cli_dangling_symlink_and_no_todo_pending_recovery_fail_cleanly(self):
