@@ -271,15 +271,27 @@ class ShortNames(unittest.TestCase):
     def test_the_copy_of_a_long_external_line_fits(self):
         import tts
         names = []
+        real_mkstemp = tempfile.mkstemp
 
-        def copy(source, target):
-            names.append(target)
+        def record_mkstemp(*args, **kwargs):
+            fd, path = real_mkstemp(*args, **kwargs)
+            names.append(Path(path).relative_to(folder).as_posix())
+            os.close(fd)
+            os.remove(path)
             raise OSError('stop here')
+
         # A long line on Windows is rendered in parts, each under its own pending name.
         part = f'.synthesis-render-{"0" * 8}/window-1023.wav.pending.{"0" * 32}'
-        with patch.object(tts.shutil, 'copy', copy), self.assertRaisesRegex(OSError, 'stop here'):
-            tts.TTSEngine._save_external_audio('answer.wav', part)
-        self.assertRegex(names[0][len(part):], r'^\.[0-9a-f]{8}\.tmp$')
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder, 'answer.wav')
+            source.write_bytes(b'RIFF')
+            target = Path(folder, part)
+            target.parent.mkdir(parents=True)
+            with patch.object(tts.tempfile, 'mkstemp', side_effect=record_mkstemp), \
+                    self.assertRaisesRegex(OSError, 'stop here'):
+                tts.TTSEngine._save_external_audio(str(source), str(target))
+        self.assertEqual(1, len(names))
+        self.assertRegex(names[0], r'^\.synthesis-render-0{8}/\.ext-audio\.[^/\\]+\.tmp$')
         self.assertLessEqual(len(names[0]), file_access._LONGEST_DATA_NAME)
 
     def test_the_limit_counts_the_longest_name(self):

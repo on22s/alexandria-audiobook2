@@ -9,7 +9,7 @@ on:
       - 'app/synthesis_recovery_context.py'
       - 'app/synthesis_workspace.py'
       - 'app/chunk_status_journal.py'
-      - 'app/gpu_stats.py'
+      - 'gpu_stats.py'
       - 'app/subprocess_ownership.py'
       - 'app/tests/test_external_tts_*.py'
       - 'app/tests/test_external_single_cleanup.py'

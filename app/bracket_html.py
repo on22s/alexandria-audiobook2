@@ -1,7 +1,7 @@
 """Distinguish literal angle messages from HTML in the surrounding book."""
 import re
 from collections import OrderedDict
-from html.parser import HTMLParser
+from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 
 # WHATWG HTML attribute index (https://html.spec.whatwg.org/multipage/indices.html#attributes-3).
 # Keep older book tags and table-cell nowrap. A tag with no entry beyond
@@ -165,9 +165,72 @@ _PARENTS = {**_OPTIONAL_PARENTS, "input": {"form"},
             "source": {"audio", "video", "picture"}, "track": {"audio", "video"}}
 
 
+_NUMERIC_CHARREF = re.compile(r"&#(?:([xX])([0-9a-fA-F]+)|([0-9]+))")
+_OVERSIZED_NUMERIC_CHARREF = re.compile(r"&#(?:[xX][0-9a-fA-F]{7,}|[0-9]{8,})")
+
+
+def _clamp_numeric_charref(match):
+    hex_prefix, hex_digits, dec_digits = match.groups()
+    if hex_prefix is not None:
+        digits = hex_digits.lstrip("0")
+        if not digits:
+            return "&#x0"
+        if len(digits) > 6:
+            return "&#x110000"
+        return f"&#{hex_prefix}{digits}"
+    digits = dec_digits.lstrip("0")
+    if not digits:
+        return "&#0"
+    if len(digits) > 7:
+        return "&#1114112"
+    return f"&#{digits}"
+
+
 class _TagParser(HTMLParser):
     tag = None
     duplicate = False
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+
+    def parse_starttag(self, i):
+        if "&#" not in self.rawdata:
+            return super().parse_starttag(i)
+        endpos = self.check_for_whole_start_tag(i)
+        if endpos < 0:
+            return endpos
+        rawdata = self.rawdata
+        if not _OVERSIZED_NUMERIC_CHARREF.search(rawdata, i, endpos):
+            return super().parse_starttag(i)
+        match = tagfind_tolerant.match(rawdata, i + 1)
+        if not match:
+            return super().parse_starttag(i)
+        pieces = []
+        cursor = i
+        k = match.end()
+        changed = False
+        while k < endpos:
+            m = attrfind_tolerant.match(rawdata, k)
+            if not m:
+                break
+            attrvalue = m.group(3)
+            if attrvalue and _OVERSIZED_NUMERIC_CHARREF.search(attrvalue):
+                start, stop = m.span(3)
+                pieces.append(rawdata[cursor:start])
+                pieces.append(_NUMERIC_CHARREF.sub(_clamp_numeric_charref, attrvalue))
+                cursor = stop
+                changed = True
+            k = m.end()
+        if not changed:
+            return super().parse_starttag(i)
+        pieces.append(rawdata[cursor:endpos])
+        saved = self.rawdata
+        self.rawdata = "".join(pieces)
+        try:
+            super().parse_starttag(0)
+        finally:
+            self.rawdata = saved
+        return endpos
 
     def handle_starttag(self, tag, attrs):
         if tag not in _TAG_ATTRIBUTES:

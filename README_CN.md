@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492
   - [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server`——上面所有数字都用它产生；支持 `--lora` 加载归属适配器，`--reasoning-budget` 限制推理预算
   - [LM Studio](https://lmstudio.ai/) 或 [Ollama](https://ollama.ai/)
   - 托管 API（测过 DeepSeek v4-pro；任何 OpenAI 风格接口都可以）
-- **GPU**（用于 TTS）：最低 8 GB 显存，推荐 16 GB。每个 TTS 模型约 3.4 GB，其余决定批大小。LLM 需要自己的显存——16 GB 的卡可以*要么*跑一个 9–13 GB 的 GGUF，*要么*渲染音频；应用的 GPU 锁会防止两者相撞，除非你告诉它 LLM 在别处。
+- **GPU**（用于 TTS）：最低 8 GB 显存，推荐 16 GB。每个 Qwen3-TTS 模型以 `bfloat16` 加载后约占 4.2–4.3 GB 显存（在 NVIDIA L4 上实测：PyTorch 已分配 4.18 GB、已预留 4.31 GB、`nvidia-smi` 增加 4,277 MiB；`#1133` 测得权重本身为 4.17–4.20 GB），其余显存决定批大小。LLM 需要自己的显存——16 GB 的卡可以*要么*跑一个 9–13 GB 的 GGUF，*要么*渲染音频；应用的 GPU 锁会防止两者相撞，除非你告诉它 LLM 在别处。
 - **内存**：推荐 16 GB。**磁盘**：环境和 TTS 权重约 20 GB，另加你的 LLM 文件和音频。
 
 ### GPU 兼容性
@@ -128,9 +128,9 @@ Alexandria 不包含 LLM。生成脚本前，下面之一必须在运行并能�
 
 上面的命令用于小规模初试，请把模型路径换成实际下载的文件。8k 不是通用保证：完整提示词、输出和推理都占用上下文。更大的批量、角色表、审阅窗口或自定义提示词可能需要更多空间；见[上下文设置说明（英文）](docs/wiki/Setup-and-Serving.md#choosing-a-context-size)。首次运行可不加载归属适配器；以后使用时必须匹配训练提示词。
 
-### 2. 首次 TTS 生成会下载约 3.5 GB
+### 2. 首次 TTS 生成会下载约 4.5 GB
 
-Qwen3-TTS 权重（每个变体约 3.4 GB：CustomVoice，以及用于克隆/设计/LoRA 的 Base）在第一次渲染时下载。看 Editor 的日志；卡在 0% 的下载是网络问题，不是死机。
+Qwen3-TTS 权重（每个变体磁盘约 4.5 GB，以 `bfloat16` 加载到显存约 4.2–4.3 GB：CustomVoice、用于克隆和 LoRA 的 Base，以及 VoiceDesign）在第一次渲染时下载。看 Editor 的日志；卡在 0% 的下载是网络问题，不是死机。
 
 ### 3. 首批生成有预热
 
@@ -138,7 +138,7 @@ Qwen3-TTS 权重（每个变体约 3.4 GB：CustomVoice，以及用于克隆/设
 
 ### 4. 显存决定你能同时做什么
 
-TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间。脚本生成占着卡时，GPU 锁会拒绝启动音频渲染，*除非*当前 LLM 配置档标记为不在本机 GPU（托管 API 或另一台机器）——那样标注和渲染可以重叠。
+TTS 加载后约占 4.2–4.3 GB 显存（`bfloat16`）加批处理余量；同一张卡上的 LLM 需要自己的空间。脚本生成占着卡时，GPU 锁会拒绝启动音频渲染，*除非*当前 LLM 配置档标记为不在本机 GPU（托管 API 或另一台机器）——那样标注和渲染可以重叠。
 
 ### 5. 出问题时去哪里看
 
@@ -340,7 +340,7 @@ TTS 约 3.4 GB 加批处理余量；同一张卡上的 LLM 需要自己的空间
 | Qwen3-14B Q4_K_M 在 llama.cpp 里完全放进显卡 | 约 32 tok/s |
 | 全部单元测试（CPU，23,000 多项测试） | CI 分 6 个分片运行 |
 
-**批处理设置**：在显存允许的范围内尽量调高并行工作进程，开启子批处理，长书开启编译编解码器（预热 30–60 秒后解码快 3–4 倍）。**自动配置**会按你的显卡选好。
+**批处理设置**：在显存允许的范围内尽量调高并行工作进程，开启子批处理，长书开启编译编解码器（预热 30–60 秒后解码快 3–4 倍）。在 RX 9070 XT（16 GB，ROCm，未编译编解码器）上用 `app/tts_vram_benchmark.py`（40–500 字符混合长度文本块）测得：`bfloat16` 加载后模型本身约占 4.2–4.3 GB，4、8、16 行批次的 `torch.cuda.max_memory_allocated()` 峰值约为 **7.3、9.6、11.8 GB**，**自动配置**据此设定参数。较短样本的峰值更低（例如英文 `README.md` 中 48 行 CustomVoice 吞吐测试在 4、8、16 个工作进程下为 5.9、5.7、6.8 GB，NVIDIA L4 上 4 行批次为 5.08 GB）；PyTorch 预留显存和驱动报告的总用量（`nvidia-smi` / `rocm-smi`）会更高。详见[批量生成](docs/wiki/Batch-Generation-CN.md)。
 
 **ROCm 说明**：应用自己套用 RDNA 专用设置（`device_utils.enable_rocm_optimizations`）；AMD APU 上 TTS 用 fp32；LLM 侧 RDNA4 上 ROCm 比 Vulkan 快约 11%，KV 缓存量化是让 27B 和 TTS 同时挤进 16 GB 的关键。千万不要用 PyPI 的 `llama-cpp-python` 轮子覆盖安装器编译的 HIP 版——那是纯 CPU 版，而且会静默替换。
 

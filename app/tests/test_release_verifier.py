@@ -142,7 +142,10 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn("fetch-depth: 0", workflow)
         self.assertIn("default: ubuntu-24.04", workflow)
         self.assertIn("linux_only:\n        type: boolean\n        default: false", workflow)
-        self.assertIn("windows-owner:\n    if: ${{ !inputs.linux_only }}", workflow)
+        self.assertIn(
+            "windows-owner:\n    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}",
+            workflow,
+        )
         self.assertNotIn('continue-on-error', workflow)
         # unit, derived-files and test all honour the rolling-Ubuntu canary's runner.
         self.assertEqual(3, workflow.count("runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}"))

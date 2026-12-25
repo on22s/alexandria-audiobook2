@@ -235,13 +235,14 @@ def write_json_atomic(data, path):
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
+    digest = hashlib.sha256(os.fsencode(destination.name)).hexdigest()[:12]
     try:
         with tempfile.NamedTemporaryFile('w', encoding='utf-8',
                                          dir=destination.parent,
-                                         prefix=f'.{destination.name}.',
+                                         prefix=f'.{digest}.',
                                          suffix='.tmp', delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False)
+            json.dump(data, stream, ensure_ascii=False, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         temporary.replace(destination)

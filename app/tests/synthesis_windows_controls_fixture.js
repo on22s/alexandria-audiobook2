@@ -15,6 +15,7 @@ const c={document};c.window=c;vm.createContext(c);
 c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));
 c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values));
 c.tSafety=c.tSafety||((key,english,values=Object())=>({primary:c.t(key,english,values),secondary:null}));
+c.describeApiError=c.describeApiError||(error=>error?.message||String(error));
 const core=fs.readFileSync(process.argv[4],'utf8');
 vm.runInContext(core.slice(core.indexOf('function getConfigValidationError('),core.indexOf('function openConfigField(')),c);
 vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),c);

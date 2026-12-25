@@ -15,6 +15,7 @@ permissions:
 jobs:
   deptry:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: app
@@ -47,6 +48,7 @@ jobs:
     needs: deptry
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:
@@ -58,11 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           title='Monthly deptry check failed'
-          body="The scheduled deptry-monthly workflow failed: ${RUN_URL}
-
-          Read the \"Run deptry\" step. Declare each reported package in the right requirements file, or add a reasoned ignore to tools/deptry/deptry.toml.
-
-          The monthly deptry workflow (.github/workflows/deptry-monthly.yml) opened this issue."
+          printf -v body '%s\n\n%s\n\n%s' \
+            "The scheduled deptry-monthly workflow failed: ${RUN_URL}" \
+            'Read the "Run deptry" step. Declare each reported package in the right requirements file, or add a reasoned ignore to tools/deptry/deptry.toml.' \
+            'The monthly deptry workflow (.github/workflows/deptry-monthly.yml) opened this issue.'
           number=$(gh issue list --state open --search "in:title \"${title}\"" --json number,title \
             --jq "map(select(.title == \"${title}\")) | first | .number // empty")
           if [ -n "${number}" ]; then

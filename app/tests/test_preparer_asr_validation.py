@@ -1,7 +1,10 @@
+import io
 import math
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -214,17 +217,19 @@ class WhisperCppTests(unittest.TestCase):
             }],
         }
 
-        def fake_run(command, **_kwargs):
+        def fake_start(command, **_kwargs):
             output_prefix = command[command.index("--output-file") + 1]
             Path(output_prefix + ".json").write_text(json.dumps(payload))
-            return type("Result", (), {
-                "returncode": 0, "stdout": "", "stderr": ""})()
+            return type("FakeProc", (), {
+                "pid": 1, "returncode": 0, "stdout": io.StringIO(""),
+                "stderr": io.StringIO(""), "poll": lambda self: 0,
+                "wait": lambda self, timeout=None: 0})()
 
         with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
                 patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
                 patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer.subprocess, "run",
-                             side_effect=fake_run) as run:
+                patch.object(preparer, "start_owned_subprocess",
+                             side_effect=fake_start) as run:
             words, language = preparer.transcribe_with_whisper_cpp(
                 np.zeros(16000, dtype=np.float32))
 
@@ -237,12 +242,14 @@ class WhisperCppTests(unittest.TestCase):
         self.assertIn("--split-on-word", command)
 
     def test_adapter_reports_cli_failure(self):
-        failed = type("Result", (), {
-            "returncode": 9, "stdout": "", "stderr": "GPU failed"})()
+        failed = type("FakeProc", (), {
+            "pid": 1, "returncode": 9, "stdout": io.StringIO(""),
+            "stderr": io.StringIO("GPU failed"), "poll": lambda self: 9,
+            "wait": lambda self, timeout=None: 9})()
         with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
                 patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
                 patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer.subprocess, "run",
+                patch.object(preparer, "start_owned_subprocess",
                              return_value=failed), \
                 self.assertRaisesRegex(RuntimeError, "GPU failed"):
             preparer.transcribe_with_whisper_cpp(
@@ -266,6 +273,94 @@ class WhisperCppTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-finite"):
             preparer.get_validated_word_segments(
                 [{"word": "bad", "start": 10**400, "end": 10**400 + 1}], 1.0)
+
+
+class WhisperXImportResilienceTests(unittest.TestCase):
+    def _import_preparer_with_fake_whisperx(self, asr_source: str, alignment_source: str = ""):
+        root = Path(__file__).resolve().parent.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_site = Path(tmp)
+            if asr_source is not None:
+                pkg = fake_site / "whisperx"
+                pkg.mkdir()
+                (pkg / "__init__.py").write_text("", encoding="utf-8")
+                (pkg / "asr.py").write_text(asr_source, encoding="utf-8")
+                (pkg / "alignment.py").write_text(alignment_source, encoding="utf-8")
+            probe = (
+                "import io, logging, sys\n"
+                f"sys.path.insert(0, {str(fake_site)!r})\n"
+                f"sys.path.insert(1, {str(root)!r})\n"
+                "buf = io.StringIO()\n"
+                "handler = logging.StreamHandler(buf)\n"
+                "handler.setLevel(logging.WARNING)\n"
+                "logging.getLogger('alexandria').addHandler(handler)\n"
+                "import alexandria_preparer_rocm_compatible as p\n"
+                "print('AVAIL=' + str(p.WHISPERX_AVAILABLE))\n"
+                "print('ASR_NONE=' + str(p.whisperx_asr is None))\n"
+                "print('ALIGN_NONE=' + str(p.whisperx_alignment is None))\n"
+                "print('WARN=' + buf.getvalue().strip())\n"
+            )
+            env = {**os.environ, "PYTHONUTF8": "1"}
+            return subprocess.run(
+                [sys.executable, "-c", probe],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=env, timeout=60, check=False,
+            )
+
+    def test_torchaudio_missing_set_audio_backend_marks_whisperx_unavailable_and_logs(self):
+        """#4014: whisperx failing with AttributeError on torchaudio.set_audio_backend must not abort startup."""
+        result = self._import_preparer_with_fake_whisperx(
+            "raise AttributeError(\"module 'torchaudio' has no attribute 'set_audio_backend'\")\n"
+        )
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertIn("AVAIL=False", result.stdout)
+        self.assertIn("ASR_NONE=True", result.stdout)
+        self.assertIn("ALIGN_NONE=True", result.stdout)
+        self.assertIn("AttributeError", result.stdout + result.stderr)
+        self.assertIn("set_audio_backend", result.stdout + result.stderr)
+
+    def test_alignment_import_runtime_error_marks_whisperx_unavailable_and_logs(self):
+        """#4014: non-ImportError failure in whisperx.alignment must mark WhisperX unavailable and reset whisperx_asr."""
+        result = self._import_preparer_with_fake_whisperx(
+            "OK = True\n",
+            "raise RuntimeError('incompatible pyannote runtime')\n",
+        )
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertIn("AVAIL=False", result.stdout)
+        self.assertIn("ASR_NONE=True", result.stdout)
+        self.assertIn("ALIGN_NONE=True", result.stdout)
+        self.assertIn("RuntimeError", result.stdout + result.stderr)
+        self.assertIn("incompatible pyannote runtime", result.stdout + result.stderr)
+
+    def test_missing_whisperx_stays_quiet_without_warning(self):
+        """#4014: simply uninstalled whisperx stays unavailable without warning noise."""
+        root = Path(__file__).resolve().parent.parent.parent
+        probe = (
+            "import builtins, io, logging, sys\n"
+            f"sys.path.insert(0, {str(root)!r})\n"
+            "real_import = builtins.__import__\n"
+            "def block_whisperx(name, *args, **kwargs):\n"
+            "    if name == 'whisperx' or name.startswith('whisperx.'):\n"
+            "        raise ModuleNotFoundError(\"No module named 'whisperx'\", name='whisperx')\n"
+            "    return real_import(name, *args, **kwargs)\n"
+            "builtins.__import__ = block_whisperx\n"
+            "buf = io.StringIO()\n"
+            "handler = logging.StreamHandler(buf)\n"
+            "handler.setLevel(logging.WARNING)\n"
+            "logging.getLogger('alexandria').addHandler(handler)\n"
+            "import alexandria_preparer_rocm_compatible as p\n"
+            "print('AVAIL=' + str(p.WHISPERX_AVAILABLE))\n"
+            "print('HAS_WHISPERX_WARN=' + str('WhisperX' in buf.getvalue()))\n"
+        )
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=60, check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertIn("AVAIL=False", result.stdout)
+        self.assertIn("HAS_WHISPERX_WARN=False", result.stdout)
 
 
 if __name__ == "__main__":

@@ -122,6 +122,18 @@
       "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
     },
     {
+      "file": "pixel-grove-0e55412/archivist.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/571-16bit.js",
+      "bytes": 4289,
+      "sha256": "c0ef472fe0e0efff2f88dad6115def73c0bce453a4cc1ec8e4ec3b75c9514577"
+    },
+    {
+      "file": "pixel-grove-0e55412/astronaut.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/111-16bit.js",
+      "bytes": 3725,
+      "sha256": "bfe61c9aac24562a0d0b5ca164c5aa2b4182339c99d887bee63f9f79201e4a97"
+    },
+    {
       "file": "pixel-grove-0e55412/audiocassette.png",
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/1541-16bit.js",
       "bytes": 4197,
@@ -134,10 +146,34 @@
       "sha256": "33cf8938daf56f566149d34d9678d9577e4ef7d9695dc27199aa277f7697bee1"
     },
     {
+      "file": "pixel-grove-0e55412/bread.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/871-16bit.js",
+      "bytes": 3219,
+      "sha256": "46e4208f7fd4f5cd28780a5167c5b8bf0b697526dc42ea92986ddc1dbf828fbc"
+    },
+    {
+      "file": "pixel-grove-0e55412/campfire_night_vista.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3501-16bit.js",
+      "bytes": 4579,
+      "sha256": "cd9e04011ba79730821f920f064594271ce85fb7cbe61b0383d2fe46e1882bea"
+    },
+    {
       "file": "pixel-grove-0e55412/cuttrack.png",
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/681-16bit.js",
       "bytes": 9627,
       "sha256": "3aa73afa109912ea88fefc5db43991dec1d084850515e086ee55d9741cbd249a"
+    },
+    {
+      "file": "pixel-grove-0e55412/cyber_city_skyline.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2691-16bit.js",
+      "bytes": 3873,
+      "sha256": "1320c530007adc8b771d01f89879adc0819aa17e63dce3bc5ba7982685e746ef"
+    },
+    {
+      "file": "pixel-grove-0e55412/datarain.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2391-16bit.js",
+      "bytes": 3672,
+      "sha256": "cfb71adc3c2c769323b1a879e8f4b87d3296bade47bb3adb775eb4b99fb66abc"
     },
     {
       "file": "pixel-grove-0e55412/deep_thinking.png",
@@ -150,6 +186,18 @@
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/141-16bit.js",
       "bytes": 6727,
       "sha256": "37f7b4f385050edc604343baa8cfa51ae7d2806c1370023e599c380b89b86076"
+    },
+    {
+      "file": "pixel-grove-0e55412/engawa_veranda.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3081-16bit.js",
+      "bytes": 3537,
+      "sha256": "6d4e27e90e22807293172e41f60cbcaaac25e940e2034aa1f5eecbeba76f841a"
+    },
+    {
+      "file": "pixel-grove-0e55412/fjord_emerald_bay.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3511-16bit.js",
+      "bytes": 3271,
+      "sha256": "464e21e4f0d3fce362172e7b10ff8bf2720b8220237a4636f537b1e6608050de"
     },
     {
       "file": "pixel-grove-0e55412/gramophone.png",
@@ -176,16 +224,52 @@
       "sha256": "a219fa99ca36aae14dc0edf433a5e5a9e3d5d5a22ed072ffadf1787d845cd89b"
     },
     {
+      "file": "pixel-grove-0e55412/neonsign.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2861-16bit.js",
+      "bytes": 4373,
+      "sha256": "406770f5be2027f7062c9d45431d4e74cc987c3a7eada6f062cd506e6bdb624e"
+    },
+    {
+      "file": "pixel-grove-0e55412/owl.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/141-16bit.js",
+      "bytes": 2521,
+      "sha256": "7ed3ef6a7cc7a5a9f0d8999ae31d346b55a35c4e23b80a243d9b514f059baaad"
+    },
+    {
       "file": "pixel-grove-0e55412/questcomplete.png",
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2291-16bit.js",
       "bytes": 2859,
       "sha256": "d1f0176d119aa2b4decf4334315c57c81610bd3e9533f7c0030014261c195891"
     },
     {
+      "file": "pixel-grove-0e55412/rainy_cafe_window.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3511-16bit.js",
+      "bytes": 9094,
+      "sha256": "0808aa1ecbc71510ede51c7f987a0c00931d507f19ab968ec94989e5d9e38f59"
+    },
+    {
       "file": "pixel-grove-0e55412/recordshelf.png",
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2861-16bit.js",
       "bytes": 2905,
       "sha256": "2d2cddd37a0256a657414c26492cdd9faae9c94812ba7461bcd1a838c9cf982e"
+    },
+    {
+      "file": "pixel-grove-0e55412/save.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/1091-16bit.js",
+      "bytes": 2549,
+      "sha256": "37dc3b4bf6c365576f0b0feca2437888f99759892fc0860d2026c5dede218ad2"
+    },
+    {
+      "file": "pixel-grove-0e55412/scallion.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/1121-16bit.js",
+      "bytes": 6251,
+      "sha256": "e37f3c30889a8ef536e6cf7baf1949c9726253d94d06cf56f9179c0f1e25379b"
+    },
+    {
+      "file": "pixel-grove-0e55412/sleeper_train_night.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3511-16bit.js",
+      "bytes": 5045,
+      "sha256": "f9f6789939d78b89e1df4330e166a3d78fb508b7ab964d051d702acfc5e18216"
     },
     {
       "file": "pixel-grove-0e55412/sleepstatus.png",
@@ -222,6 +306,18 @@
       "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3701-16bit.js",
       "bytes": 2844,
       "sha256": "90b4a48e3580062e7cc420806acc2cbe025ff537ea0c3111e2df969aec710ce0"
+    },
+    {
+      "file": "pixel-grove-0e55412/terminal.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/2091-16bit.js",
+      "bytes": 2835,
+      "sha256": "3420bfce76d11f36bd75106a62961dc797b4929382118b902db89ac20f078645"
+    },
+    {
+      "file": "pixel-grove-0e55412/train_window_coast.png",
+      "url": "https://raw.githubusercontent.com/goemon-labs/pixel-grove/0e554122ea54a2168cdf63745cb6fd98db2e1a40/collection/3501-16bit.js",
+      "bytes": 12965,
+      "sha256": "bb7d4bfc568d72dc36b53cfc0e99758b5344adacc963336e27d25679c48a20c8"
     },
     {
       "file": "pixel-grove-0e55412/trophy.png",

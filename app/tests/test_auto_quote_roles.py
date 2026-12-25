@@ -1,6 +1,8 @@
 """Step 1 Auto must admit the source roles it sends to Pass 2 (#2625)."""
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -935,3 +937,67 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads(), calls=calls)))
         self.assertNotIn("segment", calls)
         self.assertEqual(old_rows, worker.load_generation_delta_checkpoint(checkpoint_path)["segmented"])
+
+    def test_pass1_split_closer_requires_matching_pair(self):
+        # #3107: Pass 1 mixed-row splitting must close an open quote only with
+        # its matching PAIRED closer, never an inner closer of another pair.
+        def run_segment_with_draft(text, draft, params=None):
+            def create(**_kwargs):
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(draft, ensure_ascii=False)),
+                    finish_reason="stop")], usage=None)
+
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            with redirect_stdout(io.StringIO()):
+                return worker.segment_chunk(
+                    client, "stub", text, params or LLMGenParams(segmentation="auto"), max_retries=0)
+
+        nested_en = 'He said “«Blue sky» is fine” loudly.'
+        self.assertEqual(
+            [narrator("He said"), spoken("«Blue sky» is fine"), narrator("loudly.")],
+            run_segment_with_draft(nested_en, [narrator(nested_en)]),
+        )
+
+        # Direct Pass 1 repair check on nested Japanese corner brackets before
+        # the independent gate rejects nested corner brackets inside SPOKEN.
+        def run_repair_only(source_text):
+            def capture_repair(*_args, transform_entries, **_kwargs):
+                return transform_entries([narrator(source_text)])["entries"]
+
+            with patch.object(worker, "call_llm_for_entries", side_effect=capture_repair):
+                return worker.segment_chunk(None, "stub", source_text, LLMGenParams(segmentation="auto"))
+
+        for text, expected in (
+            ('彼は「『青い空』を読め」と言った。',
+             [narrator("彼は"), spoken("『青い空』を読め"), narrator("と言った。")]),
+            ('「『青い空』を読め」と言った。',
+             [spoken("『青い空』を読め"), narrator("と言った。")]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, run_repair_only(text))
+
+        # Contrast: when a hint elsewhere in the chunk keeps Auto roles open,
+        # repair leaves a narrator row holding nested quotes intact.
+        hinted = '彼は「出口」を見た。「『青い空』を読め」と言った。'
+        self.assertTrue(worker.analyze_outer_quote_regions(hinted).get("auto_quote_spans"))
+        self.assertEqual([narrator(hinted)], run_repair_only(hinted))
+
+    def test_narrator_row_keeps_quote_marks_when_quoted_must_be_spoken_is_off(self):
+        # #3107 / #3086: with quoted_must_be_spoken off, a NARRATOR row wrapped
+        # in paired quote marks keeps its marks while a SPOKEN row still strips them.
+        def run_segment_with_draft(text, draft, mode):
+            def create(**_kwargs):
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(draft, ensure_ascii=False)),
+                    finish_reason="stop")], usage=None)
+
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            params = LLMGenParams(segmentation=mode, quoted_must_be_spoken=False)
+            with redirect_stdout(io.StringIO()):
+                return worker.segment_chunk(client, "stub", text, params, max_retries=0)
+
+        for mode in ("auto", "llm"):
+            for text in ('“Hello”', '"Hello"', '「Hello」'):
+                with self.subTest(mode=mode, text=text):
+                    self.assertEqual([narrator(text)], run_segment_with_draft(text, [narrator(text)], mode))
+                    self.assertEqual([spoken("Hello")], run_segment_with_draft(text, [spoken(text)], mode))

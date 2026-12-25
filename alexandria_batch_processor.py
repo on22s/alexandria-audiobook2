@@ -17,7 +17,20 @@ import threading
 import math
 import tempfile
 import hashlib
+import lzma
 import zipfile
+import zlib
+
+# AFTER-PY310: import compression.zstd directly (3.14)
+if sys.version_info >= (3, 14):
+    from compression.zstd import ZstdError as _ZSTD_ERROR
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, _ZSTD_ERROR
+    )
+else:
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError
+    )
 from datetime import datetime
 from pathlib import Path
 
@@ -363,6 +376,24 @@ def is_complete_dataset_zip(path):
         return False
 
 
+METADATA_CHECK_CHUNK_BYTES = 4096
+METADATA_CHECK_MAX_BYTES = 64 * 1024
+
+
+def _has_non_empty_metadata(archive):
+    """Stream metadata.jsonl in small chunks and stop at the first non-whitespace byte."""
+    remaining = METADATA_CHECK_MAX_BYTES
+    with archive.open("metadata.jsonl") as stream:
+        while remaining > 0:
+            chunk = stream.read(min(METADATA_CHECK_CHUNK_BYTES, remaining))
+            if not chunk:
+                return False
+            if chunk.strip():
+                return True
+            remaining -= len(chunk)
+    return False
+
+
 def _is_complete_dataset_zip_locked(path):
     try:
         if not os.path.isfile(path) or os.path.getsize(path) == 0:
@@ -373,8 +404,8 @@ def _is_complete_dataset_zip_locked(path):
                     name.startswith(("train/", "val/")) and name.endswith(".wav")
                     for name in names):
                 return False
-            return archive.testzip() is None and bool(archive.read("metadata.jsonl").strip())
-    except (OSError, zipfile.BadZipFile, RuntimeError):
+            return _has_non_empty_metadata(archive) and archive.testzip() is None
+    except _CORRUPT_ZIP_ERRORS:
         return False
 
 

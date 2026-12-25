@@ -373,12 +373,12 @@ class ReadalongR2DownloadTests(_FixtureMixin, unittest.TestCase):
                 app = FastAPI()
                 app.include_router(editor.router)
                 endpoint = "/api/readaloud_epub" if epub else "/api/readalong/sidecar"
-                read_bytes = Path.read_bytes
+                real_open = os.open
 
-                def deny_config(path):
-                    if path == config_path:
+                def deny_config(path, *args, _target=config_path, _real_open=real_open, **kwargs):
+                    if os.fspath(path) == os.fspath(_target):
                         raise PermissionError("Synthetic unreadable config")
-                    return read_bytes(path)
+                    return _real_open(path, *args, **kwargs)
 
                 async def check():
                     async with httpx.AsyncClient(
@@ -386,7 +386,7 @@ class ReadalongR2DownloadTests(_FixtureMixin, unittest.TestCase):
                             base_url="http://fixture") as client:
                         original = await client.get(endpoint)
                         self.assertEqual(200, original.status_code, original.text)
-                        with patch.object(Path, "read_bytes", deny_config):
+                        with patch.object(os, "open", deny_config):
                             refused = await client.get(endpoint)
                         self.assertEqual(409, refused.status_code, refused.text)
                         self.assertIn("settings", refused.json()["detail"].lower())

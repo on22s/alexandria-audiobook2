@@ -605,8 +605,8 @@ class DeliveryTests(unittest.TestCase):
 
     def test_restart_demotes_in_flight_to_unknown(self):
         # Simulate a restart: recovery runs again for a pre-process entry.
-        delivery._recovered = False
-        self.addCleanup(lambda: setattr(delivery, '_recovered', True))
+        with delivery._ledger_lock:
+            delivery._recovered_dirs.discard(delivery._normalize_data_dir(self.data_dir))
         delivery.save_ledger_entry(self.data_dir, {'id': 'x', 'status': 'in_flight',
                                                   'created_at': 1, 'book_token': self.book_token,
                                                   'sha256': 's', 'library_id': 'lib_1',
@@ -615,8 +615,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual('unknown', ledger[0]['status'])
 
     def test_recovery_requires_matching_byte_proof_for_legacy_sent(self):
-        delivery._recovered = False
-        self.addCleanup(lambda: setattr(delivery, '_recovered', True))
+        with delivery._ledger_lock:
+            delivery._recovered_dirs.discard(delivery._normalize_data_dir(self.data_dir))
         base = {'status': 'sent', 'created_at': 1, 'book_token': self.book_token,
                 'sha256': self.sha256, 'library_id': 'lib_1', 'folder_id': 'fol_1',
                 'output_bytes': len(self.payload), 'server': self.base,
@@ -993,8 +993,9 @@ class DeliveryTests(unittest.TestCase):
                  'library_id': 'lib_1', 'folder_id': 'fol_1',
                  'output_bytes': len(self.payload)}
         delivery.save_ledger_entry(self.data_dir, entry)
-        with patch.object(delivery, '_recovered', False):
-            discarded = delivery.discard_unknown_delivery(self.data_dir, entry['id'], True)
+        with delivery._ledger_lock:
+            delivery._recovered_dirs.discard(delivery._normalize_data_dir(self.data_dir))
+        discarded = delivery.discard_unknown_delivery(self.data_dir, entry['id'], True)
         self.assertEqual('failed', discarded['status'])
         self.assertIn('discarded_at', discarded)
         self.assertIn('Interrupted by restart', discarded['error'])
@@ -1137,7 +1138,7 @@ class DeliveryTests(unittest.TestCase):
     # --- ledger safety ----------------------------------------------------------------
 
     def test_live_in_flight_not_demoted_by_poll(self):
-        delivery._recovered = True
+        delivery.demote_interrupted_deliveries(self.data_dir)
         delivery._active_deliveries.add('live-1')
         self.addCleanup(lambda: delivery._active_deliveries.discard('live-1'))
         Path(delivery._ledger_path(self.data_dir)).write_text(json.dumps([{
