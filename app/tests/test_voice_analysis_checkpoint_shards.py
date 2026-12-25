@@ -1,6 +1,7 @@
 """Native checkpoint bytes, interrupted extraction, and compaction recovery."""
 import ast
 from contextlib import redirect_stderr, redirect_stdout
+import errno
 import io
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ from tests.test_voice_analysis_cache import StopAfterSimilarity, SOURCE
 import voice_analysis_cache
 from voice_analysis_cache import (load_voice_analysis_pickle,
     save_voice_analysis_checkpoint, save_voice_analysis_pickle,
-    compact_voice_analysis_checkpoints, _merge_voice_analysis_shards)
+    compact_voice_analysis_checkpoints)
 
 _HYPOTHESIS_SETTINGS = hypothesis_profile.ACTIVE_SETTINGS
 
@@ -340,8 +341,11 @@ def _safe_corrupt_pickle_bytes(draw):
         tail = draw(st.binary(max_size=4))
         return b'\x80\x04}]Ns.' + tail
     if kind == 'overflow_length':
+        # From 2**48 on, no 64-bit system can reserve the memory: MemoryError
+        # below 2**63, OverflowError or UnpicklingError above it.
         opcode = draw(st.sampled_from((b'\x95', b'\x8e', b'\x8d', b'\x96')))
-        return b'\x80\x05' + opcode + b'\xff' * 8 + b'.'
+        length = draw(st.integers(2 ** 48, 2 ** 64 - 1))
+        return b'\x80\x05' + opcode + length.to_bytes(8, 'little') + b'.'
     if kind == 'truncated_pickle':
         sample = draw(st.dictionaries(st.text(min_size=1, max_size=6), st.integers(-50, 50), min_size=1, max_size=3))
         raw = pickle.dumps(sample)
@@ -358,6 +362,9 @@ class VoiceCacheQuarantineAndDurabilityTests(unittest.TestCase):
             ('TypeError', b'\x80\x04}]Ns.'),
             ('OverflowError', b'\x80\x04\x95\xff\xff\xff\xff\xff\xff\xff\xff.'),
             ('OverflowError', b'F1e400\n.'),
+            ('MemoryError', b'\x80\x04\x95' + (2 ** 60).to_bytes(8, 'little') + b'.'),
+            ('MemoryError', b'\x80\x04\x8e' + (2 ** 60).to_bytes(8, 'little') + b'.'),
+            ('ZeroDivisionError', b'coperator\ntruediv\n(K\x01K\x00tR.'),
         ]
         for expected_name, payload in real_payloads:
             with self.subTest(kind='base', expected=expected_name), tempfile.TemporaryDirectory() as tmp:
@@ -401,6 +408,10 @@ class VoiceCacheQuarantineAndDurabilityTests(unittest.TestCase):
             RecursionError('max depth'),
             OverflowError('frame length overflow'),
             struct.error('short buffer'),
+            MemoryError(),
+            RuntimeError('bad array type number'),
+            SystemError('bad call flags'),
+            SyntaxError('bad dtype text'),
         ]
         for exc in exc_cases:
             with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as tmp:
@@ -447,29 +458,6 @@ class VoiceCacheQuarantineAndDurabilityTests(unittest.TestCase):
                 self.assertEqual({'k': 'v'}, load_voice_analysis_pickle(path, {}))
                 self.assertEqual(expected_bytes, path.with_name('cache.pkl.corrupt').read_bytes())
                 self.assertFalse(list(path.with_suffix('.pkl.parts').glob('*.pkl')))
-
-        # Direct call to _merge_voice_analysis_shards with a non-dict base also guards and quarantines.
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, 'cache.pkl')
-            save_voice_analysis_pickle(42, path)
-            save_voice_analysis_checkpoint({'k': 'v'}, path, nested=False)
-            with redirect_stdout(io.StringIO()) as out:
-                merged, consumed = _merge_voice_analysis_shards(path, 42)
-            self.assertEqual({'k': 'v'}, merged)
-            self.assertEqual(1, len(consumed))
-            self.assertFalse(path.exists())
-            self.assertEqual(pickle.dumps(42), path.with_name('cache.pkl.corrupt').read_bytes())
-            self.assertIn('invalid cache cache.pkl: root is not a mapping', out.getvalue())
-
-        # Direct call with a missing base path skips quarantine instead of warning about a nonexistent file.
-        with tempfile.TemporaryDirectory() as tmp:
-            missing_path = Path(tmp, 'missing.pkl')
-            save_voice_analysis_checkpoint({'k': 'v'}, missing_path, nested=False)
-            with redirect_stdout(io.StringIO()) as out:
-                merged, consumed = _merge_voice_analysis_shards(missing_path, 42)
-            self.assertEqual({'k': 'v'}, merged)
-            self.assertEqual(1, len(consumed))
-            self.assertEqual('', out.getvalue())
 
     def test_base_and_unreadable_shard_quarantine_preserve_existing_corrupt_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -631,6 +619,36 @@ class VoiceCacheQuarantineAndDurabilityTests(unittest.TestCase):
                 self.assertEqual({'a': 1, 'b': 2}, load_voice_analysis_pickle(path, {}))
             fake_nt_os.open.assert_not_called()
 
+    def test_stopping_the_program_during_a_read_keeps_the_cache_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'cache.pkl')
+            save_voice_analysis_pickle({'a': 1}, path)
+            with patch('pickle.load', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                load_voice_analysis_pickle(path, {})
+            self.assertEqual({'a': 1}, load_voice_analysis_pickle(path, {}))
+            self.assertEqual([], list(Path(tmp).glob('*.corrupt')))
+
+    def test_mount_without_directory_fsync_still_saves_and_compacts(self):
+        for code in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+            with self.subTest(code=errno.errorcode[code]), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(voice_analysis_cache, 'sync_adapter_directory',
+                              side_effect=OSError(code, 'no directory fsync')):
+                path = Path(tmp, 'cache.pkl')
+                save_voice_analysis_pickle({'a': 1}, path)
+                save_voice_analysis_checkpoint({'b': 2}, path)
+                compact_voice_analysis_checkpoints(path)
+                self.assertEqual({'a': 1, 'b': 2}, load_voice_analysis_pickle(path, {}))
+                self.assertFalse(list(path.with_suffix('.pkl.parts').glob('*.pkl')))
+
+    def test_disk_error_in_directory_sync_keeps_shards_that_compaction_would_delete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'cache.pkl')
+            save_voice_analysis_checkpoint({'b': 2}, path)
+            with patch.object(voice_analysis_cache, 'sync_adapter_directory',
+                              side_effect=OSError(errno.EIO, 'disk error')), self.assertRaises(OSError):
+                compact_voice_analysis_checkpoints(path)
+            self.assertEqual(1, len(list(path.with_suffix('.pkl.parts').glob('*.pkl'))))
+
     def test_valid_cache_and_shards_roundtrip_without_quarantine_or_corrupt_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'cache.pkl')
@@ -690,6 +708,7 @@ class VoiceCacheQuarantineAndDurabilityTests(unittest.TestCase):
     @example(b'\x80\x04}]Ns.', {'k': 'v'}, False)
     @example(b'\x80\x04\x95\xff\xff\xff\xff\xff\xff\xff\xff.', {'k': 'v'}, False)
     @example(b'F1e400\n.', {}, True)
+    @example(b'\x80\x04\x95' + (2 ** 60).to_bytes(8, 'little') + b'.', {'k': 'v'}, True)
     @example(b'not a pickle at all', {}, True)
     def test_property_corrupt_pickle_payloads_quarantine_without_crashing(
         self, corrupt_payload, shard_updates, has_existing_corrupt,
