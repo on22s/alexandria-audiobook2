@@ -140,7 +140,7 @@ class PromotionArtifactTests(unittest.TestCase):
                 self.assertEqual(meta,manifest.read_bytes());self.assertFalse(backups.exists())
 
     def test_staged_validation_refuses_source_mutation_and_copy_failure_before_install(self):
-        real_copy=promotion.shutil.copy2
+        real_copy=promotion._copy_regular_file
         for failure in ('source_mutation','copy'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp,ExitStack() as stack:
                 root=Path(tmp);shipped,source,manifest,backups=self._fixture(root,stack)
@@ -150,7 +150,7 @@ class PromotionArtifactTests(unittest.TestCase):
                         if failure=='copy': raise OSError('fixture staging copy failed')
                         Path(src).write_bytes(b'source changed after initial validation')
                     return real_copy(src,dst,*args,**kwargs)
-                with patch.object(promotion.shutil,'copy2',side_effect=copying),redirect_stdout(io.StringIO()):
+                with patch.object(promotion,'_copy_regular_file',side_effect=copying),redirect_stdout(io.StringIO()):
                     self.assertEqual(1,promotion.promote(['voice'],'raced',False))
                 self.assertEqual(before,{p.relative_to(shipped):p.read_bytes() for p in shipped.rglob('*') if p.is_file()})
                 self.assertEqual(meta,manifest.read_bytes());self.assertFalse(backups.exists())
