@@ -31,9 +31,9 @@ from benchmark_fixtures import _hash_entries, get_normalized_source_chunks
 from benchmark_validation import (validate_persona_speakers, get_benchmark_file_path,
                                   get_benchmark_directory_path, get_adapter_artifact_path,
                                   get_benchmark_verified_file_path, get_benchmark_training_audio_path,
-                                  get_benchmark_artifact_name, get_remote_staging_path,
-                                  validate_benchmark_relative_path, validate_benchmark_ssh_alias,
-                                  validate_remote_posix_path)
+                                  get_remote_staging_path, validate_benchmark_relative_path,
+                                  validate_benchmark_ssh_alias, validate_remote_digest_token,
+                                  validate_remote_posix_path, _has_control_or_nul)
 from chunk_quality import validate_chunk_quality
 from config_settings import load_app_config, get_review_labels_only
 from generate_script import LLMGenParams, process_chunk
@@ -60,7 +60,7 @@ def _validate_ssh_alias(ssh_alias):
 def _validate_remote_path_setting(value, description):
     """Reject empty, non-string, traversal, backslash, or control-character remote settings."""
     if (not isinstance(value, str) or not value
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+            or _has_control_or_nul(value)
             or "\\" in value or ".." in value.split("/")):
         raise ValueError(f"Invalid {description}")
     return value
@@ -79,14 +79,23 @@ def get_remote_copy_command(local_path, ssh_alias, remote_path):
     """Build an option-injection-safe scp command targeting a clean POSIX remote path."""
     alias = _validate_ssh_alias(ssh_alias)
     if (not isinstance(local_path, str) or not local_path
-            or any(ord(ch) < 32 or ord(ch) == 127 for ch in local_path)):
+            or _has_control_or_nul(local_path)):
         raise ValueError("Invalid local path for remote copy")
     validate_remote_posix_path(remote_path, description="remote copy path")
     local_source = local_path
-    if not local_source.startswith(("/", "\\")) and not PureWindowsPath(local_source).drive:
+    win_path = PureWindowsPath(local_source)
+    is_windows = os.path.sep == "\\"
+    is_windows_drive_path = bool(win_path.drive and (is_windows or win_path.root))
+    if (not local_source.startswith("/")
+            and not (is_windows and local_source.startswith("\\"))
+            and not is_windows_drive_path):
         colon_index = local_source.find(":")
-        sep_positions = [pos for pos in (local_source.find("/"), local_source.find("\\")) if pos != -1]
-        first_sep = min(sep_positions) if sep_positions else len(local_source)
+        if is_windows:
+            sep_positions = [pos for pos in (local_source.find("/"), local_source.find("\\")) if pos != -1]
+            first_sep = min(sep_positions) if sep_positions else len(local_source)
+        else:
+            slash_index = local_source.find("/")
+            first_sep = slash_index if slash_index != -1 else len(local_source)
         if local_source.startswith("-") or (colon_index != -1 and colon_index < first_sep):
             local_source = "./" + local_source
     return ["scp", "--", local_source, f"{alias}:{remote_path}"]
@@ -255,6 +264,8 @@ def _run_tts_worker(payload, target, settings, root_dir, output_dir, ssh_alias):
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(remote_python, "remote_python")
         _validate_remote_path_setting(output_dir, "remote_output_dir")
+        if output_dir.startswith("-"):
+            raise ValueError("Invalid remote_output_dir")
         _validate_ssh_alias(ssh_alias)
         worker_payload = _stage_remote_tts_assets(payload, root_dir, ssh_alias)
     asset_root = worker_payload.pop("_asset_root", None) if target != "local" else None
@@ -337,7 +348,7 @@ def _stage_remote_tts_assets(payload, root_dir, ssh_alias):
         return staged
     for fixture in clone_fixtures:
         get_benchmark_file_path(root_dir, fixture["ref_audio"])
-        get_benchmark_artifact_name(fixture["ref_audio_sha256"], "clone reference audio digest")
+        validate_remote_digest_token(fixture["ref_audio_sha256"], "clone reference audio digest")
     for fixture in lora_fixtures:
         local_adapter = get_benchmark_directory_path(root_dir, fixture["adapter_path"])
         for filename in fixture["adapter_artifact_sha256"]:
@@ -358,7 +369,7 @@ def _stage_remote_tts_assets(payload, root_dir, ssh_alias):
     try:
         copied = set()
         for fixture in clone_fixtures:
-            digest = get_benchmark_artifact_name(
+            digest = validate_remote_digest_token(
                 fixture["ref_audio_sha256"], "clone reference audio digest"
             )
             source = get_benchmark_file_path(root_dir, fixture["ref_audio"])
@@ -760,7 +771,7 @@ def _run_preparer_worker(fixture, target, settings, root_dir, ssh_alias):
             fixture["audio_path"], allow_dot=False, allow_backslash=True,
             description="preparer audio_path",
         )
-        audio_digest = get_benchmark_artifact_name(
+        audio_digest = validate_remote_digest_token(
             fixture["audio_sha256"], "preparer audio digest"
         )
         remote_audio = get_remote_staging_path("/tmp", f"alexandria-preparer-{audio_digest}.wav")
@@ -891,7 +902,7 @@ def _run_profiling_worker(fixture, target, settings, root_dir, ssh_alias):
             fixture["zip_path"], allow_dot=False, allow_backslash=True,
             description="profiling zip_path",
         )
-        zip_digest = get_benchmark_artifact_name(
+        zip_digest = validate_remote_digest_token(
             fixture["zip_sha256"], "profiling zip digest"
         )
         worker_root = remote_root
@@ -1155,7 +1166,7 @@ def _run_export_worker(stage, fixture, target, settings, root_dir, ssh_alias):
         _validate_remote_path_setting(remote_root, "remote_root")
         _validate_remote_path_setting(python_executable, "remote_python")
         _validate_ssh_alias(ssh_alias)
-        fixture_digest = get_benchmark_artifact_name(
+        fixture_digest = validate_remote_digest_token(
             fixture["sha256"], "export fixture digest"
         )
         source_root = get_remote_staging_path("/tmp", f"alexandria-export-{fixture_digest}")

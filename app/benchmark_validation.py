@@ -10,6 +10,7 @@ from speaker_identity import get_normalized_speaker_label
 
 
 _SSH_ALIAS_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,254}\Z")
+_DIGEST_TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 
 
 def _has_control_or_nul(value: str) -> bool:
@@ -22,6 +23,13 @@ def validate_benchmark_ssh_alias(ssh_alias) -> str:
     if not isinstance(ssh_alias, str) or not _SSH_ALIAS_RE.fullmatch(ssh_alias):
         raise ValueError("Invalid SSH host alias")
     return ssh_alias
+
+
+def validate_remote_digest_token(digest, description="benchmark digest") -> str:
+    """Require an ASCII digest token safe for remote staging paths under SFTP and legacy scp."""
+    if not isinstance(digest, str) or not _DIGEST_TOKEN_RE.fullmatch(digest):
+        raise ValueError(f"{description} must be an ASCII alphanumeric digest token")
+    return digest
 
 
 def validate_benchmark_relative_path(name, *, allow_dot=False, allow_backslash=True,

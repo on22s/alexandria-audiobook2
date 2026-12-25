@@ -36,6 +36,10 @@ _BAD_SSH_ALIASES = (
     "tnr\x000",
     "tnr\x070",
     "tnr\x7f0",
+    "ｔｎｒ-０",
+    "tnr－0",
+    "α.local",
+    "tnr\u00850",
     "tnr:22",
     "ssh://tnr-0",
     "user@tnr-0",
@@ -116,6 +120,21 @@ class BenchmarkSshAndScpSafetyTests(unittest.TestCase):
             ["scp", "--", "dataset/a:b.wav", "tnr-0:/tmp/dst.wav"],
             runner.get_remote_copy_command("dataset/a:b.wav", "tnr-0", "/tmp/dst.wav"),
         )
+        # Single-letter colon prefixes and backslash-colon relative paths must be disambiguated on POSIX.
+        with patch.object(runner, "os", SimpleNamespace(path=SimpleNamespace(sep="/"))):
+            for rel_colon in ("a:b.wav", "C:file.wav", r"dir\a:b.wav", r"\a:b.wav"):
+                with self.subTest(posix_rel=rel_colon):
+                    self.assertEqual(
+                        ["scp", "--", "./" + rel_colon, "tnr-0:/tmp/dst.wav"],
+                        runner.get_remote_copy_command(rel_colon, "tnr-0", "/tmp/dst.wav"),
+                    )
+        with patch.object(runner, "os", SimpleNamespace(path=SimpleNamespace(sep="\\"))):
+            for win_local in ("C:file.wav", r"dir\a:b.wav"):
+                with self.subTest(win_local=win_local):
+                    self.assertEqual(
+                        ["scp", "--", win_local, "tnr-0:/tmp/dst.wav"],
+                        runner.get_remote_copy_command(win_local, "tnr-0", "/tmp/dst.wav"),
+                    )
 
         for bad_local in ("", None, 42, "/tmp/a\x00b.wav", "/tmp/a\nb.wav", "/tmp/a\rb.wav", "/tmp/a\x7fb.wav"):
             with self.subTest(bad_local=bad_local):
@@ -416,6 +435,15 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                 os.path.realpath(str(sample)),
                 validation.get_benchmark_file_path(str(proj), str(sample), allow_absolute=True),
             )
+            sample_digest = hashlib.sha256(sample.read_bytes()).hexdigest()
+            with self.assertRaises(ValueError):
+                validation.get_benchmark_verified_file_path(str(proj), str(sample), sample_digest, "sample")
+            self.assertEqual(
+                os.path.realpath(str(sample)),
+                validation.get_benchmark_verified_file_path(
+                    str(proj), str(sample), sample_digest, "sample", allow_absolute=True
+                ),
+            )
 
             # Default mode rejects contained absolute paths (F2), external absolute paths,
             # Windows drives, UNC paths, traversal (including in-root bounce), empty/dot segments,
@@ -520,6 +548,12 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             validation.get_benchmark_artifact_name("a\x7fb")
+        with self.assertRaises(ValueError):
+            validation.get_benchmark_artifact_name("a\x1fb")
+        with self.assertRaises(ValueError):
+            validation.validate_benchmark_relative_path("a\x1fb")
+        with self.assertRaises(ValueError):
+            validation.validate_benchmark_relative_path(r"sub\..\outside", allow_backslash=True)
 
         for bad_root in (
             "",
@@ -578,8 +612,11 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                     with self.subTest(stage="dedup", key=bad_key), self.assertRaises(ValueError):
                         runner._run_dedup_worker(bad_fixture, "thunder", settings, str(proj), "tnr-0")
 
-            # 3. Poisoned digest tokens cannot escape /tmp in export, preparer, profiling, or TTS staging.
-            for bad_digest in ("../etc", "a/b", "a\\b", "a:b", "a\x00b", "a\nb", ".."):
+            # 3. Poisoned or shell-metacharacter digest tokens cannot escape /tmp or inject commands.
+            for bad_digest in (
+                "../etc", "a/b", "a\\b", "a:b", "a\x00b", "a\nb", "..",
+                "$(id)", "`id`", "a;id", "a b", "'quoted'", "-flag", ".hidden", "a" * 129,
+            ):
                 with patch.object(runner, "_validate_export_fixture"), \
                      patch.object(runner, "run_benchmark_subprocess", side_effect=AssertionError("ssh/scp ran")):
                     with self.subTest(stage="export_digest", digest=bad_digest), self.assertRaises(ValueError):
@@ -655,6 +692,76 @@ class BenchmarkRemotePathSafetyTests(unittest.TestCase):
                             bad_setting,
                             "tnr-0",
                         )
+                    with self.subTest(bad_model_path=bad_setting), self.assertRaises(ValueError):
+                        runner._run_profiling_worker(
+                            {"zip_path": "sample.wav", "zip_sha256": digest, "model_sha256": digest},
+                            "thunder",
+                            {"remote_root": "/remote", "remote_python": "/remote/python", "remote_model_path": bad_setting},
+                            str(proj),
+                            "tnr-0",
+                        )
+
+            # 4b. Flag-shaped remote_output_dir cannot cause argparse confusion on the remote TTS worker.
+            for bad_out in ("--asset-root", "-o"):
+                with patch.object(runner, "run_benchmark_subprocess", side_effect=AssertionError("ssh/scp ran")):
+                    with self.subTest(bad_out=bad_out), self.assertRaises(ValueError):
+                        runner._run_tts_worker(
+                            {"fixtures": [{"voice_type": "custom"}]},
+                            "thunder",
+                            {"remote_root": "/remote", "remote_python": "/remote/python"},
+                            str(proj),
+                            bad_out,
+                            "tnr-0",
+                        )
+
+            # 4c. Direct worker calls reject unsafe dataset_path, audio_path, and zip_path before ssh/scp.
+            for bad_rel in ("/etc", "../outside", "C:ds", "ds\x00"):
+                with patch.object(runner, "run_benchmark_subprocess", side_effect=AssertionError("ssh/scp ran")):
+                    with self.subTest(stage="train_ds", bad_rel=bad_rel), self.assertRaises(ValueError):
+                        runner._run_lora_training_worker(
+                            {"sha256": "a" * 64, "dataset_path": bad_rel, "audio_sha256": {}},
+                            "thunder", settings, str(proj), "tnr-0",
+                        )
+                    with self.subTest(stage="dedup_ds", bad_rel=bad_rel), self.assertRaises(ValueError):
+                        runner._run_dedup_worker(
+                            {"sha256": "a" * 64, "dataset_path": bad_rel, "audio_sha256": {}},
+                            "thunder", settings, str(proj), "tnr-0",
+                        )
+                    with self.subTest(stage="prep_audio", bad_rel=bad_rel), self.assertRaises(ValueError):
+                        runner._run_preparer_worker(
+                            {"audio_path": bad_rel, "audio_sha256": digest},
+                            "thunder", settings, str(proj), "tnr-0",
+                        )
+                    with self.subTest(stage="prof_zip", bad_rel=bad_rel), self.assertRaises(ValueError):
+                        runner._run_profiling_worker(
+                            {"zip_path": bad_rel, "zip_sha256": digest, "model_sha256": digest},
+                            "thunder", settings, str(proj), "tnr-0",
+                        )
+
+            # 4d. tts_benchmark.execute_payload rejects contained absolute LoRA adapter_path without asset_root.
+            import contextlib
+            import sys as _sys
+            import tts_benchmark as tts_worker
+            adapter = proj / "adapter"
+            adapter.mkdir()
+            (adapter / "training_meta.json").write_text("{}", encoding="utf-8")
+            lora_payload = {
+                "fixtures": [{
+                    "id": "lora-1", "voice_type": "lora", "text": "Hello", "seed": 1,
+                    "adapter_path": str(adapter), "adapter_artifact_sha256": {},
+                }],
+                "repetitions": 1,
+            }
+            @contextlib.contextmanager
+            def _snap(p):
+                yield p, "gen"
+            with patch.object(tts_worker, "__file__", str(proj / "app" / "tts_benchmark.py")), \
+                 patch.object(tts_worker, "TTSEngine"), \
+                 patch.object(tts_worker, "ensure_adapter_generation_snapshot", side_effect=_snap) as snap_mock, \
+                 patch.dict(_sys.modules, torch=SimpleNamespace(manual_seed=lambda seed: None)):
+                res = tts_worker.execute_payload(lora_payload, str(proj / "out-lora"))
+            self.assertEqual("failed", res[0]["status"])
+            snap_mock.assert_not_called()
 
             # 5. Export refuses a second bad key before transferring the first valid key.
             with patch.object(runner, "_validate_export_fixture"), \
