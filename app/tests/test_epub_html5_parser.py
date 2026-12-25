@@ -927,6 +927,8 @@ class XmlNameValidationTests(unittest.TestCase):
             'a="1" b',
             'hidden="1" x',
             'a="" xmlns:foo="bar" b',
+            'a=""/><evil x',
+            'xml:lang="en" id',
             'xmlns:foo="bar" b',
             'xmlns="http://example.invalid" b',
             "a='1' b",
@@ -938,6 +940,9 @@ class XmlNameValidationTests(unittest.TestCase):
             "a b",
             "a\tb",
             "a\nb",
+            "a\x0bb",
+            "a\x0cb",
+            "a\u200bb",
             "a\u00a0b",
             "a\u2028b",
             "a=b",
@@ -967,8 +972,13 @@ class XmlNameValidationTests(unittest.TestCase):
             "a:",
             "a:b:c",
             "xml:a:b",
+            "epub:a:b",
+            "xlink:a:b",
             "xml:",
+            "xmlns:",
             "ns1:type",
+            "!--",
+            "?xml",
             "xmlns",
             "xmlns:foo",
             "xmlns:epub",
@@ -976,7 +986,7 @@ class XmlNameValidationTests(unittest.TestCase):
             "xmlns:xml",
             "XML:lang",
         )
-        for name in invalid_names:
+        for name in (*invalid_names, None, True, False, 123, b"a"):
             with self.subTest(name=name):
                 self.assertFalse(epub_html5_helper._is_xml_name(name))
 
@@ -1030,7 +1040,7 @@ class XmlNameValidationTests(unittest.TestCase):
         )
         injected_tags = [
             _FakeHtmlNode(bad_tag, children=[_FakeHtmlNode("-text", text_content=f"Word{idx}.")])
-            for idx, bad_tag in enumerate(('p a="1" b', " p", "p ", "xmlns", "p\ud800"))
+            for idx, bad_tag in enumerate(('p a="1" b', " p", "p ", "xmlns", "p\ud800", "xml:lang", "epub:type", "xlink:href"))
         ]
         xhtml, shown = epub_html5_helper.get_xhtml(_make_html_root(paragraph, *injected_tags), set())
         root = ET.fromstring(xhtml)
