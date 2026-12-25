@@ -20378,7 +20378,7 @@
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_get_coherent_output_snapshot_preserves_bom_rejection_on_output"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_get_coherent_output_snapshot_rejects_deep_json"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_load_checkpoint_and_get_verified_checkpoint_handle_deep_json"
-    , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_main_exits_cleanly_on_deep_script_json"
+    , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_main_reports_the_reason_for_malformed_script_json"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_property_bom_alias_registry_matches_plain_utf8"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_remap_voice_config_keeps_bom_support"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_remap_voice_config_rejects_deep_json_strict_and_non_strict"

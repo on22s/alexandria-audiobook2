@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
+import core
 import review_script
 import tests.hypothesis_profile  # noqa: F401 - activates shared CI profile
 
@@ -49,6 +50,8 @@ class AtomicWriteBytesDurabilityTests(unittest.TestCase):
             seen_temp_names = []
 
             def spy_replace(src, dst):
+                # Another folder can be another filesystem, where a rename fails.
+                self.assertEqual(str(root), os.path.dirname(os.fspath(src)))
                 seen_temp_names.append(os.path.basename(os.fspath(src)))
                 return real_replace(src, dst)
 
@@ -493,9 +496,19 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             root = Path(tmp)
             deep_vc = root / "voice_config.json"
             deep_vc.write_text(DEEP_OBJ, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Invalid voice configuration"):
+            with self.assertRaisesRegex(
+                ValueError, r"Invalid voice configuration at voice_config\.json:.*maximum supported depth"
+            ):
                 review_script._remap_voice_config(
                     str(deep_vc), {"A": "B"}, strict=True, stage_only=True
+                )
+            bad_vc = root / "bad_vc.json"
+            bad_vc.write_bytes(b"{bad")
+            with self.assertRaisesRegex(
+                ValueError, r"Invalid voice configuration at bad_vc\.json:.*line 1 column"
+            ):
+                review_script._remap_voice_config(
+                    str(bad_vc), {"A": "B"}, strict=True, stage_only=True
                 )
             moved = review_script._remap_voice_config(str(deep_vc), {"A": "B"}, strict=False)
             self.assertEqual(0, moved)
@@ -660,6 +673,15 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "maximum supported depth"):
                 review_script._load_bounded_checkpoint_document(str(small_ckpt), limit=2)
 
+            # A script at the limit must keep a checkpoint that can be resumed.
+            limit = review_script.MAX_REVIEW_JSON_DEPTH
+            at_limit = "[" * limit + "0" + "]" * limit
+            small_ckpt.write_text('{"all_corrected":' + at_limit + "}", encoding="utf-8")
+            self.assertIn("all_corrected", review_script._load_bounded_checkpoint_document(str(small_ckpt)))
+            small_ckpt.write_text('{"all_corrected":[' + at_limit + "]}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "maximum supported depth"):
+                review_script._load_bounded_checkpoint_document(str(small_ckpt))
+
             deep_extra = "[" * 1500 + "0" + "]" * 1500
             out.write_text(json.dumps(rows), encoding="utf-8")
             deep_canonical = (
@@ -707,24 +729,30 @@ class ReviewScriptDeepJsonAndBomTests(unittest.TestCase):
                 )
             self.assertFalse(matched)
 
-    def test_main_exits_cleanly_on_deep_script_json(self):
-        for fname, content in (
-            ("deep_arr.json", DEEP_ARR.encode("utf-8")),
-            ("deep_entry.json", DEEP_ENTRY_ARR.encode("utf-8")),
-            ("bom_script.json", BOM + b'[{"speaker":"NARRATOR","text":"hi","instruct":""}]'),
+    def test_main_reports_the_reason_for_malformed_script_json(self):
+        for fname, content, reason in (
+            ("deep_arr.json", DEEP_ARR.encode("utf-8"), "nesting exceeds maximum supported depth"),
+            ("deep_entry.json", DEEP_ENTRY_ARR.encode("utf-8"), "nesting exceeds maximum supported depth"),
+            ("bom_script.json", BOM + b'[{"speaker":"NARRATOR","text":"hi","instruct":""}]', "BOM"),
+            ("truncated.json", b'[{"speaker":"NARRATOR","text":"hi', "line 1 column"),
+            ("missing_comma.json", b'[{"speaker":"NARRATOR","text":"hi" "instruct":""}]', "line 1 column"),
+            ("empty.json", b"", "Expecting value"),
+            ("latin1.json", b'[{"speaker":"JOS\xc9","text":"hi"}]', "can't decode byte 0xc9"),
         ):
             with self.subTest(fname=fname), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = root / fname
-                out = root / "out.json"
                 src.write_bytes(content)
                 buf = io.StringIO()
-                with patch("sys.argv", ["review_script.py", "--input", str(src), "--output", str(out)]), \
+                with patch("sys.argv", ["review_script.py", "--input", str(src), "--output", str(root / "out.json")]), \
                         redirect_stdout(buf):
-                    with self.assertRaises(SystemExit) as exited:
+                    with self.assertRaisesRegex(ValueError, "Invalid script JSON") as raised:
                         review_script.main()
-                self.assertEqual(1, exited.exception.code)
-                self.assertIn("Error: invalid script JSON", buf.getvalue())
+                    review_script.emit_review_failure(raised.exception)
+                # What the Script tab shows: the reason, not just an exit code.
+                shown = core._extract_review_failure(buf.getvalue().splitlines())["message"]
+                self.assertIn("Invalid script JSON", shown)
+                self.assertIn(reason, shown)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
 from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
+from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, _json_nesting_exceeds, is_voice_config_depth_exceeded
 from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
 from speaker_identity import (get_case_folded,
                               get_normalized_speaker_label,
@@ -94,24 +95,8 @@ VRAM_MAX_WAIT = 180         # seconds to wait for headroom before giving up
 VRAM_POLL_INTERVAL = 15     # seconds between checks while waiting
 MAX_REVIEW_SCRIPT_BYTES = 512 * 1024**2
 MAX_REVIEW_JSON_DEPTH = 100
-
-
-def _json_nesting_exceeds(value, limit=MAX_REVIEW_JSON_DEPTH):
-    """Return whether nested dicts/lists/tuples exceed `limit` levels (iteratively)."""
-    stack = [(value, 0)]
-    while stack:
-        current, depth = stack.pop()
-        if isinstance(current, dict):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current.values())
-        elif isinstance(current, (list, tuple)):
-            depth += 1
-            if depth > limit:
-                return True
-            stack.extend((item, depth) for item in current)
-    return False
+# A checkpoint holds the script rows one level deeper than the script itself.
+MAX_REVIEW_CHECKPOINT_DEPTH = MAX_REVIEW_JSON_DEPTH + 1
 
 
 def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
@@ -129,7 +114,7 @@ def _loads_bounded_json(raw, *, limit=MAX_REVIEW_JSON_DEPTH):
     return parsed
 
 
-def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_JSON_DEPTH):
+def _load_bounded_checkpoint_document(path, *, limit=MAX_REVIEW_CHECKPOINT_DEPTH):
     """Load a checkpoint document and reject container nesting deeper than `limit`."""
     try:
         data = load_generation_checkpoint_document(path)
@@ -2060,7 +2045,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None):
                      get_voice_change_lines, resolve_flat_ensemble_members, voice_category)
     from voice_candidates import get_refused_fields
 
-    if _json_nesting_exceeds(cfg):
+    if is_voice_config_depth_exceeded(cfg):
         raise ValueError("Voice configuration nesting exceeds maximum supported depth")
     joined = {name: root for name, root in get_joined_names(mapping).items() if name in cfg}
     gone = {name: root for name, root in joined.items() if name not in (keep_sources or ())}
@@ -2220,10 +2205,11 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                 with open(voice_config_path, 'rb') as stream:
                     raw = stream.read()
                 try:
-                    cfg = _loads_bounded_json(raw)
+                    cfg = _loads_bounded_json(raw, limit=_MAX_VOICE_CONFIG_DEPTH)
                 except (ValueError, UnicodeError) as error:
                     raise ValueError(
-                        f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}"
+                        f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}: "
+                        f"{get_safe_error(error)}"
                     ) from error
                 if not isinstance(cfg, dict):
                     raise ValueError(f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}")
@@ -2232,7 +2218,7 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                     cfg = safe_load_json(voice_config_path)
                 except RecursionError:
                     cfg = None
-                if cfg is not None and (not isinstance(cfg, dict) or _json_nesting_exceeds(cfg)):
+                if cfg is not None and (not isinstance(cfg, dict) or is_voice_config_depth_exceeded(cfg)):
                     cfg = None
             if cfg is None:
                 return result(0, get_review_sidecar_identity(voice_config_path))
@@ -4503,9 +4489,10 @@ def main():
     original_script_bytes = _read_review_script_bytes(script_path)
     try:
         entries = _loads_bounded_json(original_script_bytes.decode('utf-8'))
-    except (ValueError, UnicodeError) as error:
-        print(f"Error: invalid script JSON: {get_safe_error(error)}")
-        sys.exit(1)
+    except ValueError as error:
+        # A ValueError, not sys.exit: the UI shows the first line of an
+        # exception, but only an exit code for SystemExit.
+        raise ValueError(f"Invalid script JSON: {get_safe_error(error)}") from error
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         print("Error: script JSON must contain a list of entry objects.")
         sys.exit(1)
