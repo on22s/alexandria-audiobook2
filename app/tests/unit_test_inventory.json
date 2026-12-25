@@ -297,7 +297,11 @@
     , "tests.test_alexandria_compare.CompareResetRangeTests.test_reset_range_rejects_negative_inverted_empty_past_end_and_malformed_specs"
   ]
   , "test_alias_correction_rescore": [
-    "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_records_changed_score_without_mutating_artifact"
+    "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_build_reads_tracked_summaries_and_private_mirror_without_leaking_labels"
+    , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_committed_ledgers_keep_snapshot_and_fresh_counts_without_labels"
+    , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_main_refuses_tracked_receipt_destination"
+    , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_records_changed_score_without_mutating_artifact"
+    , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_rescore_document_refuses_mismatched_counts_and_counts_only_input"
     , "tests.test_alias_correction_rescore.AliasCorrectionRescoreTests.test_unrelated_rows_produce_no_ledger_entry"
   ]
   , "test_alias_registry_admission": [
@@ -813,7 +817,7 @@
     , "tests.test_attribution_phonetic_identity.PhoneticIdentityTests.test_gold_fixtures_keep_answers_and_aliases_with_consistent_variant_declarations"
     , "tests.test_attribution_phonetic_identity.PhoneticIdentityTests.test_key_collisions_are_not_identity_evidence"
     , "tests.test_attribution_phonetic_identity.PhoneticIdentityTests.test_native_cli_does_not_report_collision_as_correct_phonetic_attribution"
-    , "tests.test_attribution_phonetic_identity.PhoneticIdentityTests.test_real_stored_prediction_uses_documented_variant_without_changing_primary_score"
+    , "tests.test_attribution_phonetic_identity.PhoneticIdentityTests.test_stored_variant_changes_only_the_phonetic_score"
   ]
   , "test_attribution_prompt_variants": [
     "tests.test_attribution_prompt_variants.ContinuityVariantTests.test_second_window_carries_summary_and_tail"
@@ -1463,7 +1467,7 @@
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_a_genuinely_absent_speaker_stays_absent"
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_an_unavailable_gold_is_none_not_agreement"
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_conditional_accuracy_is_reported_both_ways"
-    , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_it_finds_the_gaen_shape"
+    , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_it_finds_the_surname_alias"
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_rows_without_a_candidate_list_are_not_checkable"
   ]
   , "test_audit_experiment_artifacts": [
@@ -2243,6 +2247,24 @@
     , "tests.test_benchmark_shared_polling_js.BenchmarkSharedPollingTests.test_hidden_ticks_do_not_fetch_then_visible_tick_observes_completion"
     , "tests.test_benchmark_shared_polling_js.BenchmarkSharedPollingTests.test_other_shared_pollers_keep_default_hidden_document_behavior"
     , "tests.test_benchmark_shared_polling_js.BenchmarkSharedPollingTests.test_shared_retry_warning_and_pending_guard_survive_visibility_changes"
+  ]
+  , "test_benchmark_ssh_and_remote_path_safety": [
+    "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_export_and_remote_workers_reject_absolute_escaping_and_poisoned_paths_before_ssh"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_get_benchmark_directory_path_rejects_absolute_and_traversal_while_allowing_dot"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_get_benchmark_file_path_rejects_absolute_drive_unc_traversal_and_control"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_get_remote_staging_path_blocks_escapes_and_bad_roots"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_training_dataset_spellings_that_the_app_trains_still_benchmark"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkRemotePathSafetyTests.test_valid_thunder_remote_staging_and_command_parity"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndPathPropertyTests.test_any_absolute_drive_traversal_backslash_or_control_remote_path_is_rejected"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndPathPropertyTests.test_any_option_or_metachar_ssh_alias_is_rejected"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndPathPropertyTests.test_get_benchmark_file_path_rejects_contained_absolute_path_and_accepts_relative"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndPathPropertyTests.test_valid_relative_remote_staging_paths_always_stay_strictly_inside_root"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndPathPropertyTests.test_valid_ssh_alias_roundtrips_arguments_after_double_dash"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndScpSafetyTests.test_all_remote_helpers_reject_option_injection_aliases_before_subprocess"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndScpSafetyTests.test_all_ssh_and_scp_commands_include_double_dash_and_preserve_remote_ownership"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndScpSafetyTests.test_get_remote_benchmark_command_rejects_bad_arguments"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndScpSafetyTests.test_get_remote_copy_command_adds_double_dash_and_disambiguates_local_paths"
+    , "tests.test_benchmark_ssh_and_remote_path_safety.BenchmarkSshAndScpSafetyTests.test_ssh_alias_validator_accepts_valid_and_rejects_injectable_aliases"
   ]
   , "test_benchmark_stream_hash": [
     "tests.test_benchmark_stream_hash.BenchmarkStreamingHashTests.test_actual_clone_and_lora_worker_checks_happen_before_model_and_write_real_pcm"
@@ -4064,9 +4086,9 @@
     "tests.test_chapter_cold_memory.ColdChapterMemoryTests.test_selected_cold_chapter_releases_prior_decoded_pcm_and_preserves_samples_offsets_sources"
   ]
   , "test_chapter_cuts": [
-    "tests.test_chapter_cuts.Headings.test_control_has_same_count_and_avoids_headings"
+    "tests.test_chapter_cuts.Headings.test_a_volume_line_needs_a_numbered_title_after_it"
+    , "tests.test_chapter_cuts.Headings.test_control_has_same_count_and_avoids_headings"
     , "tests.test_chapter_cuts.Headings.test_seriesa_separators_match_only_whole_line_marks"
-    , "tests.test_chapter_cuts.Headings.test_seriesb_needs_the_volume_line_then_a_numbered_title"
     , "tests.test_chapter_cuts.MakeWindows.test_cut_restarts_the_stride_and_shortens_the_window_before_it"
     , "tests.test_chapter_cuts.MakeWindows.test_cuts_outside_range_or_duplicated_are_ignored"
     , "tests.test_chapter_cuts.MakeWindows.test_no_cuts_is_fixed_stride"
@@ -6552,8 +6574,8 @@
     , "tests.test_dialogue_attribution.SpokenLineTest.test_an_entry_with_no_quote_is_not_a_spoken_line"
     , "tests.test_dialogue_attribution.SpokenLineTest.test_coverage_is_a_share_not_a_count"
     , "tests.test_dialogue_attribution.SpokenLineTest.test_narration_holding_a_quote_is_rejected"
-    , "tests.test_dialogue_attribution.SpokenLineTest.test_real_dialogue_is_detected"
     , "tests.test_dialogue_attribution.SpokenLineTest.test_the_naive_rule_would_fail_these"
+    , "tests.test_dialogue_attribution.SpokenLineTest.test_whole_dialogue_is_detected"
   ]
   , "test_dialogue_attribution_gate": [
     "tests.test_dialogue_attribution_gate.GateTest.test_a_barely_mapped_book_does_not_slip_through"
@@ -21174,9 +21196,9 @@
     , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_it_does_not_invent_characters_the_model_never_saw"
     , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_it_normalizes_so_membership_matches_the_scorer"
     , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_membership_and_correctness_now_agree_on_the_real_fixture"
-    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_the_gaen_case"
-    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_tsukihi_full_name_is_same_character_but_sisters_are_not"
-    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_tsukihi_roster_membership_expands_only_a_shown_alias"
+    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_short_alias_full_name_is_same_character_but_relatives_are_not"
+    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_short_alias_roster_membership_expands_only_a_shown_alias"
+    , "tests.test_roster_membership_names.RosterMembershipNamesTest.test_surname_alias"
   ]
   , "test_roster_order_bias": [
     "tests.test_roster_order_bias.AnalyseTest.test_a_row_whose_answer_is_off_roster_is_skipped"
@@ -21454,13 +21476,6 @@
   , "test_safe_cut_sweep": [
     "tests.test_safe_cut_sweep.SafeCutSweepTests.test_cuts_match_exhaustive_span_predicate_across_dialogue_conventions"
     , "tests.test_safe_cut_sweep.SafeCutSweepTests.test_span_endpoints_are_safe_and_interior_newlines_are_not"
-  ]
-  , "test_satella_quality_probe": [
-    "tests.test_satella_quality_probe.SatellaQualityProbeTests.test_arms_change_one_variable_at_a_time"
-    , "tests.test_satella_quality_probe.SatellaQualityProbeTests.test_expanded_probe_has_short_and_long_lines"
-    , "tests.test_satella_quality_probe.SatellaQualityProbeTests.test_page_defines_quality_scale_and_requires_complete_sets"
-    , "tests.test_satella_quality_probe.SatellaQualityProbeTests.test_public_manifest_does_not_expose_arm_arguments"
-    , "tests.test_satella_quality_probe.SatellaQualityProbeTests.test_public_page_does_not_name_concealed_arms"
   ]
   , "test_saved_book_alias_refresh_js": [
     "tests.test_saved_book_alias_refresh_js.SavedBookAliasRefreshJsTests.test_cancel_refusal_and_transport_failure_keep_existing_editor"
@@ -22414,6 +22429,13 @@
     , "tests.test_security_headers.SecurityHeadersTests.test_spa_shell_has_baseline_headers_and_keeps_its_cache_control"
     , "tests.test_security_headers.SecurityHeadersTests.test_static_asset_has_baseline_headers"
     , "tests.test_security_headers.SecurityHeadersTests.test_unhandled_error_500_has_baseline_headers"
+  ]
+  , "test_seed_adapter_quality_probe": [
+    "tests.test_seed_adapter_quality_probe.SeedAdapterQualityProbeTests.test_arms_change_one_variable_at_a_time"
+    , "tests.test_seed_adapter_quality_probe.SeedAdapterQualityProbeTests.test_expanded_probe_has_short_and_long_lines"
+    , "tests.test_seed_adapter_quality_probe.SeedAdapterQualityProbeTests.test_page_defines_quality_scale_and_requires_complete_sets"
+    , "tests.test_seed_adapter_quality_probe.SeedAdapterQualityProbeTests.test_public_manifest_does_not_expose_arm_arguments"
+    , "tests.test_seed_adapter_quality_probe.SeedAdapterQualityProbeTests.test_public_page_does_not_name_concealed_arms"
   ]
   , "test_seed_instruction_controls": [
     "tests.test_seed_instruction_controls.TestSeedInstructionControls.test_provenance_import_resolves_from_documented_app_working_directory"
@@ -26074,6 +26096,36 @@
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_lookalikes_are_not_split"
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_split_heading_drops_facts_that_describe_the_whole_entry"
     , "tests.test_titled_chapter_headings.TitledChapterHeadingTests.test_titled_heading_rule"
+  ]
+  , "test_tracked_source_text_gate": [
+    "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_respelling_completion_and_measure_respellings_fail_fast_on_counts_only"
+    , "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_retrain_serving_and_listening_readers_fail_fast_on_counts_only_or_missing"
+    , "tests.test_tracked_source_text_gate.CountsOnlyReaderFailFastTests.test_stage4_and_stage7_validators_refuse_counts_only_artifacts"
+    , "tests.test_tracked_source_text_gate.HookTests.test_clean_merge_of_an_old_branch_with_a_private_file_is_refused"
+    , "tests.test_tracked_source_text_gate.HookTests.test_commit_in_a_linked_worktree_is_refused_without_an_app_environment"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_a_file_checked_by_hand_is_checked_again_after_a_change"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_guard_works_with_a_translated_git_and_refuses_a_hard_link"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_labelling_steps_share_one_ignored_folder"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_ordinary_results_pass_and_public_text_needs_one_register_line"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_public_input_is_decided_by_the_register_and_not_by_a_word_in_the_name"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_score_summary_keeps_run_details_and_refuses_text_in_them"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_text_is_refused_in_any_key_container_and_format"
+    , "tests.test_tracked_source_text_gate.NoWayBackTests.test_writers_that_put_rows_back_refuse_a_path_that_git_would_take"
+    , "tests.test_tracked_source_text_gate.NonProseSyntheticProbeQualityTests.test_nonprose_probes_have_valid_digests_and_discriminate_from_prose"
+    , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_ensure_private_output_path_rules_in_git_repo"
+    , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_experiment_record_refuses_tracked_path_and_allows_local_only"
+    , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_get_private_output_path_stays_under_local_only_and_rejects_escape"
+    , "tests.test_tracked_source_text_gate.PrivateDataGuardTests.test_require_private_json_fails_loudly_on_missing_counts_only_and_synthetic"
+    , "tests.test_tracked_source_text_gate.ScriptGuardsAndRegressionTests.test_finalise_fixture_refuses_tracked_path_and_preserves_aliases"
+    , "tests.test_tracked_source_text_gate.ScriptGuardsAndRegressionTests.test_proper_noun_pronunciation_literal_pattern_and_tracked_refusal"
+    , "tests.test_tracked_source_text_gate.ScriptGuardsAndRegressionTests.test_readers_fail_loudly_on_counts_only_repo_summaries"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_gate_catches_planted_violations"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_live_repository_passes_tracked_source_text_gate"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_pronunciation_lexicon_and_ledgers_follow_policy"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextGateTests.test_staged_gate_blocks_private_rows_and_allows_counts_only"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_gate_always_accepts_numeric_counts_only_summaries"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_gate_always_rejects_raw_text_in_any_container"
+    , "tests.test_tracked_source_text_gate.TrackedSourceTextPropertyTests.test_property_literal_name_pattern_handles_regex_metacharacters"
   ]
   , "test_train_lora_subprocess_encoding": [
     "tests.test_train_lora_subprocess_encoding.TrainLoraSubprocessEncodingTests.test_get_code_lineage_decodes_utf8_and_invalid_bytes_under_non_utf8_locale"
