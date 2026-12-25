@@ -127,7 +127,8 @@ snapshot separately guards the original TXT identity.
   with script extraction (`app/ruby_text.py`): a kana reading is spoken in
   place of its base, any other reading is dropped, `<rp>` is never spoken.
   A paragraph whose spoken ruby differs from its characters is highlighted
-  whole in Qwen mode.
+  whole in Qwen mode. Versions before #4019 spoke the base if the reading was in
+  decomposed Unicode (`か` + U+3099 for `が`). A script from one of them still exports.
 - Script extraction, `load_epub` and read-along share one set of rules for the
   text of a chapter. In `application/xhtml+xml`, tag names are case-sensitive, so
   `<P>` is no paragraph (#3298). Only `BR`, `SCRIPT`, `STYLE` and `TITLE` keep their

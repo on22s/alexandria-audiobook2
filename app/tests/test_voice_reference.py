@@ -378,6 +378,96 @@ class ConfiguredReferenceWorkerTests(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(before, config.read_bytes())
 
+    def test_speaker_similarities_passes_utf8_replace_encoding_to_subprocess(self):
+        import subprocess
+        from pathlib import Path
+
+        captured = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a, b = root / "a.wav", root / "b.wav"
+            a.write_bytes(b"clip a")
+            b.write_bytes(b"clip b")
+
+            def fake_run(command, **kwargs):
+                captured.update(kwargs)
+                return subprocess.CompletedProcess(command, 0, "[0.9]\n", "")
+
+            voice_reference._REFERENCE_SCORE_CACHE.clear()
+            self.addCleanup(voice_reference._REFERENCE_SCORE_CACHE.clear)
+            with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(root)}), \
+                    patch.object(voice_reference, "get_speaker_model_python", return_value="fixture-python"), \
+                    patch.object(voice_reference.subprocess, "run", side_effect=fake_run):
+                scores = voice_reference._speaker_similarities([(str(a), str(b))], dataset_root=root)
+
+        self.assertEqual([0.9], scores)
+        self.assertTrue(captured.get("text"))
+        self.assertEqual("utf-8", captured.get("encoding"))
+        self.assertEqual("replace", captured.get("errors"))
+
+    def test_speaker_similarities_decodes_utf8_and_invalid_bytes_under_non_utf8_locale(self):
+        import json
+        import subprocess
+        from pathlib import Path
+
+        sentence = "He said \u201cgood morning\u201d \u2192 \u7530\u4e2d\u3055\u3093, \u00c1lvaro."
+        app_dir = Path(__file__).resolve().parents[1]
+        root_dir = app_dir.parent
+        env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        env.pop("PYTHONIOENCODING", None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_app = root / "fake_app"
+            (fake_app / "experiments").mkdir(parents=True)
+            worker = fake_app / "experiments" / "_ecapa_batch.py"
+            worker.write_text(
+                "import json, os, sys\n"
+                f"sentence = {sentence!r}\n"
+                "pairs = json.loads(sys.stdin.read())\n"
+                "payload = sentence.encode('utf-8') + b' \\xff\\n'\n"
+                "sys.stdout.buffer.write(payload)\n"
+                "sys.stderr.buffer.write(payload)\n"
+                "if os.environ.get('FAIL_ECAPA') == '1':\n"
+                "    sys.exit(2)\n"
+                "sys.stdout.buffer.write((json.dumps([0.9] * len(pairs)) + '\\n').encode('utf-8'))\n",
+                encoding="utf-8",
+            )
+            a, b = root / "a.wav", root / "b.wav"
+            a.write_bytes(b"clip a")
+            b.write_bytes(b"clip b")
+            child_script = (
+                "import json, os, sys\n"
+                "from unittest.mock import patch\n"
+                "sys.path[:0] = sys.argv[1:3]\n"
+                "import voice_reference\n"
+                "root, fake_app, a, b = sys.argv[3:7]\n"
+                "with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': root}), \\\n"
+                "        patch.object(voice_reference, 'APP', fake_app), \\\n"
+                "        patch.object(voice_reference, 'get_speaker_model_python', return_value=sys.executable):\n"
+                "    voice_reference._REFERENCE_SCORE_CACHE.clear()\n"
+                "    ok = voice_reference._speaker_similarities([(a, b)], timeout=30, dataset_root=root)\n"
+                "    voice_reference._REFERENCE_SCORE_CACHE.clear()\n"
+                "    os.environ['FAIL_ECAPA'] = '1'\n"
+                "    failed = voice_reference._speaker_similarities([(a, b)], timeout=30, dataset_root=root)\n"
+                "print(json.dumps({'ok': ok, 'failed': failed}, ensure_ascii=True))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", child_script, str(app_dir), str(root_dir),
+                 str(root), str(fake_app), str(a), str(b)],
+                cwd=app_dir,
+                env=env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual([0.9], payload["ok"])
+        self.assertIsNone(payload["failed"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,6 +52,7 @@
   "abs.error.choose-library": "先にライブラリとフォルダーを選択してください（ライブラリを読み込む）。",
   "abs.error.discard": "送信を放棄できませんでした",
   "abs.error.discard-recovery": "配信状態を更新してから、現在の状態を確認してください。",
+  "abs.error.invalid-response": "Audiobookshelf の応答が無効です。",
   "abs.error.load-config": "保存されたサーバー設定を読み込めませんでした。パネルを開き直して再試行してください。",
   "abs.error.load-config-invalid": "保存されたサーバー設定が無効です。サーバーの URL を入力して保存し、置き換えてください。",
   "abs.error.load-deliveries": "配信状態を読み込めませんでした",
