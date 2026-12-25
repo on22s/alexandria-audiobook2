@@ -3,7 +3,9 @@
 import hashlib
 import json
 from pathlib import Path
+import struct
 
+from adapter_publication import sync_adapter_directory
 from lora_evidence import get_file_sha256
 from review_startup import get_safe_error, get_safe_file_name
 
@@ -134,6 +136,29 @@ def get_voice_analysis_cache_identity(zip_paths, model_id, model_files,
     return {"sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(), "document": document}
 
 
+_MISSING_OR_UNREADABLE = object()
+_UNREADABLE_SHARD = object()
+
+
+def _quarantine_voice_analysis_file(path):
+    """Preserve a corrupt cache or shard under a free .corrupt name."""
+    import os
+    target = path.with_name(f"{path.name}.corrupt")
+    counter = 0
+    while os.path.lexists(target):
+        counter += 1
+        target = path.with_name(f"{path.name}.{counter}.corrupt")
+    try:
+        os.replace(path, target)
+    except OSError:
+        return None
+    try:
+        sync_adapter_directory(str(path.parent))
+    except OSError:
+        pass
+    return target
+
+
 def load_voice_analysis_pickle(path, default):
     """Read a legacy full cache plus durable, ordered checkpoint shards."""
     from utils import file_lock
@@ -143,7 +168,6 @@ def load_voice_analysis_pickle(path, default):
 
 
 def _load_voice_analysis_pickle_file(path, default):
-    import os
     import pickle
     if not path.exists():
         return default
@@ -151,17 +175,34 @@ def _load_voice_analysis_pickle_file(path, default):
         with path.open("rb") as handle:
             # app-owned cache file, never request bytes.
             return pickle.load(handle)  # nosec B301
-    except (EOFError, pickle.UnpicklingError, OSError, ValueError) as exc:
+    except (
+        EOFError,
+        pickle.UnpicklingError,
+        OSError,
+        ValueError,
+        AttributeError,
+        ImportError,
+        TypeError,
+        KeyError,
+        IndexError,
+        RecursionError,
+        struct.error,
+    ) as exc:
         reason = get_safe_error(exc) if isinstance(exc, OSError) else type(exc).__name__
         print(f"Warning: unreadable cache {get_safe_file_name(path)}: {reason}; rebuilding")
-        try:
-            os.replace(path, path.with_suffix(path.suffix + ".corrupt"))
-        except OSError:
-            pass
+        _quarantine_voice_analysis_file(path)
         return default
 
 
-_UNREADABLE_SHARD = object()
+def _load_voice_analysis_base_file(path, default):
+    value = _load_voice_analysis_pickle_file(path, _MISSING_OR_UNREADABLE)
+    if value is _MISSING_OR_UNREADABLE:
+        return default
+    if not isinstance(value, dict):
+        print(f"Warning: invalid cache {get_safe_file_name(path)}: root is not a mapping; rebuilding")
+        _quarantine_voice_analysis_file(path)
+        return default
+    return value
 
 
 def _get_voice_analysis_shard_sequence(name):
@@ -174,17 +215,8 @@ def _get_voice_analysis_shard_sequence(name):
 
 def _quarantine_voice_analysis_shard(shard, reason):
     """Warn and preserve a shard this reader cannot merge; never delete evidence."""
-    import os
     print(f"Warning: invalid cache shard {get_safe_file_name(shard)}: {reason}; preserving as .corrupt")
-    target = shard.with_suffix(shard.suffix + ".corrupt")
-    counter = 0
-    while target.exists():
-        counter += 1
-        target = shard.with_suffix(shard.suffix + f".{counter}.corrupt")
-    try:
-        os.replace(shard, target)
-    except OSError:
-        pass
+    _quarantine_voice_analysis_file(shard)
 
 
 def _get_voice_analysis_shard_problem(value, record):
@@ -213,8 +245,14 @@ def _merge_voice_analysis_shards(path, value):
     A shard this reader cannot merge is quarantined beside its siblings rather
     than dropped, so compaction never deletes work it could not read.
     """
+    shards = sorted(path.with_suffix(path.suffix + ".parts").glob("*.pkl"))
     consumed = []
-    for shard in sorted(path.with_suffix(path.suffix + ".parts").glob("*.pkl")):
+    if shards and value is not None and not isinstance(value, dict):
+        if path.exists():
+            print(f"Warning: invalid cache {get_safe_file_name(path)}: root is not a mapping; rebuilding")
+            _quarantine_voice_analysis_file(path)
+        value = {}
+    for shard in shards:
         record = _load_voice_analysis_pickle_file(shard, _UNREADABLE_SHARD)
         if record is _UNREADABLE_SHARD:
             continue  # Already warned about and quarantined by the file reader.
@@ -223,7 +261,7 @@ def _merge_voice_analysis_shards(path, value):
             _quarantine_voice_analysis_shard(shard, problem)
             continue
         updates = record["updates"]
-        value = dict(value) if value is not None else {}
+        value = dict(value) if isinstance(value, dict) else {}
         if record["nested"]:
             for component, entries in updates.items():
                 value[component] = {**value.get(component, {}), **entries}
@@ -234,7 +272,7 @@ def _merge_voice_analysis_shards(path, value):
 
 
 def _load_voice_analysis_pickle_locked(path, default):
-    value = _load_voice_analysis_pickle_file(path, default)
+    value = _load_voice_analysis_base_file(path, default)
     return _merge_voice_analysis_shards(path, value)[0]
 
 
@@ -252,6 +290,7 @@ def save_voice_analysis_pickle(value, path):
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        sync_adapter_directory(str(path.parent))
     finally:
         if temporary.exists():
             temporary.unlink()
@@ -265,7 +304,10 @@ def save_voice_analysis_checkpoint(updates, path, nested=False):
     path = Path(path)
     with file_lock(path):
         directory = path.with_suffix(path.suffix + ".parts")
+        created = not directory.exists()
         directory.mkdir(exist_ok=True)
+        if created:
+            sync_adapter_directory(str(path.parent))
         sequences = (_get_voice_analysis_shard_sequence(part.name)
                      for part in directory.glob("*.pkl"))
         previous = max((sequence for sequence in sequences if sequence is not None), default=0)
@@ -283,8 +325,10 @@ def compact_voice_analysis_checkpoints(path):
         shards = sorted(directory.glob("*.pkl"))
         if not shards:
             return
-        value = _load_voice_analysis_pickle_file(path, {})
+        value = _load_voice_analysis_base_file(path, {})
         value, consumed = _merge_voice_analysis_shards(path, value)
         save_voice_analysis_pickle(value, path)
         for shard in consumed:
             shard.unlink(missing_ok=True)
+        if consumed:
+            sync_adapter_directory(str(directory))
