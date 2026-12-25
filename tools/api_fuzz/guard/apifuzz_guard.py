@@ -20,10 +20,13 @@ and records with the route frames and the stack:
   or creating a directory, outside the allowed roots: the scratch folder, the
   temp folder the server was given (TMPDIR), the guard log's folder (all three
   inside scratch under run.sh), and /dev/null. sqlite3.connect is held to the
-  same roots. The open event carries no dir_fd, the other events' paths are read
-  against the current folder whatever dir_fd they carry, and mkfifo raises no
-  event, so the sandbox, not this rule, is what stops such writes. A mkdir of a
-  path that already exists is allowed only when it carries no dir_fd;
+  same roots. The open event carries no dir_fd, mkfifo raises no event, and
+  non-delete events' paths are read against the current folder whatever dir_fd
+  they carry, so the sandbox, not this rule, is what stops such writes. A mkdir
+  of a path that already exists is allowed only when it carries no dir_fd. A
+  dir_fd delete (os.remove, os.rmdir or shutil.rmtree) is allowed only inside a
+  folder that the same HTTP request freshly created under the allowed roots (and
+  not renamed in from outside them); every other dir_fd delete is refused;
 - signal: os.kill, os.killpg or signal.pthread_kill with any signal but 0
   (signal 0 only asks whether a process exists);
 - ctypes: loading a library or looking up a symbol through ctypes once the
@@ -69,6 +72,7 @@ import inspect
 import ipaddress
 import json
 import os
+import stat
 import sys
 import threading
 import traceback
@@ -131,6 +135,7 @@ _FS_WRITE_EVENTS = {
     "os.removexattr": (0,), "shutil.rmtree": (0,), "os.rename": (0, 1), "os.link": (1,), "os.symlink": (1,),
     "sqlite3.connect": (0,),
 }
+_DIR_FD_DELETE_EVENTS = frozenset({"os.remove", "os.rmdir", "shutil.rmtree"})
 _SQLITE_MEMORY = (":memory:", b":memory:", "", b"")
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 # Third-party modules patched when they are imported: (module, class) whose add_task is refused.
@@ -142,6 +147,15 @@ _ROUTE_CLASSES = {"starlette.routing": "Route", "fastapi.routing": "APIRoute"}
 # variables follow the request into its tasks and into asyncio.to_thread and
 # anyio worker threads, so a refusal in a worker thread still names its route.
 _ROUTE: contextvars.ContextVar[str] = contextvars.ContextVar("apifuzz_route", default="")
+# Directories freshly created during the current HTTP request (under _S.write_roots),
+# and paths renamed into them from outside. Each request gets fresh sets in
+# Route.handle, which follow into asyncio.to_thread and anyio worker threads.
+_REQUEST_DIRS: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
+    "apifuzz_request_dirs", default=None
+)
+_REQUEST_EXCLUDED: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
+    "apifuzz_request_excluded", default=None
+)
 
 
 class UnsafeRouteRefused(RuntimeError):
@@ -159,6 +173,7 @@ class _State:
 
 _S = _State()
 _lock = threading.Lock()
+_dirs_lock = threading.Lock()
 _local = threading.local()
 _path_cache: dict[str, bool] = {}
 _wrapped: dict[int, object] = {}
@@ -300,6 +315,148 @@ def _is_allowed_write(path) -> bool:
         return False
 
 
+def _resolve_dir_fd(dir_fd: int) -> str | None:
+    """Return the canonical path of an open directory descriptor, or None."""
+    if isinstance(dir_fd, bool) or not isinstance(dir_fd, int) or dir_fd < 0:
+        return None
+    prev_busy = getattr(_local, "busy", False)
+    _local.busy = True
+    try:
+        fd_stat = os.fstat(dir_fd)
+        if not stat.S_ISDIR(fd_stat.st_mode):
+            return None
+        raw = os.readlink(f"/proc/self/fd/{dir_fd}")
+        real = os.path.realpath(raw)
+        path_stat = os.stat(real)
+        if (fd_stat.st_dev, fd_stat.st_ino) != (path_stat.st_dev, path_stat.st_ino):
+            return None
+        return real
+    except OSError:
+        return None
+    finally:
+        _local.busy = prev_busy
+
+
+def _drop_subtree(paths: set[str], target: str) -> None:
+    prefix = target + os.sep
+    for item in [p for p in paths if p == target or p.startswith(prefix)]:
+        paths.discard(item)
+
+
+def _record_request_mkdir(path) -> None:
+    """Record a directory about to be created by the current request."""
+    created = _REQUEST_DIRS.get()
+    if created is None or isinstance(path, int) or path is None:
+        return
+    prev_busy = getattr(_local, "busy", False)
+    _local.busy = True
+    try:
+        decoded = os.fsdecode(path)
+        if not decoded or os.path.lexists(decoded):
+            return
+        real = os.path.realpath(decoded)
+        if (real in _S.write_roots or not _under(real, _S.write_roots)
+                or os.path.lexists(real) or not os.path.isdir(os.path.dirname(real))):
+            return
+        excluded = _REQUEST_EXCLUDED.get()
+        with _dirs_lock:
+            if excluded is not None:
+                excluded.discard(real)
+            created.add(real)
+    except (OSError, TypeError, ValueError):
+        return
+    finally:
+        _local.busy = prev_busy
+
+
+def _track_request_rmdir(path) -> None:
+    """Stop treating a removed directory as created by this request."""
+    created = _REQUEST_DIRS.get()
+    if created is None or isinstance(path, int) or path is None:
+        return
+    prev_busy = getattr(_local, "busy", False)
+    _local.busy = True
+    try:
+        real = os.path.realpath(os.fsdecode(path))
+    except (OSError, TypeError, ValueError):
+        return
+    finally:
+        _local.busy = prev_busy
+    with _dirs_lock:
+        _drop_subtree(created, real)
+
+
+def _track_request_rename(src, dst) -> None:
+    """Drop moved-out request dirs and mark targets renamed in from outside them."""
+    created = _REQUEST_DIRS.get()
+    excluded = _REQUEST_EXCLUDED.get()
+    if created is None or excluded is None:
+        return
+    if isinstance(src, int) or src is None or isinstance(dst, int) or dst is None:
+        return
+    prev_busy = getattr(_local, "busy", False)
+    _local.busy = True
+    try:
+        real_src = os.path.realpath(os.fsdecode(src))
+        real_dst = os.path.realpath(os.fsdecode(dst))
+    except (OSError, TypeError, ValueError):
+        return
+    finally:
+        _local.busy = prev_busy
+    with _dirs_lock:
+        src_created = _under(real_src, created) and not _under(real_src, excluded)
+        _drop_subtree(created, real_src)
+        if not src_created:
+            _drop_subtree(created, real_dst)
+            if _under(real_dst, created):
+                excluded.add(real_dst)
+
+
+def _is_allowed_request_dir_fd_delete(event: str, path, dir_fd) -> bool:
+    """Allow a dir_fd delete only inside a folder created by the same request (#4004)."""
+    created = _REQUEST_DIRS.get()
+    excluded = _REQUEST_EXCLUDED.get()
+    if created is None or excluded is None or isinstance(path, int) or path is None:
+        return False
+    dir_real = _resolve_dir_fd(dir_fd)
+    if dir_real is None or not _under(dir_real, _S.write_roots):
+        return False
+    prev_busy = getattr(_local, "busy", False)
+    _local.busy = True
+    try:
+        rel = os.fsdecode(path)
+        if not rel or "\0" in rel or os.path.isabs(rel):
+            return False
+        rel_clean = rel.rstrip("/") if event in ("os.rmdir", "shutil.rmtree") else rel
+        if not rel_clean or ".." in rel_clean.split("/"):
+            return False
+        parent_rel, base = os.path.split(rel_clean)
+        if base in ("", ".", ".."):
+            return False
+        parent_real = os.path.realpath(os.path.join(dir_real, parent_rel)) if parent_rel else dir_real
+        if not _under(parent_real, _S.write_roots):
+            return False
+        target = os.path.join(parent_real, base)
+        with _dirs_lock:
+            created_snap = tuple(created)
+            excluded_snap = tuple(excluded)
+        if not created_snap:
+            return False
+        if not (_under(dir_real, created_snap) and _under(parent_real, created_snap)):
+            return False
+        if (_under(dir_real, excluded_snap) or _under(parent_real, excluded_snap)
+                or _under(target, excluded_snap)):
+            return False
+        if event == "os.rmdir":
+            with _dirs_lock:
+                _drop_subtree(created, target)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+    finally:
+        _local.busy = prev_busy
+
+
 def _check_subprocess(kind: str, prog: str) -> None:
     if not _armed() and os.path.basename(prog) in STARTUP_SUBPROCESS_ALLOW:
         _record(kind, prog, False)
@@ -317,6 +474,12 @@ def _audit(event: str, args) -> None:
         if writing and not _is_allowed_write(path):
             _refuse("write", event, repr(path))
     elif event in _FS_WRITE_EVENTS:
+        if event in _DIR_FD_DELETE_EVENTS:
+            dir_fd = args[1] if len(args) > 1 else None
+            if dir_fd not in (None, -1):
+                if not _is_allowed_request_dir_fd_delete(event, args[0], dir_fd):
+                    _refuse("write", event, repr(args[0]))
+                return
         for path in (args[i] for i in _FS_WRITE_EVENTS[event] if i < len(args)):
             if event == "sqlite3.connect" and path in _SQLITE_MEMORY:
                 continue
@@ -330,6 +493,20 @@ def _audit(event: str, args) -> None:
                 continue
             if not _is_allowed_write(path):
                 _refuse("write", event, repr(path))
+        if event == "os.mkdir" and (len(args) <= 2 or args[2] in (None, -1)):
+            _record_request_mkdir(args[0])
+        elif event == "os.rmdir":
+            _track_request_rmdir(args[0])
+        elif event == "os.rename" and len(args) >= 2:
+            src_fd = args[2] if len(args) > 2 else -1
+            dst_fd = args[3] if len(args) > 3 else -1
+            if src_fd in (None, -1) and dst_fd in (None, -1):
+                _track_request_rename(args[0], args[1])
+            else:
+                created = _REQUEST_DIRS.get()
+                if created is not None:
+                    with _dirs_lock:
+                        created.clear()
     elif event in _SUBPROCESS_EVENTS:
         _check_subprocess(event, _program(event, args))
     elif event in _NET_EVENTS:
@@ -532,9 +709,13 @@ def _patch_route_handle(module, cls_name: str) -> None:
     @functools.wraps(orig)
     async def handle(self, scope, receive, send):
         token = _ROUTE.set(f"{scope.get('method')} {self.path}")
+        dirs_token = _REQUEST_DIRS.set(set())
+        excluded_token = _REQUEST_EXCLUDED.set(set())
         try:
             return await orig(self, scope, receive, send)
         finally:
+            _REQUEST_EXCLUDED.reset(excluded_token)
+            _REQUEST_DIRS.reset(dirs_token)
             _ROUTE.reset(token)
 
     route_cls.handle = handle
