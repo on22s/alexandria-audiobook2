@@ -864,7 +864,7 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
         for target in (group, {"alias_of": "Chorus"}, later):
             with self.subTest(target=target):
                 book, rows, saved = self.review({"ALICE": target, "AL": PRESET, "Chorus": group})
-                self.assertEqual(PRESET, saved["AL"])
+                self.assertEqual(PRESET, saved.get("AL"))
                 speaker, cards, _ = get_chunk_render_voice_selection(saved, "Alice", rows[2], 2)
                 self.assertEqual(group["members"], cards[speaker]["members"])
                 self.assert_kept(book, rows[0], book.rows[0], "Alice")

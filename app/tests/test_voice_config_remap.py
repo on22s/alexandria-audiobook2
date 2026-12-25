@@ -140,6 +140,10 @@ class ChosenVoiceTests(unittest.TestCase):
         saved, moved = review._remapped_voice_config(
             {"AL": self.RYAN, "ALICE": self.CLONE}, {"Al": "Alice", "Ál": "Alice"})
         self.assertEqual(({"ALICE": self.CLONE}, 1), (saved, moved))
+        # Updating ALICE counts once. The script's change of case moves no second card.
+        saved, moved = review._remapped_voice_config(
+            {"ALICE": {"voice": "Aiden"}, "AL": self.SERENA}, {"ALICE": "Alice", "Al": "Alice"})
+        self.assertEqual(({"ALICE": self.SERENA}, 1), (saved, moved))
         cards = {"System": self.SERENA, "Bob": {"alias_of": "System"}}
         self.assertEqual(({**cards, "NARRATOR": self.SERENA}, 1), review._remapped_voice_config(
             cards, {"SYSTEM": "NARRATOR"}, keep_sources=("SYSTEM",)))
