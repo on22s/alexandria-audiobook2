@@ -26156,6 +26156,27 @@
     , "tests.test_ui_batch_e.BatchEUndoTests.test_multiple_deletes_restore_lifo_after_eight_seconds"
     , "tests.test_ui_batch_e.BatchEUndoTests.test_out_of_order_restore_refuses_then_latest_restores"
   ]
+  , "test_ui_catalog_escapes": [
+    "tests.test_ui_catalog_escapes.Issue4025RegressionTests.test_app_core_voice_review_line_decodes_middle_dot"
+    , "tests.test_ui_catalog_escapes.Issue4025RegressionTests.test_ui_en_json_stores_middle_dot_not_u00b7"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_all_astral_representations_decode_to_the_same_scalar"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_lone_high_surrogate_always_raises_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_lone_low_surrogate_always_raises_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_out_of_range_code_point_escape_always_raises"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_valid_js_string_round_trips_identically_in_both_readers"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_es6_unicode_code_point_escapes"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_existing_escapes_and_line_continuations"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_harvest_js_and_help_maps_decode_escapes_end_to_end"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_harvest_js_reports_filename_and_line_on_malformed_escape"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_help_reader_reports_filename_and_line_on_malformed_escape"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_hex_escapes"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_lone_surrogates_are_rejected_safely"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_malformed_and_truncated_escapes_raise_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_matches_node_js_strict_mode_evaluation"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_surrogate_pairs_decode_to_astral_code_points"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_unicode_four_digit_escapes_in_both_readers"
+    , "tests.test_ui_catalog_escapes.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+  ]
   , "test_ui_catalog_parity": [
     "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_changed_server_text_is_harvested_without_a_javascript_copy"
     , "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_empty_whitespace_and_boolean_i18n_attributes_are_rejected"

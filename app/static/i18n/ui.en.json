@@ -6119,7 +6119,7 @@
   "voice.card.reject-voice": "Reject voice",
   "voice.card.remove-state": "Remove saved state persona",
   "voice.card.remove-state-aria": "Remove saved state persona for {name}",
-  "voice.card.review-line": "Persona review: {persona} u00b7 Voice review: {voice}",
+  "voice.card.review-line": "Persona review: {persona} · Voice review: {voice}",
   "voice.card.review-persona": "Review persona",
   "voice.card.review-unassigned": "unassigned",
   "voice.card.review-unreviewed": "unreviewed",

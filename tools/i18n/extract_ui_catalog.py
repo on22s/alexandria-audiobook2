@@ -67,7 +67,19 @@ HELP_MAP_KINDS = (
     ("DYNAMIC_FIELD_HELP", "dynamic"),
     ("CHANGED_FIELD_HELP", "changed"),
 )
-UNESCAPE = {"n": "\n", "t": "\t", "r": "\r", "'": "'", '"': '"', "\\": "\\"}
+UNESCAPE = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "'": "'",
+    '"': '"',
+    "\\": "\\",
+}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_LINE_CONTINUATIONS = frozenset("\n\r\u2028\u2029")
 MARKUP_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                "meta", "param", "source", "track", "wbr"}
 
@@ -157,33 +169,115 @@ class MarkupHarvester(html.parser.HTMLParser):
         self.messages[key] = english
 
 
-def _read_argument(text, index):
+def _decode_unicode_escape(text, index):
+    """Decode a JS \\uXXXX or \\u{...} escape starting at its backslash."""
+    if index + 2 < len(text) and text[index + 2] == "{":
+        pos = index + 3
+        while pos < len(text) and text[pos] in _HEX_DIGITS:
+            pos += 1
+        if pos == index + 3 or pos >= len(text) or text[pos] != "}":
+            raise ValueError("invalid unicode code point escape \\u{...}")
+        digits = text[index + 3:pos]
+        code_point = int(digits, 16)
+        if code_point > 0x10FFFF:
+            raise ValueError(f"unicode escape \\u{{{digits}}} out of range")
+        return code_point, pos + 1
+    digits = text[index + 2:index + 6]
+    if len(digits) < 4 or not all(ch in _HEX_DIGITS for ch in digits):
+        raise ValueError(f"invalid unicode escape \\u{digits}")
+    return int(digits, 16), index + 6
+
+
+def _decode_hex_escape(text, index):
+    """Decode a JS \\xXX escape starting at its backslash."""
+    digits = text[index + 2:index + 4]
+    if len(digits) < 2 or not all(ch in _HEX_DIGITS for ch in digits):
+        raise ValueError(f"invalid hex escape \\x{digits}")
+    return int(digits, 16), index + 4
+
+
+def _emit_code_point(chunks, pending_high, code_point):
+    """Append one UTF-16 code unit or scalar value, pairing surrogates cleanly."""
+    if 0xD800 <= code_point <= 0xDBFF:
+        if pending_high is not None:
+            raise ValueError(f"unpaired UTF-16 high surrogate \\u{pending_high:04x}")
+        return code_point
+    if 0xDC00 <= code_point <= 0xDFFF:
+        if pending_high is None:
+            raise ValueError(f"unpaired UTF-16 low surrogate \\u{code_point:04x}")
+        combined = 0x10000 + ((pending_high - 0xD800) << 10) + (code_point - 0xDC00)
+        chunks.append(chr(combined))
+        return None
+    if pending_high is not None:
+        raise ValueError(f"unpaired UTF-16 high surrogate \\u{pending_high:04x}")
+    chunks.append(chr(code_point))
+    return None
+
+
+def _read_js_string(text, index):
+    """Read a single- or double-quoted JS string literal starting at `index`."""
+    quote = text[index]
+    index += 1
+    chunks = []
+    pending_high = None
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            if index + 1 >= len(text):
+                break
+            escape = text[index + 1]
+            if escape == "\r" and index + 2 < len(text) and text[index + 2] == "\n":
+                index += 3
+                continue
+            if escape in _LINE_CONTINUATIONS:
+                index += 2
+                continue
+            if escape == "u":
+                code_point, index = _decode_unicode_escape(text, index)
+                pending_high = _emit_code_point(chunks, pending_high, code_point)
+                continue
+            if escape == "x":
+                code_point, index = _decode_hex_escape(text, index)
+                pending_high = _emit_code_point(chunks, pending_high, code_point)
+                continue
+            if escape == "0" and (index + 2 >= len(text) or text[index + 2] not in "0123456789"):
+                pending_high = _emit_code_point(chunks, pending_high, 0)
+                index += 2
+                continue
+            if escape in "0123456789":
+                raise ValueError(f"unsupported decimal escape \\{escape}")
+            decoded = UNESCAPE.get(escape, escape)
+            pending_high = _emit_code_point(chunks, pending_high, ord(decoded))
+            index += 2
+            continue
+        if char == quote:
+            if pending_high is not None:
+                raise ValueError(f"unpaired UTF-16 high surrogate \\u{pending_high:04x}")
+            return "".join(chunks), index + 1
+        pending_high = _emit_code_point(chunks, pending_high, ord(char))
+        index += 1
+    raise ValueError("unterminated string")
+
+
+def _read_argument(text, index, source=None):
     while index < len(text) and text[index].isspace():
         index += 1
     if index >= len(text) or text[index] not in "'\"":
         return None, index
-    quote = text[index]
-    index += 1
-    chunks = []
-    while index < len(text):
-        char = text[index]
-        if char == "\\" and index + 1 < len(text):
-            chunks.append(UNESCAPE.get(text[index + 1], text[index + 1]))
-            index += 2
-            continue
-        if char == quote:
-            return "".join(chunks), index + 1
-        chunks.append(char)
-        index += 1
-    return None, index
+    try:
+        return _read_js_string(text, index)
+    except ValueError as error:
+        line = text.count("\n", 0, index) + 1
+        prefix = f"{source}:{line}" if source else f"line {line}"
+        raise HarvestError(f"{prefix}: {error}") from error
 
 
-def _call_arguments(text, start):
+def _call_arguments(text, start, source=None):
     """Read (arg1, arg2, arg3) after the opening paren at `start`."""
     arguments = []
     index = start
     for _ in range(3):
-        value, index = _read_argument(text, index)
+        value, index = _read_argument(text, index, source=source)
         arguments.append(value)
         while index < len(text) and text[index].isspace():
             index += 1
@@ -194,7 +288,7 @@ def _call_arguments(text, start):
     return arguments
 
 
-def _call_arguments_after_first(text, start):
+def _call_arguments_after_first(text, start, source=None):
     """Read the arguments after one non-literal expression (the render target)."""
     depth = 0
     quote = None
@@ -216,7 +310,7 @@ def _call_arguments_after_first(text, start):
                 return []
             depth -= 1
         elif char == ',' and depth == 0:
-            return _call_arguments(text, index + 1)
+            return _call_arguments(text, index + 1, source=source)
         index += 1
     return []
 
@@ -225,17 +319,17 @@ def harvest_js(path, messages):
     text = path.read_text(encoding="utf-8")
     name = path.name
     for match in re.finditer(r"\bcreateUiMessageNode\s*\(", text):
-        arguments = _call_arguments(text, match.end())
+        arguments = _call_arguments(text, match.end(), source=name)
         if len(arguments) < 3 or arguments[1] is None or arguments[2] is None:
             raise HarvestError(f"{name}: createUiMessageNode needs literal key and English text")
         _record(messages, arguments[1], arguments[2], name)
     for match in re.finditer(r"\b(?:renderUiSafety|setUiMessage)\s*\(", text):
-        arguments = _call_arguments_after_first(text, match.end())
+        arguments = _call_arguments_after_first(text, match.end(), source=name)
         if len(arguments) < 2 or arguments[0] is None or arguments[1] is None:
             raise HarvestError(f"{name}: message renderer needs literal key and English text")
         _record(messages, arguments[0], arguments[1], name)
     for match in re.finditer(r"\bformatUiSafetyText\s*\(", text):
-        arguments = _call_arguments(text, match.end())
+        arguments = _call_arguments(text, match.end(), source=name)
         if len(arguments) < 2 or arguments[0] is None or arguments[1] is None:
             raise HarvestError(f"{name}: formatUiSafetyText needs literal key and English text")
         _record(messages, arguments[0], arguments[1], name)
@@ -246,7 +340,7 @@ def harvest_js(path, messages):
         if name == "app-tts-capabilities.js" and re.match(
                 r"capability\.(description|language_note)_key\s*,\s*capability\.\1\s*\)", text[match.end():]):
             continue
-        arguments = _call_arguments(text, match.end())
+        arguments = _call_arguments(text, match.end(), source=name)
         if not arguments or arguments[0] is None or len(arguments) < 2 or arguments[1] is None:
             raise HarvestError(
                 f"{name}: t() must take literal key and English text "
@@ -300,23 +394,12 @@ class JsObjectReader:
         self._error("unexpected end of file")
 
     def _read_string(self):
-        text = self.text
-        quote = text[self.index]
-        self.index += 1
-        chunks = []
-        while self.index < len(text):
-            char = text[self.index]
-            if char == "\\":
-                escape = text[self.index + 1:self.index + 2]
-                chunks.append(UNESCAPE.get(escape, escape))
-                self.index += 2
-                continue
-            if char == quote:
-                self.index += 1
-                return "".join(chunks)
-            chunks.append(char)
-            self.index += 1
-        self._error("unterminated string")
+        try:
+            value, self.index = _read_js_string(self.text, self.index)
+        except ValueError as error:
+            line = self.text.count("\n", 0, self.index) + 1
+            raise HarvestError(f"app-help.js:{line}: {error}") from error
+        return value
 
     def _read_key(self):
         self._skip()
@@ -465,7 +548,7 @@ def harvest_help(path, messages):
         _record(messages, key, english, path.name)
     text = strip_js_comments(path.read_text(encoding="utf-8"))
     for match in re.finditer(r"\bt\s*\(", text):
-        arguments = _call_arguments(text, match.end())
+        arguments = _call_arguments(text, match.end(), source=path.name)
         if not arguments:
             raise HarvestError(f"{path.name}: empty t() call")
         if arguments[0] is None:
