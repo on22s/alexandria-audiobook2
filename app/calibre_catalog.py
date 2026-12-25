@@ -786,8 +786,8 @@ class CalibreCatalogService:
         with self._lock:
             self._purge_locked(self._clock())
             rec, session = self._preview_locked(preview_token, self._clock())
-            validated = calibre_opds._validate_url(destination_url)
             try:
+                validated = calibre_opds._validate_url(destination_url)
                 origin = destination_origin or calibre_opds._origin(validated)
             except OpdsError:
                 raise CatalogError(

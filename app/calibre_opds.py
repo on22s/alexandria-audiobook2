@@ -228,18 +228,39 @@ class CapturedEpub:
 
 # --- URL helpers -----------------------------------------------------------
 
+def _format_host(hostname: str) -> str:
+    host = hostname.lower()
+    return f"[{host}]" if ":" in host else host
+
+
+def _parse_url_parts(url):
+    if not isinstance(url, str):
+        raise OpdsError("invalid URL")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise OpdsError("invalid URL") from None
+    try:
+        port = parts.port
+    except ValueError:
+        raise OpdsError("invalid URL port") from None
+    if port == 0:
+        raise OpdsError("invalid URL port")
+    return parts, port
+
+
 def _origin(url):
-    parts = urlsplit(url)
+    parts, port = _parse_url_parts(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise OpdsError(f"unsupported or missing origin for URL (scheme={parts.scheme or 'none'})")
-    netloc = parts.hostname.lower()
-    if parts.port:
-        netloc += f":{parts.port}"
+    netloc = _format_host(parts.hostname)
+    if port is not None:
+        netloc += f":{port}"
     return f"{parts.scheme}://{netloc}"
 
 
 def _validate_url(url):
-    parts = urlsplit(url)
+    parts, _ = _parse_url_parts(url)
     if parts.scheme not in ("http", "https"):
         raise OpdsError(f"only http/https URLs are allowed (scheme={parts.scheme or 'none'})")
     if parts.username or parts.password:
@@ -256,9 +277,10 @@ def safe_url(url):
     """URL for diagnostics: query values of secret-like keys redacted, no userinfo."""
     try:
         parts = urlsplit(url)
+        host = _format_host(parts.hostname or "")
         safe_q = urlencode([(k, "<redacted>" if any(s in k.lower() for s in _SECRET_QUERY_KEYS) else v)
                             for k, v in parse_qsl(parts.query, keep_blank_values=True)])
-        return urlunsplit((parts.scheme, parts.hostname or "", parts.path, safe_q, ""))
+        return urlunsplit((parts.scheme, host, parts.path, safe_q, ""))
     except Exception:
         return "<unparseable-url>"
 
@@ -266,7 +288,11 @@ def safe_url(url):
 def resolve_link(base_url, href):
     if not href or not href.strip():
         raise BrokenLinkError("empty link href")
-    return _validate_url(urljoin(base_url, href.strip()))
+    try:
+        joined = urljoin(base_url, href.strip())
+    except ValueError:
+        raise OpdsError("invalid URL") from None
+    return _validate_url(joined)
 
 
 # --- Transport -------------------------------------------------------------
