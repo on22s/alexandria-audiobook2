@@ -1387,6 +1387,26 @@
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_it_finds_the_gaen_shape"
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_rows_without_a_candidate_list_are_not_checkable"
   ]
+  , "test_audit_experiment_artifacts": [
+    "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_classify_artifact_handles_any_json_shape_without_crashing"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_depth_guard_matches_exact_container_depth"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_float_finiteness_guard_matches_math_isfinite"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_this_modules_property_tests_use_the_bounded_profile"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_meta_git_does_not_crash"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_and_meta_fall_through_safely"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_args_does_not_crash_with_or_without_seed"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_git_does_not_crash"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_string_commit_is_normalized_to_none_and_classified_exploratory"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_string_harness_sha256_is_rejected_without_type_error"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_top_level_non_dict_json_types_are_classified_exploratory"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_valid_provenance_seed_precedence_and_meta_controls"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_build_audit_combines_valid_malformed_deep_and_non_finite_artifacts"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_depth_1200_json_is_unreadable_identically_across_runtimes"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_exact_depth_boundary_and_wide_shallow_structures"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_main_check_handles_deep_non_finite_and_non_dict_output_files"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_non_finite_floats_and_constants_rejected_while_finite_floats_accepted"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_recursion_error_from_json_loader_and_helper_is_caught_in_classify_and_main"
+  ]
   , "test_audit_output_paths": [
     "tests.test_audit_output_paths.AuditOutputPathTests.test_actual_cli_writes_and_checks_bare_and_nested_output_names"
   ]
