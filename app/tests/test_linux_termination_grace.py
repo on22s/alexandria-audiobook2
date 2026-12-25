@@ -335,6 +335,79 @@ class LinuxTerminationGraceTest(unittest.TestCase):
             self.assertFalse(pid_is_live(worker_pid))
             self.assertFalse(pid_is_live(grand_pid))
 
+    def test_external_sigkill_to_owner_stops_post_leader_reparented_same_pgrp_grandchild(self):
+        """#4005: same-PGID grandchild reparented after leader exit is still discovered and stopped."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            grand_pid_path = root / "grand.pid"
+            grand_ready = root / "grand.ready"
+            trigger = root / "trigger"
+            gg_pid_path = root / "gg.pid"
+            gg_ready = root / "gg.ready"
+            gg_code = (
+                "import os, pathlib, signal, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+                "pathlib.Path(sys.argv[2]).write_text('ready', encoding='utf-8')\n"
+                "time.sleep(60)\n"
+            )
+            mid_code = (
+                "import pathlib, subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]])\n"
+                "deadline = time.monotonic() + 5\n"
+                "while not pathlib.Path(sys.argv[3]).exists() and time.monotonic() < deadline:\n"
+                "    time.sleep(0.01)\n"
+            )
+            grand_code = (
+                "import pathlib, signal, subprocess, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[1]).write_text('ready', encoding='utf-8')\n"
+                "deadline = time.monotonic() + 10\n"
+                "while not pathlib.Path(sys.argv[2]).exists() and time.monotonic() < deadline:\n"
+                "    time.sleep(0.01)\n"
+                "mid = subprocess.Popen([sys.executable, '-c', sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]])\n"
+                "mid.wait()\n"
+                "time.sleep(60)\n"
+            )
+            worker_code = (
+                "import os, pathlib, subprocess, sys, time\n"
+                "grand = subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3], "
+                "sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]])\n"
+                "pathlib.Path(sys.argv[8]).write_text(str(grand.pid), encoding='utf-8')\n"
+                "print(os.getpid(), flush=True)\n"
+                "time.sleep(60)\n"
+            )
+            process = ownership.start_owned_subprocess(
+                [
+                    sys.executable, "-c", worker_code, grand_code,
+                    str(grand_ready), str(trigger), mid_code, gg_code,
+                    str(gg_pid_path), str(gg_ready), str(grand_pid_path),
+                ],
+                start_new_session=True,
+                stdout=subprocess.PIPE,
+            )
+            worker_pid = grand_pid = gg_pid = None
+            self.addCleanup(lambda: cleanup_owned_process(process, worker_pid, grand_pid, gg_pid))
+            worker_pid = int(process.stdout.readline())
+            self.assertTrue(wait_until(grand_ready.exists))
+            grand_pid = int(grand_pid_path.read_text(encoding="utf-8"))
+
+            os.kill(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+            self.assertTrue(ownership.is_subprocess_tree_running(process))
+            ownership.send_subprocess_signal(process, signal.SIGTERM)
+            self.assertTrue(wait_until(lambda: not pid_is_live(worker_pid)))
+            trigger.write_text("go", encoding="utf-8")
+            self.assertTrue(wait_until(gg_ready.exists))
+            gg_pid = int(gg_pid_path.read_text(encoding="utf-8"))
+            self.assertTrue(wait_until(lambda: ownership._get_process_stat(gg_pid)[1] != grand_pid))
+            self.assertEqual(worker_pid, ownership._get_process_stat(gg_pid)[2])
+
+            ownership.stop_owned_subprocess(process, timeout=0.3)
+            self.assertFalse(ownership.is_subprocess_tree_running(process))
+            self.assertFalse(pid_is_live(grand_pid))
+            self.assertFalse(pid_is_live(gg_pid))
+
     def test_external_sigkill_to_owner_stops_term_ignoring_worker_and_grandchildren(self):
         """#4005: orphaned TERM-ignoring worker, same-group grandchild, and detached grandchild."""
         with tempfile.TemporaryDirectory() as tmp:

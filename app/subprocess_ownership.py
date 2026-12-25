@@ -610,29 +610,44 @@ def _refresh_orphaned_worker_members(process):
         leader_live = True
         leader_pgrp = pgrp
         members[worker_pid] = worker_identity
-        for pid, identity in _get_descendants_of(worker_pid, worker_identity).items():
-            members[pid] = identity
-        if leader_pgrp == worker_pid:
-            for pid, identity in _get_live_pgrp_members(worker_pid).items():
-                members[pid] = identity
     verified = {}
     pending = list(members.items())
     seen = set()
+    pgrp_scanned = False
     while pending:
         pid, identity = pending.pop()
         if pid in seen:
             continue
         seen.add(pid)
         try:
-            state, _ppid, _pgrp, current_identity = _get_process_stat(pid)
+            state, _ppid, proc_pgrp, current_identity = _get_process_stat(pid)
         except (FileNotFoundError, ProcessLookupError):
             continue
         if current_identity != identity or state in _DEAD_PROC_STATES:
             continue
         verified[pid] = identity
+        if not pgrp_scanned and proc_pgrp == worker_pid:
+            pgrp_members = _get_live_pgrp_members(worker_pid)
+            # Re-verify this witness stayed live in worker_pid across the scan
+            # so Linux's PGID lifetime invariant rules out PGID reuse.
+            try:
+                w_state, _w_ppid, w_pgrp, w_identity = _get_process_stat(pid)
+            except (FileNotFoundError, ProcessLookupError):
+                w_state = w_pgrp = w_identity = None
+            if w_identity != identity or w_state in _DEAD_PROC_STATES:
+                verified.pop(pid, None)
+                continue
+            if w_pgrp == worker_pid:
+                pgrp_scanned = True
+                for gpid, gidentity in pgrp_members.items():
+                    if gpid not in seen:
+                        pending.append((gpid, gidentity))
         for child_pid, child_identity in _get_descendants_of(pid, identity).items():
             if child_pid not in seen:
                 pending.append((child_pid, child_identity))
+    leader_live = leader_live and worker_pid in verified
+    if not leader_live:
+        leader_pgrp = None
     process._alexandria_orphaned_members = verified
     return leader_live, leader_pgrp, verified
 

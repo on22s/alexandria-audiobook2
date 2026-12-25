@@ -12794,6 +12794,7 @@
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_escalates_a_term_ignoring_child"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_is_cleaned_up_by_capture_and_release"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_still_tracks_and_stops_worker"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_post_leader_reparented_same_pgrp_grandchild"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_reparented_same_pgrp_grandchild"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_term_ignoring_worker_and_grandchildren"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_wakes_paused_worker_and_stops_it"
@@ -24065,9 +24066,13 @@
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_standalone_deployment_runs_owned_child_without_optional_identity_helper"
   ]
   , "test_subprocess_ownership_proc_stat": [
-    "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_non_linux_and_normal_exits_skip_proc_orphan_checks"
+    "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_killpg_rechecks_leader_identity_and_wakes_group_before_term"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_non_linux_and_normal_exits_skip_proc_orphan_checks"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_permission_error_on_worker_stat_propagates_loudly"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_refresh_discovers_same_pgrp_members_after_leader_exit_only_with_live_witness"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_send_subprocess_signal_falls_back_on_broken_pipe_to_orphaned_worker"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_send_subprocess_signal_routes_live_orphan_before_control_and_raises_esrch"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_start_owned_subprocess_rejects_bool_and_zero_worker_pids"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_stop_owned_subprocess_handles_graceful_and_force_channel_close_races"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_tracked_worker_group_validation_rejects_invalid_values"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_verified_pid_signal_rejects_recycled_pid_and_closes_fd"
