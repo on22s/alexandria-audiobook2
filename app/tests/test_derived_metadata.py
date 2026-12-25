@@ -514,22 +514,22 @@ class DerivedMetadataTests(unittest.TestCase):
         for extra in ('', '\\n   \\n'):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                python = self.fixture(root)
+                self.fixture(root)
                 helper = root / 'tools/regen_derived.sh'
                 helper.write_text(
                     '#!/bin/bash\n'
                     'printf "%s\\n" "$*" >> queries\n'
-                    f'printf "%s\\n{extra}" {shell_quote(shell_path(python))}\n')
+                    f'printf "{extra}"\n')
                 self.make_pointer_conflict(root)
                 before = (root / 'GOALS.md').read_bytes()
                 result = self.run_script(root, 'resolve_generated.sh')
                 self.assertEqual(1, result.returncode, result.stdout + result.stderr)
                 self.assertIn('derived file paths were empty', result.stderr)
                 self.assertEqual(before, (root / 'GOALS.md').read_bytes())
-                self.assertEqual(['--metadata'], (root / 'queries').read_text().splitlines())
+                self.assertEqual(['--paths'], (root / 'queries').read_text().splitlines())
                 self.assertFalse((root / 'calls').exists())
 
-    def test_pointer_only_resolver_queries_metadata_once_and_regenerates_once(self):
+    def test_pointer_only_resolver_queries_paths_and_python_once_and_regenerates_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.fixture(root)
             helper=root/'tools/regen_derived.sh';helper.rename(root/'tools/regen_real.sh')
@@ -537,7 +537,7 @@ class DerivedMetadataTests(unittest.TestCase):
             self.make_pointer_conflict(root)
             result=self.run_script(root,'resolve_generated.sh')
             self.assertEqual(0,result.returncode,result.stdout+result.stderr)
-            self.assertEqual(['--metadata',''],(root/'queries').read_text().splitlines())
+            self.assertEqual(['--paths','--python',''],(root/'queries').read_text().splitlines())
             calls=[json.loads(line) for line in (root/'calls').read_text().splitlines()]
             self.assertEqual(8,len(calls))
             self.assertEqual(['-', '-'], [args[0] for args in calls[:2]])
@@ -547,3 +547,40 @@ class DerivedMetadataTests(unittest.TestCase):
             self.assertNotIn('<<<<<<<',(root/'GOALS.md').read_text())
             self.assertIn('met goals begin at line 32',(root/'GOALS.md').read_text())
             self.assertIn('real prose',(root/'GOALS.md').read_text())
+
+    def test_derived_only_resolver_queries_paths_once_and_skips_python_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            payload = root / 'app/env/bin/fixture_interpreter.py'
+            with payload.open('a', encoding='utf-8') as handle:
+                handle.write(
+                    '\nif sys.argv[1].endswith("extract_ui_catalog.py") and "--check" not in sys.argv:\n'
+                    ' (root/"app/static/i18n/ui.en.json").write_text("{\\"ok\\": true}\\n")\n'
+                )
+            helper = root / 'tools/regen_derived.sh'
+            helper.rename(root / 'tools/regen_real.sh')
+            helper.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$*" >> ' + shell_quote(shell_path(root / 'queries')) +
+                '\nexec bash ' + shell_quote(shell_path(root / 'tools/regen_real.sh')) + ' "$@"\n'
+            )
+            helper.chmod(0o755)
+            def git(*args):
+                return subprocess.run(['git', *args], cwd=root, capture_output=True, text=True,
+                                      env=get_isolated_git_environment(), check=args[0] != 'merge')
+            ui = root / 'app/static/i18n/ui.en.json'
+            ui.write_text('{"k": "base"}\n')
+            git('add', '-A')
+            git('commit', '-qm', 'base')
+            git('checkout', '-qb', 'side')
+            ui.write_text('{"k": "side"}\n')
+            git('commit', '-qam', 'side')
+            git('checkout', '-q', 'main')
+            ui.write_text('{"k": "main"}\n')
+            git('commit', '-qam', 'main')
+            self.assertEqual(1, git('merge', 'side').returncode)
+            result = self.run_script(root, 'resolve_generated.sh')
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual(['--paths', ''], (root / 'queries').read_text().splitlines())
+            self.assertEqual('', git('diff', '--name-only', '--diff-filter=U').stdout)
+            self.assertEqual('{"ok": true}\n', ui.read_text())

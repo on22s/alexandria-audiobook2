@@ -14,6 +14,7 @@ complete numbered source units. Requests go through generate_script.call_llm_for
 (Rule 15: one call path - logging, budgets, attempt telemetry, transports).
 """
 import json
+import math
 import re
 from dataclasses import replace
 
@@ -105,24 +106,84 @@ def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *
             (user_prompt_template if user_prompt_template is not None else COMPACT_USER_TEMPLATE).format(units=body))
 
 
+_MAX_JSON_DEPTH = 64
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON float: {token}")
+    return value
+
+
+def _load_unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _exceeds_json_depth(text, max_depth=_MAX_JSON_DEPTH):
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif ch in "]}":
+            depth = max(0, depth - 1)
+    return False
+
+
 def parse_compact(content, count, *, params=None):
     """-> (types list of length count with None for missing, problems). Tolerant of think blocks and fences."""
-    text = re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()
+    types, problems = [None] * count, []
+    if not isinstance(content, str):
+        return types, ["no_json_array"]
+    text = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     start, end = text.find("["), text.rfind("]")
-    types, problems = [None] * count, []
     if start < 0 or end <= start:
         return types, ["no_json_array"]
-    try:
-        rows = json.loads(text[start:end + 1])
-    except ValueError:
+    payload = text[start:end + 1]
+    if _exceeds_json_depth(payload):
         return types, ["bad_json"]
+    try:
+        rows = json.loads(
+            payload,
+            parse_float=_parse_finite_float,
+            parse_constant=_reject_json_constant,
+            object_pairs_hook=_load_unique_object,
+        )
+    except (ValueError, RecursionError):
+        return types, ["bad_json"]
+    model_system = is_model_system_allowed(params)
     for row in rows:
-        try:
-            n, t = int(row["n"]), str(row["type"]).upper()
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(row, dict):
             problems.append("bad_row"); continue
-        if not is_segment_type_allowed(t, model_system=is_model_system_allowed(params)) or not 1 <= n <= count:
+        n = row.get("n")
+        raw_type = row.get("type")
+        if type(n) is not int or not isinstance(raw_type, str):
+            problems.append("bad_row"); continue
+        t = raw_type.upper() if raw_type.isascii() else ""
+        if not is_segment_type_allowed(t, model_system=model_system) or not 1 <= n <= count:
             problems.append("bad_label_or_n"); continue
         if types[n - 1] is not None:
             problems.append("duplicate_n"); continue
@@ -158,7 +219,13 @@ def get_compact_entries(rows, units, analyze, *, params=None):
     """Model rows -> {entries, unresolved}, for call_llm_for_entries' transform hook.
     Re-checks the rows with the evaluated parse_compact so the accept/reject
     rules are exactly the experiment's."""
-    types, problems = parse_compact(json.dumps(rows, ensure_ascii=False), len(units), params=params)
+    if not isinstance(rows, list):
+        return {"entries": [], "unresolved": ["bad_json"]}
+    try:
+        serialized = json.dumps(rows, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return {"entries": [], "unresolved": ["bad_json"]}
+    types, problems = parse_compact(serialized, len(units), params=params)
     if problems:
         return {"entries": [], "unresolved": problems}
     return {"entries": entries_from_labels(units, types, analyze), "unresolved": []}
