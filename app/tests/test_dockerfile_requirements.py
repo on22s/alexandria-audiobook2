@@ -20,6 +20,9 @@ import time
 import unittest
 
 import yaml
+from hypothesis import example, given, strategies as st
+
+from tests.hypothesis_profile import ACTIVE_SETTINGS
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENT_FLAG = r"(?:-r|-c|--requirement|--constraint)[ =]\s*(\S+)"
@@ -131,15 +134,15 @@ def get_missing_app_files(dockerfile, root, ignore_text=""):
     return sorted(path for path in needed if workdir / path not in copied)
 
 
-def get_dockerfile_cmd_argv(dockerfile, root, ignore_text=""):
-    """Return the exec-form JSON argv of the final CMD instruction."""
+def get_dockerfile_cmd_argv(dockerfile, root, ignore_text="", name="CMD"):
+    """Return the exec-form JSON argv of the last instruction with this name."""
     cmds = [rest.strip() for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text)
-            if instruction == "CMD"]
+            if instruction == name]
     if not cmds:
-        raise AssertionError("Dockerfile has no CMD instruction")
+        raise AssertionError(f"Dockerfile has no {name} instruction")
     argv = json.loads(cmds[-1])
     if not isinstance(argv, list) or not argv or not all(isinstance(part, str) for part in argv):
-        raise AssertionError(f"Dockerfile CMD must be a non-empty JSON string array, got {argv!r}")
+        raise AssertionError(f"Dockerfile {name} must be a non-empty JSON string array, got {argv!r}")
     return argv
 
 
@@ -289,12 +292,14 @@ class DockerfileRequirementTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("`ALEXANDRIA_PYTORCH=2.14.1-cuda12.6`", (ROOT / name).read_text(encoding="utf-8"))
 
-    def test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile(self):
+    def test_apt_installs_ffmpeg_and_setpriv_without_redundant_compiler_or_libsndfile(self):
         apt_runs = [text for inst, text, _, _ in get_dockerfile_steps(self.dockerfile, ROOT, self.ignore)
                     if inst == "RUN" and "apt-get install" in text]
         self.assertEqual(1, len(apt_runs))
         tokens = apt_runs[0].split()
         self.assertIn("ffmpeg", tokens)
+        self.assertIn("util-linux", tokens)
+        self.assertIn("command -v setpriv", apt_runs[0])
         for redundant in ("libsndfile1", "g++", "make"):
             self.assertNotIn(redundant, tokens)
 
@@ -381,7 +386,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         self.assertEqual(ROOT / "tools/prepare_librosa_cache.py", copied.get(workdir / "tools/prepare_librosa_cache.py"))
         self.assertEqual(ROOT / "app/subprocess_ownership.py", copied.get(workdir / "app/subprocess_ownership.py"))
         self.assertFalse(any("prepare_librosa_cache" in rest for inst, rest, _, _ in steps if inst == "RUN"))
-        self.assertEqual([], [rest for inst, rest, _, _ in steps if inst == "ENTRYPOINT"])
+        self.assertEqual(1, sum(inst == "ENTRYPOINT" for inst, _, _, _ in steps))
         cmd = get_dockerfile_cmd_argv(self.dockerfile, ROOT, self.ignore)
         self.assertEqual(["sh", "-c"], cmd[:2])
         self.assertEqual(3, len(cmd))
@@ -633,27 +638,50 @@ class DockerfileRequirementTests(unittest.TestCase):
                         missing_experiments[mod] = source.relative_to(ROOT).as_posix()
         self.assertEqual({}, missing_experiments)
 
+    @functools.cached_property
+    def entrypoint(self):
+        argv = get_dockerfile_cmd_argv(self.dockerfile, ROOT, self.ignore, "ENTRYPOINT")
+        self.assertEqual(["sh", "-c"], argv[:2])
+        self.assertEqual(4, len(argv), "sh -c needs a name for $0 before the command arguments")
+        subprocess.run(["sh", "-n", "-c", argv[2]], check=True, timeout=5)
+        return argv
+
+    @ACTIVE_SETTINGS
+    @example(uid=0, arg="a book *")
+    @example(uid=1234, arg="")
+    @given(uid=st.one_of(st.just(0), st.integers(1, 65535)), arg=st.text(alphabet="ab '/*?-$", max_size=30))
+    def test_entrypoint_repairs_mounts_only_as_root_and_preserves_the_command(self, uid, arg):
+        # Restrict PATH to stand-ins. Even a root CI runner must never chown host files.
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = {
+                "id": 'test "$1" = -u && echo "$TEST_UID"',
+                "find": r'''printf 'find %s\n' "$*"''',
+                "setpriv": r'''printf 'setpriv %s %s %s\n' "$1" "$2" "$3"; shift 3; exec "$@"''',
+                "probe": r'''printf '%s\n' "$HOME" "$#" "$@"''',
+            }
+            for name, script in scripts.items():
+                path = Path(tmp) / name
+                path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+                path.chmod(0o755)
+            env = dict(os.environ, PATH=tmp, TEST_UID=str(uid), HOME="/caller")
+            cmd = [shutil.which("sh"), *self.entrypoint[1:], "probe", arg, "last"]
+            result = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("", result.stderr)
+            expected = [
+                "find /alexandria/runtime /alexandria/config /alexandria/cache ! -user alexandria "
+                "-exec chown -h alexandria:alexandria {} +",
+                "setpriv --reuid=alexandria --regid=alexandria --init-groups",
+                "/var/lib/alexandria",
+            ] if uid == 0 else ["/caller"]
+            self.assertEqual([*expected, "2", arg, "last"], result.stdout.splitlines())
+
     def test_dockerfile_runs_as_non_root_user_with_writable_runtime_and_cache_dirs(self):
-        """Container drops to a non-root USER with writable runtime, cache, and builtin_lora dirs (#4147)."""
+        """The entrypoint must start as root before it can drop to the image's UID 1000."""
         steps = list(get_dockerfile_steps(self.dockerfile, ROOT, self.ignore))
         users = get_dockerfile_users(self.dockerfile, ROOT, self.ignore)
-        self.assertTrue(users, "Dockerfile must declare a non-root USER")
-        final_user = users[-1]
-        user_name = final_user.split(":", 1)[0]
-        self.assertNotIn(user_name.lower(), ("", "root", "0"), f"Final USER must be non-root, got {final_user!r}")
-
-        # Verify USER comes after root-only build steps (apt-get, pip, COPY, chown) and before CMD.
-        instructions = [inst for inst, _, _, _ in steps]
-        user_indices = [idx for idx, inst in enumerate(instructions) if inst == "USER"]
-        cmd_indices = [idx for idx, inst in enumerate(instructions) if inst == "CMD"]
-        self.assertTrue(cmd_indices)
-        final_user_idx = user_indices[-1]
-        self.assertLess(final_user_idx, cmd_indices[-1], "USER must appear before CMD")
-        for idx, (inst, rest, _, _) in enumerate(steps):
-            if inst == "RUN" and any(token in rest for token in ("apt-get", "pip install", "useradd", "chown")):
-                self.assertLess(idx, final_user_idx, f"Privileged RUN step must run before USER: {rest!r}")
-            elif inst == "COPY":
-                self.assertLess(idx, final_user_idx, f"COPY step must run before USER: {rest!r}")
+        self.assertFalse(users, "A static USER would prevent the entrypoint from repairing bind mounts")
+        user_name = "alexandria"
 
         # Verify user creation step creates UID/GID 1000 cleanly even when UID/GID 1000 already exists (Ubuntu 24.04).
         useradd_runs = [rest for inst, rest, _, _ in steps if inst == "RUN" and "useradd" in rest]
@@ -708,6 +736,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         self.assertTrue(recursive_owned, f"Dockerfile must recursively chown writable directories to {user_name}:{user_name}")
         for required_writable in (
             env["ALEXANDRIA_DATA_DIR"],
+            "/alexandria/config",
             env["HF_HOME"],
             env["NUMBA_CACHE_DIR"],
             env["TORCH_HOME"],
@@ -731,6 +760,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         )
         for required_created in (
             env["ALEXANDRIA_DATA_DIR"],
+            "/alexandria/config",
             env["HF_HOME"],
             env["NUMBA_CACHE_DIR"],
             env["TORCH_HOME"],
@@ -874,6 +904,8 @@ class DockerfileRequirementTests(unittest.TestCase):
 
         self.assertIs(True, service.get("init"), "docker-compose.yml must set init: true")
         self.assertEqual("unless-stopped", service.get("restart"), "docker-compose.yml must set restart: unless-stopped")
+        for override in ("user", "entrypoint", "command"):
+            self.assertNotIn(override, service)
         self.assertIn("hf_cache", compose.get("volumes", {}))
 
         env = get_dockerfile_env(self.dockerfile, ROOT, self.ignore)

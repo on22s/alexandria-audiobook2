@@ -162,15 +162,17 @@ module.exports = {
           { cwd: path.resolve(__dirname, "app"), timeout: 10000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true }
         )
         return (stdout || "").split(/\r?\n/).some(line => line.trim() === APP_ENV_READY_TOKEN)
-      } catch (_) {
-        return false
+      } catch (error) {
+        // A slow import can outlast the probe. Keep Start when the probe timed out.
+        return error.killed === true
       }
     }
     const moving = info.exists("app/.env-next")
-    const ready = bundledWhisper || moving || await canStartApp()
+    const ready = await canStartApp()
     // The Preparer comes last, when the app and its Whisper are complete.
     const preparing = bundledWhisper && info.exists(".preparer_env-next")
     const repair = {
+      default: moving && !ready,
       icon: "fa-solid fa-triangle-exclamation",
       text: moving ? "Finish the Python update" : preparing ? "Finish installing the Preparer" : "Repair bundled Whisper installation",
       href: "install.js"

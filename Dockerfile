@@ -7,9 +7,10 @@ FROM pytorch/pytorch:${ALEXANDRIA_PYTORCH}-cudnn9-runtime
 
 WORKDIR /alexandria
 
-# Install system dependencies for audio processing (soundfile wheels bundle libsndfile).
+# ffmpeg handles audio. util-linux supplies setpriv for the entrypoint.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg && \
+    apt-get install -y --no-install-recommends ffmpeg util-linux && \
+    command -v setpriv && \
     rm -rf /var/lib/apt/lists/*
 
 # Create a dedicated non-root user (UID/GID 1000 to match common Linux host
@@ -56,10 +57,11 @@ RUN mkdir -p /alexandria/runtime/uploads \
     /alexandria/runtime/logs/api \
     /alexandria/runtime/run_history \
     /alexandria/runtime/evaluation_reviews \
+    /alexandria/config \
     /alexandria/cache/huggingface \
     /alexandria/cache/numba \
     /alexandria/cache/torch && \
-    chown -R alexandria:alexandria /alexandria/runtime /alexandria/cache /alexandria/builtin_lora
+    chown -R alexandria:alexandria /alexandria/runtime /alexandria/config /alexandria/cache /alexandria/builtin_lora
 
 # Bind to 0.0.0.0 inside the container. This makes the app reachable from
 # outside the container/host — if that network isn't trusted, enable the auth
@@ -73,7 +75,14 @@ ENV NUMBA_CACHE_DIR=/alexandria/cache/numba
 ENV TORCH_HOME=/alexandria/cache/torch
 EXPOSE 4200
 
-USER alexandria
+# Compose can mount new folders or older files owned by root over the image's
+# writable folders. Change only mismatched owners and leave symlink targets
+# alone. Drop privileges before both cache preparation and the app.
+ENTRYPOINT ["sh", "-c", "uid=$(id -u) || exit 1; if [ \"$uid\" = 0 ]; then \
+    find /alexandria/runtime /alexandria/config /alexandria/cache ! -user alexandria -exec chown -h alexandria:alexandria {} + || echo 'Could not give all data files to alexandria (UID 1000).' >&2; \
+    export HOME=/var/lib/alexandria; \
+    exec setpriv --reuid=alexandria --regid=alexandria --init-groups \"$@\"; \
+    fi; exec \"$@\"", "entrypoint"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD ["python", "-c", "import base64, os, sys, urllib.request; port = os.environ.get('ALEXANDRIA_PORT') or '4200'; req = urllib.request.Request(f'http://127.0.0.1:{port}/api/status/version'); pw = os.environ.get('ALEXANDRIA_AUTH_PASSWORD', ''); req.add_header('Authorization', 'Basic ' + base64.b64encode((os.environ.get('ALEXANDRIA_AUTH_USERNAME', 'alexandria') + ':' + pw).encode('utf-8')).decode('ascii')) if pw else None; opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); resp = opener.open(req, timeout=4); code = resp.status; resp.close(); sys.exit(0 if code == 200 else 1)"]
