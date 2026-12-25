@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import wave
 import zipfile
 
@@ -327,6 +328,125 @@ class ZipVolumeNameLimitTests(unittest.TestCase):
         self._assert_all_siblings_within_255(output.name, volumes)
         for name in volumes:
             self.assertLessEqual(_utf8_len(name), preparer._ZIP_MAX_BASENAME_BYTES)
+
+    def test_colliding_multivolume_group_keeps_consistent_hash_and_vol_suffix_placement(self):
+        # vol01 + legacy _<hash10> is 220 bytes (fits), while vol100 + _<hash10> is 221 (> 220).
+        meta = ["A" * 191]
+        reserve = len("_vol100")
+        vol01 = preparer._build_zip_volume_basename(
+            "dataset.zip", meta, "vol01", disambiguator="('a',)", reserve_vol_suffix_bytes=reserve
+        )
+        vol100 = preparer._build_zip_volume_basename(
+            "dataset.zip", meta, "vol100", disambiguator="('a',)", reserve_vol_suffix_bytes=reserve
+        )
+        self.assertTrue(vol01.endswith("_vol01.zip"), vol01)
+        self.assertTrue(vol100.endswith("_vol100.zip"), vol100)
+        self.assertEqual(vol01[:-len("_vol01.zip")], vol100[:-len("_vol100.zip")])
+        self._assert_all_siblings_within_255("dataset.zip", [vol01, vol100])
+
+        # Non-colliding group where vol01 alone fits (220 bytes) but vol100 exceeds 220 bytes.
+        meta_nc = ["A" * 202]
+        nc01 = preparer._build_zip_volume_basename(
+            "dataset.zip", meta_nc, "vol01", reserve_vol_suffix_bytes=reserve
+        )
+        nc100 = preparer._build_zip_volume_basename(
+            "dataset.zip", meta_nc, "vol100", reserve_vol_suffix_bytes=reserve
+        )
+        self.assertEqual(nc01[:-len("_vol01.zip")], nc100[:-len("_vol100.zip")])
+        self._assert_all_siblings_within_255("dataset.zip", [nc01, nc100])
+
+    def test_batch_get_output_name_matches_preparer_bound_for_long_stems(self):
+        first_dir = self.root / "first"
+        second_dir = self.root / "second"
+        first_dir.mkdir()
+        second_dir.mkdir()
+        first = first_dir / ("b" * 190 + ".wav")
+        second = second_dir / ("b" * 190 + ".wav")
+        _write_wav(first)
+        _write_wav(second)
+        out_first = batch.get_output_name(str(first))
+        out_second = batch.get_output_name(str(second))
+        self.assertNotEqual(out_first, out_second)
+        self.assertLessEqual(_utf8_len(out_first), preparer._ZIP_MAX_BASENAME_BYTES)
+        self.assertEqual(out_first, preparer._bound_zip_output_path(out_first))
+
+        rows = self._make_rows([("SPEAKER_00", "narrator", "default")])
+        preparer._create_zip_dataset(rows, out_first, zip_max_files=10, unique_speakers={"SPEAKER_00"})
+        self._assert_all_siblings_within_255(out_first, batch.get_output_volumes(out_first))
+        receipt = batch.ensure_completed_volume_receipt(
+            str(first), out_first, {}, batch.get_source_identity(str(first)), None, None
+        )
+        self.assertEqual([out_first], receipt)
+
+        # Match build_test_corpus.sh's AST extraction of get_output_name (no module globals).
+        import ast
+        src = (Path(__file__).resolve().parents[2] / "alexandria_batch_processor.py").read_text(encoding="utf-8")
+        fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "get_output_name")
+        ns = {"os": os, "Path": Path, "hashlib": hashlib}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "<batch-output-name>", "exec"), ns)
+        self.assertEqual(out_first, ns["get_output_name"](str(first)))
+
+    def test_truncation_strips_trailing_separators_and_honors_ext_floor(self):
+        out = preparer._bound_zip_output_path("a" * 185 + "___" + "b" * 40 + ".zip")
+        self.assertNotIn("___", out)
+        self.assertNotIn("__", out)
+        self.assertLessEqual(_utf8_len(out), preparer._ZIP_MAX_BASENAME_BYTES)
+
+        vol = preparer._build_zip_volume_basename("dataset.zip", ["a" * 190 + "___" + "b" * 40], "vol01")
+        self.assertNotIn("__", vol)
+        self.assertLessEqual(_utf8_len(vol), preparer._ZIP_MAX_BASENAME_BYTES)
+
+        # Extension between 193 and 210 bytes requires target_bytes >= ext_bytes + hash_len.
+        long_ext_out = preparer._bound_zip_output_path("a" * 30 + "." + "z" * 204)
+        self.assertTrue(long_ext_out.endswith("." + "z" * 204), long_ext_out)
+        self.assertEqual(215, _utf8_len(long_ext_out))
+        self._assert_all_siblings_within_255(long_ext_out, [long_ext_out])
+
+    def test_main_bounds_overlong_output_before_preflight_and_phase_launch(self):
+        audio = self.root / "in.wav"
+        model = self.root / "m.gguf"
+        audio.write_bytes(b"RIFF")
+        model.write_bytes(b"GGUF")
+        raw_out = str(self.root / ("z" * 230 + ".zip"))
+        expected = preparer._bound_zip_output_path(raw_out)
+        seen = {}
+        descriptors = []
+        acquire = preparer.acquire_run_lock
+        prior_handlers = list(preparer.logger.handlers)
+
+        def own_lock(*args, **kwargs):
+            fd = acquire(*args, **kwargs)
+            descriptors.append(fd)
+            return fd
+
+        def restore_logging():
+            for handler in list(preparer.logger.handlers):
+                if handler not in prior_handlers:
+                    preparer.logger.removeHandler(handler)
+                    handler.close()
+
+        self.addCleanup(restore_logging)
+        self.addCleanup(lambda: [os.close(fd) for fd in descriptors])
+
+        def fake_ready(out):
+            seen["ready"] = out
+
+        def fake_run_phase(cmd, _fd):
+            seen["cmd"] = cmd
+            return type("Result", (), {"returncode": 1})()
+
+        with mock.patch.object(sys, "argv", ["prep", "--audio", str(audio), "--model", str(model), "--output", raw_out]), \
+                mock.patch.object(preparer, "acquire_run_lock", side_effect=own_lock), \
+                mock.patch.object(preparer, "LLAMA_CPP_AVAILABLE", True), \
+                mock.patch.object(preparer, "ensure_zip_output_ready", side_effect=fake_ready), \
+                mock.patch.object(preparer, "run_phase_with_lock", side_effect=fake_run_phase), \
+                mock.patch.object(preparer, "get_missing_speech_model_message", return_value=None), \
+                mock.patch.object(preparer, "ensure_run_manifest"):
+            with self.assertRaises(SystemExit) as ctx:
+                preparer.main()
+        self.assertEqual(1, ctx.exception.code)
+        self.assertEqual(expected, seen["ready"])
+        self.assertEqual(["--output", expected], seen["cmd"][-2:])
 
 
 class ZipVolumeNamePropertyTests(unittest.TestCase):

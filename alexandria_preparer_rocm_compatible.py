@@ -142,6 +142,15 @@ from alexandria_run_manifest import (
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
     get_run_identity, get_sample_path, get_saved_work, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
+    ZIP_NAME_MAX_BYTES as _ZIP_NAME_MAX_BYTES,
+    ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES as _ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES,
+    ZIP_VOLUME_LOCK_OVERHEAD_BYTES as _ZIP_VOLUME_LOCK_OVERHEAD_BYTES,
+    ZIP_MAX_BASENAME_BYTES as _ZIP_MAX_BASENAME_BYTES,
+    ZIP_MAX_LOCKED_BASENAME_BYTES as _ZIP_MAX_LOCKED_BASENAME_BYTES,
+    ZIP_TRUNCATION_HASH_LEN as _ZIP_TRUNCATION_HASH_LEN,
+    ZIP_TRUNCATED_OUTPUT_TARGET_BYTES as _ZIP_TRUNCATED_OUTPUT_TARGET_BYTES,
+    truncate_utf8_bytes as _truncate_utf8_bytes,
+    bound_zip_output_path as _bound_zip_output_path,
 )
 import zipfile
 import shutil
@@ -3478,61 +3487,6 @@ _NAME_MAX_PART_LEN = 80  # per-token cap; long ebook titles can run 100+ chars
 _NAME_DASH_TRANSLATE = str.maketrans({"—": "-", "–": "-", "−": "-"})
 _NAME_SANITIZE_RE = re.compile(r"[^A-Za-z0-9_-]")
 _NAME_COLLAPSE_RE = re.compile(r"([_-])[_-]+")  # _-_ → -, ___ → _
-_ZIP_NAME_MAX_BYTES = 255
-# Longest sibling created around an output basename B during publication is
-# write_json_atomic()'s temp file for the journal:
-# ".{B}.volumes.pending.json.{8 random chars}.tmp" (1 + 21 + 1 + 8 + 4 = 35 bytes).
-# That also covers ".{B}.volumes-stage-{8}" (+24), "{B}.volumes.pending.json"
-# (+21), ".{B}.volumes.lock" (+14), "{B}.volumes.json" (+13), and ".{B}.tmp" (+5).
-_ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES = 35
-_ZIP_VOLUME_LOCK_OVERHEAD_BYTES = 14  # ".{V}.volumes.lock"
-_ZIP_MAX_BASENAME_BYTES = _ZIP_NAME_MAX_BYTES - _ZIP_OUTPUT_SIDECAR_OVERHEAD_BYTES
-_ZIP_MAX_LOCKED_BASENAME_BYTES = _ZIP_NAME_MAX_BYTES - _ZIP_VOLUME_LOCK_OVERHEAD_BYTES
-_ZIP_TRUNCATION_HASH_LEN = 10
-_ZIP_TRUNCATED_OUTPUT_TARGET_BYTES = (
-    _ZIP_MAX_BASENAME_BYTES - (1 + _ZIP_TRUNCATION_HASH_LEN + len("_vol999"))
-)
-
-
-def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
-    """Return the longest UTF-8-valid prefix of text fitting within max_bytes."""
-    if max_bytes <= 0:
-        return ""
-    encoded = text.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return text
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def _bound_zip_output_path(
-    output_path: str,
-    *,
-    max_basename_bytes: int = _ZIP_MAX_BASENAME_BYTES,
-    truncated_target_bytes: Optional[int] = None,
-) -> str:
-    """Bound an output ZIP basename so its publication sidecars fit within 255 UTF-8 bytes.
-
-    Output paths whose basename already fits within max_basename_bytes are returned unchanged.
-    """
-    parent, basename = os.path.split(output_path)
-    if len(basename.encode("utf-8")) <= max_basename_bytes:
-        return output_path
-    output_ref = Path(basename)
-    stem, ext = output_ref.stem, output_ref.suffix
-    ext_bytes = len(ext.encode("utf-8"))
-    if max_basename_bytes - ext_bytes < _ZIP_TRUNCATION_HASH_LEN:
-        raise RunStateError(f"ZIP output filename extension is too long: {basename}")
-    target_bytes = (
-        _ZIP_TRUNCATED_OUTPUT_TARGET_BYTES
-        if truncated_target_bytes is None
-        else truncated_target_bytes
-    )
-    target_bytes = min(max_basename_bytes, max(target_bytes, ext_bytes + _ZIP_TRUNCATION_HASH_LEN))
-    digest = hashlib.sha256(basename.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
-    prefix_budget = target_bytes - ext_bytes - 1 - _ZIP_TRUNCATION_HASH_LEN
-    prefix = _truncate_utf8_bytes(stem, prefix_budget).rstrip("_-")
-    new_basename = f"{prefix}_{digest}{ext}" if prefix else f"{digest}{ext}"
-    return os.path.join(parent, new_basename) if parent else new_basename
 
 
 def _build_zip_volume_basename(
@@ -3589,7 +3543,7 @@ def _build_zip_volume_basename(
             legacy_suffix = hashlib.sha256(disambiguator.encode("utf-8")).hexdigest()[:_ZIP_TRUNCATION_HASH_LEN]
             untruncated_ref = Path(untruncated)
             legacy_candidate = f"{untruncated_ref.stem}_{legacy_suffix}{untruncated_ref.suffix}"
-            if len(legacy_candidate.encode("utf-8")) <= budget:
+            if len(legacy_candidate.encode("utf-8")) - vol_suffix_bytes + effective_vol_bytes <= budget:
                 return legacy_candidate
         digest = hashlib.sha256(
             f"{untruncated_group}\0{disambiguator}".encode("utf-8")
