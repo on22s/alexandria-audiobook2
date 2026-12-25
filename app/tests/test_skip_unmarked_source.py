@@ -92,19 +92,28 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("zh_fullstop_and_fullwidth_comma", "她推开木门，走了进去。"),
             ("zh_ideographic_comma", "她推开木门、走了进去。"),
             ("zh_with_one_and_cjk_punct", "他一走开，大家就笑了。"),
+            ("zh_doubled_one_prose", "他一一检查了行李。"),
             ("zh_sentence_initial_one", "雨停了，一切都安静了。"),
             ("zh_fullstop_then_one", "雨停了。一个人走了进来。"),
+            ("zh_fullwidth_parens_prose", "她走了进去（安静）。"),
+            ("zh_fullwidth_parens_digits", "她走了进去（2026）。"),
             ("ja_kanji_hiragana_comma_stop", "彼女は扉を開けて、中に入った。"),
             ("ja_katakana_hiragana_kanji", "カメラを持って外に出た。"),
             ("ja_nfd_voiced_kana", unicodedata.normalize("NFD", "彼女は扉を開けて、中に入った。")),
             ("hi_danda", "वह दरवाजा खोलकर अंदर गई।"),
             ("hi_double_danda", "वह दरवाजा खोलकर अंदर गई॥"),
+            ("hi_with_spaced_latin_name", "मीरा ने देखा। Alice चली गई।"),
             ("es_feminine_ordinal", "La casa 1ª está allí."),
             ("pt_masculine_ordinal", "O 2º andar estava vazio."),
             ("es_dotted_ordinal", "La 1.ª casa estaba vacía."),
             ("es_abbreviation_ordinal", "El n.º 4 estaba cerrado."),
+            ("pt_dona_ordinal", "Dª Maria chegou."),
+            ("es_sra_dotted_ordinal", "La Sr.ª López llegó."),
+            ("es_num_accented_ordinal", "El núm.º 4 estaba cerrado."),
+            ("es_num_nfd_ordinal", "El nu\u0301m.º 4 estaba cerrado."),
             ("micro_sign_unit", "Mide 5 µm de ancho."),
             ("micro_sign_attached", "A 5µm filter kept the dust out."),
+            ("micro_sign_liter_mol_sv", "The sample held 5 µL, 3 µmol, and 2 µSv."),
         )
         for label, source in allowed_cases:
             with self.subTest(case=label, source=source):
@@ -139,21 +148,50 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("danda_wrapping_latin_speech", "Nia called \u0964Bring the rope.\u0964 The rain fell."),
             ("danda_spaced_in_latin_speech", "Nia called \u0964 Bring the rope. \u0964 The rain fell."),
             ("danda_wrapping_latin_with_hindi_tail", "Nia called \u0964Bring the rope.\u0964 मीरा ने देखा।"),
+            ("danda_spaced_wrapping_latin_after_hindi", "मीरा ने देखा। Nia called \u0964 Bring the rope. \u0964 The rain fell."),
+            ("double_danda_spaced_wrapping_latin_after_hindi", "मीरा ने देखा। Nia called \u0965 Bring the rope. \u0965 The rain fell."),
+            ("danda_newline_isolated_after_hindi", "मीरा ने देखा।\n\u0964 Bring the rope.\n\u0964"),
             ("ideographic_comma_wrapping_latin", "Nia called\u3001Bring the rope\u3001and left."),
             ("ideographic_comma_spaced_in_latin", "Nia called \u3001 Bring the rope. \u3001 The rain fell."),
             ("ideographic_stop_spaced_in_latin", "Nia called \u3002 Bring the rope. \u3002 The rain fell."),
             ("ideographic_comma_wrapping_latin_with_cjk_tail", "Nia called\u3001Bring the rope\u3001她走了进去。"),
+            ("cjk_comma_spaced_wrapping_latin_after_cjk", "她走了进去。 Nia called \u3001 Bring the rope. \u3001 The rain fell."),
+            ("cjk_stop_spaced_wrapping_latin_after_cjk", "她走了进去。 Nia called \u3002 Bring the rope. \u3002 The rain fell."),
+            ("cjk_fw_comma_spaced_wrapping_latin_after_cjk", "她走了进去。 Nia called \uff0c Bring the rope. \uff0c The rain fell."),
+            ("cjk_fw_excl_spaced_wrapping_latin_after_cjk", "她走了进去。 Nia called \uff01 Bring the rope. \uff01 The rain fell."),
+            ("cjk_fw_colon_spaced_wrapping_latin_after_cjk", "她走了进去。 Nia called \uff1a Bring the rope. \uff1a The rain fell."),
+            ("cjk_fw_parens_wrapping_latin_after_cjk", "她走了进去。 Nia called \uff08Bring the rope.\uff09 The rain fell."),
+            ("cjk_fw_parens_digits_wrapping_latin_after_cjk", "她走了进去。 Nia called \uff08 1 Bring the rope 2 \uff09 The rain fell."),
+            ("cjk_comma_newline_isolated_after_cjk", "她走了进去。\n\u3001 Bring the rope.\n\u3001"),
+            ("cjk_comma_digit_wrapped_latin_after_cjk", "她走了进去。 1 \u3001 Bring the rope 2 \u3001"),
             ("fullwidth_comma_wrapping_latin", "Nia called \uff0cBring the rope.\uff0c The rain fell."),
             ("fullwidth_comma_spaced_in_latin", "Nia called \uff0c Bring the rope. \uff0c The rain fell."),
             ("ordinal_wrapping_latin_speech", "Nia called \u00aaBring the rope.\u00aa The rain fell."),
+            ("ordinal_after_full_latin_word_wrapping", "Nia called\u00aa Bring the rope\u00aa"),
+            ("ordinal_after_dotted_full_latin_word_wrapping", "Nia called.\u00aa Bring the rope.\u00aa"),
+            ("ordinal_after_nfd_accented_word_wrapping", "Nia llamo\u0301n\u00aa Bring the rope\u00aa"),
             ("ordinal_glued_before_latin_word", "Nia called\u00baBring the rope\u00baand left."),
+            ("ordinal_at_index_zero_trailing_digit", "\u00aa Nia waited 1"),
+            ("ordinal_at_index_zero_plain", "\u00aa Nia waited."),
+            ("ordinal_after_leading_dot_trailing_digit", ".\u00aa Nia waited 1"),
+            ("ordinal_after_cjk_letter", "她\u00aa走了。 Nia waited."),
+            ("ordinal_after_cjk_dot_and_latin_prefix", "她n\u00aa走了。 Nia waited."),
             ("ordinal_without_latin_word", "1\u00aa."),
+            ("micro_wrapping_latin_capitalized", "Nia called \u00b5Bring the rope\u00b5"),
+            ("micro_wrapping_latin_lowercase", "Nia called \u00b5wait here. \u00b5then left."),
+            ("micro_wrapping_latin_short_cap", "Nia called \u00b5Go. \u00b5He ran."),
+            ("micro_after_cjk_letter", "她\u00b5m走了。 Nia waited."),
         )
         for label, source in refused_cases:
             with self.subTest(case=label, source=source):
                 self.assertFalse(script._is_unmarked_skip_source(source), source)
                 self._assert_refused_unchanged(source)
                 self.doCleanups()
+        # Pin ordinal helper boundaries directly (M35, M36) independent of the script-run check.
+        self.assertFalse(script._is_skip_ordinal_in_context("\u00aa 1", 0))
+        self.assertFalse(script._is_skip_ordinal_in_context(".\u00aa 1", 1))
+        self.assertFalse(script._is_skip_ordinal_in_context("她\u00aa", 1))
+        self.assertFalse(script._is_skip_ordinal_in_context("她n\u00aa", 2))
 
     def test_issue_3397_refuses_same_script_look_alike_letters_through_skip_route(self):
         refused_cases = (
@@ -164,11 +202,15 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
             ("duployan_two_different_affixes_in_duployan", "\U0001bc00\U0001bc01 \U0001bc70\U0001bc02\U0001bc03\U0001bc71"),
             ("duployan_same_affix_in_duployan", "\U0001bc00\U0001bc01 \U0001bc70\U0001bc02\U0001bc03\U0001bc70"),
             ("duployan_two_different_affixes_in_latin", "Nia called \U0001bc80\U0001bc82 Bring the rope \U0001bc80\U0001bc82"),
+            ("duployan_plain_shorthand_letters", "\U0001bc00\U0001bc01 \U0001bc02\U0001bc03."),
             ("cjk_one_dash_ascii_punct", "他说,一走开了.一"),
             ("cjk_one_dash_ascii_colon_space", "他说: 一走开了."),
             ("cjk_one_dash_ascii_trailing", "他说,走开了一."),
             ("cjk_one_dash_line_space", "他说。\n一 走开了。"),
             ("cjk_one_dash_trailing_after_fullstop", "他说，一走开了。一"),
+            ("cjk_doubled_one_spaced_dash", "他说 一一 走开了。"),
+            ("cjk_doubled_one_ascii_punct", "他说,一一走开了."),
+            ("cjk_doubled_one_line_space", "他说。\n一一 走开了。"),
             ("sharada_headstroke", "\U00011183\U00011184 \U000111dc\U00011185\U00011186\U000111dc"),
             ("nandinagari_headstroke", "\U000119a0\U000119a1 \U000119e3\U000119a2\U000119a3\U000119e3"),
             ("devanagari_headstroke", "मीरा\ua8fbने देखा।"),
@@ -178,6 +220,13 @@ class UnmarkedSkipAllowAndLookAlikeTests(depth._FailedSegment, unittest.TestCase
                 self.assertFalse(script._is_unmarked_skip_source(source), source)
                 self._assert_refused_unchanged(source)
                 self.doCleanups()
+        # Pin ordinal helper boundaries directly (M35, M36) independent of the script-run check.
+        self.assertFalse(script._is_skip_ordinal_in_context("\u00aa 1", 0))
+        self.assertFalse(script._is_skip_ordinal_in_context(".\u00aa 1", 1))
+        self.assertFalse(script._is_skip_ordinal_in_context("她\u00aa", 1))
+        self.assertFalse(script._is_skip_ordinal_in_context("她n\u00aa", 2))
+        # Pin the structural " AFFIX " role guard independently of the Duployan script check (M26).
+        self.assertTrue(script._is_excluded_skip_letter("\U0001bc70", "Lo", unicodedata.name("\U0001bc70")))
 
 
 if __name__ == "__main__":

@@ -106,6 +106,9 @@ class ScriptCorruptPayloadPropertyTests(unittest.TestCase):
     @example(payload=b"5")
     @example(payload=b"[123]")
     @example(payload=b'[{"text": 123}]')
+    @example(payload=b'[{"speaker": "A", "text": "hi", "pause_after": 1e309}]')
+    @example(payload=b'[{"speaker": "A", "text": "\\ud800"}]')
+    @example(payload=b"\xff\xfe" + '[{"text": "hi"}]'.encode("utf-16-le"))
     def test_annotated_script_routes_never_return_500_for_arbitrary_payloads(self, payload):
         app = FastAPI()
         app.add_exception_handler(core.AppError, core.handle_app_error)
@@ -224,6 +227,34 @@ class UnmarkedSkipUnicodePropertyTests(unittest.TestCase):
     def test_cjk_one_beside_ascii_punctuation_is_always_refused(self, words, punct):
         text = f"{words[0]}{punct}\u4e00{words[-1]}{punct}\u4e00"
         self.assertFalse(script_router._is_unmarked_skip_source(text), text)
+
+    @given(words=_CJK_WORDS, count=st.integers(min_value=1, max_value=4))
+    @example(words=["他说", "走开了"], count=2)
+    def test_spaced_cjk_one_runs_are_always_refused(self, words, count):
+        dashes = "\u4e00" * count
+        text = f"{words[0]} {dashes} {words[-1]}。"
+        self.assertFalse(script_router._is_unmarked_skip_source(text), text)
+
+    @given(
+        words=_LATIN_WORDS,
+        cjk_mark=st.sampled_from(("\u3001", "\u3002", "\uff0c", "\uff01", "\uff1a")),
+        dev_mark=st.sampled_from(("\u0964", "\u0965")),
+    )
+    @example(words=["called", "Bring", "rope"], cjk_mark="\u3001", dev_mark="\u0964")
+    def test_spaced_cjk_and_devanagari_marks_wrapping_latin_are_refused(self, words, cjk_mark, dev_mark):
+        cjk_text = f"她走了进去。 {words[0]} {cjk_mark} {words[1]} {cjk_mark} {words[-1]}."
+        dev_text = f"मीरा ने देखा। {words[0]} {dev_mark} {words[1]} {dev_mark} {words[-1]}."
+        self.assertFalse(script_router._is_unmarked_skip_source(cjk_text), cjk_text)
+        self.assertFalse(script_router._is_unmarked_skip_source(dev_text), dev_text)
+
+    @given(
+        word=st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=5, max_size=10).filter(lambda w: len(set(w)) >= 2),
+        ordinal=st.sampled_from(("\u00aa", "\u00ba")),
+    )
+    @example(word="called", ordinal="\u00aa")
+    def test_non_abbrev_ordinals_and_prose_micro_wrapping_are_refused(self, word, ordinal):
+        self.assertFalse(script_router._is_unmarked_skip_source(f"Nia {word}{ordinal} Bring it{ordinal}"))
+        self.assertFalse(script_router._is_unmarked_skip_source(f"Nia called \u00b5{word.title()} it\u00b5"))
 
     @given(headstroke=_HEADSTROKES)
     @example(headstroke="\ua8fb")

@@ -513,6 +513,11 @@ process.stdout.write(JSON.stringify(out));
         bad1_idx = {"name": "bad1-idx", "system_prompt": "S", "user_prompt": "Head {0}\n{chunk}"}
         bad1_oob = {"name": "bad1-oob", "system_prompt": "S", "user_prompt": "Head {chunk[99999]}\n{chunk}"}
         bad1_val = {"name": "bad1-val", "system_prompt": "S", "user_prompt": "Broken { brace\n{chunk}"}
+        bad1_attr = {"name": "bad1-attr", "system_prompt": "S", "user_prompt": "Attr {chunk.missing}\n{chunk}"}
+        bad1_type = {"name": "bad1-type", "system_prompt": "S", "user_prompt": "Index {chunk[abc]}\n{chunk}"}
+        bad1_width = {"name": "bad1-width", "system_prompt": "S", "user_prompt": "Pad {chunk:999999999999}\n{chunk}"}
+        bad1_huge_width = {"name": "bad1-huge", "system_prompt": "S",
+                           "user_prompt": f"Pad {{chunk:{'9' * 4500}}}\n{{chunk}}"}
         bad2 = {"name": "bad2", "variant": "default", "system_prompt": "S",
                 "user_prompt": 'Give {"speaker": "A"}\n{roster}\n{batch}'}
         bad3 = {"name": "bad3", "system_prompt": "S", "user_prompt": 'Give {"n": 1}\n{batch}'}
@@ -532,10 +537,13 @@ process.stdout.write(JSON.stringify(out));
 
             def post_preflight(seg, source_file, prompts_extra, prompt_presets=None, *,
                                output_action="write", preflight_side_effect=None):
+                gen_cfg = {"chunk_size": 3000, "max_tokens": 4096}
+                if seg is not None:
+                    gen_cfg["three_pass_segmentation"] = seg
                 cfg_path.write_text(json.dumps(_config_payload(
                     {"attribution_preset": "default", **prompts_extra},
                     prompt_presets=prompt_presets or [],
-                    generation={"chunk_size": 3000, "max_tokens": 4096, "three_pass_segmentation": seg},
+                    generation=gen_cfg,
                 )), encoding="utf-8")
                 fake_job = {
                     "filename": source_file.name,
@@ -581,6 +589,16 @@ process.stdout.write(JSON.stringify(out));
                  {"pass1_preset": "bad1-oob", "pass1_prompt_presets": [bad1_oob]}, [], "Step 1", "bad1-oob", "{chunk}"),
                 ("step1_auto_broken_value_error", "auto", broken_file,
                  {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]}, [], "Step 1", "bad1-val", "{chunk}"),
+                ("step1_auto_broken_attr_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-attr", "pass1_prompt_presets": [bad1_attr]}, [], "Step 1", "bad1-attr", "{chunk}"),
+                ("step1_auto_broken_type_error", "auto", broken_file,
+                 {"pass1_preset": "bad1-type", "pass1_prompt_presets": [bad1_type]}, [], "Step 1", "bad1-type", "{chunk}"),
+                ("step1_auto_broken_width_guard", "auto", broken_file,
+                 {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
+                ("step1_default_seg_width_guard", None, broken_file,
+                 {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, [], "Step 1", "bad1-width", "{chunk}"),
+                ("step1_auto_4500_digit_width_guard", "auto", broken_file,
+                 {"pass1_preset": "bad1-huge", "pass1_prompt_presets": [bad1_huge_width]}, [], "Step 1", "bad1-huge", "{chunk}"),
             )
             for label, seg, src, p_extra, p_presets, step_name, preset_name, allowed in refusal_cases:
                 with self.subTest(case=label):
@@ -598,17 +616,25 @@ process.stdout.write(JSON.stringify(out));
             for label, seg, src, p_extra, action in (
                 ("escaped_step3", "quotes", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]}, "write"),
                 ("auto_clear_unused_step1", "auto", clear_file, {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]}, "write"),
+                ("quotes_unused_width_step1", "quotes", clear_file, {"pass1_preset": "bad1-width", "pass1_prompt_presets": [bad1_width]}, "write"),
                 ("all_skipped_with_broken_step3", "quotes", clear_file, {"pass3_preset": "bad3", "pass3_prompt_presets": [bad3]}, "skip"),
             ):
                 with self.subTest(case=label):
                     resp = post_preflight(seg, src, p_extra, output_action=action)
                     self.assertEqual(200, resp.status_code, resp.text)
 
-            unrelated_key = post_preflight(
-                "auto", clear_file, {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
-                preflight_side_effect=KeyError("internal_bug_key"),
-            )
-            self.assertEqual(500, unrelated_key.status_code, unrelated_key.text)
+            # Unrelated internal KeyError / IndexError must NOT be masked even when a broken Step 1 preset is active.
+            for label, p_extra, err in (
+                ("unrelated_key_with_valid_preset", {"pass3_preset": "good3", "pass3_prompt_presets": [good3]},
+                 KeyError("internal_bug_key")),
+                ("unrelated_key_with_broken_step1_preset", {"pass1_preset": "bad1-key", "pass1_prompt_presets": [bad1_key]},
+                 KeyError("internal_bug_key")),
+                ("unrelated_index_with_broken_step1_preset", {"pass1_preset": "bad1-idx", "pass1_prompt_presets": [bad1_idx]},
+                 IndexError("internal_list_index")),
+            ):
+                with self.subTest(case=label):
+                    resp = post_preflight("auto", clear_file, p_extra, preflight_side_effect=err)
+                    self.assertEqual(500, resp.status_code, resp.text)
             unrelated_val = post_preflight(
                 "auto", clear_file, {"pass1_preset": "bad1-val", "pass1_prompt_presets": [bad1_val]},
                 preflight_side_effect=ValueError("unrelated preflight problem"),

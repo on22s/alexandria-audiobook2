@@ -1585,8 +1585,11 @@
     , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_duployan_affix_pairs_are_always_refused"
     , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_headstrokes_in_own_script_are_always_refused"
     , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_latin_ordinals_and_micro_sign_units_are_allowed"
+    , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_non_abbrev_ordinals_and_prose_micro_wrapping_are_refused"
     , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_plain_cjk_narration_with_cjk_punctuation_is_allowed"
     , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_plain_devanagari_narration_with_danda_is_allowed"
+    , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_spaced_cjk_and_devanagari_marks_wrapping_latin_are_refused"
+    , "tests.test_b1_4_properties.UnmarkedSkipUnicodePropertyTests.test_spaced_cjk_one_runs_are_always_refused"
   ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
@@ -21804,7 +21807,9 @@
   , "test_script_corrupt_routes": [
     "tests.test_script_corrupt_routes.AnnotatedScriptCorruptRoutesTests.test_corrupt_script_as_directory_returns_409_without_path_leak"
     , "tests.test_script_corrupt_routes.AnnotatedScriptCorruptRoutesTests.test_corrupt_utf8_json_nan_depth_and_row_shapes_return_consistent_4xx"
+    , "tests.test_script_corrupt_routes.AnnotatedScriptCorruptRoutesTests.test_diff_preserves_book_fault_and_maps_integrity_recursion_error"
     , "tests.test_script_corrupt_routes.AnnotatedScriptCorruptRoutesTests.test_valid_and_missing_script_and_damaged_book_journal_preserve_contracts"
+    , "tests.test_script_corrupt_routes.ContextualReviewCorruptScriptTests.test_config_recursion_error_falls_back_to_default_review_batching"
     , "tests.test_script_corrupt_routes.ContextualReviewCorruptScriptTests.test_non_list_and_corrupt_and_deep_nested_scripts_return_200_with_zero_counts"
     , "tests.test_script_corrupt_routes.ContextualReviewCorruptScriptTests.test_valid_list_still_reports_exact_counts"
     , "tests.test_script_corrupt_routes.DeliveryReviewZeroCountFastPathTests.test_nonzero_review_entries_still_runs_retry_check_and_reports_availability_or_refusal"

@@ -69,6 +69,15 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
             ("invalid_utf8_raw", b"\x80\x81\x82", 409, 409),
             ("nan_constant", b'[{"speaker": "A", "text": "Hello.", "pause_after": NaN}]', 409, 409),
             ("infinity_constant", b'[{"speaker": "A", "text": "Hello.", "pause_after": Infinity}]', 409, 409),
+            ("overflow_pos_float", b'[{"speaker": "A", "text": "Hello.", "pause_after": 1e309}]', 409, 409),
+            ("overflow_neg_float", b'[{"speaker": "A", "text": "Hello.", "pause_after": -1e309}]', 409, 409),
+            ("lone_high_surrogate_text", b'[{"speaker": "A", "text": "\\ud800"}]', 409, 409),
+            ("lone_low_surrogate_speaker", b'[{"speaker": "\\udc00", "text": "Hello."}]', 409, 409),
+            ("lone_surrogate_key", b'[{"speaker": "A", "text": "Hello.", "\\udfff": 1}]', 409, 409),
+            ("lone_surrogate_nested", b'[{"speaker": "A", "text": "Hello.", "meta": ["\\ud800"]}]', 409, 409),
+            ("lone_surrogate_root_str", b'"\\ud800"', 409, 409),
+            ("utf16_le_bom", b"\xff\xfe" + '[{"speaker": "A", "text": "Hello."}]'.encode("utf-16-le"), 409, 409),
+            ("utf32_le_bom", b"\xff\xfe\x00\x00" + '[{"speaker": "A", "text": "Hello."}]'.encode("utf-32-le"), 409, 409),
             ("depth_1500_array", _deep_nested_array_json(1500), 409, 409),
             ("depth_1500_field_in_entry", _deep_nested_field_entry_json(1500), 409, 409),
             ("non_dict_row_int", b"[123]", 409, 409),
@@ -106,6 +115,14 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
         self.assertEqual(200, diff_resp.status_code, diff_resp.text)
         self.assertEqual("verified", diff_resp.json()["status"])
 
+        # Valid UTF-16 emoji surrogate pair and underflowing finite float (1e-500 -> 0.0) stay 200.
+        emoji_and_underflow = b'[{"speaker": "NARRATOR", "text": "Hello \\ud83d\\ude00 world.", "pause_after": 1e-500}]'
+        script_resp, diff_resp, _ = self._run_route_case(emoji_and_underflow, source_text="Hello \U0001f600 world.")
+        self.assertEqual(200, script_resp.status_code, script_resp.text)
+        self.assertEqual("Hello \U0001f600 world.", script_resp.json()[0]["text"])
+        self.assertEqual(0.0, script_resp.json()[0]["pause_after"])
+        self.assertEqual(200, diff_resp.status_code, diff_resp.text)
+
         # Damaged book transaction journal keeps server-side 500 BookTransactionError contract.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -136,6 +153,29 @@ class AnnotatedScriptCorruptRoutesTests(unittest.TestCase):
                     self.assertEqual(409, resp.status_code, resp.text)
                     self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
                     self.assertNotIn(tmp, resp.text)
+
+    def test_diff_preserves_book_fault_and_maps_integrity_recursion_error(self):
+        """Pin M08 (_raise_script_book_fault) and M31 (RecursionError in get_source_integrity)."""
+        valid = [{"speaker": "NARRATOR", "text": "Hello world."}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script_path = root / "annotated_script.json"
+            script_path.write_text(json.dumps(valid), encoding="utf-8")
+            (root / "state.json").write_text("{}", encoding="utf-8")
+            app = _make_app()
+            with patch.object(script_router, "DATA_DIR", tmp), \
+                 patch.object(script_router, "SCRIPT_PATH", str(script_path)), \
+                 TestClient(app, raise_server_exceptions=False) as client:
+                with patch.object(script_router, "get_source_integrity",
+                                  side_effect=books.BookTransactionError("injected book fault")):
+                    resp = client.get("/api/annotated_script/diff")
+                    self.assertEqual(500, resp.status_code, resp.text)
+                    self.assertEqual("safety.generation.book_recovery_detail", resp.json().get("message_key"))
+                with patch.object(script_router, "get_source_integrity",
+                                  side_effect=RecursionError("deep integrity")):
+                    resp = client.get("/api/annotated_script/diff")
+                    self.assertEqual(409, resp.status_code, resp.text)
+                    self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
 
 
 class ContextualReviewCorruptScriptTests(unittest.TestCase):
@@ -203,6 +243,18 @@ class ContextualReviewCorruptScriptTests(unittest.TestCase):
         self.assertEqual(200, resp.status_code, resp.text)
         body = resp.json()
         self.assertEqual(6, body["total_entries"])
+        self.assertEqual(1, body["estimated_calls"])
+        self.assertEqual(1, len(scheduled))
+
+    def test_config_recursion_error_falls_back_to_default_review_batching(self):
+        """Pin M32: RecursionError from config loading falls back cleanly to default batching."""
+        entries = [{"speaker": "ALICE", "text": f"Line {i}."} for i in range(6)]
+        with patch.object(script_router, "load_app_config", side_effect=RecursionError("deep config")):
+            resp, scheduled = self._post_contextual_review(json.dumps(entries).encode("utf-8"))
+        self.assertEqual(200, resp.status_code, resp.text)
+        body = resp.json()
+        self.assertEqual(6, body["total_entries"])
+        self.assertEqual(25, body["batch_size"])
         self.assertEqual(1, body["estimated_calls"])
         self.assertEqual(1, len(scheduled))
 

@@ -3828,26 +3828,72 @@ def _get_discard_confirmation(captured, state):
     }
 
 
+def _raise_saved_prompt_brace_error(step, preset, allowed, *, cause=None):
+    raise AppError(
+        400,
+        f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+        f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
+        f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
+        key="error.prompts.saved_unescaped_braces",
+        values={"step": step, "preset": preset, "allowed": allowed},
+    ) from cause
+
+
 def _validate_saved_script_prompts(config, *, step1_uses_model=None):
     """Refuse an already-saved custom prompt with unescaped braces before generation starts (#3925)."""
     from experimental_prompts import PromptTemplateBraceError, validate_active_saved_script_prompts
     try:
         validate_active_saved_script_prompts(config, step1_uses_model=step1_uses_model)
     except PromptTemplateBraceError as error:
-        step, preset, allowed = error.step, error.preset, error.allowed
-        raise AppError(
-            400,
-            f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
-            f"that are not a supported placeholder ({allowed}). Open Setup, double any JSON "
-            f"example braces like {{{{ and }}}} (or switch back to Default), save Setup, and try again.",
-            key="error.prompts.saved_unescaped_braces",
-            values={"step": step, "preset": preset, "allowed": allowed},
-        ) from error
+        _raise_saved_prompt_brace_error(error.step, error.preset, error.allowed, cause=error)
+
+
+_PREFLIGHT_FORMAT_WIDTH_RE = re.compile(r"\d+")
+_MAX_PREFLIGHT_FORMAT_WIDTH = 1000
+
+
+def _has_excessive_format_width(text):
+    from string import Formatter
+    try:
+        parsed = list(Formatter().parse(text))
+    except ValueError:
+        return False
+    for _, name, spec, _ in parsed:
+        if name is None or not spec:
+            continue
+        for match in _PREFLIGHT_FORMAT_WIDTH_RE.finditer(spec):
+            digits = match.group(0).lstrip("0")
+            if len(digits) > 4 or (digits and int(digits) > _MAX_PREFLIGHT_FORMAT_WIDTH):
+                return True
+    return False
+
+
+def _check_step1_format_width_before_preflight(config):
+    """Refuse huge Step 1 format widths before str.format can allocate memory (#3957)."""
+    generation = config.get("generation") if isinstance(config, dict) else None
+    mode = generation.get("three_pass_segmentation") if isinstance(generation, dict) else None
+    if mode == "quotes":
+        return
+    from experimental_prompts import get_prompt_templates_to_check
+    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
+        if check.step == "Step 1" and _has_excessive_format_width(check.text):
+            allowed = ", ".join(f"{{{field}}}" for field in check.allowed_fields)
+            _raise_saved_prompt_brace_error(check.step, check.preset, allowed)
 
 
 def _validate_saved_script_prompts_for_format_error(config, exc):
     """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
-    from experimental_prompts import is_active_step1_format_error
+    from experimental_prompts import get_prompt_templates_to_check, is_active_step1_format_error
+    if isinstance(exc, (KeyError, IndexError, AttributeError, TypeError)):
+        for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
+            if check.step != "Step 1" or _has_excessive_format_width(check.text):
+                continue
+            try:
+                check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
+            except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
+                if type(probe_error) is type(exc) and probe_error.args == exc.args:
+                    _validate_saved_script_prompts(config, step1_uses_model=True)
+        return
     if is_active_step1_format_error(config, exc):
         _validate_saved_script_prompts(config, step1_uses_model=True)
 
@@ -6227,7 +6273,18 @@ _SKIP_PLAIN_PUNCTUATION = _SKIP_ASCII_PUNCTUATION | frozenset("\u2026")
 _SKIP_CJK_PUNCTUATION = frozenset("\u3002\u3001\uff0c\uff01\uff1f\uff1b\uff1a\uff08\uff09\uff0e")
 _SKIP_DEVANAGARI_PUNCTUATION = frozenset("\u0964\u0965")
 _SKIP_ORDINALS = frozenset("\u00aa\u00ba")
+_SKIP_ORDINAL_ABBREVS = frozenset((
+    "n", "d", "m", "s", "sr", "sra", "dr", "dra", "prof",
+    "exma", "exmo", "ilma", "ilmo", "srta", "num", "n\u00fam",
+))
 _SKIP_MICRO_SIGN = "\u00b5"
+_SKIP_MICRO_UNITS = frozenset((
+    "m", "g", "l", "L", "s", "a", "A", "v", "V", "w", "W", "f", "F", "h", "H",
+    "j", "J", "n", "N", "c", "C", "t", "T", "b", "B", "k", "K", "M", "S",
+    "Pa", "pa", "Hz", "hz", "Sv", "sv", "Gy", "gy", "Bq", "bq", "Wb", "wb",
+    "cd", "lm", "lx", "eV", "ev", "Ci", "ci", "mol", "rad", "sr", "bar",
+    "sec", "min", "eq", "ohm", "rem", "kat",
+))
 _SKIP_PLAIN_WHITESPACE = frozenset(" \t\n\r")
 _SKIP_APOSTROPHES = frozenset("'\u2019")
 _SKIP_LETTERS = ("Lu", "Ll", "Lt", "Lo")
@@ -6253,38 +6310,113 @@ def _is_excluded_skip_letter(char, category, name):
 
 
 def _is_skip_ordinal_in_context(text, index):
-    """Allow Spanish/Portuguese ordinals (1ª, 2º, 1.ª, n.º, nº) without opening words (#3398)."""
+    """Allow Spanish/Portuguese ordinals (1ª, 2º, 1.ª, n.º, nº, D.ª) without wrapping speech (#3398)."""
     if index == 0:
         return False
     if index + 1 < len(text) and unicodedata.category(text[index + 1]) in _SKIP_LETTERS:
         return False
-    prev = text[index - 1]
-    prev_cat = unicodedata.category(prev)
+    end = index - 1
+    if text[end] == ".":
+        if end == 0:
+            return False
+        end -= 1
+    prev_cat = unicodedata.category(text[end])
     if prev_cat == "Nd":
         return True
-    if prev_cat in ("Lu", "Ll", "Lt") and unicodedata.name(prev, "").startswith("LATIN "):
-        return True
-    if prev == "." and index >= 2:
-        before = text[index - 2]
-        before_cat = unicodedata.category(before)
-        return before_cat == "Nd" or (
-            before_cat in ("Lu", "Ll", "Lt") and unicodedata.name(before, "").startswith("LATIN "))
-    return False
+    if prev_cat not in ("Lu", "Ll", "Lt") or not unicodedata.name(text[end], "").startswith("LATIN "):
+        return False
+    start = end
+    while start > 0:
+        ch = text[start - 1]
+        cat = unicodedata.category(ch)
+        if cat in ("Mn", "Mc") or (cat in ("Lu", "Ll", "Lt") and unicodedata.name(ch, "").startswith("LATIN ")):
+            start -= 1
+        else:
+            break
+    if start > 0 and unicodedata.category(text[start - 1]) in _SKIP_LETTERS:
+        return False
+    token = unicodedata.normalize("NFC", text[start:end + 1]).lower()
+    return token in _SKIP_ORDINAL_ABBREVS
+
+
+def _is_skip_micro_in_context(text, index):
+    """Allow SI micro sign (µm, 5µm, µL, µmol, µSv) without wrapping prose speech (#3398)."""
+    if index > 0 and unicodedata.category(text[index - 1]) in _SKIP_LETTERS:
+        return False
+    if index + 1 >= len(text):
+        return False
+    first = text[index + 1]
+    if unicodedata.category(first) not in _SKIP_LETTERS or _get_skip_letter_script(first) != "LATIN":
+        return False
+    end = index + 1
+    while end < len(text):
+        ch = text[end]
+        if unicodedata.category(ch) in _SKIP_LETTERS and _get_skip_letter_script(ch) == "LATIN":
+            end += 1
+        else:
+            break
+    return text[index + 1:end] in _SKIP_MICRO_UNITS
+
+
+def _skip_punct_in_context(text, index, expected_script, *, is_opener=False):
+    """Require CJK/Devanagari punctuation to stay bound to its own script (#3398)."""
+    if is_opener:
+        right = index + 1
+        while right < len(text) and (
+            text[right] in " \t" or text[right] == "\uff08" or unicodedata.category(text[right]) == "Nd"
+        ):
+            right += 1
+        if right < len(text) and unicodedata.category(text[right]) in _SKIP_LETTERS:
+            return _get_skip_letter_script(text[right]) == expected_script
+        left = index - 1
+        while left >= 0 and (
+            text[left] in " \t" or text[left] == "\uff08" or unicodedata.category(text[left]).startswith("M")
+        ):
+            left -= 1
+        return (
+            left >= 0
+            and unicodedata.category(text[left]) in _SKIP_LETTERS
+            and _get_skip_letter_script(text[left]) == expected_script
+        )
+    if index + 1 < len(text):
+        after = text[index + 1]
+        if unicodedata.category(after) in _SKIP_LETTERS and _get_skip_letter_script(after) != expected_script:
+            return False
+    left = index - 1
+    while left >= 0 and (
+        text[left] in " \t"
+        or text[left] in _SKIP_PLAIN_PUNCTUATION
+        or text[left] in "\uff08\uff09"
+        or unicodedata.category(text[left]) == "Nd"
+        or unicodedata.category(text[left]).startswith("M")
+    ):
+        left -= 1
+    return (
+        left >= 0
+        and unicodedata.category(text[left]) in _SKIP_LETTERS
+        and _get_skip_letter_script(text[left]) == expected_script
+    )
 
 
 def _is_skip_cjk_one_as_dash(text, index):
-    """Detect U+4E00 ('一') used as a delimiter dash rather than CJK/Japanese prose (#3397)."""
-    left = index - 1
+    """Detect U+4E00 ('一' or spaced '一一') used as a delimiter dash (#3397)."""
+    start_run = index
+    while start_run > 0 and text[start_run - 1] == "\u4e00":
+        start_run -= 1
+    end_run = index
+    while end_run + 1 < len(text) and text[end_run + 1] == "\u4e00":
+        end_run += 1
+    left = start_run - 1
     while left >= 0 and text[left] in " \t":
         left -= 1
-    right = index + 1
+    right = end_run + 1
     while right < len(text) and text[right] in " \t":
         right += 1
     if (left >= 0 and text[left] in _SKIP_ASCII_PUNCTUATION) or (
             right < len(text) and text[right] in _SKIP_ASCII_PUNCTUATION):
         return True
-    prev_is_letter = index > 0 and unicodedata.category(text[index - 1]) in _SKIP_LETTERS
-    next_is_letter = index + 1 < len(text) and unicodedata.category(text[index + 1]) in _SKIP_LETTERS
+    prev_is_letter = start_run > 0 and unicodedata.category(text[start_run - 1]) in _SKIP_LETTERS
+    next_is_letter = end_run + 1 < len(text) and unicodedata.category(text[end_run + 1]) in _SKIP_LETTERS
     return not prev_is_letter and not next_is_letter
 
 
@@ -6308,25 +6440,17 @@ def _get_skip_char_kinds(text, *, composed=False, script_families=frozenset()):
             kind = "apostrophe"
         elif char in _SKIP_ORDINALS:
             kind = "plain" if not composed and _is_skip_ordinal_in_context(text, index) else None
+        elif char == _SKIP_MICRO_SIGN:
+            kind = "plain" if not composed and _is_skip_micro_in_context(text, index) else None
         elif char == "\u4e00":
             kind = None if not composed and _is_skip_cjk_one_as_dash(text, index) else "plain"
         elif ((category in _SKIP_LETTERS and not _is_excluded_skip_letter(char, category, name))
               or category == "Nd" or char in _SKIP_PLAIN_WHITESPACE or char in _SKIP_PLAIN_PUNCTUATION):
             kind = "plain"
         elif char in _SKIP_CJK_PUNCTUATION and "CJK" in script_families:
-            after = text[index + 1:index + 2]
-            after_non_cjk_letter = (
-                char != "\uff08" and after and unicodedata.category(after) in _SKIP_LETTERS
-                and _get_skip_letter_script(after) != "CJK"
-            )
-            kind = None if after_non_cjk_letter else "plain"
+            kind = "plain" if _skip_punct_in_context(text, index, "CJK", is_opener=(char == "\uff08")) else None
         elif char in _SKIP_DEVANAGARI_PUNCTUATION and "DEVANAGARI" in script_families:
-            after = text[index + 1:index + 2]
-            after_non_dev_letter = (
-                after and unicodedata.category(after) in _SKIP_LETTERS
-                and _get_skip_letter_script(after) != "DEVANAGARI"
-            )
-            kind = None if after_non_dev_letter else "plain"
+            kind = "plain" if _skip_punct_in_context(text, index, "DEVANAGARI") else None
         elif char == "-":
             # Only a hyphen inside a word: a letter (with any marks) before it
             # and a letter after it.
@@ -8219,12 +8343,10 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         active_jobs = [job for job in jobs if job["output_action"] != "skip"]
         if active_jobs:
             _validate_saved_script_prompts(config)
+            _check_step1_format_width_before_preflight(config)
         try:
             return build_batch_script_preflight(active_jobs, config=config)
-        except (KeyError, IndexError) as exc:
-            _validate_saved_script_prompts_for_format_error(config, exc)
-            raise
-        except ValueError as exc:
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
             _validate_saved_script_prompts_for_format_error(config, exc)
             raise
     try:
@@ -8640,14 +8762,24 @@ async def generate_script_batch_resume():
 
 
 _MAX_ANNOTATED_SCRIPT_JSON_DEPTH = 64
+_JSON_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 
 def _reject_json_constant(token):
     raise ValueError(f"Invalid JSON constant: {token}")
 
 
-def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH):
-    """Iteratively reject deeply nested JSON containers on both Py 3.10 and Py 3.14 (#4080, #4081)."""
+def _parse_finite_json_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON float: {token}")
+    return value
+
+
+def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH, *, reject_surrogates=False):
+    """Iteratively reject deeply nested JSON (and optionally lone surrogates) (#4080, #4081)."""
+    if reject_surrogates and isinstance(value, str) and _JSON_SURROGATE_RE.search(value):
+        return True
     if not isinstance(value, (list, dict)):
         return False
     stack = [(value, 1)]
@@ -8655,10 +8787,20 @@ def _exceeds_json_depth(value, max_depth=_MAX_ANNOTATED_SCRIPT_JSON_DEPTH):
         item, depth = stack.pop()
         if depth > max_depth:
             return True
-        children = item.values() if isinstance(item, dict) else item
-        for child in children:
-            if isinstance(child, (list, dict)):
-                stack.append((child, depth + 1))
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if reject_surrogates and isinstance(key, str) and _JSON_SURROGATE_RE.search(key):
+                    return True
+                if isinstance(child, (list, dict)):
+                    stack.append((child, depth + 1))
+                elif reject_surrogates and isinstance(child, str) and _JSON_SURROGATE_RE.search(child):
+                    return True
+        else:
+            for child in item:
+                if isinstance(child, (list, dict)):
+                    stack.append((child, depth + 1))
+                elif reject_surrogates and isinstance(child, str) and _JSON_SURROGATE_RE.search(child):
+                    return True
     return False
 
 
@@ -8688,9 +8830,13 @@ def _read_annotated_script_document():
             raise
         _raise_unreadable_annotated_script(exc)
     try:
-        entries = json.loads(script_bytes.decode("utf-8"), parse_constant=_reject_json_constant)
-        if _exceeds_json_depth(entries):
-            raise ValueError("Annotated script nesting exceeds limit")
+        entries = json.loads(
+            script_bytes.decode("utf-8"),
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+        if _exceeds_json_depth(entries, reject_surrogates=True):
+            raise ValueError("Annotated script nesting or Unicode structure invalid")
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         _raise_unreadable_annotated_script(exc)
     return script_bytes, entries
@@ -8752,7 +8898,7 @@ def _read_annotated_script_comparison(*, expected_source_sha256=None):
             result = get_source_integrity(state, script_bytes, entries, comparison="annotated script",
                                           data_dir=DATA_DIR, **binding)
         except (ValueError, RecursionError) as exc:
-            _raise_script_book_fault(exc)
+            raise_book_record_fault(exc)
             _raise_unreadable_annotated_script(exc)
         return result
 
