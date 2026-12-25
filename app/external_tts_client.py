@@ -32,6 +32,7 @@ PROTOCOL_VERSION = external_tts_capabilities.PROTOCOL_VERSION
 MAX_REQUEST_BYTES = 2 * 1024**2
 MAX_RESPONSE_BYTES = external_tts_capabilities.MAX_PROTOCOL_RESPONSE_BYTES
 MAX_INPUT_FILE_BYTES = 64 * 1024**2
+MAX_EXTERNAL_TIMEOUT_SECONDS = 86400
 _COPY_CHUNK_BYTES = 64 * 1024
 _SAFE_SUFFIX_RE = re.compile(r"^\.[A-Za-z0-9][A-Za-z0-9_-]{0,15}$")
 _FILE_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
@@ -41,6 +42,7 @@ _DISALLOWED_EXTERNAL_HOSTS = frozenset({
     "metadata.google.internal",
     "metadata.goog",
     "instance-data",
+    "instance-data.ec2.internal",
     "metadata.azure.internal",
     "metadata.aws.internal",
 })
@@ -50,13 +52,16 @@ _DISALLOWED_IPV4 = frozenset({
 })
 _DISALLOWED_IPV6 = frozenset({
     ipaddress.IPv6Address("fd00:ec2::254"),
+    ipaddress.IPv6Address("fd20:ce::254"),
+    ipaddress.IPv6Address("fd00:c1::a9fe:a9fe"),
 })
 
 
 def _is_disallowed_ip(address):
     if isinstance(address, ipaddress.IPv6Address):
         if (address.is_link_local or address.is_unspecified or address.is_multicast
-                or address in _DISALLOWED_IPV6):
+                or address in _DISALLOWED_IPV6
+                or address.packed[:6] == b"\x00\x64\xff\x9b\x00\x01"):
             return True
         if address.ipv4_mapped is not None and _is_disallowed_ip(address.ipv4_mapped):
             return True
@@ -72,6 +77,7 @@ def _is_disallowed_ip(address):
                 return True
         return False
     return (address.is_link_local or address.is_unspecified or address.is_multicast
+            or address.packed[0] == 0
             or address in _DISALLOWED_IPV4)
 
 
@@ -121,7 +127,7 @@ def _validate_non_bracket_host(host):
         if _is_disallowed_ip(ip_obj):
             raise ValueError("External TTS server URL host is not allowed.")
         return
-    if any(_is_disallowed_ip(item) for item in _parse_legacy_ipv4_candidates(normalized_host)):
+    if _parse_legacy_ipv4_candidates(normalized_host):
         raise ValueError("External TTS server URL host is not allowed.")
 
 
@@ -129,7 +135,9 @@ def validate_external_tts_url(url):
     """Validate an external Gradio TTS server URL while preserving localhost and LAN access."""
     if not isinstance(url, str):
         raise ValueError("External TTS server URL must be a string.")
-    candidate = url.strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch == "\xa0" for ch in url):
+        raise ValueError("External TTS server URL contains invalid whitespace or control characters.")
+    candidate = url.strip(" ")
     if not candidate:
         raise ValueError("External TTS server URL cannot be empty.")
     if any(ch.isspace() or ord(ch) < 33 or ord(ch) == 127 for ch in candidate):
@@ -162,6 +170,8 @@ def validate_external_tts_url(url):
         match = _BRACKET_NETLOC_RE.fullmatch(parsed.netloc)
         if match is None:
             raise ValueError("External TTS server URL has a malformed IPv6 host.")
+        if match.group(2) == "":
+            raise ValueError("External TTS server URL has an invalid port.")
         try:
             ip_obj = ipaddress.IPv6Address(match.group(1))
         except ValueError as error:
@@ -169,6 +179,8 @@ def validate_external_tts_url(url):
         if _is_disallowed_ip(ip_obj):
             raise ValueError("External TTS server URL host is not allowed.")
     else:
+        if parsed.netloc.endswith(":"):
+            raise ValueError("External TTS server URL has an invalid port.")
         _validate_non_bracket_host(host)
         if not host.isascii():
             try:
@@ -192,22 +204,26 @@ def _parse_external_timeout_seconds(raw_timeout, default_timeout):
     if isinstance(raw_timeout, int):
         timeout_value = raw_timeout
     elif isinstance(raw_timeout, float):
-        if not math.isfinite(raw_timeout) or not raw_timeout.is_integer():
+        if (not math.isfinite(raw_timeout) or not raw_timeout.is_integer()
+                or raw_timeout < 1 or raw_timeout > MAX_EXTERNAL_TIMEOUT_SECONDS):
             raise ValueError("Saved TTS timeout is invalid.")
         timeout_value = int(raw_timeout)
     elif isinstance(raw_timeout, str):
         stripped = raw_timeout.strip()
         if not stripped:
             return default_timeout
-        try:
-            timeout_value = int(stripped)
-        except ValueError as error:
-            raise ValueError("Saved TTS timeout is invalid.") from error
+        if not stripped.isascii() or not stripped.isdigit() or len(stripped.lstrip("0")) > 6:
+            raise ValueError("Saved TTS timeout is invalid.")
+        timeout_value = int(stripped, 10)
     else:
         raise ValueError("Saved TTS timeout is invalid.")
-    if timeout_value < 1:
+    if timeout_value < 1 or timeout_value > MAX_EXTERNAL_TIMEOUT_SECONDS:
         raise ValueError("Saved TTS timeout must be a positive integer.")
     return timeout_value
+
+
+def _is_external_tts_mode(mode):
+    return isinstance(mode, str) and mode.strip().lower() == "external"
 
 
 def get_external_tts_settings(tts_settings):
@@ -217,17 +233,21 @@ def get_external_tts_settings(tts_settings):
     settings = {name: tts_settings.get(name, field.get_default(call_default_factory=True))
                 for name, field in TTSConfig.model_fields.items()
                 if name in ('mode', 'url', 'external_urls', 'external_timeout_seconds')}
-    pool = tts_settings.get("external_urls")
-    if pool is None:
-        pool = []
+    default_timeout = TTSConfig.model_fields['external_timeout_seconds'].default
+    external_mode = _is_external_tts_mode(settings['mode'])
+    raw_pool = tts_settings.get("external_urls")
+    pool = ([] if raw_pool is None else raw_pool) if external_mode else (raw_pool or [])
     if not isinstance(pool, list) or any(not isinstance(url, str) for url in pool):
         raise ValueError("Saved TTS server pool is invalid.")
+    if not external_mode:
+        settings['external_urls'] = [url.strip() for url in pool if url.strip()]
+        settings['external_timeout_seconds'] = int(settings['external_timeout_seconds'] or default_timeout)
+        return settings
     settings['external_urls'] = [validate_external_tts_url(url) for url in pool if url.strip()]
     raw_url = settings['url']
     if not isinstance(raw_url, str):
         raise ValueError("Saved TTS server URL is invalid.")
     settings['url'] = validate_external_tts_url(raw_url) if raw_url.strip() else ""
-    default_timeout = TTSConfig.model_fields['external_timeout_seconds'].default
     settings['external_timeout_seconds'] = _parse_external_timeout_seconds(
         settings['external_timeout_seconds'], default_timeout)
     return settings
@@ -235,6 +255,8 @@ def get_external_tts_settings(tts_settings):
 
 def get_external_tts_urls(tts_settings):
     settings = get_external_tts_settings(tts_settings)
+    if not _is_external_tts_mode(settings['mode']):
+        return settings['external_urls'] or [settings['url']]
     if settings['external_urls']:
         return list(settings['external_urls'])
     return [validate_external_tts_url(settings['url'])]
@@ -500,7 +522,8 @@ class ExternalTTSClient:
     def __init__(self, url, timeout=300, *, environment=None):
         self.url = validate_external_tts_url(url)
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                or not math.isfinite(timeout) or timeout <= 0):
+                or (isinstance(timeout, float) and not math.isfinite(timeout))
+                or timeout <= 0 or timeout > MAX_EXTERNAL_TIMEOUT_SECONDS):
             raise ValueError("External TTS timeout must be a positive finite number.")
         self.timeout = timeout
         self._environment = environment
@@ -810,8 +833,11 @@ def run_client_worker(directory):
                     if source:
                         try:
                             _copy_regular_file(source, workspace / "audio.wav")
-                        except FileNotFoundError:
-                            response["audio"] = None
+                        except OSError as error:
+                            if error.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+                                response["audio"] = None
+                            else:
+                                raise
                         else:
                             response["audio"] = "audio.wav"
                     else:

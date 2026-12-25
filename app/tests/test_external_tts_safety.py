@@ -76,11 +76,12 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
         ]
         self.assertEqual(
             valid_urls,
-            client_mod.get_external_tts_urls({"url": valid_urls[0], "external_urls": valid_urls}),
+            client_mod.get_external_tts_urls({"mode": "external", "url": valid_urls[0], "external_urls": valid_urls}),
         )
         for url in valid_urls:
             with self.subTest(url=url):
-                self.assertEqual([url], client_mod.get_external_tts_urls({"url": url}))
+                self.assertEqual([url], client_mod.get_external_tts_urls({"mode": "external", "url": url}))
+                self.assertEqual(url, client_mod.validate_external_tts_url(url))
                 client = client_mod.ExternalTTSClient(url, timeout=5)
                 try:
                     self.assertEqual(url, client.url)
@@ -89,11 +90,11 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
         # Uppercase scheme is normalized to lowercase so gradio_client treats it as HTTP(S).
         self.assertEqual(
             ["http://127.0.0.1:7860"],
-            client_mod.get_external_tts_urls({"url": "  HTTP://127.0.0.1:7860  "}),
+            client_mod.get_external_tts_urls({"mode": "external", "url": "  HTTP://127.0.0.1:7860  "}),
         )
         self.assertEqual(
             ["https://192.168.1.5:7860"],
-            client_mod.get_external_tts_urls({"url": "HTTPS://192.168.1.5:7860"}),
+            client_mod.get_external_tts_urls({"mode": "external", "url": "HTTPS://192.168.1.5:7860"}),
         )
 
     def test_unsafe_schemes_userinfo_malformed_and_metadata_urls_are_rejected(self):
@@ -135,6 +136,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             "http://[::ffff:100.100.100.200]/",
             "http://[::169.254.169.254]/",
             "http://[2002:a9fe:a9fe::]/",
+            "http://[2001:0:4136:e378:8000:63bf:5601:5601]/",
             "http://[64:ff9b::169.254.169.254]/",
             "http://[::ffff:0:169.254.169.254]/",
             "http://[fd00:ec2::254]/",
@@ -147,14 +149,40 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             "http://224.0.0.1:7860",
             "http://169\u3002254\u3002169\u3002254/",
             "http://\uff11\uff16\uff19\uff0e\uff12\uff15\uff14\uff0e\uff11\uff16\uff19\uff0e\uff12\uff15\uff14/",
+            "http://[64:ff9b:1::a9fe:a9fe]:7860/",
+            "http://[64:ff9b:1::169.254.169.254]:7860/",
+            "http://0.1.2.3:7860",
+            "http://[::ffff:0.1.2.3]:7860",
+            "http://[fd20:ce::254]/",
+            "http://[fd00:c1::a9fe:a9fe]/",
+            "http://sub.metadata.google.internal/",
+            "http://metadata.azure.internal/",
+            "http://metadata.aws.internal/",
+            "http://metadata.goog/",
+            "http://instance-data/",
+            "http://instance-data.ec2.internal/",
+            "http://a..b:7860",
+            "http://.example.com:7860",
+            "http://0x7f000001",
+            "http://2130706433",
+            "http://0177.0.0.1",
+            "http://127.1",
+            "http://127.0.0.1:",
+            "http://[::1]:",
+            "http://127.0.0.1:7860\n",
+            "http://127.0.0.1:7860\r",
+            "http://127.0.0.1:7860\t",
+            "http://127.0.0.1:7860\xa0",
         ]
         for bad in unsafe_urls:
             with self.subTest(url=bad):
                 with self.assertRaises(ValueError):
-                    client_mod.get_external_tts_urls({"url": bad})
+                    client_mod.validate_external_tts_url(bad)
+                with self.assertRaises(ValueError):
+                    client_mod.get_external_tts_urls({"mode": "external", "url": bad})
                 if bad.strip():
                     with self.assertRaises(ValueError):
-                        client_mod.get_external_tts_urls({"url": "http://127.0.0.1:7860", "external_urls": [bad]})
+                        client_mod.get_external_tts_urls({"mode": "external", "url": "http://127.0.0.1:7860", "external_urls": [bad]})
                 with self.assertRaises(ValueError):
                     client_mod.ExternalTTSClient(bad, timeout=5)
 
@@ -200,7 +228,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             f"http://[::ffff:169.254.{third}.{fourth}]:{port}/",
         ):
             with self.assertRaises(ValueError):
-                client_mod.get_external_tts_urls({"url": url})
+                client_mod.get_external_tts_urls({"mode": "external", "url": url})
 
     @given(
         host=st.sampled_from(["127.0.0.1", "localhost", "[::1]", "192.168.1.5", "10.0.0.5"]),
@@ -211,7 +239,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
     @example(host="192.168.1.5", port=7860)
     def test_property_valid_localhost_and_lan_urls_round_trip(self, host, port):
         url = f"http://{host}:{port}"
-        self.assertEqual([url], client_mod.get_external_tts_urls({"url": url}))
+        self.assertEqual([url], client_mod.get_external_tts_urls({"mode": "external", "url": url}))
 
     @given(
         scheme=st.sampled_from(["file", "ftp", "gopher", "data", "ws", "wss"]),
@@ -220,7 +248,76 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
     @example(scheme="file", tail="/etc/passwd")
     def test_property_non_http_schemes_are_rejected(self, scheme, tail):
         with self.assertRaises(ValueError):
-            client_mod.get_external_tts_urls({"url": f"{scheme}://{tail}"})
+            client_mod.get_external_tts_urls({"mode": "external", "url": f"{scheme}://{tail}"})
+
+    def test_local_and_mlx_modes_preserve_main_lenience_while_external_stays_strict(self):
+        from fastapi import HTTPException
+        from routers import system
+        import tts
+
+        # (a) Local and MLX TTSEngine init and settings keep origin/main lenience.
+        lenient_configs = [
+            {"mode": "local", "url": ""},
+            {"url": ""},
+            {"mode": "local", "url": "file:///stale", "external_urls": ["http://169.254.169.254/"], "external_timeout_seconds": 0},
+            {"mode": "mlx", "url": "", "external_urls": ["http://[::1"], "external_timeout_seconds": 0},
+        ]
+        for cfg in lenient_configs:
+            with self.subTest(lenient=cfg):
+                engine = tts.TTSEngine({"tts": cfg})
+                self.assertEqual(300, engine._external_timeout)
+                settings = client_mod.get_external_tts_settings(cfg)
+                self.assertEqual(300, settings["external_timeout_seconds"])
+                urls = client_mod.get_external_tts_urls(cfg)
+                self.assertTrue(isinstance(urls, list) and len(urls) >= 1)
+
+        # Local/MLX still rejects non-dict settings and non-list/non-str external_urls.
+        with self.assertRaises(ValueError):
+            client_mod.get_external_tts_settings(None)
+        with self.assertRaises(ValueError):
+            client_mod.get_external_tts_settings({"mode": "local", "external_urls": [42]})
+
+        # (b) External mode strictly rejects blank/unsafe URLs and bad timeouts.
+        strict_configs = [
+            {"mode": "external", "url": ""},
+            {"mode": "EXTERNAL", "url": "http://169.254.169.254/latest/meta-data/"},
+            {"mode": "external", "url": "http://127.0.0.1:7860", "external_urls": ["file:///etc/passwd"]},
+            {"mode": "external", "url": "http://127.0.0.1:7860", "external_timeout_seconds": 0},
+            {"mode": "external", "url": 123},
+            {"mode": "external", "url": "http://127.0.0.1:7860", "external_urls": ""},
+        ]
+        for cfg in strict_configs:
+            with self.subTest(strict=cfg):
+                with self.assertRaises(ValueError):
+                    client_mod.get_external_tts_urls(cfg)
+                with self.assertRaises(ValueError):
+                    tts.TTSEngine({"tts": cfg})
+
+        # Router checks: external-capabilities returns 400 on unsafe external config;
+        # external-clone-delivery keeps returning {"mode": "local"} in local mode with blank url.
+        req = system.ExternalCapabilitiesRequest(server_index=0)
+        for bad_tts in (
+            {"mode": "external", "url": "http://169.254.169.254/latest/meta-data/", "external_urls": [], "external_timeout_seconds": 300},
+            {"mode": "external", "url": "http://127.0.0.1:7860", "external_urls": [], "external_timeout_seconds": 0},
+        ):
+            loaded = SimpleNamespace(warnings=[], data={"tts": bad_tts})
+            with mock.patch.object(system, "load_app_config_result", return_value=loaded):
+                with self.assertRaises(HTTPException) as raised:
+                    system.get_tts_external_capabilities(req)
+            self.assertEqual(400, raised.exception.status_code)
+
+        blank_local = SimpleNamespace(
+            warnings=[],
+            data={"tts": {"mode": "local", "url": "", "external_urls": [], "external_timeout_seconds": 0}},
+        )
+        with mock.patch.object(system, "load_app_config_result", return_value=blank_local):
+            self.assertEqual({"mode": "local"}, system.get_tts_external_clone_delivery())
+
+        # (c) ExternalTTSClient always rejects invalid URLs and timeouts unconditionally.
+        with self.assertRaises(ValueError):
+            client_mod.ExternalTTSClient("http://169.254.169.254/latest/meta-data/", timeout=5)
+        with self.assertRaises(ValueError):
+            client_mod.ExternalTTSClient("http://127.0.0.1:7860", timeout=0)
 
 
 class ExternalTTSCopyInputsSafetyTests(unittest.TestCase):
@@ -290,6 +387,47 @@ class ExternalTTSCopyInputsSafetyTests(unittest.TestCase):
                     client_mod.copy_external_inputs({"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst)
             self.assertEqual([], list(dst.iterdir()))
 
+            # Cross-platform TOCTOU check: swapped to another regular inode between lstat and fstat.
+            other_inode_stat = SimpleNamespace(
+                st_mode=real_lstat.st_mode,
+                st_size=real_lstat.st_size,
+                st_dev=real_lstat.st_dev,
+                st_ino=real_lstat.st_ino + 1,
+            )
+            with mock.patch.object(client_mod.os, "fstat", return_value=other_inode_stat):
+                with self.assertRaisesRegex(ValueError, "changed during open"):
+                    client_mod.copy_external_inputs({"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst)
+            self.assertEqual([], list(dst.iterdir()))
+
+            # Verify POSIX O_NOFOLLOW and O_NONBLOCK flags are requested when available.
+            if hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_NONBLOCK"):
+                seen_flags = []
+                real_open = os.open
+
+                def record_open(path, flags, *args):
+                    if Path(path) == regular:
+                        seen_flags.append(flags)
+                    return real_open(path, flags, *args)
+
+                with mock.patch.object(client_mod.os, "open", side_effect=record_open):
+                    copied = client_mod.copy_external_inputs(
+                        {"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst
+                    )
+                Path(copied["path"]).unlink()
+                self.assertTrue(seen_flags)
+                self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
+                self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+
+            # Pre-existing destination file is never overwritten (O_EXCL).
+            existing = dst / "input-0.wav"
+            existing.write_bytes(b"KEEP_ME")
+            with self.assertRaises(FileExistsError):
+                client_mod.copy_external_inputs(
+                    {"meta": {"_type": "gradio.FileData"}, "path": str(regular)}, dst
+                )
+            self.assertEqual(b"KEEP_ME", existing.read_bytes())
+            existing.unlink()
+
     def test_enforces_byte_cap_on_precheck_and_streamed_copy_with_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -346,6 +484,15 @@ class ExternalTTSCopyInputsSafetyTests(unittest.TestCase):
             ]
             with self.assertRaises(FileNotFoundError):
                 client_mod.copy_external_inputs(payload, dst, max_file_bytes=64)
+            self.assertEqual([], list(dst.iterdir()))
+
+            # Multi-input cumulative byte cap rejects combined payload over limit and cleans up.
+            cum_payload = [
+                {"meta": {"_type": "gradio.FileData"}, "path": str(exact)},
+                {"meta": {"_type": "gradio.FileData"}, "path": str(exact)},
+            ]
+            with self.assertRaisesRegex(ValueError, "byte limit"):
+                client_mod.copy_external_inputs(cum_payload, dst, max_file_bytes=48)
             self.assertEqual([], list(dst.iterdir()))
 
     def test_252_byte_filename_copies_safely_with_bounded_staged_name(self):
@@ -480,8 +627,8 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
                 self.assertEqual("audio.wav", written.get("audio"))
                 self.assertEqual(b"RIFF_SYNTHETIC", (workspace / "audio.wav").read_bytes())
 
-            # Empty string and missing file return audio=None cleanly.
-            for missing_result in ("", ("",), str(root / "does_not_exist.wav")):
+            # Empty string, missing file, and >255-byte missing path return audio=None cleanly.
+            for missing_result in ("", ("",), str(root / "does_not_exist.wav"), str(root / ("a" * 300 + ".wav"))):
                 workspace = root / f"request-{req_id}"
                 if (workspace / "audio.wav").exists():
                     (workspace / "audio.wav").unlink()
@@ -556,19 +703,30 @@ class ExternalTTSWorkerResultSafetyTests(unittest.TestCase):
 
 class ExternalTTSStrictTypingTests(unittest.TestCase):
     def test_timeout_rejects_bool_nonpositive_nan_and_inf(self):
-        for bad in (True, False, 0, -1, -5, float("nan"), float("inf"), float("-inf"), 1.5, "abc", []):
+        for bad in (
+            True, False, 0, -1, -5, float("nan"), float("inf"), float("-inf"),
+            1.5, 10**400, 1e308, client_mod.MAX_EXTERNAL_TIMEOUT_SECONDS + 1,
+            "1_0", "\u0661\u0660", "9" * 10000, "abc", [],
+        ):
             with self.subTest(timeout=bad):
                 with self.assertRaises(ValueError):
-                    client_mod.get_external_tts_settings({"external_timeout_seconds": bad})
-        for bad_client_timeout in (True, False, 0, -1, float("nan"), float("inf"), float("-inf"), "5"):
+                    client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": bad})
+        for bad_client_timeout in (
+            True, False, 0, -1, float("nan"), float("inf"), float("-inf"),
+            10**400, 1e308, client_mod.MAX_EXTERNAL_TIMEOUT_SECONDS + 1, "5",
+        ):
             with self.subTest(client_timeout=bad_client_timeout):
                 with self.assertRaises(ValueError):
                     client_mod.ExternalTTSClient("http://127.0.0.1:7860", timeout=bad_client_timeout)
-        self.assertEqual(300, client_mod.get_external_tts_settings({})["external_timeout_seconds"])
-        self.assertEqual(300, client_mod.get_external_tts_settings({"external_timeout_seconds": None})["external_timeout_seconds"])
-        self.assertEqual(1, client_mod.get_external_tts_settings({"external_timeout_seconds": 1})["external_timeout_seconds"])
-        self.assertEqual(45, client_mod.get_external_tts_settings({"external_timeout_seconds": "45"})["external_timeout_seconds"])
-        self.assertEqual(300, client_mod.get_external_tts_settings({"external_timeout_seconds": 300.0})["external_timeout_seconds"])
+        self.assertEqual(300, client_mod.get_external_tts_settings({"mode": "external"})["external_timeout_seconds"])
+        self.assertEqual(300, client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": None})["external_timeout_seconds"])
+        self.assertEqual(1, client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": 1})["external_timeout_seconds"])
+        self.assertEqual(45, client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": "45"})["external_timeout_seconds"])
+        self.assertEqual(300, client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": 300.0})["external_timeout_seconds"])
+        self.assertEqual(
+            client_mod.MAX_EXTERNAL_TIMEOUT_SECONDS,
+            client_mod.get_external_tts_settings({"mode": "external", "external_timeout_seconds": client_mod.MAX_EXTERNAL_TIMEOUT_SECONDS})["external_timeout_seconds"],
+        )
 
     def test_protocol_version_rejects_bool_and_float_in_worker_and_client(self):
         with tempfile.TemporaryDirectory() as tmp:
