@@ -3638,18 +3638,26 @@
     , "tests.test_cast_round3_design.OnePersonGroupMentionCastTests.test_the_last_step_changes_only_what_it_returns"
   ]
   , "test_casting_api": [
-    "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
+    "tests.test_casting_api.CastingApiTests.test_casting_mark_and_lifecycle_routes_reject_newlines_with_422"
+    , "tests.test_casting_api.CastingApiTests.test_casting_routes_unreadable_marks_log_cause_without_leaking_path"
     , "tests.test_casting_api.CastingApiTests.test_casting_voices_unreadable_meta_logs_cause_without_leaking_path"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_storage_errors_leave_the_cast_intact"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_stores_a_new_member_under_mains_key"
     , "tests.test_casting_api.CastingApiTests.test_catalog_member_unreadable_marks_logs_cause_without_leaking_path"
+    , "tests.test_casting_api.CastingApiTests.test_clone_config_accepts_valid_shapes_and_rejects_bad_shapes"
     , "tests.test_casting_api.CastingApiTests.test_clone_config_for_a_voice_with_audio_and_refusals"
+    , "tests.test_casting_api.CastingApiTests.test_clone_config_rejects_trailing_and_embedded_newlines_directly"
+    , "tests.test_casting_api.CastingApiTests.test_clone_config_route_rejects_percent_encoded_newlines_with_400"
     , "tests.test_casting_api.CastingApiTests.test_collection_refusals_preserve_library"
     , "tests.test_casting_api.CastingApiTests.test_collection_saves_clone_and_applies_through_existing_book_fence"
     , "tests.test_casting_api.CastingApiTests.test_library_lists_voices_and_only_their_marks"
     , "tests.test_casting_api.CastingApiTests.test_mark_round_trip_and_refusals"
     , "tests.test_casting_api.CastingApiTests.test_mark_tag_colors_round_trip_and_refusals"
+    , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_clone_config_pattern_and_pydantic_agree_on_arbitrary_strings"
+    , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_valid_voice_ids_pass_validation_and_reach_catalog_lookup"
+    , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_voice_ids_with_linebreaks_are_always_rejected"
   ]
   , "test_casting_catalog": [
     "tests.test_casting_catalog.CastingCatalogTests.test_audio_is_only_trusted_at_its_own_folder"
