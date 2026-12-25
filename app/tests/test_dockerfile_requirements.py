@@ -1,7 +1,9 @@
 """The Docker image is built from a few COPY lines, so a file that they leave out is missing in the image."""
 import ast
+import base64
 import contextlib
 import functools
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -9,9 +11,11 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -154,6 +158,99 @@ def get_dockerfile_env(dockerfile, root, ignore_text=""):
                     if sep:
                         env[key] = value
     return env
+
+
+def get_dockerfile_users(dockerfile, root, ignore_text=""):
+    """Return the USER values declared in the Dockerfile in order."""
+    return [rest.strip() for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text)
+            if instruction == "USER"]
+
+
+def get_dockerfile_exposed_ports(dockerfile, root, ignore_text=""):
+    """Return the port specs declared by EXPOSE instructions in the Dockerfile."""
+    ports = []
+    for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text):
+        if instruction == "EXPOSE":
+            ports.extend(shlex.split(rest))
+    return ports
+
+
+def get_dockerfile_healthcheck(dockerfile, root, ignore_text=""):
+    """Return (options_dict, cmd_argv) for the final HEALTHCHECK instruction."""
+    checks = [rest.strip() for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text)
+              if instruction == "HEALTHCHECK"]
+    if not checks:
+        raise AssertionError("Dockerfile has no HEALTHCHECK instruction")
+    raw = checks[-1]
+    if raw == "NONE":
+        raise AssertionError("Dockerfile HEALTHCHECK is NONE")
+    match = re.search(r"(?:^|\s)CMD\s+(.+)$", raw)
+    if not match:
+        raise AssertionError(f"Dockerfile HEALTHCHECK has no CMD clause: {raw!r}")
+    options_text = raw[:match.start()].strip()
+    options = {}
+    for token in shlex.split(options_text):
+        if not token.startswith("--") or "=" not in token:
+            raise AssertionError(f"Unexpected HEALTHCHECK option token: {token!r}")
+        key, _, value = token[2:].partition("=")
+        options[key] = value
+    argv = json.loads(match.group(1).strip())
+    if not isinstance(argv, list) or not argv or not all(isinstance(part, str) for part in argv):
+        raise AssertionError(f"Dockerfile HEALTHCHECK CMD must be a non-empty JSON string array, got {argv!r}")
+    return options, argv
+
+
+def _split_shell_statements(script):
+    """Split a RUN shell command into per-statement token lists."""
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    statements, current = [], []
+    for token in lexer:
+        if token in {";", "&&", "||", "&", "|"}:
+            if current:
+                statements.append(current)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        statements.append(current)
+    return statements
+
+
+def get_dockerfile_chown_targets(dockerfile, root, ignore_text=""):
+    """Return [(owner_spec, [paths...])] for every chown command in RUN steps."""
+    chowns = []
+    for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text):
+        if instruction != "RUN":
+            continue
+        for tokens in _split_shell_statements(rest):
+            if tokens and tokens[0] == "chown":
+                args = [t for t in tokens[1:] if not t.startswith("-")]
+                if len(args) >= 2:
+                    chowns.append((args[0], args[1:]))
+    return chowns
+
+
+def get_dockerfile_mkdir_targets(dockerfile, root, ignore_text=""):
+    """Return every directory path passed to mkdir in RUN steps."""
+    dirs = []
+    for instruction, rest, _, _ in get_dockerfile_steps(dockerfile, root, ignore_text):
+        if instruction != "RUN":
+            continue
+        for tokens in _split_shell_statements(rest):
+            if tokens and tokens[0] == "mkdir":
+                dirs.extend(t for t in tokens[1:] if not t.startswith("-"))
+    return dirs
+
+
+def _path_covered_by(target, owned_paths):
+    """Return True if target equals or is inside any directory in owned_paths."""
+    target_path = PurePosixPath(target)
+    return any(
+        target_path == PurePosixPath(owned) or PurePosixPath(owned) in target_path.parents
+        for owned in owned_paths
+    )
 
 
 def get_final_shell_command(script):
@@ -459,6 +556,342 @@ class DockerfileRequirementTests(unittest.TestCase):
                                 with contextlib.suppress(ProcessLookupError):
                                     os.killpg(proc.pid, signal.SIGKILL)
                                 proc.wait(timeout=5)
+
+    def test_dockerignore_excludes_tests_env_scripts_and_nested_pycache_while_preserving_runtime_assets(self):
+        """Exclude test suites, local .env files, non-runtime scripts, and bytecode caches, while preserving runtime assets (#4146)."""
+        rules = get_ignore_rules(self.ignore)
+        for excluded in (
+            "app/tests",
+            "app/tests/test_dockerfile_requirements.py",
+            "app/tests/fixtures/sample.json",
+            "app/.env",
+            "app/.env.local",
+            ".env",
+            ".env.local",
+            "app/scripts",
+            "app/scripts/dev_helper.py",
+            "app/__pycache__/app.cpython-312.pyc",
+            "app/__pycache__/marker",
+            "app/routers/__pycache__/system.cpython-312.pyc",
+            "app/routers/stale.pyc",
+            "app/routers/stale.pyo",
+            "app/.pytest_cache/README.md",
+        ):
+            with self.subTest(excluded=excluded):
+                self.assertTrue(
+                    is_ignored(PurePosixPath(excluded), rules),
+                    f".dockerignore must exclude {excluded}",
+                )
+
+        *_, (_, _, workdir, copied) = get_dockerfile_steps(self.dockerfile, ROOT, self.ignore)
+        copied_test_files = [
+            str(path) for path in copied
+            if (workdir / "app" / "tests") in path.parents or path == (workdir / "app" / "tests")
+        ]
+        self.assertEqual([], copied_test_files, "Runtime image must not copy files from app/tests/")
+
+        # Verify every runtime-referenced experiment module and fixture stays included.
+        for required_asset in (
+            "app/experiments/gpu_guard.py",
+            "app/experiments/verify_adapter_identity.py",
+            "app/experiments/provenance.py",
+            "app/experiments/library_voice_fidelity.py",
+            "app/experiments/_ecapa_batch.py",
+            "app/fixtures/attribution_gold.json",
+            "app/fixtures/alice_pd_listening.json",
+        ):
+            with self.subTest(required_asset=required_asset):
+                self.assertFalse(
+                    is_ignored(PurePosixPath(required_asset), rules),
+                    f".dockerignore must not exclude runtime asset {required_asset}",
+                )
+                self.assertEqual(
+                    ROOT / required_asset,
+                    copied.get(workdir / required_asset),
+                    f"Dockerfile must still copy {required_asset}",
+                )
+
+        # Verify every experiments.* import in copied runtime code resolves in the image.
+        missing_experiments = {}
+        for image_path, source in copied.items():
+            if image_path.suffix != ".py" or "experiments" in image_path.parts:
+                continue
+            tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+            for node in ast.walk(tree):
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names if alias.name.startswith("experiments.")]
+                elif isinstance(node, ast.ImportFrom) and not node.level and node.module and node.module.startswith("experiments."):
+                    names = [node.module]
+                for mod in names:
+                    rel_mod = Path(*mod.split("."))
+                    candidates = (
+                        workdir / "app" / f"{rel_mod.as_posix()}.py",
+                        workdir / "app" / rel_mod.as_posix() / "__init__.py",
+                    )
+                    if not any(candidate in copied for candidate in candidates):
+                        missing_experiments[mod] = source.relative_to(ROOT).as_posix()
+        self.assertEqual({}, missing_experiments)
+
+    def test_dockerfile_runs_as_non_root_user_with_writable_runtime_and_cache_dirs(self):
+        """Container drops to a non-root USER with writable runtime, cache, and builtin_lora dirs (#4147)."""
+        steps = list(get_dockerfile_steps(self.dockerfile, ROOT, self.ignore))
+        users = get_dockerfile_users(self.dockerfile, ROOT, self.ignore)
+        self.assertTrue(users, "Dockerfile must declare a non-root USER")
+        final_user = users[-1]
+        user_name = final_user.split(":", 1)[0]
+        self.assertNotIn(user_name.lower(), ("", "root", "0"), f"Final USER must be non-root, got {final_user!r}")
+
+        # Verify USER comes after root-only build steps (apt-get, pip, COPY, chown) and before CMD.
+        instructions = [inst for inst, _, _, _ in steps]
+        user_indices = [idx for idx, inst in enumerate(instructions) if inst == "USER"]
+        cmd_indices = [idx for idx, inst in enumerate(instructions) if inst == "CMD"]
+        self.assertTrue(cmd_indices)
+        final_user_idx = user_indices[-1]
+        self.assertLess(final_user_idx, cmd_indices[-1], "USER must appear before CMD")
+        for idx, (inst, rest, _, _) in enumerate(steps):
+            if inst == "RUN" and any(token in rest for token in ("apt-get", "pip install", "useradd", "chown")):
+                self.assertLess(idx, final_user_idx, f"Privileged RUN step must run before USER: {rest!r}")
+            elif inst == "COPY":
+                self.assertLess(idx, final_user_idx, f"COPY step must run before USER: {rest!r}")
+
+        # Verify user creation step creates UID/GID 1000 cleanly even when UID/GID 1000 already exists (Ubuntu 24.04).
+        useradd_runs = [rest for inst, rest, _, _ in steps if inst == "RUN" and "useradd" in rest]
+        self.assertEqual(1, len(useradd_runs), "Dockerfile must create the non-root user in a RUN step")
+        user_stmts = _split_shell_statements(useradd_runs[0])
+        user_tokens = [tok for stmt in user_stmts for tok in stmt]
+        self.assertIn(user_name, user_tokens)
+        self.assertIn("getent passwd", useradd_runs[0])
+        self.assertIn("getent group", useradd_runs[0])
+        self.assertIn("userdel", user_tokens, "UID 1000 setup must remove any pre-existing UID 1000 user")
+        self.assertIn("groupdel", user_tokens, "GID 1000 setup must remove any pre-existing GID 1000 group")
+        self.assertTrue(
+            any(stmt[0] == "groupadd" and "--gid" in stmt and stmt[stmt.index("--gid") + 1] == "1000"
+                for stmt in user_stmts if len(stmt) >= 3 and stmt[-1] == user_name),
+            "Dockerfile must create group with --gid 1000",
+        )
+        self.assertTrue(
+            any(stmt[0] == "useradd" and "--uid" in stmt and stmt[stmt.index("--uid") + 1] == "1000"
+                and "--gid" in stmt and stmt[stmt.index("--gid") + 1] == "1000"
+                for stmt in user_stmts if len(stmt) >= 5 and stmt[-1] == user_name),
+            "Dockerfile must create user with --uid 1000 --gid 1000",
+        )
+
+        # Verify non-root cache and runtime env paths.
+        env = get_dockerfile_env(self.dockerfile, ROOT, self.ignore)
+        self.assertEqual("/alexandria/runtime", env.get("ALEXANDRIA_DATA_DIR"))
+        for var in ("HF_HOME", "NUMBA_CACHE_DIR", "TORCH_HOME"):
+            value = env.get(var, "")
+            self.assertTrue(value.startswith("/"), f"{var} must be an absolute path, got {value!r}")
+            self.assertFalse(
+                value == "/root" or value.startswith("/root/"),
+                f"{var} must not live under /root, got {value!r}",
+            )
+
+        # Verify recursive user:group chown covers runtime, caches, and builtin_lora after COPY, while keeping /alexandria/app root-owned.
+        created_dirs = get_dockerfile_mkdir_targets(self.dockerfile, ROOT, self.ignore)
+        recursive_owned = []
+        chown_indices = []
+        for idx, (inst, rest, _, _) in enumerate(steps):
+            if inst != "RUN":
+                continue
+            for tokens in _split_shell_statements(rest):
+                if tokens and tokens[0] == "chown":
+                    flags = [t for t in tokens[1:] if t.startswith("-")]
+                    args = [t for t in tokens[1:] if not t.startswith("-")]
+                    if len(args) >= 2 and args[0] == f"{user_name}:{user_name}" and any(
+                        t == "--recursive" or (t.startswith("-") and not t.startswith("--") and ("R" in t[1:] or "r" in t[1:]))
+                        for t in flags
+                    ):
+                        recursive_owned.extend(args[1:])
+                        chown_indices.append((idx, args[1:]))
+        self.assertTrue(recursive_owned, f"Dockerfile must recursively chown writable directories to {user_name}:{user_name}")
+        for required_writable in (
+            env["ALEXANDRIA_DATA_DIR"],
+            env["HF_HOME"],
+            env["NUMBA_CACHE_DIR"],
+            env["TORCH_HOME"],
+            "/alexandria/builtin_lora",
+        ):
+            with self.subTest(required_writable=required_writable):
+                self.assertTrue(
+                    _path_covered_by(required_writable, recursive_owned),
+                    f"{required_writable} must be recursively chowned to {user_name}:{user_name} (chowned: {recursive_owned})",
+                )
+        builtin_copy_indices = [
+            idx for idx, (inst, rest, _, _) in enumerate(steps)
+            if inst == "COPY" and "/alexandria/builtin_lora" in shlex.split(rest)[-1]
+        ]
+        builtin_chown_indices = [idx for idx, paths in chown_indices if _path_covered_by("/alexandria/builtin_lora", paths)]
+        self.assertTrue(builtin_copy_indices and builtin_chown_indices)
+        self.assertLess(
+            max(builtin_copy_indices),
+            min(builtin_chown_indices),
+            "COPY builtin_lora/ must run before chown -R on /alexandria/builtin_lora",
+        )
+        for required_created in (
+            env["ALEXANDRIA_DATA_DIR"],
+            env["HF_HOME"],
+            env["NUMBA_CACHE_DIR"],
+            env["TORCH_HOME"],
+        ):
+            with self.subTest(required_created=required_created):
+                self.assertTrue(
+                    any(
+                        PurePosixPath(d) == PurePosixPath(required_created)
+                        or PurePosixPath(required_created) in PurePosixPath(d).parents
+                        for d in created_dirs
+                    ),
+                    f"{required_created} must be created with mkdir -p before chown",
+                )
+        all_chowned_paths = [
+            path for _, paths in get_dockerfile_chown_targets(self.dockerfile, ROOT, self.ignore) for path in paths
+        ]
+        self.assertFalse(
+            _path_covered_by("/alexandria/app", all_chowned_paths),
+            "Application code under /alexandria/app must stay root-owned and read-only",
+        )
+
+    def test_dockerfile_healthcheck_probes_exposed_port_with_and_without_auth(self):
+        """HEALTHCHECK probes exposed port 4200 over loopback, bypassing proxies and supporting Basic auth (#4147)."""
+        exposed = get_dockerfile_exposed_ports(self.dockerfile, ROOT, self.ignore)
+        self.assertIn("4200", exposed)
+
+        options, cmd = get_dockerfile_healthcheck(self.dockerfile, ROOT, self.ignore)
+        for key in ("interval", "timeout", "start-period", "retries"):
+            self.assertIn(key, options, f"HEALTHCHECK must configure --{key}")
+        self.assertEqual("python", cmd[0])
+        self.assertEqual("-c", cmd[1])
+        self.assertIn("4200", cmd[2])
+        self.assertIn("127.0.0.1", cmd[2])
+
+        # Execute the real HEALTHCHECK command against a live local HTTP server.
+        state = {"status": 200, "required_auth": None, "paths": [], "delay": 0.0}
+        stop_event = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                state["paths"].append(self.path)
+                if state["delay"] > 0:
+                    stop_event.wait(state["delay"])
+                expected = state["required_auth"]
+                if expected is not None and self.headers.get("Authorization") != expected:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="Alexandria"')
+                    self.end_headers()
+                    return
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                    self.send_response(state["status"])
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"status":"ok"}')
+
+            def log_message(self, format, *args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                bin_dir = Path(tmp) / "bin"
+                bin_dir.mkdir()
+                python_shim = bin_dir / "python"
+                python_shim.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n", encoding="utf-8")
+                python_shim.chmod(0o755)
+                base_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "ARGV0", "ALEXANDRIA_AUTH_USERNAME", "ALEXANDRIA_AUTH_PASSWORD")}
+                base_env["PATH"] = f"{bin_dir}{os.pathsep}{base_env.get('PATH', '')}"
+                base_env["ALEXANDRIA_PORT"] = str(port)
+
+                def run_probe(extra_env=None):
+                    env = dict(base_env)
+                    if extra_env:
+                        env.update(extra_env)
+                    return subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+
+                # Unauthenticated 200 succeeds even when HTTP_PROXY points at a dead endpoint.
+                res = run_probe({"HTTP_PROXY": "http://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1"})
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                self.assertEqual(["/api/status/version"], state["paths"][-1:])
+
+                # Non-200 status codes fail the healthcheck cleanly (exit 1, never reserved exit 2).
+                for bad_status in (500, 404, 204):
+                    state["status"] = bad_status
+                    res = run_probe()
+                    self.assertEqual(1, res.returncode, f"Expected exit 1 for HTTP {bad_status}, got {res.returncode}")
+
+                # Basic auth enabled: succeeds with matching env credentials, fails with wrong credentials.
+                state["status"] = 200
+                default_token = base64.b64encode(b"alexandria:s3cr3t-pass").decode("ascii")
+                state["required_auth"] = f"Basic {default_token}"
+                res_unauth = run_probe()
+                self.assertEqual(1, res_unauth.returncode)
+                res_auth = run_probe({"ALEXANDRIA_AUTH_PASSWORD": "s3cr3t-pass"})
+                self.assertEqual(0, res_auth.returncode, res_auth.stdout + res_auth.stderr)
+
+                custom_token = base64.b64encode(b"operator:custom-pw").decode("ascii")
+                state["required_auth"] = f"Basic {custom_token}"
+                res_custom = run_probe({
+                    "ALEXANDRIA_AUTH_USERNAME": "operator",
+                    "ALEXANDRIA_AUTH_PASSWORD": "custom-pw",
+                })
+                self.assertEqual(0, res_custom.returncode, res_custom.stdout + res_custom.stderr)
+                res_wrong = run_probe({
+                    "ALEXANDRIA_AUTH_USERNAME": "operator",
+                    "ALEXANDRIA_AUTH_PASSWORD": "wrong-pw",
+                })
+                self.assertEqual(1, res_wrong.returncode)
+
+                # Closed loopback port fails the healthcheck.
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as closed_sock:
+                    closed_sock.bind(("127.0.0.1", 0))
+                    closed_port = closed_sock.getsockname()[1]
+                res_down = run_probe({"ALEXANDRIA_PORT": str(closed_port)})
+                self.assertEqual(1, res_down.returncode)
+
+                # Slow server times out before Docker's 5s HEALTHCHECK timeout.
+                state["status"] = 200
+                state["required_auth"] = None
+                state["delay"] = 10.0
+                try:
+                    res_slow = subprocess.run(cmd, env=base_env, stdin=subprocess.DEVNULL,
+                                              capture_output=True, text=True, timeout=8)
+                except subprocess.TimeoutExpired:
+                    self.fail("HEALTHCHECK command did not enforce a request timeout under 8s")
+                self.assertEqual(1, res_slow.returncode)
+        finally:
+            stop_event.set()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_docker_compose_hardening_and_cache_mount_alignment(self):
+        """docker-compose.yml sets init: true, restart: unless-stopped, and mounts hf_cache to Dockerfile HF_HOME (#4147)."""
+        compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(compose, dict)
+        service = compose["services"]["alexandria"]
+
+        self.assertIs(True, service.get("init"), "docker-compose.yml must set init: true")
+        self.assertEqual("unless-stopped", service.get("restart"), "docker-compose.yml must set restart: unless-stopped")
+        self.assertIn("hf_cache", compose.get("volumes", {}))
+
+        env = get_dockerfile_env(self.dockerfile, ROOT, self.ignore)
+        hf_home = env.get("HF_HOME", "")
+        self.assertTrue(hf_home, "Dockerfile must declare HF_HOME")
+
+        volumes = service.get("volumes", [])
+        self.assertFalse(
+            any("/root/" in vol or vol.endswith(":/root") for vol in volumes),
+            f"docker-compose.yml must not mount under /root: {volumes}",
+        )
+        self.assertIn(
+            f"hf_cache:{hf_home}",
+            volumes,
+            f"docker-compose.yml must mount hf_cache to Dockerfile HF_HOME ({hf_home})",
+        )
+        self.assertIn("127.0.0.1:4200:4200", service.get("ports", []))
+        self.assertIn("./data/runtime:/alexandria/runtime", volumes)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,12 @@
 app/env/
+app/.env
+app/.env.*
 app/.env-next/
 app/.env-previous/
+.env
+.env.*
+app/tests/
+app/scripts/
 .python/
 preparer_env/
 .preparer_env-next/
@@ -10,7 +16,11 @@ app/config.json
 app/flash-attention/
 app/output_audio*/
 __pycache__/
+**/__pycache__/
 *.pyc
+**/*.pyc
+**/*.pyo
+**/.pytest_cache/
 logs/
 dataset_temp/
 dataset_temp_kept_*/
