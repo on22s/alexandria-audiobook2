@@ -1387,6 +1387,27 @@
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_it_finds_the_gaen_shape"
     , "tests.test_audit_candidate_membership.MembershipRecheckTest.test_rows_without_a_candidate_list_are_not_checkable"
   ]
+  , "test_audit_experiment_artifacts": [
+    "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_classify_artifact_handles_any_json_shape_without_crashing"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_depth_guard_matches_exact_container_depth"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_float_finiteness_guard_matches_math_isfinite"
+    , "tests.test_audit_experiment_artifacts.AuditExperimentArtifactsPropertyTests.test_this_modules_property_tests_use_the_bounded_profile"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_meta_git_does_not_crash"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_and_meta_fall_through_safely"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_args_does_not_crash_with_or_without_seed"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_dict_provenance_git_does_not_crash"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_string_commit_is_normalized_to_none_and_classified_exploratory"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_string_harness_sha256_is_rejected_without_type_error"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_top_level_non_dict_json_types_are_classified_exploratory"
+    , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_valid_provenance_seed_precedence_and_meta_controls"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_bom_invalid_utf8_and_oversized_int_are_rejected_as_unreadable"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_build_audit_combines_valid_malformed_deep_and_non_finite_artifacts"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_depth_1200_json_is_unreadable_identically_across_runtimes"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_exact_depth_boundary_and_wide_shallow_structures"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_main_check_handles_deep_non_finite_and_non_dict_output_files"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_non_finite_floats_and_constants_rejected_while_finite_floats_accepted"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_recursion_error_from_json_loader_and_helper_is_caught_in_classify_and_main"
+  ]
   , "test_audit_output_paths": [
     "tests.test_audit_output_paths.AuditOutputPathTests.test_actual_cli_writes_and_checks_bare_and_nested_output_names"
   ]
@@ -3749,6 +3770,13 @@
   ]
   , "test_casting_research_js": [
     "tests.test_casting_research_js.CastingResearchJsTests.test_app_casting_still_works_without_the_research_module"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_epoch_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_mode_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_aborts_when_selection_changes_during_confirm"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_blocks_when_writing_and_aborts_if_queued_write_becomes_stale"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_cancel_writes_nothing_and_shows_no_warning"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_clear_marks_valid_confirmation_preserves_parity_in_active_and_trash_modes"
+    , "tests.test_casting_research_js.CastingResearchJsTests.test_delete_confirm_aborts_on_selection_expansion_replacement_or_mode_change"
     , "tests.test_casting_research_js.CastingResearchJsTests.test_research_module_covers_filters_bulk_undo_views_paging_and_playback"
   ]
   , "test_casting_similarity_probe": [
@@ -6943,11 +6971,21 @@
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_root_module_without_a_copy_is_reported"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_a_wildcard_copy_is_understood"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_apt_installs_only_ffmpeg_without_redundant_compiler_or_libsndfile"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_runs_sequentially_and_execs_app_to_receive_sigterm"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_starts_app_even_if_prepare_script_exits_nonzero"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_container_startup_warms_reuses_and_tolerates_readonly_librosa_cache"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_every_requirement_file_is_copied_before_the_install"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_pip_may_change_the_python_of_the_image"
+    , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_copies_librosa_cache_preparation_and_runs_it_at_startup_not_build"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_every_root_module_that_its_code_uses"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_holds_the_app_and_its_prompts"
     , "tests.test_dockerfile_requirements.DockerfileRequirementTests.test_the_image_runs_todays_cards_and_a_setting_chooses_the_one_for_older_cards"
+  ]
+  , "test_docs_wiki_accuracy": [
+    "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_api_reference_voice_design_save_examples_use_basename_and_save"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_training_guide_default_language_matches_ui_and_router"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_voice_types_custom_voice_model_id_matches_tts_engine"
+    , "tests.test_docs_wiki_accuracy.DocsWikiAccuracyTests.test_windows_readiness_portability_uses_placeholder_user_path"
   ]
   , "test_docx_admission": [
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
@@ -7031,6 +7069,7 @@
   , "test_dropdown_layers": [
     "tests.test_dropdown_layers.DropdownLayerTests.test_advanced_menu_clears_editor_toolbar"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_batch_menu_clears_content_before_and_after_scrolling"
+    , "tests.test_dropdown_layers.DropdownLayerTests.test_dropdown_events_and_scroll_positions_settle_for_every_theme"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_editor_drawer_and_scrim_block_navigation"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_mobile_navigation_uses_nonoverlapping_layout"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_modal_blocks_navigation"
@@ -8842,6 +8881,10 @@
   , "test_expected_prosody_fusion": [
     "tests.test_expected_prosody_fusion.ExpectedProsodyFusionTests.test_chinese_templates_keep_canonical_directions"
     , "tests.test_expected_prosody_fusion.ExpectedProsodyFusionTests.test_japanese_accent_templates_place_the_fall_after_the_nucleus"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_consonant_onset_n_is_not_counted_as_a_mora"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_describe_reports_single_phrase_for_onset_n_word"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_mora_counts_and_accents_ignore_all_onset_consonants"
+    , "tests.test_expected_prosody_fusion.JapaneseAccentMoraFilterTests.test_moraic_nasals_devoiced_vowels_geminates_and_controls_are_counted"
   ]
   , "test_experiment_audio_cleanup": [
     "tests.test_experiment_audio_cleanup.ExperimentAudioCleanupTests.test_dataset_consistency_cleanup_on_success_missing_metadata_metric_error_and_exception"
@@ -11538,6 +11581,12 @@
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_can_also_end_a_guillemet_speech"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_ends_the_low_quote_continuation"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_auto_checks_other_roles_beside_a_nested_straight_term"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_branch_keeps_same_paragraph_name_title_in_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_branch_rejects_colon_cue_and_non_name_lead"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_branch_requires_opener_shaped_second_left_quote"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_branch_requires_right_double_quote_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_branch_stops_at_paragraph_break"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_inner_term_outer_and_flush_guards"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_narration_can_split_at_unspaced_punctuation_inside_one_region"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_skip_keeps_the_failed_checkpoint_for_ambiguous_marks"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
@@ -15893,6 +15942,7 @@
     , "tests.test_pip_audit.AuditReviewTests.test_only_exact_findings_pass_even_if_aliases_overlap"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_malformed_and_duplicate_reviews"
     , "tests.test_pip_audit.AuditReviewTests.test_rejects_noncanonical_and_malformed_versions"
+    , "tests.test_pip_audit.PipAuditTests.test_audit_job_declares_20_minute_timeout"
     , "tests.test_pip_audit.PipAuditTests.test_direct_installer_pins_are_audited_or_explicitly_excluded"
     , "tests.test_pip_audit.PipAuditTests.test_workflow_checks_unfiltered_report_and_preserves_audit_status"
   ]
@@ -17963,6 +18013,10 @@
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_source_reader_exception_without_active_cancel_remains_failed"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_unrelated_prebuilder_error_is_not_cancelled_by_message_alone"
     , "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_wrong_published_hash_refuses_before_full_buffering"
+  ]
+  , "test_qwen_readalong_workflow": [
+    "tests.test_qwen_readalong_workflow.QwenReadalongWorkflowTests.test_matcher_distinguishes_directory_glob_from_root_file"
+    , "tests.test_qwen_readalong_workflow.QwenReadalongWorkflowTests.test_qwen_readalong_workflow_parses_and_every_path_pattern_matches_tracked_files"
   ]
   , "test_qwen_repairs": [
     "tests.test_qwen_repairs.CompletenessTests.test_arbitrary_device_string_not_ready"
@@ -24387,6 +24441,11 @@
     , "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_status_probe_errors_preserve_the_real_unavailable_gpu_warning"
     , "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_workbench_uses_actual_status_to_clear_false_mps_warning"
   ]
+  , "test_system_stats_poller_timeout_js": [
+    "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_hung_fetch_aborts_after_deadline_releases_guard_and_recovers_all_notices"
+    , "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_hung_response_json_and_error_body_both_time_out_and_recover"
+    , "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_init_interval_recovers_after_abort_rejecting_fetch_without_unhandled_rejection"
+  ]
   , "test_system_version": [
     "tests.test_system_version.VersionEndpointTests.test_version_endpoint_returns_runtime_info"
   ]
@@ -26194,6 +26253,28 @@
     , "tests.test_ui_batch_e.BatchEUndoTests.test_changed_revision_refuses_restore_without_writing"
     , "tests.test_ui_batch_e.BatchEUndoTests.test_multiple_deletes_restore_lifo_after_eight_seconds"
     , "tests.test_ui_batch_e.BatchEUndoTests.test_out_of_order_restore_refuses_then_latest_restores"
+  ]
+  , "test_ui_catalog_escapes": [
+    "tests.test_ui_catalog_escapes.Issue4025RegressionTests.test_app_core_voice_review_line_decodes_middle_dot"
+    , "tests.test_ui_catalog_escapes.Issue4025RegressionTests.test_ui_en_json_stores_middle_dot_not_u00b7"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_all_astral_representations_decode_to_the_same_scalar"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_lone_high_surrogate_always_raises_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_lone_low_surrogate_always_raises_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_out_of_range_code_point_escape_always_raises"
+    , "tests.test_ui_catalog_escapes.JsEscapePropertyTests.test_valid_js_string_round_trips_identically_in_both_readers"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_es6_unicode_code_point_escapes"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_existing_escapes_and_line_continuations"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_harvest_js_and_help_maps_decode_escapes_end_to_end"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_harvest_js_reports_filename_and_line_on_malformed_escape"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_help_reader_reports_filename_and_line_on_malformed_escape"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_hex_escapes"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_lone_surrogates_are_rejected_safely"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_malformed_and_truncated_escapes_raise_harvest_error"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_matches_node_js_strict_mode_evaluation"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_multiline_continued_string_errors_report_offending_line"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_surrogate_pairs_decode_to_astral_code_points"
+    , "tests.test_ui_catalog_escapes.JsEscapeUnitTests.test_unicode_four_digit_escapes_in_both_readers"
+    , "tests.test_ui_catalog_escapes.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_ui_catalog_parity": [
     "tests.test_ui_catalog_parity.CapabilityCatalogHarvestTests.test_changed_server_text_is_harvested_without_a_javascript_copy"
