@@ -139,6 +139,7 @@ class PrivateDataGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(PrivateInputUnavailableError, "counts only"):
                 require_private_json(counts_only, require_list_key="rows")
             self.assertTrue(is_counts_only_summary({"local_only": True}))
+            self.assertFalse(is_counts_only_summary({"counts": {"rows": 1}, "rows": [{"id": 1}]}))
 
             synthetic = root / "synth.json"
             synthetic.write_text('{"synthetic": true, "entries": [{"id": "1"}]}\n', encoding="utf-8")
@@ -294,6 +295,12 @@ class TrackedSourceTextGateTests(unittest.TestCase):
             _git(repo, "add", "ab_test_runtime/experiments/clean_counts.json")
             self.assertIn("clean_counts.json", "".join(gate.check_staged(repo)))
 
+            # The app's own book files are refused by name, wherever the gate looks.
+            (repo / "chunks.json").write_text("[]", encoding="utf-8")
+            _git(repo, "add", "-f", "chunks.json")
+            for check in (gate.check_staged, gate.check_repository):
+                self.assertIn("chunks.json", "".join(check(repo)))
+
 
 class NoWayBackTests(unittest.TestCase):
     """Every shape in which book text came back, or could come back, into a commit."""
@@ -314,9 +321,11 @@ class NoWayBackTests(unittest.TestCase):
         line = self.LINE
         leaks = {
             "not_made_up.json": {"synthetic": False, "rows": [{"text": line}]},
+            "answer_counts.json": {"runs": [{"named": {"n": 2, "answers": {"MIRTA VANTOR": 2}}}]},
             "chat.json": {"messages": [{"role": "user", "content": line}]},
             "nested.json": {"books": [{"arms": {"a": [{"text": line}]}}]},
             "summary.json": {"summary": {"worst": [{"heard": line}]}},
+            "five_words.json": {"worst": [{"heard": "Tie the second rope now."}]},
             "meta.json": {"meta": {"sample": line}},
             "list.json": {"rows": [{"text": [line, line]}]},
             "keys.json": {"by_line": {line: 3}},
@@ -332,6 +341,7 @@ class NoWayBackTests(unittest.TestCase):
             "notes.txt": line.encode(),
             "run.partial_ckpt": line.encode(),
             "new_campaign/run.log": f"12:01 heard: {line}\n".encode(),
+            "unseen_three_pass_20260815/new_run.log": f"12:01 heard: {line}\n".encode(),
             "rows.json.gz": b"\x1f\x8b\x08\x00binary",
         }
         for name, document in leaks.items():
@@ -437,7 +447,8 @@ class NoWayBackTests(unittest.TestCase):
                     "score_groups": [{"book": "b1", "arm": "base", "n": 4, "correct": 2, "accuracy_pct": 50.0}],
                     "run": {"model": "demo/model-8b", "ctx": "4096"}, "summary": {"base": {"n": 4}}}
         self.assertEqual(document["score_groups"], get_score_groups(document))
-        for change in ({"run": {"model": self.LINE}}, {"run": {"heard": "x"}}, {"summary": {"base": self.LINE}}):
+        for change in ({"run": {"model": self.LINE}}, {"run": {"heard": "x"}}, {"summary": {"base": self.LINE}},
+                       {"counts": {**document["counts"], "rows": 5}}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 get_score_groups({**document, **change})
         with open(REPO / "results_index.csv", encoding="utf-8", newline="") as handle:

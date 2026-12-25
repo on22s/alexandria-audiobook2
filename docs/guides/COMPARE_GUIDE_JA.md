@@ -164,7 +164,7 @@ Loading source  : /path/to/book.epub
   29 recurring proper nouns (gifted, godou, grotesqueries, hana, kanoko, kaya, keiko, kiyoka +21 more)
 ```
 
-固有名詞の行は、スクリプトがソースから正しい登場人物名を特定できたかを素早く確認するためのものです。文の途中に何度も現れる、先頭が大文字の単語を走査します。登場人物名、地名、`Grotesqueries` や `Spirit Sight` のような物語固有の用語です。整列では、ASR で崩れたチャンクの単語（`coodo`、`youth`、`caia`）がソース内でこれらの名前の隣にあるとき、境界の受け入れ基準を緩めるためにこれらを使います。サンプルがおかしい場合（主要人物が欠けている、一般名詞ばかり）でも整列は動きますが、固有名詞の境界で `[e]dit` が多く必要になることがあります。
+固有名詞の行は、スクリプトがソースから正しい登場人物名を特定できたかを素早く確認するためのものです。文の途中に何度も現れる、先頭が大文字の単語を走査します。登場人物名、地名、`Lanternfolk` や `Salt Walkers` のような物語固有の用語です。整列では、ASR で崩れたチャンクの単語（`coodo`、`youth`、`caia`）がソース内でこれらの名前の隣にあるとき、境界の受け入れ基準を緩めるためにこれらを使います。サンプルがおかしい場合（主要人物が欠けている、一般名詞ばかり）でも整列は動きますが、固有名詞の境界で `[e]dit` が多く必要になることがあります。
 
 スクリプトはソースの読み込み時に、EPUB 抽出でよく起きる 2 種類の不具合も自動で直します。
 
@@ -187,7 +187,7 @@ Loading source  : /path/to/book.epub
 ```
 🔍 Searching for initial alignment anchor...
   ✓ JSONL entry 3 anchors at source word 287 (62.1% match)
-  Source preview: "It was a warm Saturday morning when Sakuta..."
+  Source preview: "The last tram had left the depot when Mirta..."
 
   ⚠ 3 JSONL entries before the anchor have no matching source text
      (likely audio intro/credits not present in the text)
@@ -206,7 +206,7 @@ app/env/bin/python alexandria_compare.py \
 # Or search for a distinctive opening phrase
 app/env/bin/python alexandria_compare.py \
   --jsonl metadata.jsonl --source book.txt \
-  --source-start-text "It was a warm Saturday morning"
+  --source-start-text "The last tram had left the depot"
 
 # Or disable auto-anchor entirely and start at word 0
 app/env/bin/python alexandria_compare.py \

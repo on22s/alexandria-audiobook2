@@ -515,7 +515,7 @@ class SegmentationModeTests(unittest.TestCase):
         self.assertTrue(resolution.startswith("quote_presegmented"))
 
     def test_lexical_mode_treats_a_quoted_term_as_narration(self):
-        source = 'The effect was known as a "Mana Trail". Then she said, "Run!"'
+        source = 'The effect was known as a "Copper Line". Then she said, "Run!"'
         regions, resolution = tp.quote_regions_decision(
             "lexical", source, tp.analyze_outer_quote_regions(source))
         self.assertEqual(
@@ -2239,8 +2239,8 @@ class QuoteContextRescueTests(unittest.TestCase):
 
     def test_standalone_and_continuation_controls_keep_bleed_guard(self):
         cases = (("still talking here.", 1, [{"type": "SPOKEN", "text": "still talking here."}]),
-                 ('The effect was known as a "Mana Trail".', 0, [{"type": "NARRATOR", "text": "The effect was known as a"},
-                                                       {"type": "NARRATOR", "text": "Mana Trail"},
+                 ('The effect was known as a "Copper Line".', 0, [{"type": "NARRATOR", "text": "The effect was known as a"},
+                                                       {"type": "NARRATOR", "text": "Copper Line"},
                                                        {"type": "NARRATOR", "text": "."}]))
         context = "This reference sentence belongs exclusively to another paragraph and must stay there."
         for chunk, depth, entries in cases:

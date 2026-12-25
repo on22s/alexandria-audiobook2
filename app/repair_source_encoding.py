@@ -71,20 +71,20 @@ RULES = [
      CLOSE_DOUBLE),
     # Opening quote: a line begins, then the quote, then a capital or letter.
     # The negative lookahead excludes a copyright line: setcx18 carries
-    # "(c)KAZUMA KAMACHI 2009", where the destroyed character is a copyright
+    # "(c)TEVA VANTOR 2009", where the destroyed character is a copyright
     # sign, not a quotation mark. Without it that line gains an opening quote
     # that never closes.
     ("opening_quote_at_line_start",
      re.compile(r"(?<=\n)" + FFFD + r"(?![A-Z][A-Za-z .]{2,}\d{4})(?=[A-Za-z])"),
      OPEN_DOUBLE),
     # Closing quote mid-line: sentence punctuation, the quote, then a space.
-    # "...just die,? muttered the princess" - the comma settles it, exactly as
+    # "...stay back,? muttered the porter" - the comma settles it, exactly as
     # the newline form above does.
     ("closing_quote_before_space",
      re.compile(r"(?<=[.!?,;:])" + FFFD + r"(?= )"),
      CLOSE_DOUBLE),
     # Opening quote mid-line: a space, the quote, then a letter, where the
-    # preceding character ended a sentence. "...lacked a blade. ?I'll make..."
+    # preceding character ended a sentence. "...needed a rope. ?I'll bring..."
     ("opening_quote_mid_line",
      re.compile(r"(?<=[.!?,] )" + FFFD + r"(?=[A-Za-z])"),
      OPEN_DOUBLE),
@@ -99,13 +99,13 @@ RULES = [
 ]
 
 # STILL NOT A RULE: letter + U+FFFD + newline where the earlier note applies. It looks like a closing
-# quote and is not: "blew the dust away?", "beside him?", "That said?", "by
+# quote and is not: "shook the rope loose?", "near the pier?", "That said?", "by
 # now?" - all sentences trailing off, with no opening quote anywhere near
 # them. These are ellipses or dashes. An earlier version of this file replaced
 # all 78 with closing quotes, which was caught by reading the examples rather
 # than the counts.
 #
-# DELIBERATELY NOT A RULE: letter + U+FFFD + space, as in "the knights? vision"
+# DELIBERATELY NOT A RULE: letter + U+FFFD + space, as in "the sailors? ledger"
 # (a plural possessive) versus "...he said? and left" (a closing quote). Both
 # are ordinary English and the context does not separate them without tracking
 # quote nesting across the whole file. Roughly 57 occurrences are left for a

@@ -171,13 +171,12 @@ class SegmentQualityTests(unittest.TestCase):
 
     def test_lexical_quote_classifier_handles_exact_issue_644_grammar(self):
         source = (
-            'After being used, that aura would end up leaving something known as a '
-            '"Mana Trail". It was evidence that proved whether or not the magic of a '
-            'specific element had been used. In addition to elemental types and mana '
-            'capacity, this mana evaluation also contained an additional hidden '
-            'evaluation factor that tested students for their ability in something '
-            'known as "Mana Control". Professor Fernando began to read each grade '
-            'aloud. "…Provisional 3rd Class. 1st, Grade C-."')
+            'After a long run, that wheel would end up leaving something known as a '
+            '"Copper Line". It was a mark that showed whether or not the grease on an '
+            'inner axle had dried out. Besides the usual weight and height, this yearly '
+            'check also had one extra entry that asked the drivers for their skill in '
+            'something known as "Slow Braking". Captain Orrin began to read each row '
+            'aloud. "…Second row, 3rd shelf. 1st, Crate C-."')
         classified = classify_lexical_quote_regions(
             source, analyze_outer_quote_regions(source))
 
@@ -185,23 +184,22 @@ class SegmentQualityTests(unittest.TestCase):
             ["NARRATOR", "NARRATOR", "NARRATOR", "NARRATOR", "NARRATOR", "SPOKEN"],
             [region["type"] for region in classified["regions"]])
         entries = [
-            _seg('After being used, that aura would end up leaving something known as a'),
-            _seg('Mana Trail'),
-            _seg('. It was evidence that proved whether or not the magic of a specific '
-                 'element had been used. In addition to elemental types and mana '
-                 'capacity, this mana evaluation also contained an additional hidden '
-                 'evaluation factor that tested students for their ability in something '
-                 'known as'),
-            _seg('Mana Control'),
-            _seg('. Professor Fernando began to read each grade aloud.'),
-            _seg('…Provisional 3rd Class. 1st, Grade C-.', "SPOKEN"),
+            _seg('After a long run, that wheel would end up leaving something known as a'),
+            _seg('Copper Line'),
+            _seg('. It was a mark that showed whether or not the grease on an inner axle '
+                 'had dried out. Besides the usual weight and height, this yearly check '
+                 'also had one extra entry that asked the drivers for their skill in '
+                 'something known as'),
+            _seg('Slow Braking'),
+            _seg('. Captain Orrin began to read each row aloud.'),
+            _seg('…Second row, 3rd shelf. 1st, Crate C-.', "SPOKEN"),
         ]
         report = validate_segment_quality(source, entries, quote_analysis=classified)
         self.assertTrue(report["passed"], report["findings"])
 
     def test_lexical_quote_classifier_preserves_other_issue_644_terms(self):
-        source = ('Ian was able to enroll thanks to his "rarity". It was a result of '
-                  'Ian’s unique ability to use "light" magic.')
+        source = ('Orrin was let in thanks to his "patience". It came from '
+                  'Orrin’s long habit of using "soft" magic.')
         classified = classify_lexical_quote_regions(
             source, analyze_outer_quote_regions(source))
         self.assertEqual(
@@ -214,11 +212,11 @@ class SegmentQualityTests(unittest.TestCase):
             'He called "John"',
             'The man called "Run!"',
             'He called out, "Run!"',
-            'Professor Fernando said, "Mana Trail."',
+            'Captain Orrin said, "Copper Line."',
             'She said the word "No."',
             'She whispered the term "retreat".',
-            '"Mana Trail," he said.',
-            '"Run!" shouted Professor Fernando.',
+            '"Copper Line," he said.',
+            '"Run!" shouted Captain Orrin.',
         )
         for source in sources:
             with self.subTest(source=source):
@@ -226,13 +224,13 @@ class SegmentQualityTests(unittest.TestCase):
                     source, analyze_outer_quote_regions(source))
                 quoted = [region for region in classified["regions"]
                           if any(term in region["text"] for term in
-                                 ("Mana Trail", "Run!", "John", "No.", "retreat"))]
+                                 ("Copper Line", "Run!", "John", "No.", "retreat"))]
                 self.assertEqual(["SPOKEN"], [region["type"] for region in quoted])
 
     def test_lexical_quote_classifier_handles_articles_and_quote_styles(self):
         for opener, closer in (("\"", "\""), ("“", "”"), ("「", "」"), ("『", "』")):
-            for article, term in (("", "Mana Trail"), ("a ", "Mana Trail"),
-                                  ("an ", "Arcane Trace"), ("the ", "Mana Trail")):
+            for article, term in (("", "Copper Line"), ("a ", "Copper Line"),
+                                  ("an ", "Arcane Trace"), ("the ", "Copper Line")):
                 source = f'The effect was known as {article}{opener}{term}{closer}.'
                 with self.subTest(source=source):
                     classified = classify_lexical_quote_regions(
@@ -244,16 +242,16 @@ class SegmentQualityTests(unittest.TestCase):
 
     def test_lexical_quote_classifier_handles_strong_grammar_contexts(self):
         sources = (
-            'The effect was referred to as "Mana Trail".',
+            'The effect was referred to as "Copper Line".',
             'The effect was classified as "rare".',
             'The result was rated "E".',
             'The result was ranked as "S".',
-            'The phenomenon was called "Mana Trail".',
+            'The phenomenon was called "Copper Line".',
             'The sword was named "Dawn".',
-            'A phenomenon called "Mana Trail" appeared.',
+            'A phenomenon called "Copper Line" appeared.',
             'There was a man called "John".',
             'There was a force called "aether".',
-            'The term "Mana Trail" was precise.',
+            'The term "Copper Line" was precise.',
             'The concept of "rarity" mattered.',
             'The sign means "stop".',
             'She could use "light" magic.',

@@ -69,6 +69,8 @@ PRIVATE_LOG_PREFIXES = (
     "ab_test_runtime/judgements/",
 )
 
+PRIVATE_LOG_HEADER = "# Private experiment log reduced to counts only"
+
 # Keys under which this project writes its own notes.
 OWN_TEXT_KEYS = frozenset("""
     provenance note notes description scope selection_rule limitations limits verdict registered_prediction what
@@ -124,6 +126,9 @@ RAW_NONEMPTY_COLLECTION_KEYS = frozenset({
     "phonetic_aliases",
     "previews",
 })
+
+# Counts per answer: here the speaker names are the keys.
+LABEL_COUNT_KEYS = frozenset({"answers"})
 
 LOCAL_HOME_PATH_RE = re.compile(
     r"(?:/home/(?!ubuntu/)[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/run/media/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\|Desktop[/\\])",
@@ -185,6 +190,9 @@ def find_raw_source_field(document: Any, _path_keys: tuple[str, ...] = ()) -> st
                 return ".".join((*_path_keys, "<key>"))
             if key in RAW_NONEMPTY_COLLECTION_KEYS and isinstance(value, (list, dict)) and value:
                 return ".".join(path)
+            if key in LABEL_COUNT_KEYS and isinstance(value, dict) and not all(
+                    HARMLESS_LABEL_RE.fullmatch(str(name)) for name in value):
+                return ".".join((*path, "<key>"))
             for item in value if isinstance(value, list) else (value,):
                 if isinstance(item, str) and key in RAW_TEXT_STR_KEYS and item.strip():
                     if key not in LABEL_KEYS or not HARMLESS_LABEL_RE.fullmatch(item.strip()):
@@ -422,7 +430,9 @@ def inspect_path_bytes(
                 f"{rel_posix}: private experiment log has {len(lines)} lines; "
                 "must be reduced to counts-only summary"
             ]
-        return []
+        lines = [line for line in lines if not line.startswith(PRIVATE_LOG_HEADER)]
+        found = None if register.allows(rel_posix, raw_bytes) else find_raw_text_line("\n".join(lines))
+        return [] if found is None else [f"{rel_posix}: private experiment log holds text; commit counts only"]
 
     if rel_posix != "pronunciation.json" and not rel_posix.startswith(DATA_PREFIXES):
         return []

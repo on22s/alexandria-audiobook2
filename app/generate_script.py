@@ -790,7 +790,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
     A paragraph longer than `max_size` is cut only at a newline or a sentence
     end that is OUTSIDE a quotation (issue #611: a book with one paragraph per
     line has no blank lines, so a chapter was one paragraph and the old
-    sentence split put "My dream is not to be a scholar!" and the rest of the
+    sentence split put "I would rather mend the nets!" and the rest of the
     same quotation in different chunks). When a stretch between safe cuts is
     itself longer than `max_size` the old space split applies and the record
     says so (`cut_inside_quote`)."""

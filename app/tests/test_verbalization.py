@@ -97,8 +97,8 @@ class DeliveryCueTest(unittest.TestCase):
 
 class BracketedSpanTest(unittest.TestCase):
     """Angle brackets mark a different delivery mode, not text to read out.
-    In seriesa16 they wrap precognition visions - "<I saw the figure of a
-    person.>" - and elsewhere in the library they wrap system announcements.
+    In seriesa16 they wrap precognition visions - "<I heard the bell of a
+    ship.>" - and elsewhere in the library they wrap system announcements.
     Either way the brackets are never spoken, and the span inside wants its own
     delivery, so it becomes its own part."""
 

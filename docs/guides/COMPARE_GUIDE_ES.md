@@ -178,7 +178,7 @@ Loading source  : /path/to/book.epub
 La línea de nombres propios es una comprobación rápida de que el script identificó los
 nombres de personaje correctos en la fuente. Escanea palabras con mayúscula inicial que aparecen
 varias veces en medio de una frase: nombres de personajes, topónimos, términos propios de la historia
-como `Grotesqueries` o `Spirit Sight`. La alineación los usa para
+como `Lanternfolk` o `Salt Walkers`. La alineación los usa para
 relajar el umbral de aceptación de límites cuando una palabra del fragmento destrozada por el ASR (`coodo`,
 `youth`, `caia`) queda junto a uno de esos nombres en la fuente. Si la muestra
 parece incorrecta (faltan personajes principales, está llena de palabras comunes), la alineación
@@ -209,7 +209,7 @@ Verás una salida como:
 ```
 🔍 Searching for initial alignment anchor...
   ✓ JSONL entry 3 anchors at source word 287 (62.1% match)
-  Source preview: "It was a warm Saturday morning when Sakuta..."
+  Source preview: "The last tram had left the depot when Mirta..."
 
   ⚠ 3 JSONL entries before the anchor have no matching source text
      (likely audio intro/credits not present in the text)
@@ -229,7 +229,7 @@ app/env/bin/python alexandria_compare.py \
 # Or search for a distinctive opening phrase
 app/env/bin/python alexandria_compare.py \
   --jsonl metadata.jsonl --source book.txt \
-  --source-start-text "It was a warm Saturday morning"
+  --source-start-text "The last tram had left the depot"
 
 # Or disable auto-anchor entirely and start at word 0
 app/env/bin/python alexandria_compare.py \

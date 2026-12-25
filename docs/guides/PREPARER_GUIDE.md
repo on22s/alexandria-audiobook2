@@ -120,8 +120,8 @@ learn to copy that narrator's voice.
 You can also give the tool **the actual book** (the EPUB or text file).
 
 Why? Because the listener-AI (the part that turns audio into words) makes
-mistakes — especially with character names. It might write "**Yudy**" when the
-narrator said "**Yurie**", or "**Kudou**" might come out as "**Coodo**".
+mistakes, especially with character names. It might write "**Yelda**" when the
+narrator said "**Yelva**", or "**Kadro**" might come out as "**Cadrow**".
 
 When you give it the book, the tool can **look up the right spelling** for
 every clip. Like having the answer key next to your homework: the listener-AI

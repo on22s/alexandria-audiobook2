@@ -120,8 +120,8 @@ aprenda a copiar la voz de ese narrador.
 También puedes darle a la herramienta **el libro real** (el archivo EPUB o de texto).
 
 ¿Por qué? Porque la IA que escucha (la parte que convierte audio en palabras) comete
-errores, sobre todo con nombres de personajes. Puede escribir "**Yudy**" cuando el
-narrador dijo "**Yurie**", o "**Kudou**" puede salir como "**Coodo**".
+errores, sobre todo con nombres de personajes. Puede escribir "**Yelda**" cuando el
+narrador dijo "**Yelva**", o "**Kadro**" puede salir como "**Cadrow**".
 
 Cuando le das el libro, la herramienta puede **buscar la grafía correcta** de
 cada clip. Como tener la hoja de respuestas junto a los deberes: la IA que escucha

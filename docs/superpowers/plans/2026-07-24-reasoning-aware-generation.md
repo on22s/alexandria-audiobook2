@@ -74,8 +74,8 @@ class RepairLossyReplacementsTest(unittest.TestCase):
         self.assertEqual(text, "Magic—Fiction")
 
     def test_en_dash_after_digit(self):
-        text, _ = repair_lossy_replacements("Kiyotaka, 1973� illustrator")
-        self.assertEqual(text, "Kiyotaka, 1973– illustrator")
+        text, _ = repair_lossy_replacements("Mirela, 1973� illustrator")
+        self.assertEqual(text, "Mirela, 1973– illustrator")
 
     def test_copyright_before_year(self):
         text, _ = repair_lossy_replacements("translation � 2019 by Yen Press")

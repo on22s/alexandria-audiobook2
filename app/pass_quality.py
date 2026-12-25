@@ -2950,7 +2950,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             continue
         if char == '”':
             # Bounded recovery for a dropped opening delimiter in prose such as
-            # "she murmured I see…”, keeping her eyes lowered". Only a short,
+            # "she murmured Of course…”, folding the map again". Only a short,
             # same-line phrase immediately following a reporting verb is safe
             # enough to infer; all other stray closers remain visible so the
             # quality gate fails closed.
@@ -11170,12 +11170,12 @@ def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_AT
                 else NAME_ATTESTATION_UNATTESTED)
     if capitalized >= min_attestations and capitalized > lowercase * 2:
         return NAME_ATTESTATION_ATTESTED
-    # A full name the book writes once - "Ian Fairytale" at his introduction,
-    # "Ian" on every later page - is that character, not an invention (#622:
-    # IAN FAIRYTALE was rejected while IAN passed). The full form must be in
+    # A full name the book writes once - "Orrin Talvert" at his introduction,
+    # "Orrin" on every later page - is that character, not an invention (#622:
+    # ORRIN TALVERT was rejected while ORRIN passed). The full form must be in
     # the text and the first personal component must clear the gate on its own;
     # a shared title or role cannot supply that evidence. An invented
-    # pairing of a real first name (IAN HUMPHREY) or a common word (FUTURE ME)
+    # pairing of a real first name (ORRIN MARLOW) or a common word (FUTURE ME)
     # still fails.
     words = name.split()
     if len(words) > 1 and capitalized >= 1:

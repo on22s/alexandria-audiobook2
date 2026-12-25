@@ -3773,8 +3773,8 @@
     },
     {
       "artifact": "crowd_group_rule_chapter.json",
-      "bytes": 13715,
-      "sha256": "753dd5c8cca2c6a130de82b62cf12a33f1026ebc54e5741d1a11d109b6c72f4f",
+      "bytes": 12980,
+      "sha256": "21f17fa07f69ec5f3aad8b5a230c9ddcc8c5488c7baf7c59ae947027eac0a222",
       "completeness": "unknown",
       "stored_summary_problems": [],
       "arms_that_generated_nothing": {},

@@ -176,8 +176,8 @@ Loading source  : /path/to/book.epub
 
 The proper-noun line is a quick sanity check that the script identified the
 right character names from the source. It scans Title-cased words that appear
-multiple times mid-sentence — character names, place names, story-specific
-terms like `Grotesqueries` or `Spirit Sight`. The alignment uses these to
+multiple times mid-sentence. These are character names, place names, story-specific
+terms like `Lanternfolk` or `Salt Walkers`. The alignment uses these to
 relax the boundary acceptance bar when an ASR-mangled chunk word (`coodo`,
 `youth`, `caia`) sits next to one of these names in the source. If the sample
 looks wrong (missing main characters, full of common words), the alignment
@@ -208,7 +208,7 @@ You'll see output like:
 ```
 🔍 Searching for initial alignment anchor...
   ✓ JSONL entry 3 anchors at source word 287 (62.1% match)
-  Source preview: "It was a warm Saturday morning when Sakuta..."
+  Source preview: "The last tram had left the depot when Mirta..."
 
   ⚠ 3 JSONL entries before the anchor have no matching source text
      (likely audio intro/credits not present in the text)
@@ -228,7 +228,7 @@ app/env/bin/python alexandria_compare.py \
 # Or search for a distinctive opening phrase
 app/env/bin/python alexandria_compare.py \
   --jsonl metadata.jsonl --source book.txt \
-  --source-start-text "It was a warm Saturday morning"
+  --source-start-text "The last tram had left the depot"
 
 # Or disable auto-anchor entirely and start at word 0
 app/env/bin/python alexandria_compare.py \
