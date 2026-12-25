@@ -453,6 +453,86 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                 self.assertEqual([("quote_region_misclassified", 1)], _codes(bad_rep))
                 self.assertTrue(pq.validate_segment_quality(source, truth, quote_analysis=qa)["passed"])
 
+    def test_printed_label_kept_as_a_narrator_row_still_passes(self):
+        # The analysis takes `Mara:` out of its regions. The same name further on must not move the matcher there.
+        for source, first, second in (
+            ("Mara: “Wait here.”\n\nTomas: “No.”\n\nMara smiled at Tomas.", "Mara:", "Tomas:"),
+            ('Mara: "Wait here."\n\nTomas: "No."\n\nMara smiled at Tomas.', "Mara:", "Tomas:"),
+            ("Mara「Wait here.」\n\nTomas「No.」\n\nMara smiled at Tomas.", "Mara", "Tomas"),
+        ):
+            truth = _rows(("NARRATOR", first), ("SPOKEN", "Wait here."), ("NARRATOR", second), ("SPOKEN", "No."),
+                          ("NARRATOR", "Mara smiled at Tomas."))
+            for unclosed, params in (("", _llm_params()), ("\n\n“Still talking.", _auto_params())):
+                rows = truth + (_rows(("SPOKEN", "Still talking.")) if unclosed else [])
+                with self.subTest(source=source, unclosed=unclosed):
+                    report = tp.validate_segment_for_params(source + unclosed, rows, params)
+                    self.assertTrue(report["passed"], report["findings"])
+                    for index, role in ((1, "NARRATOR"), (4, "SPOKEN")):
+                        wrong = [dict(row) for row in rows]
+                        wrong[index]["type"] = role
+                        report = tp.validate_segment_for_params(source + unclosed, wrong, params)
+                        self.assertEqual([("quote_region_misclassified", index + 1)], _codes(report))
+
+    def test_label_row_needs_its_words_in_the_narration_as_before(self):
+        source = "Mara: “Wait here.”\n\nThe rain fell."
+        rows = _rows(("NARRATOR", "Mara:"), ("SPOKEN", "Wait here."), ("NARRATOR", "The rain fell."))
+        self.assertEqual([("crosses_quote_boundary", 1)], _codes(pq.validate_segment_quality(source, rows)))
+
+    def test_carried_guillemets_in_either_direction_still_check_the_first_speech(self):
+        rows = _rows(("SPOKEN", "Nein."), ("NARRATOR", "Arthur nickte."), ("SPOKEN", "Nein."),
+                     ("NARRATOR", "Arthur nickte."), ("NARRATOR", "Sie wartete lange."))
+        for opener, closer in (("«", "»"), ("»", "«")):
+            with self.subTest(opener=opener):
+                source = f"Nein.{closer} Arthur nickte. {closer}Nein.{opener} Arthur nickte.\n\nSie wartete lange."
+                analysis = next(pq.iter_chunk_quote_analyses(
+                    [source], auto_quote_roles=False, initial_depth=1, initial_outer_opener=opener, unverified_parent=True))
+                self.assertTrue(pq.validate_segment_quality(source, rows, quote_analysis=analysis)["passed"])
+                wrong = [dict(rows[0], type="NARRATOR"), *rows[1:]]
+                report = pq.validate_segment_quality(source, wrong, quote_analysis=analysis)
+                self.assertEqual([("quote_region_misclassified", 1)], _codes(report))
+
+    def test_plain_single_quote_precedes_the_same_words_in_nested_speech(self):
+        # Only the second speech gets its own region. The first still has
+        # a position in the narration before the tag.
+        source = "‘Wait here,’ she said. ‘Wait here, he said “no”,’ he said."
+        rows = _rows(("SPOKEN", "Wait here,"), ("NARRATOR", "she said."),
+                     ("SPOKEN", "Wait here, he said “no”,"), ("NARRATOR", "he said."))
+        report = pq.validate_segment_quality(source, rows)
+        self.assertTrue(report["passed"], report["findings"])
+
+    def test_complete_single_quote_glued_to_a_dash_keeps_the_previous_tag(self):
+        # Check the roles of just the tag and the next speech. The dash
+        # joins the last word to the next one in the region's word index.
+        # A complete single quote still counts, without reassigning the
+        # tag to the earlier "He said" inside the nested speech.
+        source = "‘He said “go”,’ he said. ‘Wait here!’—she smiled."
+        rows = _rows(("NARRATOR", "he said."), ("SPOKEN", "Wait here!"))
+        self.assertEqual(([], "ran"), pq._quote_region_findings(source, rows))
+        partial = [rows[0], dict(rows[1], text="Wait")]
+        findings, _ = pq._quote_region_findings(source, partial)
+        self.assertIn(("quote_region_misclassified", 2), [(f["code"], f["entry_number"]) for f in findings])
+
+    def test_crossing_row_advances_even_when_its_words_also_match_a_later_speech(self):
+        source = "“Go now.” He ran. Go now. “Go now. He ran.”"
+        rows = _rows(("SPOKEN", "Go now. He ran."), ("SPOKEN", "Go now."), ("SPOKEN", "Go now. He ran."))
+        report = pq.validate_segment_quality(source, rows)
+        self.assertEqual([("quote_region_misclassified", 1), ("quote_region_misclassified", 2)], _codes(report))
+
+    def test_each_row_takes_the_nearest_copy_of_its_words(self):
+        def codes(source, rows, **options):
+            return [(f["code"], f["entry_number"]) for f in pq._quote_region_findings(source, rows, **options)[0]]
+
+        # `Go.` is joined to `Wait!` first and stands alone later. The first copy is the row's own.
+        self.assertEqual([], codes("“Wait!Go. Stay. Go.” Clara said.", _rows(
+            ("SPOKEN", "Wait!"), ("SPOKEN", "Go."), ("SPOKEN", "Stay."), ("SPOKEN", "Go."), ("NARRATOR", "Clara said."))))
+        # A SYSTEM row uses up its words, so the narration after it can't pass as that speech.
+        self.assertEqual([("quote_region_misclassified", 2)], codes("“Level up.” Level up.", _rows(
+            ("SYSTEM", "Level up."), ("SPOKEN", "Level up.")), model_system=True))
+        # So does a row that crosses a boundary.
+        self.assertEqual([("crosses_quote_boundary", 1), ("quote_region_misclassified", 2)], codes(
+            "“Go now.” He ran. Go now. “Stop.”",
+            _rows(("SPOKEN", "Go now. He ran."), ("SPOKEN", "Go now."), ("SPOKEN", "Stop."))))
+
 
 if __name__ == "__main__":
     unittest.main()

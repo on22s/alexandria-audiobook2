@@ -6963,7 +6963,22 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     alignment exists, Phase 2 aligns entries by earliest monotonic text position
     across both roles to pinpoint the misclassified or boundary-crossing rows.
     """
+    letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
+    placed_regions = []
+    for idx, region in enumerate(source_regions):
+        if region.get("source_label"):
+            # The analysis removes printed names from the text. Keep their
+            # positions so a label row cannot consume a later mention.
+            placed_regions.append(({"type": "LABEL", "text": region["source_label"]}, False))
+        placed_regions.append((region, idx in letter_indices))
+    source_regions = [region for region, _is_letter in placed_regions]
+    letter_indices = {idx for idx, (_region, is_letter) in enumerate(placed_regions) if is_letter}
     raw_texts = [" ".join(str(region.get("text") or "").split()) for region in source_regions]
+    label_runs = [
+        run for idx, region in enumerate(source_regions)
+        if region.get("type") == "LABEL"
+        and (run := _build_region_run((idx,), raw_texts)) is not None
+    ]
     spoken_runs = [
         run for idx, region in enumerate(source_regions)
         if region.get("type") == "SPOKEN"
@@ -6975,7 +6990,6 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
         and (run := _build_region_run((idx,), raw_texts)) is not None
     ]
     if letter_ranges:
-        letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
         narrator_runs = []
         group = []
         for idx, region in enumerate(source_regions):
@@ -7002,7 +7016,14 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
                 if alt is not None and (found is None or alt[1] < found[1]):
                     found = alt
             return found
-        return _find_earliest_match_in_runs(narrator_runs, item.needle, item.part, cur)
+        found = _find_earliest_match_in_runs(narrator_runs, item.needle, item.part, cur)
+        if label_runs:
+            label = _find_earliest_match_in_runs(label_runs, item.needle, item.part, cur)
+            # Preserve the existing requirement for a label read as narration.
+            if (label is not None and (found is None or label[1] < found[1])
+                    and _region_contains_entry(narrator_outside, item.text)):
+                return label
+        return found
 
     def advance_exempt(item, cur):
         if not item.needle or all_run is None:
@@ -7040,7 +7061,18 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
         exp_span = find_expected(item, cur)
         other_runs = outside_runs if item.is_spoken else spoken_runs
         oth_span = _find_earliest_match_in_runs(other_runs, item.needle, item.part, cur)
-        if exp_span is not None and (oth_span is None or exp_span[1] <= oth_span[1]):
+        any_span = _find_earliest_run_match(all_run, item.needle, item.part, cur) if all_run is not None else None
+        # A row that lost a quoted pause can also occur intact later. Report
+        # the earlier crossing and leave the later copy for its own row.
+        if any_span is not None and all(
+                span is None or any_span[1] < span[1] for span in (exp_span, oth_span)) and (exp_span or oth_span):
+            role_findings[item.number] = {
+                "code": "quote_region_misclassified",
+                "entry_number": item.number,
+                "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes.",
+            }
+            cur = any_span[1]
+        elif exp_span is not None and (oth_span is None or exp_span[1] <= oth_span[1]):
             cur = exp_span[1]
         elif oth_span is not None:
             role_findings[item.number] = {
@@ -7052,10 +7084,8 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
         elif item.is_unadopted_single:
             continue
         else:
-            if all_run is not None:
-                any_span = _find_earliest_run_match(all_run, item.needle, item.part, cur)
-                if any_span is not None:
-                    cur = any_span[1]
+            if any_span is not None:
+                cur = any_span[1]
             expected = inside if item.is_spoken else narrator_outside
             other = outside if item.is_spoken else inside
             if not _region_contains_entry(expected, item.text) and _region_contains_entry(other, item.text):
