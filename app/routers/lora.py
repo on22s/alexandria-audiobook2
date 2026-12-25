@@ -16,6 +16,7 @@ import uuid
 from urllib.parse import quote
 from typing import Optional
 import zipfile
+import zlib
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -93,8 +94,31 @@ def _require_cli_publication_recovered(models_dir, ignore_checkpoint_journal=Non
                             f"CLI adapter publication recovery is required: run {command}")
 
 
+def _run_lora_catalog_read(operation):
+    try:
+        return operation()
+    except (OSError, RecursionError) as error:
+        raise ValueError("Adapter catalog could not be read") from error
+
+
+def _read_lora_catalog_http(operation):
+    try:
+        return _run_lora_catalog_read(operation)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 def _get_lora_models_manifest_locked(models_dir, manifest_path):
-    return get_resolved_adapter_manifest_rows_locked(models_dir, _load_manifest(manifest_path))
+    return _read_lora_catalog_http(
+        lambda: get_resolved_adapter_manifest_rows_locked(models_dir, _load_manifest(manifest_path))
+    )
+
+
+def _resolve_adapter_language_safe(adapter_dir, entry):
+    try:
+        return resolve_adapter_language(adapter_dir, entry)
+    except RecursionError:
+        return resolve_adapter_language(os.devnull, entry)
 
 
 def _require_adapter_identity_read_recovered(models_dir):
@@ -113,7 +137,7 @@ def _get_user_adapter_path_locked(models_dir, adapter_id):
         _require_cli_publication_recovered(models_dir)
     path = _safe_subpath(models_dir, adapter_id)
     try:
-        path = get_resolved_adapter_path_locked(path)
+        path = _run_lora_catalog_read(lambda: get_resolved_adapter_path_locked(path))
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return _safe_subpath(models_dir, os.path.basename(path))
@@ -130,7 +154,7 @@ def get_lora_adapter_location_locked(adapter_id, is_builtin, models_dir=None):
 
 def _get_lora_serving_entry(adapter_id):
     builtin = _load_builtin_lora_manifest()
-    entry = next((row for row in builtin if row['id'] == adapter_id), None)
+    entry = next((row for row in builtin if row.get('id') == adapter_id), None)
     if entry:
         return entry, get_lora_adapter_location_locked(adapter_id, True)[0]
     with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
@@ -138,7 +162,7 @@ def _get_lora_serving_entry(adapter_id):
         path, _ = get_lora_adapter_location_locked(adapter_id, False)
         current_id = os.path.basename(path)
         entry = next((row for row in _get_lora_models_manifest_locked(LORA_MODELS_DIR, LORA_MODELS_MANIFEST)
-                      if row['id'] == current_id), None)
+                      if row.get('id') == current_id), None)
         if not entry:
             raise HTTPException(status_code=404, detail='Adapter not found')
         if not os.path.isdir(path):
@@ -260,16 +284,23 @@ def _prune_promotion_backups(adapter_dir: str, keep_backup_id: str) -> list[str]
 
 def _get_lora_backup_status(models_dir: str, manifest_path: str) -> dict:
     backups = []
-    for entry in get_adapter_manifest_rows(models_dir, manifest_path, _load_manifest):
-        promotion = entry.get("promotion") or {}
-        backup_id = promotion.get("backup_id")
-        if not backup_id:
+    for entry in _read_lora_catalog_http(
+        lambda: get_adapter_manifest_rows(models_dir, manifest_path, _load_manifest)
+    ):
+        adapter_id = entry.get("id")
+        if not isinstance(adapter_id, str) or not adapter_id:
             continue
-        adapter_dir = _safe_subpath(models_dir, entry.get("id", ""))
+        promotion = entry.get("promotion")
+        if not isinstance(promotion, dict):
+            continue
+        backup_id = promotion.get("backup_id")
+        if not isinstance(backup_id, str) or not backup_id:
+            continue
+        adapter_dir = _safe_subpath(models_dir, adapter_id)
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if os.path.isdir(backup_dir):
             backups.append({
-                "adapter_id": entry["id"], "backup_id": backup_id,
+                "adapter_id": adapter_id, "backup_id": backup_id,
                 "size_bytes": _get_directory_size(backup_dir),
                 "created_at": promotion.get("promoted_at"),
                 "active": promotion.get("status") == "promoted",
@@ -294,9 +325,11 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
             raise HTTPException(status_code=409, detail="Checkpoint recovery is required first")
         manifest = _get_lora_models_manifest_locked(models_dir, manifest_path)
         entry = next((item for item in manifest if item.get("id") == adapter_id), None)
-        promotion = (entry or {}).get("promotion") or {}
+        promotion = entry.get("promotion") if isinstance(entry, dict) else None
+        if not isinstance(promotion, dict):
+            promotion = {}
         backup_id = promotion.get("backup_id")
-        if not backup_id:
+        if not isinstance(backup_id, str) or not backup_id:
             raise HTTPException(status_code=404, detail="Rollback backup not found")
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if not os.path.isdir(backup_dir):
@@ -309,9 +342,11 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
 
 def _load_comparison_evaluation(path: str) -> dict:
     try:
+        if os.path.exists(path) and not os.path.isfile(path):
+            raise OSError("Evaluation file is not a regular file")
         with open(path, encoding="utf-8") as handle:
             result = json.load(handle)
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise HTTPException(status_code=409, detail="Evaluation evidence is unavailable") from error
     if not isinstance(result, dict) or not isinstance(result.get("probes"), list):
         raise HTTPException(status_code=409, detail="Evaluation evidence is incomplete")
@@ -333,6 +368,8 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
     evaluation_path = os.path.join(adapter_dir, "evaluation.json")
     from review_startup import record_failure
     try:
+        if os.path.exists(evaluation_path) and not os.path.isfile(evaluation_path):
+            raise OSError("Evaluation file is not a regular file")
         with open(evaluation_path, encoding="utf-8") as handle:
             stored_evaluation = json.load(handle)
         if isinstance(stored_evaluation, dict):
@@ -347,7 +384,7 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
                            expected_type='dict', actual_type=type(stored_evaluation).__name__, rate_limit_seconds=300)
     except FileNotFoundError:
         pass
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         record_failure('candidate_evaluation_load_failed', error, task='lora', resource=evaluation_path,
                        rate_limit_seconds=300)
     recommendation = recommendation if isinstance(recommendation, dict) else {}
@@ -357,7 +394,7 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
         serving_identity = get_engine_lora_serving_identity(
             getattr(project_manager, "engine", None), settings)
     settings = get_voice_speech_plan(
-        {"tts": settings}, resolve_adapter_language(adapter_dir, entry))["synthesis_settings"]
+        {"tts": settings}, _resolve_adapter_language_safe(adapter_dir, entry))["synthesis_settings"]
     stored_evaluation = stored_evaluation if isinstance(stored_evaluation, dict) else {}
     serving_error = get_evaluation_serving_identity_error(
         stored_evaluation, serving_identity)
@@ -412,12 +449,12 @@ def _get_candidate_summary(entry: dict, adapter_dir: str, synthesis_settings=Non
 def _get_probe_comparison(result: dict, checkpoint_dir: str, url_prefix: str) -> dict:
     probes = {}
     for probe in result["probes"]:
-        probe_id = probe.get("id")
-        audio_file = probe.get("audio_file", "")
-        if not probe_id or probe_id in probes:
+        probe_id = probe.get("id") if isinstance(probe, dict) else None
+        audio_file = probe.get("audio_file", "") if isinstance(probe, dict) else ""
+        if not isinstance(probe_id, str) or not probe_id or probe_id in probes:
             raise HTTPException(status_code=409, detail="Evaluation probe identities are invalid")
-        audio_path = _safe_subpath(checkpoint_dir, audio_file)
-        if not audio_file or not os.path.isfile(audio_path):
+        audio_path = _safe_subpath(checkpoint_dir, audio_file) if isinstance(audio_file, str) and audio_file else ""
+        if not audio_path or not os.path.isfile(audio_path):
             raise HTTPException(status_code=409, detail=f"Evaluation audio is missing: {probe_id}")
         probes[probe_id] = {
             "id": probe_id,
@@ -452,10 +489,12 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
                   if item.get("id") == adapter_id), None)
     if not entry:
         raise HTTPException(status_code=404, detail="Adapter not found")
-    candidate_id = (entry.get("evaluation") or {}).get("recommended_candidate")
+    evaluation = entry.get("evaluation")
+    evaluation = evaluation if isinstance(evaluation, dict) else {}
+    candidate_id = evaluation.get("recommended_candidate")
     retained = entry.get("evaluation_candidates") or []
     _validate_retained_candidates(retained)
-    if (not candidate_id or candidate_id == "production"
+    if (not isinstance(candidate_id, str) or not candidate_id or candidate_id == "production"
             or not any(item.get("id") == candidate_id for item in retained)):
         raise HTTPException(status_code=409, detail="No retained candidate is available to compare")
     _validate_candidate_name(candidate_id)
@@ -466,7 +505,7 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
         os.path.join(candidate_dir, "evaluation.json"))
     base_config = load_app_config(CONFIG_PATH)
     synthesis_settings = get_voice_speech_plan(
-        base_config, resolve_adapter_language(adapter_dir, entry))["synthesis_settings"]
+        base_config, _resolve_adapter_language_safe(adapter_dir, entry))["synthesis_settings"]
     for result, checkpoint_dir in ((production_result, adapter_dir),
                                    (candidate_result, candidate_dir)):
         try:
@@ -497,7 +536,9 @@ def _load_candidate_comparison_full_locked(adapter_id: str, models_dir: str,
     if (production_result["evidence"]["evaluation_spec_sha256"] !=
             candidate_result["evidence"]["evaluation_spec_sha256"]):
         raise HTTPException(status_code=409, detail="Production and candidate evaluation specifications do not match")
-    recommendation = production_result.get("candidate_recommendation") or {}
+    recommendation = production_result.get("candidate_recommendation")
+    if not isinstance(recommendation, dict):
+        recommendation = {}
     # The app's engine keeps the app's language; the evaluation used the voice's own.
     serving_identity = _get_promotion_serving_identity(
         get_tts_model_settings(base_config), promotion_observation)
@@ -526,15 +567,19 @@ def _get_lora_candidate_comparison(adapter_id: str, models_dir: str,
 def _get_checkpoint_swap_journal(adapter_dir: str) -> dict | None:
     path = os.path.join(adapter_dir, CHECKPOINT_SWAP_JOURNAL)
     try:
+        if os.path.islink(path) or (os.path.exists(path) and not os.path.isfile(path)):
+            return {"operation": "unknown"}
         with open(path, encoding="utf-8") as handle:
             journal = json.load(handle)
-        return journal if isinstance(journal, dict) and journal else {"operation": "unknown"}
+        if not isinstance(journal, dict) or not isinstance(journal.get("operation"), str) or not journal["operation"]:
+            return {"operation": "unknown"}
+        return journal
     except FileNotFoundError:
         native_journal = get_adapter_checkpoint_journal(adapter_dir)
         if os.path.lexists(native_journal):
             return {"operation": "checkpoint_generation", "native_generation": True}
         return None
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {"operation": "unknown"}
 
 
@@ -545,11 +590,13 @@ def list_adapters_needing_recovery(models_dir: str, manifest_path: str) -> list[
     Voice Lab health dashboard and any other caller don't re-derive the check.
     """
     pending = []
-    for entry in get_adapter_manifest_rows(models_dir, manifest_path, _load_manifest):
+    for entry in _read_lora_catalog_http(
+        lambda: get_adapter_manifest_rows(models_dir, manifest_path, _load_manifest)
+    ):
         if entry.get("builtin"):
             continue
         adapter_id = entry.get("id")
-        if not adapter_id:
+        if not isinstance(adapter_id, str) or not adapter_id:
             continue
         with lock_adapter_naming(models_dir, manifest_path):
             adapter_dir, _ = get_lora_adapter_location_locked(adapter_id, False, models_dir)
@@ -575,10 +622,11 @@ def _recover_checkpoint_swap(adapter_id: str, models_dir: str,
         if not journal:
             raise HTTPException(status_code=409, detail="No checkpoint recovery is pending")
         relative_recovery = journal.get("recovery_dir", "")
-        recovery_dir = _safe_subpath(adapter_dir, relative_recovery)
         previous_entry = journal.get("manifest_entry")
-        if not isinstance(previous_entry, dict) or previous_entry.get("id") != adapter_id:
+        if (not isinstance(relative_recovery, str) or not relative_recovery
+                or not isinstance(previous_entry, dict) or previous_entry.get("id") != adapter_id):
             raise HTTPException(status_code=409, detail="Checkpoint recovery journal is invalid")
+        recovery_dir = _safe_subpath(adapter_dir, relative_recovery)
         manifest = _get_lora_models_manifest_locked(models_dir, manifest_path)
         entry_index = next((index for index, item in enumerate(manifest)
                             if item.get("id") == adapter_id), None)
@@ -645,11 +693,13 @@ def _promote_lora_candidate(adapter_id: str, models_dir: str,
         entry = next((item for item in manifest if item.get("id") == adapter_id), None)
         if not entry:
             raise HTTPException(status_code=404, detail="Adapter not found")
-        recommended = (entry.get("evaluation") or {}).get("recommended_candidate")
+        evaluation = entry.get("evaluation")
+        evaluation = evaluation if isinstance(evaluation, dict) else {}
+        recommended = evaluation.get("recommended_candidate")
         if expected_candidate_id is not None and recommended != expected_candidate_id:
             raise HTTPException(status_code=409,
                                 detail="The recommended candidate changed; refresh and confirm it again")
-        if not recommended or recommended == "production":
+        if not isinstance(recommended, str) or not recommended or recommended == "production":
             raise HTTPException(status_code=409, detail="No retained candidate is recommended")
         _validate_candidate_name(recommended)
         retained = entry.get("evaluation_candidates") or []
@@ -701,11 +751,12 @@ def _rollback_lora_promotion(adapter_id: str, models_dir: str,
         _require_cli_publication_recovered(models_dir)
         manifest = _get_lora_models_manifest_locked(models_dir, manifest_path)
         entry = next((item for item in manifest if item.get("id") == adapter_id), None)
-        promotion = (entry or {}).get("promotion") or {}
-        if promotion.get("status") != "promoted":
+        promotion = entry.get("promotion") if isinstance(entry, dict) else None
+        backup_id = promotion.get("backup_id") if isinstance(promotion, dict) else None
+        if (not isinstance(promotion, dict) or promotion.get("status") != "promoted"
+                or not isinstance(backup_id, str) or not backup_id):
             raise HTTPException(status_code=409, detail="No promotion is available to roll back")
-        backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"),
-                                   promotion.get("backup_id", ""))
+        backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if _get_checkpoint_swap_journal(adapter_dir):
             raise HTTPException(status_code=409, detail="Checkpoint recovery is required first")
         if os.path.realpath(manifest_path) != os.path.realpath(os.path.join(models_dir, "manifest.json")):
@@ -728,8 +779,11 @@ def _rollback_lora_promotion(adapter_id: str, models_dir: str,
 def _extract_lora_dataset_archive(archive_path, dataset_dir):
     """Perform potentially multi-gigabyte extraction outside the event loop."""
     os.makedirs(dataset_dir, exist_ok=True)
-    with zipfile.ZipFile(archive_path, "r") as archive:
-        _safe_extractall(archive, dataset_dir)
+    try:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            _safe_extractall(archive, dataset_dir)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, RuntimeError) as error:
+        raise ValueError("Invalid or corrupted ZIP archive") from error
 
 @router.post("/api/lora/upload_dataset")
 async def lora_upload_dataset(file: UploadFile = File(...)):
@@ -751,37 +805,40 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
         await _save_upload_limited(file, tmp_path, 4 * 1024**3)
 
         def _prepare_dataset_upload(dataset_dir):
-            _extract_lora_dataset_archive(tmp_path, dataset_dir)
-            # Check for metadata.jsonl (may be inside a subdirectory)
-            metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
-            if not os.path.exists(metadata_path):
-                # Check one level deep
-                for entry in os.listdir(dataset_dir):
-                    candidate = os.path.join(dataset_dir, entry, "metadata.jsonl")
-                    if os.path.isdir(os.path.join(dataset_dir, entry)) and os.path.exists(candidate):
-                        if not os.path.isfile(candidate):
-                            raise HTTPException(status_code=400, detail="metadata.jsonl must be a regular file")
-                        # Refuse ambiguous archive members before moving any contents.
-                        nested = os.path.join(dataset_dir, entry)
-                        items = os.listdir(nested)
-                        conflicts = [item for item in items
-                                     if os.path.lexists(os.path.join(dataset_dir, item))]
-                        if conflicts:
-                            raise HTTPException(status_code=400, detail=
-                                                "Nested dataset conflicts with root members: " + ", ".join(sorted(conflicts)))
-                        for item in items:
-                            shutil.move(os.path.join(nested, item), os.path.join(dataset_dir, item))
-                        os.rmdir(nested)
-                        metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
-                        break
-
-            if not os.path.isfile(metadata_path):
-                raise HTTPException(status_code=400, detail="ZIP must contain metadata.jsonl as a regular file")
-
-            # Validate all rows before accepting any usable sample. Keep the
-            # submitted metadata verbatim for the standalone training reader.
             try:
-                entries = get_dataset_metadata(metadata_path)
+                _extract_lora_dataset_archive(tmp_path, dataset_dir)
+                # Check for metadata.jsonl (may be inside a subdirectory)
+                metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
+                if not os.path.exists(metadata_path):
+                    # Check one level deep
+                    for entry in os.listdir(dataset_dir):
+                        candidate = os.path.join(dataset_dir, entry, "metadata.jsonl")
+                        if os.path.isdir(os.path.join(dataset_dir, entry)) and os.path.exists(candidate):
+                            if not os.path.isfile(candidate):
+                                raise HTTPException(status_code=400, detail="metadata.jsonl must be a regular file")
+                            # Refuse ambiguous archive members before moving any contents.
+                            nested = os.path.join(dataset_dir, entry)
+                            items = os.listdir(nested)
+                            conflicts = [item for item in items
+                                         if os.path.lexists(os.path.join(dataset_dir, item))]
+                            if conflicts:
+                                raise HTTPException(status_code=400, detail=
+                                                    "Nested dataset conflicts with root members: " + ", ".join(sorted(conflicts)))
+                            for item in items:
+                                shutil.move(os.path.join(nested, item), os.path.join(dataset_dir, item))
+                            os.rmdir(nested)
+                            metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
+                            break
+
+                if not os.path.isfile(metadata_path):
+                    raise HTTPException(status_code=400, detail="ZIP must contain metadata.jsonl as a regular file")
+
+                # Validate all rows before accepting any usable sample. Keep the
+                # submitted metadata verbatim for the standalone training reader.
+                try:
+                    entries = get_dataset_metadata(metadata_path)
+                except (OSError, RecursionError) as error:
+                    raise ValueError("metadata.jsonl could not be read") from error
             except ValueError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             sample_count = len(entries)
@@ -849,7 +906,7 @@ async def lora_list_datasets():
 def get_lora_datasets():
     """Read the complete dataset list in one filesystem worker."""
     datasets = []
-    if not os.path.exists(LORA_DATASETS_DIR):
+    if not os.path.isdir(LORA_DATASETS_DIR):
         return datasets
 
     for name in sorted(os.listdir(LORA_DATASETS_DIR)):
@@ -861,16 +918,19 @@ def get_lora_datasets():
         metadata_path = os.path.join(dataset_dir, "metadata.jsonl")
         sample_count = 0
         try:
-            with open(metadata_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        sample_count += 1
-        except FileNotFoundError:
-            # No metadata yet, or it vanished mid-listing (concurrent delete).
-            pass
+            if os.path.isfile(metadata_path):
+                with open(metadata_path, "r", encoding="utf-8") as f:
+                    count = 0
+                    for line in f:
+                        if line.strip():
+                            count += 1
+                    sample_count = count
+        except (OSError, ValueError):
+            # Missing, vanished mid-listing, non-regular, or unreadable metadata.
+            sample_count = 0
         try:
             language_fields = _get_dataset_language_fields(dataset_dir)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             language_fields = {}  # unreadable metadata; training reports the line
         datasets.append({"dataset_id": name, "sample_count": sample_count, **language_fields})
     return datasets
@@ -888,7 +948,7 @@ def _get_training_language(request: LoraTrainingRequest, dataset_dir: str) -> st
     dataset = request.dataset_id
     try:
         language = resolve_dataset_language(dataset_dir, override=request.language).training_language
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         # The trainer names the broken line; a chosen language does not depend on it.
         language = request.language
     if language is None:
@@ -957,8 +1017,8 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
     try:
         with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
             _require_cli_publication_recovered(LORA_MODELS_DIR)
-            validate_adapter_registration_id_locked(LORA_MODELS_DIR, adapter_id,
-                                                     _load_manifest(LORA_MODELS_MANIFEST))
+            _run_lora_catalog_read(lambda: validate_adapter_registration_id_locked(
+                LORA_MODELS_DIR, adapter_id, _load_manifest(LORA_MODELS_MANIFEST)))
             # Reserve the physical destination before a naming writer can claim it.
             os.mkdir(output_dir)
     except (ValueError, FileExistsError) as error:
@@ -1017,6 +1077,8 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
             try:
                 with open(os.path.join(output_dir, "training_meta.json"), "r", encoding="utf-8") as f:
                     meta = json.load(f)
+                if not isinstance(meta, dict):
+                    raise ValueError("training_meta.json must contain a JSON object")
 
                 with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
                     _require_cli_publication_recovered(LORA_MODELS_DIR)
@@ -1081,34 +1143,37 @@ async def lora_list_models():
 
 def ensure_lora_models():
     """Read adapter metadata and recover review histories in one worker."""
-    try:
-        user_models = get_adapter_manifest_rows(LORA_MODELS_DIR, LORA_MODELS_MANIFEST, _load_manifest)
-        favorites = get_resolved_adapter_ids(LORA_MODELS_DIR, _load_voice_library().get("favorites") or [])
-    except ValueError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-    models = _load_builtin_lora_manifest() + user_models
+    user_models, favorites = _read_lora_catalog_http(lambda: (
+        get_adapter_manifest_rows(LORA_MODELS_DIR, LORA_MODELS_MANIFEST, _load_manifest),
+        get_resolved_adapter_ids(LORA_MODELS_DIR, _load_voice_library().get("favorites") or []),
+    ))
+    raw_models = _load_builtin_lora_manifest() + user_models
+    models = []
     synthesis_settings = get_tts_model_settings(load_app_config(CONFIG_PATH))
     serving_identity = get_engine_lora_serving_identity(
         getattr(project_manager, "engine", None), synthesis_settings)
-    for m in models:
-        m["favorite"] = m.get("id") in favorites
+    for m in raw_models:
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or not m["id"]:
+            continue
+        m["favorite"] = m["id"] in favorites
         is_builtin = m.get("builtin", False)
         is_downloaded = m.get("downloaded", True)  # user-trained are always downloaded
 
         if not is_downloaded:
             m["preview_audio_url"] = None
+            models.append(m)
             continue
 
         if is_builtin:
             adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], True)
-            preview_name = _get_lora_preview_file_name(resolve_adapter_language(adapter_dir, m))
+            preview_name = _get_lora_preview_file_name(_resolve_adapter_language_safe(adapter_dir, m))
             preview_path = os.path.join(adapter_dir, preview_name)
             m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if os.path.exists(preview_path) else None
             m["checkpoint_swap"] = None
         else:
             with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
                 adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], False)
-                voice = resolve_adapter_language(adapter_dir, m)
+                voice = _resolve_adapter_language_safe(adapter_dir, m)
                 m["language"], m["dataset_language"] = voice.training_language, voice.dataset_language
                 preview_name = _get_lora_preview_file_name(voice)
                 preview_path = os.path.join(adapter_dir, preview_name)
@@ -1121,7 +1186,17 @@ def ensure_lora_models():
                     m, adapter_dir, synthesis_settings, serving_identity)
 
             # Human-review tally, kept separate from the automated recommendation.
-            m["review_summary"] = evaluation_reviews.get_review_summary(ensure_lora_review_history(m['id']))
+            try:
+                reviews = ensure_lora_review_history(m['id'])
+                valid_reviews = [
+                    r for r in reviews
+                    if isinstance(r, dict) and (r.get("human") is None or isinstance(r.get("human"), dict))
+                ]
+                m["review_summary"] = evaluation_reviews.get_review_summary(valid_reviews)
+            except (evaluation_reviews.ReviewError, RecursionError) as error:
+                logger.warning("Could not summarize review history for %s: %s", m["id"], type(error).__name__)
+                m["review_summary"] = evaluation_reviews.get_review_summary([])
+        models.append(m)
     return models
 
 
@@ -1274,7 +1349,7 @@ def _get_lora_review_identity_ids_locked(adapter_id):
     except ValueError as error:
         raise evaluation_reviews.ReviewError('Invalid adapter id') from error
     try:
-        return get_adapter_identity_ids_locked(LORA_MODELS_DIR, adapter_id)
+        return _run_lora_catalog_read(lambda: get_adapter_identity_ids_locked(LORA_MODELS_DIR, adapter_id))
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -1283,16 +1358,30 @@ def ensure_lora_review_history(adapter_id):
     with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
         _require_adapter_identity_read_recovered(LORA_MODELS_DIR)
         identities = _get_lora_review_identity_ids_locked(adapter_id)
-        reviews = [review for identity in identities
-                   for review in evaluation_reviews.list_reviews(EVALUATION_REVIEWS_DIR, identity)]
-        return sorted(reviews, key=lambda review: review.get('created_at', ''), reverse=True)[:evaluation_reviews.MAX_REVIEWS]
+        reviews = []
+        for identity in identities:
+            try:
+                loaded = evaluation_reviews.list_reviews(EVALUATION_REVIEWS_DIR, identity)
+            except RecursionError as error:
+                raise evaluation_reviews.ReviewError("Review history could not be read") from error
+            reviews.extend(item for item in loaded if isinstance(item, dict))
+        return sorted(
+            reviews,
+            key=lambda review: review.get('created_at') if isinstance(review.get('created_at'), str) else '',
+            reverse=True,
+        )[:evaluation_reviews.MAX_REVIEWS]
 
 
 def apply_lora_review_cleanup(adapter_id):
     with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
         _require_adapter_identity_read_recovered(LORA_MODELS_DIR)
         identities = _get_lora_review_identity_ids_locked(adapter_id)
-        results = [evaluation_reviews.cleanup(EVALUATION_REVIEWS_DIR, identity) for identity in identities]
+        results = []
+        for identity in identities:
+            try:
+                results.append(evaluation_reviews.cleanup(EVALUATION_REVIEWS_DIR, identity))
+            except RecursionError as error:
+                raise evaluation_reviews.ReviewError("Review history could not be read") from error
         return {key: sum(result[key] for result in results)
                 for key in ('removed_count', 'freed_bytes')}
 
@@ -1453,7 +1542,7 @@ def get_lora_reference_sources(documents, identities):
 async def lora_delete_model(adapter_id: str):
     """Delete a trained LoRA adapter. Built-in adapters cannot be deleted."""
     builtin = _load_builtin_lora_manifest()
-    if any(m["id"] == adapter_id for m in builtin):
+    if any(m.get("id") == adapter_id for m in builtin):
         raise HTTPException(status_code=403, detail="Built-in adapters cannot be deleted")
     claim_id = claim_gpu_task("lora_training")
     try:
@@ -1462,7 +1551,7 @@ async def lora_delete_model(adapter_id: str):
             adapter_dir = _get_user_adapter_path_locked(LORA_MODELS_DIR, adapter_id)
             adapter_id = os.path.basename(adapter_dir)
             manifest = _get_lora_models_manifest_locked(LORA_MODELS_DIR, LORA_MODELS_MANIFEST)
-            entry = next((m for m in manifest if m["id"] == adapter_id), None)
+            entry = next((m for m in manifest if m.get("id") == adapter_id), None)
             if not entry:
                 raise HTTPException(status_code=404, detail="Adapter not found")
             if _get_checkpoint_swap_journal(adapter_dir):
@@ -1474,7 +1563,7 @@ async def lora_delete_model(adapter_id: str):
                                     'Adapter is still referenced; remove its assignments or favorites first: ' + ', '.join(sources))
             project_manager.engine = None
             gc.collect()
-            manifest = [m for m in manifest if m["id"] != adapter_id]
+            manifest = [m for m in manifest if m.get("id") != adapter_id]
             if os.path.isdir(adapter_dir):
                 apply_adapter_deletion_locked(LORA_MODELS_DIR, LORA_MODELS_MANIFEST,
                                               manifest, adapter_id)
@@ -1613,7 +1702,10 @@ def _get_lora_preview_text(adapter_dir, probes):
     """Return a sentence in the voice's own language: a test sentence, else what its sample recording says."""
     if probes is not None:
         return LORA_PREVIEW_TEXT if probes == PROBES_BY_LANGUAGE["english"] else probes[0][1]
-    meta = safe_load_json(os.path.join(adapter_dir, "training_meta.json"), default={})
+    try:
+        meta = safe_load_json(os.path.join(adapter_dir, "training_meta.json"), default={})
+    except RecursionError:
+        meta = {}
     spoken = meta.get("ref_sample_text") if isinstance(meta, dict) else None
     return spoken.strip()[:500] if isinstance(spoken, str) and spoken.strip() else LORA_PREVIEW_TEXT
 
@@ -1629,7 +1721,7 @@ def ensure_lora_preview_audio(adapter_id):
         with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
             adapter_dir, url_prefix = get_lora_adapter_location_locked(adapter_id, False)
 
-    preview_name = _get_lora_preview_file_name(resolve_adapter_language(adapter_dir, entry))
+    preview_name = _get_lora_preview_file_name(_resolve_adapter_language_safe(adapter_dir, entry))
     preview_path = os.path.join(adapter_dir, preview_name)
 
     # Return cached if exists. This check intentionally runs BEFORE the lock -
@@ -1672,7 +1764,7 @@ def ensure_lora_preview_audio(adapter_id):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_preview_": voice_data}
-        voice = resolve_adapter_language(adapter_dir, entry)  # a download brought its files only now
+        voice = _resolve_adapter_language_safe(adapter_dir, entry)  # a download brought its files only now
         preview_name = _get_lora_preview_file_name(voice)
         plan = get_voice_speech_plan(load_app_config(CONFIG_PATH), voice)
         engine = _get_engine_in_language(engine, plan["synthesis_settings"]["language"])

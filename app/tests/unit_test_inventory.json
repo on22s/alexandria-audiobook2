@@ -13537,6 +13537,19 @@
     , "tests.test_lora_candidate_retention.TrainingCandidatePublicationSafetyTests.test_changed_candidate_or_traversal_is_rejected_before_pruning_or_publishing"
     , "tests.test_lora_candidate_retention.TrainingReferenceTranscriptTests.test_finalized_production_and_candidate_metadata_support_real_inference_dispatch"
   ]
+  , "test_lora_corrupt_files": [
+    "tests.test_lora_corrupt_files.LoraComparisonEvaluationCorruptFilesTests.test_http_comparison_and_review_session_reject_corrupt_evaluation_and_manifest_shapes"
+    , "tests.test_lora_corrupt_files.LoraComparisonEvaluationCorruptFilesTests.test_load_comparison_evaluation_rejects_corrupt_files_without_leaking_paths"
+    , "tests.test_lora_corrupt_files.LoraComparisonEvaluationCorruptFilesTests.test_probe_comparison_and_non_dict_candidate_recommendation_handle_corrupt_shapes"
+    , "tests.test_lora_corrupt_files.LoraDatasetsCorruptFilesTests.test_datasets_list_handles_invalid_utf8_partial_utf8_directory_and_deep_json"
+    , "tests.test_lora_corrupt_files.LoraDatasetsCorruptFilesTests.test_datasets_list_returns_empty_when_datasets_root_is_regular_file"
+    , "tests.test_lora_corrupt_files.LoraModelsAndSwapJournalCorruptFilesTests.test_checkpoint_swap_journal_handles_corrupt_inputs_and_preserves_valid_dict"
+    , "tests.test_lora_corrupt_files.LoraModelsAndSwapJournalCorruptFilesTests.test_models_list_handles_corrupt_adapter_files_and_missing_id_rows"
+    , "tests.test_lora_corrupt_files.LoraModelsAndSwapJournalCorruptFilesTests.test_recover_checkpoint_swap_rejects_corrupt_journal_and_non_string_recovery_dir"
+    , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_backups_and_promotion_routes_handle_corrupt_manifest_entries"
+    , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_delete_model_preview_text_and_reviews_handle_corrupt_files"
+    , "tests.test_lora_corrupt_files.LoraSiblingRoutesCorruptFilesTests.test_upload_dataset_rejects_corrupt_zip_and_deep_json_metadata"
+  ]
   , "test_lora_deletion_references": [
     "tests.test_lora_deletion_references.LoraDeletionReferencesTests.test_config_and_library_writers_wait_until_deletion_releases_snapshot"
     , "tests.test_lora_deletion_references.LoraDeletionReferencesTests.test_corrupt_reference_file_refuses_without_mutation"
