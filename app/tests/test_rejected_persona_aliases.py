@@ -14,7 +14,7 @@ import generate_personas as personas
 class RejectedPersonaAliasTests(unittest.TestCase):
     def test_actual_basic_and_advanced_main_save_previews_for_rejected_aliases(self):
         for advanced in (False, True):
-            for labels in (("ANNA", "Anna"), ("ANNA", "Anna!")):
+            for labels, designs in ((("ANNA", "Anna"), 1), (("ANNA", "Anna!"), 2)):  # ANNA and Anna are one person (#3728)
                 with self.subTest(advanced=advanced, labels=labels), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     script = [{"speaker": name, "text": "Hello there, my friend."} for name in labels]
@@ -47,8 +47,9 @@ class RejectedPersonaAliasTests(unittest.TestCase):
                         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                         personas.main()
                     saved = json.loads((root / "voice_config.json").read_text())
-                    self.assertEqual(len(labels), len(previews))
+                    self.assertEqual(designs, len(previews))
                     for name in labels:
-                        self.assertTrue(personas.voice_is_set(saved[name]), saved)
-                        self.assertTrue((root / saved[name]["ref_audio"]).is_file())
+                        card = personas.get_speaking_card(name, saved)
+                        self.assertTrue(personas.voice_is_set(card), saved)
+                        self.assertTrue((root / card["ref_audio"]).is_file())
                     self.assertEqual(script, json.loads((root / "annotated_script.json").read_text()))
