@@ -1,4 +1,4 @@
-from tests.test_support import SyntheticEvaluationEngine
+from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules
 import copy
 import hashlib
 import io
@@ -107,7 +107,7 @@ class FiniteAudioMetricsTests(unittest.TestCase):
                 inference = ModuleType('speechbrain.inference'); inference.__path__ = []
                 speaker = ModuleType('speechbrain.inference.speaker')
                 speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(return_value=SimpleNamespace(eval=Mock())))
-                modules = {'torch': ModuleType('torch'), 'speechbrain': package,
+                modules = {**get_speechbrain_fetching_modules(), 'torch': ModuleType('torch'), 'speechbrain': package,
                            'speechbrain.inference': inference, 'speechbrain.inference.speaker': speaker}
                 argv = ['evaluate_lora.py', '--manifest', str(manifest), '--models-dir', str(root),
                         '--config', str(config), '--device', 'cpu']
@@ -152,7 +152,7 @@ class FiniteAudioMetricsTests(unittest.TestCase):
             inference = ModuleType('speechbrain.inference'); inference.__path__ = []
             speaker = ModuleType('speechbrain.inference.speaker')
             speaker.EncoderClassifier = SimpleNamespace(from_hparams=Mock(return_value=SimpleNamespace(eval=Mock())))
-            modules = {'torch': ModuleType('torch'), 'speechbrain': package,
+            modules = {**get_speechbrain_fetching_modules(), 'torch': ModuleType('torch'), 'speechbrain': package,
                        'speechbrain.inference': inference, 'speechbrain.inference.speaker': speaker}
             argv = ['evaluate_lora.py', '--manifest', str(manifest), '--models-dir', str(root),
                     '--config', str(config), '--device', 'cpu']

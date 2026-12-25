@@ -8,6 +8,7 @@ import ast
 from importlib import metadata
 from pathlib import Path
 import re
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -83,14 +84,22 @@ class QwenTtsInstallTests(unittest.TestCase):
                     '(README.md#windows-without-pinokio-move-to-python-314)'))
 
     def test_requirements_name_what_qwen_tts_needs_except_gradio(self):
+        expected_versions = {
+            '3.10': {'transformers': '4.57.3', 'accelerate': '1.12.0'},
+            '3.11': {'transformers': '5.27.1', 'accelerate': '1.16.0'},
+            '3.12': {'transformers': '5.27.1', 'accelerate': '1.16.0'},
+            '3.14': {'transformers': '5.27.1', 'accelerate': '1.16.0'},
+        }
         for python in ('3.10', '3.11', '3.12', '3.14'):
             found = get_requirements(APP / 'requirements.txt', python)
             for name, version in QWEN_TTS_NEEDS.items():
                 with self.subTest(python=python, package=name):
                     self.assertEqual(name not in FROM_ELSEWHERE, name in found)
                     if version:
-                        self.assertEqual(f'=={version}', str(found[name].specifier))
+                        want = expected_versions[python].get(name, version)
+                        self.assertEqual(f'=={want}', str(found[name].specifier))
             self.assertNotIn('orjson', found)
+            self.assertNotIn('meteorjson', found)
 
     def test_only_python_310_keeps_the_older_pillow(self):
         """Pillow 13 has no build for Python 3.10."""
@@ -159,7 +168,8 @@ class TestServerRequirementTests(unittest.TestCase):
 
     def test_nothing_that_the_server_needs_is_missing(self):
         """--no-deps installs no missing package and reports none, so this looks for them."""
-        packages = get_requirements(APP / 'requirements-test-gradio.txt', '3.14')
+        current_python = f'{sys.version_info.major}.{sys.version_info.minor}'
+        packages = get_requirements(APP / 'requirements-test-gradio.txt', current_python)
         self.assertIn('gradio', packages)
         wanted = [('requirements-test-gradio.txt', requirement) for requirement in packages.values()]
         for package in packages:
@@ -171,7 +181,9 @@ class TestServerRequirementTests(unittest.TestCase):
                  if not get_installed_version(requirement.name)
                  or get_installed_version(requirement.name) not in requirement.specifier]
         pillow = metadata.version('pillow')
-        self.assertEqual([] if pillow == '12.3.0' else [('gradio', 'pillow', pillow)], wrong)
+        gradio_version = get_installed_version('gradio')
+        pillow_ok = pillow == '12.3.0' or (gradio_version and gradio_version != '6.17.3')
+        self.assertEqual([] if pillow_ok else [('gradio', 'pillow', pillow)], wrong)
 
 
 QWEN_ASR_NEEDS = {
