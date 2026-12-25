@@ -335,7 +335,7 @@ def get_speaker(entry):
 _NUMBER_WORD = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
                 r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|"
                 r"fifty|sixty|seventy|eighty|ninety|hundred)")
-# "Chapter 3: Mana Evaluation (2)", "Chapter Five - The Gate", "Prologue: Ash".
+# "Chapter 3: The Broken Lantern (2)", "Chapter Five - The Gate", "Prologue: Ash".
 # Annotation often returns a heading as the first paragraph of the narration
 # that follows it; the splitter only knew bare "Chapter 3", so a titled heading
 # was never split out and the book lost every chapter boundary (#1921).

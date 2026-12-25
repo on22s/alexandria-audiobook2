@@ -103,9 +103,9 @@ class ManifestTest(unittest.TestCase):
 
     def test_summary_is_recomputable_from_the_rows(self):
         record = _record()
-        record.add("open", "a", "L1", "ROXY", "ROXY", True, candidates=["ROXY"])
-        record.add("open", "b", "L2", "ERIS", "ROXY", False, candidates=["ERIS"])
-        record.add("open", "c", "L3", "NINA", "ROXY", False, candidates=["ROXY"])
+        record.add("open", "a", "L1", "VELA", "VELA", True, candidates=["VELA"])
+        record.add("open", "b", "L2", "TEVA", "VELA", False, candidates=["TEVA"])
+        record.add("open", "c", "L3", "NINA", "VELA", False, candidates=["VELA"])
         summary = record.summary()["open"]
         self.assertEqual(3, summary["n"])
         self.assertAlmostEqual(1 / 3, summary["accuracy"])
@@ -115,7 +115,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_prompts_are_hashed_not_stored(self):
         record = _record()
-        record.add("open", "a", "L", "ROXY", "ROXY", True, prompt="x" * 5000)
+        record.add("open", "a", "L", "VELA", "VELA", True, prompt="x" * 5000)
         row = record.rows[0]
         self.assertEqual(64, len(row["prompt_sha256"]))
         self.assertEqual(5000, row["prompt_chars"])
@@ -124,12 +124,12 @@ class ManifestTest(unittest.TestCase):
     def test_raw_responses_are_kept_verbatim(self):
         # The parse outcome is often the story; a summary would hide it.
         record = _record()
-        record.add("open", "a", "L", "ROXY", None, False, raw="I think ROXY?")
-        self.assertEqual("I think ROXY?", record.rows[0]["raw_response"])
+        record.add("open", "a", "L", "VELA", None, False, raw="I think VELA?")
+        self.assertEqual("I think VELA?", record.rows[0]["raw_response"])
 
     def test_the_written_artifact_round_trips(self):
         record = _record()
-        record.add("open", "a", "L", "ROXY", "ROXY", True, candidates=["ROXY"],
+        record.add("open", "a", "L", "VELA", "VELA", True, candidates=["VELA"],
                    provenance="scene")
         with tempfile.TemporaryDirectory() as tmp:
             path = record.write(os.path.join(tmp, "run.json"))
@@ -162,21 +162,21 @@ class ArtifactValidationTest(unittest.TestCase):
 
     def test_duplicate_identities_are_reported(self):
         record = _record_with_env()
-        record.add("a", "id1", "L", "ROXY", "ROXY", True)
-        record.add("a", "id1", "L", "ROXY", "ERIS", False)
+        record.add("a", "id1", "L", "VELA", "VELA", True)
+        record.add("a", "id1", "L", "VELA", "TEVA", False)
         self.assertTrue(any("duplicate" in p for p in record.validate()))
 
     def test_a_clean_record_validates(self):
         record = _record_with_env()
-        record.add("a", "id1", "L", "ROXY", "ROXY", True)
-        record.add("a", "id2", "L2", "ERIS", "ERIS", True)
+        record.add("a", "id1", "L", "VELA", "VELA", True)
+        record.add("a", "id2", "L2", "TEVA", "TEVA", True)
         self.assertEqual([], record.validate())
 
     def test_writing_an_invalid_artifact_is_refused(self):
         from experiments.manifest import EnvironmentCaptureError
         record = _record_with_env()
-        record.add("a", "id1", "L", "ROXY", "ROXY", True)
-        record.add("a", "id1", "L", "ROXY", "ROXY", True)
+        record.add("a", "id1", "L", "VELA", "VELA", True)
+        record.add("a", "id1", "L", "VELA", "VELA", True)
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, "bad.json")
             with self.assertRaises(EnvironmentCaptureError):
@@ -187,7 +187,7 @@ class ArtifactValidationTest(unittest.TestCase):
     def test_a_missing_environment_is_a_problem(self):
         record = _record()
         record.meta["lmstudio"] = {"error": "boom"}
-        record.add("a", "id1", "L", "ROXY", "ROXY", True)
+        record.add("a", "id1", "L", "VELA", "VELA", True)
         self.assertTrue(any("LM Studio" in p for p in record.validate()))
 
 
@@ -247,7 +247,7 @@ class ContractValidationTest(unittest.TestCase):
             decoding={"temperature": 0.0}, environment=dict(self.ENV))
         for arm in arms:
             for gold_id in ids:
-                record.add(arm, gold_id, "L", "ROXY", "ROXY", True)
+                record.add(arm, gold_id, "L", "VELA", "VELA", True)
         return record
 
     def test_a_missing_arm_is_caught(self):
@@ -262,7 +262,7 @@ class ContractValidationTest(unittest.TestCase):
 
     def test_arms_scoring_different_lines_are_caught_without_a_contract(self):
         record = self._record(arms=("a",), ids=("id1", "id2"))
-        record.add("b", "id1", "L", "ROXY", "ROXY", True)
+        record.add("b", "id1", "L", "VELA", "VELA", True)
         self.assertTrue(any("different set" in p for p in record.validate()))
 
     def test_a_complete_run_satisfies_its_contract(self):
@@ -273,7 +273,7 @@ class ContractValidationTest(unittest.TestCase):
     def test_all_empty_predictions_are_not_a_measured_null_result(self):
         record = self._record(arms=(), ids=())
         for arm in ("base", "tuned"):
-            record.add(arm, "id1", "L", "ROXY", None, False,
+            record.add(arm, "id1", "L", "VELA", None, False,
                        raw=None)
         problems = record.validate({"require_any_prediction": True})
         self.assertEqual(2, sum("every prediction is empty" in p
@@ -286,7 +286,7 @@ class ContractValidationTest(unittest.TestCase):
         self.assertEqual(2, sum("no raw response" in p for p in problems))
 
         for row in record.rows:
-            row["raw_response"] = '[{"n":0,"speaker":"ROXY"}]'
+            row["raw_response"] = '[{"n":0,"speaker":"VELA"}]'
         self.assertFalse(any("raw response" in p for p in
                              record.validate({"require_raw_response": True})))
 

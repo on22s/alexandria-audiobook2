@@ -167,7 +167,13 @@ def feature_gap(first, second):
 
 def load_selected_pairs(source, limit):
     """Recover the mechanism experiment's passages and their prose pairs."""
-    doc = json.load(open(source, encoding="utf-8"))
+    from experiments.private_data_guard import is_counts_only_summary
+    with open(source, encoding="utf-8") as handle:
+        doc = json.load(handle)
+    if is_counts_only_summary(doc):
+        raise ValueError(
+            f"source {source} holds counts only without raw rows; pass a local private copy"
+        )
     target_uids = [r["uid"] for r in doc.get("rows", [])
                    if r.get("class") == "nonprose" and r.get("failed")][:limit]
     if len(target_uids) != limit:
@@ -212,11 +218,15 @@ def main():
     ap.add_argument("--limit", type=int, default=8)
     ap.add_argument("--out-dir", default=os.path.join(
         REPO, "ab_test_runtime", "nonprose_replication"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "nonprose_replication.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/nonprose_replication.json")))
     ap.add_argument("--checkpoint", default=None,
                     help="row-level resume file (defaults beside --out)")
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
     if not args.adapters or not args.seeds or args.limit < 1:
         ap.error("at least one adapter, seed, and passage are required")
     if not os.path.isfile(args.config):

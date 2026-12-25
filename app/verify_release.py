@@ -455,6 +455,13 @@ def main(argv=None):
                     [sys.executable, "update_test_inventory.py", "--check"], app_dir,
                 ),
             )
+            run_report_gate(
+                report, "tracked_source_text", lambda: run_report_command(
+                    "Tracked source-text hygiene gate",
+                    [sys.executable, "tools/audit/check_tracked_source_text.py", "--check"],
+                    repo_dir,
+                ),
+            )
         # One owner for the checks formerly repeated by ready.sh and CI.
         # ready.sh marks them skipped after regeneration; an explicit
         # --check-evidence still forces them on every shard.

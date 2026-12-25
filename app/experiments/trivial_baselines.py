@@ -31,6 +31,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path,
+    require_private_file, require_private_json,
+)
 from experiments.scoring import alias_groups, same_speaker
 from experiments.stats import clopper_pearson
 
@@ -49,8 +53,16 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 def scored_rows(book):
     """The same row set the harnesses use: unique lines with a real speaker,
     in reading order."""
-    gold = json.load(open(APP + f"fixtures/attribution_gold_{book}.json"))
-    seg = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json")["segmented"]
+    gold = require_private_json(
+        APP + f"fixtures/attribution_gold_{book}.json",
+        require_list_key="entries", reject_synthetic=True,
+        label=f"{book} attribution gold",
+    )
+    cp_path = require_private_file(
+        M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json",
+        label=f"{book} checkpoint",
+    )
+    seg = load_generation_delta_checkpoint(str(cp_path))["segmented"]
     occ = collections.Counter(norm(e.get("text")) for e in seg)
     want = {norm(g["line"]): g for g in gold["entries"]
             if occ[norm(g["line"])] == 1
@@ -65,8 +77,10 @@ def scored_rows(book):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default=REPO + "/ab_test_runtime/experiments/trivial_baselines.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/trivial_baselines.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     out = {}
     print(f"  {'book':18}{'n':>5}{'majority':>10}{'alternate':>11}"
@@ -108,7 +122,9 @@ def main():
           "Two books\n  with the same score are not the same result if their "
           "floors differ, and\n  the floors here differ by more than 20 points.")
 
-    json.dump(out, open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump(out, handle, indent=1)
     print("\nwrote", args.out)
 
 

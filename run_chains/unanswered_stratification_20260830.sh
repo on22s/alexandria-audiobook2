@@ -6,7 +6,7 @@
 # refusals: 81 are the model emitting its own deliberation where the JSON goes
 # ("We need answer user's request... output ONLY valid JSON array"), 10 are a
 # literal [], 2 are malformed JSON. The 12 that matched a refusal regex were
-# the model QUOTING the novel - "...I cannot call it ideal,". Nothing declines.
+# the model QUOTING the novel instead of answering. Nothing declines.
 # The measured quantity is an UNANSWERED row, which is what the evaluators
 # already print. The question below is unchanged and still worth asking.
 #

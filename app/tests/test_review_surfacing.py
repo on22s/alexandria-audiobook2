@@ -14,7 +14,7 @@ from project import get_speakable_entries, group_into_chunks
 
 class ReviewCharactersReachTheCallerTest(unittest.TestCase):
     ENTRY = {"speaker": "NARRATOR", "instruct": "Calm.",
-             "text": "Eris pouts ⌘"}
+             "text": "Teva pouts ⌘"}
 
     def test_an_unmapped_symbol_is_collected(self):
         review = []

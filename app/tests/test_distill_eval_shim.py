@@ -135,17 +135,17 @@ class DistillEvalShimTest(unittest.TestCase):
 
     def test_shim_drives_attribute_batch_and_freezes_text(self):
         _, attribute_batch = self.deps
-        reply = json.dumps([{"n": 0, "head": "Where", "speaker": "HARUHIRO"},
-                            {"n": 1, "head": "Somewhere", "speaker": "RANTA"}])
+        reply = json.dumps([{"n": 0, "head": "Where", "speaker": "VELLORAN"},
+                            {"n": 1, "head": "Somewhere", "speaker": "TOVIN"}])
         client = self.module.LocalClient(_Model(), _Tok(reply))
         with self.module.merge_validation_into_diagnostics(client) as observe:
             out = attribute_batch(client, "stub", BATCH, self._params(),
-                                  ["HARUHIRO", "RANTA"], neighbor_contexts=[{}, {}],
-                                  source_text="Haruhiro and Ranta spoke. " + " ".join(e["text"] for e in BATCH),
+                                  ["VELLORAN", "TOVIN"], neighbor_contexts=[{}, {}],
+                                  source_text="Velloran and Tovin spoke. " + " ".join(e["text"] for e in BATCH),
                                   attempt_observer=observe)
         self.assertEqual("accepted", client.diagnostics[-1]["outcome"])
 
-        self.assertEqual([o["speaker"] for o in out], ["HARUHIRO", "RANTA"])
+        self.assertEqual([o["speaker"] for o in out], ["VELLORAN", "TOVIN"])
         # The text freeze is the whole reason attribution returns only n/head/
         # speaker; a shim that mangled the response could still round-trip text.
         self.assertEqual([o["text"] for o in out], [e["text"] for e in BATCH])

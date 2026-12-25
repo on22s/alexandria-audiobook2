@@ -1,10 +1,6 @@
 """Does pass 2 lose accuracy because the roster is built as it goes?
 
-An experimental harness that supplied the complete final roster scored 35.6%
-where production scored 29.9%. Production admits characters incrementally, so
-early batches cannot select someone not yet established. That is a hypothesis,
-not a finding - the harness also differed in retry handling and in never
-carrying partial roster state - so this measures it directly.
+An incremental roster can omit speakers who appear later in the book.
 
 Arms, identical frozen segmentation and decoding:
 
@@ -30,6 +26,7 @@ def _safe_name(model):
     a filename silently creates a directory instead of naming the artifact."""
     return model.replace("/", "__")
 from generate_script import LLMGenParams
+from experiments.scoring import alias_groups, same_speaker
 from three_pass_generate import (attribute_batch, build_roster,
                                  attested_new_speakers,
                                  get_deterministic_named_entry)
@@ -57,11 +54,10 @@ cp = load_generation_delta_checkpoint(M + INPUT_RUN + "/" + BOOK + "/result.json
 seg = cp["segmented"]
 final_named = [e for e in (cp.get("named") or []) if e]
 discovered = build_roster(final_named, src)
-AL = [{"RUDEUS", "RUDI"}, {"SYLPHY", "SYLPHIETTE"}]
+AL = alias_groups(gold)
 
 def same(a, b):
-    a, b = (a or "").upper(), (b or "").upper()
-    return a == b or any(a in g and b in g for g in AL)
+    return same_speaker(a, b, AL)
 
 def norm(t): return re.sub(r"\W+", "", t or "").lower()
 want = {norm(g["line"]): g for g in gold["entries"]}
