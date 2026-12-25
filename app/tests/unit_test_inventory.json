@@ -6960,6 +6960,7 @@
   , "test_dropdown_layers": [
     "tests.test_dropdown_layers.DropdownLayerTests.test_advanced_menu_clears_editor_toolbar"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_batch_menu_clears_content_before_and_after_scrolling"
+    , "tests.test_dropdown_layers.DropdownLayerTests.test_dropdown_events_and_scroll_positions_settle_for_every_theme"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_editor_drawer_and_scrim_block_navigation"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_mobile_navigation_uses_nonoverlapping_layout"
     , "tests.test_dropdown_layers.DropdownLayerTests.test_modal_blocks_navigation"
