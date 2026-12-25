@@ -240,10 +240,14 @@ class LLMJsonParserRecursionSafetyTests(unittest.TestCase):
             {"text": "ok"},
             gs.load_reply_json(json.dumps({"text": "ok"}).encode("utf-16")),
         )
-        # Escaped brackets inside UTF-8 bytes strings do not trigger false positives.
+        # Escaped brackets inside UTF-8 and UTF-16 bytes strings do not trigger false positives.
         self.assertEqual(
             bracket_heavy,
             gs.load_reply_json(json.dumps(bracket_heavy).encode("utf-8")),
+        )
+        self.assertEqual(
+            bracket_heavy,
+            gs.load_reply_json(json.dumps(bracket_heavy).encode("utf-16")),
         )
 
         # Large escaped string scans linearly in O(1) extra memory without regex backtracking.
