@@ -14613,6 +14613,15 @@
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_native_route_differences_are_shown_before_exact_confirmation_and_decline_stops"
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_preparation_note_is_rendered_in_the_text_diff_panel"
   ]
+  , "test_micro_interactions": [
+    "tests.test_micro_interactions.AccessibilityPauseAndLoaderCssTests.test_pa_hidden_reduced_motion_forced_colors_mobile_and_loaders"
+    , "tests.test_micro_interactions.AssetWiringAndSyntaxTests.test_assets_contain_zero_external_network_urls_and_valid_js_syntax"
+    , "tests.test_micro_interactions.AssetWiringAndSyntaxTests.test_index_loads_dedicated_css_and_js_in_safe_order"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_all_eight_themes_clear_wcag_contrast_and_light_surface_rules"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_pc98_tokens_stay_within_native_16_colors_and_base_buttons_are_untouched"
+    , "tests.test_micro_interactions.EightThemeContrastAndPc98PurityTests.test_validator_rejects_broken_contrast_and_off_palette_pc98_colors"
+    , "tests.test_micro_interactions.MicroInteractionsNodeBehaviorTests.test_js_runtime_contracts_in_node_vm"
+  ]
   , "test_mixed_pdnc_campaign": [
     "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_actual_run_book_does_not_skip_nonempty_unfinished_json"
     , "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_corrupt_or_incomplete_cache_is_regenerated_with_current_rows"
