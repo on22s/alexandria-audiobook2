@@ -11,6 +11,7 @@ from unittest.mock import patch
 import export_publication
 import export_quality
 from tests import test_project_export_quality as fixtures
+from tests.test_support import HANG_SECONDS
 
 
 class ExportPublicationTests(unittest.TestCase):
@@ -361,7 +362,7 @@ with tempfile.TemporaryDirectory() as root:
 print('owner-aware export completed')
 '''
         result = subprocess.run([sys.executable, '-c', code], capture_output=True,
-            text=True, timeout=20, check=False)
+            text=True, timeout=HANG_SECONDS, check=False)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn('owner-aware export completed', result.stdout)
 

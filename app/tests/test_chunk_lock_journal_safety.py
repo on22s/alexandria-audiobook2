@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from tests.test_support import use_private_cpu_fixture_lock
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
 
 import book_state_transaction as books
 from book_state_transaction import (BookTransactionError, BOOK_STATE_BUSY_DETAIL,
@@ -362,34 +362,61 @@ class InsertRouteStorageFaultTests(unittest.TestCase):
                 self.assertEqual(before, book_artifacts(root))
 
 
+@contextmanager
+def observe_book_wait(module):
+    """Yield an event that is set when module's code starts to wait for the book.
+
+    Before that point the code may hold the GPU mutex for a short check, so a test
+    must not look at the mutex earlier. The app gives up on the book after 0.25 s.
+    A busy computer can need longer to look and release the book, and these tests
+    check the order of the locks, not that limit, so 0.25 s is 180 s here. Code that
+    does not wait at all (0 s) still gives up at once.
+    """
+    reached, real_book = threading.Event(), module.ensure_book_state
+
+    @contextmanager
+    def observed_book(*args, **kwargs):
+        # Set this when the code enters the lock, not when it only asks for one:
+        # it may take the GPU mutex between the two.
+        reached.set()
+        wait = kwargs.get('timeout', 10) * HANG_SECONDS / 0.25
+        with real_book(*args, **{**kwargs, 'timeout': wait}) as state:
+            yield state
+
+    with patch.object(module, 'ensure_book_state', observed_book):
+        yield reached
+
+
 class CancelLockOrderTests(unittest.TestCase):
     """Idle cancel takes the book before the GPU mutex; foreign leases stay owned."""
 
     def test_bounded_edit_cancel_race_resets_the_stale_row(self):
         rows = [{'id': 0, 'uid': 'line-0', 'speaker': 'A', 'text': 'Synthetic sentence.',
                  'status': 'generating'}]
-        with editor_http_fixture(rows) as (root, pm, _states, _client):
+        with editor_http_fixture(rows) as (root, pm, _states, _client), \
+                observe_book_wait(editor) as cancel_reached_book:
             entered, release = threading.Event(), threading.Event()
             def edit():
                 with books.ensure_book_state(str(root)):
                     entered.set()
-                    release.wait(3)
+                    release.wait(HANG_SECONDS)
             holder = threading.Thread(target=edit, daemon=True)
             holder.start()
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(HANG_SECONDS), 'edit never held the book journal')
             result = []
             cancel = threading.Thread(target=lambda: result.append(editor._apply_audio_cancel()),
                                       daemon=True)
             cancel.start()
             try:
-                time.sleep(0.05)
+                self.assertTrue(cancel_reached_book.wait(HANG_SECONDS), 'cancel never reached the book journal')
+                cancel.join(0.1)  # It must still wait; code that doesn't wait ends here.
                 self.assertTrue(cancel.is_alive(), 'cancel finished while the book was held')
                 self.assertFalse(editor._gpu_lock.locked(),
                     'cancel held the GPU mutex while waiting for the book journal')
             finally:
                 release.set()
-            cancel.join(2)
-            holder.join(2)
+            cancel.join(HANG_SECONDS)
+            holder.join(HANG_SECONDS)
             self.assertFalse(cancel.is_alive())
             self.assertFalse(holder.is_alive())
             self.assertEqual({'status': 'not_running', 'reset_chunks': 1}, result[0])
@@ -412,7 +439,7 @@ class CancelLockOrderTests(unittest.TestCase):
             process = subprocess.Popen([sys.executable, '-c', owner, str(root)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
             try:
-                ready = time.monotonic() + 5
+                ready = time.monotonic() + HANG_SECONDS
                 while not (root / 'lease-ready').exists() and time.monotonic() < ready:
                     time.sleep(0.01)
                 self.assertTrue((root / 'lease-ready').exists(), 'foreign lease never started')
@@ -645,7 +672,7 @@ class SavedBookLoadLockOrderTests(unittest.TestCase):
                     allow_insert.set()
                     insert_thread.join(3)
                     if load_thread is not None:
-                        load_thread.join(5)
+                        load_thread.join(HANG_SECONDS)
             self.assertFalse(insert_thread.is_alive())
             self.assertFalse(load_thread.is_alive())
             self.assertEqual(200, results['insert'].status_code, results['insert'].text)
@@ -780,17 +807,18 @@ class FencedSettingsLockOrderTests(unittest.TestCase):
     def test_cache_clear_waits_for_book_without_gpu_mutex(self):
         with editor_http_fixture() as (root, pm, _states, _client):
             token = editor.get_snapshot_digest(books.get_book_operation_identity(str(root)))
-            with patch.object(system, 'project_manager', pm):
+            with patch.object(system, 'project_manager', pm), \
+                    observe_book_wait(system) as clear_reached_book:
                 entered, release = threading.Event(), threading.Event()
 
                 def hold_book():
                     with books.ensure_book_state(str(root)):
                         entered.set()
-                        release.wait(3)
+                        release.wait(HANG_SECONDS)
 
                 holder = threading.Thread(target=hold_book, daemon=True)
                 holder.start()
-                self.assertTrue(entered.wait(2), 'edit never held the book journal')
+                self.assertTrue(entered.wait(HANG_SECONDS), 'edit never held the book journal')
                 result = {}
 
                 def clear():
@@ -799,14 +827,15 @@ class FencedSettingsLockOrderTests(unittest.TestCase):
                 clearer = threading.Thread(target=clear, daemon=True)
                 clearer.start()
                 try:
-                    time.sleep(0.06)
+                    self.assertTrue(clear_reached_book.wait(HANG_SECONDS), 'cache clear never reached the book')
+                    clearer.join(0.1)  # It must still wait; code that doesn't wait ends here.
                     self.assertTrue(clearer.is_alive(), 'cache clear finished while the book was held')
                     self.assertFalse(core._gpu_lock.locked(),
                                      'cache clear held the GPU mutex while waiting for the book')
                 finally:
                     release.set()
-                clearer.join(3)
-                holder.join(3)
+                clearer.join(HANG_SECONDS)
+                holder.join(HANG_SECONDS)
                 self.assertFalse(clearer.is_alive())
                 self.assertFalse(holder.is_alive())
                 self.assertEqual({'status': 'cleared', 'removed_requests': 0,

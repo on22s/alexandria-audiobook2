@@ -19,7 +19,7 @@ from fastapi import BackgroundTasks
 import core
 import archive_utils
 from tests import test_lora_batch_preflight as training_fixtures
-from tests.test_support import use_private_cpu_fixture_lock, write_python_cli_fixture
+from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock, write_python_cli_fixture
 from routers import voicelab
 from voicelab_settings import get_deduped_zip_name, get_profiler_paths, get_voice_lab_script_path
 
@@ -872,7 +872,7 @@ class BatchMetadataFailureTests(unittest.TestCase):
             result = subprocess.run([sys.executable,str(ROOT/'tools/voice_lab/batch_train_lora.py'),
                 '--zips_dir',str(zips),'--datasets_dir',str(datasets),'--models_dir',str(models),
                 '--manifest',str(manifest),'--train_script',str(child),'--python',sys.executable,'--device','cpu'],
-                capture_output=True,text=True,timeout=10)
+                capture_output=True,text=True,timeout=HANG_SECONDS)
             self.assertEqual(1,result.returncode,result.stdout+result.stderr)
             self.assertIn('ERROR: a_bad.zip: metadata.jsonl must be valid UTF-8',result.stdout)
             self.assertNotIn('Traceback',result.stderr)

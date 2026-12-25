@@ -281,9 +281,9 @@ class ReproducibleHarnessTests(unittest.TestCase):
         directory = self.repo / 'app/tests'
         directory.mkdir()
         shutil.copyfile(root / 'alexandria_file_lock.py', self.repo / 'alexandria_file_lock.py')
-        for name in ('api_test_support.py', 'utils.py', 'update_test_inventory.py'):
+        for name in ('api_test_support.py', 'task_ownership.py', 'utils.py', 'update_test_inventory.py'):
             shutil.copyfile(root / 'app' / name, self.repo / 'app' / name)
-        for name in ('__init__.py', 'test_inventory.py', 'test_support.py'):
+        for name in ('__init__.py', 'lock_watch.py', 'test_inventory.py', 'test_support.py'):
             shutil.copyfile(root / 'app/tests' / name, directory / name)
         for name in ('alpha', 'middle', 'zulu'):
             (directory / f'test_{name}.py').write_text(
