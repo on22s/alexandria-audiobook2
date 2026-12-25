@@ -3,7 +3,9 @@ from contextlib import redirect_stderr
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import unittest
@@ -12,6 +14,7 @@ from unittest.mock import patch
 from hypothesis import given, strategies as st
 
 from tests import hypothesis_profile
+from tests.test_support import can_symlink
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -248,20 +251,30 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         self.assertIn('FAILED:', stderr)
 
     def test_unicode_linebreaks_in_row_fields_do_not_split_markdown_table_rows(self):
+        drop_pipe = make_valid_completed_row(
+            self.module, self.output, self.run_dir, 'drop|pipe',
+            source_action={'dropped': 3, 'keep': 1},
+        )
         rows = [
-            {'audio': 'a\x85b.wav', 'status': 'no source match'},
+            drop_pipe,
+            {'audio': 'a\x85b\x1cc\x1dd\x1ee\vf\fg.wav', 'status': 'no source match'},
             {'audio': 'c\u2028d.wav', 'status': 'failed: line\u2029break'},
         ]
         code, report, _stderr = self.run_report(self.make_index(rows))
         self.assertEqual(1, code)
+        for ch in ('\x85', '\x1c', '\x1d', '\x1e', '\v', '\f', '\u2028', '\u2029'):
+            self.assertNotIn(ch, report)
+        self.assertIn(r'drop\|pipe.wav: drop rate 75.0%', report)
         table_rows = [line for line in report.splitlines() if line.startswith('| ')]
-        self.assertEqual(3, len(table_rows))
+        self.assertEqual(4, len(table_rows))
         for line in table_rows:
             self.assertEqual(14, line.replace(r'\|', '').count('|'), line)
 
     def test_invalid_index_headers_raise_value_error(self):
         non_dir = self.output / 'annotation_reports' / 'not_a_dir'
         non_dir.write_text('file', encoding='utf-8')
+        wrong_parent = self.output / 'other_parent' / self.run_dir.name
+        wrong_parent.mkdir(parents=True)
         bad_indexes = [
             None,
             [1, 2],
@@ -278,6 +291,7 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             {'version': 1, 'run_id': self.run_dir.name, 'run_dir': 123, 'rows': []},
             {'version': 1, 'run_id': self.run_dir.name, 'run_dir': str(self.run_dir) + '\x00', 'rows': []},
             {'version': 1, 'run_id': non_dir.name, 'run_dir': str(non_dir), 'rows': []},
+            {'version': 1, 'run_id': wrong_parent.name, 'run_dir': str(wrong_parent), 'rows': []},
         ]
         for bad_index in bad_indexes:
             with self.subTest(bad_index=bad_index):
@@ -339,7 +353,7 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             row['summary_identity'] = self.module.get_file_identity(summary_path)
             return row
 
-        # Bool vs int mismatch in options must be rejected (True == 1 in Python).
+        # Bool vs int mismatch in options must be rejected in both directions (True == 1 in Python).
         bool_opt_doc = json.loads(json.dumps(original_doc))
         bool_opt_doc['identity']['options']['chunk_size'] = True
         row_bool_opt = write_summary_and_rehash(bool_opt_doc)
@@ -347,11 +361,32 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.module.get_annotation_metrics(row_bool_opt)
 
+        int_opt_doc = json.loads(json.dumps(original_doc))
+        int_opt_doc['identity']['options']['chunk_size'] = 1
+        row_int_opt = write_summary_and_rehash(int_opt_doc)
+        row_int_opt['options'] = {**valid['options'], 'chunk_size': True}
+        with self.assertRaises(ValueError):
+            self.module.get_annotation_metrics(row_int_opt)
+
+        # Mismatched row audio_identity must fail even when summary matches the file on disk.
+        restored_row = write_summary_and_rehash(original_doc)
+        with self.assertRaisesRegex(ValueError, 'belong to another pair'):
+            self.module.get_annotation_metrics({**restored_row, 'audio_identity': {'path': 'other', 'sha256': '0' * 64}})
+
+        # Direct non-finite dataset_seconds check must reject even if JSON parser is bypassed.
+        inf_doc = json.loads(json.dumps(original_doc))
+        inf_doc['totals']['dataset_seconds'] = float('inf')
+        with patch.object(self.module, '_load_json_file', return_value=inf_doc):
+            with self.assertRaisesRegex(ValueError, 'invalid dataset duration'):
+                self.module.get_annotation_metrics(restored_row)
+
         bad_summary_payloads = [
             ('list_top', [1, 2]),
             ('int_top', 123),
             ('null_top', None),
             ('str_top', 'x'),
+            ('wrong_phase', {**original_doc, 'phase': 'other'}),
+            ('wrong_counter_scope', {**original_doc, 'counter_scope': 'all_attempts'}),
             ('non_dict_identity', {**original_doc, 'identity': [1]}),
             ('non_dict_audio_id', {**original_doc, 'identity': {**original_doc['identity'], 'audio': 'bad'}}),
             ('non_dict_options', {**original_doc, 'identity': {**original_doc['identity'], 'options': ['bad']}}),
@@ -362,11 +397,13 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             ('non_dict_counters', {**original_doc, 'counters': ['bad']}),
             ('missing_counter_key', {**original_doc, 'counters': {'llm_success': 1}}),
             ('non_dict_histogram', {**original_doc, 'counters': {**original_doc['counters'], 'source_action': [1]}}),
+            ('neg_histogram', {**original_doc, 'counters': {**original_doc['counters'], 'source_action': {'replace': -1}}}),
             ('missing_cursor', {k: v for k, v in original_doc.items() if k != 'source_cursor'}),
             ('list_cursor', {**original_doc, 'source_cursor': [5, 10]}),
             ('int_cursor', {**original_doc, 'source_cursor': 5}),
             ('incomplete_cursor', {**original_doc, 'source_cursor': {'word': 5}}),
             ('bool_cursor', {**original_doc, 'source_cursor': {'word': True, 'total_words': 10}}),
+            ('neg_cursor', {**original_doc, 'source_cursor': {'word': -1, 'total_words': 10}}),
             ('nan_literal', '{"version": 1, "extra": NaN}'),
             ('inf_literal', '{"version": 1, "extra": Infinity}'),
             ('neg_inf_literal', '{"version": 1, "extra": -Infinity}'),
@@ -403,6 +440,17 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
         manifest.write_text('{"volumes": ["book_vol01\\u0000.zip"]}', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'invalid dataset volume manifest'):
             self.module._get_dataset_identity_locked(output_zip)
+        manifest.write_text('{"volumes": ["book_vol01.zip", "book_vol01.zip"]}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'invalid dataset volume manifest'):
+            self.module._get_dataset_identity_locked(output_zip)
+        manifest.write_text('{"volumes": ["book_vol01.zip"]}', encoding='utf-8')
+        with patch.object(self.module, 'get_file_identity', side_effect=[
+            {'path': str(manifest), 'sha256': 'a' * 64},
+            {'path': str(vol), 'sha256': 'b' * 64},
+            {'path': str(manifest), 'sha256': 'c' * 64},
+        ]):
+            with self.assertRaisesRegex(ValueError, 'changed while reading'):
+                self.module._get_dataset_identity_locked(output_zip)
 
     def test_json_depth_boundary_allows_100_and_rejects_101(self):
         self.assertEqual(100, self.module.MAX_JSON_DEPTH)
@@ -570,6 +618,184 @@ class CorpusRunReportSafetyTests(unittest.TestCase):
             '',
         ])
         self.assertEqual(expected, report)
+
+    def test_huge_int_dataset_seconds_fails_without_overflow_error(self):
+        row = make_valid_completed_row(self.module, self.output, self.run_dir, 'hugeint',
+                                       dataset_seconds=10**309)
+        with self.assertRaisesRegex(ValueError, 'invalid dataset duration'):
+            self.module.get_annotation_metrics(row)
+        code, report, stderr = self.run_report(self.make_index([row]))
+        self.assertEqual(1, code)
+        self.assertIn('failed: invalid dataset duration', report)
+        self.assertIn('1 pair(s) failed; 0 completed; 1 attempted.', report)
+        self.assertIn('FAILED:', stderr)
+
+    def test_lone_surrogates_and_nul_status_write_utf8_report_safely(self):
+        valid = make_valid_completed_row(self.module, self.output, self.run_dir, 'sur_ok')
+        rows = [
+            valid,
+            {'audio': '\ud800.wav', 'status': 'no source match'},
+            {'audio': 'ok.wav', 'status': 'failed: bad\ud800status\x00nul'},
+            {'audio': '\ud800.wav', 'status': 'failed: boom'},
+            {'audio': '..', 'status': 'no source match'},
+            {'audio': '   ', 'status': 'no source match'},
+        ]
+        code, report, stderr = self.run_report(self.make_index(rows))
+        self.assertEqual(1, code)
+        self.assertIn('5 pair(s) failed; 1 completed; 3 attempted.', report)
+        self.assertNotIn('\x00', report)
+        self.assertIn(r'\ud800', report)
+        self.assertIn(r'\ud800', stderr)
+        # Ensure real UTF-8 main() path also writes report instead of raising UnicodeEncodeError.
+        attempts = self.output / 'corpus_attempts.json'
+        attempts.write_text(json.dumps(self.make_index(rows), ensure_ascii=True), encoding='utf-8')
+        stderr_main = io.StringIO()
+        argv = ['corpus_run_report.py', '--repo', str(self.output), '--output-dir', str(self.output)]
+        with patch.object(sys, 'argv', argv), redirect_stderr(stderr_main):
+            rc_main = self.module.main()
+        self.assertEqual(1, rc_main)
+        self.assertNotIn('Corpus report failed:', stderr_main.getvalue())
+        self.assertIn('5 pair(s) failed; 1 completed; 3 attempted.',
+                      (self.output / 'aggregated_report.md').read_text(encoding='utf-8'))
+        # Only-unattempted report must exit 1 even with 0 failures.
+        nomatch_rc, _nomatch_report, _nomatch_err = self.run_report(
+            self.make_index([{'audio': 'only.wav', 'status': 'no source match'}]))
+        self.assertEqual(1, nomatch_rc)
+        # Huge non-JSON in-memory integer must not crash stderr formatting on Python 3.10.
+        self.assertIsInstance(self.module._format_failed_target({'audio': 10**5000, 'status': 'failed: x'}), str)
+
+    def test_options_reject_missing_none_and_nested_bool_or_nan(self):
+        valid = make_valid_completed_row(self.module, self.output, self.run_dir, 'opt_edge')
+        summary_path = Path(valid['summary_path'])
+        base_doc = json.loads(summary_path.read_text(encoding='utf-8'))
+
+        def with_doc(doc):
+            summary_path.write_text(json.dumps(doc), encoding='utf-8')
+            row = dict(valid)
+            row['summary_identity'] = self.module.get_file_identity(summary_path)
+            return row
+
+        missing_none_doc = json.loads(json.dumps(base_doc))
+        missing_none_doc['identity']['options'].pop('fallback_model')
+        with self.assertRaisesRegex(ValueError, 'another invocation'):
+            self.module.get_annotation_metrics(with_doc(missing_none_doc))
+
+        nested_bool_doc = json.loads(json.dumps(base_doc))
+        nested_bool_doc['identity']['options']['extra'] = [1]
+        row_nested_bool = with_doc(nested_bool_doc)
+        row_nested_bool['options'] = {**valid['options'], 'extra': [True]}
+        with self.assertRaisesRegex(ValueError, 'another invocation'):
+            self.module.get_annotation_metrics(row_nested_bool)
+
+        row_nested_nan = with_doc(base_doc)
+        row_nested_nan['options'] = {**valid['options'], 'extra': [float('nan')]}
+        with self.assertRaisesRegex(ValueError, 'invalid attempt options'):
+            self.module.get_annotation_metrics(row_nested_nan)
+
+        row_nested_bad_key = with_doc(base_doc)
+        row_nested_bad_key['options'] = {**valid['options'], 'extra': {1: 'v'}}
+        with self.assertRaisesRegex(ValueError, 'invalid attempt options'):
+            self.module.get_annotation_metrics(row_nested_bad_key)
+
+    def test_json_reader_rejects_symlinks_fifos_and_oversize_while_allowing_zero_ino(self):
+        real_json = self.output / 'real.json'
+        real_json.write_text('{"ok": true}', encoding='utf-8')
+
+        # Windows filesystems can report st_ino == 0; never reject it.
+        real_lstat = os.lstat
+        real_fstat = os.fstat
+
+        def zero_ino_stat(info):
+            return os.stat_result((info.st_mode, 0, info.st_dev, info.st_nlink,
+                                   info.st_uid, info.st_gid, info.st_size,
+                                   info.st_atime, info.st_mtime, info.st_ctime))
+
+        with patch.object(os, 'lstat', side_effect=lambda p: zero_ino_stat(real_lstat(p))), \
+                patch.object(os, 'fstat', side_effect=lambda fd: zero_ino_stat(real_fstat(fd))):
+            self.assertEqual({'ok': True}, self.module._load_json_file(real_json))
+
+        # Oversize JSON rejected via fstat/size cap before decoding, and also when growing during read.
+        with patch.object(self.module, 'MAX_JSON_BYTES', 4):
+            with self.assertRaisesRegex(ValueError, 'maximum size'):
+                self.module._load_json_file(real_json)
+
+        small_stat = os.stat_result((stat.S_IFREG | 0o600, 0, 0, 1, 0, 0, 2, 0, 0, 0))
+        with patch.object(self.module, 'MAX_JSON_BYTES', 4), \
+                patch.object(os, 'lstat', return_value=small_stat), \
+                patch.object(os, 'fstat', return_value=small_stat):
+            with self.assertRaisesRegex(ValueError, 'maximum size'):
+                self.module._load_json_file(real_json)
+
+        # Symlinked corpus_attempts.json and .volumes.json (direct locked call) rejected when links are permitted.
+        if can_symlink():
+            attempts = self.output / 'corpus_attempts.json'
+            attempts.symlink_to(real_json)
+            stderr_main = io.StringIO()
+            argv = ['corpus_run_report.py', '--repo', str(self.output), '--output-dir', str(self.output)]
+            with patch.object(sys, 'argv', argv), redirect_stderr(stderr_main):
+                self.assertEqual(1, self.module.main())
+            self.assertIn('regular file', stderr_main.getvalue())
+
+            out_zip = self.output / 'symvol.zip'
+            out_zip.write_bytes(b'zip')
+            manifest = Path(str(out_zip) + '.volumes.json')
+            manifest.symlink_to(self.output / 'missing_target.json')
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                self.module._get_dataset_identity_locked(out_zip)
+
+        # FIFO rejected without blocking across _load_json_file, run_corpus, and symlinked summary_path.
+        if hasattr(os, 'mkfifo'):
+            fifo = self.run_dir / 'pipe.json'
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                self.module._load_json_file(fifo)
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                self.module.run_corpus(self.output, fifo, self.output, 'model.gguf', None)
+            if can_symlink():
+                sym_fifo = self.run_dir / 'sym_pipe.summary.json'
+                sym_fifo.symlink_to(fifo)
+                row = make_valid_completed_row(self.module, self.output, self.run_dir, 'fifo_row')
+                row['summary_path'] = str(sym_fifo)
+                code, report, _stderr = self.run_report(self.make_index([row]))
+                self.assertEqual(1, code)
+                self.assertIn('failed: JSON input must be a regular file', report)
+
+        # Non-regular stat modes (FIFO, symlink, Windows reparse point) rejected portably.
+        for bad_mode in (stat.S_IFIFO | 0o600, stat.S_IFLNK | 0o777):
+            fake_stat = os.stat_result((bad_mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+            with patch.object(os, 'lstat', return_value=fake_stat):
+                with self.assertRaisesRegex(ValueError, 'regular file'):
+                    self.module._load_json_file(real_json)
+        reparse_flag = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
+        reparse_stat = type('ReparseStat', (), {
+            'st_mode': stat.S_IFREG | 0o600,
+            'st_size': 10,
+            'st_file_attributes': reparse_flag,
+        })()
+        with patch.object(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', reparse_flag, create=True), \
+                patch.object(os, 'lstat', return_value=reparse_stat):
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                self.module._load_json_file(real_json)
+
+    def test_json_text_depth_prescan_skips_escaped_strings_and_precedes_loads(self):
+        # Escaped brackets, quotes, and backslashes inside strings do not count as nesting,
+        # and long runs of escaped backslashes stay linear time.
+        for payload in (
+            '{"a":"' + '\\u005b' * 500 + '"}',
+            '{"a":"' + '\\"' * 500 + '"}',
+            '{"a":"' + '\\\\' * 500 + '\\[' * 500 + '"}',
+            '{"a":"' + '\\\\' * 200000 + '"}',
+            '{"a":"\\\\\\""}',
+            make_nested_json(100, 'list'),
+        ):
+            self.assertFalse(self.module._json_text_nesting_exceeds(payload, 100))
+
+        # Deep JSON is rejected before json.loads() allocates containers (Python 3.10/3.14 parity).
+        deep = self.output / 'deep_prescan.json'
+        deep.write_text(make_nested_json(20000, 'list'), encoding='utf-8')
+        with patch.object(self.module.json, 'loads', side_effect=AssertionError('json.loads must not run')):
+            with self.assertRaisesRegex(ValueError, 'maximum depth'):
+                self.module._load_json_file(deep)
 
 
 class CorpusRunReportPropertyTests(unittest.TestCase):

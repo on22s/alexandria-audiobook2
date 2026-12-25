@@ -5,7 +5,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import reprlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,11 +18,73 @@ from alexandria_file_lock import acquire_exclusive_file_lock
 from alexandria_zip_publication import ensure_zip_family_readable
 
 MAX_JSON_DEPTH = 100
+MAX_JSON_BYTES = 16 * 1024 * 1024
 _CELL_LINEBREAKS = str.maketrans({ch: ' ' for ch in '\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029'})
+_JSON_STRUCTURAL_TOKEN = re.compile(r'["\[\]{}]')
+
+
+def _utf8_safe_text(text):
+    """Escape lone surrogates so UTF-8 reports and stderr writes never fail."""
+    try:
+        text.encode('utf-8')
+        return text
+    except UnicodeEncodeError:
+        return text.encode('utf-8', errors='backslashreplace').decode('utf-8')
 
 
 def _is_nonempty_path_str(value):
-    return isinstance(value, str) and bool(value) and '\x00' not in value
+    if not isinstance(value, str) or not value or '\x00' in value:
+        return False
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _has_invalid_option_value(value):
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, float):
+            if not math.isfinite(current):
+                return True
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if not isinstance(key, str):
+                    return True
+                stack.append(item)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return False
+
+
+def _options_equal(actual, expected):
+    stack = [(actual, expected)]
+    while stack:
+        left, right = stack.pop()
+        if isinstance(left, bool) != isinstance(right, bool):
+            return False
+        if isinstance(left, dict) and isinstance(right, dict):
+            if left.keys() != right.keys():
+                return False
+            stack.extend((left[key], right[key]) for key in left)
+        elif isinstance(left, list) and isinstance(right, list):
+            if len(left) != len(right):
+                return False
+            stack.extend(zip(left, right))
+        elif left != right:
+            return False
+    return True
 
 
 def _reject_nonfinite_constant(token):
@@ -34,6 +98,41 @@ def _parse_finite_float(token):
     return value
 
 
+def _json_text_nesting_exceeds(text, limit):
+    """Return in O(n) time and O(1) extra memory whether JSON text exceeds container nesting limit."""
+    depth = 0
+    in_string = False
+    pos = 0
+    quote = -1
+    while True:
+        if in_string:
+            if quote < pos:
+                quote = text.find('"', pos)
+                if quote == -1:
+                    return False
+            slash = text.find('\\', pos, quote)
+            if slash != -1:
+                pos = slash + 2
+                continue
+            in_string = False
+            pos = quote + 1
+            continue
+        match = _JSON_STRUCTURAL_TOKEN.search(text, pos)
+        if match is None:
+            return False
+        token = match.group(0)
+        pos = match.end()
+        if token == '"':
+            in_string = True
+            quote = -1
+        elif token == '{' or token == '[':
+            depth += 1
+            if depth > limit:
+                return True
+        elif depth > 0:
+            depth -= 1
+
+
 def _json_nesting_exceeds(value, limit):
     """Return iteratively whether container nesting in value exceeds limit."""
     stack = [(value, 0)]
@@ -43,18 +142,59 @@ def _json_nesting_exceeds(value, limit):
             depth += 1
             if depth > limit:
                 return True
-            stack.extend((item, depth) for item in current.values())
+            stack.extend((item, depth) for item in current.values() if isinstance(item, (dict, list)))
         elif isinstance(current, list):
             depth += 1
             if depth > limit:
                 return True
-            stack.extend((item, depth) for item in current)
+            stack.extend((item, depth) for item in current if isinstance(item, (dict, list)))
     return False
 
 
+def _check_regular_json_stat(info, label):
+    if (stat.S_ISLNK(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+            or not stat.S_ISREG(info.st_mode)):
+        raise ValueError(f'JSON input must be a regular file: {label}')
+    if info.st_size > MAX_JSON_BYTES:
+        raise ValueError(f'JSON input exceeds maximum size: {label}')
+
+
+def _ensure_regular_json_path(path):
+    _check_regular_json_stat(os.lstat(path), path)
+
+
+def _read_regular_json_bytes(path):
+    path = Path(path)
+    _check_regular_json_stat(os.lstat(path), path)
+    flags = (os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    fd = os.open(path, flags)
+    try:
+        _check_regular_json_stat(os.fstat(fd), path)
+        chunks = []
+        total = 0
+        with os.fdopen(fd, 'rb') as stream:
+            fd = -1
+            while total <= MAX_JSON_BYTES:
+                chunk = stream.read(min(65536, MAX_JSON_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if total > MAX_JSON_BYTES:
+        raise ValueError(f'JSON input exceeds maximum size: {path}')
+    return b''.join(chunks)
+
+
 def _load_json_file(path):
-    """Decode a UTF-8 JSON file with bounded nesting and finite numbers."""
-    text = Path(path).read_text(encoding='utf-8')
+    """Decode a bounded regular UTF-8 JSON file with bounded nesting and finite numbers."""
+    text = _read_regular_json_bytes(path).decode('utf-8')
+    if _json_text_nesting_exceeds(text, MAX_JSON_DEPTH):
+        raise ValueError('JSON nesting exceeds maximum depth')
     try:
         document = json.loads(
             text,
@@ -72,10 +212,18 @@ def _format_failed_target(row):
     """Render a bounded row identifier for stderr without raising on malformed rows."""
     if isinstance(row, dict) and 'audio' in row:
         audio = row['audio']
-        if isinstance(audio, str) or audio is None:
-            return audio
-        return reprlib.repr(audio)
-    return reprlib.repr(row)
+        if audio is None:
+            return None
+        if isinstance(audio, str):
+            return _utf8_safe_text(audio)
+        try:
+            return _utf8_safe_text(reprlib.repr(audio))
+        except ValueError:
+            return '<unprintable>'
+    try:
+        return _utf8_safe_text(reprlib.repr(row))
+    except ValueError:
+        return '<unprintable>'
 
 
 def get_dataset_identity(output):
@@ -87,8 +235,9 @@ def get_dataset_identity(output):
 def _get_dataset_identity_locked(output):
     output = Path(output)
     manifest = Path(str(output) + '.volumes.json')
-    if not manifest.exists():
+    if not os.path.lexists(manifest):
         return get_file_identity(output)
+    _ensure_regular_json_path(manifest)
     before = get_file_identity(manifest)
     document = _load_json_file(manifest)
     if not isinstance(document, dict):
@@ -123,7 +272,10 @@ def get_annotation_metrics(row):
         raise ValueError('invalid dataset output path')
     summary_identity = row.get('summary_identity')
     path = Path(summary_path)
-    if not isinstance(summary_identity, dict) or get_file_identity(path) != summary_identity:
+    if not isinstance(summary_identity, dict):
+        raise ValueError('annotation summary changed')
+    _ensure_regular_json_path(path)
+    if get_file_identity(path) != summary_identity:
         raise ValueError('annotation summary changed')
     dataset_identity = row.get('dataset_identity')
     if not isinstance(dataset_identity, dict) or get_dataset_identity(output_path) != dataset_identity:
@@ -154,10 +306,9 @@ def get_annotation_metrics(row):
     if not isinstance(row_options, dict) or not row_options:
         raise ValueError('invalid attempt options')
     for key, value in row_options.items():
-        if not isinstance(key, str) or (isinstance(value, float) and not math.isfinite(value)):
+        if not isinstance(key, str) or _has_invalid_option_value(value):
             raise ValueError('invalid attempt options')
-        actual = options.get(key)
-        if isinstance(actual, bool) != isinstance(value, bool) or actual != value:
+        if key not in options or not _options_equal(options[key], value):
             raise ValueError('annotation summary belongs to another invocation')
     totals = document.get('totals')
     if not isinstance(totals, dict):
@@ -168,7 +319,7 @@ def get_annotation_metrics(row):
     if totals['segments_total'] != totals['segments_this_run'] + totals['resumed_segments']:
         raise ValueError('inconsistent resumed segment counts')
     seconds = totals.get('dataset_seconds')
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+    if not _is_finite_number(seconds) or seconds < 0:
         raise ValueError('invalid dataset duration')
     counters = document.get('counters')
     if not isinstance(counters, dict):
@@ -207,7 +358,7 @@ def save_corpus_report(index, output_dir):
     if not run_dir.is_dir() or run_dir.parent != (output_dir / 'annotation_reports').resolve() or run_dir.name != run_id:
         raise ValueError('attempt index belongs to another corpus')
     def cell(value):
-        return str(value).replace('|', r'\|').translate(_CELL_LINEBREAKS)
+        return _utf8_safe_text(str(value)).replace('|', r'\|').translate(_CELL_LINEBREAKS).replace('\x00', ' ')
     lines = ['# Aggregated preparer-run report', '',
         'Corpus run: ' + cell(run_id), '',
         'Only this corpus attempt index is read. Counters describe the final successful annotation attempt; '
@@ -223,6 +374,8 @@ def save_corpus_report(index, output_dir):
             raw_audio = row.get('audio')
             audio_name = raw_audio if _is_nonempty_path_str(raw_audio) else None
             audio_label = Path(audio_name).name if audio_name else ''
+            if audio_label in ('.', '..') or not audio_label.strip():
+                audio_label = ''
             if audio_label:
                 values[1] = audio_label
             if 'status' not in row:
@@ -277,7 +430,7 @@ def save_corpus_report(index, output_dir):
             if not message.startswith('failed: '):
                 message = 'failed: ' + message
             values[2] = message
-            print(f"FAILED: {_format_failed_target(row)}: {message}", file=sys.stderr, flush=True)
+            print(f"FAILED: {_format_failed_target(row)}: {_utf8_safe_text(message)}", file=sys.stderr, flush=True)
         lines.append('| ' + ' | '.join(cell(v) for v in values) + ' |')
     lines += ['', '## Aggregate stats across completed pairs', '',
         f"- Total segments emitted: **{sum(d['totals']['segments_total'] for d in metrics)}**",
@@ -365,8 +518,8 @@ def run_corpus(repo, pairs_path, output_dir, model, fallback):
         try:
             audio, source = Path(row_audio).resolve(strict=True), Path(source_value).resolve(strict=True)
             name = pair['output_name']
-            if (not isinstance(name, str) or '/' in name or '\\' in name or '\x00' in name
-                    or Path(name).name != name or name in ('', '.', '..')):
+            if (not _is_nonempty_path_str(name) or '/' in name or '\\' in name
+                    or Path(name).name != name or name in ('.', '..')):
                 raise ValueError('unsafe pair output name')
             output, summary = output_dir / name, run_dir / (name + '.summary.json')
             row.update(audio=str(audio), source=str(source), output=str(output), summary_path=str(summary),
@@ -409,7 +562,7 @@ def main():
                 raise ValueError('No owned corpus attempt index; run with --pairs and --model first')
             return save_corpus_report(_load_json_file(path), output_dir)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-        print(f'Corpus report failed: {error}', file=sys.stderr, flush=True)
+        print(f'Corpus report failed: {_utf8_safe_text(str(error))}', file=sys.stderr, flush=True)
         return 1
 
 
