@@ -227,10 +227,10 @@ class AudioMasteringSafetyPropertyTests(unittest.TestCase):
                     raise OSError(5, 'fsync failed')
                 return real_fsync(fd)
 
-            def maybe_fail_replace(src, dst):
+            def maybe_fail_replace(src, dst, **kwargs):
                 if failure_stage == 'replace':
                     raise PermissionError('replace failed')
-                return real_replace(src, dst)
+                return real_replace(src, dst, **kwargs)
 
             expected_exc = {
                 'ffmpeg': RuntimeError,

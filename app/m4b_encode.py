@@ -59,7 +59,7 @@ def _normalize_encode_command(command):
     middle_end = len(command) - 1
     while index < middle_end:
         argument = command[index]
-        if argument == '-i' and index + 1 < middle_end:
+        if argument in ('-i', b'-i') and index + 1 < middle_end:
             prefix.append('-i')
             prefix.append(_get_media_path(command[index + 1]))
             index += 2
@@ -92,7 +92,11 @@ def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=N
         progress_path = directory / 'progress.txt'
         progress_path.touch()
         progress_arg = os.path.abspath(os.fspath(progress_path))
-        cmd = [*prefix, '-nostats', '-progress', progress_arg, output_path]
+        term_index = next((idx for idx in range(1, len(prefix)) if prefix[idx] in ('--', b'--')), None)
+        if term_index is not None:
+            cmd = [*prefix[:term_index], '-nostats', '-progress', progress_arg, *prefix[term_index:], output_path]
+        else:
+            cmd = [*prefix, '-nostats', '-progress', progress_arg, output_path]
         started = time.monotonic()
         last_encoded = -1
         with tempfile.TemporaryFile() as errors, progress_path.open(encoding='utf-8') as progress:

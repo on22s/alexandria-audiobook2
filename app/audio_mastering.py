@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import tempfile
@@ -66,7 +67,7 @@ def _normalize_ffmpeg_input_args(input_args):
     index = 0
     while index < len(arguments):
         argument = arguments[index]
-        if argument == '-i' and index + 1 < len(arguments):
+        if argument in ('-i', b'-i') and index + 1 < len(arguments):
             normalized.append('-i')
             normalized.append(_get_media_path(arguments[index + 1]))
             index += 2
@@ -89,6 +90,25 @@ def _is_same_file_identity(first, second):
     return first.st_dev == second.st_dev and first.st_ino == second.st_ino
 
 
+def _supports_dir_fd_ops(parent_fd):
+    # CPython registers renameat support under os.rename in os.supports_dir_fd;
+    # os.replace uses the same renameat implementation and accepts src_dir_fd/dst_dir_fd.
+    return (
+        parent_fd is not None
+        and os.open in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+        and os.stat in os.supports_follow_symlinks
+        and os.rename in os.supports_dir_fd
+        and os.unlink in os.supports_dir_fd
+    )
+
+
+def _stat_entry(path, *, dir_fd=None):
+    if dir_fd is not None:
+        return os.stat(path.name, dir_fd=dir_fd, follow_symlinks=False)
+    return os.lstat(path)
+
+
 def _check_output_parent(parent):
     info = os.lstat(parent)
     if _is_link_or_reparse(info) or not stat.S_ISDIR(info.st_mode):
@@ -96,9 +116,9 @@ def _check_output_parent(parent):
     return info
 
 
-def _check_output_destination(destination):
+def _check_output_destination(destination, *, dir_fd=None):
     try:
-        info = os.lstat(destination)
+        info = _stat_entry(destination, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
     if _is_link_or_reparse(info) or not stat.S_ISREG(info.st_mode):
@@ -106,14 +126,51 @@ def _check_output_destination(destination):
     return info
 
 
-def _fsync_staged_regular_file(staged_path, expected_info):
-    before = os.lstat(staged_path)
+def _create_staged_file(parent, fmt, *, dir_fd=None):
+    if dir_fd is None:
+        staged_fd, staged_name = tempfile.mkstemp(prefix='.mastering-', suffix='.' + fmt, dir=str(parent))
+        return Path(os.path.abspath(staged_name)), staged_fd
+    flags = (os.O_RDWR | os.O_CREAT | os.O_EXCL
+             | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+    for _ in range(64):
+        candidate = f'.mastering-{secrets.token_hex(8)}.{fmt}'
+        try:
+            staged_fd = os.open(candidate, flags, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            continue
+        return Path(os.path.abspath(os.path.join(str(parent), candidate))), staged_fd
+    raise FileExistsError('Could not allocate a unique mastering staging file.')
+
+
+def _unlink_staged_if_owned(staged_path, expected_info, parent, parent_info, *, dir_fd=None):
+    if expected_info is None:
+        return
+    try:
+        if dir_fd is None:
+            current_parent = os.lstat(parent)
+            if (_is_link_or_reparse(current_parent) or not stat.S_ISDIR(current_parent.st_mode)
+                    or not _is_same_file_identity(parent_info, current_parent)):
+                return
+        info = _stat_entry(staged_path, dir_fd=dir_fd)
+        if (_is_link_or_reparse(info) or not stat.S_ISREG(info.st_mode)
+                or not _is_same_file_identity(info, expected_info)):
+            return
+        if dir_fd is not None:
+            os.unlink(staged_path.name, dir_fd=dir_fd)
+        else:
+            os.unlink(staged_path)
+    except OSError:
+        pass
+
+
+def _fsync_staged_regular_file(staged_path, expected_info, *, dir_fd=None):
+    before = _stat_entry(staged_path, dir_fd=dir_fd)
     if (_is_link_or_reparse(before) or not stat.S_ISREG(before.st_mode)
             or not _is_same_file_identity(before, expected_info)):
         raise ValueError('Mastering staged output is not the expected regular file.')
     flags = (os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
              | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
-    fd = os.open(staged_path, flags)
+    fd = os.open(staged_path.name, flags, dir_fd=dir_fd) if dir_fd is not None else os.open(staged_path, flags)
     try:
         opened = os.fstat(fd)
         if (not stat.S_ISREG(opened.st_mode)
@@ -221,9 +278,13 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
     parent_info = _check_output_parent(parent)
     _check_output_destination(destination)
     parent_fd = _open_pinned_parent_dir(parent, parent_info)
+    pinned_dir_fd = parent_fd if _supports_dir_fd_ops(parent_fd) else None
     staged_path = None
+    staged_created_info = None
     replaced = False
     try:
+        if pinned_dir_fd is not None:
+            _check_output_destination(destination, dir_fd=pinned_dir_fd)
         codec = 'libmp3lame' if fmt == 'mp3' else {1: 'pcm_u8', 2: 'pcm_s16le', 4: 'pcm_s32le'}[width]
         from audio_encoding_layout import get_audio_encoding_layout
         output_layout = get_audio_encoding_layout(fmt, rate, channels)
@@ -235,8 +296,12 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
             args += ['-b:a', settings['options'].get('bitrate', '192k')]
         else:
             args += ['-rf64', 'auto']
-        staged_fd, staged_name = tempfile.mkstemp(prefix='.mastering-', suffix='.' + fmt, dir=str(parent))
-        staged_path = Path(os.path.abspath(staged_name))
+        if not is_plain_path(uncollapsed_output):
+            raise ValueError('Mastering output path must be a direct regular file path.')
+        pre_stage_parent = _check_output_parent(parent)
+        if not _is_same_file_identity(parent_info, pre_stage_parent):
+            raise ValueError('Mastering output parent changed before staging.')
+        staged_path, staged_fd = _create_staged_file(parent, fmt, dir_fd=pinned_dir_fd)
         try:
             staged_created_info = os.fstat(staged_fd)
         finally:
@@ -244,12 +309,13 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
         if not stat.S_ISREG(staged_created_info.st_mode):
             raise ValueError('Mastering staged output is not a regular file.')
         stderr = run_mastering_ffmpeg([*args, '-f', fmt, str(staged_path)], cancel_check)
-        staged_encoded_info = os.lstat(staged_path)
+        staged_encoded_info = _stat_entry(staged_path, dir_fd=pinned_dir_fd)
         if (_is_link_or_reparse(staged_encoded_info) or not stat.S_ISREG(staged_encoded_info.st_mode)
-                or not _is_same_file_identity(staged_encoded_info, staged_created_info)):
+                or not _is_same_file_identity(staged_encoded_info, staged_created_info)
+                or staged_encoded_info.st_size <= 0):
             raise ValueError('Mastering staged output changed during encoding.')
         report = get_mastering_report(staged_path, options, before, stderr, cancel_check)
-        staged_info = _fsync_staged_regular_file(staged_path, staged_created_info)
+        staged_info = _fsync_staged_regular_file(staged_path, staged_created_info, dir_fd=pinned_dir_fd)
         if (staged_info.st_size != staged_encoded_info.st_size
                 or staged_info.st_mtime_ns != staged_encoded_info.st_mtime_ns):
             raise ValueError('Mastering staged output changed during verification.')
@@ -264,23 +330,23 @@ def export_mastered_pcm(raw_path, output_path, settings, options, cancel_check=N
             if (not stat.S_ISDIR(fd_parent_info.st_mode)
                     or not _is_same_file_identity(parent_info, fd_parent_info)):
                 raise ValueError('Mastering output parent changed before publication.')
-        _check_output_destination(destination)
-        staged_now = os.lstat(staged_path)
+        _check_output_destination(destination, dir_fd=pinned_dir_fd)
+        staged_now = _stat_entry(staged_path, dir_fd=pinned_dir_fd)
         if (_is_link_or_reparse(staged_now) or not stat.S_ISREG(staged_now.st_mode)
                 or not _is_same_file_identity(staged_now, staged_info)
                 or staged_now.st_size != staged_info.st_size
                 or staged_now.st_mtime_ns != staged_info.st_mtime_ns):
             raise ValueError('Mastering staged output changed before publication.')
-        os.replace(staged_path, destination)
+        if pinned_dir_fd is not None:
+            os.replace(staged_path.name, destination.name, src_dir_fd=pinned_dir_fd, dst_dir_fd=pinned_dir_fd)
+        else:
+            os.replace(staged_path, destination)
         replaced = True
         if parent_fd is not None:
             _fsync_directory_fd(parent_fd)
         return report
     finally:
         if not replaced and staged_path is not None:
-            try:
-                os.unlink(staged_path)
-            except OSError:
-                pass
+            _unlink_staged_if_owned(staged_path, staged_created_info, parent, parent_info, dir_fd=pinned_dir_fd)
         if parent_fd is not None:
             os.close(parent_fd)

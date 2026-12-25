@@ -1093,8 +1093,11 @@
     , "tests.test_audio_mastering.AudioMasteringTests.test_silence_failure_and_cancellation_preserve_previous_export"
   ]
   , "test_audio_mastering_atomic_and_paths": [
-    "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_compatible_with_windows_st_ino_zero_drives_and_rejects_dev_or_mixed_swaps"
+    "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_anchors_staging_replace_and_cleanup_to_pinned_parent_fd"
+    , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_compatible_with_windows_st_ino_zero_drives_and_rejects_dev_or_mixed_swaps"
     , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_directory_fsync_ignores_unsupported_errno_and_propagates_io_error"
+    , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_guards_intermediate_sync_admission_and_fd_close_invariants"
+    , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_guards_late_plain_path_parent_fd_and_staged_stat_mutations"
     , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_handles_long_destination_filename_without_enametoolong"
     , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_preserves_prior_output_and_cleans_stage_on_any_base_exception"
     , "tests.test_audio_mastering_atomic_and_paths.AtomicMasteringWriteTests.test_preserves_prior_output_on_post_encode_report_failure_wav_and_mp3"
@@ -1106,6 +1109,7 @@
     , "tests.test_audio_mastering_atomic_and_paths.DashPrefixedMediaPathTests.test_m4b_cover_handles_relative_dash_prefixed_paths_with_real_ffprobe_and_ffmpeg"
     , "tests.test_audio_mastering_atomic_and_paths.DashPrefixedMediaPathTests.test_m4b_encode_handles_dash_prefixed_paths_and_rejects_malformed_commands"
     , "tests.test_audio_mastering_atomic_and_paths.DashPrefixedMediaPathTests.test_normalization_preserves_valid_posix_and_windows_paths"
+    , "tests.test_audio_mastering_atomic_and_paths.DashPrefixedMediaPathTests.test_normalizes_bytes_dash_i_and_preserves_trailing_double_dash"
   ]
   , "test_audio_mastering_safety_properties": [
     "tests.test_audio_mastering_safety_properties.AudioMasteringSafetyPropertyTests.test_atomic_mastering_preserves_prior_bytes_and_cleans_stage_on_every_failure"

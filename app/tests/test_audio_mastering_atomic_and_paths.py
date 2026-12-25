@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -201,7 +202,10 @@ class AtomicMasteringWriteTests(unittest.TestCase):
 
             def spy_open(path, flags, *args, **kwargs):
                 fd = real_open(path, flags, *args, **kwargs)
-                opened_paths[fd] = (Path(os.fspath(path)), flags)
+                raw_path = Path(os.fspath(path))
+                if not raw_path.is_absolute() and kwargs.get('dir_fd') is not None:
+                    raw_path = root.resolve() / raw_path
+                opened_paths[fd] = (raw_path, flags)
                 return fd
 
             def spy_ffmpeg(arguments, *args, **kwargs):
@@ -218,9 +222,15 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 events.append(('fsync', path, bool(flags & os.O_RDWR)))
                 return real_fsync(fd)
 
-            def spy_replace(src, dst):
-                events.append(('replace', Path(src), Path(dst)))
-                return real_replace(src, dst)
+            def spy_replace(src, dst, **kwargs):
+                src_path = Path(src)
+                dst_path = Path(dst)
+                if not src_path.is_absolute() and kwargs.get('src_dir_fd') is not None:
+                    src_path = root.resolve() / src_path
+                if not dst_path.is_absolute() and kwargs.get('dst_dir_fd') is not None:
+                    dst_path = root.resolve() / dst_path
+                events.append(('replace', src_path, dst_path))
+                return real_replace(src, dst, **kwargs)
 
             with patch.object(mastering.os, 'open', side_effect=spy_open), \
                     patch.object(mastering, 'run_mastering_ffmpeg', side_effect=spy_ffmpeg), \
@@ -506,7 +516,10 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'staged output changed'):
                     mastering.export_mastered_pcm(raw, dest5, settings, options)
             self.assertEqual(b'prior_staged_swap', dest5.read_bytes())
-            self.assertEqual([], list(root.glob('.mastering-*')))
+            # Replacing the stage with a foreign inode must prevent finally from unlinking it.
+            swapped_leftovers = list(root.glob('.mastering-*'))
+            self.assertEqual(1, len(swapped_leftovers))
+            swapped_leftovers[0].unlink()
 
     def test_compatible_with_windows_st_ino_zero_drives_and_rejects_dev_or_mixed_swaps(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -571,7 +584,10 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
                     mastering.export_mastered_pcm(raw, output2, settings, options)
             self.assertEqual(b'prior_cross_dev', output2.read_bytes())
-            self.assertEqual([], list(root.glob('.mastering-*')))
+            # On the non-dir_fd fallback, cleanup refuses to unlink inside a swapped parent.
+            cross_dev_leftovers = list(root.glob('.mastering-*'))
+            self.assertEqual(1, len(cross_dev_leftovers))
+            cross_dev_leftovers[0].unlink()
 
             # Mixed st_ino == 0 -> non-zero st_ino on same st_dev must be refused!
             output3 = root / 'win_mixed_ino.wav'
@@ -597,7 +613,10 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
                     mastering.export_mastered_pcm(raw, output3, settings, options)
             self.assertEqual(b'prior_mixed', output3.read_bytes())
-            self.assertEqual([], list(root.glob('.mastering-*')))
+            # On the non-dir_fd fallback, cleanup refuses to unlink inside a swapped parent.
+            mixed_leftovers = list(root.glob('.mastering-*'))
+            self.assertEqual(1, len(mixed_leftovers))
+            mixed_leftovers[0].unlink()
 
     def test_handles_long_destination_filename_without_enametoolong(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -611,6 +630,325 @@ class AtomicMasteringWriteTests(unittest.TestCase):
             self.assertTrue(long_output.is_file())
             self.assertEqual(mastering.get_audio_sha256(long_output), report['sha256'])
             self.assertEqual([], list(root.glob('.mastering-*')))
+
+    def test_anchors_staging_replace_and_cleanup_to_pinned_parent_fd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / 'in.pcm'
+            _write_tone_pcm(raw)
+            settings = _default_settings('wav')
+            options = {'loudness': -18, 'true_peak': -2}
+
+            # Fallback unlink guard runs on every platform (including Windows without dir_fd).
+            dest_fb = root / 'unlink_fb.wav'
+            dest_fb.write_bytes(b'PRIOR_FB')
+            bystander_fb = root / 'bystander_fb.wav'
+            bystander_fb.write_bytes(b'BYSTANDER_FB')
+
+            def swap_fb_then_interrupt(staged_path, *_args, **_kwargs):
+                os.replace(bystander_fb, staged_path)
+                raise KeyboardInterrupt('abort fb')
+
+            with patch.object(mastering, '_open_pinned_parent_dir', return_value=None), \
+                    patch.object(mastering, 'get_mastering_report', side_effect=swap_fb_then_interrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    mastering.export_mastered_pcm(raw, dest_fb, settings, options)
+            self.assertEqual(b'PRIOR_FB', dest_fb.read_bytes())
+            leftovers_fb = list(root.glob('.mastering-*'))
+            self.assertEqual(1, len(leftovers_fb))
+            self.assertEqual(b'BYSTANDER_FB', leftovers_fb[0].read_bytes())
+            leftovers_fb[0].unlink()
+
+            if sys.platform == 'linux':
+                self.assertTrue(
+                    mastering._supports_dir_fd_ops(0),
+                    'Linux must activate dir_fd-anchored atomic mastering operations',
+                )
+            if (os.name == 'nt' or not hasattr(os, 'O_DIRECTORY') or not hasattr(os, 'O_NOFOLLOW')
+                    or not mastering._supports_dir_fd_ops(0)):
+                return
+
+            # 1. Parent swapped immediately after _open_pinned_parent_dir:
+            # pre-staging check refuses before creating any temp file or invoking ffmpeg.
+            mk_a = root / 'mk_a'
+            mk_b = root / 'mk_b'
+            mk_a.mkdir()
+            mk_b.mkdir()
+            dest_mk = mk_a / 'out.wav'
+            dest_mk.write_bytes(b'PRIOR_MK_A')
+            real_pin = mastering._open_pinned_parent_dir
+
+            def swap_after_pin(parent, parent_info):
+                fd = real_pin(parent, parent_info)
+                mk_a.rename(root / 'mk_a_moved')
+                mk_b.rename(mk_a)
+                return fd
+
+            with patch.object(mastering, '_open_pinned_parent_dir', side_effect=swap_after_pin):
+                with self.assertRaisesRegex(ValueError, 'parent changed'):
+                    mastering.export_mastered_pcm(raw, dest_mk, settings, options)
+            self.assertEqual([], list(mk_a.glob('.mastering-*')))
+            self.assertEqual([], list((root / 'mk_a_moved').glob('.mastering-*')))
+            self.assertEqual(b'PRIOR_MK_A', (root / 'mk_a_moved' / 'out.wav').read_bytes())
+
+            # 1b. Parent swapped right after _create_staged_file (before ffmpeg writes):
+            # pinned stage stays 0 bytes so encoding check refuses and cleans pinned stage.
+            ff_a = root / 'ff_a'
+            ff_b = root / 'ff_b'
+            ff_a.mkdir()
+            ff_b.mkdir()
+            dest_ff = ff_a / 'out.wav'
+            dest_ff.write_bytes(b'PRIOR_FF_A')
+            real_create = mastering._create_staged_file
+
+            def swap_after_create(parent, fmt, *, dir_fd=None):
+                staged_p, staged_f = real_create(parent, fmt, dir_fd=dir_fd)
+                ff_a.rename(root / 'ff_a_moved')
+                ff_b.rename(ff_a)
+                return staged_p, staged_f
+
+            with patch.object(mastering, '_create_staged_file', side_effect=swap_after_create):
+                with self.assertRaisesRegex(ValueError, 'staged output changed during encoding'):
+                    mastering.export_mastered_pcm(raw, dest_ff, settings, options)
+            self.assertEqual([], list((root / 'ff_a_moved').glob('.mastering-*')))
+            self.assertEqual(b'PRIOR_FF_A', (root / 'ff_a_moved' / 'out.wav').read_bytes())
+
+            # 2. Parent swapped right before os.replace with a matching decoy filename in B:
+            # src_dir_fd/dst_dir_fd keeps replacement strictly inside pinned parent A.
+            pr_a = root / 'pr_a'
+            pr_b = root / 'pr_b'
+            pr_a.mkdir()
+            pr_b.mkdir()
+            dest_pr = pr_a / 'out.wav'
+            dest_pr.write_bytes(b'PRIOR_PR_A')
+            swapped = {'done': False}
+            real_replace = os.replace
+
+            def swap_right_before_replace(src, dst, **kwargs):
+                self.assertIsNotNone(kwargs.get('src_dir_fd'))
+                self.assertEqual(kwargs.get('src_dir_fd'), kwargs.get('dst_dir_fd'))
+                if not swapped['done']:
+                    swapped['done'] = True
+                    (pr_b / Path(src).name).write_bytes(b'B_DECOY')
+                    pr_a.rename(root / 'pr_a_moved')
+                    pr_b.rename(pr_a)
+                return real_replace(src, dst, **kwargs)
+
+            with patch.object(mastering.os, 'replace', side_effect=swap_right_before_replace):
+                report = mastering.export_mastered_pcm(raw, dest_pr, settings, options)
+            self.assertFalse((pr_a / 'out.wav').exists())
+            moved_out = root / 'pr_a_moved' / 'out.wav'
+            self.assertEqual(mastering.get_audio_sha256(moved_out), report['sha256'])
+
+            # 3. Staged filename swapped with an unrelated file before failure cleanup:
+            # finally must not unlink the bystander file.
+            dest_unlink = root / 'unlink_guard.wav'
+            dest_unlink.write_bytes(b'PRIOR_UNLINK')
+            bystander = root / 'bystander.wav'
+            bystander.write_bytes(b'BYSTANDER_DATA')
+
+            def swap_stage_then_interrupt(staged_path, *_args, **_kwargs):
+                os.replace(bystander, staged_path)
+                raise KeyboardInterrupt('abort after swap')
+
+            with patch.object(mastering, 'get_mastering_report', side_effect=swap_stage_then_interrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    mastering.export_mastered_pcm(raw, dest_unlink, settings, options)
+            self.assertEqual(b'PRIOR_UNLINK', dest_unlink.read_bytes())
+            leftovers = list(root.glob('.mastering-*'))
+            self.assertEqual(1, len(leftovers))
+            self.assertEqual(b'BYSTANDER_DATA', leftovers[0].read_bytes())
+            leftovers[0].unlink()
+
+    def test_guards_intermediate_sync_admission_and_fd_close_invariants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / 'in.pcm'
+            _write_tone_pcm(raw)
+            settings = _default_settings('wav')
+            options = {'loudness': -18, 'true_peak': -2}
+
+            # Direct NUL-byte guard on mastering._get_media_path (I02)
+            for bad_media in ('', b'', 'bad\x00.wav', b'bad\x00.wav', None):
+                with self.subTest(bad_media=bad_media), self.assertRaisesRegex(ValueError, 'non-empty'):
+                    mastering._get_media_path(bad_media)
+
+            # _fsync_staged_regular_file rejects expected identity mismatch before open/fsync (I09)
+            staged = root / 'staged.wav'
+            staged.write_bytes(b'staged bytes')
+            staged_stat = os.lstat(staged)
+            wrong_expected = _stat_copy(staged_stat, st_ino=staged_stat.st_ino + 1)
+            with patch.object(mastering.os, 'open') as mock_open, \
+                    patch.object(mastering.os, 'fsync') as mock_fsync:
+                with self.assertRaisesRegex(ValueError, 'not the expected regular file'):
+                    mastering._fsync_staged_regular_file(staged, wrong_expected)
+                mock_open.assert_not_called()
+                mock_fsync.assert_not_called()
+
+            # _fsync_staged_regular_file rejects fstat size mismatch and closes fd (I08)
+            real_fstat = os.fstat
+            real_close = os.close
+            closed_fds = []
+
+            def track_close(fd):
+                closed_fds.append(fd)
+                return real_close(fd)
+
+            def size_mismatch_fstat(fd):
+                info = real_fstat(fd)
+                return _stat_copy(info, st_size=info.st_size + 1)
+
+            with patch.object(mastering.os, 'fstat', side_effect=size_mismatch_fstat), \
+                    patch.object(mastering.os, 'fsync') as mock_fsync, \
+                    patch.object(mastering.os, 'close', side_effect=track_close):
+                with self.assertRaisesRegex(ValueError, 'changed before sync'):
+                    mastering._fsync_staged_regular_file(staged, staged_stat)
+                mock_fsync.assert_not_called()
+            self.assertEqual(1, len(closed_fds))
+
+            # _open_pinned_parent_dir rejects fstat identity mismatch and closes fd (I10)
+            if os.name != 'nt' and hasattr(os, 'O_DIRECTORY') and hasattr(os, 'O_NOFOLLOW'):
+                real_root_stat = os.lstat(root)
+                wrong_parent_info = _stat_copy(real_root_stat, st_ino=real_root_stat.st_ino + 1)
+                closed_fds.clear()
+                with patch.object(mastering.os, 'close', side_effect=track_close):
+                    with self.assertRaisesRegex(ValueError, 'parent changed during admission'):
+                        mastering._open_pinned_parent_dir(root, wrong_parent_info)
+                self.assertEqual(1, len(closed_fds))
+
+                # parent_fd must always be closed on both success and failure (I18)
+                pinned_fds = []
+                closed_parent_fds = []
+                real_pin = mastering._open_pinned_parent_dir
+
+                def spy_pin(parent, parent_info):
+                    fd = real_pin(parent, parent_info)
+                    pinned_fds.append(fd)
+                    return fd
+
+                def spy_close_parent(fd):
+                    if fd in pinned_fds:
+                        closed_parent_fds.append(fd)
+                    return real_close(fd)
+
+                out_ok = root / 'fd_ok.wav'
+                fd_count_before = len(os.listdir('/proc/self/fd')) if sys.platform == 'linux' else None
+                with patch.object(mastering, '_open_pinned_parent_dir', side_effect=spy_pin), \
+                        patch.object(mastering.os, 'close', side_effect=spy_close_parent):
+                    mastering.export_mastered_pcm(raw, out_ok, settings, options)
+                self.assertEqual(1, len(pinned_fds))
+                self.assertEqual(pinned_fds, closed_parent_fds)
+                if fd_count_before is not None:
+                    self.assertEqual(fd_count_before, len(os.listdir('/proc/self/fd')))
+
+                pinned_fds.clear()
+                closed_parent_fds.clear()
+                out_fail = root / 'fd_fail.wav'
+                out_fail.write_bytes(b'prior_fd_fail')
+                with patch.object(mastering, '_open_pinned_parent_dir', side_effect=spy_pin), \
+                        patch.object(mastering.os, 'close', side_effect=spy_close_parent), \
+                        patch.object(mastering, 'get_mastering_report', side_effect=ValueError('boom')):
+                    with self.assertRaisesRegex(ValueError, 'boom'):
+                        mastering.export_mastered_pcm(raw, out_fail, settings, options)
+                self.assertEqual(1, len(pinned_fds))
+                self.assertEqual(pinned_fds, closed_parent_fds)
+                self.assertEqual(b'prior_fd_fail', out_fail.read_bytes())
+                if fd_count_before is not None:
+                    self.assertEqual(fd_count_before, len(os.listdir('/proc/self/fd')))
+
+    def test_guards_late_plain_path_parent_fd_and_staged_stat_mutations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / 'in.pcm'
+            _write_tone_pcm(raw)
+            settings = _default_settings('wav')
+            options = {'loudness': -18, 'true_peak': -2}
+            real_report = mastering.get_mastering_report
+            real_stat_entry = mastering._stat_entry
+            real_fstat = os.fstat
+
+            # 1. Late is_plain_path flip right before publication (I11)
+            dest_plain = root / 'late_plain.wav'
+            dest_plain.write_bytes(b'prior_plain')
+            with patch.object(mastering, 'is_plain_path', side_effect=[True, True, False]):
+                with self.assertRaisesRegex(ValueError, 'direct regular file'):
+                    mastering.export_mastered_pcm(raw, dest_plain, settings, options)
+            self.assertEqual(b'prior_plain', dest_plain.read_bytes())
+            self.assertEqual([], list(root.glob('.mastering-*')))
+
+            # 2. Staged mtime-only mutation during get_mastering_report (I16)
+            dest_mtime_verify = root / 'verify_mtime.wav'
+            dest_mtime_verify.write_bytes(b'prior_verify_mtime')
+
+            def bump_mtime_during_report(staged_path, *args, **kwargs):
+                res = real_report(staged_path, *args, **kwargs)
+                st = os.lstat(staged_path)
+                os.utime(staged_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+                return res
+
+            with patch.object(mastering, 'get_mastering_report', side_effect=bump_mtime_during_report):
+                with self.assertRaisesRegex(ValueError, 'changed during verification'):
+                    mastering.export_mastered_pcm(raw, dest_mtime_verify, settings, options)
+            self.assertEqual(b'prior_verify_mtime', dest_mtime_verify.read_bytes())
+            self.assertEqual([], list(root.glob('.mastering-*')))
+
+            # 3. Late fstat(parent_fd) identity mismatch right before publication (I12)
+            if os.name != 'nt' and hasattr(os, 'O_DIRECTORY') and hasattr(os, 'O_NOFOLLOW'):
+                dest_pfd = root / 'late_pfd.wav'
+                dest_pfd.write_bytes(b'prior_pfd')
+                parent_fd_box = {'fd': None}
+                parent_fstat_calls = {'count': 0}
+                real_pin = mastering._open_pinned_parent_dir
+
+                def capture_pin(parent, parent_info):
+                    fd = real_pin(parent, parent_info)
+                    parent_fd_box['fd'] = fd
+                    return fd
+
+                def late_mismatch_fstat(fd):
+                    info = real_fstat(fd)
+                    if fd == parent_fd_box['fd']:
+                        parent_fstat_calls['count'] += 1
+                        if parent_fstat_calls['count'] == 1:
+                            return _stat_copy(info, st_ino=info.st_ino + 1)
+                    return info
+
+                with patch.object(mastering, '_open_pinned_parent_dir', side_effect=capture_pin), \
+                        patch.object(mastering.os, 'fstat', side_effect=late_mismatch_fstat):
+                    with self.assertRaisesRegex(ValueError, 'parent changed before publication'):
+                        mastering.export_mastered_pcm(raw, dest_pfd, settings, options)
+                self.assertEqual(b'prior_pfd', dest_pfd.read_bytes())
+                self.assertEqual([], list(root.glob('.mastering-*')))
+
+            # 4. Pre-replace staged_now single-field mutations: mtime (I13), size (I14), inode (I15)
+            for field, delta in (('st_mtime_ns', 1), ('st_size', 1), ('st_ino', 1)):
+                with self.subTest(staged_now_field=field):
+                    self._assert_staged_now_field_mutation_refused(
+                        root, raw, settings, options, real_stat_entry, field, delta
+                    )
+
+    def _assert_staged_now_field_mutation_refused(
+        self, root, raw, settings, options, real_stat_entry, field, delta
+    ):
+        dest = root / f'staged_now_{field}.wav'
+        prior = f'prior_{field}'.encode('ascii')
+        dest.write_bytes(prior)
+        staged_stat_calls = {'count': 0}
+
+        def mutate_third_staged_stat(path, *, dir_fd=None):
+            info = real_stat_entry(path, dir_fd=dir_fd)
+            if path.name.startswith('.mastering-'):
+                staged_stat_calls['count'] += 1
+                # Call 1: after ffmpeg; call 2: inside _fsync_staged_regular_file; call 3: staged_now.
+                if staged_stat_calls['count'] == 3:
+                    return _stat_copy(info, **{field: getattr(info, field) + delta})
+            return info
+
+        with patch.object(mastering, '_stat_entry', side_effect=mutate_third_staged_stat):
+            with self.assertRaisesRegex(ValueError, 'staged output changed before publication'):
+                mastering.export_mastered_pcm(raw, dest, settings, options)
+        self.assertEqual(prior, dest.read_bytes())
+        self.assertEqual([], list(root.glob('.mastering-*')))
 
 
 class DashPrefixedMediaPathTests(unittest.TestCase):
@@ -757,6 +1095,7 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
             try:
                 raw = Path('-in.pcm')
                 _write_tone_pcm(raw)
+                expected_raw_abs = os.path.abspath('-in.pcm')
                 options = {'loudness': -18, 'true_peak': -2}
 
                 for fmt, out_arg in (
@@ -765,11 +1104,7 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
                     ('mp3', Path('./-bad.mp3')),
                 ):
                     with self.subTest(fmt=fmt, out_arg=out_arg):
-                        report = mastering.export_mastered_pcm(raw, out_arg, _default_settings(fmt), options)
-                        self.assertTrue(out_arg.is_file())
-                        self.assertEqual(mastering.get_audio_sha256(out_arg), report['sha256'])
-                        self.assertIn(report['mode'], ('linear', 'dynamic'))
-                        self.assertEqual([], list(Path('.').glob('.mastering-*')))
+                        self._assert_export_mastered_dash_paths(raw, expected_raw_abs, out_arg, fmt, options)
 
                 # Direct get_loudness_measurements and get_mastering_report on dash-prefixed, '-i', and '-' files
                 for dash_name in ('-i', '-'):
@@ -777,6 +1112,27 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
                         self._assert_dash_mastering_measurement_and_report(dash_name, options)
             finally:
                 os.chdir(orig_cwd)
+
+    def _assert_export_mastered_dash_paths(self, raw, expected_raw_abs, out_arg, fmt, options):
+        seen_ffmpeg = []
+        real_run_ff = mastering.run_mastering_ffmpeg
+
+        def spy_run_ff(arguments, *args, **kwargs):
+            seen_ffmpeg.append(list(arguments))
+            return real_run_ff(arguments, *args, **kwargs)
+
+        with patch.object(mastering, 'run_mastering_ffmpeg', side_effect=spy_run_ff):
+            report = mastering.export_mastered_pcm(raw, out_arg, _default_settings(fmt), options)
+        self.assertTrue(out_arg.is_file())
+        self.assertEqual(mastering.get_audio_sha256(out_arg), report['sha256'])
+        self.assertIn(report['mode'], ('linear', 'dynamic'))
+        self.assertEqual([], list(Path('.').glob('.mastering-*')))
+        # Loudness pass (0) and encode pass (1) must both receive normalized absolute raw_path (I01).
+        self.assertGreaterEqual(len(seen_ffmpeg), 2)
+        for call_idx in (0, 1):
+            in_arg = seen_ffmpeg[call_idx][seen_ffmpeg[call_idx].index('-i') + 1]
+            self.assertTrue(os.path.isabs(in_arg))
+            self.assertEqual(expected_raw_abs, in_arg)
 
     def test_m4b_encode_handles_dash_prefixed_paths_and_rejects_malformed_commands(self):
         for bad_cmd in (
@@ -795,8 +1151,14 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
             [None, 'out.m4b'],
             ['ff\x00mpeg', 'out.m4b'],
         ):
-            with self.subTest(bad_cmd=bad_cmd), self.assertRaises(ValueError):
-                m4b_encode.encode_m4b(bad_cmd, 1.0)
+            with self.subTest(bad_cmd=bad_cmd), \
+                    patch.object(m4b_encode, 'create_export_staging') as mock_staging:
+                with self.assertRaises(ValueError):
+                    m4b_encode.encode_m4b(bad_cmd, 1.0)
+                mock_staging.assert_not_called()
+            if isinstance(bad_cmd, list) and len(bad_cmd) == 2 and bad_cmd[0] == 'ff\x00mpeg':
+                with self.assertRaisesRegex(ValueError, 'executable'):
+                    m4b_encode._normalize_encode_command(bad_cmd)
 
         orig_cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
@@ -852,6 +1214,64 @@ class DashPrefixedMediaPathTests(unittest.TestCase):
                 win_rel = helper('.\\-version')
                 self.assertFalse(win_rel.startswith('-'))
                 self.assertTrue(win_rel.endswith('-version'))
+
+    def test_normalizes_bytes_dash_i_and_preserves_trailing_double_dash(self):
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                _write_tone_wav(Path('-i'), frames=24000)
+                expected_in = os.path.abspath('-i')
+                norm_args = mastering._normalize_ffmpeg_input_args([b'-i', Path('./-i')])
+                self.assertEqual(['-i', expected_in], norm_args)
+
+                cmd_bi = ['ffmpeg', '-y', b'-i', Path('./-i'), '-c:a', 'aac', '-f', 'mp4', Path('./-bi.m4b')]
+                prefix_bi, out_bi = m4b_encode._normalize_encode_command(cmd_bi)
+                self.assertEqual(expected_in, prefix_bi[prefix_bi.index('-i') + 1])
+                self.assertEqual(os.path.abspath('-bi.m4b'), out_bi)
+
+                cmd_dd = ['ffmpeg', '-y', '-i', Path('./-i'), '-c:a', 'aac', '-f', 'mp4', '--', Path('./-dd.m4b')]
+                rc, stderr = m4b_encode.encode_m4b(cmd_dd, 1.0)
+                self.assertEqual(0, rc, stderr)
+                self.assertTrue(Path('-dd.m4b').is_file())
+                self.assertFalse(Path('-nostats').exists())
+                self.assertFalse(Path('-progress').exists())
+
+                # Bytes b'--' terminator, input literally named '--', and executable literally named '--'
+                _write_tone_wav(Path('--'), frames=24000)
+                captured_cmds = []
+
+                class _DoneProc:
+                    def poll(self):
+                        return 0
+
+                    def wait(self, timeout=None):
+                        return 0
+
+                def capture_start(cmd, **_kwargs):
+                    captured_cmds.append(list(cmd))
+                    return _DoneProc()
+
+                with patch.object(m4b_encode, 'start_owned_subprocess', side_effect=capture_start):
+                    m4b_encode.encode_m4b(
+                        ['ffmpeg', '-y', '-i', Path('./-i'), b'--', Path('./-bytes-dd.m4b')], 1.0
+                    )
+                    m4b_encode.encode_m4b(
+                        ['ffmpeg', '-y', '-i', Path('./--'), '-c:a', 'aac', Path('./-in-dd.m4b')], 1.0
+                    )
+                    m4b_encode.encode_m4b(['--', Path('./-exe-dd.m4b')], 1.0)
+
+                # b'--': -nostats and -progress appear BEFORE b'--'
+                self.assertLess(captured_cmds[0].index('-nostats'), captured_cmds[0].index(b'--'))
+                self.assertLess(captured_cmds[0].index('-progress'), captured_cmds[0].index(b'--'))
+                # -i '--' normalized to absolute path, not treated as option terminator
+                self.assertEqual(os.path.abspath('--'), captured_cmds[1][captured_cmds[1].index('-i') + 1])
+                self.assertEqual(os.path.abspath('-in-dd.m4b'), captured_cmds[1][-1])
+                # Executable named '--' stays at cmd[0]
+                self.assertEqual('--', captured_cmds[2][0])
+                self.assertEqual('-nostats', captured_cmds[2][1])
+            finally:
+                os.chdir(orig_cwd)
 
 
 if __name__ == '__main__':
