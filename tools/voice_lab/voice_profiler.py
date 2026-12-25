@@ -16,12 +16,16 @@ Usage:
 """
 
 import argparse
+import copy
 import csv
+import errno
 import io
 import json
+import math
 import os
 import posixpath
 import re
+import stat
 import sys
 import tempfile
 import zipfile
@@ -41,8 +45,16 @@ APP_DIR = os.path.join(SCRIPT_DIR, "app")
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+from windows_file_identity import ensure_windows_file_identity
+
+ensure_windows_file_identity()
+
 from voicelab_settings import get_profiler_paths
-from voice_manifest import get_voice_manifest, get_resolved_adapter_path, validate_adapter_name
+from voice_manifest import (ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path,
+                            get_validated_adapter_alias_registry, validate_adapter_name)
+from adapter_naming_transaction import lock_adapter_naming
+from adapter_publication import (get_adapter_publication_recovery_command,
+                                 is_adapter_checkpoint_recovery_pending)
 from adapter_checkpoint_transaction import (AdapterReferenceError, ensure_adapter_checkpoint,
                                             get_adapter_generation_sha256,
                                             get_adapter_serving_metadata, GENERATION_FILES)
@@ -62,9 +74,405 @@ MAX_REF_TEXT_BYTES = 1024**2
 MAX_EPUB_XML_BYTES = 2 * 1024**2
 MAX_EPUB_CHAPTER_BYTES = 8 * 1024**2
 MAX_EPUB_PASSAGE_BYTES = 32 * 1024**2
+MAX_MANIFEST_BYTES = 16 * 1024**2
+MAX_ALIAS_REGISTRY_BYTES = 4 * 1024**2
+MAX_MANIFEST_JSON_DEPTH = 100
+_NAME_SURROGATE_TAG_BIT = 0x20000000
 
 CSV_FIELDS = ("id", "narrator", "best_loss", "voice_profile", "gender_est",
               "mean_f0", "std_f0", "speaking_rate")
+
+
+class _FileChangedError(ValueError):
+    """Regular file metadata changed while opening or reading."""
+
+
+class _StrictJSONEncoder(json.JSONEncoder):
+    """JSON encoder that refuses NaN and Infinity values."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["allow_nan"] = False
+        super().__init__(*args, **kwargs)
+
+
+def _is_link_stat(info: os.stat_result) -> bool:
+    """Return True for symlinks and Windows name-surrogate reparse points."""
+    return bool(
+        stat.S_ISLNK(info.st_mode)
+        or (getattr(info, "st_reparse_tag", 0) & _NAME_SURROGATE_TAG_BIT)
+    )
+
+
+def _reject_non_finite_constant(token: str) -> None:
+    raise ValueError(f"non-finite JSON constant: {token}")
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("JSON number is not finite")
+    return value
+
+
+def _is_json_depth_exceeded(value, max_depth: int = MAX_MANIFEST_JSON_DEPTH) -> bool:
+    """Iteratively test whether container nesting exceeds max_depth."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            depth += 1
+            if depth > max_depth:
+                return True
+            stack.extend((item, depth) for item in current.values())
+        elif isinstance(current, (list, tuple)):
+            depth += 1
+            if depth > max_depth:
+                return True
+            stack.extend((item, depth) for item in current)
+    return False
+
+
+def _read_regular_file_bounded(
+    path: str,
+    max_bytes: int,
+    label: str,
+    *,
+    allow_retry: bool = False,
+) -> bytes:
+    """Read one bounded regular file without following symlinks or blocking on FIFOs."""
+    attempts = 3 if allow_retry else 1
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    non_regular_errnos = (
+        errno.ELOOP,
+        errno.EISDIR,
+        getattr(errno, "EMLINK", -1),
+        getattr(errno, "ENXIO", -1),
+    )
+    for attempt in range(attempts):
+        try:
+            before = os.lstat(path)
+            if _is_link_stat(before) or not stat.S_ISREG(before.st_mode):
+                raise ValueError(f"{label} must be a regular file")
+            if before.st_size > max_bytes:
+                raise ValueError(f"{label} exceeds {max_bytes}-byte limit")
+            try:
+                fd = os.open(path, flags)
+            except OSError as error:
+                if error.errno in non_regular_errnos:
+                    raise ValueError(f"{label} must be a regular file") from error
+                raise
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    raise ValueError(f"{label} must be a regular file")
+                if opened.st_size > max_bytes:
+                    raise ValueError(f"{label} exceeds {max_bytes}-byte limit")
+                if (
+                    opened.st_size != before.st_size
+                    or opened.st_mtime_ns != before.st_mtime_ns
+                    or (
+                        before.st_ino
+                        and opened.st_ino
+                        and (opened.st_dev != before.st_dev or opened.st_ino != before.st_ino)
+                    )
+                ):
+                    raise _FileChangedError(f"{label} changed while opening")
+                handle = os.fdopen(fd, "rb")
+                fd = -1
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+            chunks = []
+            remaining = max_bytes + 1
+            with handle:
+                while remaining > 0:
+                    chunk = handle.read(min(remaining, 64 * 1024))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                after_fd = os.fstat(handle.fileno())
+            raw = b"".join(chunks)
+            if len(raw) > max_bytes:
+                raise ValueError(f"{label} exceeds {max_bytes}-byte limit")
+            if (
+                len(raw) != opened.st_size
+                or after_fd.st_size != opened.st_size
+                or after_fd.st_mtime_ns != opened.st_mtime_ns
+            ):
+                raise _FileChangedError(f"{label} changed while reading")
+            if not hasattr(os, "O_NOFOLLOW"):
+                after_path = os.lstat(path)
+                if _is_link_stat(after_path) or not stat.S_ISREG(after_path.st_mode):
+                    raise ValueError(f"{label} must be a regular file")
+                if (
+                    after_path.st_size != opened.st_size
+                    or after_path.st_mtime_ns != opened.st_mtime_ns
+                    or (
+                        opened.st_ino
+                        and after_path.st_ino
+                        and (after_path.st_dev != opened.st_dev or after_path.st_ino != opened.st_ino)
+                    )
+                ):
+                    raise _FileChangedError(f"{label} changed while reading")
+            return raw
+        except _FileChangedError:
+            if attempt + 1 < attempts:
+                continue
+            raise
+    raise _FileChangedError(f"{label} changed while reading")
+
+
+def _loads_safe_json(raw: bytes, label: str, max_depth: int = MAX_MANIFEST_JSON_DEPTH):
+    """Decode UTF-8 JSON with finite-number and nesting-depth bounds."""
+    text = raw.decode("utf-8")
+    try:
+        data = json.loads(
+            text,
+            parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_float,
+        )
+    except RecursionError as error:
+        raise ValueError(f"{label} JSON exceeds maximum nesting depth") from error
+    if _is_json_depth_exceeded(data, max_depth):
+        raise ValueError(f"{label} JSON exceeds maximum nesting depth")
+    return data
+
+
+def get_safe_voice_manifest(path: str, *, allow_retry: bool = False) -> list[dict]:
+    """Read and validate manifest.json safely with bounded regular-file I/O."""
+    raw = _read_regular_file_bounded(path, MAX_MANIFEST_BYTES, "manifest", allow_retry=allow_retry)
+    data = _loads_safe_json(raw, "manifest", max_depth=MAX_MANIFEST_JSON_DEPTH)
+    if not isinstance(data, list):
+        raise ValueError("manifest must contain a JSON list")
+    for index, row in enumerate(data, 1):
+        if not isinstance(row, dict):
+            raise ValueError(f"manifest row {index} must be a JSON object")
+    return data
+
+
+def _get_safe_adapter_alias_map(models_dir: str) -> dict[str, str]:
+    """Read adapter_id_aliases.json safely when present; caller holds lock."""
+    alias_path = os.path.join(models_dir, ADAPTER_ID_ALIASES_FILE)
+    try:
+        raw = _read_regular_file_bounded(
+            alias_path, MAX_ALIAS_REGISTRY_BYTES, "adapter ID alias registry"
+        )
+    except FileNotFoundError:
+        return {}
+    data = _loads_safe_json(raw, "adapter ID alias registry", max_depth=MAX_MANIFEST_JSON_DEPTH)
+    return get_validated_adapter_alias_registry(data)
+
+
+def _require_adapter_publication_recovered(models_dir: str) -> None:
+    pending = get_adapter_publication_recovery_command(models_dir)
+    if pending:
+        raise ValueError(f"adapter publication recovery is required: run {pending}")
+
+
+def _is_identified_row(row: dict) -> bool:
+    row_id = row.get("id")
+    return isinstance(row_id, str) and bool(row_id)
+
+
+def _require_row_checkpoint_recovered(
+    models_dir: str,
+    live_row: dict,
+    alias_map: dict[str, str],
+) -> None:
+    adapter_path = live_row.get("adapter_path")
+    if isinstance(adapter_path, str) and adapter_path.strip():
+        adapter_abs = os.path.abspath(adapter_path)
+        adapter_parent = os.path.dirname(adapter_abs)
+        if os.path.normcase(adapter_parent) != os.path.normcase(models_dir):
+            _require_adapter_publication_recovered(adapter_parent)
+        if is_adapter_checkpoint_recovery_pending(adapter_abs):
+            raise ValueError("checkpoint recovery is required before updating manifest")
+        return
+    if _is_identified_row(live_row):
+        row_id = live_row["id"]
+        resolved_id = alias_map.get(os.path.normcase(row_id), row_id)
+        try:
+            validate_adapter_name(resolved_id)
+        except ValueError:
+            return
+        candidate = os.path.join(models_dir, resolved_id)
+        if is_adapter_checkpoint_recovery_pending(candidate):
+            raise ValueError("checkpoint recovery is required before updating manifest")
+
+
+def _find_matching_manifest_index(
+    live_manifest: list[dict],
+    target_entry: dict,
+    alias_map: dict[str, str],
+) -> int | None:
+    """Locate the live manifest row corresponding to target_entry, or None if deleted."""
+    if _is_identified_row(target_entry):
+        target_id = target_entry["id"]
+        target_key = os.path.normcase(target_id)
+        canonical_id = alias_map.get(target_key, target_id)
+        canonical_key = os.path.normcase(canonical_id)
+
+        search_ids = [canonical_id] if canonical_id == target_id else [canonical_id, target_id]
+        for candidate_id in search_ids:
+            exact = [idx for idx, row in enumerate(live_manifest) if row.get("id") == candidate_id]
+            if len(exact) == 1:
+                return exact[0]
+            if len(exact) > 1:
+                raise ValueError("duplicate adapter ID in manifest")
+            candidate_key = os.path.normcase(candidate_id)
+            folded = [
+                idx for idx, row in enumerate(live_manifest)
+                if _is_identified_row(row) and os.path.normcase(row["id"]) == candidate_key
+            ]
+            if len(folded) == 1:
+                return folded[0]
+            if len(folded) > 1:
+                raise ValueError("duplicate adapter ID in manifest")
+
+        history_keys = {target_key, canonical_key}
+        by_history = [
+            idx for idx, row in enumerate(live_manifest)
+            if isinstance(row.get("previous_ids"), list)
+            and any(
+                isinstance(prev, str) and os.path.normcase(prev) in history_keys
+                for prev in row["previous_ids"]
+            )
+        ]
+        if len(by_history) == 1:
+            return by_history[0]
+        if len(by_history) > 1:
+            raise ValueError("ambiguous historical adapter ID in manifest")
+        return None
+
+    legacy_indices = [
+        idx for idx, row in enumerate(live_manifest)
+        if not _is_identified_row(row)
+    ]
+    for idx in legacy_indices:
+        if live_manifest[idx] == target_entry:
+            return idx
+    legacy_key = (
+        target_entry.get("dataset_id"),
+        target_entry.get("zip_source"),
+        target_entry.get("name"),
+    )
+    by_key = [
+        idx for idx in legacy_indices
+        if (
+            live_manifest[idx].get("dataset_id"),
+            live_manifest[idx].get("zip_source"),
+            live_manifest[idx].get("name"),
+        ) == legacy_key
+    ]
+    if len(by_key) == 1:
+        return by_key[0]
+    if len(by_key) > 1:
+        raise ValueError("ambiguous legacy row in manifest")
+    return None
+
+
+def _validate_voice_features_finite(voice_features: dict) -> None:
+    if not isinstance(voice_features, dict):
+        raise ValueError("voice_features must be a JSON object")
+    for key, value in voice_features.items():
+        if key == "pitch_status":
+            if not isinstance(value, str):
+                raise ValueError("voice_features pitch_status must be a string")
+            continue
+        if type(value) is bool or not isinstance(value, (int, float)):
+            raise ValueError(f"voice_features {key} must be a finite number")
+        try:
+            is_finite = math.isfinite(value)
+        except OverflowError:
+            is_finite = False
+        if not is_finite:
+            raise ValueError(f"voice_features {key} must be a finite number")
+
+
+def _get_locked_voice_manifest(models_dir: str, manifest_path: str) -> list[dict]:
+    """Acquire shared naming lock, check pending recovery, and reload manifest."""
+    with lock_adapter_naming(models_dir, manifest_path):
+        _require_adapter_publication_recovered(models_dir)
+        return get_safe_voice_manifest(manifest_path)
+
+
+def _resolve_matching_manifest_index(
+    models_dir: str,
+    live_manifest: list[dict],
+    target_entry: dict,
+    alias_map: dict[str, str],
+) -> int | None:
+    match_index = _find_matching_manifest_index(live_manifest, target_entry, alias_map)
+    if match_index is not None:
+        return match_index
+    adapter_path = target_entry.get("adapter_path")
+    if isinstance(adapter_path, str) and adapter_path.strip():
+        adapter_parent = os.path.dirname(os.path.abspath(adapter_path))
+        if os.path.normcase(adapter_parent) != os.path.normcase(models_dir):
+            external_aliases = _get_safe_adapter_alias_map(adapter_parent)
+            if external_aliases:
+                return _find_matching_manifest_index(live_manifest, target_entry, external_aliases)
+    return None
+
+
+def _get_live_target_entry(
+    models_dir: str,
+    manifest_path: str,
+    target_entry: dict,
+) -> dict | None:
+    """Resolve the current manifest row before starting work, or None if deleted."""
+    with lock_adapter_naming(models_dir, manifest_path):
+        _require_adapter_publication_recovered(models_dir)
+        live_manifest = get_safe_voice_manifest(manifest_path)
+        alias_map = _get_safe_adapter_alias_map(models_dir)
+        match_index = _resolve_matching_manifest_index(models_dir, live_manifest, target_entry, alias_map)
+        if match_index is None:
+            return None
+        return copy.deepcopy(live_manifest[match_index])
+
+
+def apply_profile_manifest_update(
+    manifest_path: str,
+    target_entry: dict,
+    voice_features: dict,
+    voice_profile: str | None = None,
+) -> bool:
+    """Commit one profiled row under lock_adapter_naming without losing concurrent edits.
+
+    Returns True when the matching row was updated and written atomically, or
+    False when the row was concurrently deleted before commit.
+    """
+    _validate_voice_features_finite(voice_features)
+    if voice_profile is not None and not isinstance(voice_profile, str):
+        raise ValueError("voice_profile must be a string")
+    manifest_abs = os.path.abspath(manifest_path)
+    models_dir = os.path.dirname(manifest_abs)
+    with lock_adapter_naming(models_dir, manifest_abs):
+        _require_adapter_publication_recovered(models_dir)
+        live_manifest = get_safe_voice_manifest(manifest_abs)
+        alias_map = _get_safe_adapter_alias_map(models_dir)
+        match_index = _resolve_matching_manifest_index(models_dir, live_manifest, target_entry, alias_map)
+        if match_index is None:
+            return False
+        live_row = live_manifest[match_index]
+        _require_row_checkpoint_recovered(models_dir, live_row, alias_map)
+        live_row["voice_features"] = copy.deepcopy(voice_features)
+        if voice_profile is not None:
+            live_row["voice_profile"] = voice_profile
+        atomic_json_write(
+            live_manifest,
+            manifest_abs,
+            allow_nonatomic_fallback=False,
+            encoder=_StrictJSONEncoder,
+        )
+        return True
 
 
 def atomic_csv_write(rows: list[dict], target_path: str) -> None:
@@ -98,9 +506,14 @@ def run_preflight(manifest_path: str, model_path: str,
     except (ImportError, OSError, RuntimeError, AttributeError) as e:
         errors.append(f"llama_cpp unavailable: {type(e).__name__}")
     try:
-        get_voice_manifest(manifest_path)
-    except (OSError, ValueError) as e:
+        get_safe_voice_manifest(manifest_path, allow_retry=True)
+    except (OSError, ValueError, RecursionError) as e:
         errors.append(f"manifest unreadable: {get_safe_error(e)}")
+    try:
+        models_dir = os.path.dirname(os.path.abspath(manifest_path))
+        _require_adapter_publication_recovered(models_dir)
+    except (OSError, ValueError) as e:
+        errors.append(get_safe_error(e))
     if not os.path.isfile(model_path):
         errors.append(f"model not found: {get_safe_file_name(model_path)}")
     output_dir = os.path.dirname(os.path.abspath(output_csv))
@@ -502,8 +915,15 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+def _get_entry_dataset_id(entry: dict) -> str:
+    value = entry.get("dataset_id", entry.get("name", ""))
+    return value if isinstance(value, str) else ""
+
+
 def get_dataset_identity(dataset_id: str) -> tuple[str, str, str | None]:
     """Return narrator, book title, and ASIN parsed from a training dataset ID."""
+    if not isinstance(dataset_id, str):
+        return "", "", None
     s = dataset_id.removeprefix("narrator_")
     s = re.sub(r"_char\d+_vol\d+$", "", s)
     m = re.search(r"_([bB][a-zA-Z0-9]{9}|\d{10})(?:_|$)", s)
@@ -590,18 +1010,24 @@ def parse_book_title(dataset_id: str) -> str:
 
 def profile_csv_row(entry: dict) -> dict | None:
     """Build one CSV row from a completed manifest profile."""
+    if not isinstance(entry, dict):
+        return None
     profile = entry.get("voice_profile")
     features = entry.get("voice_features")
-    if not profile or not isinstance(features, dict):
+    if not isinstance(profile, str) or not profile or not isinstance(features, dict):
         return None
-    dataset_id = entry.get("dataset_id", entry.get("name", ""))
+    dataset_id = _get_entry_dataset_id(entry)
     mean_f0 = features.get("mean_f0", 0)
+    try:
+        gender_est = get_pitch_gender_estimate(mean_f0)
+    except OverflowError:
+        gender_est = "unknown"
     return {
         "id": entry.get("id", ""),
         "narrator": parse_narrator_name(dataset_id),
         "best_loss": entry.get("best_loss", entry.get("final_loss", 0)),
         "voice_profile": profile,
-        "gender_est": get_pitch_gender_estimate(mean_f0),
+        "gender_est": gender_est,
         "mean_f0": mean_f0,
         "std_f0": features.get("std_f0", 0),
         "speaking_rate": features.get("speaking_rate", 0),
@@ -699,22 +1125,30 @@ def main() -> int:
         print(json.dumps(report), flush=True)
         return 0 if report["status"] == "passed" else 1
 
-    if not os.path.exists(args.manifest):
+    manifest_abs = os.path.abspath(args.manifest)
+    models_dir = os.path.dirname(manifest_abs)
+    try:
+        initial_manifest = get_safe_voice_manifest(manifest_abs, allow_retry=True)
+    except FileNotFoundError:
         print(f"ERROR: manifest not found: {get_safe_file_name(args.manifest)} (run batch_train_lora.py first)")
         return 1
-    try:
-        manifest = get_voice_manifest(args.manifest)
     except (OSError, ValueError) as e:
         print(f"ERROR: manifest unreadable: {get_safe_error(e)}", flush=True)
         return 1
 
-    batch = [e for e in manifest if e.get('zip_source')]
-    todo  = [e for e in batch if args.overwrite or not e.get('voice_profile')]
+    batch = [e for e in initial_manifest if isinstance(e.get('zip_source'), str) and e['zip_source']]
+    todo  = [copy.deepcopy(e) for e in batch if args.overwrite or not e.get('voice_profile')]
+    del initial_manifest
 
     print(f"{len(batch)} adapters with zip_source — {len(todo)} to profile")
     if not todo:
         if not args.dry_run:
-            csv_rows = [row for entry in manifest
+            try:
+                live_manifest = _get_locked_voice_manifest(models_dir, manifest_abs)
+            except (OSError, ValueError) as e:
+                print(f"ERROR: manifest unreadable: {get_safe_error(e)}", flush=True)
+                return 1
+            csv_rows = [row for entry in live_manifest
                         if (row := profile_csv_row(entry)) is not None]
             try:
                 atomic_csv_write(csv_rows, args.output_csv)
@@ -757,8 +1191,23 @@ def main() -> int:
     epub_matches = {}
     epub_passages = {}
 
-    for i, entry in enumerate(todo, 1):
-        dataset_id = entry.get('dataset_id', entry.get('name', ''))
+    for i, target_entry in enumerate(todo, 1):
+        entry = target_entry
+        if not args.dry_run:
+            try:
+                live_entry = _get_live_target_entry(models_dir, manifest_abs, target_entry)
+            except (OSError, ValueError) as e:
+                print(f"ERROR: manifest unreadable: {get_safe_error(e)}", flush=True)
+                return 1
+            if live_entry is None:
+                print(f"[{i:3d}/{len(todo)}] SKIP — adapter removed from manifest", flush=True)
+                continue
+            if not args.overwrite and live_entry.get("voice_profile"):
+                print(f"[{i:3d}/{len(todo)}] SKIP — adapter already profiled", flush=True)
+                continue
+            entry = live_entry
+
+        dataset_id = _get_entry_dataset_id(entry)
         best_loss  = entry.get('best_loss', entry.get('final_loss', 0))
 
         print(f"[{i:3d}/{len(todo)}] {get_safe_file_name(dataset_id)[:72]}", flush=True)
@@ -817,7 +1266,7 @@ def main() -> int:
                 errors += 1
 
         if not args.dry_run:
-            entry['voice_features'] = {
+            voice_features = {
                 'pitch_status': 'measured' if is_measured_pitch(features['mean_f0']) else 'unvoiced',
                 'mean_f0':       round(features['mean_f0'], 1),
                 'std_f0':        round(features['std_f0'], 1),
@@ -827,20 +1276,31 @@ def main() -> int:
                 'smoothness':    round(features['smoothness'], 3),
                 'flatness':      round(features['flatness'], 4),
             }
-            if not llm_failed:
-                entry['voice_profile'] = description
-            # Checkpoint manifest after each narrator
+            # Checkpoint manifest under lock_adapter_naming after each narrator
             try:
-                atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
-            except OSError as e:
+                committed = apply_profile_manifest_update(
+                    manifest_abs,
+                    entry,
+                    voice_features,
+                    None if llm_failed else description,
+                )
+            except (OSError, ValueError) as e:
                 print(f"ERROR: unable to checkpoint profiler manifest: {get_safe_error(e)}", flush=True)
                 return 1
+            if not committed:
+                print("  SKIP — adapter removed from manifest before commit", flush=True)
+                continue
 
         if not llm_failed:
             processed_count += 1
 
     if not args.dry_run:
-        csv_rows = [row for entry in manifest if (row := profile_csv_row(entry)) is not None]
+        try:
+            live_manifest = _get_locked_voice_manifest(models_dir, manifest_abs)
+        except (OSError, ValueError) as e:
+            print(f"ERROR: unable to read profiler manifest for CSV export: {get_safe_error(e)}", flush=True)
+            return 1
+        csv_rows = [row for entry in live_manifest if (row := profile_csv_row(entry)) is not None]
         try:
             atomic_csv_write(csv_rows, args.output_csv)
         except OSError as e:
