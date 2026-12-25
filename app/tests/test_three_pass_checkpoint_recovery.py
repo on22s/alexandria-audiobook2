@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+from tests.test_support import HANG_SECONDS
 
 if os.environ.get('THREE_PASS_CHECKPOINT_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_checkpoint_saved', os.environ['THREE_PASS_CHECKPOINT_SOURCE'])
@@ -57,7 +58,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch.objec
     tp.run_three_pass(delivery_client(),'fixture',sys.argv[2],LLMGenParams(max_tokens=500,segmentation='llm',structured_output='off'),18,output_path=sys.argv[1])
 '''
             stopped = subprocess.run([sys.executable, '-c', child, output, source],
-                                     capture_output=True, text=True, timeout=15)
+                                     capture_output=True, text=True, timeout=HANG_SECONDS)
             self.assertEqual(stopped.returncode, 93, stopped.stdout + stopped.stderr)
             replayed = []
             def segment(client, model, chunk, params, **kwargs):

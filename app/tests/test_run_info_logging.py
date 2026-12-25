@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import review_startup
 import three_pass_generate as tp
+from tests.test_support import HANG_SECONDS
 
 NAME = 'Marigold Thistlewood'
 SOURCE = (f'{NAME} opened the lantern shop at dawn. The kettle hummed on the stove. '
@@ -919,23 +920,32 @@ class RunEndTests(unittest.TestCase):
         """#2736: lines printed before the worker goes quiet are on disk while it waits."""
         import core
         child = [sys.executable, '-u', '-c',
-                 "import time\nprint('line A', flush=True)\ntime.sleep(1.5)\n"
+                 "import os,sys,time\nprint('line A', flush=True)\ntime.sleep(1.5)\n"
                  "print('line B', flush=True)\nprint('line C', flush=True)\nprint('line D', flush=True)\n"
-                 "time.sleep(4)\nprint('line E', flush=True)"]
+                 "end=time.monotonic()+200\n"
+                 "while not os.path.exists(sys.argv[1]) and time.monotonic()<end: time.sleep(.05)\nprint('line E', flush=True)"]
         state = {'running': True, 'logs': [], 'cancel': False}
         with tempfile.TemporaryDirectory() as tmp, patch.dict(core.process_state, {'flush_probe': state}):
             log = Path(tmp, 'probe-latest.log')
+            go_on = Path(tmp, 'go-on')
+            child.append(str(go_on))
             log.write_text('# header\n', encoding='utf-8')
             worker = threading.Thread(target=core._stream_subprocess_to_logs, args=(child, tmp, state),
                                       kwargs={'log_file': str(log)}, daemon=True)
             worker.start()
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + HANG_SECONDS
             while 'line D' not in state['logs'] and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.assertIn('line D', state['logs'])
-            time.sleep(1.0)
+            # The worker prints line E only after go_on exists, so a line D in the
+            # file was written while the worker was quiet.
+            deadline = time.monotonic() + 30
+            while 'line D' not in log.read_text(encoding='utf-8') and time.monotonic() < deadline:
+                time.sleep(0.05)
             waiting = log.read_text(encoding='utf-8').splitlines()
-            worker.join(20)
+            go_on.touch()
+            worker.join(HANG_SECONDS)
+            self.assertFalse(worker.is_alive(), 'the worker did not finish')
             finished = log.read_text(encoding='utf-8').splitlines()
         self.assertEqual(['# header', 'line A', 'line B', 'line C', 'line D'], waiting)
         self.assertEqual(waiting + ['line E'], finished)

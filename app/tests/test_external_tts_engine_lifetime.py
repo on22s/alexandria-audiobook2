@@ -17,6 +17,7 @@ import wave
 from tests.test_external_tts_client_process import FAKE_SDK, is_alive
 from project import ProjectManager
 import tts
+from tests.test_support import HANG_SECONDS
 
 
 def read_events(path, allow_partial=False):
@@ -267,7 +268,7 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
             "from tts import TTSEngine\n"
             f"events=Path({str(self.root / 'events.jsonl')!r})\n"
             f"output={str(self.root / 'native.wav')!r}\n"
-            "engine=TTSEngine({'tts':{'mode':'external','url':'http://fixture/ok','parallel_workers':1,'external_timeout_seconds':30}})\n"
+            "engine=TTSEngine({'tts':{'mode':'external','url':'http://fixture/ok','parallel_workers':1,'external_timeout_seconds':300}})\n"
             "threading.Thread(target=engine.generate_custom_voice,args=('hang','','A',{'A':{'voice':'Ryan'}},output),daemon=True).start()\n"
             "deadline=time.monotonic()+5\n"
             "while time.monotonic()<deadline:\n"
@@ -278,7 +279,7 @@ class ExternalEngineLifetimeTests(unittest.TestCase):
             " raise RuntimeError('SDK did not block')\n"
             "print('engine-exit-ready',flush=True)\n")
         result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).parents[1],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=HANG_SECONDS)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn('engine-exit-ready', result.stdout)
         events = self.events()
