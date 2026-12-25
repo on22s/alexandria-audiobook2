@@ -16859,11 +16859,7 @@
     , "tests.test_project_scope_files.ScopeFileTests.test_tiny_metadata_read_does_not_allocate_the_whole_file_limit"
   ]
   , "test_project_scope_history": [
-    "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_broken_symlink_refused_history_off_skips_and_state_json_error_not_misattributed"
-    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_missing_audio_skips_retention_preserves_siblings_and_allows_voice_save"
-    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_permission_error_raises_value_error_with_uid_and_relative_path_and_400_on_voice_save"
-    , "tests.test_project_scope_history.PreserveRetainedTakesMissingAudioTests.test_property_missing_skips_and_permission_error_is_path_safe"
-    , "tests.test_project_scope_history.ScopeHistoryTests.test_absent_history_does_not_initialize_archive_or_locks"
+    "tests.test_project_scope_history.ScopeHistoryTests.test_absent_history_does_not_initialize_archive_or_locks"
     , "tests.test_project_scope_history.ScopeHistoryTests.test_retained_and_removed_versions_preserve_manifest_and_changed_payload_is_refused"
     , "tests.test_project_scope_history.ScopeHistoryTests.test_retained_predecessor_slot_is_fenced_to_original_file_version"
   ]
@@ -24622,6 +24618,12 @@
   , "test_take_restoration_recovery": [
     "tests.test_take_restoration_recovery.TakeRestorationRecoveryTests.test_hard_exits_preserve_selected_and_archived_bytes_then_allow_idle_cleanup_and_retry"
   ]
+  , "test_take_retention_missing_audio": [
+    "tests.test_take_retention_missing_audio.PreserveRetainedTakesMissingAudioTests.test_broken_symlink_refused_history_off_skips_and_state_json_error_not_misattributed"
+    , "tests.test_take_retention_missing_audio.PreserveRetainedTakesMissingAudioTests.test_missing_audio_skips_retention_preserves_siblings_and_allows_voice_save"
+    , "tests.test_take_retention_missing_audio.PreserveRetainedTakesMissingAudioTests.test_permission_error_raises_value_error_with_uid_and_relative_path_and_400_on_voice_save"
+    , "tests.test_take_retention_missing_audio.PreserveRetainedTakesMissingAudioTests.test_property_missing_skips_and_permission_error_is_path_safe"
+  ]
   , "test_take_retention_process_death": [
     "tests.test_take_retention_process_death.TakeRetentionProcessDeathTests.test_actual_process_death_preserves_original_take_and_allows_explicit_retry"
   ]
@@ -27458,10 +27460,6 @@
   , "test_voice_dataset_merge": [
     "tests.test_voice_dataset_merge.MergeArtifactRecoveryTests.test_fingerprint_metadata_and_hash_describe_same_opened_inode"
     , "tests.test_voice_dataset_merge.MergeArtifactRecoveryTests.test_invalid_utf8_manifest_is_rebuilt_as_real_audio_zip"
-    , "tests.test_voice_dataset_merge.VoiceDatasetMergePropertyTests.test_property_malformed_jsonl_rows_always_raise_value_error"
-    , "tests.test_voice_dataset_merge.VoiceDatasetMergePropertyTests.test_property_malformed_manifests_never_crash_is_reusable_merge"
-    , "tests.test_voice_dataset_merge.VoiceDatasetMergePropertyTests.test_property_tests_use_shared_hypothesis_profile"
-    , "tests.test_voice_dataset_merge.VoiceDatasetMergePropertyTests.test_property_valid_destination_names_up_to_os_limit_merge_and_reuse"
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeSafetyTests.test_a_merge_of_a_whole_narrator_is_reused"
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeSafetyTests.test_an_empty_ref_audio_means_no_reference"
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeSafetyTests.test_damaged_members_of_every_compression_are_refused_cleanly"
@@ -27482,6 +27480,12 @@
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeTests.test_merge_preserves_unique_clips_provenance_and_removes_pcm_duplicates"
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeTests.test_old_merge_cache_is_rebuilt_with_distinct_sample_rates"
     , "tests.test_voice_dataset_merge.VoiceDatasetMergeTests.test_source_fingerprint_covers_middle_bytes_even_when_size_and_mtime_are_unchanged"
+  ]
+  , "test_voice_dataset_merge_properties": [
+    "tests.test_voice_dataset_merge_properties.VoiceDatasetMergePropertyTests.test_property_malformed_jsonl_rows_always_raise_value_error"
+    , "tests.test_voice_dataset_merge_properties.VoiceDatasetMergePropertyTests.test_property_malformed_manifests_never_crash_is_reusable_merge"
+    , "tests.test_voice_dataset_merge_properties.VoiceDatasetMergePropertyTests.test_property_tests_use_shared_hypothesis_profile"
+    , "tests.test_voice_dataset_merge_properties.VoiceDatasetMergePropertyTests.test_property_valid_destination_names_up_to_os_limit_merge_and_reuse"
   ]
   , "test_voice_dataset_quality": [
     "tests.test_voice_dataset_quality.VoiceDatasetQualityTests.test_metrics_and_warnings_detect_real_failure_modes"
