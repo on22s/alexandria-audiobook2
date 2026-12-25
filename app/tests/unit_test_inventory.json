@@ -1362,6 +1362,7 @@
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_key_failure_reports_failed_config_rollback_without_leaking"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_key_failure_restores_prior_server_config"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_names_an_insecure_key_store_and_keeps_the_saved_settings"
+    , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_snapshot_and_rollback_edge_cases"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_valid_variants_keep_existing_behavior"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_with_a_key_still_refuses_an_insecure_key_store"
     , "tests.test_audiobookshelf_routes.AbsRouteTests.test_save_config_with_a_key_still_refuses_when_the_key_store_fails"

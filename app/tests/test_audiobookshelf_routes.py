@@ -1,8 +1,10 @@
 """Audiobookshelf routes: secret storage, server-bound preview/send, and status (#1727)."""
 import asyncio
+import errno
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -330,10 +332,18 @@ class AbsRouteTests(unittest.TestCase):
                                if p.name.startswith('.publication-')]
                 self.assertEqual([], stray_temps)
 
-        # An existing empty prior config file is restored as empty, not deleted.
+        # An existing empty prior config file is restored atomically as empty, not deleted.
         config_file.write_bytes(b'')
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
+        replace_calls = []
+        real_replace = os.replace
+
+        def spy_replace(src, dst):
+            replace_calls.append((src, dst))
+            return real_replace(src, dst)
+
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'replace', side_effect=spy_replace), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base,
                 'api_key': 'new-secret',
@@ -343,6 +353,11 @@ class AbsRouteTests(unittest.TestCase):
             self.assertEqual(503, response.status_code, response.text)
         self.assertTrue(config_file.exists())
         self.assertEqual(b'', config_file.read_bytes())
+        self.assertTrue(any(
+            os.path.basename(src).startswith('.publication-')
+            and os.path.abspath(dst) == os.path.abspath(config_file)
+            for src, dst in replace_calls
+        ))
 
         # Rolling back a previously absent config file ignores FileNotFoundError cleanly.
         config_file.unlink()
@@ -359,11 +374,16 @@ class AbsRouteTests(unittest.TestCase):
     def test_save_config_key_failure_reports_failed_config_rollback_without_leaking(self):
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
         new_base = 'http://127.0.0.1:65534'
-        import adapter_publication
+        real_replace = os.replace
+
+        def fail_rollback_replace(src, dst):
+            if os.path.basename(src).startswith('.publication-'):
+                raise OSError('simulated-rollback-io-detail')
+            return real_replace(src, dst)
+
         client, patch_dir, _ = self._client()
         with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
-                patch.object(adapter_publication, 'save_adapter_publication_bytes',
-                             side_effect=OSError('simulated-rollback-io-detail')), \
+                patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 self.assertLogs(editor.logger, level='WARNING') as rollback_logs, client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base,
@@ -372,6 +392,7 @@ class AbsRouteTests(unittest.TestCase):
                 'folder_id': 'fol_2',
             })
             self.assertEqual(503, response.status_code, response.text)
+            self.assertIn('Could not store the API key', response.text)
             self.assertIn('Previous server settings could not be restored', response.text)
             self.assertNotIn('route-secret', response.text)
             self.assertNotIn('locked:', response.text)
@@ -379,17 +400,328 @@ class AbsRouteTests(unittest.TestCase):
         joined_logs = '\n'.join(rollback_logs.output)
         self.assertIn('Could not restore Audiobookshelf server config', joined_logs)
         self.assertNotIn('route-secret', joined_logs)
+        self.assertNotIn('simulated-rollback-io-detail', joined_logs)
+        self.assertEqual([], [p.name for p in Path(self.data_dir).iterdir()
+                              if p.name.startswith('.publication-')])
+
+        # Temp cleanup OSError during failed rollback logs a sanitized warning and still reports 503.
+        real_unlink = os.unlink
+
+        def fail_temp_unlink(path):
+            if os.path.basename(str(path)).startswith('.publication-'):
+                raise OSError('simulated-temp-cleanup-detail')
+            return real_unlink(path)
+
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'replace', side_effect=fail_rollback_replace), \
+                patch.object(os, 'unlink', side_effect=fail_temp_unlink), \
+                self.assertLogs(editor.logger, level='WARNING') as cleanup_logs, client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base,
+                'api_key': 'route-secret',
+                'library_id': 'lib_2',
+                'folder_id': 'fol_2',
+            })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertIn('Previous server settings could not be restored', response.text)
+        joined_cleanup = '\n'.join(cleanup_logs.output)
+        self.assertIn('Could not remove temporary Audiobookshelf config rollback file', joined_cleanup)
+        self.assertNotIn('simulated-temp-cleanup-detail', joined_cleanup)
+        for stray in Path(self.data_dir).glob('.publication-*'):
+            real_unlink(str(stray))
+
+        # Non-OSError raised by rollback itself is not swallowed by except OSError.
+        def fail_rollback_unexpected(src, dst):
+            if os.path.basename(src).startswith('.publication-'):
+                raise RuntimeError('rollback-unexpected-bug')
+            return real_replace(src, dst)
+
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'replace', side_effect=fail_rollback_unexpected):
+            req = editor.AbsConfigRequest(
+                base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
+            with self.assertRaisesRegex(RuntimeError, 'rollback-unexpected-bug'):
+                editor._save_abs_config_sync(req)
+        self.assertEqual([], [p.name for p in Path(self.data_dir).iterdir()
+                              if p.name.startswith('.publication-')])
+
+        # DeliveryError with status 400 preserves 400 and __cause__ when rollback fails.
+        original_error = delivery.DeliveryError('Key rejected.', 400)
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+                patch.object(delivery, 'save_api_key', side_effect=original_error), \
+                patch.object(os, 'replace', side_effect=fail_rollback_replace), \
+                self.assertLogs(editor.logger, level='WARNING'):
+            req = editor.AbsConfigRequest(
+                base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
+            with self.assertRaises(HTTPException) as ctx:
+                editor._save_abs_config_sync(req)
+        self.assertEqual(400, ctx.exception.status_code)
+        self.assertIn('Key rejected.', str(ctx.exception.detail))
+        self.assertIn('Previous server settings could not be restored', str(ctx.exception.detail))
+        self.assertIsInstance(ctx.exception.__cause__, delivery.DeliveryError)
+        self.assertIs(original_error, ctx.exception.__cause__.__cause__)
+
+        # Absent prior config file: unlink failure warns and says new settings could not be removed.
+        Path(self.data_dir, delivery.CONFIG_NAME).unlink()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'unlink',
+                             side_effect=PermissionError(errno.EACCES, 'simulated-unlink-detail')), \
+                self.assertLogs(editor.logger, level='WARNING') as unlink_logs, client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base,
+                'api_key': 'route-secret',
+                'library_id': 'lib_2',
+                'folder_id': 'fol_2',
+            })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertIn('New server settings could not be removed', response.text)
+            self.assertNotIn('simulated-unlink-detail', response.text)
+        self.assertIn('Could not restore Audiobookshelf server config', '\n'.join(unlink_logs.output))
+        self.assertNotIn('simulated-unlink-detail', '\n'.join(unlink_logs.output))
 
         # Non-DeliveryError from save_api_key still propagates even when rollback fails.
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
         with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_api_key', side_effect=RuntimeError('unexpected-key-crash')), \
-                patch.object(adapter_publication, 'save_adapter_publication_bytes',
-                             side_effect=OSError('simulated-rollback-io-detail')), \
+                patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 self.assertLogs(editor.logger, level='WARNING'):
             req = editor.AbsConfigRequest(
                 base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
             with self.assertRaisesRegex(RuntimeError, 'unexpected-key-crash'):
                 editor._save_abs_config_sync(req)
+
+        # BaseException (not Exception) also rolls back prior settings and removes newly created file.
+        class _AbortSave(BaseException):
+            pass
+
+        cfg_path = Path(self.data_dir, delivery.CONFIG_NAME)
+        before_bytes = cfg_path.read_bytes()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+                patch.object(delivery, 'save_api_key', side_effect=_AbortSave('abort')):
+            req = editor.AbsConfigRequest(
+                base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
+            with self.assertRaises(_AbortSave):
+                editor._save_abs_config_sync(req)
+        self.assertEqual(before_bytes, cfg_path.read_bytes())
+
+        cfg_path.unlink()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+                patch.object(delivery, 'save_api_key', side_effect=_AbortSave('abort')):
+            req = editor.AbsConfigRequest(
+                base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
+            with self.assertRaises(_AbortSave):
+                editor._save_abs_config_sync(req)
+        self.assertFalse(cfg_path.exists())
+
+    def test_save_config_snapshot_and_rollback_edge_cases(self):
+        cfg_path = Path(self.data_dir, delivery.CONFIG_NAME)
+        new_base = 'http://127.0.0.1:65534'
+        client, patch_dir, patch_keyring = self._client()
+
+        # Symlink to an external file: refused before modifying disk or keyring.
+        with tempfile.TemporaryDirectory() as external_dir:
+            outside = Path(external_dir, 'outside.txt')
+            outside.write_bytes(b'external-content-do-not-copy')
+            os.symlink(str(outside), str(cfg_path))
+            with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                    self.assertLogs(editor.logger, level='WARNING') as sym_logs, client:
+                response = client.post('/api/abs/config', json={
+                    'base_url': new_base, 'api_key': 'route-secret',
+                })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertTrue(cfg_path.is_symlink())
+            self.assertEqual(b'external-content-do-not-copy', outside.read_bytes())
+            self.assertNotIn('external-content-do-not-copy', '\n'.join(sym_logs.output))
+            cfg_path.unlink()
+
+        # Dangling symlink: refused and preserved intact.
+        os.symlink(os.path.join(self.data_dir, 'missing-target.json'), str(cfg_path))
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                self.assertLogs(editor.logger, level='WARNING'), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret',
+            })
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertTrue(os.path.lexists(cfg_path))
+        self.assertTrue(cfg_path.is_symlink())
+        cfg_path.unlink()
+
+        # Directory at config_path: invalid URL still returns 400; valid URL refuses with 503.
+        cfg_path.mkdir()
+        with patch_dir, patch_keyring, client:
+            bad = client.post('/api/abs/config', json={
+                'base_url': 'http://example.com:13378', 'api_key': 'route-secret',
+            })
+            self.assertEqual(400, bad.status_code, bad.text)
+            with self.assertLogs(editor.logger, level='WARNING'):
+                refused = client.post('/api/abs/config', json={
+                    'base_url': new_base, 'api_key': 'route-secret',
+                })
+            self.assertEqual(503, refused.status_code, refused.text)
+        self.assertTrue(cfg_path.is_dir())
+        cfg_path.rmdir()
+
+        # FIFO (named pipe) on POSIX: invalid URL returns 400; valid URL refuses without blocking.
+        if hasattr(os, 'mkfifo'):
+            os.mkfifo(str(cfg_path))
+            with patch_dir, patch_keyring, client:
+                bad = client.post('/api/abs/config', json={
+                    'base_url': 'http://example.com:13378', 'api_key': 'route-secret',
+                })
+                self.assertEqual(400, bad.status_code, bad.text)
+                with self.assertLogs(editor.logger, level='WARNING'):
+                    refused = client.post('/api/abs/config', json={
+                        'base_url': new_base, 'api_key': 'route-secret',
+                    })
+                self.assertEqual(503, refused.status_code, refused.text)
+            cfg_path.unlink()
+
+        # Oversized regular file: refused before modifying disk or keyring.
+        cfg_path.write_bytes(b'x' * (editor._MAX_ABS_CONFIG_BYTES + 1))
+        with patch_dir, patch_keyring, self.assertLogs(editor.logger, level='WARNING') as size_logs, client:
+            refused = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret',
+            })
+        self.assertEqual(503, refused.status_code, refused.text)
+        self.assertIn('Could not safely back up', refused.text)
+        self.assertEqual({}, self.fake.store)
+        self.assertIn('Could not snapshot Audiobookshelf server config', '\n'.join(size_logs.output))
+
+        # Growing file past limit after fstat (st_size <= limit, read exceeds limit): also refused.
+        real_fstat = os.fstat
+        real_open = os.open
+        opened_flags = []
+
+        def spy_open(path, flags, *args, **kwargs):
+            if os.path.abspath(str(path)) == os.path.abspath(cfg_path):
+                opened_flags.append(flags)
+            return real_open(path, flags, *args, **kwargs)
+
+        def small_size_fstat(fd):
+            st = real_fstat(fd)
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                   st.st_uid, st.st_gid, 10, st.st_atime, st.st_mtime, st.st_ctime))
+
+        with patch_dir, patch_keyring, patch.object(os, 'open', side_effect=spy_open), \
+                patch.object(os, 'fstat', side_effect=small_size_fstat), \
+                self.assertLogs(editor.logger, level='WARNING'), client:
+            refused = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret',
+            })
+        self.assertEqual(503, refused.status_code, refused.text)
+        self.assertTrue(opened_flags)
+        if hasattr(os, 'O_NOFOLLOW'):
+            self.assertTrue(opened_flags[-1] & os.O_NOFOLLOW)
+        if hasattr(os, 'O_NONBLOCK'):
+            self.assertTrue(opened_flags[-1] & os.O_NONBLOCK)
+        cfg_path.unlink()
+
+        # TOCTOU: fstat reports non-regular file after lstat succeeded -> refused and fd closed.
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        closed_fds = []
+        real_close = os.close
+
+        def spy_close(fd):
+            closed_fds.append(fd)
+            return real_close(fd)
+
+        def fifo_fstat(fd):
+            st = real_fstat(fd)
+            return os.stat_result((stat.S_IFIFO | 0o600, st.st_ino, st.st_dev, st.st_nlink,
+                                   st.st_uid, st.st_gid, 0, st.st_atime, st.st_mtime, st.st_ctime))
+
+        with patch_dir, patch_keyring, patch.object(os, 'fstat', side_effect=fifo_fstat), \
+                patch.object(os, 'close', side_effect=spy_close), \
+                self.assertLogs(editor.logger, level='WARNING'), client:
+            refused = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret',
+            })
+        self.assertEqual(503, refused.status_code, refused.text)
+        self.assertTrue(closed_fds)
+
+        # Unreadable regular file (PermissionError on os.open): 503 with sanitized log and cause chain.
+        perm_error = PermissionError(errno.EACCES, 'simulated-snapshot-perm-detail')
+
+        def fail_snapshot_open(path, flags, *args, **kwargs):
+            if os.path.abspath(str(path)) == os.path.abspath(cfg_path):
+                raise perm_error
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch_dir, patch_keyring, patch.object(os, 'open', side_effect=fail_snapshot_open), \
+                self.assertLogs(editor.logger, level='WARNING') as perm_logs:
+            req = editor.AbsConfigRequest(base_url=new_base, api_key='route-secret')
+            with self.assertRaises(HTTPException) as perm_ctx:
+                editor._save_abs_config_sync(req)
+        self.assertEqual(503, perm_ctx.exception.status_code)
+        self.assertNotIn('simulated-snapshot-perm-detail', str(perm_ctx.exception.detail))
+        self.assertNotIn('simulated-snapshot-perm-detail', '\n'.join(perm_logs.output))
+        self.assertIsInstance(perm_ctx.exception.__cause__, delivery.DeliveryError)
+        self.assertIs(perm_error, perm_ctx.exception.__cause__.__cause__)
+
+        # Exact _MAX_ABS_CONFIG_BYTES boundary succeeds (not rejected by >=).
+        exact_bytes = cfg_path.read_bytes()
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(editor, '_MAX_ABS_CONFIG_BYTES', len(exact_bytes)), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
+            })
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertNotIn('Could not safely back up', response.text)
+        self.assertEqual(exact_bytes, cfg_path.read_bytes())
+
+        # TOCTOU: file vanishes between os.lstat and os.open -> treated as absent and unlinked on rollback.
+        real_lstat = os.lstat
+
+        def vanish_on_open(path, flags, *args, **kwargs):
+            if os.path.abspath(str(path)) == os.path.abspath(cfg_path):
+                raise FileNotFoundError(errno.ENOENT, 'vanished')
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'lstat', side_effect=real_lstat), \
+                patch.object(os, 'open', side_effect=vanish_on_open), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
+            })
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertFalse(cfg_path.exists())
+
+        # Mode preservation and best-effort directory fsync (EINVAL after replace does not falsely fail).
+        delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
+        os.chmod(cfg_path, 0o644)
+        before_mode = stat.S_IMODE(cfg_path.stat().st_mode)
+        real_fsync = os.fsync
+
+        def fsync_dir_einval(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, 'Invalid argument')
+            return real_fsync(fd)
+
+        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch.object(os, 'fsync', side_effect=fsync_dir_einval), client:
+            response = client.post('/api/abs/config', json={
+                'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
+            })
+        self.assertEqual(503, response.status_code, response.text)
+        self.assertNotIn('could not be restored', response.text)
+        self.assertEqual(before_mode, stat.S_IMODE(cfg_path.stat().st_mode))
+        self.assertEqual('lib_1', delivery.get_server_config(self.data_dir).get('library_id'))
+
+        # Empty DATA_DIR rollback resolves parent directory cleanly instead of failing sync('').
+        old_cwd = os.getcwd()
+        os.chdir(self.data_dir)
+        try:
+            with patch.object(editor, 'DATA_DIR', ''), \
+                    patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
+                response = client.post('/api/abs/config', json={
+                    'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
+                })
+            self.assertEqual(503, response.status_code, response.text)
+            self.assertNotIn('could not be restored', response.text)
+            self.assertEqual('lib_1', delivery.get_server_config(self.data_dir).get('library_id'))
+        finally:
+            os.chdir(old_cwd)
 
     def test_save_config_valid_variants_keep_existing_behavior(self):
         client, patch_dir, patch_keyring = self._client()
@@ -414,7 +746,7 @@ class AbsRouteTests(unittest.TestCase):
                              self.fake.get_password(delivery.CREDENTIAL_SERVICE, self.base))
 
             # Updating without an api_key (None, empty, or whitespace) keeps the stored key.
-            for omitted_key in (None, '', '   '):
+            for omitted_key in (None, '', '   ', '\t\n '):
                 with self.subTest(omitted_key=repr(omitted_key)):
                     updated = client.post('/api/abs/config', json={
                         'base_url': self.base,
