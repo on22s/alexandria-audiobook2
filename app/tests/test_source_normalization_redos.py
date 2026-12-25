@@ -189,6 +189,9 @@ class SourceNormalizationLinearTimeTests(unittest.TestCase):
             "Manifesto.\nOriginal Web Novel Chapter - Complete." + " \n" * 20000 + "x",
             "Manifesto.\nOriginal Web Novel Chapter - Complete.\n"
             + "Original Translation by " + ". " * 20000 + "x",
+            "Manifesto.\nOriginal Web Novel Chapter - Complete." + " " * 40000 + "\n",
+            "Manifesto.\nOriginal Web Novel Chapter - Complete.\n"
+            + "Original Translation by a." + " " * 40000 + "x",
         ]
         for payload in cases:
             started = time.process_time()
@@ -200,6 +203,18 @@ class SourceNormalizationLinearTimeTests(unittest.TestCase):
                 elapsed, 0.5,
                 f"strip_known_front_matter took {elapsed:.3f}s CPU on {len(payload)} chars",
             )
+
+        tail_payload = (
+            "Original Web Novel Chapter - Complete.\n"
+            "Original Translation by Someone." + "\n" * 40000 + "x"
+        )
+        started = time.process_time()
+        self.assertIsNone(sn._FRONT_MATTER_ANCHOR.fullmatch(tail_payload))
+        elapsed = time.process_time() - started
+        self.assertLess(
+            elapsed, 0.5,
+            f"_FRONT_MATTER_ANCHOR.fullmatch took {elapsed:.3f}s CPU on {len(tail_payload)} chars",
+        )
 
     def test_scaling_from_2k_to_40k_stays_subquadratic(self):
         # On the buggy quadratic regexes, a 20x length increase grows CPU time
@@ -274,6 +289,9 @@ class IllustrationCaptionParityTests(unittest.TestCase):
             "Illustration from Volume 1, coloring by\t\t(source)",
             "Illustration from Volume 1, coloring by\u00a0\u00a0(source)",
             "Illustration from Volume 1, coloring by\u2028\u2028(source)",
+            "Illustration from Volume 1, coloring byArtist (source)",
+            "Illustration from Volume 1, coloring by a b (source) c (source)",
+            "Illustration from Volume 1, coloring by a\rb (source)",
             "Illustration from Volume 1, coloring by a(source) (source)",
             "Illustration from Volume 1, coloring by ab(source)",
             "Illustration from Volume 1, coloring by " + "a" * 99 + " (source)",
@@ -470,9 +488,27 @@ class FrontMatterAnchorParityTests(unittest.TestCase):
             ),
             (
                 "Manifesto.\n"
+                "Original Light Novel Chapter - Incomplete.  \n \t \n"
+                "Original Translation by Translator. \r\n \n"
+                "Next line."
+            ),
+            (
+                "Manifesto.\n"
+                "Original Light Novel Chapter - Incomplete.\t\n"
+                "Original Translation by Translator.\u00a0\n"
+                "Next line."
+            ),
+            (
+                "Manifesto.\n"
                 "Original Light Novel Chapter - incomplete.  \n \t \n"
                 "Original Translation by Translator. \r\n \n"
                 "Next line."
+            ),
+            (
+                "Manifesto.\n"
+                "Original Web Novel Chapter - Complete."
+                "Original Translation by Someone.\n"
+                "Story."
             ),
             (
                 "Manifesto.\n"
@@ -490,6 +526,16 @@ class FrontMatterAnchorParityTests(unittest.TestCase):
                     _reference_strip_front_matter(text),
                     sn.strip_known_front_matter(text),
                 )
+        matched_case = (
+            "Manifesto.\n"
+            "Original Light Novel Chapter - Incomplete.  \n \t \n"
+            "Original Translation by Translator. \r\n \n"
+            "Next line."
+        )
+        self.assertEqual(
+            ("Next line.", {"removed_chars": len(matched_case) - len("Next line."), "removed_lines": 5}),
+            sn.strip_known_front_matter(matched_case),
+        )
 
 
 if __name__ == "__main__":
