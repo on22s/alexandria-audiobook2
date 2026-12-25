@@ -19,7 +19,7 @@ import zipfile
 from hypothesis import example, given, strategies as st
 
 from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
-from tests.test_support import assume_ample_free_disk, write_test_adapter
+from tests.test_support import assume_ample_free_disk, skip_unless_symlink, write_test_adapter
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -294,6 +294,159 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
             self.assertFalse((dest / "metadata.jsonl").exists())
             self.assertTrue((dest / "__MACOSX" / "metadata.jsonl").is_file())
             self._assert_no_staging_leftovers(root)
+
+    def test_ds_store_file_beside_sole_wrapper_flattens_and_refuses_conflicts_or_dir(self):
+        with self.subTest(case="valid-ds-store-wrapper"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "dest"
+            meta = '{"audio_filepath":"clip.wav","text":"hello"}\n'
+            ds_store = b"\x00\x00\x00\x01Bud1"
+            archive = _write_zip(
+                root / "ds_store.zip",
+                {
+                    ".DS_Store": ds_store,
+                    "sub/metadata.jsonl": meta,
+                    "sub/clip.wav": b"audio",
+                },
+            )
+            batch_train.extract_zip(str(archive), str(dest))
+            self.assertEqual(meta, (dest / "metadata.jsonl").read_text(encoding="utf-8"))
+            self.assertEqual(b"audio", (dest / "clip.wav").read_bytes())
+            self.assertEqual(ds_store, (dest / ".DS_Store").read_bytes())
+            self._assert_no_staging_leftovers(root)
+
+        for nested_ds in (".DS_Store", ".ds_store"):
+            with self.subTest(case=f"ds-store-collision-{nested_ds}"), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dest = root / "dest"
+                dest.mkdir()
+                (dest / "prior.txt").write_bytes(b"prior")
+                archive = _write_zip(
+                    root / "ds_store_conflict.zip",
+                    {
+                        ".DS_Store": b"root",
+                        "sub/metadata.jsonl": '{"audio_filepath":"clip.wav","text":"hello"}\n',
+                        f"sub/{nested_ds}": b"nested",
+                    },
+                )
+                with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+                    batch_train.extract_zip(str(archive), str(dest))
+                self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
+                self._assert_no_staging_leftovers(root)
+
+        with self.subTest(case="ds-store-dir-not-ignored"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "dest"
+            archive = _write_zip(
+                root / "ds_store_dir.zip",
+                {
+                    ".DS_Store/": b"",
+                    "sub/metadata.jsonl": '{"audio_filepath":"clip.wav","text":"hello"}\n',
+                    "sub/clip.wav": b"audio",
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "sole top-level archive entry"):
+                batch_train.extract_zip(str(archive), str(dest))
+            self.assertFalse(dest.exists())
+            self._assert_no_staging_leftovers(root)
+
+    @skip_unless_symlink
+    def test_apply_nested_dataset_flattening_refuses_symlinks(self):
+        with self.subTest(case="symlinked-nested-dir"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            outside = root / "outside"
+            staging.mkdir(parents=True)
+            outside.mkdir()
+            (outside / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
+            (outside / "a.wav").write_bytes(b"keep-outside")
+            os.symlink(outside, staging / "sub")
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self.assertEqual(b"keep-outside", (outside / "a.wav").read_bytes())
+            self._assert_no_staging_leftovers(parent)
+
+        with self.subTest(case="symlinked-macosx-dir"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            outside = root / "outside"
+            sub = staging / "sub"
+            sub.mkdir(parents=True)
+            outside.mkdir()
+            os.symlink(outside, staging / "__MACOSX")
+            (sub / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sole top-level archive entry"):
+                batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self._assert_no_staging_leftovers(parent)
+
+        with self.subTest(case="symlinked-ds-store"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            outside_file = root / "outside.bin"
+            sub = staging / "sub"
+            sub.mkdir(parents=True)
+            outside_file.write_bytes(b"x")
+            os.symlink(outside_file, staging / ".DS_Store")
+            (sub / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sole top-level archive entry"):
+                batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self._assert_no_staging_leftovers(parent)
+
+        for label in ("symlinked-metadata", "dangling-metadata"):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                parent = root / "parent"
+                staging = parent / "stage"
+                sub = staging / "sub"
+                sub.mkdir(parents=True)
+                target = root / ("ext.jsonl" if label == "symlinked-metadata" else "missing.jsonl")
+                if label == "symlinked-metadata":
+                    target.write_text("{}\n", encoding="utf-8")
+                os.symlink(target, sub / "metadata.jsonl")
+                with self.assertRaisesRegex(ValueError, "regular file"):
+                    batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+                self.assertFalse(os.path.lexists(staging / "metadata.jsonl"))
+                self._assert_no_staging_leftovers(parent)
+
+        with self.subTest(case="dangling-root-metadata"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            sub = staging / "sub"
+            sub.mkdir(parents=True)
+            (sub / "metadata.jsonl").write_text("{}\n", encoding="utf-8")
+            os.symlink(root / "missing-root.jsonl", staging / "metadata.jsonl")
+            batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self.assertTrue((sub / "metadata.jsonl").is_file())
+            self.assertTrue(os.path.islink(staging / "metadata.jsonl"))
+            self._assert_no_staging_leftovers(parent)
+
+        with self.subTest(case="symlinked-moved-wrapper-cleanup"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            outside = root / "outside"
+            sub = staging / "sub"
+            sub.mkdir(parents=True)
+            outside.mkdir()
+            (outside / "keep.txt").write_bytes(b"keep-outside")
+            (sub / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
+            (sub / "a.wav").write_bytes(b"audio")
+
+            def swap_to_symlink(src, dst):
+                if ".batch-dataset-flatten-" in str(dst):
+                    os.symlink(outside, dst)
+                    raise OSError("synthetic symlink swap")
+                return os.replace(src, dst)
+
+            with patch.object(batch_train.os, "replace", side_effect=swap_to_symlink):
+                with self.assertRaisesRegex(OSError, "synthetic symlink swap"):
+                    batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self.assertEqual(b"keep-outside", (outside / "keep.txt").read_bytes())
+            self._assert_no_staging_leftovers(parent)
 
     def test_nested_metadata_directory_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -709,11 +862,18 @@ class BatchTrainLoraSafetyProperties(unittest.TestCase):
         ),
         include_self_named=st.booleans(),
         include_macosx=st.booleans(),
+        include_ds_store=st.booleans(),
     )
-    @example(wrapper="sub", children={"a.wav": b"from_sub"}, include_self_named=True, include_macosx=False)
-    @example(wrapper="sub", children={"clip.wav": b"audio"}, include_self_named=True, include_macosx=True)
+    @example(
+        wrapper="sub", children={"a.wav": b"from_sub"},
+        include_self_named=True, include_macosx=False, include_ds_store=False,
+    )
+    @example(
+        wrapper="sub", children={"clip.wav": b"audio"},
+        include_self_named=True, include_macosx=True, include_ds_store=True,
+    )
     def test_property_sole_wrapper_flattens_every_member_verbatim(
-        self, wrapper, children, include_self_named, include_macosx
+        self, wrapper, children, include_self_named, include_macosx, include_ds_store
     ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -726,6 +886,8 @@ class BatchTrainLoraSafetyProperties(unittest.TestCase):
                 members[f"{wrapper}/{wrapper}/inner.wav"] = b"self-named-child"
             if include_macosx:
                 members[f"__MACOSX/{wrapper}/._metadata.jsonl"] = b"appledouble"
+            if include_ds_store:
+                members[".DS_Store"] = b"\x00\x00\x00\x01Bud1"
             archive = _write_zip(root / "dataset.zip", members)
 
             batch_train.extract_zip(str(archive), str(dest))
@@ -735,6 +897,8 @@ class BatchTrainLoraSafetyProperties(unittest.TestCase):
                 self.assertEqual(data, (dest / child_name).read_bytes())
             if include_self_named:
                 self.assertEqual(b"self-named-child", (dest / wrapper / "inner.wav").read_bytes())
+            if include_ds_store:
+                self.assertEqual(b"\x00\x00\x00\x01Bud1", (dest / ".DS_Store").read_bytes())
             leftovers = [p.name for p in root.iterdir() if p.name.startswith(".batch-dataset-")]
             self.assertEqual([], leftovers)
 

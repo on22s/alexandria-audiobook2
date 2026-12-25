@@ -1809,6 +1809,8 @@
     , "tests.test_batch_train_lora_safety.BatchTrainLoraSafetyProperties.test_property_sole_wrapper_flattens_every_member_verbatim"
     , "tests.test_batch_train_lora_safety.BatchTrainLoraSafetyProperties.test_property_train_one_loss_admission_matches_finite_number_oracle"
     , "tests.test_batch_train_lora_safety.BatchTrainLoraSafetyProperties.test_property_unmounted_drive_preflight_always_terminates_boundedly"
+    , "tests.test_batch_train_lora_safety.ExtractZipFlatteningSafetyTests.test_apply_nested_dataset_flattening_refuses_symlinks"
+    , "tests.test_batch_train_lora_safety.ExtractZipFlatteningSafetyTests.test_ds_store_file_beside_sole_wrapper_flattens_and_refuses_conflicts_or_dir"
     , "tests.test_batch_train_lora_safety.ExtractZipFlatteningSafetyTests.test_flatten_temp_wrapper_is_cleaned_up_when_item_replace_fails"
     , "tests.test_batch_train_lora_safety.ExtractZipFlatteningSafetyTests.test_get_batch_archive_preflight_reports_nested_collision_cleanly"
     , "tests.test_batch_train_lora_safety.ExtractZipFlatteningSafetyTests.test_macos_metadata_dir_beside_sole_wrapper_flattens_and_refuses_conflicts"

@@ -228,7 +228,14 @@ def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
     top_entries = os.listdir(staging)
     significant = [
         entry for entry in top_entries
-        if not (entry == "__MACOSX" and os.path.isdir(os.path.join(staging, entry)))
+        if not (
+            (entry == "__MACOSX"
+             and not is_link_or_junction(os.path.join(staging, entry))
+             and os.path.isdir(os.path.join(staging, entry)))
+            or (entry == ".DS_Store"
+                and not is_link_or_junction(os.path.join(staging, entry))
+                and os.path.isfile(os.path.join(staging, entry)))
+        )
     ]
     nested_dirs = [
         entry for entry in significant
@@ -237,6 +244,8 @@ def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
     ]
     if not nested_dirs:
         return
+    if any(is_link_or_junction(os.path.join(staging, entry)) for entry in nested_dirs):
+        raise ValueError("Nested dataset directory must not be a symlink or junction")
     if len(significant) > 1:
         if all(entry in ("train", "val") for entry in nested_dirs):
             return
@@ -250,7 +259,8 @@ def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
         raise ValueError("Nested dataset directory must be the sole top-level archive entry")
     wrapper = nested_dirs[0]
     nested = os.path.join(staging, wrapper)
-    if not os.path.isfile(os.path.join(nested, "metadata.jsonl")):
+    nested_meta = os.path.join(nested, "metadata.jsonl")
+    if is_link_or_junction(nested_meta) or not os.path.isfile(nested_meta):
         raise ValueError("Nested dataset metadata must be a regular file")
     other_entries = {name.casefold() for name in top_entries if name != wrapper}
     items = os.listdir(nested)
@@ -264,7 +274,9 @@ def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
             os.replace(os.path.join(moved_wrapper, item), os.path.join(staging, item))
         os.rmdir(moved_wrapper)
     finally:
-        if os.path.isdir(moved_wrapper):
+        if is_link_or_junction(moved_wrapper):
+            os.unlink(moved_wrapper)
+        elif os.path.isdir(moved_wrapper):
             shutil.rmtree(moved_wrapper, ignore_errors=True)
 
 
