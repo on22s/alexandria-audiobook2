@@ -19,14 +19,22 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from hypothesis import example, given, strategies as st
+
 import calibre_import as importer
 import calibre_catalog as cat
 import calibre_opds as opds
+from tests import hypothesis_profile  # noqa: F401
 from tests.test_calibre_opds import feed_xml, start_server, stop_server
 from tests.test_calibre_catalog import FakeKeyring
 from tests.test_support import create_test_symlink_or_skip
 
 USER, PW = "synthetic-user", "synthetic-pass"
+
+
+def any_case(text):
+    """Every mix of upper and lower case of ``text``."""
+    return st.tuples(*(st.sampled_from([c.lower(), c.upper()]) for c in text)).map("".join)
 
 
 def build_epub(body_text="Synthetic chapter sentence. " * 50, extra_members=None):
@@ -222,6 +230,18 @@ class CaptureValidateTests(ImportMixin):
         importer._validate_epub_bytes(EPUB_SMALL)
         importer._validate_epub_bytes(EPUB_BIG)
 
+    @example(raw_folder="META-INF", raw_name="ENCRYPTION.XML", lead="", middle="")
+    @example(raw_folder="META-INF", raw_name="encryption.xml", lead="", middle="./")
+    @given(raw_folder=any_case("meta-inf"), raw_name=any_case("encryption.xml"),
+           lead=st.sampled_from(["", "/", "./", "../", "\\", "x/../"]),
+           middle=st.sampled_from(["", "./", "/", "y/../", ".\\"]))
+    def test_every_spelling_of_the_drm_file_is_refused(self, raw_folder, raw_name, lead, middle):
+        for slash in ("/", "\\"):
+            member = f"{lead}{raw_folder}{slash}{middle}{raw_name}"
+            with self.assertRaises(importer.ImportRefused, msg=member) as ctx:
+                importer._validate_epub_bytes(build_epub(extra_members={member: "<encryption/>"}))
+            self.assertIn("encrypted", str(ctx.exception).lower())
+
     def test_capture_rejects_case_variant_encryption_xml_end_to_end(self):
         drm_epub = build_epub(extra_members={"META-INF/./ENCRYPTION.XML": "<encryption/>"})
         self.server.route("/1.epub", drm_epub, headers=dict(EPUB_HEADERS))
@@ -291,12 +311,15 @@ class CaptureValidateTests(ImportMixin):
                     importer._fd_sha256_and_bytes(str(fifo), 0, 1024)
                 self.assertEqual(ctx.exception.status, 409)
 
-        # FreeBSD O_NOFOLLOW reports EMLINK; convert it to 409 too.
-        with mock.patch("calibre_import.os.open",
-                        side_effect=OSError(errno.EMLINK, "Too many links")):
-            with self.assertRaises(importer.ImportRefused) as ctx:
-                importer._fd_sha256_and_bytes(str(outside), len(payload), 1024)
-            self.assertEqual(ctx.exception.status, 409)
+        # FreeBSD O_NOFOLLOW (EMLINK) and directory races (EISDIR) convert to 409 too.
+        for err_no, err_msg in ((errno.EMLINK, "Too many links"),
+                                (errno.EISDIR, "Is a directory")):
+            with self.subTest(errno=err_no):
+                with mock.patch("calibre_import.os.open",
+                                side_effect=OSError(err_no, err_msg)):
+                    with self.assertRaises(importer.ImportRefused) as ctx:
+                        importer._fd_sha256_and_bytes(str(outside), len(payload), 1024)
+                    self.assertEqual(ctx.exception.status, 409)
 
         # Even without O_NOFOLLOW (e.g. Windows), dangling symlink, inode swap, or half-zero st_ino is refused.
         other = Path(self.data_dir) / "other.bin"
@@ -591,6 +614,74 @@ class EvictionAndBoundsTests(ImportMixin):
         svc.purge_expired()
         self.assertNotIn("j1", svc._jobs)
         self.assertIn(j2, svc._jobs)
+
+    def test_a_finished_import_can_still_be_asked_for_after_the_time_limit(self):
+        # The page asks for the job after a lost import answer (#4093): "imported"
+        # is the only proof that the book was published, so TTL must not drop it.
+        clock_now = [100.0]
+        self.service._clock = lambda: clock_now[0]
+        job = self.service.start_capture(self.browse_preview())
+        status = self.wait_captured(job)
+        self.service.import_confirmed(status["confirmation_token"], status["sha256"],
+                                      lambda raw, name: {"stored_filename": name})
+        clock_now[0] += 10 * self.service._ttl
+        self.service.purge_expired()
+        self.assertEqual(self.service.get_capture_status(job)["status"], "imported")
+        self.assertEqual(self.staging_files(), [])
+        # The job cap still drops it, before any job that a user can act on.
+        self.service._max_jobs = 1
+        with mock.patch.object(self.service, "_run_capture", lambda *args: None):
+            self.service.start_capture(self.browse_preview())
+        with self.assertRaises(importer.ImportRefused):
+            self.service.get_capture_status(job)
+
+    def test_purge_and_eviction_guards_for_active_imports_shared_paths_and_review_expiry(self):
+        # 1. TTL purge preserves a job linked to an import_started confirmation,
+        # drops expired review_required jobs, and never unlinks a path still tracked
+        # by another active record.
+        sub = Path(self.data_dir) / "purge-guards"
+        sub.mkdir()
+        clock_now = [100.0]
+        svc = importer.CalibreImportService(
+            str(sub), catalog=self.catalog,
+            max_upload_bytes=512 * 1024 ** 2, ttl=5.0, clock=lambda: clock_now[0])
+        os.makedirs(svc._staging_dir, exist_ok=True)
+        imp_file = Path(svc._staging_dir) / "opds-imp-guard.epub"
+        imp_file.write_bytes(b"PK\x03\x04synthetic")
+        shared_file = Path(svc._staging_dir) / "opds-shared-guard.epub"
+        shared_file.write_bytes(b"PK\x03\x04synthetic")
+
+        self._seed_job(svc, "j_imp_link", status="captured", created_at=90.0, updated_at=90.0,
+                       path=str(imp_file), confirmation_token="c_imp_link")
+        self._seed_conf(svc, "c_imp_link", job_token="j_imp_link", created_at=90.0,
+                        path=str(imp_file), import_started=True)
+        self._seed_job(svc, "j_review", status="review_required", created_at=90.0, updated_at=90.0)
+        self._seed_job(svc, "j_expired_shared", status="captured", created_at=90.0, updated_at=90.0,
+                       path=str(shared_file))
+        self._seed_job(svc, "j_active_shared", status="importing", created_at=99.0, updated_at=99.0,
+                       path=str(shared_file), confirmation_token="c_active_shared")
+        self._seed_conf(svc, "c_active_shared", job_token="j_active_shared", created_at=99.0,
+                        path=str(shared_file), import_started=True)
+
+        svc.purge_expired()
+
+        self.assertIn("j_imp_link", svc._jobs)
+        self.assertIn("c_imp_link", svc._confirmations)
+        self.assertTrue(imp_file.exists())
+        self.assertNotIn("j_review", svc._jobs)
+        with self.assertRaises(importer.ImportRefused) as ctx:
+            svc.get_capture_status("j_review")
+        self.assertEqual(ctx.exception.status, 410)
+        self.assertNotIn("j_expired_shared", svc._jobs)
+        self.assertIn("j_active_shared", svc._jobs)
+        self.assertTrue(shared_file.exists())
+
+        # 2. _get_evictable_jobs_locked never selects _live_job even if its status is captured.
+        self._seed_job(svc, "j_live_cap", status="captured", created_at=99.0, updated_at=99.0)
+        with svc._lock:
+            svc._live_job = "j_live_cap"
+            evictable = svc._get_evictable_jobs_locked()
+        self.assertNotIn("j_live_cap", evictable)
 
     def test_mismatched_active_conf_and_run_capture_cap_and_unlink_atomicity(self):
         token = self.browse_preview()

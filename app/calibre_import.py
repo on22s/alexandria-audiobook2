@@ -291,7 +291,9 @@ class CalibreImportService:
         """Drop expired jobs/confirmations; returns owned paths to delete.
 
         Active capturing workers are only cancelled (their finally owns
-        cleanup); importing confirmations keep both record and file.
+        cleanup); importing confirmations keep both record and file. An
+        "imported" job has no file left; it stays until the job cap drops it,
+        because the page asks for it after a lost import answer.
         """
         candidates = []
         for token, job in list(self._jobs.items()):
@@ -299,6 +301,7 @@ class CalibreImportService:
                 job["cancel"].set()
         for token, job in list(self._jobs.items()):
             if (job["status"] not in _ACTIVE_JOB_STATUSES
+                    and job["status"] != "imported"
                     and not self._is_job_import_active_locked(token, job)
                     and now - job["updated_at"] > self._ttl):
                 candidates.extend(self._remove_job_locked(token))
