@@ -452,7 +452,7 @@ class HttpPublicationAdmissionTests(unittest.TestCase):
         import core
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data_tmp:
             models = Path(tmp)
             (models / CLI_PUBLICATION_JOURNAL).write_text('{broken')
             manifest = models / "manifest.json"; manifest.write_text('[]')
@@ -468,7 +468,8 @@ class HttpPublicationAdmissionTests(unittest.TestCase):
             operations = (("post", "promote"), ("post", "rollback-promotion"),
                           ("post", "recover-checkpoint-swap"), ("delete", "rollback-backup"),
                           ("delete", ""))
-            with patch.object(core, "process_state", state), \
+            with patch.object(core, "DATA_DIR", data_tmp), \
+                 patch.object(core, "process_state", state), \
                  patch.object(lora, "process_state", state), \
                  patch.object(lora, "LORA_MODELS_DIR", str(models)), \
                  patch.object(lora, "LORA_MODELS_MANIFEST", str(manifest)), \

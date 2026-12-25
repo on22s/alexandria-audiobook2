@@ -220,6 +220,7 @@ class _Harness:
                 claim['phase'] = 'done'
 
         self.patches = [
+            patch.object(core, 'DATA_DIR', str(self.root)),
             patch.object(script, 'DATA_DIR', str(self.root)),
             patch.object(script, 'SCRIPT_PATH', str(self.script_path)),
             patch.object(script, 'CONFIG_PATH', str(self.root / 'config.json')),
