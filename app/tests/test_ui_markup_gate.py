@@ -144,6 +144,10 @@ KEEP_ENGLISH = frozenset({
     # never display copy; the visible messages remain keyed.
     'dsb-table-body', 'data-dsb-status', 'data-dsb-audio', 'dsb-project-load-status',
     'dsb-project-select', 'dsb-description', 'dsb-global-seed',
+    # #4188 tactile micro-interactions pack: ARIA attribute names, theme keys,
+    # and progress-state attribute observed by MutationObserver; never display copy.
+    'aria-valuemin', 'aria-valuetext', 'aria-selected', 'aria-current', 'aria-invalid',
+    'data-theme', 'data-tp-state', 'super-night', 'pc98-dark',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that
@@ -234,6 +238,7 @@ MARKUP_BASELINE = {
 # Lower their limits by the same amount to preserve each file's ratchet.
 JS_BASELINE = {
     'app-advanced-intros.js': 0, 'app-casting-labels.js': 0,
+    'app-micro-interactions.js': 0,
     'app-phone-layout.js': 0,
     'app-ui-followups.js': 0,
     'app-audio-channels.js': 14, 'app-audiobookshelf.js': 34, 'app-calibre.js': 86,
