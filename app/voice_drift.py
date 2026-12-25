@@ -14,6 +14,7 @@ never treats "no opinion" as "pass".
 """
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import tempfile
 import time
 
 from experiments.library_voice_fidelity import ecapa_pairs
+from review_startup import get_safe_error
 from utils import is_path_inside
 from tts import get_chunk_voice_inputs, get_resolved_speaker, _resolve_asset_path
 from timeline_anchors import resolve_timeline_anchors
@@ -39,6 +41,7 @@ CONFIG_KEY = "voice_drift_min_similarity"
 DRIFT_BATCH_SIZE = 32
 MAX_VOICE_CONFIG_DEPTH = 100
 MAX_VOICE_CONFIG_CONTAINERS = 100_000
+MAX_AUDIO_BYTES = 64 * 1024**2
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 
 
@@ -54,8 +57,12 @@ def _parse_finite_float(value):
 
 
 def _get_valid_path_str(value):
-    """Return a non-empty NUL-free string path, or None."""
+    """Return a non-empty NUL-free valid UTF-8 string path, or None."""
     if not isinstance(value, str) or not value or "\x00" in value:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
         return None
     return value
 
@@ -64,10 +71,22 @@ def _is_reparse_or_link(info):
     """Return True for symlinks and Windows reparse points."""
     if stat.S_ISLNK(info.st_mode):
         return True
-    if (getattr(info, "st_reparse_tag", 0) or 0) & _NAME_SURROGATE_TAG_BIT:
+    tag = getattr(info, "st_reparse_tag", 0)
+    if tag is None:
+        tag = 0
+    if not isinstance(tag, int) or isinstance(tag, bool):
+        return True
+    if tag & _NAME_SURROGATE_TAG_BIT:
         return True
     reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    return bool(reparse_attr and ((getattr(info, "st_file_attributes", 0) or 0) & reparse_attr))
+    if not reparse_attr:
+        return False
+    attrs = getattr(info, "st_file_attributes", 0)
+    if attrs is None:
+        attrs = 0
+    if not isinstance(attrs, int) or isinstance(attrs, bool):
+        return True
+    return bool(attrs & reparse_attr)
 
 
 def _validate_voice_structure(
@@ -129,6 +148,8 @@ def _open_regular_audio_file(src):
     before = os.lstat(path)
     if _is_reparse_or_link(before) or not stat.S_ISREG(before.st_mode):
         raise ValueError("Audio path must be a regular file")
+    if before.st_size > MAX_AUDIO_BYTES:
+        raise ValueError("Audio file exceeds maximum size")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_BINARY", 0)
@@ -151,6 +172,8 @@ def _open_regular_audio_file(src):
         opened = os.fstat(fd)
         if _is_reparse_or_link(opened) or not stat.S_ISREG(opened.st_mode):
             raise ValueError("Audio path must be a regular file")
+        if opened.st_size > MAX_AUDIO_BYTES:
+            raise ValueError("Audio file exceeds maximum size")
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             raise ValueError("Audio file changed while opening")
         # Windows cloud/WebDAV volumes may report matching (st_dev, 0) on both
@@ -265,8 +288,11 @@ def _decode_to_wav(src, dest_dir, stem):
     from pydub import AudioSegment
     out = os.path.join(dest_dir, f"{stem}.wav")
     with _open_regular_audio_file(src) as handle:
-        with AudioSegment.from_file(handle).export(out, format="wav"):
-            pass
+        payload = handle.read(MAX_AUDIO_BYTES + 1)
+    if len(payload) > MAX_AUDIO_BYTES:
+        raise ValueError("Audio file exceeds maximum size")
+    with AudioSegment.from_file(io.BytesIO(payload)).export(out, format="wav"):
+        pass
     return out
 
 
@@ -444,7 +470,7 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                 results.append({"index": index, "uid": chunk.get("uid"),
                                 "score": None, "flagged": False,
                                 "reference": label,
-                                "error": f"audio decode failed: {str(exc)[:160]}"})
+                                "error": f"audio decode failed: {get_safe_error(exc)[:160]}"})
 
         if pairs:
             scores, err = score_pairs(pairs, python_bin)
@@ -491,19 +517,24 @@ def apply_drift_results(project_manager, results, threshold, *, expected_chunks=
         with reuse_book_state(project_manager.root_dir, timeout=120):
             return project_manager._update_chunk_fields_by_uid(uid, **fields)
 
+    results = list(results)
+    parsed_scores = []
+    for r in results:
+        raw_score = r["score"]
+        if raw_score is None:
+            parsed_scores.append(None)
+        else:
+            parsed_score = _parse_finite_float(raw_score)
+            if parsed_score is None:
+                raise ValueError("Drift score must be a finite number or None")
+            parsed_scores.append(parsed_score)
+
     flagged = 0
     applied = 0
     missing = []
     checked_at = time.time()
     expected_by_uid = get_chunk_uid_index(expected_chunks) if expected_chunks is not None else None
-    for r in results:
-        raw_score = r["score"]
-        if raw_score is None:
-            parsed_score = None
-        else:
-            parsed_score = _parse_finite_float(raw_score)
-            if parsed_score is None:
-                raise ValueError("Drift score must be a finite number or None")
+    for r, parsed_score in zip(results, parsed_scores, strict=True):
         drift = {"score": parsed_score, "flagged": bool(r["flagged"]),
                  "reference": r["reference"], "threshold": parsed_threshold,
                  "checked_at": checked_at}

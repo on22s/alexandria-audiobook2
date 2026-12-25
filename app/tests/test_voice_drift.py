@@ -330,36 +330,17 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
     def test_decode_to_wav_opens_regular_and_dash_prefixed_paths_safely(self):
         import subprocess
         import wave
+        from pydub import AudioSegment
 
         with tempfile.TemporaryDirectory() as tmp:
             dash_dir = Path(tmp) / "-dash-dir"
-            dash_src = self._write_wav(dash_dir / "-dash-clip.wav")
+            dash_wav = self._write_wav(dash_dir / "-dash-clip.wav")
+            dash_mp3 = dash_dir / "-dash-clip.mp3"
+            with AudioSegment.from_wav(str(dash_wav)).export(str(dash_mp3), format="mp3"):
+                pass
             out_dir = Path(tmp) / "out"
             out_dir.mkdir()
 
-            seen_flags = []
-            real_open = voice_drift.os.open
-
-            def spy_open(path, flags, *args, **kwargs):
-                if Path(path) == dash_src:
-                    seen_flags.append(flags)
-                return real_open(path, flags, *args, **kwargs)
-
-            seen_argvs = []
-            real_popen = subprocess.Popen
-
-            def spy_popen(cmd, *args, **kwargs):
-                seen_argvs.append(list(cmd) if isinstance(cmd, (list, tuple)) else [cmd])
-                return real_popen(cmd, *args, **kwargs)
-
-            with patch.object(voice_drift.os, "open", side_effect=spy_open), \
-                 patch.object(subprocess, "Popen", side_effect=spy_popen):
-                out_path = voice_drift._decode_to_wav(str(dash_src), str(out_dir), "decoded")
-
-            self.assertTrue(Path(out_path).is_file())
-            with wave.open(out_path, "rb") as wav:
-                self.assertGreater(wav.getnframes(), 0)
-            self.assertEqual(1, len(seen_flags))
             expected_flags = (
                 os.O_RDONLY
                 | getattr(os, "O_BINARY", 0)
@@ -367,11 +348,69 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
                 | getattr(os, "O_NONBLOCK", 0)
                 | getattr(os, "O_CLOEXEC", 0)
             )
-            self.assertEqual(expected_flags, seen_flags[0] & expected_flags)
-            for argv in seen_argvs:
-                for token in argv:
-                    self.assertNotIn("-dash-clip.wav", str(token))
-                    self.assertNotIn("-dash-dir", str(token))
+            real_open = voice_drift.os.open
+            real_popen = subprocess.Popen
+            real_open_audio = voice_drift._open_regular_audio_file
+
+            for label, src_path in (("wav", dash_wav), ("mp3", dash_mp3)):
+                seen_flags = []
+                seen_argvs = []
+                read_calls = []
+
+                def spy_open(path, flags, *args, _target=src_path, _seen=seen_flags, **kwargs):
+                    if Path(path) == _target:
+                        _seen.append(flags)
+                    return real_open(path, flags, *args, **kwargs)
+
+                def spy_popen(cmd, *args, _argvs=seen_argvs, **kwargs):
+                    _argvs.append(list(cmd) if isinstance(cmd, (list, tuple)) else [cmd])
+                    return real_popen(cmd, *args, **kwargs)
+
+                def spy_open_audio(path, _reads=read_calls):
+                    handle = real_open_audio(path)
+
+                    class _CountingHandle:
+                        def __enter__(self):
+                            handle.__enter__()
+                            return self
+
+                        def __exit__(self, *exc):
+                            return handle.__exit__(*exc)
+
+                        def read(self, size=-1):
+                            data = handle.read(size)
+                            _reads.append(len(data))
+                            return data
+
+                    return _CountingHandle()
+
+                with self.subTest(format=label), \
+                     patch.object(voice_drift.os, "open", side_effect=spy_open), \
+                     patch.object(subprocess, "Popen", side_effect=spy_popen), \
+                     patch.object(voice_drift, "_open_regular_audio_file", side_effect=spy_open_audio):
+                    out_path = voice_drift._decode_to_wav(str(src_path), str(out_dir), f"decoded_{label}")
+
+                self.assertTrue(Path(out_path).is_file())
+                with wave.open(out_path, "rb") as wav:
+                    self.assertGreater(wav.getnframes(), 0)
+                self.assertEqual(1, len(seen_flags))
+                self.assertEqual(expected_flags, seen_flags[0] & expected_flags)
+                self.assertEqual(1, len(read_calls), "Expected single bounded read of audio source")
+                self.assertTrue(
+                    seen_argvs,
+                    "Expected pydub to probe/decode via byte stream instead of path shortcut",
+                )
+                for argv in seen_argvs:
+                    for token in argv:
+                        self.assertNotIn("-dash-clip.wav", str(token))
+                        self.assertNotIn("-dash-clip.mp3", str(token))
+                        self.assertNotIn("-dash-dir", str(token))
+
+            # Exact MAX_AUDIO_BYTES boundary succeeds; +1 byte fails cleanly.
+            mp3_size = dash_mp3.stat().st_size
+            with patch.object(voice_drift, "MAX_AUDIO_BYTES", mp3_size):
+                boundary_out = voice_drift._decode_to_wav(str(dash_mp3), str(out_dir), "exact_cap")
+            self.assertTrue(Path(boundary_out).is_file())
 
     def test_decode_to_wav_refuses_non_regular_files_symlinks_fifos_and_reparse_points(self):
         import errno
@@ -386,7 +425,7 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
             out_dir = root / "out"
             out_dir.mkdir()
 
-            for bad_src in (None, 123, "", "clip\x00.wav", b"clip.wav"):
+            for bad_src in (None, 123, "", "clip\x00.wav", "clip\ud800.wav", b"clip.wav"):
                 with self.subTest(bad_src=bad_src):
                     with self.assertRaisesRegex(ValueError, "non-empty string"):
                         voice_drift._decode_to_wav(bad_src, str(out_dir), "bad")
@@ -517,6 +556,102 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
             with patch.object(voice_drift.os, "open", side_effect=PermissionError(errno.EACCES, "denied")):
                 with self.assertRaises(PermissionError):
                     voice_drift._decode_to_wav(str(valid), str(out_dir), "eacces")
+
+            # Oversized files (lstat, fstat, and post-fstat growth) are refused before decoding.
+            oversized_st = SimpleNamespace(
+                st_mode=real_stat.st_mode,
+                st_dev=real_stat.st_dev,
+                st_ino=real_stat.st_ino,
+                st_size=voice_drift.MAX_AUDIO_BYTES + 1,
+                st_mtime_ns=real_stat.st_mtime_ns,
+                st_ctime_ns=real_stat.st_ctime_ns,
+            )
+            with patch.object(voice_drift.os, "lstat", return_value=oversized_st):
+                with self.assertRaisesRegex(ValueError, "maximum size"):
+                    voice_drift._decode_to_wav(str(valid), str(out_dir), "big_lstat")
+            with patch.object(voice_drift.os, "fstat", return_value=oversized_st):
+                with self.assertRaisesRegex(ValueError, "maximum size"):
+                    voice_drift._decode_to_wav(str(valid), str(out_dir), "big_fstat")
+            small_st = SimpleNamespace(
+                st_mode=real_stat.st_mode,
+                st_dev=real_stat.st_dev,
+                st_ino=real_stat.st_ino,
+                st_size=4,
+                st_mtime_ns=real_stat.st_mtime_ns,
+                st_ctime_ns=real_stat.st_ctime_ns,
+            )
+            with patch.object(voice_drift, "MAX_AUDIO_BYTES", 8), \
+                 patch.object(voice_drift.os, "lstat", return_value=small_st), \
+                 patch.object(voice_drift.os, "fstat", return_value=small_st):
+                with self.assertRaisesRegex(ValueError, "maximum size"):
+                    voice_drift._decode_to_wav(str(valid), str(out_dir), "big_read")
+
+            # Non-integer or boolean reparse metadata fails closed instead of raising TypeError.
+            for bad_tag in (object(), True):
+                bad_tag_stat = SimpleNamespace(
+                    st_mode=real_stat.st_mode,
+                    st_dev=real_stat.st_dev,
+                    st_ino=real_stat.st_ino,
+                    st_size=real_stat.st_size,
+                    st_mtime_ns=real_stat.st_mtime_ns,
+                    st_ctime_ns=real_stat.st_ctime_ns,
+                    st_reparse_tag=bad_tag,
+                )
+                with self.subTest(bad_reparse_tag=repr(bad_tag)), \
+                     patch.object(voice_drift.os, "lstat", return_value=bad_tag_stat):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        voice_drift._decode_to_wav(str(valid), str(out_dir), "bad_tag")
+
+            with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True):
+                for bad_attrs in (object(), True):
+                    bad_attr_stat = SimpleNamespace(
+                        st_mode=real_stat.st_mode,
+                        st_dev=real_stat.st_dev,
+                        st_ino=real_stat.st_ino,
+                        st_size=real_stat.st_size,
+                        st_mtime_ns=real_stat.st_mtime_ns,
+                        st_ctime_ns=real_stat.st_ctime_ns,
+                        st_reparse_tag=0,
+                        st_file_attributes=bad_attrs,
+                    )
+                    with self.subTest(bad_file_attributes=repr(bad_attrs)), \
+                         patch.object(voice_drift.os, "lstat", return_value=bad_attr_stat):
+                        with self.assertRaisesRegex(ValueError, "regular file"):
+                            voice_drift._decode_to_wav(str(valid), str(out_dir), "bad_attrs")
+
+            # Host paths in PermissionError, FileNotFoundError, and RuntimeError are redacted.
+            secret_wav = self._write_wav(root / "secret_dir_token" / "clip.wav")
+            real_open = voice_drift.os.open
+            real_decode = voice_drift._decode_to_wav
+            error_cases = (
+                ("permission", PermissionError(errno.EACCES, "Permission denied", str(secret_wav))),
+                ("missing", FileNotFoundError(errno.ENOENT, "No such file or directory", str(secret_wav))),
+                ("runtime", RuntimeError(f"ffmpeg failed on {secret_wav}")),
+            )
+            for err_label, err_obj in error_cases:
+                if isinstance(err_obj, OSError):
+                    def fail_open(path, *args, _target=secret_wav, _err=err_obj, **kwargs):
+                        if Path(path) == _target:
+                            raise _err
+                        return real_open(path, *args, **kwargs)
+                    cm = patch.object(voice_drift.os, "open", side_effect=fail_open)
+                else:
+                    def fail_decode(src, dest, stem, _target=secret_wav, _err=err_obj):
+                        if Path(src) == _target:
+                            raise _err
+                        return real_decode(src, dest, stem)
+                    cm = patch.object(voice_drift, "_decode_to_wav", side_effect=fail_decode)
+                with self.subTest(redacted_error=err_label), cm:
+                    leak_report = voice_drift.check_voice_drift(
+                        [{"uid": "u_sec", "speaker": "A", "status": "done", "audio_path": "secret_dir_token/clip.wav"}],
+                        {"A": {"type": "clone", "ref_audio": "valid.wav"}},
+                        str(root), sys.executable, 0.45,
+                        resolve_asset_path=lambda p: str(root / p),
+                        score_pairs=lambda pairs, py: ([0.9] * len(pairs), None),
+                    )
+                err_text = leak_report["results"][0]["error"]
+                self.assertNotIn("secret_dir_token", err_text)
+                self.assertNotIn(str(root), err_text)
 
     def test_decode_to_wav_identity_matching_and_windows_zero_inode_drives(self):
         from types import SimpleNamespace
@@ -702,6 +837,27 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
                 voice_groups={"k": chunks}, voice_keys={0: "k"},
             )
 
+        # Tuple roots/children, deep mocked inputs, and batch RecursionError paths are guarded.
+        nested_tuple = "leaf"
+        for _ in range(voice_drift.MAX_VOICE_CONFIG_DEPTH + 2):
+            nested_tuple = (nested_tuple,)
+        with self.assertRaisesRegex(ValueError, "nesting depth"):
+            voice_drift._validate_voice_structure(nested_tuple)
+        with self.assertRaisesRegex(ValueError, "nesting depth"):
+            voice_drift.get_drift_voice_groups(chunks, {"A": {"type": "custom", "character_style": nested_tuple}})
+        with patch.object(voice_drift, "get_chunk_voice_inputs", return_value={"A": {"character_style": over_nested}}):
+            with self.assertRaisesRegex(ValueError, "nesting depth"):
+                voice_drift.get_drift_voice_groups(chunks, {"A": {"type": "custom", "voice": "Ryan"}})
+        with patch.object(voice_drift, "resolve_timeline_anchors", side_effect=RecursionError("deep")):
+            with self.assertRaisesRegex(ValueError, "nesting depth"):
+                voice_drift._check_voice_drift_batch(chunks, {"A": {"type": "custom"}}, "/tmp", sys.executable, 0.45)
+        with patch.object(voice_drift, "get_chunk_voice_inputs", side_effect=RecursionError("deep")):
+            with self.assertRaisesRegex(ValueError, "nesting depth"):
+                voice_drift._check_voice_drift_batch(
+                    chunks, {"A": {"type": "custom"}}, "/tmp", sys.executable, 0.45,
+                    voice_groups={"k": chunks}, voice_keys={0: "k"},
+                )
+
     def test_numeric_validation_rejects_bool_nonfinite_and_huge_ints(self):
         for bad in (
             10**400, -10**400, "1e400", "-1e400", True, False,
@@ -754,8 +910,12 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
             self.assertIn("invalid similarity score", report["results"][0]["error"])
 
             pm = ProjectManager(str(root))
+            two_chunks = [
+                {"uid": "u0", "speaker": "A", "status": "done", "audio_path": "clip.wav"},
+                {"uid": "u1", "speaker": "A", "status": "done", "audio_path": "clip.wav"},
+            ]
             with open(pm.chunks_path, "w", encoding="utf-8") as handle:
-                json.dump(chunks, handle)
+                json.dump(two_chunks, handle)
             before = Path(pm.chunks_path).read_bytes()
             for bad_val in (True, float("nan"), float("inf"), 10**400):
                 with self.subTest(apply_threshold=repr(bad_val)):
@@ -770,7 +930,29 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
                             pm, [{"index": 0, "uid": "u0", "score": bad_val, "flagged": False, "reference": "clone:A"}],
                             0.45,
                         )
+            # An invalid score in a later row must not partially persist earlier rows.
+            with self.assertRaisesRegex(ValueError, "finite number"):
+                voice_drift.apply_drift_results(
+                    pm,
+                    [
+                        {"index": 0, "uid": "u0", "score": 0.5, "flagged": False, "reference": "clone:A"},
+                        {"index": 1, "uid": "u1", "score": float("nan"), "flagged": False, "reference": "clone:A"},
+                    ],
+                    0.45,
+                )
             self.assertEqual(before, Path(pm.chunks_path).read_bytes())
+
+            # Generator results remain supported after upfront validation.
+            gen_rows = (
+                row for row in (
+                    {"index": 0, "uid": "u0", "score": 0.3, "flagged": True, "reference": "clone:A"},
+                    {"index": 1, "uid": "u1", "score": None, "flagged": False, "reference": "clone:A", "error": "x"},
+                )
+            )
+            self.assertEqual(1, voice_drift.apply_drift_results(pm, gen_rows, 0.45))
+            saved_rows = pm.load_chunks()
+            self.assertEqual(0.3, saved_rows[0]["drift"]["score"])
+            self.assertIsNone(saved_rows[1]["drift"]["score"])
 
     def test_path_type_validation_handles_non_string_and_nul_paths_cleanly(self):
         for bad_path in (123, 0, False, True, ["a.wav"], {"p": "a.wav"}, "a\x00b.wav"):
@@ -818,7 +1000,30 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
         )
         self.assertEqual(
             (None, "none"),
+            voice_drift.get_reference_for_speaker("A", ["not-a-dict"], [], None, lambda p: p),
+        )
+        self.assertEqual(
+            (None, "none"),
             voice_drift.get_reference_for_speaker("A", None, [], None, lambda p: p),
+        )
+        with patch.object(voice_drift, "get_resolved_adapter_path", return_value=123):
+            self.assertEqual(
+                (None, "lora:A"),
+                voice_drift.get_reference_for_speaker(
+                    "A", {"A": {"type": "lora", "adapter_path": "rel_adapter"}}, [], None, lambda p: "/tmp/" + p,
+                ),
+            )
+        self.assertEqual(
+            (None, "clone:A"),
+            voice_drift.get_reference_for_speaker(
+                "A", {"A": {"type": "clone", "ref_audio": "bad\ud800.wav"}}, [], None, lambda p: p,
+            ),
+        )
+        self.assertEqual(
+            (None, "lora:A"),
+            voice_drift.get_reference_for_speaker(
+                "A", {"A": {"type": "lora", "adapter_path": "bad\ud800"}}, [], None, lambda p: p,
+            ),
         )
 
         # Non-string and NUL reference chunk and target chunk audio_path values degrade cleanly.
@@ -827,7 +1032,7 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
             self._write_wav(root / "ref.wav")
             self._write_wav(root / "b.wav")
 
-            for bad_ref_audio in (123, "bad\x00.wav"):
+            for bad_ref_audio in (123, "bad\x00.wav", "bad\ud800.wav"):
                 with self.subTest(bad_ref_audio=repr(bad_ref_audio)):
                     chunks = [
                         None,
@@ -856,7 +1061,16 @@ class VoiceDriftSafetyHardeningTests(unittest.TestCase):
             self.assertIsNone(report["error"])
             self.assertEqual("reference audio missing", report["results"][0]["error"])
 
-            for bad_chunk_audio in (123, "bad\x00.wav"):
+            non_dict_ref_report = voice_drift._check_voice_drift_batch(
+                missing_key_chunks, {"A": {"type": "design"}}, str(root), sys.executable, 0.45,
+                indices=[1],
+                chunks_by_uid={"u0": "bad-entry"},
+                score_pairs=lambda *a: ([], None),
+            )
+            self.assertIsNone(non_dict_ref_report["error"])
+            self.assertEqual("reference audio missing", non_dict_ref_report["results"][0]["error"])
+
+            for bad_chunk_audio in (123, "bad\x00.wav", "bad\ud800.wav"):
                 with self.subTest(bad_chunk_audio=repr(bad_chunk_audio)):
                     chunks = [
                         {"uid": "u0", "speaker": "A", "status": "done", "audio_path": bad_chunk_audio},

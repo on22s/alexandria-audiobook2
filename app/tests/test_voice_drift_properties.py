@@ -45,6 +45,13 @@ _NUL_TEXT = st.builds(
     st.text(alphabet="xyz._-", max_size=8),
 )
 
+_SURROGATE_TEXT = st.builds(
+    lambda a, code, b: f"{a}{chr(code)}{b}",
+    st.text(alphabet="abc._-", max_size=6),
+    st.integers(min_value=0xD800, max_value=0xDFFF),
+    st.text(alphabet="xyz._-", max_size=6),
+)
+
 _PATH_LIKE_VALUES = st.one_of(
     st.none(),
     st.booleans(),
@@ -53,9 +60,40 @@ _PATH_LIKE_VALUES = st.one_of(
     st.just(""),
     _SAFE_TEXT,
     _NUL_TEXT,
+    _SURROGATE_TEXT,
     st.lists(st.text(alphabet="ab", max_size=4), max_size=3),
     st.dictionaries(st.text(alphabet="ab", min_size=1, max_size=3), st.integers(0, 3), max_size=2),
 )
+
+# Weight matched (kind, field) pairs and valid strings so default CI runs hit
+# real non-None resolved paths alongside invalid types, NULs, and surrogates.
+_REFERENCE_KIND_AND_FIELD = st.sampled_from((
+    ("clone", "ref_audio"),
+    ("clone", "ref_audio"),
+    ("lora", "adapter_path"),
+    ("lora", "adapter_path"),
+    ("builtin_lora", "adapter_path"),
+    ("builtin_lora", "adapter_path"),
+    ("clone", "adapter_path"),
+    ("lora", "ref_audio"),
+))
+
+_REFERENCE_VALUES = st.one_of(
+    _SAFE_TEXT,
+    _SAFE_TEXT,
+    _SAFE_TEXT,
+    _PATH_LIKE_VALUES,
+)
+
+
+def _is_valid_utf8_path(value):
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _build_nested(levels, use_list=False):
@@ -120,27 +158,39 @@ class VoiceDriftPropertyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 voice_drift.get_drift_voice_groups(chunks, config)
 
-    @example(kind="clone", field="ref_audio", value=123)
-    @example(kind="clone", field="ref_audio", value="a\x00.wav")
-    @example(kind="lora", field="adapter_path", value=123)
-    @example(kind="builtin_lora", field="adapter_path", value=False)
-    @given(
-        kind=st.sampled_from(("clone", "lora", "builtin_lora")),
-        field=st.sampled_from(("ref_audio", "adapter_path")),
-        value=_PATH_LIKE_VALUES,
-    )
-    def test_get_reference_for_speaker_never_raises_type_or_nul_error(self, kind, field, value):
+    @example(kind_field=("clone", "ref_audio"), value="valid.wav")
+    @example(kind_field=("lora", "adapter_path"), value="valid_adapter")
+    @example(kind_field=("builtin_lora", "adapter_path"), value="builtin_adapter")
+    @example(kind_field=("clone", "ref_audio"), value="a\ud800.wav")
+    @example(kind_field=("clone", "ref_audio"), value=123)
+    @example(kind_field=("clone", "ref_audio"), value="a\x00.wav")
+    @example(kind_field=("lora", "adapter_path"), value=123)
+    @example(kind_field=("builtin_lora", "adapter_path"), value=False)
+    @given(kind_field=_REFERENCE_KIND_AND_FIELD, value=_REFERENCE_VALUES)
+    def test_get_reference_for_speaker_never_raises_type_or_nul_error(self, kind_field, value):
+        kind, field = kind_field
         cfg = {"A": {"type": kind, field: value}}
         with patch.object(voice_drift, "get_resolved_adapter_path", side_effect=lambda p: p):
             path, label = voice_drift.get_reference_for_speaker(
                 "A", cfg, [], None, lambda rel: os.path.join(self.tmp.name, rel),
             )
         self.assertIsInstance(label, str)
-        if path is not None:
+        matches_field = (
+            (kind == "clone" and field == "ref_audio")
+            or (kind in ("lora", "builtin_lora") and field == "adapter_path")
+        )
+        if matches_field and _is_valid_utf8_path(value):
             self.assertIsInstance(path, str)
             self.assertNotIn("\x00", path)
+            path.encode("utf-8")
             self.assertTrue(len(path) > 0)
+            if kind in ("lora", "builtin_lora"):
+                self.assertTrue(path.endswith("ref_sample.wav"))
+        else:
+            self.assertIsNone(path)
 
+    @example(ref_audio_path="a\ud800.wav", target_audio_path="b.wav")
+    @example(ref_audio_path="a.wav", target_audio_path="b\ud800.wav")
     @example(ref_audio_path=123, target_audio_path="b.wav")
     @example(ref_audio_path="a\x00.wav", target_audio_path="b.wav")
     @example(ref_audio_path="a.wav", target_audio_path=123)
