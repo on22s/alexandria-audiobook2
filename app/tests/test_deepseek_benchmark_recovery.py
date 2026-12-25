@@ -139,7 +139,8 @@ class RemoteDedupCleanupTests(unittest.TestCase):
                         path=result.stdout.splitlines()[-1];created.append(path);paths.append(path)
                     return result
                 def remove(command,**kwargs):
-                    args=shlex.split(command[2]);self.assertEqual(['rm','-rf','--'],args[:3])
+                    self.assertEqual(['ssh','--','fixture-host'],command[:3])
+                    args=shlex.split(command[3]);self.assertEqual(['rm','-rf','--'],args[:3])
                     self.assertEqual(paths[0],args[3]);self.assertEqual(30,kwargs['timeout'])
                     self.assertTrue((transport.get_path(args[3])/'metadata.jsonl').exists())
                     cleanup.append(args[3]);transport.remove_directory(args[3])
