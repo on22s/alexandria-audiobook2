@@ -97,9 +97,10 @@ class ExternalPredictionValidationTests(unittest.TestCase):
             ]
             for bad in bad_results:
                 with self.subTest(bad=bad):
-                    ok, failures = _capture_failures(
-                        lambda b=bad: engine._save_external_prediction(b, str(output), None, "Hello.")
-                    )
+                    with patch.object(tts.os, "lstat", side_effect=AssertionError("should not lstat")):
+                        ok, failures = _capture_failures(
+                            lambda b=bad: engine._save_external_prediction(b, str(output), None, "Hello.")
+                        )
                     self.assertFalse(ok)
                     self.assertFalse(output.exists())
                     self.assertEqual(1, len(failures))
