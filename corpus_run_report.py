@@ -81,7 +81,7 @@ def _options_equal(actual, expected):
         elif isinstance(left, list) and isinstance(right, list):
             if len(left) != len(right):
                 return False
-            stack.extend(zip(left, right))
+            stack.extend(zip(left, right, strict=True))
         elif left != right:
             return False
     return True
