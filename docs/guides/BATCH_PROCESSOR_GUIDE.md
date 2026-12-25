@@ -54,7 +54,7 @@ cd ~/pinokio/api/alexandria-audiobook2.git
 
 ### Step 4: Wait
 
-Plan about 1 hour of work for each hour of audio. If you have 3 audiobooks that are each 5 hours long, expect about 15 hours in total. See [Time Estimates](#time-estimates).
+Plan about 3 to 11 hours of work for each hour of audio. The time depends on the model and the graphics card. If you have 3 audiobooks that are each 5 hours long, expect 2 to 7 days in total. See [Time Estimates](#time-estimates).
 
 ### Step 5: Check the Results
 
@@ -148,6 +148,7 @@ Quote the folder path if it contains spaces.
 - `--model PATH` - Path to primary GGUF model file (required, recommended: `Qwen2.5-14B-Instruct-Q6_K.gguf`)
 - `--fallback-model PATH` - Optional backup GGUF model if `--model` fails to load (e.g., `Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf`)
 - `--chunk-size SIZE` - Target duration per chunk in seconds (default: 10.0)
+- `--min-snr DB`: the lowest signal-to-noise ratio of a chunk, in dB (default: 25, as on the web page). Noisier chunks are left out. Before, the batch always used 15. To get the old value, use `--min-snr 15`. Unfinished work that began with 15 goes on with 15 if you don't use this option
 - `--lang CODE`: the language of the recordings (default: `en`). All files of one run get the same language, so run each language separately. Voice Lab and the Training tab train the voice in it.
 - `--force`: reprocess files even if `alexandria_dataset_<name>_<id>.zip` already exists (default: skip), and delete the unfinished work of these files
 - `--skip-disk-check`: bypass batch disk-space admission checks without verifying capacity.
@@ -226,6 +227,10 @@ python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model
 # Force reprocess everything (no skip, no resume)
 python alexandria_batch_processor.py book1.wav book2.wav book3.wav --model model.gguf --force
 ```
+
+### When the batch stops a file by itself
+
+A file can take as long as it needs, also several days. The batch stops it if the preparer prints nothing for 3 hours, because then it hangs. The batch keeps the finished work and starts the next file. To go on with the stopped file, run the same command again, without `--force`.
 
 ## Real-Time Output Streaming
 
@@ -420,13 +425,16 @@ Progress: 10/4713 chunks | Elapsed: 7m 40s | Remaining: ~60h 12m
 
 ## Time Estimates
 
-Based on ~5.5 hours per 19,500-second audiobook:
-- Transcription: ~15-20 minutes (GPU accelerated)
-- Annotation: ~4-5 hours (GPU accelerated, ~46s per chunk)
+Labelling the chunks takes almost all of the time. One hour of audio gives about 850 chunks. Two measured speeds:
 
-Total = ~4.5-5.5 hours per audiobook
+| Model and graphics card | One chunk | One hour of audio | A book of 5.4 hours |
+|---|---|---|---|
+| Qwen2.5-14B Q6_K, RX 7900 XTX | 12 to 13 seconds | about 3 hours | about 16 hours |
+| Gemma, RX 9070 XT | 46 seconds | about 11 hours | about 60 hours |
 
-For 3 audiobooks: ~13-16 hours total
+Transcription of a book of this length takes about 6 to 20 minutes.
+
+After 10 chunks, the log shows the speed of your computer and the remaining time.
 
 ## Troubleshooting
 
