@@ -89,19 +89,32 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
             "utf-8", "iso-8859-1", "windows-1252", "windows-1251", "iso-8859-5", "iso-8859-7",
             "koi8-r", "cp437", "shift_jis", "gb18030", "x-unknown", "utf-16",
         ]),
+        boms=st.integers(min_value=0, max_value=3),
     )
-    @example(name=b"\xb5", declared="utf-16")
-    @example(name=b"\xf0", declared="iso-8859-5")
-    @example(name=b"\xaa", declared="iso-8859-1")
-    @example(name=b"\xc3\xa9", declared="windows-1252")
-    def test_a_bomb_that_any_shared_parser_view_expands_is_refused(self, name, declared):
-        """The shared readers follow the declaration, UTF-8 or Latin-1."""
-        raw = (
-            b"<?xml version='1.0' encoding='" + declared.encode("ascii") + b"'?><!DOCTYPE " + name
-            + b" [<!ATTLIST b c CDATA '" + b"A" * 20000 + b"'>]><html>" + b"<b/>" * 40 + b"</html>"
-        )
-        if declared == "utf-16":
-            raw = raw.decode("iso-8859-1").encode("utf-16")
+    @example(name=b"\xb5", declared="utf-16", boms=0)
+    @example(name=b"\xf0", declared="iso-8859-5", boms=0)
+    @example(name=b"\xaa", declared="iso-8859-1", boms=0)
+    @example(name=b"\xc3\xa9", declared="windows-1252", boms=0)
+    @example(name=b"html", declared="utf-8", boms=3)
+    @example(name=b"html", declared="utf-16", boms=3)
+    def test_a_bomb_that_any_shared_parser_view_expands_is_refused(self, name, declared, boms):
+        """The shared readers follow the declaration, UTF-8 or Latin-1, even after repeated BOMs."""
+        if boms and declared in ("utf-8", "utf-16"):
+            raw = (
+                b"<!DOCTYPE " + name
+                + b" [<!ATTLIST b c CDATA '" + b"A" * 20000 + b"'>]><html>" + b"<b/>" * 40 + b"</html>"
+            )
+            if declared == "utf-16":
+                raw = b"\xff\xfe" * boms + raw.decode("iso-8859-1").encode("utf-16-le")
+            else:
+                raw = b"\xef\xbb\xbf" * boms + raw
+        else:
+            raw = (
+                b"<?xml version='1.0' encoding='" + declared.encode("ascii") + b"'?><!DOCTYPE " + name
+                + b" [<!ATTLIST b c CDATA '" + b"A" * 20000 + b"'>]><html>" + b"<b/>" * 40 + b"</html>"
+            )
+            if declared == "utf-16":
+                raw = raw.decode("iso-8859-1").encode("utf-16")
 
         def get_attribute_chars(encoding):
             total = 0
@@ -118,7 +131,15 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
                 pass
             return total
 
-        if any(get_attribute_chars(view) > 100_000 for view in (None, "utf-8", "iso-8859-1")):
+        def chapter_parser_expands():
+            try:
+                root = er.parse_epub_xhtml_chapter(raw, "ch1.xhtml")
+            except (SyntaxError, expat.ExpatError, LookupError, ValueError):
+                return False
+            return sum(len(v) for el in root.iter() for v in el.attrib.values()) > 100_000
+
+        if (any(get_attribute_chars(view) > 100_000 for view in (None, "utf-8", "iso-8859-1"))
+                or chapter_parser_expands()):
             with self.assertRaises(er.UnsafeXmlEntityError):
                 er._validate_raw_xml_entities(raw, "nav.xhtml")
 

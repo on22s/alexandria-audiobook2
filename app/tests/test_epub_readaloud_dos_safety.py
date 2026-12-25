@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import tracemalloc
+import types
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -712,6 +713,29 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
                     self.assertRaises(er.UnsafeXmlEntityError):
                 er._svg_has_text(io.BytesIO(svg.encode("ascii")))
 
+    def test_svg_limits_hold_after_the_first_read(self):
+        # The first 64 KiB get the whole-page check. The counters of the
+        # streaming parser alone must refuse what comes after them.
+        lead = f"<!--{' ' * 70 * 1024}-->"
+        cases = {
+            "long default": (f'<!ATTLIST b c CDATA "{"A" * 20000}">', "<b/>" * 5),
+            "short default": (f'<!ATTLIST b c CDATA "{"A" * 60}">', "<b/>" * 20_000),
+            "empty defaults": ("<!ATTLIST b %s>" % " ".join(f'a{i} CDATA ""' for i in range(2000)), "<b/>" * 40),
+        }
+        for case, (dtd, fill) in cases.items():
+            svg = f"<!DOCTYPE svg [{dtd}]><svg>{lead}{fill}</svg>".encode()
+            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg))
+        late = {
+            "nested": '<!ENTITY a "x"><!ENTITY b "&a;&a;">',
+            "external": '<!ENTITY a SYSTEM "file:///nowhere">',
+            "one default": f'<!ATTLIST b c CDATA "{"A" * 70_000}">',
+        }
+        for case, dtd in late.items():
+            svg = f"{lead}<!DOCTYPE svg [{dtd}]><svg><g/></svg>".encode()
+            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg))
+
     def test_long_svg_token_is_read_in_linear_time(self):
         class _Reads(io.BytesIO):
             count = 0
@@ -809,12 +833,116 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
             # The last byte of the UTF-8 name and the bracket are one Shift JIS character.
             "UTF-8 declared as Shift JIS": (
                 "<?xml version='1.0' encoding='shift_jis'?><!DOCTYPE ッ" + bomb).encode(),
-            # The decoder removes one of the two marks, and the next encoder the other.
+            # Multi-pass recovery strips up to three leading BOMs before Expat parses.
             "two byte order marks": b"\xef\xbb\xbf" * 2 + b"<!DOCTYPE html " + bomb.encode(),
+            "three UTF-8 byte order marks": b"\xef\xbb\xbf" * 3 + b"<!DOCTYPE html " + bomb.encode(),
+            "three UTF-16-LE byte order marks": (
+                b"\xff\xfe" * 3 + ("<!DOCTYPE html " + bomb).encode("utf-16-le")
+            ),
+            "three UTF-16-BE byte order marks": (
+                b"\xfe\xff" * 3 + ("<!DOCTYPE html " + bomb).encode("utf-16-be")
+            ),
+            # Decoded UTF-8 collapses both invalid bytes (\xb5 and \xb6) to U+FFFD so
+            # the tiny first declaration shadows the huge second one; only raw_view catches it.
+            "three UTF-8 BOMs with replacement-shadowed raw entity": (
+                b"\xef\xbb\xbf" * 3
+                + b'<!DOCTYPE html [<!ENTITY \xb5 "x"><!ENTITY \xb6 "'
+                + b"A" * 4000
+                + b'">]><html>'
+                + b"&\xb6;" * 60
+                + b"</html>"
+            ),
+            "100k UTF-8 byte order marks": b"\xef\xbb\xbf" * 100_000 + b"<!DOCTYPE html " + bomb.encode(),
         }
         for case, raw in cases.items():
-            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
-                er._validate_raw_xml_entities(raw, "OEBPS/ch1.xhtml")
+            with self.subTest(case=case):
+                t0 = time.monotonic()
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er._validate_raw_xml_entities(raw, "OEBPS/ch1.xhtml")
+                self.assertLess(time.monotonic() - t0, 2.0)
+
+    def test_repeated_boms_do_not_bypass_xhtml_chapter_or_build(self):
+        att_body = (
+            b'<!DOCTYPE html [<!ATTLIST b c CDATA "' + b"A" * 60000 + b'">]>'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>'
+            b'<body><p>Hello world.</p>' + b"<b/>" * 120 + b"</body></html>"
+        )
+        utf16_decl_att = b'<?xml version="1.0" encoding="utf-16"?>' + att_body
+        for label, raw in (
+            ("3x UTF-8 BOM", b"\xef\xbb\xbf" * 3 + att_body),
+            ("3x UTF-8 BOM + utf-16 label", b"\xef\xbb\xbf" * 3 + utf16_decl_att),
+            ("3x UTF-16-LE BOM", b"\xff\xfe" * 3 + att_body.decode("ascii").encode("utf-16-le")),
+            ("3x UTF-16-BE BOM", b"\xfe\xff" * 3 + att_body.decode("ascii").encode("utf-16-be")),
+        ):
+            epub = _make_epub(chapter_bytes=raw)
+            with self.subTest(case=label):
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er._parse_safe_epub_xhtml_chapter(raw, "OEBPS/ch1.xhtml")
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er.get_xhtml_segments(epub, "OEBPS/ch1.xhtml")
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er.build_epub_readaloud(
+                        retained_epub_bytes=epub,
+                        audio_bytes=b"ID3" + b"\x00" * 200,
+                        audio_filename="a.mp3",
+                        script_entries=_script_entries(),
+                    )
+
+    def test_numeric_charref_entity_values_respect_utf8_byte_limit(self):
+        # Numeric character references expand to multi-byte UTF-8 values even in byte-view mode,
+        # including U+0410 which appears in _XML_BYTE_VIEW_HIGH.
+        for charref, utf8_bytes in (("&#x1F600;", 4), ("&#x4E2D;", 3), ("&#x0410;", 2)):
+            exact_count = 4096 // utf8_bytes
+            with self.subTest(charref=charref):
+                ok_raw = f"<!DOCTYPE html [<!ENTITY x '{charref * exact_count}'>]><html/>".encode("utf-8")
+                er._validate_raw_xml_entities(ok_raw, "OEBPS/nav.xhtml")
+                over_raw = f"<!DOCTYPE html [<!ENTITY x '{charref * (exact_count + 1)}'>]><html/>".encode("utf-8")
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er._validate_raw_xml_entities(over_raw, "OEBPS/nav.xhtml")
+        # Mixed literal non-ASCII bytes and numeric character references stay exact.
+        mixed_ok = (
+            "<!DOCTYPE html [<!ENTITY x '" + "А" * 1024 + "&#x1F600;" * 512 + "'>]><html/>"
+        ).encode("utf-8")
+        er._validate_raw_xml_entities(mixed_ok, "OEBPS/nav.xhtml")
+        mixed_over = (
+            "<!DOCTYPE html [<!ENTITY x '" + "А" * 1024 + "&#x1F600;" * 512 + "a'>]><html/>"
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._validate_raw_xml_entities(mixed_over, "OEBPS/nav.xhtml")
+        # Parameter entities with numeric character references also keep exact UTF-8 byte counts.
+        pe_over = f"<!DOCTYPE html [<!ENTITY % pe '{'&#x1F600;' * 1025}'>]><html/>".encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._validate_raw_xml_entities(pe_over, "OEBPS/nav.xhtml")
+        over_opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<!DOCTYPE package [<!ENTITY x "' + "&#x1F600;" * 1025 + '">]>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="uid">urn:uuid:12345678-1234-1234-1234-123456789012</dc:identifier>'
+            '<dc:title>Book</dc:title><dc:language>en</dc:language>'
+            '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>'
+            '<manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>'
+            '<spine><itemref idref="ch1"/></spine></package>'
+        ).encode("utf-8")
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.build_epub_readaloud(
+                retained_epub_bytes=_make_epub(opf_bytes=over_opf),
+                audio_bytes=b"ID3" + b"\x00" * 200,
+                audio_filename="a.mp3",
+                script_entries=_script_entries(),
+            )
+
+    def test_get_epub_language_stream_works_without_readalong_export_loaded(self):
+        valid_epub = _make_epub()
+        with patch.dict(sys.modules, {"readalong_export": None}):
+            self.assertEqual("en", er.get_epub_language_from_path(io.BytesIO(valid_epub)))
+            with patch.object(er, "_DEFAULT_MAX_RETAINED_EPUB_BYTES", 64):
+                with self.assertRaisesRegex(ValueError, "size bound"):
+                    er.get_epub_language_from_path(io.BytesIO(valid_epub))
+        with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
+            with self.assertRaisesRegex(ValueError, "size bound"):
+                er.get_epub_language_from_path(io.BytesIO(valid_epub))
 
     def test_entity_value_limit_counts_source_bytes(self):
         for encoding, bytes_per_letter in (("windows-1252", 1), ("utf-8", 2), ("utf-16", 2)):
@@ -919,8 +1047,7 @@ class PathAndStreamSafetyTests(unittest.TestCase):
                 for fd in (r_fd, w_fd):
                     if fd >= 0:
                         os.close(fd)
-        import readalong_export
-        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 64):
+        with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
             with self.assertRaisesRegex(ValueError, "size bound"):
                 er.get_epub_language_from_path(io.BytesIO(valid_epub))
 
@@ -1602,7 +1729,7 @@ class ParserOutputLimitTests(unittest.TestCase):
         lol5_dtd = "<!DOCTYPE html [" + "".join(decls) + "]>"
         att_dtd = f'<!DOCTYPE html [<!ATTLIST p d CDATA "{"A" * 3500}">]>'
         quad_dtd = f'<!DOCTYPE html [<!ENTITY a "{"A" * 4000}">]>'
-        for codec in ("utf-16-le", "utf-16-be", "utf_16", "u16", "utf-32", "utf_32", "utf-32-le"):
+        for codec in ("utf-16", "UTF-16", "utf-16-le", "utf-16-be", "utf_16", "u16", "utf-32", "utf_32", "utf-32-le"):
             for media in ("application/xhtml+xml", "text/html"):
                 benign = (
                     f'<?xml version="1.0" encoding="{codec}"?>'
@@ -1633,6 +1760,26 @@ class ParserOutputLimitTests(unittest.TestCase):
                                 "OEBPS/ch1.xhtml",
                                 media_type=media,
                             )
+
+        # Opus L1 & N2: mislabelled UTF-16 UTF-8 XHTML chapter with nbsp exports cleanly,
+        # while invalid UTF-8 with an entity keeps the unreadable-encoding refusal message.
+        utf16_nbsp = (
+            '<?xml version="1.0" encoding="utf-16"?>'
+            '<!DOCTYPE html [<!ENTITY nbsp "&#160;">]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>'
+            '<body><p>Hello world.</p></body></html>'
+        ).encode("utf-8")
+        built_utf16 = self._build(_make_epub(chapter_bytes=utf16_nbsp))
+        er.validate_epub_readaloud(built_utf16)
+        for bad_label in ("utf-16", "bogus-codec"):
+            bad_utf8 = (
+                f'<?xml version="1.0" encoding="{bad_label}"?>'
+                '<!DOCTYPE html [<!ENTITY nbsp "&#160;">]>'
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+            ).encode("ascii") + b"\x80</p></body></html>"
+            with self.subTest(unreadable=bad_label):
+                with self.assertRaisesRegex(ValueError, "unreadable encoding"):
+                    er.get_xhtml_segments(_make_epub(chapter_bytes=bad_utf8), "OEBPS/ch1.xhtml")
 
     def test_checked_package_matches_parsed_package_including_nested_rootfile_and_zstd(self):
         opf_bomb = (
@@ -1794,11 +1941,10 @@ class ParserOutputLimitTests(unittest.TestCase):
                     er._stream_retained_member(src, dst, "OEBPS/r.bin", max_ratio=0.99)
 
         # Neon Low 1 (N12): open regular file descriptor exceeding MAX_RETAINED_EPUB_BYTES fails closed.
-        import readalong_export
         with tempfile.TemporaryFile() as fh:
             fh.write(_make_epub())
             fh.seek(0)
-            with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 64):
+            with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
                 with self.assertRaisesRegex(ValueError, "regular-file size bound"):
                     er.get_epub_language_from_path(fh)
 

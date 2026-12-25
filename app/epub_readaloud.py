@@ -53,6 +53,7 @@ import os
 import posixpath
 import re
 import stat
+import sys
 import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
@@ -79,7 +80,6 @@ from alexandria_alignment import (
     get_epub_navigation_export_bytes,
     get_epub_xml_parser_encoding,
     get_toc_navigation,
-    is_epub_declaration_usable,
     is_toc_navigation,
     is_safe_epub_member_name,
     is_unusable_epub_codec,
@@ -148,6 +148,8 @@ _EXPAT_AMPLIFICATION_ERROR = getattr(expat.errors, 'codes', {}).get(
 _XML_ATTLIST_FREE_NAME_BYTES = 16
 # One name letter for each byte above 7F: Cyrillic, then phonetic letters.
 _XML_BYTE_VIEW = ''.join(map(chr, (*range(0x80), *range(0x410, 0x450), *range(0x250, 0x290))))
+_XML_BYTE_VIEW_HIGH = frozenset(_XML_BYTE_VIEW[0x80:])
+_DEFAULT_MAX_RETAINED_EPUB_BYTES = 2 * 1024**3
 _XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
 _XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
 _XML_DTD_TOKEN_BYTES_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
@@ -1141,18 +1143,6 @@ def _has_non_ascii_preserving_declaration(raw):
     return codecs.lookup(declared).name not in _ASCII_PRESERVING_CODECS
 
 
-def _will_multibyte_fallback_decode(raw):
-    """Return True when Expat's multibyte refusal lets parse_epub_xhtml_chapter decode raw."""
-    if get_epub_xml_parser_encoding(raw):
-        return False
-    declared, present, unterminated = get_epub_declared_encoding(raw)
-    if unterminated or not present or declared is None or is_unusable_epub_codec(declared):
-        return False
-    if declared.lower() == 'utf-16':
-        return False
-    return codecs.lookup(declared).name in _UTF16_32_CODECS
-
-
 def _check_xml_entity_decl(entities, state, name, is_parameter_entity, value,
                            system_id, public_id, notation_name, resource):
     """Enforce one DTD entity-declaration policy across XML and streaming SVG parsers."""
@@ -1229,7 +1219,7 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
     """Reject billion-laughs, nested, external, or quadratic entity bombs."""
     if '<!ENTITY' not in markup and '<!ATTLIST' not in markup:
         return
-    data = encode_epub_markup_as_utf8(markup, preserve_declaration_limit=True)
+    data = encode_epub_markup_as_utf8(markup.lstrip('\ufeff'), preserve_declaration_limit=True)
     label = f": {resource}" if resource else ""
     attlist_entity_refs = set()
     parser = expat.ParserCreate(encoding='utf-8')
@@ -1247,10 +1237,17 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
             attlist_entity_refs.update(_get_attlist_entity_refs(data, parser.CurrentByteIndex + 1))
 
     def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
-        if _byte_view:
-            # A letter of the byte view takes two bytes here and stands for one of the source.
-            letters = value or ""
-            state["value_bytes"] -= len(letters.encode("utf-8")) - len(letters)
+        if _byte_view and value:
+            # Byte-view letters take two UTF-8 bytes here for one source byte;
+            # numeric character references (&#...;) keep their real UTF-8 byte count.
+            quote_at = parser.CurrentByteIndex
+            quote = data[quote_at:quote_at + 1]
+            close_at = data.find(quote, quote_at + 1) if quote in (b'"', b"'") else -1
+            if close_at > quote_at:
+                raw_literal = data[quote_at + 1:close_at]
+                state["value_bytes"] -= len(raw_literal) - len(raw_literal.decode("utf-8"))
+            else:
+                state["value_bytes"] -= sum(1 for ch in value if ch in _XML_BYTE_VIEW_HIGH)
         _check_xml_entity_decl(
             entities, state, name, is_parameter_entity, value,
             system_id, public_id, notation_name, resource)
@@ -1372,8 +1369,14 @@ def _validate_raw_xml_entities(raw, resource=None):
             markup = raw.decode(codec, errors='replace')
         except (LookupError, UnicodeError, ValueError):
             markup = raw.decode('utf-8', errors='replace')
-    decoded = markup.removeprefix('\ufeff').encode('utf-8', 'surrogatepass')
-    for data in dict.fromkeys((decoded, raw)):
+    # Strip all leading BOMs in linear time: multi-pass chapter recovery
+    # (utf-8-sig, declaration normalizer, Expat) can strip up to three leading BOMs.
+    decoded = markup.lstrip('\ufeff').encode('utf-8', 'surrogatepass')
+    bom_end = 0
+    while raw.startswith(codecs.BOM_UTF8, bom_end):
+        bom_end += len(codecs.BOM_UTF8)
+    raw_view = raw[bom_end:] if bom_end else raw
+    for data in dict.fromkeys((decoded, raw_view)):
         _validate_xml_entities(
             codecs.charmap_decode(data, 'strict', _XML_BYTE_VIEW)[0],
             resource,
@@ -1543,22 +1546,23 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             refusal = get_epub_markup_refusal(raw, path)
             if refusal is not None:
                 raise refusal
-            refusal = get_epub_declaration_refusal(raw)
-            if refusal is not None:
-                raise refusal
-            if is_epub_declaration_usable(raw) or _will_multibyte_fallback_decode(raw):
-                try:
-                    markup = decode_epub_markup(raw, resource=path)
-                except EpubMarkupRefusal:
+            try:
+                markup = decode_epub_markup(raw, resource=path)
+            except EpubMarkupRefusal:
+                raise
+            except (LookupError, UnicodeError, ValueError):
+                if b'\0' in raw or construct.search(raw.decode('latin-1')):
                     raise
-                except (LookupError, UnicodeError, ValueError):
-                    markup = None
-                if markup is not None:
-                    if '<!ENTITY' in markup or '<!ATTLIST' in markup:
-                        _validate_xml_entities(markup, path)
-                    if construct.search(markup):
-                        raw = encode_epub_markup_as_utf8(
-                            _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+                markup = None
+            if markup is not None:
+                if '<!ENTITY' in markup or '<!ATTLIST' in markup:
+                    _validate_xml_entities(markup, path)
+                if construct.search(markup):
+                    refusal = get_epub_declaration_refusal(raw)
+                    if refusal is not None:
+                        raise refusal
+                    raw = encode_epub_markup_as_utf8(
+                        _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
         root = _parse_safe_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
@@ -3075,7 +3079,9 @@ def _get_validated_epub_language(metadata):
 
 def _validate_open_epub_stream(stream):
     """Reject non-regular file descriptors (FIFOs/devices) and oversized streams."""
-    from readalong_export import MAX_RETAINED_EPUB_BYTES
+    readalong_export = sys.modules.get("readalong_export")
+    max_retained_bytes = getattr(
+        readalong_export, "MAX_RETAINED_EPUB_BYTES", _DEFAULT_MAX_RETAINED_EPUB_BYTES)
     fileno = getattr(stream, "fileno", None)
     if callable(fileno):
         try:
@@ -3086,7 +3092,7 @@ def _validate_open_epub_stream(stream):
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError("Retained EPUB stream is not a regular file.")
-            if st.st_size > MAX_RETAINED_EPUB_BYTES:
+            if st.st_size > max_retained_bytes:
                 raise ValueError("Retained EPUB exceeds the regular-file size bound.")
             return
     seekable = getattr(stream, "seekable", None)
@@ -3100,7 +3106,7 @@ def _validate_open_epub_stream(stream):
             size = seek(0, os.SEEK_END)
         finally:
             seek(pos)
-        if size > MAX_RETAINED_EPUB_BYTES:
+        if size > max_retained_bytes:
             raise ValueError("Retained EPUB exceeds the size bound.")
 
 
