@@ -19,17 +19,17 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         run_dir.mkdir(parents=True)
         (run_dir / 'result.json.threepass_checkpoint.json').write_text(json.dumps({
             'segmented': [{'type': 'SPOKEN', 'text': self.row['line']}],
-            'named': [{'speaker': 'EMILIA', 'text': self.row['line']}]}))
+            'named': [{'speaker': 'NELORA', 'text': self.row['line']}]}))
         batches = self.root / 'built'
         build_args = ['build', 'book', '--root', str(self.root), '--run', 'synthetic-run',
                       '--out', str(batches), '--count', '1']
         self.assertEqual(0, gold.main(build_args))
         build_output = batches / 'book_batch01.json'
-        self.write_answer('EMILIA')
+        self.write_answer('NELORA')
         widened = self.root / 'widened.json'
-        widened.write_text(json.dumps({'book': 'book', 'rows': [{**self.row, 'passage_before': 'Emilia waved and nodded.'}]}))
+        widened.write_text(json.dumps({'book': 'book', 'rows': [{**self.row, 'passage_before': 'Nelora waved and nodded.'}]}))
         rejudge_args = ['rejudge', 'book', '--old', str(self.batch), '--new', str(widened),
-                        '--filled', str(self.filled), '--answer', 'EMILIA', '--out', str(self.output)]
+                        '--filled', str(self.filled), '--answer', 'NELORA', '--out', str(self.output)]
         self.assertEqual(0, gold.main(rejudge_args))
         self.assertEqual(1, len(json.loads(self.output.read_text())['rows']))
         import utils
@@ -112,7 +112,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         import errno
         import gold_set_builder as gold
         import utils
-        self.write_answer('EMILIA')
+        self.write_answer('NELORA')
         args = ['merge', 'book', str(self.filled), '--batches', str(self.batch),
                 '--judged-by', 'synthetic', '--out', str(self.output)]
         self.assertEqual(0, gold.main(args))
@@ -127,7 +127,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
 
     def test_a_failed_merge_write_preserves_prior_fixture_and_creates_no_partial_new_file(self):
         import gold_set_builder as gold
-        self.write_answer('EMILIA')
+        self.write_answer('NELORA')
         args = ['merge', 'book', str(self.filled), '--batches', str(self.batch),
                 '--judged-by', 'synthetic', '--out', str(self.output)]
         self.assertEqual(0, gold.main(args))
@@ -144,7 +144,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
                 gold.main(args)
         self.assertFalse(self.output.exists())
         self.assertEqual(0, gold.main(args))
-        self.assertEqual('EMILIA', json.loads(self.output.read_text())['entries'][0]['expected_speaker'])
+        self.assertEqual('NELORA', json.loads(self.output.read_text())['entries'][0]['expected_speaker'])
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -156,10 +156,10 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         self.filled = self.root / 'filled.json'
         self.source = self.root / 'source.txt'
         self.row = {'id':'book-00001','entry_index':1,'line':'Yes, I agree.',
-                    'passage_before':'Emilia waved.', 'passage_after':'The door shut.'}
+                    'passage_before':'Nelora waved.', 'passage_after':'The door shut.'}
         self.batch.write_text(json.dumps({'book':'book','rows':[self.row]}))
-        self.write_answer('EMILIA INVENTED')
-        self.source.write_text('Emilia waved. Roxy Migurdia arrived elsewhere.')
+        self.write_answer('NELORA INVENTED')
+        self.source.write_text('Nelora waved. Tilde Harrow arrived elsewhere.')
 
     def write_answer(self, answer):
         self.filled.write_text(json.dumps({'rows':[{'id':self.row['id'], 'ANSWER':answer, 'reasoning':'Evidence.'}]}))
@@ -176,21 +176,21 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         self.assertIn('invented',result.stdout)
         self.assertEqual(b'previous fixture',self.output.read_bytes())
         self.assertEqual(original,[p.read_bytes() for p in (self.batch,self.filled,self.source)])
-        self.batch.write_text(json.dumps({'book':'book','rows':[{**self.row,'passage_before':'Emilia\n  Invented waved.'}]}))
+        self.batch.write_text(json.dumps({'book':'book','rows':[{**self.row,'passage_before':'Nelora\n  Invented waved.'}]}))
         result = self.run_merge()
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
-        self.assertEqual('EMILIA INVENTED',json.loads(self.output.read_text())['entries'][0]['expected_speaker'])
+        self.assertEqual('NELORA INVENTED',json.loads(self.output.read_text())['entries'][0]['expected_speaker'])
 
     def test_explicit_source_accepts_whole_book_name_and_preserves_custom_run(self):
-        self.write_answer('ROXY MIGURDIA')
+        self.write_answer('TILDE HARROW')
         original = [p.read_bytes() for p in (self.batch,self.filled,self.source)]
         result = self.run_merge('--source',str(self.source),'--run','experiment-B')
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
         fixture = json.loads(self.output.read_text())
         self.assertEqual('experiment-B',fixture['source_run'])
-        self.assertEqual('ROXY MIGURDIA',fixture['entries'][0]['expected_speaker'])
+        self.assertEqual('TILDE HARROW',fixture['entries'][0]['expected_speaker'])
         self.assertEqual(original,[p.read_bytes() for p in (self.batch,self.filled,self.source)])
-        self.write_answer('ROXY INVENTED')
+        self.write_answer('TILDE INVENTED')
         before = self.output.read_bytes()
         result = self.run_merge('--source',str(self.source),'--run','experiment-B')
         self.assertEqual(1,result.returncode,result.stdout+result.stderr)
@@ -201,7 +201,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         run_dir.mkdir(parents=True)
         (run_dir/'result.json.threepass_checkpoint.json').write_text(json.dumps({
             'segmented':[{'type':'SPOKEN','text':self.row['line']}],
-            'named':[{'speaker':'ROXY MIGURDIA','text':self.row['line']}]}))
+            'named':[{'speaker':'TILDE HARROW','text':self.row['line']}]}))
         inputs = self.root/'inputs'
         inputs.mkdir()
         (inputs/'book.txt').write_text(self.source.read_text())
@@ -213,7 +213,7 @@ class GoldMergeEvidenceTests(unittest.TestCase):
         batch = json.loads(self.batch.read_text())
         self.assertEqual('experiment-B',batch['source_run'])
         self.row = batch['rows'][0]
-        self.write_answer('ROXY MIGURDIA')
+        self.write_answer('TILDE HARROW')
         result = self.run_merge('--root',str(self.root))
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
         self.assertEqual('experiment-B',json.loads(self.output.read_text())['source_run'])

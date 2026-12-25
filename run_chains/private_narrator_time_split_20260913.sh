@@ -66,18 +66,18 @@ run_validated_cached_stage stop_gate 30m \
     --lines 5 --seed 1234 --max-ratio 3.0 --out "$work/stop_check/verify_adapter_stops.json"
 
 run_validated_cached_stage generate 1h \
-    "$python" "$REPO/app/experiments/ljspeech_completion.py" generate "$runtime/experiments/time_split__${name}_generate.json" --repo "$REPO" --build "$work/build.json" \
+    "$python" "$REPO/app/experiments/ljspeech_completion.py" generate "$runtime/local_only/experiments/time_split__${name}_generate.json" --repo "$REPO" --build "$work/build.json" \
     -- --needs-vram --requires-ok stop_gate -- \
     "$REPO/gpu_job.sh" "timesplit_${name}_generate" \
     "$python" -u "$REPO/app/experiments/ljspeech_generate.py" \
     --build "$work/build.json" --adapter "$work/adapter" --config "$config" \
     --out-dir "$work/generated" --limit 0 --arms lora clone --seed 1234 \
-    --out "$runtime/experiments/time_split__${name}_generate.json"
+    --out "$runtime/local_only/experiments/time_split__${name}_generate.json"
 
 run_stage prosody 30m --requires-ok generate -- \
     "$python" -u "$REPO/app/experiments/prosody_fidelity.py" \
-    --generated "$runtime/experiments/time_split__${name}_generate.json" --limit 0 \
+    --generated "$runtime/local_only/experiments/time_split__${name}_generate.json" --limit 0 \
     --out "$runtime/experiments/prosody_time_split__${name}.json"
 
-stage_commit_artifacts time_split "$REPO" "$runtime/experiments/time_split__${name}_generate.json" "$runtime/experiments/prosody_time_split__${name}.json"
+stage_commit_artifacts time_split "$REPO" "$runtime/experiments/prosody_time_split__${name}.json"
 stage_summary private_narrator_time_split_20260913

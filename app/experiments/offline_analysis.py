@@ -33,6 +33,7 @@ and cannot support, and names the experiment that would settle it.
 import collections
 import json, os, re, statistics, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.private_data_guard import require_private_file, require_private_json
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -49,8 +50,8 @@ def norm(t):
 
 
 def load(path):
-    with open(E + path) as fh:
-        return json.load(fh)
+    return require_private_json(E + path, require_list_key="rows",
+                                label=f"experiment artifact {path}")
 
 
 def rows_by_arm(doc):
@@ -129,8 +130,16 @@ def representativeness():
     print("=" * 72)
     for book, goldfile in (("seriesb03", "attribution_gold_seriesb03_provisional.json"),
                            ("seriesa16", "attribution_gold_random.json")):
-        gold = json.load(open(REPO + "/app/fixtures/" + goldfile))
-        cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json")
+        gold = require_private_json(
+            REPO + "/app/fixtures/" + goldfile,
+            require_list_key="entries", reject_synthetic=True,
+            label=goldfile,
+        )
+        cp_path = require_private_file(
+            M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json",
+            label=f"{book} checkpoint",
+        )
+        cp = load_generation_delta_checkpoint(str(cp_path))
         seg = cp["segmented"]
         spoken = [e for e in seg if e.get("type") != "NARRATOR"]
         occ = collections.Counter(norm(e.get("text")) for e in seg)

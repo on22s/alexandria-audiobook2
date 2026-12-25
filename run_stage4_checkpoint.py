@@ -14,6 +14,7 @@ from local_gpu_job import run_gpu_job
 REPO = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
+from experiments.private_data_guard import is_counts_only_summary
 from results_index_validation import require_results_index_entries
 PILOT = os.path.join(
     REPO, "ab_test_runtime", "experiments", "nonprose_replication_pilot.json")
@@ -67,6 +68,11 @@ def validate_stage4_artifact(
         raise ArtifactValidationError(f"cannot read {path}: {exc}") from exc
     if not isinstance(doc, dict):
         raise ArtifactValidationError("artifact must be an object")
+    if is_counts_only_summary(doc):
+        raise ArtifactValidationError(
+            f"{path} holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository")
     rows = doc.get("rows")
     if doc.get("status") != "complete":
         raise ArtifactValidationError(f"artifact status is {doc.get('status')!r}")

@@ -16,7 +16,7 @@ WHICH ENTRY WINS. The more deliberately configured one: a `lora`, `clone` or
 `design` voice was made for that character on purpose, while the losing entries
 here are all the same `custom` fallback voice at seed -1, i.e. auto-created.
 Line count breaks ties only. Ranking by lines FIRST was tried and is wrong - it
-gave PUCK the auto-created custom voice over a character LoRA on a 1-vs-0 count.
+gave TIBBO the auto-created custom voice over a character LoRA on a 1-vs-0 count.
 
 Where the two rules disagree the choice is genuinely arguable, so those merges
 are flagged as disputed and listed at the end rather than buried in a sort key.
@@ -92,18 +92,8 @@ def entry_of(config, key):
 def voice_signature(entry):
     """What makes two entries audibly identical.
 
-    THE FIELD NAMES MATTER AND THE FIRST VERSION HAD THEM WRONG. It compared
-    "adapter" and "style", which do not exist in voice_config.json - the real
-    keys are `adapter_id` and `character_style`. Every LoRA entry therefore
-    looked identical on ('lora', 'Ryan', None, '-1', None) regardless of which
-    of the 78 adapters it actually used.
-
-    That is not a cosmetic slip. It reported NATSUKI SUBARU - the protagonist,
-    412 lines across two spellings - as SAME VOICE while one spelling was
-    silky_baritone_30s_m_fantasy and the other breathy_alto_50s_f_fantasy, a
-    male baritone and a fifty-year-old female alto. Subaru was also the
-    fixture used to test the "harmless duplication" path, so the bug and its
-    test agreed with each other.
+    Compare adapter_id and character_style. Looking up adapter and style
+    instead would make distinct LoRA entries with missing keys look equal.
 
     `ref_audio` is included because a clone voice's identity is its reference
     sample; two clone entries agreeing on everything else but pointing at
@@ -176,13 +166,8 @@ def find_splits(config, aliases, line_counts):
             reason += (f"; NOTE {by_lines!r} has more lines "
                        f"({line_counts.get(by_lines, 0)} vs "
                        f"{line_counts.get(winner, 0)})")
-        # When winning candidates are DELIBERATE voices of the same rank, there
-        # is no principled winner and line count is a coin flip. Subaru is the
-        # case in point: 244 lines on breathy_alto_50s_f_fantasy against 168 on
-        # silky_baritone_30s_m_fantasy, for a male protagonist. Picking by
-        # lines would give him a fifty-year-old female alto for the whole book.
-        # Nothing here knows a character's gender or intent, so it must not
-        # guess - these are reported and skipped unless --force-ambiguous.
+        # Line counts cannot resolve equally ranked deliberate voice choices.
+        # Report the conflict unless the caller requested --force-ambiguous.
         best_rank = max(ranks.values())
         ambiguous = (best_rank >= TYPE_RANK["design"] and
                      len({sigs[k] for k in keys if ranks[k] == best_rank}) > 1)

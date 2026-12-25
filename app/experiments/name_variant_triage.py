@@ -5,16 +5,16 @@ its number is what goal 5.2's baseline rests on. Reading the four variant
 groups it found across the shipped books shows two of them are not name
 variants at all:
 
-    subaru    Subaru(2793)  Su-ba-ru(3)      a name, stretched for effect
-    rem       Rem(890)      R-e-m(3)         a name, stretched for effect
-    ferris    Ferris(1224)  Ferri's(57)      "Ferri is", a NICKNAME + contraction
+    rowan     Rowan(2793)   Ro-w-an(3)       a name, stretched for effect
+    mara      Mara(890)     M-a-r-a(3)       a name, stretched for effect
+    tessa     Tessa(1224)   Tess's(57)       "Tess is", a NICKNAME + contraction
     knights   knights(86)   Knights(35)      a COMMON NOUN, not a character
 
-`Ferri's real busy` is the character Ferris referring to himself as Ferri and
-contracting "is"; stripping the apostrophe makes it collide with `Ferris`.
-`Knights` is `Chapter 4 The Candidates for the Throne and Their Knights`.
+`Tess's real busy` is the character Tessa referring to herself as Tess and
+contracting "is"; stripping the apostrophe makes it collide with `Tessa`.
+`Knights` is a capitalised chapter-heading common noun.
 
-THIS DOES NOT MAKE THE REAL CASES DEFECTS EITHER. `Su-ba-ru!` and `R-e-m` are
+THIS DOES NOT MAKE THE REAL CASES DEFECTS EITHER. `Ro-w-an!` and `M-a-r-a` are
 deliberate: the author is writing someone drawing the name out. An engine that
 voices three separate syllables may be doing exactly what the page asks. Whether
 that is right is a listening judgement, not a measurement, and belongs with 6.5.
@@ -34,11 +34,14 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
 
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, require_private_json,
+)
 from experiments.provenance import provenance  # noqa: E402
 
 APOSTROPHES = "'’ʼ"
 # `\w+`, not `\w`: the first version required a single leading character and
-# so matched `R-e-m` while missing `Su-ba-ru`, classifying one of a matched
+# so matched `M-a-r-a` while missing `Ro-w-an`, classifying one of a matched
 # pair of identical cases as something else. A legitimately hyphenated name
 # is not at risk because a stretch is always the MINORITY spelling - three
 # occurrences against 2,793 - and the caller checks that.
@@ -56,7 +59,7 @@ def classify(forms, roster):
     if dominant.lower() not in roster:
         # NOT "not a character". The cast files cover the books that have been
         # cast, so this means only "the roster does not know this name" -
-        # `knights` is a common noun and `Ferris` is a real character absent
+        # `knights` is a common noun and `Tessa` is a real character absent
         # from voice_config. Both are correctly excluded from the lexicon
         # question; only one of them is not a person, and this check cannot
         # tell which.
@@ -65,7 +68,7 @@ def classify(forms, roster):
         if any(a in other for a in APOSTROPHES):
             # ANY apostrophe form is grammar, not spelling. The first version
             # only flagged one whose stem DIFFERED from the dominant, which
-            # catches `Ferri’s` against `Ferris` but lets `Rem’s` against `Rem`
+            # catches `Tess’s` against `Tessa` but lets `Mara’s` against `Mara`
             # through as a spelling variant - and a possessive is exactly what
             # a lexicon must not be asked to fix.
             stem = re.split("[%s]" % APOSTROPHES, other)[0]
@@ -117,9 +120,13 @@ def main():
         help="cast lists; untracked, so a worktree must be told where they are")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
-    with open(args.consistency, encoding="utf-8") as handle:
-        doc = json.load(handle)
+    doc = require_private_json(
+        args.consistency,
+        required_keys=("per_book",),
+        label="name consistency artifact",
+    )
     groups = collections.OrderedDict()
     for book in (doc.get("per_book") or {}).values():
         for key, forms in (book.get("examples") or {}).items():

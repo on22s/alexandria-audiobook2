@@ -45,6 +45,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
 from openai import OpenAI
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path,
+    require_private_file, require_private_json,
+)
 from experiments.scoring import alias_groups, same_speaker
 from experiments.stats import clopper_pearson, paired, paired_coverage
 from generate_script import LLMGenParams
@@ -102,12 +106,25 @@ def main():
     ap.add_argument("--limit", type=int, default=150)
     ap.add_argument("--model", default="qwen/qwen3-14b")
     ap.add_argument("--base_url", default="http://127.0.0.1:8090/v1")
-    ap.add_argument("--out", default=REPO + "/ab_test_runtime/experiments/symbolization.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/symbolization.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
-    gold = json.load(open(APP + f"fixtures/attribution_gold_{args.book}.json"))
-    src = open(M + f"inputs/{args.book}.txt", encoding="utf-8").read()
-    cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{args.book}/result.json.threepass_checkpoint.json")
+    gold = require_private_json(
+        APP + f"fixtures/attribution_gold_{args.book}.json",
+        require_list_key="entries", reject_synthetic=True,
+        label=f"{args.book} attribution gold",
+    )
+    src_path = require_private_file(
+        M + f"inputs/{args.book}.txt", label=f"{args.book} source text",
+    )
+    src = src_path.read_text(encoding="utf-8")
+    cp_path = require_private_file(
+        M + INPUT_RUN + f"/{args.book}/result.json.threepass_checkpoint.json",
+        label=f"{args.book} checkpoint",
+    )
+    cp = load_generation_delta_checkpoint(str(cp_path))
     seg = cp["segmented"]
     groups = alias_groups(gold)
     roster = [r.upper() for r in build_roster([e for e in (cp.get("named") or []) if e], src)]
@@ -203,10 +220,12 @@ def main():
         print("  only the representation to a model that never trained on it, so a")
         print("  loss here does not refute the technique - it would say it needs")
         print("  the matching training regime.")
-    json.dump({"book": args.book, "rows": records, "summary": summaries, "paired_cohort": cohort,
-               "answers": {k: {str(i): v for i, v in a.items()}
-                                              for k, a in answers.items()}},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"book": args.book, "rows": records, "summary": summaries, "paired_cohort": cohort,
+                   "answers": {k: {str(i): v for i, v in a.items()}
+                               for k, a in answers.items()}},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

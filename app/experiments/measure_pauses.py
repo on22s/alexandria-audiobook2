@@ -32,6 +32,9 @@ from math import comb
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.provenance import provenance  # noqa: E402
 
 ARMS = {
@@ -133,9 +136,10 @@ def main():
     ap.add_argument("--limit", type=int, default=400)
     ap.add_argument("--arm", action="append", type=parse_arm, default=None,
                     help="extra arm as name=work_directory, repeatable")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "respelling_pauses.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/respelling_pauses.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     # ASKING FOR ARMS MEANS THOSE ARMS. This used to seed the three built-ins
     # and add the requested ones on top, and because a row requires EVERY arm
@@ -216,6 +220,7 @@ def _write(out, rows, considered, final=False):
         "summary": _pairs(rows),
         "provenance": provenance(__file__, None),
     }
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as handle:
         json.dump(doc, handle, ensure_ascii=False, indent=1)
 

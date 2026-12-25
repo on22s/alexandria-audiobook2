@@ -126,18 +126,18 @@ class PassHelperTests(unittest.TestCase):
                          analysis["repairs"][0]["code"])
 
     def test_nested_curly_quotes_keep_outer_dialogue_boundary(self):
-        source = 'Subaru “My plan to “impress everyone” has failed.” Emilia nodded.'
+        source = 'Vunaro “My plan to “impress everyone” has failed.” Nelora nodded.'
         self.assertEqual(
             [{"type": "SPOKEN", "text": "My plan to impress everyone has failed.",
-              "source_label": "Subaru"},
-             {"type": "NARRATOR", "text": "Emilia nodded."}],
+              "source_label": "Vunaro"},
+             {"type": "NARRATOR", "text": "Nelora nodded."}],
             tp.split_outer_quote_regions(source))
 
     def test_inner_curly_open_can_share_outer_close(self):
-        source = 'Emilia “I have to say this “I will not do that!”\n\nThey left.'
+        source = 'Nelora “I have to say this “I will not do that!”\n\nThey left.'
         self.assertEqual(
             [{"type": "SPOKEN", "text": "I have to say this I will not do that!",
-              "source_label": "Emilia"},
+              "source_label": "Nelora"},
              {"type": "NARRATOR", "text": "They left."}],
             tp.split_outer_quote_regions(source))
 
@@ -177,11 +177,11 @@ class PassHelperTests(unittest.TestCase):
                          tp.split_outer_quote_regions('"ALICE"'))
 
     def test_explicit_source_speaker_label_attaches_to_spoken_region(self):
-        source = 'Narration.\n\nBeatrice “Took it? From the Witch Cult?”'
+        source = 'Narration.\n\nBeatrice “Lost it? Under the old bridge?”'
         entries = tp.split_outer_quote_regions(source)
         self.assertEqual(
             [{"type": "NARRATOR", "text": "Narration."},
-             {"type": "SPOKEN", "text": "Took it? From the Witch Cult?",
+             {"type": "SPOKEN", "text": "Lost it? Under the old bridge?",
               "source_label": "Beatrice"}], entries)
         self.assertTrue(tp.validate_segment_quality(source, entries)["passed"])
 
@@ -226,12 +226,12 @@ class PassHelperTests(unittest.TestCase):
                         self.assertFalse(any("source_label" in row for row in rows))
         for name, gap, quote in (("Coroner", ": ", "Yes"), ("The Judge", ":\n\n", "Yes"),
                                  ("Coroner", "：", "Yes"),
-                                 ("Subaru", " ", "My plan to “impress everyone” has failed."),
+                                 ("Vunaro", " ", "My plan to “impress everyone” has failed."),
                                  ("Beatrice", " ", "Took it? …"), ("Anne", " ", "Go!"),
                                  ("Anne", " ", "Go?"), ("Anne", " ", "Wait—"),
                                  ("Anne", " ", "Wait--")):
             with self.subTest(name=name, quote=quote):
-                rows = tp.split_outer_quote_regions(f"{name}{gap}“{quote}” Emilia nodded.")
+                rows = tp.split_outer_quote_regions(f"{name}{gap}“{quote}” Nelora nodded.")
                 self.assertEqual(name, rows[0].get("source_label"))
 
     def test_corner_labels_include_groups_and_pronouns(self):
@@ -310,7 +310,7 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_all_caps_heading_is_not_treated_as_source_speaker_label(self):
-        source = 'THE SELF-DECLARED KNIGHT AND “THE FINEST OF KNIGHTS”'
+        source = 'THE HALF-FINISHED BRIDGE AND “THE KINDEST OF FERRIES”'
         self.assertNotIn("source_label", tp.split_outer_quote_regions(source)[0])
 
     def test_explicit_label_and_narration_bypass_attribution(self):
@@ -341,12 +341,12 @@ class PassHelperTests(unittest.TestCase):
         self.assertFalse(tp.does_instruct_batch_fit_context(large, params))
 
     def test_missing_open_quote_after_reporting_verb_is_recovered(self):
-        source = 'She quietly murmured I see…”, keeping her eyes lowered.'
+        source = 'She quietly murmured Of course…”, folding the map again.'
         analysis = tp.analyze_outer_quote_regions(source)
         self.assertEqual(
             [{"type": "NARRATOR", "text": "She quietly murmured"},
-             {"type": "SPOKEN", "text": "I see…"},
-             {"type": "NARRATOR", "text": ", keeping her eyes lowered."}],
+             {"type": "SPOKEN", "text": "Of course…"},
+             {"type": "NARRATOR", "text": ", folding the map again."}],
             analysis["regions"])
         self.assertEqual("inferred_missing_open_quote",
                          analysis["repairs"][0]["code"])
@@ -354,9 +354,9 @@ class PassHelperTests(unittest.TestCase):
             source, analysis["regions"])["passed"])
 
     def test_missing_open_quote_after_comma_reporting_verb_is_recovered(self):
-        source = 'He quietly whispered, Echidna”, then looked away.'
+        source = 'He quietly whispered, Marigold”, then looked away.'
         analysis = tp.analyze_outer_quote_regions(source)
-        self.assertEqual("Echidna", analysis["repairs"][0]["text"])
+        self.assertEqual("Marigold", analysis["repairs"][0]["text"])
         self.assertTrue(tp.validate_segment_quality(
             source, analysis["regions"])["passed"])
 
@@ -404,7 +404,7 @@ class PassHelperTests(unittest.TestCase):
             tp.split_outer_quote_regions(source))
 
     def test_multi_paragraph_dialogue_supports_unquoted_continuations(self):
-        source = '"There are two tasks.\n\nFind Gisu.\n\nFind Ruijerd.\n\nUnderstood?" Tail.'
+        source = '"There are two tasks.\n\nFind the oar.\n\nFind the lamp.\n\nUnderstood?" Tail.'
         entries = tp.split_outer_quote_regions(source)
         self.assertEqual(["SPOKEN", "SPOKEN", "SPOKEN", "SPOKEN", "NARRATOR"],
                          [entry["type"] for entry in entries])
@@ -515,7 +515,7 @@ class SegmentationModeTests(unittest.TestCase):
         self.assertTrue(resolution.startswith("quote_presegmented"))
 
     def test_lexical_mode_treats_a_quoted_term_as_narration(self):
-        source = 'The effect was known as a "Mana Trail". Then she said, "Run!"'
+        source = 'The effect was known as a "Copper Line". Then she said, "Run!"'
         regions, resolution = tp.quote_regions_decision(
             "lexical", source, tp.analyze_outer_quote_regions(source))
         self.assertEqual(
@@ -1273,16 +1273,16 @@ class FreezeEnforcementTests(unittest.TestCase):
         # only echoes the head + speaker, so the batch validates and the frozen
         # text is preserved byte-exact - no more "entry N text changed" abort.
         frozen = [{"type": "NARRATOR",
-                   "text": "The strength in those clinging fingers was weak, and not "
-                           "even Beatrice knew what she was trying to do."},
-                  {"type": "SPOKEN", "text": "Thank you―― Goodbye, Betty."}]
-        resp = [{"n": 0, "head": "The strength in those", "speaker": "NARRATOR"},
-                {"n": 1, "head": "Thank you―― Goodbye,", "speaker": "RYUZU"}]
+                   "text": "The lantern on the long table had burned down, and not "
+                           "even the old steward knew who had carried it."},
+                  {"type": "SPOKEN", "text": "Good night―― Sleep well, Mara."}]
+        resp = [{"n": 0, "head": "The lantern on the", "speaker": "NARRATOR"},
+                {"n": 1, "head": "Good night―― Sleep well,", "speaker": "TALVI"}]
         p = LLMGenParams(system_prompt="s", user_prompt_template="{roster}{batch}",
                          max_tokens=800, temperature=0.1)
         out = tp.attribute_batch(_client_returning([resp]), "m", frozen, p, roster=[])
         self.assertEqual(frozen[0]["text"], out[0]["text"])
-        self.assertEqual("RYUZU", out[1]["speaker"])
+        self.assertEqual("TALVI", out[1]["speaker"])
 
     def test_attribute_preserves_pause_after_and_drops_type(self):
         frozen = [{"type": "NARRATOR", "text": "The room was cold.", "pause_after": 1000}]
@@ -1987,9 +1987,9 @@ class AttributionContextKnobTests(unittest.TestCase):
 
     SEG = [{"type": "NARRATOR", "text": "Earlier that day the party had argued."},
            {"type": "SPOKEN", "text": "We should go back."},
-           {"type": "NARRATOR", "text": "Ranta slurped his soup."},
-           {"type": "SPOKEN", "text": "Tell us already."},
-           {"type": "SPOKEN", "text": "Don't underestimate me!"},
+           {"type": "NARRATOR", "text": "Tovin slurped his soup."},
+           {"type": "SPOKEN", "text": "Open the gate first."},
+           {"type": "SPOKEN", "text": "I can carry the lamp!"},
            {"type": "NARRATOR", "text": "The fire burned low."},
            {"type": "SPOKEN", "text": "Good night."}]
 
@@ -2006,13 +2006,13 @@ class AttributionContextKnobTests(unittest.TestCase):
 
     def test_attribute_request_is_unchanged_without_surround_and_wrapped_with_it(self):
         params = LLMGenParams(structured_output="off")
-        batch = [{"type": "SPOKEN", "text": "Tell us already."}]
-        _, plain = tp.build_attribute_request(batch, params, ["RANTA"])
-        _, same = tp.build_attribute_request(batch, params, ["RANTA"],
+        batch = [{"type": "SPOKEN", "text": "Open the gate first."}]
+        _, plain = tp.build_attribute_request(batch, params, ["TOVIN"])
+        _, same = tp.build_attribute_request(batch, params, ["TOVIN"],
                                              surround={"before": "", "after": ""})
         self.assertEqual(plain, same)
         _, wrapped = tp.build_attribute_request(
-            batch, params, ["RANTA"], surround={"before": "B-text", "after": "A-text"})
+            batch, params, ["TOVIN"], surround={"before": "B-text", "after": "A-text"})
         self.assertTrue(wrapped.startswith(tp.SURROUND_BEFORE_HEADER + "\nB-text\n\n"))
         self.assertTrue(wrapped.endswith("\n\n" + tp.SURROUND_AFTER_HEADER + "\nA-text"))
         self.assertIn(plain, wrapped)          # the measured body is untouched inside
@@ -2239,8 +2239,8 @@ class QuoteContextRescueTests(unittest.TestCase):
 
     def test_standalone_and_continuation_controls_keep_bleed_guard(self):
         cases = (("still talking here.", 1, [{"type": "SPOKEN", "text": "still talking here."}]),
-                 ('The effect was known as a "Mana Trail".', 0, [{"type": "NARRATOR", "text": "The effect was known as a"},
-                                                       {"type": "NARRATOR", "text": "Mana Trail"},
+                 ('The effect was known as a "Copper Line".', 0, [{"type": "NARRATOR", "text": "The effect was known as a"},
+                                                       {"type": "NARRATOR", "text": "Copper Line"},
                                                        {"type": "NARRATOR", "text": "."}]))
         context = "This reference sentence belongs exclusively to another paragraph and must stay there."
         for chunk, depth, entries in cases:

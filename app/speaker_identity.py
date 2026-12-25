@@ -310,7 +310,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     # Every spelling AS WRITTEN, before canonicalization rewrites it. The
     # first loop collapses variants onto whichever arrived first, so by the
     # time it finishes the better-formed spelling may have vanished - which is
-    # exactly how `RUDEUS` disappeared behind `R UDEUS`.
+    # exactly how `ROWAN` disappeared behind `R OWAN`.
     seen = []
     reported_fold_keys = set()
     for index, entry in enumerate(repaired, 1):
@@ -372,11 +372,11 @@ def stabilize_speaker_identities(entries, established_speakers=None):
                             "before": original, "after": canonical})
 
     # FIRST SEEN IS NOT BEST FORMED. Two spellings of one name collapse to
-    # whichever arrived first, and on seriesa18 that was `R UDEUS` - the model
-    # emitted the split form 86 times and `RUDEUS` 16, the split one came
+    # whichever arrived first, and on seriesa18 that was `R OWAN` - the model
+    # emitted the split form 86 times and `ROWAN` 16, the split one came
     # first, and all 102 lines took its spelling. 137 more in seriesa23. Those
     # lines match no voice assignment, because nothing in the cast is called
-    # "R UDEUS".
+    # "R OWAN".
     #
     # Among spellings that are already the SAME identity (_identity_key ignores
     # spacing and punctuation), prefer the one with the fewest gaps: a name
@@ -408,13 +408,13 @@ def stabilize_speaker_identities(entries, established_speakers=None):
                             "before": current, "after": chosen})
     # A SPLIT NAME WITH NO SURVIVING ALTERNATIVE. Preferring the better
     # spelling only helps while both are present. In a finished script they are
-    # not: generation collapsed `RUDEUS` onto `R UDEUS` line by line, so the
+    # not: generation collapsed `ROWAN` onto `R OWAN` line by line, so the
     # saved artifact holds 67 of the broken form and none of the good one.
     #
     # For that case the book itself is the evidence. If a speaker looks like a
     # name broken after its first letter, and the joined form actually occurs
     # in the prose of these entries, the joined form is the name - seriesa18's
-    # text says "Rudeus" 123 times and "R udeus" never. Without that corroboration
+    # text says "Rowan" 123 times and "R owan" never. Without that corroboration
     # nothing is joined: "J SMITH" is a person, not a typo, and guessing would
     # invent a character.
     prose = get_case_folded(remove_silent_word_characters(" ".join(
@@ -1075,7 +1075,7 @@ def is_group_mention(name):
 
 def is_group_speaker_label(name):
     """True if a speaker label denotes multiple characters speaking together
-    (e.g. 'RAM AND REM', 'EMILIA/PUCK (DUAL)', 'TWINS', 'CROWD'). Such labels must
+    (e.g. 'ALICE AND BOB', 'MARA/COLE (DUAL)', 'TWINS', 'CROWD'). Such labels must
     never be merged into a single character — that would collapse two voices into one.
     A label that mentions a group but clearly names one person is not a group (#3576)."""
     n = (name or "").upper()
