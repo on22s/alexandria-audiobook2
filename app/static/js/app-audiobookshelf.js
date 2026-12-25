@@ -16,6 +16,10 @@ let absListingBaseUrl = null;
 let absConfigRequest = null;
 let absServerTouched = false;
 
+function isAbsPlainObject(value) {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function isAbsSameServerUrl(left, right) {
     const strip = value => String(value || '').replace(/\/+$/, '');
     return Boolean(left) && Boolean(right) && strip(left) === strip(right);
@@ -134,9 +138,11 @@ function startAbsProgressPoll(previewId, epoch) {
             if (epoch !== absEpoch || !absSending) {
                 return;
             }
-            const progress = result && typeof result === 'object' && result.progress && typeof result.progress === 'object' ? result.progress : null;
+            const progress = isAbsPlainObject(result) && isAbsPlainObject(result.progress) && Number.isFinite(result.progress.sent)
+                ? result.progress
+                : null;
             const element = document.getElementById('abs-progress');
-            if (element && progress && progress.total > 0) {
+            if (element && progress && Number.isFinite(progress.total) && progress.total > 0) {
                 const pct = Math.min(100, Math.round((progress.sent / progress.total) * 100));
                 element.textContent = t('abs.progress.total', 'Uploading {sent} / {total} bytes ({pct}%).', {sent: progress.sent, total: progress.total, pct});
             } else if (element && progress) {
@@ -184,7 +190,7 @@ async function saveAbsConfig() {
             folder_id: folderId,
         });
         if (epoch !== absEpoch) { return; }
-        if (!result || typeof result !== 'object') {
+        if (!isAbsPlainObject(result)) {
             throw new TypeError('Invalid Audiobookshelf config response');
         }
         absSavedSelection = {
@@ -217,7 +223,7 @@ function fillAbsFolders() {
     if (!library) { return; }
     const folders = Array.isArray(library.folders) ? library.folders : [];
     for (const folder of folders) {
-        if (!folder || typeof folder !== 'object') { continue; }
+        if (!isAbsPlainObject(folder)) { continue; }
         const option = document.createElement('option');
         option.value = folder.id;
         option.textContent = folder.fullPath || folder.id;
@@ -236,9 +242,10 @@ async function loadAbsLibraries() {
     try {
         const result = await API.get(`/api/abs/libraries?base_url=${encodeURIComponent(url)}`);
         if (epoch !== absEpoch) { return; }
-        const rawLibraries = Array.isArray(result && result.libraries) ? result.libraries : [];
-        absLibraries = rawLibraries.filter(library => library && typeof library === 'object');
-        absListingBaseUrl = result && typeof result === 'object' ? result.base_url : null;
+        const resultObj = isAbsPlainObject(result) ? result : null;
+        const rawLibraries = Array.isArray(resultObj && resultObj.libraries) ? resultObj.libraries : [];
+        absLibraries = rawLibraries.filter(isAbsPlainObject);
+        absListingBaseUrl = resultObj ? resultObj.base_url : null;
         const librarySelect = document.getElementById('abs-library');
         const folderSelect = document.getElementById('abs-folder');
         librarySelect.replaceChildren();
@@ -290,7 +297,7 @@ async function previewAbsSend() {
     try {
         const preview = await API.post('/api/abs/preview', { expected_book_token: book, ...destination });
         if (epoch !== absEpoch || book !== getAbsBookToken()) { return; }
-        if (!preview || typeof preview !== 'object') {
+        if (!isAbsPlainObject(preview)) {
             throw new TypeError('Invalid Audiobookshelf preview response');
         }
         absPreview = preview;
@@ -308,7 +315,7 @@ async function previewAbsSend() {
         absSetStatus(t('abs.preview.ready', 'Preview ready. Nothing has been sent yet.'));
         updateAbsSendEnabled();
     } catch (error) {
-        if (epoch === absEpoch) {
+        if (epoch === absEpoch && book === getAbsBookToken()) {
             absPreview = null;
             renderUiSafety(document.getElementById('abs-status'), 'safety.abs.preview_refused', 'Preview refused. The local export is unchanged.');
             showActionError(t('abs.error.preview-refused', 'Preview refused'), error, t('abs.error.preview-refused-recovery', 'Re-export if the book changed, then preview again.'), 'error');
@@ -331,11 +338,14 @@ async function sendAbsExport() {
     const epoch = ++absEpoch;
     const sendToken = ++absSendToken;
     absSending = true;
-    updateAbsSendEnabled();
-    const previewId = absPreview.preview_id;
-    absSendingPreviewId = previewId;
-    document.getElementById('abs-cancel-btn').style.display = '';
     try {
+        updateAbsSendEnabled();
+        const previewId = absPreview.preview_id;
+        absSendingPreviewId = previewId;
+        const cancelBtn = document.getElementById('abs-cancel-btn');
+        if (cancelBtn) {
+            cancelBtn.style.display = '';
+        }
         const destination = getAbsDestination();
         renderUiSafety(document.getElementById('abs-status'), 'safety.abs.sending', 'Sending… the local export stays in place. You can cancel; a cancelled send may still have arrived, so it is checked before any retry.');
         startAbsProgressPoll(previewId, epoch);
@@ -347,7 +357,7 @@ async function sendAbsExport() {
             acknowledge_unknown: false,
         });
         if (epoch !== absEpoch) { return; }
-        if (!entry || typeof entry !== 'object') {
+        if (!isAbsPlainObject(entry)) {
             throw new TypeError('Invalid Audiobookshelf send response');
         }
         absPreview = null;
@@ -377,7 +387,10 @@ async function sendAbsExport() {
             stopAbsProgressPoll();
             absSending = false;
             absSendingPreviewId = null;
-            document.getElementById('abs-cancel-btn').style.display = 'none';
+            const cancelBtn = document.getElementById('abs-cancel-btn');
+            if (cancelBtn) {
+                cancelBtn.style.display = 'none';
+            }
             const progressElement = document.getElementById('abs-progress');
             if (progressElement) {
                 progressElement.textContent = '';
@@ -389,14 +402,15 @@ async function sendAbsExport() {
 
 async function cancelAbsSend() {
     const epoch = absEpoch;
+    const wasSending = absSending;
     const previewId = absSendingPreviewId || (absPreview && absPreview.preview_id);
     if (!previewId) { return; }
     try {
         await API.post('/api/abs/cancel', { preview_id: previewId });
-        if (epoch !== absEpoch) { return; }
+        if (epoch !== absEpoch || (wasSending && !absSending)) { return; }
         renderUiSafety(document.getElementById('abs-status'), 'safety.abs.cancel-requested', 'Cancel requested. If the server already received the bytes, the outcome stays unknown until you verify delivery.');
     } catch (error) {
-        if (epoch === absEpoch) {
+        if (epoch === absEpoch && (!wasSending || absSending)) {
             showActionError(t('abs.error.cancel', 'Could not cancel the send'), error, t('abs.error.cancel-recovery', 'Check delivery status, then reconcile.'), 'error');
         }
     }
@@ -414,8 +428,9 @@ async function loadAbsDeliveries() {
         if (epoch !== absEpoch || book !== getAbsBookToken()) { return; }
         const container = document.getElementById('abs-deliveries');
         container.replaceChildren();
-        const rawDeliveries = Array.isArray(result && result.deliveries) ? result.deliveries : [];
-        const deliveries = rawDeliveries.filter(entry => entry && typeof entry === 'object');
+        const resultObj = isAbsPlainObject(result) ? result : null;
+        const rawDeliveries = Array.isArray(resultObj && resultObj.deliveries) ? resultObj.deliveries : [];
+        const deliveries = rawDeliveries.filter(isAbsPlainObject);
         if (!deliveries.length) {
             absSetStatus(t('abs.deliveries.none', 'No deliveries recorded for this book yet.'));
             return;
@@ -467,7 +482,7 @@ async function loadAbsDeliveries() {
         }
         absSetStatus(t('abs.deliveries.summary', 'Delivery status (separate from export status): {count} records for this book.', {count: deliveries.length}));
     } catch (error) {
-        if (epoch === absEpoch) {
+        if (epoch === absEpoch && book === getAbsBookToken()) {
             showActionError(t('abs.error.load-deliveries', 'Could not load delivery status'), error, t('abs.error.load-deliveries-recovery', 'Refresh Editor and retry.'), 'error');
         }
     }
@@ -478,7 +493,7 @@ async function reconcileAbsDelivery(deliveryId) {
     try {
         const entry = await API.post('/api/abs/reconcile', { delivery_id: deliveryId });
         if (epoch !== absEpoch) { return; }
-        if (!entry || typeof entry !== 'object') {
+        if (!isAbsPlainObject(entry)) {
             throw new TypeError('Invalid Audiobookshelf reconciliation response');
         }
         const isAccepted = entry.status === 'unknown' && (entry.verification_pending || entry.upload_accepted_at);
