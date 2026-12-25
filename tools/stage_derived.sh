@@ -74,16 +74,25 @@ REPO="$(git rev-parse --show-toplevel)" || {
     echo "$caller: not inside a git repository" >&2
     exit 1
 }
-changes=$(git -C "$REPO" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "$@") || {
+status_tmp=$(mktemp) || {
+    echo "$caller: could not create temporary status file" >&2
+    exit 1
+}
+cleanup_status_tmp() { rm -f "$status_tmp"; }
+trap cleanup_status_tmp EXIT
+trap 'cleanup_status_tmp; trap - INT; kill -INT $$' INT
+trap 'cleanup_status_tmp; trap - TERM; kill -TERM $$' TERM
+trap 'cleanup_status_tmp; trap - HUP; kill -HUP $$' HUP
+GIT_LITERAL_PATHSPECS=1 git -C "$REPO" status --porcelain=v1 -z --no-renames --ignored=traditional --untracked-files=all -- "$@" >"$status_tmp" || {
     echo "$caller: could not inspect derived changes; git status failed (its error is above)" >&2
     exit 1
 }
 
 # Column 2 is the working tree against the index. A blank there means the
 # index already holds this file, so there is nothing to stage.
+# `-z` disables quoting and escapes so spaces and special bytes match literally.
 to_stage=()
-while IFS= read -r line; do
-    line="${line%$'\r'}"
+while IFS= read -r -d '' line; do
     if [ -z "$line" ] || [ "${line:1:1}" = " " ]; then
         continue
     fi
@@ -94,13 +103,14 @@ while IFS= read -r line; do
             break
         fi
     done
-done <<< "$changes"
+done <"$status_tmp"
+cleanup_status_tmp
 
 if [ "${#to_stage[@]}" -eq 0 ]; then
     exit 0
 fi
 if [ "$list_only" = 0 ]; then
-    git -C "$REPO" add -f -- "${to_stage[@]}" || {
+    GIT_LITERAL_PATHSPECS=1 git -C "$REPO" add -f -- "${to_stage[@]}" || {
         echo "$caller: could not stage derived files; git add failed (its error is above)" >&2
         exit 1
     }

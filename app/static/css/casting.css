@@ -35,7 +35,7 @@
 .voice-review-actions .voice-review-button[aria-pressed="true"] { border-color: var(--voice-review-color); box-shadow: inset 0 0 0 1px var(--voice-review-color), 0 0 10px var(--voice-review-color); background: var(--bg-card-header); }
 .voice-review-actions .voice-review-button:focus-visible, .voice-review-toggle:focus-within { outline: 3px solid var(--text-primary); outline-offset: 3px; }
 .voice-review-toggle { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
-.voice-review-toggle input { width: 44px; height: 44px; flex: 0 0 44px; accent-color: var(--accent-strong); }
+.voice-review-toggle input { flex: 0 0 auto; accent-color: var(--accent-strong); }
 .voice-reviews-hidden .voice-review-actions { display: none; }
 .casting-research-toolbar .form-control { flex: 1 1 9rem; max-width: 18rem; }
 .casting-research-toolbar .form-select { max-width: 100%; }

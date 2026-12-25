@@ -126,7 +126,8 @@ def _gh_open_items(repo):
         result = subprocess.run(
             ["gh", "api", "--paginate", "--slurp",
              f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}"],
-            capture_output=True, text=True, timeout=180,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=180,
         )
     except FileNotFoundError:
         raise SystemExit("Install gh or set GITHUB_TOKEN to run the label audit.") from None

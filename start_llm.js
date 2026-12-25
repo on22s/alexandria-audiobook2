@@ -4,7 +4,8 @@ module.exports = {
     {
       method: "local.set",
       params: {
-        port: "{{port}}"
+        port: "{{port}}",
+        llm_url: ""
       }
     },
     {
@@ -41,8 +42,15 @@ module.exports = {
               "--n_gpu_layers", "-1", "--n_ctx", "8192"]
         },
         on: [{
-          event: "/(http:\\/\\/[0-9.:]+)/",
+          // Capture the serving announcement, after Uvicorn has bound the server.
+          // The space or line end after the URL proves that the port is complete.
+          event: "/Uvicorn running on (http:\\/\\/\\S+)\\s/",
           done: true
+        }, {
+          // Stop visibly instead of leaving the launcher waiting for a URL
+          // after a Python/import/model/bind/startup failure.
+          event: "/(ModuleNotFoundError|ImportError|\\bOSError\\b|Address already in use|error while attempting to bind|Application startup failed|Failed to load model|Traceback \\(most recent call last\\):|Error:)/i",
+          break: true
         }]
       },
       when: "{{exists('app/env') && exists(args.model)}}"
@@ -52,7 +60,16 @@ module.exports = {
       params: {
         llm_url: "{{input.event[1]}}/v1"
       },
-      when: "{{exists('app/env') && exists(args.model)}}"
+      when: "{{exists('app/env') && exists(args.model) && !!(input && input.event)}}"
+    },
+    {
+      // A crash or an out-of-memory kill prints no line that `on` can match.
+      // The shell step then ends without a URL, so keep app/config.json as it is.
+      method: "script.return",
+      params: {
+        error: "The LLM server stopped before it was ready; see the output above. The LLM settings were not changed."
+      },
+      when: "{{exists('app/env') && exists(args.model) && !local.llm_url}}"
     },
     {
       method: "json.set",

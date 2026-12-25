@@ -864,10 +864,20 @@ class TraceBoundaryTests(unittest.TestCase):
         self.assertEqual(b"2\n", seq_path.read_bytes())
         self.assertEqual(3, vc.reserve_candidate_event_seqs(self.root, 3))
         self.assertEqual(b"5\n", seq_path.read_bytes())
-        for content in (b"", b"abc\n", b"-1\n", b"0" * (vc._SEQ_BYTES + 1), b"1" * (vc._SEQ_BYTES + 1), b"\xff\n"):
+        for content in (b" \n", b"abc\n", b"-1\n", b"0" * (vc._SEQ_BYTES + 1), b"1" * (vc._SEQ_BYTES + 1), b"\xff\n"):
             seq_path.write_bytes(content)
             self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 1))
             self.assertEqual(content, seq_path.read_bytes())
+        # Empty counter beside a valid hwm recovers above hwm; without hwm it stays fail-closed (#4062).
+        seq_path.write_bytes(b"")
+        self.assertEqual(6, vc.reserve_candidate_event_seqs(self.root, 1))
+        self.assertEqual(b"6\n", seq_path.read_bytes())
+        self.assertEqual(b"6\n", (self.root / vc._SEQ_HWM_FILE).read_bytes())
+        with tempfile.TemporaryDirectory() as empty_no_hwm:
+            no_hwm_root = Path(empty_no_hwm)
+            (no_hwm_root / vc._SEQ_FILE).write_bytes(b"")
+            self.assertIsNone(vc.reserve_candidate_event_seqs(no_hwm_root, 1))
+            self.assertEqual(b"", (no_hwm_root / vc._SEQ_FILE).read_bytes())
         exact_limit = (f"{vc._SEQ_LIMIT - 1}\n").encode("ascii")
         seq_path.write_bytes(exact_limit)
         self.assertIsNone(vc.reserve_candidate_event_seqs(self.root, 2))

@@ -24,31 +24,56 @@ off by default. So every request passes two checks here:
 One pure function decides; app.py only turns its answer into a response.
 """
 import ipaddress
+import re
 from urllib.parse import urlsplit
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS", "TRACE")
 DEFAULT_PORTS = {"http": 80, "https": 443}
+_HOST_FORBIDDEN_CHARS = frozenset("@/\\?#")
+
+
+def _format_origin(scheme, hostname, port):
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    return f"{scheme}://{host}:{port}"
+
+
+def _has_disallowed_control_or_space(value):
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
 def _split_host(value):
     """'Host' header -> (hostname, port or None), lower-cased; None if malformed."""
+    if not isinstance(value, str) or not value:
+        return None
+    if _has_disallowed_control_or_space(value) or any(ch in _HOST_FORBIDDEN_CHARS for ch in value):
+        return None
     try:
-        parts = urlsplit("//" + (value or "").strip())
+        parts = urlsplit("//" + value)
         hostname, port = parts.hostname, parts.port
     except ValueError:
         return None
-    return (hostname, port) if hostname else None
+    if not hostname or port == 0 or value.endswith(":"):
+        return None
+    return hostname, port
 
 
-def _split_origin(value):
-    """Origin or Referer -> (scheme, hostname, port with default filled), or None."""
-    try:
-        parts = urlsplit((value or "").strip())
-        scheme, hostname, port = parts.scheme.lower(), parts.hostname, parts.port
-    except ValueError:
+def _split_origin(value, allow_path=False):
+    """Origin -> (scheme, hostname, port with default filled), or None.
+
+    allow_path=True ignores what follows the authority: a Referer has a path, and
+    a configured origin may be a pasted URL such as "https://audio.example.com/".
+    """
+    if not isinstance(value, str):
         return None
-    if scheme not in DEFAULT_PORTS or not hostname:
+    scheme, _, rest = value.partition("://")
+    scheme = scheme.lower()
+    authority = re.split("[/?#]", rest, maxsplit=1)[0]
+    if scheme not in DEFAULT_PORTS or (authority != rest and not allow_path):
         return None
+    host_parts = _split_host(authority)
+    if not host_parts:
+        return None
+    hostname, port = host_parts
     return scheme, hostname, port or DEFAULT_PORTS[scheme]
 
 
@@ -60,7 +85,9 @@ def _is_ip(hostname):
 
 
 def _is_localhost_name(hostname):
-    return hostname == "localhost" or hostname.endswith(".localhost")
+    return hostname == "localhost" or (
+        hostname.endswith(".localhost") and all(hostname.split("."))
+    )
 
 
 def is_allowed_host(host, allowed_hosts=()):
@@ -70,7 +97,7 @@ def is_allowed_host(host, allowed_hosts=()):
         return False
     hostname = split[0]
     return bool(_is_ip(hostname)) or _is_localhost_name(hostname) or "." not in hostname \
-        or hostname in {h.strip().lower() for h in allowed_hosts if h.strip()}
+        or hostname in {h.strip().lower() for h in allowed_hosts if isinstance(h, str) and h.strip()}
 
 
 def is_allowed_source(source, host, allowed_origins=()):
@@ -79,7 +106,7 @@ def is_allowed_source(source, host, allowed_origins=()):
     if not split:
         return False
     scheme, hostname, port = split
-    allowed = {_split_origin(o) for o in allowed_origins}
+    allowed = {_split_origin(o.strip(), allow_path=True) for o in allowed_origins if isinstance(o, str)}
     if split in allowed:
         return True
     own = _split_host(host)
@@ -97,10 +124,10 @@ def get_request_refusal(method, host, origin, referer, allowed_origins=(), allow
     if (method or "").upper() in SAFE_METHODS:
         return None
     if origin is not None and origin.strip():
-        source = origin.strip()
+        source = origin
     elif referer:
-        split = _split_origin(referer)
-        source = f"{split[0]}://{split[1]}:{split[2]}" if split else "null"
+        split = _split_origin(referer, allow_path=True)
+        source = _format_origin(*split) if split else "null"
     else:
         return None
     # "null" (sandboxed frames, file://) has no scheme, so it is never allowed

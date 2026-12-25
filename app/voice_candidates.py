@@ -20,6 +20,7 @@ import stat
 import tempfile
 import threading
 
+from adapter_publication import sync_adapter_directory
 from persona_validation import DESIGN_COUNT_MAX
 from timeline_anchors import get_style_timeline_index
 from tts import (NARRATOR_SPELLINGS, get_ensemble_member_names, get_voice_alias, get_voice_config_for_version,
@@ -417,14 +418,26 @@ def _open_event_file(path, flags):
 
 
 def _atomic_write_bytes(root, path, payload):
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not stat.S_ISREG(mode):
+        raise OSError("Expected a regular file")
     temp = tempfile.NamedTemporaryFile(dir=root, delete=False)
+    replaced = False
     try:
         with temp:
             temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
         os.replace(temp.name, path)
+        replaced = True
+        sync_adapter_directory(os.path.dirname(os.fspath(path)) or os.fspath(root) or ".")
     finally:
-        with suppress(FileNotFoundError):
-            os.unlink(temp.name)
+        if not replaced:
+            with suppress(OSError):
+                os.unlink(temp.name)
 
 
 def _get_ordered_events(events):
@@ -460,15 +473,25 @@ def _read_candidate_events(root):
         return []
 
 
-def _read_seq_value(path):
-    with open(path, "rb", opener=_open_event_file) as stream:
-        raw = stream.read(_SEQ_BYTES + 1)
+def _parse_seq_bytes(raw):
     if len(raw) > _SEQ_BYTES:
         return None
-    text = raw.decode("ascii").strip()
+    try:
+        text = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None
     if not re.fullmatch(r"[0-9]+", text):
         return None
     return int(text)
+
+
+def _read_seq_bytes(path):
+    with open(path, "rb", opener=_open_event_file) as stream:
+        return stream.read(_SEQ_BYTES + 1)
+
+
+def _read_seq_value(path):
+    return _parse_seq_bytes(_read_seq_bytes(path))
 
 
 def reserve_candidate_event_seqs(root, count=1):
@@ -481,17 +504,18 @@ def reserve_candidate_event_seqs(root, count=1):
         book_key = os.path.realpath(os.fspath(root))
         with open(seq_path + ".lock", "a+b", opener=_open_event_file) as lock, \
                 file_lock(seq_path, timeout=_SEQ_LOCK_TIMEOUT, lock_handle=lock):
+            seq_empty = False
             if os.path.lexists(seq_path):
-                file_current = _read_seq_value(seq_path)
-                if file_current is None:
-                    return None
+                seq_raw = _read_seq_bytes(seq_path)
+                if seq_raw == b"":
+                    seq_empty = True
+                    file_current = 0
+                else:
+                    file_current = _parse_seq_bytes(seq_raw)
+                    if file_current is None:
+                        return None
             else:
                 file_current = 0
-            event_watermark = max(
-                (event["seq"] for event in _read_candidate_events(root)
-                 if event["seq"] is not None),
-                default=0,
-            )
             hwm_exists = os.path.lexists(hwm_path)
             hwm_value = None
             if hwm_exists:
@@ -499,6 +523,13 @@ def reserve_candidate_event_seqs(root, count=1):
                     parsed_hwm = _read_seq_value(hwm_path)
                     if parsed_hwm is not None and parsed_hwm <= _SEQ_LIMIT:
                         hwm_value = parsed_hwm
+            if seq_empty and hwm_value is None:
+                return None
+            event_watermark = max(
+                (event["seq"] for event in _read_candidate_events(root)
+                 if event["seq"] is not None),
+                default=0,
+            )
             with _RESERVED_WATERMARKS_LOCK:
                 mem_watermark = _RESERVED_WATERMARKS.get(book_key, 0)
             current = max(file_current, event_watermark, hwm_value or 0, mem_watermark)
