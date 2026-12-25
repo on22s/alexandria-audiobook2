@@ -513,6 +513,9 @@ class ExperimentRecord:
             if stem.startswith("attribution_gold_") and stem.endswith(".json"):
                 stem = stem[len("attribution_gold_"):-len(".json")]
             gold_files[stem] = hashlib.sha256(raw).hexdigest()
+        # Every fixture has to be public: one private book makes the rows private.
+        from experiments.private_data_guard import is_public_input
+        self._public_gold = all(is_public_input(os.fsdecode(one), repo=repo) for one in gold_paths)
         gold_path = gold_paths[0]
         with open(gold_path, "rb") as handle:
             gold_bytes = handle.read()
@@ -604,6 +607,8 @@ class ExperimentRecord:
 
     def enable_checkpoint(self, path, save_every=25, *, retry_unanswered=False):
         """Resume from `path` if it matches this run exactly; else start fresh."""
+        from experiments.private_data_guard import ensure_private_output_path
+        ensure_private_output_path(path, allow_public_source=self._public_gold)
         self._ckpt_path = path
         self._ckpt_every = save_every
         self._ckpt_pending = 0
@@ -933,6 +938,8 @@ class ExperimentRecord:
         return problems
 
     def write(self, path, require_valid=True, contract=None):
+        from experiments.private_data_guard import ensure_private_output_path
+        ensure_private_output_path(path, allow_public_source=self._public_gold)
         problems = self.validate(contract)
         if problems and require_valid:
             raise EnvironmentCaptureError(

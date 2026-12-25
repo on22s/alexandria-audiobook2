@@ -231,11 +231,14 @@ def main():
     ap.add_argument("--limit-per-category", type=int, default=4)
     ap.add_argument("--out-dir", default=os.path.join(
         REPO, "ab_test_runtime", "nonprose_category_expansion"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments",
-        "nonprose_category_expansion.json"))
+    from experiments.private_data_guard import (
+        ensure_private_output_path, get_private_output_path,
+    )
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/nonprose_category_expansion.json")))
     ap.add_argument("--checkpoint", default=None)
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
     if not args.adapters or not args.seeds:
         ap.error("at least one adapter and seed are required")
     if not os.path.isfile(args.config):

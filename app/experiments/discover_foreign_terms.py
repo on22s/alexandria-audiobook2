@@ -8,7 +8,7 @@ which is where the audible damage actually is:
 
     arigatou   read as "Ara got to"      - parsed as three English words
     kawaii     read as "Kauai"           - the Hawaiian island
-    barusu     read as "Berusu"
+    sayonara   mis-stressed across syllables
 
     senpai     read correctly            - needs no entry
     itadakimasu near-correct (イタドキマス) - a voicing slip, not a failure
@@ -137,16 +137,29 @@ def roster_forms(scripts):
     return forms
 
 
-def main():
+def main(argv=None):
+    from experiments.private_data_guard import (
+        ensure_private_output_path,
+        get_private_output_path,
+    )
+    from utils import atomic_json_write
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scripts", nargs="*", default=None,
                     help="saved script JSONs (default: everything in scripts/)")
     ap.add_argument("--min-occurrences", type=int, default=5)
     ap.add_argument("--write", action="store_true",
-                    help="merge candidates into pronunciation.json with EMPTY "
+                    help="merge candidates into a private lexicon file with EMPTY "
                          "values; without this, only reports")
-    ap.add_argument("--lexicon", default=LEXICON)
-    args = ap.parse_args()
+    ap.add_argument(
+        "--lexicon",
+        default=str(get_private_output_path("pronunciation_candidates.json", repo=REPO)),
+    )
+    args = ap.parse_args(argv)
+    lexicon_target = (
+        ensure_private_output_path(args.lexicon, repo=REPO)
+        if args.write
+        else None
+    )
 
     scripts = args.scripts or [
         p for p in sorted(glob.glob(os.path.join(REPO, "scripts", "*.json")))
@@ -175,7 +188,7 @@ def main():
                 if lowered in names:
                     continue
                 # A fragment of a roster name is the name, not a new term:
-                # `suba` is Subaru truncated, `baru` its tail.
+                # e.g. a truncated stem or tail of a longer roster name.
                 if any(lowered in form for form in names if len(form) > len(lowered)):
                     continue
                 if is_foreign(word):
@@ -190,7 +203,8 @@ def main():
         print("\n(report only; pass --write to add them with empty values)")
         return 0
 
-    with open(args.lexicon, encoding="utf-8") as handle:
+    seed_path = lexicon_target if lexicon_target.exists() else LEXICON
+    with open(seed_path, encoding="utf-8") as handle:
         lexicon = json.load(handle)
     entries = lexicon.setdefault("names", {})
     added = [w for w in sorted(keep) if w not in entries]
@@ -205,9 +219,9 @@ def main():
         "note": "values ship EMPTY. Add a respelling only when it has been "
                 "measured to help - judge by listening, not by WER.",
     }
-    with open(args.lexicon, "w", encoding="utf-8") as handle:
-        json.dump(lexicon, handle, indent=1, ensure_ascii=False)
-    print(f"\nadded {len(added)} empty entries to {args.lexicon}: "
+    lexicon_target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json_write(lexicon, str(lexicon_target))
+    print(f"\nadded {len(added)} empty entries to {lexicon_target}: "
           f"{', '.join(added) if added else 'none'}")
     return 0
 

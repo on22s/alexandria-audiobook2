@@ -47,10 +47,8 @@ NARRATOR = "NARRATOR"
 def canonicalise(speakers, aliases):
     """Fold alias spellings before anything else.
 
-    'ANASTASIA' and 'Anastasia' are one character. Left unfolded they co-occur
-    with themselves and share a voice, and get counted as a conflict - which
-    inflated the first run's count and would have credited the new allocator
-    with fixing a problem that does not exist.
+    'ELENA' and 'Elena' are one character. Left unfolded they co-occur with
+    themselves and share a voice, inflating the conflict count.
     """
     folded = {k.lower(): v for k, v in (aliases or {}).items()}
     return [folded.get((s or "").lower(), s).upper() if s else s
@@ -146,7 +144,11 @@ def load_adapters(path):
     return out
 
 
-def main():
+def main(argv=None):
+    from experiments.private_data_guard import (
+        ensure_private_output_path,
+        get_private_output_path,
+    )
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--script", default=os.path.join(REPO, "chunks.json"))
     ap.add_argument("--voice-config", default=os.path.join(REPO, "voice_config.json"))
@@ -154,9 +156,10 @@ def main():
     ap.add_argument("--window", type=int, default=DEFAULT_WINDOW)
     ap.add_argument("--aliases", default=os.path.join(
         REPO, "character_aliases.json"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "scene_aware_casting.json"))
-    args = ap.parse_args()
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/scene_aware_casting.json", repo=REPO)))
+    args = ap.parse_args(argv)
+    out_target = ensure_private_output_path(args.out, repo=REPO)
 
     doc = json.load(open(args.script, encoding="utf-8"))
     entries = doc if isinstance(doc, list) else (doc.get("entries") or [])
@@ -249,8 +252,9 @@ def main():
                         "min_pitch_gap": new_gap,
                         "assignment": proposed},
     }
-    atomic_json_write(result, args.out)
-    print("\nwrote", args.out)
+    out_target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json_write(result, str(out_target))
+    print("\nwrote", out_target)
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ class SentenceInitialSpeakerNamesTest(unittest.TestCase):
                 ('THREE', '“Hello,” said Three.'),
                 ('HOPE', 'Hope walked to the door.'),
                 ('ROSE', 'Rose opened the window.'),
-                ('BRI-CHAN', 'Bri-chan drew his sword.'),
+                ('KEL-CHAN', 'Kel-chan drew his sword.'),
                 ('MARA', 'Mara looked up.')):
             with self.subTest(label=label):
                 self.assert_shared_gates(label, (sentence + ' ') * 400, True)

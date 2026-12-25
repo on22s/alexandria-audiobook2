@@ -177,7 +177,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--voice-config', required=True)
     parser.add_argument('--config', required=True)
-    parser.add_argument('--speakers', default='NARRATOR,EMILIA')
+    parser.add_argument('--speakers', default='NARRATOR,NELORA')
     parser.add_argument('--seeds', default='1234')
     parser.add_argument('--limit', type=int, default=0, help='0 = all synthetic lines')
     parser.add_argument('--out-dir', required=True)

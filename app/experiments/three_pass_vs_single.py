@@ -43,6 +43,9 @@ sys.path.insert(0, APP)
 
 # The repo's one alias-aware speaker comparison, same as the legacy audit uses.
 # Writing a local name-match here is how two scorers drift apart.
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path,
+)
 from experiments.scoring import alias_groups, same_speaker  # noqa: E402
 from config_settings import load_app_config, get_generation_config
 from lmstudio_settings import get_active_llm_config
@@ -58,7 +61,7 @@ def load_gold(book):
         raw = json.load(fh)
     rows = raw if isinstance(raw, list) else (raw.get("rows")
                                               or raw.get("entries") or [])
-    # Aliases are load-bearing: BRITNEY/BRI-CHAN and ELIZARD/QUEEN ELIZARD are
+    # Aliases are load-bearing: MARA/MARA-CHAN and VANCE/KING VANCE are
     # one character each, and scoring without them reports name-form
     # differences as attribution errors.
     return ({r["id"]: r for r in rows if r.get("id")},
@@ -257,8 +260,8 @@ def main():
                          "rate); 'fallback' labels unresolved spans UNKNOWN, "
                          "which is production behaviour and what an accuracy "
                          "comparison should measure.")
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "three_pass_vs_single.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/three_pass_vs_single.json")))
     args = ap.parse_args()
     data_dir = get_runtime_data_dir(REPO)
     try:
@@ -281,6 +284,7 @@ def main():
     args.inputs = os.path.abspath(args.inputs)
     args.work = os.path.abspath(args.work)
     args.out = os.path.abspath(args.out)
+    ensure_private_output_path(args.out)
 
     os.makedirs(args.work, exist_ok=True)
     logs = os.path.join(REPO, "ab_test_runtime", "logs")

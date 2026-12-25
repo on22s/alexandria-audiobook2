@@ -36,16 +36,16 @@ class RepairVoiceBatchTests(unittest.TestCase):
 
     def test_alias_validation_and_label_index_prepared_once_for_whole_config(self):
         aliases={f'Alias{i}':f'Person{i}' for i in range(300)}
-        aliases.update({'Bri-chan':'BRI','Bri chan':'Bri'})
+        aliases.update({'Kel-chan':'KEL','Kel chan':'Kel'})
         config={f'Alias{i}':{'type':'custom','voice':'Ryan'} for i in range(300)}
-        config.update({'BRI':{'type':'lora','adapter_id':'chosen'},'Bri chan':{'type':'custom','voice':'Ryan'}})
+        config.update({'KEL':{'type':'lora','adapter_id':'chosen'},'Kel chan':{'type':'custom','voice':'Ryan'}})
         before=copy.deepcopy((config,aliases))
         with patch.object(identities,'get_validated_alias_map',wraps=identities.get_validated_alias_map) as validate:
             splits=repair.find_splits(config,aliases,{})
         self.assertEqual(1,validate.call_count)
-        self.assertEqual(['BRI'],[s['canonical'] for s in splits])
+        self.assertEqual(['KEL'],[s['canonical'] for s in splits])
         self.assertEqual(before,(config,aliases))
-        self.assertEqual('BRI',repair.canonical('Bri chan',aliases))
+        self.assertEqual('KEL',repair.canonical('Kel chan',aliases))
         self.assertEqual('!',repair.canonical('!',{'?':'OTHER'}))
 
     def test_alias_and_script_handles_close_on_success_and_json_failure(self):
@@ -68,9 +68,9 @@ class RepairVoiceBatchTests(unittest.TestCase):
                     for h in handles:h.close()
 
     def test_prepared_index_has_same_sorted_unicode_and_empty_matching_policy(self):
-        labels=['Bri-chan','Bri chan','JOSE\u0301','JOSÉ','Straße','STRASSE','!','?','Bri_chan']
+        labels=['Kel-chan','Kel chan','JOSE\u0301','JOSÉ','Straße','STRASSE','!','?','Kel_chan']
         index=identities.get_speaker_label_index(reversed(labels))
-        for query in ['bri chan','Bri-chan','Jose\u0301','José','straße','STRASSE','!','?','Bri_chan','Other','']:
+        for query in ['kel chan','Kel-chan','Jose\u0301','José','straße','STRASSE','!','?','Kel_chan','Other','']:
             with self.subTest(query=query):
                 key=identities._identity_key(query)
                 expected=next((label for label in sorted(labels) if key and identities._identity_key(label)==key),None)

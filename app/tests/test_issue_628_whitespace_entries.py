@@ -10,15 +10,15 @@ from three_pass_generate import drop_whitespace_entries, _call_segment
 from pass_quality import validate_segment_quality
 import default_prompts
 
-CHUNK = ('Everyone stared at the result.\n“Grade A+? Wow.”\n“Is she really a first-year like us?”\n'
-         '“Are we really the same age?”\nThe professor cleared his throat.')
-REPLY = [{"type": "NARRATOR", "text": "Everyone stared at the result."},
-         {"type": "SPOKEN", "text": "Grade A+? Wow."},
+CHUNK = ('Everyone looked at the scale.\n“Nine stone? Wow.”\n“Did it grow in this garden?”\n'
+         '“Is it still the same pumpkin?”\nThe baker wiped his hands.')
+REPLY = [{"type": "NARRATOR", "text": "Everyone looked at the scale."},
+         {"type": "SPOKEN", "text": "Nine stone? Wow."},
          {"type": "NARRATOR", "text": "\n"},
-         {"type": "SPOKEN", "text": "Is she really a first-year like us?"},
+         {"type": "SPOKEN", "text": "Did it grow in this garden?"},
          {"type": "NARRATOR", "text": "\n"},
-         {"type": "SPOKEN", "text": "Are we really the same age?"},
-         {"type": "NARRATOR", "text": "The professor cleared his throat."}]
+         {"type": "SPOKEN", "text": "Is it still the same pumpkin?"},
+         {"type": "NARRATOR", "text": "The baker wiped his hands."}]
 
 
 class DropWhitespaceEntries(unittest.TestCase):
@@ -32,9 +32,9 @@ class DropWhitespaceEntries(unittest.TestCase):
         # The model dropped the middle line and left an empty unit in its
         # place: the source between the neighbours has words, so it stays and
         # validate_segment_quality flags it (finding #7).
-        reply = [{"type": "SPOKEN", "text": "Grade A+? Wow."},
+        reply = [{"type": "SPOKEN", "text": "Nine stone? Wow."},
                  {"type": "SPOKEN", "text": ""},
-                 {"type": "SPOKEN", "text": "Are we really the same age?"}]
+                 {"type": "SPOKEN", "text": "Is it still the same pumpkin?"}]
         kept, dropped = drop_whitespace_entries(reply, CHUNK)
         self.assertEqual(3, len(kept)); self.assertEqual([], dropped)
         report = validate_segment_quality(CHUNK, kept)

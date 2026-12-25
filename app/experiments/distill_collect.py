@@ -37,6 +37,9 @@ answers is not teaching much.
 import collections
 import json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, require_private_file,
+)
 from openai import OpenAI
 from generate_script import LLMGenParams
 from three_pass_generate import (attribute_batch, build_roster,
@@ -53,17 +56,27 @@ MODEL = os.environ.get("EXPERIMENT_MODEL", "qwen/qwen3-14b")
 TEACHER = os.environ.get("EXPERIMENT_TEACHER", "llama-3.3-70b")
 BASE_URL = os.environ.get("EXPERIMENT_BASE_URL", "http://127.0.0.1:8090/v1")
 OUT = os.environ.get("EXPERIMENT_OUT",
-                     REPO + "/ab_test_runtime/distill")
+                     str(get_private_output_path("distill")))
 STATE = os.path.join(OUT, f"routed__{BOOK}.json")
 JSONL = os.path.join(OUT, f"train__{BOOK}.jsonl")
+ensure_private_output_path(STATE)
+ensure_private_output_path(JSONL)
 BATCH_A, BATCH_B = 25, 50
 CONTEXT = 4
 
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
-cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json")
+cp_path = require_private_file(
+    M + INPUT_RUN + f"/{BOOK}/result.json.threepass_checkpoint.json",
+    label=f"{BOOK} checkpoint",
+)
+src_path = require_private_file(
+    M + f"inputs/{BOOK}.txt",
+    label=f"{BOOK} source text",
+)
+cp = load_generation_delta_checkpoint(str(cp_path))
 seg = cp["segmented"]
-src = open(M + f"inputs/{BOOK}.txt", encoding="utf-8").read()
+src = src_path.read_text(encoding="utf-8")
 roster = [r.upper() for r in
           build_roster([e for e in (cp.get("named") or []) if e], src)]
 client = OpenAI(base_url=BASE_URL, api_key="local")
