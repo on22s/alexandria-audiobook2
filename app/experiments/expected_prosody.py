@@ -75,9 +75,10 @@ def japanese_accent(text):
     labels = pyopenjtalk.extract_fullcontext(text)
     # ONE ENTRY PER MORA, NOT PER PHONE. The A: field is carried by every
     # phone, so `hashi` yields four rows for two morae - counting rows makes
-    # 箸 look four morae long. A mora is its vowel (or a moraic n/N), so
-    # count those and ignore the consonants riding on them, and drop the
-    # sil/pau boundary phones, which carry no A: value at all.
+    # 箸 look four morae long. A mora is its vowel (including devoiced I/U),
+    # moraic N/n:, or cl; lowercase n is an onset consonant. Ignore consonants
+    # riding on vowels, and drop the sil/pau boundary phones, which carry no
+    # A: value at all.
     moras = []
     for label in labels:
         phone = re.search(r"\-([^+]+)\+", label)
@@ -87,7 +88,7 @@ def japanese_accent(text):
         symbol = phone.group(1)
         if symbol in ("sil", "pau"):
             continue
-        if symbol.lower() not in ("a", "i", "u", "e", "o", "n", "n:", "cl"):
+        if symbol != "N" and symbol.lower() not in ("a", "i", "u", "e", "o", "n:", "cl"):
             continue
         moras.append(int(found.group(1)))
 

@@ -24,8 +24,9 @@ class RemotePathPlatformTests(unittest.TestCase):
                                            ("/tmp/alexandria-dedup.ABCDEF1234\n" if stage == "dedup" else
                                             "/tmp/alexandria-lora-training.ABCDEF1234\n"))
 
-                def worker(command, *args, **kwargs):
-                    workers.append((shlex.split(command[2]), json.loads(kwargs["input"])))
+                def worker(command, *args, workers=workers, **kwargs):
+                    self.assertEqual(["ssh", "--", "host"], command[:3])
+                    workers.append((shlex.split(command[3]), json.loads(kwargs["input"])))
                     return {"status": "passed"}
 
                 with patch.object(runner, "os", SimpleNamespace(path=ntpath)), \
@@ -45,9 +46,10 @@ class RemotePathPlatformTests(unittest.TestCase):
                 transfers = [command for command in calls if command[0] == "scp"]
                 self.assertTrue(transfers)
                 for command in transfers:
-                    self.assertIn("\\", command[1])
-                    self.assertNotIn("\\", command[2])
-                self.assertTrue(any(command[2].endswith("/nested/audio.wav")
+                    self.assertEqual("--", command[1])
+                    self.assertIn("\\", command[2])
+                    self.assertNotIn("\\", command[3])
+                self.assertTrue(any(command[3].endswith("/nested/audio.wav")
                                     for command in transfers))
                 self.assertEqual("/remote checkout/app/" +
                                  {"training": "lora_training", "dedup": "dedup",

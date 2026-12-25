@@ -5,6 +5,7 @@ import collections
 import glob
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -17,6 +18,62 @@ from experiments.manifest import (completeness, unanswered_arms,  # noqa: E402
 EXPERIMENT_DIR = os.path.join(REPO, "ab_test_runtime", "experiments")
 DEFAULT_OUT = os.path.join(
     REPO, "ab_test_runtime", "audit", "artifact_structural_audit.json")
+MAX_JSON_DEPTH = 100
+
+
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _reject_nonfinite_constant(token):
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON float: {token}")
+    return value
+
+
+def _json_nesting_exceeds(value, max_depth=MAX_JSON_DEPTH):
+    """Return whether nested dicts/lists exceed ``max_depth`` iteratively."""
+    stack = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, dict):
+            depth += 1
+            if depth > max_depth:
+                return True
+            for item in current.values():
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth))
+        elif isinstance(current, list):
+            depth += 1
+            if depth > max_depth:
+                return True
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth))
+    return False
+
+
+def _load_json_file(path, *, max_depth=MAX_JSON_DEPTH):
+    """Decode a UTF-8 JSON file with bounded container depth and finite floats."""
+    with open(path, encoding="utf-8") as handle:
+        try:
+            doc = json.load(
+                handle,
+                parse_constant=_reject_nonfinite_constant,
+                parse_float=_parse_finite_float,
+            )
+        except RecursionError as exc:
+            raise ValueError(
+                f"JSON nesting depth exceeds {max_depth}"
+            ) from exc
+    if _json_nesting_exceeds(doc, max_depth):
+        raise ValueError(f"JSON nesting depth exceeds {max_depth}")
+    return doc
 
 
 def file_sha256(path):
@@ -32,9 +89,8 @@ def classify_artifact(path):
     try:
         row["bytes"] = os.path.getsize(path)
         row["sha256"] = file_sha256(path)
-        with open(path, encoding="utf-8") as handle:
-            doc = json.load(handle)
-    except (OSError, ValueError) as exc:
+        doc = _load_json_file(path)
+    except (OSError, ValueError, RecursionError) as exc:
         # "unknown", not null: an unreadable file is one whose completeness
         # cannot be determined, which is exactly what unknown means. A null
         # here would be a fourth state that no reader handles.
@@ -44,9 +100,12 @@ def classify_artifact(path):
                     "reason": f"unreadable JSON: {type(exc).__name__}"})
         return row
     if not isinstance(doc, dict):
+        reason = ("top-level list, no embedded identity"
+                  if isinstance(doc, list)
+                  else "top-level non-object, no embedded identity")
         row.update({"classification": "exploratory",
                     "completeness": "unknown",
-                    "reason": "top-level list, no embedded identity"})
+                    "reason": reason})
         return row
 
     # WAS THIS RUN FINISHED? The index is where someone looks before citing a
@@ -78,8 +137,11 @@ def classify_artifact(path):
                 "row_count": len(records) if isinstance(records, list) else None,
                 "has_rows": bool(isinstance(records, list) and records)})
     if isinstance(provenance, dict):
-        git = provenance.get("git") or {}
-        args = provenance.get("args") or {}
+        git = _as_dict(provenance.get("git"))
+        args = _as_dict(provenance.get("args"))
+        raw_commit = git.get("commit")
+        commit = raw_commit if isinstance(raw_commit, str) else None
+        harness_sha256 = git.get("harness_sha256")
         row.update({"identity_contract": "tts_provenance",
                     "seed": provenance.get("seed", args.get("seed")),
                     # WHEN the run happened, from the same block that already
@@ -89,22 +151,25 @@ def classify_artifact(path):
                     # provenance block have no answer at all - which is worth
                     # seeing in the audit rather than discovering per file.
                     "written": provenance.get("written"),
-                    "commit": git.get("commit"), "dirty": git.get("dirty")})
-        if git.get("commit") and len(git.get("harness_sha256", "")) == 64:
+                    "commit": commit, "dirty": git.get("dirty")})
+        if (commit and isinstance(harness_sha256, str)
+                and len(harness_sha256) == 64):
             row.update({"classification": "supported_structure",
                         "reason": "embedded provenance and identifiable harness"})
         else:
             row.update({"classification": "exploratory",
                         "reason": "embedded provenance is incomplete"})
     elif isinstance(meta, dict):
-        git = meta.get("git") or {}
+        git = _as_dict(meta.get("git"))
+        raw_commit = git.get("commit")
+        commit = raw_commit if isinstance(raw_commit, str) else None
         row.update({"identity_contract": "experiment_meta",
-                    "seed": meta.get("seed"), "commit": git.get("commit"),
+                    "seed": meta.get("seed"), "commit": commit,
                     # Same field, other contract: experiment metadata calls it
                     # `written` too, so both paths report it identically.
                     "written": meta.get("written"),
                     "dirty": git.get("dirty")})
-        if git.get("commit"):
+        if commit:
             row.update({"classification": "provisional",
                         "reason": "older metadata contract; semantic/manual review required"})
         else:
@@ -233,9 +298,8 @@ def main():
             print(f"  {name}", file=sys.stderr)
     if args.check:
         try:
-            with open(args.out, encoding="utf-8") as handle:
-                current = json.load(handle)
-        except (OSError, ValueError) as exc:
+            current = _load_json_file(args.out)
+        except (OSError, ValueError, RecursionError) as exc:
             raise SystemExit(f"structural audit is unreadable: {exc}") from exc
         if current != audit:
             raise SystemExit("structural audit is stale; regenerate it")

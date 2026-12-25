@@ -1,14 +1,20 @@
 import copy
+import difflib
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
+import chunk_quality
 from chunk_quality import get_chunk_schema_findings, validate_chunk_quality
 import generate_script
 from source_normalization import (normalize_extreme_phrase_repetitions,
                                   normalize_homoglyph_words,
                                   normalize_known_source_corruptions)
+from tests import hypothesis_profile
 
 
 def _entry(text, speaker="NARRATOR", instruct="Read naturally."):
@@ -1136,6 +1142,219 @@ class ContainedSeparateDuplicateGateTests(unittest.TestCase):
                       {finding["code"] for finding in chunk["findings"]})
         self.assertEqual(1, audit["counts"]["blocking"])
         self.assertFalse(generate_script.passes_final_generation_gate(chunk, audit))
+
+
+def _reference_missing_source_spans(source_tokens, output_tokens):
+    """Direct unguarded SequenceMatcher oracle for _missing_source_spans."""
+    matcher = difflib.SequenceMatcher(None, source_tokens, output_tokens, autojunk=False)
+    spans = []
+    for tag, source_start, source_end, _output_start, _output_end in matcher.get_opcodes():
+        if (tag in ("delete", "replace")
+                and source_end - source_start >= chunk_quality.MIN_MISSING_SPAN_TOKENS):
+            spans.append({
+                "start_token": source_start,
+                "token_count": source_end - source_start,
+                "preview": " ".join(source_tokens[
+                    source_start:min(source_end,
+                                     source_start + chunk_quality.MISSING_SPAN_PREVIEW_TOKENS)]),
+            })
+    spans.sort(key=lambda span: (-span["token_count"], span["start_token"]))
+    return spans[:chunk_quality.MAX_MISSING_SPANS]
+
+
+_TOKEN_ALPHABET = st.one_of(
+    st.sampled_from((
+        "",
+        "the",
+        "and",
+        "said",
+        "harbor",
+        "bridge",
+        "caf\u00e9",
+        "cafe\u0301",
+        "\u5f7c",
+        "\u306f",
+        "\u3042",
+        "\ud55c",
+        "\u0e41",
+        "\u043c\u0438\u0445\u0430\u0438\u043b",
+        ".",
+        ",",
+        "!",
+        "?",
+        "\u2014",
+        "\u201cquote\u201d",
+    )),
+    st.text(min_size=0, max_size=8),
+)
+
+_TOKEN_LIST = st.lists(_TOKEN_ALPHABET, min_size=0, max_size=40)
+
+
+@st.composite
+def _token_pair_strategy(draw):
+    mode = draw(st.sampled_from((
+        "equal",
+        "replace_same_length",
+        "reorder_same_set",
+        "drop_slice",
+        "independent",
+    )))
+    source = draw(_TOKEN_LIST)
+    if mode == "equal":
+        return source, list(source)
+    if mode == "replace_same_length" and source:
+        output = list(source)
+        start = draw(st.integers(min_value=0, max_value=len(source) - 1))
+        end = draw(st.integers(min_value=start + 1, max_value=len(source)))
+        for index in range(start, end):
+            output[index] = draw(_TOKEN_ALPHABET)
+        return source, output
+    if mode == "reorder_same_set" and len(source) >= 2:
+        output = draw(st.permutations(source))
+        return source, list(output)
+    if mode == "drop_slice" and source:
+        start = draw(st.integers(min_value=0, max_value=len(source) - 1))
+        end = draw(st.integers(min_value=start + 1, max_value=len(source)))
+        return source, source[:start] + source[end:]
+    return source, draw(_TOKEN_LIST)
+
+
+class MissingSourceSpansFastPathTests(unittest.TestCase):
+    """#4039: equal token lists skip SequenceMatcher with exact equivalence."""
+
+    def test_property_tests_use_shared_hypothesis_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertGreaterEqual(len(configured), 2)
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+
+    def test_equal_token_lists_skip_sequence_matcher_and_match_reference(self):
+        cases = (
+            ("empty", []),
+            ("single", ["alpha"]),
+            ("distinct", [f"word{i}" for i in range(40)]),
+            ("duplicates", ["warm", "rain", "fell", "over", "the", "bridge"] * 20),
+            ("unicode_cjk_scripts", [
+                "\u5f7c", "\u306f", "\u3042", "\u308a", "\u304c", "\u3068", "\u3046",
+                "caf\u00e9", "cafe\u0301", "\u043c\u0438\u0445\u0430\u0438\u043b",
+                "\ud55c", "\uae00", "\u0e41", "\u0e25", "\u0e49", "\u0e27",
+            ]),
+            ("punctuation_and_empty_tokens", ["", ".", ",", "!", "?", "\u2014", "\u201chi\u201d"]),
+        )
+        for label, tokens in cases:
+            with self.subTest(case=label):
+                expected = _reference_missing_source_spans(tokens, list(tokens))
+                self.assertEqual([], expected)
+                with patch.object(
+                    chunk_quality,
+                    "SequenceMatcher",
+                    side_effect=AssertionError("SequenceMatcher must not run on equal tokens"),
+                ) as matcher_mock:
+                    # Distinct equal list copies (real caller shape) and aliased lists.
+                    self.assertEqual(expected, chunk_quality._missing_source_spans(tokens, list(tokens)))
+                    self.assertEqual(expected, chunk_quality._missing_source_spans(tokens, tokens))
+                    self.assertEqual([], chunk_quality.get_missing_source_runs(tokens, list(tokens)))
+                    matcher_mock.assert_not_called()
+
+    def test_validate_segment_quality_skips_sequence_matcher_on_identical_chunk(self):
+        from pass_quality import validate_segment_quality
+
+        source = "Warm rain fell over the old stone harbor bridge tonight. " * 25
+        with patch.object(
+            chunk_quality,
+            "SequenceMatcher",
+            side_effect=AssertionError("SequenceMatcher must not run on identical text"),
+        ) as matcher_mock:
+            report = validate_segment_quality(source, [{"type": "NARRATOR", "text": source}])
+        self.assertTrue(report["passed"], report["findings"])
+        matcher_mock.assert_not_called()
+
+    def test_differing_token_lists_call_sequence_matcher_and_preserve_exact_spans(self):
+        long_drop = [f"miss{i}" for i in range(15)]
+        tie_a = [f"tiea{i}" for i in range(6)]
+        tie_b = [f"tieb{i}" for i in range(6)]
+        tie_c = [f"tiec{i}" for i in range(6)]
+        keep = [f"keep{i}" for i in range(3)]
+        multi_source = keep + tie_a + keep + long_drop + keep + tie_b + keep + tie_c + keep
+        multi_output = keep + keep + keep + keep + keep
+
+        cases = (
+            ("single_token_diff", ["one"], ["two"]),
+            ("same_length_replacement", [f"src{i}" for i in range(10)], [f"out{i}" for i in range(10)]),
+            ("same_set_reordered", ["a", "b", "c", "d", "e", "f", "g", "h"],
+             ["h", "g", "f", "e", "d", "c", "b", "a"]),
+            ("four_token_drop_under_min", ["k0", "d0", "d1", "d2", "d3", "k1"], ["k0", "k1"]),
+            ("five_token_drop_at_min", ["k0", "d0", "d1", "d2", "d3", "d4", "k1"], ["k0", "k1"]),
+            ("empty_source_nonempty_output", [], ["a", "b", "c", "d", "e"]),
+            ("nonempty_source_empty_output", ["a", "b", "c", "d", "e", "f"], []),
+            ("multiple_spans_ties_and_preview_cap", multi_source, multi_output),
+            ("list_vs_tuple_equal_elements", ["a", "b", "c", "d", "e"], ("a", "b", "c", "d", "e")),
+        )
+        for label, source_tokens, output_tokens in cases:
+            with self.subTest(case=label):
+                expected = _reference_missing_source_spans(source_tokens, output_tokens)
+                with patch.object(
+                    chunk_quality, "SequenceMatcher", wraps=difflib.SequenceMatcher
+                ) as matcher_spy:
+                    actual = chunk_quality._missing_source_spans(source_tokens, output_tokens)
+                self.assertEqual(expected, actual)
+                self.assertEqual(1, matcher_spy.call_count)
+
+        # Verify concrete span invariants for the multi-span case.
+        multi_spans = chunk_quality._missing_source_spans(multi_source, multi_output)
+        self.assertEqual(chunk_quality.MAX_MISSING_SPANS, len(multi_spans))
+        self.assertEqual(15, multi_spans[0]["token_count"])
+        self.assertEqual(" ".join(long_drop[:chunk_quality.MISSING_SPAN_PREVIEW_TOKENS]),
+                         multi_spans[0]["preview"])
+        self.assertEqual([6, 6], [span["token_count"] for span in multi_spans[1:]])
+        self.assertLess(multi_spans[1]["start_token"], multi_spans[2]["start_token"])
+
+    @given(tokens=_TOKEN_LIST)
+    @example(tokens=[])
+    @example(tokens=["warm", "rain", "fell", "over", "the", "old", "stone", "harbor", "bridge", "tonight"] * 10)
+    @example(tokens=["same"] * 25)
+    @example(tokens=["\u5f7c", "\u306f", "\u3042", "\u308a", "\u304c", "\u3068", "\u3046", "\u3068", "\u8a00", "\u3063", "\u305f"])
+    @example(tokens=["", ".", "!", "?", "\u2014", "\u201cquote\u201d"])
+    def test_property_equal_tokens_skip_sequence_matcher_and_match_reference(self, tokens):
+        copy_tokens = list(tokens)
+        expected = _reference_missing_source_spans(tokens, copy_tokens)
+        with patch.object(
+            chunk_quality, "SequenceMatcher", wraps=difflib.SequenceMatcher
+        ) as matcher_spy:
+            spans = chunk_quality._missing_source_spans(tokens, copy_tokens)
+            runs = chunk_quality.get_missing_source_runs(tokens, copy_tokens)
+        matcher_spy.assert_not_called()
+        self.assertEqual([], expected)
+        self.assertEqual(expected, spans)
+        self.assertEqual([], runs)
+
+    @given(pair=_token_pair_strategy())
+    @example(pair=([], []))
+    @example(pair=(
+        ["warm", "rain", "fell", "over", "the", "old", "stone", "bridge"] * 8,
+        ["warm", "rain", "fell", "over", "the", "old", "stone", "bridge"] * 8,
+    ))
+    @example(pair=(["a", "b", "c", "d", "e", "f"], ["x", "y", "z", "u", "v", "w"]))
+    @example(pair=(["a", "b", "c", "d", "e", "f", "g", "h"], ["h", "g", "f", "e", "d", "c", "b", "a"]))
+    @example(pair=(["k0", "m0", "m1", "m2", "m3", "m4", "m5", "k1"], ["k0", "k1"]))
+    @example(pair=([], ["a", "b", "c", "d", "e"]))
+    @example(pair=(
+        ["\u5f7c", "\u306f", "\u3042", "\u308a", "\u304c", "\u3068", "\u3046", "\u3068", "\u8a00", "\u3063", "\u305f"],
+        ["\u5f7c", "\u306f", "\u8a00", "\u3063", "\u305f"],
+    ))
+    def test_property_missing_source_spans_matches_sequence_matcher_for_all_pairs(self, pair):
+        source_tokens, output_tokens = pair
+        expected = _reference_missing_source_spans(source_tokens, output_tokens)
+        with patch.object(
+            chunk_quality, "SequenceMatcher", wraps=difflib.SequenceMatcher
+        ) as matcher_spy:
+            actual = chunk_quality._missing_source_spans(source_tokens, output_tokens)
+        self.assertEqual(expected, actual)
+        if source_tokens == output_tokens:
+            matcher_spy.assert_not_called()
+        else:
+            self.assertEqual(1, matcher_spy.call_count)
 
 
 if __name__ == "__main__":
