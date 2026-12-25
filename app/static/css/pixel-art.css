@@ -5,8 +5,8 @@
    Decoration only. The page has one empty slot per place:
        <span class="pixel-art" data-pixel-art="PLACE" aria-hidden="true"></span>
    This file chooses the picture from what the page already shows (a visible Cancel button, an empty
-   list, an error message). There is no script and nothing to reset: a job that ends, fails, resumes
-   or was running before a reload changes the page, and the picture follows.
+   list, an error message). There is no script for choosing pictures and nothing to reset: a job that
+   ends, fails, resumes or was running before a reload changes the page, and the picture follows.
 
    A sheet is a strip of 64 x 64 pixel frames, 12 per second. For each picture:
      --sheet, --frames   the file and its number of frames
@@ -14,9 +14,10 @@
      --zoom              whole numbers only, so that the pixels stay sharp
    Selectors sit in :where(), so a later rule wins. A slot is off until a rule for its place turns it
    on, so a browser without :has() shows the page as it was. A missing sheet leaves its box empty.
-   For a picture per theme, put html[data-theme="..."] before the selector of the place. */
+   For a picture per theme, put :where(html[data-theme="..."]) before the selector of the place. */
 .pixel-art {
     display: none;
+    box-sizing: content-box;
     overflow: hidden;
     width: calc(64px * var(--zoom, 1));
     height: calc(64px * var(--zoom, 1));
@@ -34,11 +35,33 @@
 @keyframes pixel-art { to { transform: translateY(-100%); } }
 /* The same movement under a second name: a picture that follows a running one starts from its first frame. */
 @keyframes pixel-art-done { to { transform: translateY(-100%); } }
+/* Separate names per theme restart the mascot's one-loop greeting on theme switches, including back to Light. */
+@keyframes pa-m-light  { to { transform: translateY(-100%); } }
+@keyframes pa-m-night  { to { transform: translateY(-100%); } }
+@keyframes pa-m-snight { to { transform: translateY(-100%); } }
+@keyframes pa-m-leek   { to { transform: translateY(-100%); } }
+@keyframes pa-m-bread  { to { transform: translateY(-100%); } }
+@keyframes pa-m-cyber  { to { transform: translateY(-100%); } }
+@keyframes pa-m-pc98   { to { transform: translateY(-100%); } }
+@keyframes pa-m-pc98d  { to { transform: translateY(-100%); } }
+/* Pause decorative pixel art and indeterminate bars while the browser tab is hidden (set in app-core.js). */
+html.pa-hidden .pixel-art::before,
+html.pa-hidden .tp-indeterminate::before { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .pixel-art::before { animation: none; } }
 
 @supports selector(:has(*)) {
 /* A row with a progress bar grows with its picture. */
 .tp-wrap:has(> .pixel-art):not([hidden]) { display: flow-root; }
+
+/* Long-job scenes (#4000): one theme-matched window replaces the small job icon while actively running. */
+:where(:root)                          { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/engawa_veranda.png"); --scene-frames: 48; }
+:where(html[data-theme="night"])       { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/sleeper_train_night.png"); --scene-frames: 48; }
+:where(html[data-theme="super-night"]) { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/campfire_night_vista.png"); --scene-frames: 48; }
+:where(html[data-theme="leek"])        { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/fjord_emerald_bay.png"); --scene-frames: 24; }
+:where(html[data-theme="bread"])       { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/rainy_cafe_window.png"); --scene-frames: 48; }
+:where(html[data-theme="cyberpunk"])   { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/cyber_city_skyline.png"); --scene-frames: 48; }
+:where(html[data-theme="pc98"])        { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/train_window_coast.png"); --scene-frames: 48; }
+:where(html[data-theme="pc98-dark"])   { --scene-sheet: url("/static/vendor/pixel-grove-0e55412/datarain.png"); --scene-frames: 48; }
 
 /* Home: no book is chosen. */
 #workspace-empty:not([hidden]) { display: flow-root; }
@@ -53,10 +76,13 @@
 
 /* Script: progress of the script, the review, the nicknames and the cast list. */
 [data-pixel-art="script"] { display: block; float: left; margin: 0 .5rem .25rem 0; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/typewriter.png"); --frames: 60; }
-:where(#script-tab:has(#btn-cancel-review:not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/deep_thinking.png"); --frames: 48; }
-:where(#script-tab:has(:is(#btn-cancel-nick, #btn-cancel-cast-list):not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/detective.png"); --frames: 56; }
-:where(#script-tab:has(:is(#btn-pause-script, #btn-pause-nick, #btn-pause-review).btn-outline-success:not([style*="none"]))) [data-pixel-art="script"] { --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
+:where(#script-tab:has(:is(#btn-cancel-script, #btn-cancel-batch-script):not([style*="none"]))) [data-pixel-art="script"] { --sheet: var(--scene-sheet); --frames: var(--scene-frames); --loops: infinite; border: 2px solid var(--border-input, var(--border-color)); border-radius: var(--radius-sm, 4px); }
+@media (min-width: 768px) { :where(#script-tab:has(:is(#btn-cancel-script, #btn-cancel-batch-script):not([style*="none"]))) [data-pixel-art="script"] { --zoom: 2; } }
+:where(#script-tab:has(:is(#btn-cancel-review, #btn-cancel-batch-review):not([style*="none"]))) [data-pixel-art="script"] { --zoom: 1; border: 0; border-radius: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/deep_thinking.png"); --frames: 48; }
+:where(#script-tab:has(:is(#btn-cancel-nick, #btn-cancel-cast-list):not([style*="none"]))) [data-pixel-art="script"] { --zoom: 1; border: 0; border-radius: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/detective.png"); --frames: 56; }
 /* The run waits for a reply that the user pastes in. */
+:where(#manual-llm-panel:not([hidden]):has(#manual-llm-submit:enabled) ~ #script-tab:has(:is(#btn-cancel-script, #btn-cancel-batch-script):not([style*="none"]))) [data-pixel-art="script"] { --zoom: 1; border: 0; border-radius: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/typewriter.png"); --frames: 60; }
+:where(#script-tab:has(:is(#btn-pause-script, #btn-pause-batch-script, #btn-pause-nick, #btn-pause-review, #btn-pause-batch-review).btn-outline-success:not([style*="none"]))) [data-pixel-art="script"] { --zoom: 1; border: 0; border-radius: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
 :where(#manual-llm-panel:not([hidden]):has(#manual-llm-submit:enabled) ~ #script-tab) [data-pixel-art="script"] { --loops: 0; }
 
 /* Voices: one mask per character. */
@@ -76,17 +102,20 @@
 
 /* Preparer. */
 [data-pixel-art="preparer"] { display: block; float: left; margin-inline-end: .75rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/cuttrack.png"); --frames: 66; }
-:where(#preparer-tab:has(#btn-prep-cancel:not([style*="none"]))) [data-pixel-art="preparer"] { --loops: infinite; }
-:where(#preparer-tab:has(#prep-status-msg .text-success)) [data-pixel-art="preparer"] { --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
+:where(#preparer-tab:has(#btn-prep-cancel:not([style*="none"]))) [data-pixel-art="preparer"] { --sheet: var(--scene-sheet); --frames: var(--scene-frames); --loops: infinite; border: 2px solid var(--border-input, var(--border-color)); border-radius: var(--radius-sm, 4px); }
+@media (min-width: 768px) { :where(#preparer-tab:has(#btn-prep-cancel:not([style*="none"]))) [data-pixel-art="preparer"] { --zoom: 2; } }
+:where(#preparer-tab:has(#prep-status-msg .text-success)) [data-pixel-art="preparer"] { --zoom: 1; border: 0; border-radius: 0; --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
 
 /* Voice Lab. */
 [data-pixel-art="voicelab"] { display: block; float: left; margin-inline-end: .75rem; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/gramophone.png"); --frames: 64; }
-:where(#voicelab-tab:has(#vl-health .fa-spinner ~ .badge.bg-warning)) [data-pixel-art="voicelab"] { --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
+:where(#voicelab-tab:has(#btn-vl-cancel:not([style*="none"]))) [data-pixel-art="voicelab"] { --sheet: var(--scene-sheet); --frames: var(--scene-frames); --loops: infinite; border: 2px solid var(--border-input, var(--border-color)); border-radius: var(--radius-sm, 4px); }
+@media (min-width: 768px) { :where(#voicelab-tab:has(#btn-vl-cancel:not([style*="none"]))) [data-pixel-art="voicelab"] { --zoom: 2; } }
+:where(#voicelab-tab:has(#vl-health .fa-spinner ~ .badge.bg-warning, #btn-vl-pause.btn-outline-success:not([style*="none"]))) [data-pixel-art="voicelab"] { --zoom: 1; border: 0; border-radius: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/sleepstatus.png"); --frames: 48; }
 
 /* Training. */
 [data-pixel-art="training"] { display: block; margin: 1rem auto 0; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/steamtrain.png"); --frames: 36; }
-:where(#training-tab:has(#btn-lora-cancel:not([style*="none"]))) [data-pixel-art="training"] { --loops: infinite; }
-:where(#training-tab:has(#lora-progress-bar .tp-fill.bg-success)) [data-pixel-art="training"] { --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
+:where(#training-tab:has(#btn-lora-cancel:not([style*="none"]))) [data-pixel-art="training"] { --sheet: var(--scene-sheet); --frames: var(--scene-frames); --loops: infinite; border: 2px solid var(--border-input, var(--border-color)); border-radius: var(--radius-sm, 4px); }
+:where(#training-tab:has(#lora-progress-bar .tp-fill.bg-success)) [data-pixel-art="training"] { border: 0; border-radius: 0; --play: pixel-art-done; --loops: 3; --sheet: url("/static/vendor/pixel-grove-0e55412/questcomplete.png"); --frames: 42; }
 
 @media (min-width: 768px) { [data-pixel-art="home"], [data-pixel-art="training"] { --zoom: 2; } }
 
@@ -95,8 +124,9 @@
    after each change. So its rules only look at the parts beside the picture. */
 [data-pixel-art="dataset"], [data-pixel-art="editor"] { display: block; float: left; margin-inline-end: .75rem; --loops: 0; --sheet: url("/static/vendor/pixel-grove-0e55412/microphone.png"); --frames: 36; }
 :where(#dataset-builder-tab:has(#dsb-btn-cancel:not([style*="none"]))) [data-pixel-art="dataset"],
-:where(#editor-tab .card-header:has(#btn-cancel-render:not([style*="none"])) ~ .card-body) [data-pixel-art="editor"],
 :where(#editor-tab:has(~ #audio-tab > .card > .card-header > #btn-cancel-merge:not([style*="none"]))) [data-pixel-art="editor"] { --loops: infinite; }
+/* Compact 64x64 scene on Editor while rendering lines so the chunk table stays in view. */
+:where(#editor-tab .card-header:has(#btn-cancel-render:not([style*="none"])) ~ .card-body) [data-pixel-art="editor"] { --sheet: var(--scene-sheet); --frames: var(--scene-frames); --loops: infinite; border: 2px solid var(--border-input, var(--border-color)); border-radius: var(--radius-sm, 4px); }
 
 /* Every tab: no picture beside an error. One rule for all of them, so a new error in a place that is called
    ...-status is covered as soon as it is red. The marks in the second line are for places with another name or
@@ -117,6 +147,65 @@
 :where(#audio-tab:has(:is(#m4b-cancel-btn, #chapter-cancel-btn, #abs-cancel-btn):not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/audiocassette.png"); --frames: 64; }
 :where(#audio-tab:has(:is(#readalong-cancel-btn, #readaloud-cancel-btn):not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/subtitles.png"); --frames: 72; }
 :where(#audio-tab:has(#btn-cancel-merge:not([style*="none"]))) [data-pixel-art="result"] { visibility: visible; --loops: infinite; --sheet: url("/static/vendor/pixel-grove-0e55412/soundconsole.png"); --frames: 36; }
+
+/* Theme mascot (#3998): one grounded slot in #app-main.
+   Desktop (>=1120px): right-margin hairline beside the top card (moves nothing, covers nothing, scrollbar-safe).
+   Phone / narrow (<1120px): grounded hairline at #app-main bottom (clear of toasts and sticky save bar).
+   Wake-to-greet: plays at most 5 s (WCAG 2.2.2) on load or theme switch, then rests still. */
+#app-main { position: relative; }
+[data-pixel-art="mascot"] {
+    display: block;
+    margin: 1rem 0 .75rem auto;
+    border-bottom: 2px solid var(--border-input, var(--border-color));
+    --play: pa-m-light;
+    --loops: 1;
+    --sheet: url("/static/vendor/pixel-grove-0e55412/archivist.png");
+    --frames: 60;
+}
+@media (min-width: 1120px) {
+    [data-pixel-art="mascot"] {
+        position: absolute;
+        left: calc(100% + 8px);
+        top: 0;
+        margin: 0;
+    }
+}
+/* Night owl has 64 frames at 12 fps (5.33 s); 0.9375 loops = 60 frames = 5.0 s and rests on the same open-eye frame. */
+:where(html[data-theme="night"])       [data-pixel-art="mascot"] { --play: pa-m-night;  --loops: 0.9375; --sheet: url("/static/vendor/pixel-grove-0e55412/owl.png");       --frames: 64; }
+:where(html[data-theme="super-night"]) [data-pixel-art="mascot"] { --play: pa-m-snight; --sheet: url("/static/vendor/pixel-grove-0e55412/astronaut.png"); --frames: 48; }
+:where(html[data-theme="leek"])        [data-pixel-art="mascot"] { --play: pa-m-leek;   --sheet: url("/static/vendor/pixel-grove-0e55412/scallion.png");  --frames: 56; }
+:where(html[data-theme="bread"])       [data-pixel-art="mascot"] { --play: pa-m-bread;  --sheet: url("/static/vendor/pixel-grove-0e55412/bread.png");     --frames: 44; }
+:where(html[data-theme="cyberpunk"])   [data-pixel-art="mascot"] { --play: pa-m-cyber;  --sheet: url("/static/vendor/pixel-grove-0e55412/neonsign.png");  --frames: 48; }
+:where(html[data-theme="pc98"])        [data-pixel-art="mascot"] { --play: pa-m-pc98;   --sheet: url("/static/vendor/pixel-grove-0e55412/save.png");      --frames: 60; }
+:where(html[data-theme="pc98-dark"])   [data-pixel-art="mascot"] { --play: pa-m-pc98d;  --sheet: url("/static/vendor/pixel-grove-0e55412/terminal.png");  --frames: 48; }
+
+/* Never two moving pictures: still mascot whenever any job runs or any lane-1 slot animates (or sits adjacent top-right). */
+:where(#app-main:has(:is(#btn-cancel-script, #btn-cancel-batch-script, #btn-cancel-review, #btn-cancel-batch-review,
+                         #btn-cancel-nick, #btn-cancel-cast-list, #btn-cancel-book-preflight,
+                         #btn-cancel-personas, #btn-prep-cancel, #btn-vl-cancel, #btn-lora-cancel,
+                         #dsb-btn-cancel, #btn-cancel-render, #btn-cancel-merge,
+                         #m4b-cancel-btn, #chapter-cancel-btn, #abs-cancel-btn,
+                         #readalong-cancel-btn, #readaloud-cancel-btn,
+                         #btn-benchmark-cancel, #btn-report-explanation-cancel):not([style*="none"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(#design-status .fa-spinner)) [data-pixel-art="mascot"],
+:where(#app-main:has(> #home-tab:not([style*="none"]) #workspace-empty:not([hidden]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #script-tab:not([style*="none"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #voices-tab:not([style*="none"])):not(:has(#voice-save-drafts:not(:empty)))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #designer-tab:not([style*="none"])):not(:has(#design-status .text-danger))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #casting-tab:not([style*="none"]) #casting-load-status:empty):has(> #casting-tab #casting-results > p:only-child)) [data-pixel-art="mascot"],
+:where(#app-main:has(> #preparer-tab:not([style*="none"]) #preparer-progress-section:not([style*="none"])):has(> #preparer-tab #prep-status-msg .text-success)) [data-pixel-art="mascot"],
+:where(#app-main:has(> #voicelab-tab:not([style*="none"]) #vl-progress:not([style*="none"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #training-tab:not([style*="none"]) #lora-progress-section:not([style*="none"])):has(> #training-tab #lora-progress-bar .tp-fill.bg-success)) [data-pixel-art="mascot"],
+:where(#app-main:has(> #audio-tab:not([style*="none"])):not(:has(> #audio-tab #audio-player-container[style*="block"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #audio-tab:not([style*="none"])):not(:has(> #audio-tab #audio-logs:not(:empty)))) [data-pixel-art="mascot"] {
+    --loops: 0;
+}
+
+/* Never beside an error banner on the active tab (same rule as lane 1, without scanning Editor chunk rows). */
+:where(#app-main:has(> .tab-content:not(#editor-tab):not([style*="none"]) :is(.alert-danger, .text-danger:not(.btn, .vl-chk > .text-danger, #runs-list > .list-group-item > .text-danger, #vl-health-body > .text-danger), .ui-safety-primary, [id$="-status"]:is([data-state="failed"], [data-build="stopped"]), #lora-progress-bar .tp-fill.bg-danger, #lora-models-refresh-status:not(:empty), :is(#dsb-project-load-status, #dsb-project-list-status):not(:empty), #audio-empty-state[data-i18n="audio.final.check-failed"], #script-ingest-feedback[data-state="unavailable"]))) [data-pixel-art="mascot"],
+:where(#app-main:has(> #editor-tab:not([style*="none"]) > .card > .card-body > #chunk-load-status .alert, > #editor-tab:not([style*="none"]) > .card > .card-body > div > #editor-integrity-badge.bg-danger, > #editor-tab:not([style*="none"]) > .card > .card-body > #delivery-review-panel:not([style*="none"], :empty))) [data-pixel-art="mascot"] {
+    visibility: hidden;
+}
 
 /* The whole page, so these come last: the app files changed and unsaved work is at risk, or an error pops up. */
 :where(#stale-build-banner[style*="block"] ~ #app-main, #app-main:has(~ #toast-container > .toast.bg-danger)) .pixel-art { visibility: hidden; }

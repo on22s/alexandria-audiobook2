@@ -137,7 +137,7 @@ class LocalUiAssetTests(unittest.TestCase):
     def test_all_referenced_fonts_and_pinned_provenance_files_are_delivered(self):
         vendor = STATIC / 'vendor'
         manifest = json.loads((vendor / 'provenance.json').read_text())['assets']
-        self.assertEqual(42, len(manifest))
+        self.assertEqual(58, len(manifest))
         app = FastAPI()
         app.mount('/static', StaticFiles(directory=STATIC), name='static')
         with TestClient(app) as client:
