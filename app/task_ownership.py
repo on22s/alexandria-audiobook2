@@ -15,6 +15,14 @@ class TaskOwnershipBusy(RuntimeError):
     """Another process still owns a conflicting task or startup recovery."""
 
 
+class TaskAdmissionBusy(TaskOwnershipBusy):
+    """Another step holds the admission lock; it says nothing about who owns the resource (#3912)."""
+
+
+class TaskResourceBusy(TaskOwnershipBusy):
+    """Another running change holds this same resource."""
+
+
 def ensure_task_ownership_directory(data_dir):
     directory = Path(data_dir).resolve() / '.task_ownership'
     directory.mkdir(parents=True, exist_ok=True)
@@ -125,7 +133,13 @@ def _load_task_resources(path):
 
 @contextmanager
 def ensure_task_resources_available(data_dir, task_names, resources, *, mutation_timeout=0):
-    """Fence tasks immediately; optionally serialize already-running mutations."""
+    """Fence tasks immediately; optionally serialize already-running mutations.
+
+    One deadline covers both waits: for the admission lock, which each task
+    start, save and idle Cancel holds for a moment, and for the resource. The
+    caller must hold no book lock, because a book switch waits for that lock
+    while it holds admission.
+    """
     directory = ensure_task_ownership_directory(data_dir)
     paths = {get_task_resource_path(path) for path in resources}
     held = []
@@ -134,7 +148,7 @@ def ensure_task_resources_available(data_dir, task_names, resources, *, mutation
         while True:
             retry = False
             try:
-                with file_lock(directory / 'admission', timeout=0):
+                with file_lock(directory / 'admission', timeout=max(0, deadline - time.monotonic())):
                     for task_name in task_names:
                         for cpu_only in (False, True):
                             slot = get_task_ownership_slot_name(task_name, cpu_only=cpu_only)
@@ -152,15 +166,15 @@ def ensure_task_resources_available(data_dir, task_names, resources, *, mutation
                     try:
                         for path in sorted(paths):
                             held.extend(acquire_task_resource_slots(directory, path))
-                    except TaskOwnershipBusy:
+                    except TaskOwnershipBusy as error:
                         for lease in reversed(held):
                             lease.close()
                         held.clear()
                         if time.monotonic() >= deadline:
-                            raise
+                            raise TaskResourceBusy(str(error)) from error
                         retry = True
             except TimeoutError as error:
-                raise TaskOwnershipBusy('Task admission or startup recovery is in progress') from error
+                raise TaskAdmissionBusy('Task admission or startup recovery is in progress') from error
             if not retry:
                 break
             time.sleep(min(.01, max(0, deadline - time.monotonic())))

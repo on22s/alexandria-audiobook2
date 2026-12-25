@@ -37,7 +37,7 @@ from config_settings import load_app_config
 from core import (CONFIG_PATH, REPORTS_DIR, ROOT_DIR, SCRIPTS_DIR, UPLOADS_DIR,
                   _init_batch_state, _run_claimed_background_task, check_global_gpu_lock,
                   claim_gpu_task, reserve_background_task, register_claimed_background_task,
-                  release_gpu_task_claim, process_state, get_task_lifecycle)
+                  release_gpu_task_claim, process_state, get_task_lifecycle, set_running_task_flag)
 
 
 router = APIRouter()
@@ -230,7 +230,7 @@ async def benchmark_cancel():
     state = process_state["benchmark"]
     if not state["running"]:
         raise HTTPException(status_code=400, detail="No benchmark is currently running.")
-    state["cancel"] = True
+    set_running_task_flag(state, "cancel")
     state["logs"].append("Cancellation requested; waiting for the current model call.")
     return {"status": "cancel queued"}
 
