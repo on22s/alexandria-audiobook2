@@ -35,7 +35,8 @@ def build(backend, root=ROOT, marker=MARKER):
     selected = ['-DGGML_HIP=OFF', '-DGGML_CUDA=OFF', '-DGGML_METAL=OFF', *flags[backend]]
     probe_options = {'stderr': subprocess.DEVNULL}
     if backend == 'hip':
-        result = run_owned_capture(['rocminfo'], timeout=30, text=True)
+        result = run_owned_capture(['rocminfo'], timeout=30, text=True,
+                                   encoding='utf-8', errors='replace')
         result.check_returncode()
         target = re.search(r'^\s*Name:\s*(gfx[0-9a-z]+)\s*$', result.stdout, re.MULTILINE)
         if not target:

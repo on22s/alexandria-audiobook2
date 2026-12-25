@@ -554,12 +554,21 @@
                 notify('info', t('research.error.select-one', 'Select at least one voice first.'));
                 return Promise.resolve({ok: false});
             }
+            const isCurrent = typeof opts.isCurrent === 'function' ? opts.isCurrent : null;
+            if (isCurrent && !isCurrent()) {
+                if (typeof opts.onStale === 'function') { opts.onStale(); }
+                return Promise.resolve({ok: false, stale: true});
+            }
             if (st.needsReload) {
                 notify('warning', t('research.error.reload-before-saving', 'Reload the casting library to reconcile before saving again.'));
                 return Promise.resolve({ok: false});
             }
             const epoch = state().epoch;
             return queueWrite(async () => {
+                if (isCurrent && !isCurrent()) {
+                    if (typeof opts.onStale === 'function') { opts.onStale(); }
+                    return {ok: false, stale: true};
+                }
                 const changes = [];
                 for (const id of ids) {
                     const mark = getMark(id);
@@ -1003,7 +1012,9 @@
             }
             const ids = [...st.selection];
             if (!ids.length) { notify('info', t('research.error.select-one', 'Select at least one voice first.')); return; }
+            if (writesBlocked()) { blockedNotice(); return; }
             if (!confirmAction) { return; }
+            const mode = currentMode(), epoch = state().epoch;
             const scope = t('research.clear.scope', '{color} of {shapes}', {color: color === 'all' ? t('research.bulk.all-colours', 'All colours') : colorLabel(color) || color, shapes: shapes.map(shape => shapeLabel(shape)).join(' ' + t('research.clear.and', 'and') + ' ')});
             confirmAction(ids.length === 1 ? formatUiSafetyText('safety.research.clear_marks.one', 'Clear {scope} on {count} selected voice? Tags, status, priority, notes and research collections are kept.', {scope, count: ids.length}) : formatUiSafetyText('safety.research.clear_marks.many', 'Clear {scope} on {count} selected voices? Tags, status, priority, notes and research collections are kept.', {scope, count: ids.length}),
                 {title: t('research.clear.title', 'Clear marks only?'), actionLabel: t('research.clear.action', 'Clear marks')}).then(answer => {
@@ -1016,7 +1027,7 @@
                         if (next.length !== values.length) { patch[shape] = next; }
                     }
                     return Object.keys(patch).length ? patch : null;
-                });
+                }, {isCurrent: () => isSelectionCurrent(ids, mode, epoch), onStale: notifySelectionChanged});
             });
         }
 
@@ -1386,18 +1397,23 @@
             filtersChanged();
             render();
         }
-        function lifecycleStillCurrent(ids, mode, epoch) {
-            return state().epoch === epoch && currentMode() === mode && ids.every(id => st.selection.has(id));
+        function isSelectionCurrent(ids, mode, epoch) {
+            const expected = new Set(ids);
+            return state().epoch === epoch && currentMode() === mode
+                && st.selection.size === expected.size && [...expected].every(id => st.selection.has(id));
+        }
+        function notifySelectionChanged() {
+            notify('warning', t('safety.research.selection_changed', 'The selection, Trash mode or library changed. Review the selection before deleting.'));
         }
         function applyLifecycle(to, ids, expected, action, mode, epoch) {
-            if (!ids.length || !lifecycleStillCurrent(ids, mode, epoch)) { return Promise.resolve({ok: false, stale: true}); }
+            if (!ids.length || !isSelectionCurrent(ids, mode, epoch)) { return Promise.resolve({ok: false, stale: true}); }
             if (st.needsReload) {
                 notify('warning', t('research.error.reload-before-saving', 'Reload the casting library to reconcile before saving again.'));
                 return Promise.resolve({ok: false});
             }
             const captured = [...ids];
             return queueWrite(async () => {
-                if (!lifecycleStillCurrent(captured, mode, epoch)) { return {ok: false, stale: true}; }
+                if (!isSelectionCurrent(captured, mode, epoch)) { return {ok: false, stale: true}; }
                 const changes = captured.map(id => ({voice_id: id, to, expected_lifecycle: expected}));
                 st.saving = true;
                 syncToolbar(visible());
@@ -1451,8 +1467,8 @@
             if (mode !== 'trashed' || !confirmAction) { return; }
             confirmAction(ids.length === 1 ? formatUiSafetyText('safety.research.delete_permanently.one', 'Permanently delete {count} selected voice from the catalogue? This removes the catalogue entry only; shared audio, files and existing assigned books are preserved. Trashed voices are kept indefinitely until you delete them here.', {count: ids.length}) : formatUiSafetyText('safety.research.delete_permanently.many', 'Permanently delete {count} selected voices from the catalogue? This removes the catalogue entry only; shared audio, files and existing assigned books are preserved. Trashed voices are kept indefinitely until you delete them here.', {count: ids.length}), {title: t('research.delete.title', 'Delete permanently?'), actionLabel: t('research.delete.action', 'Delete permanently')}).then(answer => {
                 if (!answer) { return; }
-                if (!lifecycleStillCurrent(ids, mode, epoch)) {
-                    notify('warning', t('safety.research.selection_changed', 'The selection, Trash mode or library changed. Review the selection before deleting.'));
+                if (!isSelectionCurrent(ids, mode, epoch)) {
+                    notifySelectionChanged();
                     return;
                 }
                 applyLifecycle('deleted', ids, 'trashed', t('research.delete.action', 'Delete permanently'), mode, epoch);
