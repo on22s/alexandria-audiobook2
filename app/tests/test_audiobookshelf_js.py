@@ -1986,7 +1986,7 @@ async function checkRefused(payload,label){
   h.ctx.API.get=async()=>payload;
   h.el('abs-deliveries').appendChild({textContent:'old-row'});
   await h.ctx.loadAbsDeliveries();
-  assert.deepStrictEqual(errors,[['Could not load delivery status','Invalid Audiobookshelf deliveries response']],label);
+  assert.deepStrictEqual(errors,[['Could not load delivery status','Invalid Audiobookshelf response.']],label);
   assert.strictEqual(h.el('abs-deliveries').children.length,1,'known rows stay for '+label);
   assert.doesNotMatch(h.el('abs-status').textContent,/No deliveries recorded/,'an unreadable reply is not an empty list for '+label);
 }
@@ -2026,7 +2026,7 @@ async function checkMalformedLibraries(payload,label){
   h.ctx.API.get=async()=>payload;
   await h.ctx.loadAbsLibraries();
   const refused=!payload||!Array.isArray(payload.libraries);
-  assert.deepStrictEqual(errors,refused?[['Could not load libraries','TypeError: Invalid Audiobookshelf libraries response']]:[],label);
+  assert.deepStrictEqual(errors,refused?[['Could not load libraries','TypeError: Invalid Audiobookshelf response.']]:[],label);
   assert.strictEqual(Array.isArray(vm.runInContext('absLibraries',h.ctx)),true,'absLibraries remains an Array for '+label);
   h.ctx.fillAbsFolders();
   assert.strictEqual(h.el('abs-folder').children.length,0,'fillAbsFolders does not crash for '+label);
@@ -2110,7 +2110,7 @@ for (const bad of [null, 'bad', []]) {
   await h.ctx.sendAbsExport();
   assert.strictEqual(errors.length,1,'bad send reply triggers error handling for '+String(bad));
   assert.strictEqual(errors[0][0],'Send refused');
-  assert.match(errors[0][1],/Invalid Audiobookshelf send response/);
+  assert.match(errors[0][1],/Invalid Audiobookshelf response\./);
   assert.match(h.el('abs-status').textContent,/Send refused/);
 }
 
@@ -2247,6 +2247,45 @@ for (const bad of [null, 'bad', []]) {
   await Promise.all([pCancelOk,pCancelErr]);
   assert.match(h.el('abs-status').textContent,/Delivered/,'late cancel resolve does not overwrite completed send status');
   assert.strictEqual(errors,0,'late cancel reject does not toast after send completes');
+}
+
+// Verify late cancelAbsSend for an older upload settling during a newer active upload does not overwrite or toast.
+{
+  const h=makeContext();
+  let seq=0,sendSettles=[],cancelSettles=[],errors=0;
+  h.ctx.showActionError=()=>{errors+=1;};
+  h.ctx.API.get=async()=>({deliveries:[]});
+  h.ctx.API.post=(url)=>{
+    if(url==='/api/abs/preview'){seq+=1;return Promise.resolve({preview_id:'p'+seq,output_bytes:100,base_url:'http://abs.test:13378',library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''});}
+    if(url==='/api/abs/send'){return new Promise(r=>{sendSettles.push(r);});}
+    if(url==='/api/abs/cancel'){return new Promise((res,rej)=>{cancelSettles.push({res,rej});});}
+    throw new Error('unexpected POST '+url);
+  };
+  h.el('abs-server-url').value='http://abs.test:13378';
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend1=h.ctx.sendAbsExport();
+  const pCancel1Ok=h.ctx.cancelAbsSend();
+  const pCancel1Err=h.ctx.cancelAbsSend();
+  sendSettles[0]({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend1;
+  await h.ctx.previewAbsSend();
+  h.el('abs-right-to-share').checked=true;
+  h.ctx.updateAbsSendEnabled();
+  const pSend2=h.ctx.sendAbsExport();
+  const sending2Status=h.el('abs-status').textContent;
+  cancelSettles[0].res({cancelling:true});
+  cancelSettles[1].rej(new Error('stale p1 cancel failed'));
+  await Promise.all([pCancel1Ok,pCancel1Err]);
+  assert.strictEqual(h.el('abs-status').textContent,sending2Status,'stale cancel from upload 1 must not overwrite active upload 2 status');
+  assert.strictEqual(errors,0,'stale cancel error from upload 1 must not toast during active upload 2');
+  sendSettles[1]({status:'sent',output_bytes:100,sha256:'s'});
+  await pSend2;
 }
 
 // Verify cancelAbsSend still reports errors on the same epoch when send is still active or when cancelling from preview state.
