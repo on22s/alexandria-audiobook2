@@ -598,21 +598,12 @@ def _refresh_orphaned_worker_members(process):
     worker_pid, worker_identity = group
     existing = getattr(process, "_alexandria_orphaned_members", None)
     members = dict(existing) if isinstance(existing, dict) else {}
-    leader_live = False
-    leader_pgrp = None
-    try:
-        state, _ppid, pgrp, current_identity = _get_process_stat(worker_pid)
-    except (FileNotFoundError, ProcessLookupError):
-        state = None
-        pgrp = None
-        current_identity = None
-    if current_identity == worker_identity and state not in _DEAD_PROC_STATES:
-        leader_live = True
-        leader_pgrp = pgrp
-        members[worker_pid] = worker_identity
+    members.pop(worker_pid, None)
+    members[worker_pid] = worker_identity
     verified = {}
     pending = list(members.items())
     seen = set()
+    leader_pgrp = None
     pgrp_scanned = False
     while pending:
         pid, identity = pending.pop()
@@ -626,6 +617,8 @@ def _refresh_orphaned_worker_members(process):
         if current_identity != identity or state in _DEAD_PROC_STATES:
             continue
         verified[pid] = identity
+        if pid == worker_pid:
+            leader_pgrp = proc_pgrp
         if not pgrp_scanned and proc_pgrp == worker_pid:
             pgrp_members = _get_live_pgrp_members(worker_pid)
             # Re-verify this witness stayed live in worker_pid across the scan
@@ -645,7 +638,7 @@ def _refresh_orphaned_worker_members(process):
         for child_pid, child_identity in _get_descendants_of(pid, identity).items():
             if child_pid not in seen:
                 pending.append((child_pid, child_identity))
-    leader_live = leader_live and worker_pid in verified
+    leader_live = worker_pid in verified
     if not leader_live:
         leader_pgrp = None
     process._alexandria_orphaned_members = verified

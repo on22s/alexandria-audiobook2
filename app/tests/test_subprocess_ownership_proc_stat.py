@@ -165,8 +165,15 @@ class OrphanWorkerGroupUnitTests(unittest.TestCase):
                 self.assertFalse(ownership._signal_orphaned_worker_group(proc, 15))
 
     def test_zombie_and_mismatched_identity_are_never_treated_as_live_or_signaled(self):
-        for state, identity in ((b"Z", "100"), (b"X", "100"), (b"x", "100"), (b"S", "999")):
-            with self.subTest(state=state, identity=identity):
+        cases = (
+            (b"Z", 555, "100"),
+            (b"X", 555, "100"),
+            (b"x", 555, "100"),
+            (b"S", 555, "999"),
+            (b"S", 888, "999"),
+        )
+        for state, pgrp, identity in cases:
+            with self.subTest(state=state, pgrp=pgrp, identity=identity):
                 proc = SimpleNamespace(
                     _alexandria_control=Mock(),
                     _alexandria_worker_group=(555, "100"),
@@ -174,7 +181,7 @@ class OrphanWorkerGroupUnitTests(unittest.TestCase):
                 )
                 with patch.object(ownership.sys, "platform", "linux"), \
                      patch.object(ownership, "_get_process_stat",
-                                  return_value=(state, 1, 555, identity)), \
+                                  return_value=(state, 1, pgrp, identity)), \
                      patch.object(ownership.os, "killpg", create=True) as killpg:
                     self.assertFalse(ownership.is_subprocess_tree_running(proc))
                     self.assertFalse(ownership._signal_orphaned_worker_group(proc, 15))
@@ -431,7 +438,6 @@ class OrphanWorkerGroupUnitTests(unittest.TestCase):
         # Leader died/reused mid-scan -> leader_live becomes False and discovered PIDs discarded.
         proc5 = SimpleNamespace(_alexandria_worker_group=(555, "100"))
         with patch.object(ownership, "_get_process_stat", side_effect=[
-            (b"S", 1, 555, "100"),
             (b"S", 1, 555, "100"),
             FileNotFoundError(errno.ENOENT, "leader died mid-scan"),
         ]), \
