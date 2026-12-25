@@ -565,9 +565,9 @@ class FailedReplyTests(unittest.TestCase):
     )
 
     @staticmethod
-    def get_saved(chunks, number, reply="no rows"):
+    def get_saved(chunks, number, reply="no rows", **limits):
         """-> (analysis, rows, how Step 1 got them) of one chunk for which the model always gives `reply`"""
-        params, labels = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True), []
+        params, labels = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True, **limits), []
         params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
         analysis = get_analyses(chunks)[number]
         with contextlib.redirect_stdout(io.StringIO()):
@@ -584,6 +584,16 @@ class FailedReplyTests(unittest.TestCase):
                     analysis, rows, labels = self.get_saved([write(STORY, style, inner), chunk], 1)
                     self.assertEqual(([], ["fail"]), (rows, labels))
                     self.assertEqual(is_possessive, worker.is_speech_end_doubtful(analysis))
+
+    def test_a_doubtful_end_is_not_guessed_at_a_cut_or_in_a_piece_that_is_too_long_to_ask(self):
+        doubt, filler = "[Go to the boys’ boat, said Mara. The rain went on.", "The rain went on and the boats lay still. " * 100
+        small = {"max_tokens": 1024, "hard_max_tokens": 1024, "context_length": 4096}
+        for style, inner in (("‘’", "“”"), ("''", '""'), ("‚’", "„”")):
+            for parts, limits in (([f"{doubt}\n\nMara sat down. [We went home and then we", "waited.] The rain went on."], {}),
+                                  ([f"{filler}\n\n{doubt}"], small)):
+                with self.subTest(style=style, limits=limits):
+                    chunks = [write(STORY, style, inner), *(write([part.replace("’", style[1])], style, inner) for part in parts)]
+                    self.assertEqual(([], ["fail"]), self.get_saved(chunks, 1, **limits)[1:])
 
     def test_the_marks_still_settle_what_they_settle_in_the_american_twin(self):
         part = "He copied the old motto [We never close.] in blue paint.\n\nThen he looked up: [The shop is shut, my dear.] He left."
