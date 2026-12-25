@@ -20,17 +20,17 @@ from three_pass_generate import (MIN_ROSTER_ATTESTATIONS, attested_new_speakers,
 
 # Long enough to clear MIN_SOURCE_FOR_ATTESTATION, so the gate actually judges.
 FILLER = "The road went on and the day was long. " * 200
-# ROXY is named far more than the roster threshold; TWICE exactly twice, which
+# VELA is named far more than the roster threshold; TWICE exactly twice, which
 # clears the entry gate (2) but not the roster gate (3).
-SOURCE = (("Roxy smiled at the door. " * 40) + FILLER
+SOURCE = (("Vela smiled at the door. " * 40) + FILLER
           + "Twice arrived. Later, Twice left again.")
 
 
 class AttestedNewSpeakersTest(unittest.TestCase):
     def test_a_well_attested_speaker_is_admitted(self):
         self.assertEqual(
-            ["ROXY"],
-            attested_new_speakers([{"speaker": "ROXY"}], set(), SOURCE))
+            ["VELA"],
+            attested_new_speakers([{"speaker": "VELA"}], set(), SOURCE))
 
     def test_a_speaker_below_the_roster_threshold_is_refused(self):
         # This is the audit's regression case: exactly two attestations.
@@ -51,11 +51,11 @@ class AttestedNewSpeakersTest(unittest.TestCase):
 
     def test_names_already_seen_are_not_repeated(self):
         self.assertEqual(
-            [], attested_new_speakers([{"speaker": "ROXY"}], {"ROXY"}, SOURCE))
+            [], attested_new_speakers([{"speaker": "VELA"}], {"VELA"}, SOURCE))
 
     def test_a_name_repeated_within_one_batch_is_returned_once(self):
-        entries = [{"speaker": "ROXY"}, {"speaker": "ROXY"}]
-        self.assertEqual(["ROXY"], attested_new_speakers(entries, set(), SOURCE))
+        entries = [{"speaker": "VELA"}, {"speaker": "VELA"}]
+        self.assertEqual(["VELA"], attested_new_speakers(entries, set(), SOURCE))
 
     def test_without_source_text_every_new_speaker_is_admitted(self):
         # Callers with no source keep today's permissive behaviour.
@@ -64,14 +64,14 @@ class AttestedNewSpeakersTest(unittest.TestCase):
 
     def test_it_agrees_with_build_roster_on_the_same_input(self):
         # The two admission paths must not drift again.
-        entries = [{"speaker": "ROXY"}, {"speaker": "TWICE"}]
+        entries = [{"speaker": "VELA"}, {"speaker": "TWICE"}]
         self.assertEqual(build_roster(entries, SOURCE),
                          attested_new_speakers(entries, set(), SOURCE))
 
     def test_the_caller_is_not_mutated(self):
-        seen = {"ROXY"}
-        attested_new_speakers([{"speaker": "ROXY"}], seen, SOURCE)
-        self.assertEqual({"ROXY"}, seen)
+        seen = {"VELA"}
+        attested_new_speakers([{"speaker": "VELA"}], seen, SOURCE)
+        self.assertEqual({"VELA"}, seen)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,9 @@ def execute_payload(payload):
             expected = fixture["audio_sha256"].get(chunk["audio_path"])
             if not expected:
                 raise ValueError(f"export audio is unverified: {chunk['audio_path']}")
-            source = get_benchmark_file_path(payload["source_root"], chunk["audio_path"])
+            source = get_benchmark_file_path(
+                payload["source_root"], chunk["audio_path"], allow_absolute=True
+            )
             target = get_benchmark_output_path(voicelines, f"sample-{index}.wav")
             shutil.copy2(source, target)
             if get_file_sha256(target) != expected:

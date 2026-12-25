@@ -8,6 +8,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.private_data_guard import (
+    ensure_private_output_path, require_private_json,
+)
 from experiments.provenance import provenance
 
 
@@ -20,8 +23,7 @@ def get_sha256(path):
 
 
 def audit_artifact(path):
-    with open(path, encoding="utf-8") as handle:
-        doc = json.load(handle)
+    doc = require_private_json(path, label="serving evaluation artifact")
     rows = doc.get("rows") or []
     meta = doc.get("meta") or {}
     decoding = meta.get("decoding") or {}
@@ -42,8 +44,8 @@ def audit_artifact(path):
 
 
 def summarize_base(path, label=None):
-    with open(path, encoding="utf-8") as handle:
-        doc = json.load(handle)
+    doc = require_private_json(path, require_list_key="rows",
+                               label="serving evaluation artifact")
     rows = [row for row in doc["rows"] if row["arm"] == "base"]
     by_book = collections.defaultdict(list)
     for row in rows:
@@ -69,6 +71,7 @@ def main():
     parser.add_argument("--artifact-dir", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    ensure_private_output_path(args.out)
     serving = [path for path in sorted(glob.glob(os.path.join(
         args.artifact_dir, "lora_serving_eval__*.json")))
                if ".CORRECTION." not in os.path.basename(path)

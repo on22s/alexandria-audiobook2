@@ -99,6 +99,8 @@ def main():
     ap.add_argument("--work", default=os.path.join(REPO, "ab_test_runtime", "custom_voice_instruct_drift"))
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    from experiments.private_data_guard import ensure_private_output_path
+    ensure_private_output_path(args.out)
 
     speaker, pairs = script_lines(args.script, args.lines)
     if len(pairs) < args.anchor_lines * 3:

@@ -9,10 +9,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experiments.manifest import validate_stored_summary
 
 
+def _is_counts_only_document(document):
+    try:
+        from experiments.private_data_guard import is_counts_only_summary
+    except ImportError:  # a copy of this file alone; the checks below still refuse a summary
+        return False
+    return is_counts_only_summary(document)
+
+
 def get_complete_serving_rows(document):
     """Return rows only after final metadata, paired coverage and counts agree."""
     if not isinstance(document, dict):
         raise ValueError("serving result must be an object")
+    if _is_counts_only_document(document):
+        raise ValueError(
+            "serving result holds counts only without private rows; "
+            "supply a full local artifact under ab_test_runtime/local_only/ "
+            "or outside the repository"
+        )
     meta = document.get("meta")
     if not isinstance(meta, dict) or meta.get("validation") != "ok":
         raise ValueError("serving result lacks successful final validation")

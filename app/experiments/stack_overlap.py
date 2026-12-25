@@ -31,13 +31,17 @@ import argparse, collections, json, os, sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, REPO + "/app")
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path, require_private_json,
+)
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
 
 
 def arm(path, name):
     """gold id -> correct, for one arm of one artifact."""
-    doc = json.load(open(path))
+    doc = require_private_json(path, require_list_key="rows",
+                               label="evaluation artifact")
     return {r["id"]: bool(r.get("correct")) for r in doc["rows"]
             if r["arm"] == name}, \
            {r["id"]: (r.get("predicted") or "") for r in doc["rows"]
@@ -48,8 +52,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--bf16", default=LEDGER + "/distill_eval__thunder-a6000-distill.json")
     ap.add_argument("--q4", default=LEDGER + "/lora_serving_eval__local-rocm-lora.json")
-    ap.add_argument("--out", default=LEDGER + "/stack_overlap.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/stack_overlap.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     for path in (args.bf16, args.q4):
         if not os.path.exists(path):
@@ -114,11 +120,13 @@ def main():
           f"share points at the generation setup -\n  truncation or a stop "
           f"condition - rather than at attribution ability.")
 
-    json.dump({"shared_rows": n,
-               "per_book": {b: dict(c) for b, c in per_book.items()},
-               "bf16_only": bf_only, "q4_only": q4_only,
-               "bf16_blank_on_q4_correct": blanks},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"shared_rows": n,
+                   "per_book": {b: dict(c) for b, c in per_book.items()},
+                   "bf16_only": bf_only, "q4_only": q4_only,
+                   "bf16_blank_on_q4_correct": blanks},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

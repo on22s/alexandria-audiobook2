@@ -402,9 +402,9 @@ class SpeakerIdentityConsumerTests(unittest.TestCase):
         self.assertTrue(_is_extended_person_name("Son" + SOFT + "ya", "Sonya Smith"))
         self.assertTrue(_is_extended_person_name("Sonya", "Son" + SOFT + "ya Smith"))
         self.assertTrue(is_speaker_merge_allowed(
-            "RAM AND RE" + JOINER + "M", "RAM AND REM"))
+            "LIO AND LE" + JOINER + "A", "LIO AND LEA"))
         self.assertTrue(is_speaker_merge_allowed(
-            "RAM AND REM", "RAM AND RE" + JOINER + "M"))
+            "LIO AND LEA", "LIO AND LE" + JOINER + "A"))
 
     def test_the_roster_admits_one_canonical_name(self):
         source = "Sonya left. Sonya sat. Sonya read. " * 3
@@ -496,10 +496,10 @@ class SourceComparisonConsumerTests(unittest.TestCase):
     def test_nickname_words_join_the_word(self):
         self.assertEqual(["sonya"], _name_tokens("Son" + SOFT + "ya"))
         speakers, _samples, cooccur = collect_context([
-            {"speaker": "SONYA", "text": "Son" + SOFT + "ya met Rem."},
-            {"speaker": "REM", "text": "Son" + SOFT + "ya met Rem."}])
-        self.assertEqual(["REM", "SONYA"], speakers)
-        self.assertEqual(["Son" + SOFT + "ya met Rem."], cooccur)
+            {"speaker": "SONYA", "text": "Son" + SOFT + "ya met Lea."},
+            {"speaker": "LEA", "text": "Son" + SOFT + "ya met Lea."}])
+        self.assertEqual(["LEA", "SONYA"], speakers)
+        self.assertEqual(["Son" + SOFT + "ya met Lea."], cooccur)
 
     def test_narrator_attestation_joins_the_word_in_both_directions(self):
         source = "SONYA " * 4
@@ -668,9 +668,9 @@ class BooksWithoutTheCharactersTests(unittest.TestCase):
         self.assertEqual("SONYA", get_attribution_tag_proofs(
             entries, source, ["SONYA"])[0][0]["speaker"])
         self.assertEqual(["sonya", "smith"], _name_tokens("Sonya Smith"))
-        self.assertEqual(["REM", "SONYA"], collect_context([
-            {"speaker": "SONYA", "text": "Sonya met Rem."},
-            {"speaker": "REM", "text": "Sonya met Rem."}])[0])
+        self.assertEqual(["LEA", "SONYA"], collect_context([
+            {"speaker": "SONYA", "text": "Sonya met Lea."},
+            {"speaker": "LEA", "text": "Sonya met Lea."}])[0])
         self.assertTrue(is_narrator_attested("Sonya", "Sonya " * 4))
         self.assertEqual(["sonya", "read", "books"], _get_boundary_overlap(
             [{"text": "we saw Sonya read books"}], [{"text": "Sonya read books today"}]))
@@ -688,7 +688,7 @@ class BooksWithoutTheCharactersTests(unittest.TestCase):
         self.assertEqual("Sonya", stabilize_speaker_identities(
             [{"speaker": "Sonya", "text": "Sonya left."}])["entries"][0]["speaker"])
         self.assertTrue(_is_extended_person_name("Sonya", "Sonya Smith"))
-        self.assertTrue(is_speaker_merge_allowed("RAM AND REM", "RAM AND REM"))
+        self.assertTrue(is_speaker_merge_allowed("LIO AND LEA", "LIO AND LEA"))
         self.assertEqual(("Sohn-yah sat", [{"name": "Sonya", "spoken": "Sohn-yah"}]),
                          get_pronunciation_result("Sonya sat", {"Sonya": "Sohn-yah"}))
         self.assertEqual([("sonya", 0, 5), ("paid", 6, 10)],
@@ -720,8 +720,8 @@ class BooksWithoutTheCharactersTests(unittest.TestCase):
         # script_preflight now NFC-normalizes, so its identity case is text
         # that is already NFC (every fixture string is); decomposed text is
         # covered by the combining-mark test above.
-        self.assertEqual(("sonya", "and", "rem"),
-                         get_normalized_word_tokens("Sonya and Rem"))
+        self.assertEqual(("sonya", "and", "lea"),
+                         get_normalized_word_tokens("Sonya and Lea"))
         self.assertEqual([("é", 0, 1)], list(iter_literal_words("\u00e9")))
         self.assertTrue(_is_attached_tag("Sonya said, quietly.", "SONYA"))
         self.assertEqual(2, qwen_align.count_units("wonderful day"))

@@ -41,6 +41,10 @@ import sys
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 
+from experiments.private_data_guard import (               # noqa: E402
+    PrivateInputUnavailableError, ensure_private_output_path,
+    get_private_output_path, is_counts_only_summary,
+)
 from experiments.provenance import provenance               # noqa: E402
 from generation_checkpoint_deltas import load_generation_delta_checkpoint  # noqa: E402
 from speaker_identity import is_group_speaker_label          # noqa: E402
@@ -232,7 +236,7 @@ def load_gold_index(fixtures):
 def run_eval(args):
     title_names = get_title_names()
     gold_index = load_gold_index(args.fixtures)
-    results, skipped = [], []
+    results, skipped, counts_only = [], [], 0
     for path in sorted(glob.glob(os.path.join(args.experiments,
                                               "lora_serving_eval__*.json"))):
         name = os.path.basename(path)
@@ -241,6 +245,10 @@ def run_eval(args):
                 doc = json.load(handle)
         except (OSError, ValueError) as exc:
             skipped.append({"artifact": name, "reason": type(exc).__name__})
+            continue
+        if is_counts_only_summary(doc):
+            counts_only += 1
+            skipped.append({"artifact": name, "reason": "counts_only"})
             continue
         rows = doc.get("rows") if isinstance(doc, dict) else None
         if not isinstance(rows, list) or not rows:
@@ -269,6 +277,12 @@ def run_eval(args):
                 "named_answered_descriptive_or_abstain":
                     scored["named_answered_descriptive_or_abstain"],
                 "named_error_examples": scored["examples"]})
+    if not results and counts_only:
+        raise PrivateInputUnavailableError(
+            f"All {counts_only} lora_serving_eval__*.json files in {args.experiments} "
+            "hold counts only without raw rows; pass --experiments pointing at "
+            "a local private directory."
+        )
     return {"rows": results, "skipped": skipped,
             "summary": summarize_eval(results)}
 
@@ -588,19 +602,19 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("eval")
     p.add_argument("--experiments", default=EXPERIMENTS)
-    p.add_argument("--output", default=os.path.join(
-        EXPERIMENTS, "background_speakers_eval.json"))
+    p.add_argument("--output", default=str(
+        get_private_output_path("experiments/background_speakers_eval.json")))
     p = sub.add_parser("threepass")
     p.add_argument("checkpoints", nargs="+")
-    p.add_argument("--output", default=os.path.join(
-        EXPERIMENTS, "background_speakers_threepass.json"))
+    p.add_argument("--output", default=str(
+        get_private_output_path("experiments/background_speakers_threepass.json")))
     p = sub.add_parser("ab")
     p.add_argument("--runs", required=True, help="background_speakers_ab outputs")
     p.add_argument("--casts", required=True, help="build_cast_list.py outputs")
     p.add_argument("--books", nargs="+", required=True)
     p.add_argument("--arms", nargs="+", required=True)
-    p.add_argument("--output", default=os.path.join(
-        EXPERIMENTS, "background_speakers_ab.json"))
+    p.add_argument("--output", default=str(
+        get_private_output_path("experiments/background_speakers_ab.json")))
     p = sub.add_parser("labels")
     p.add_argument("--scripts", required=True)
     p.add_argument("--min-entries", type=int, default=200)
@@ -610,7 +624,9 @@ def main(argv=None):
                         "out of the repository")
     args = parser.parse_args(argv)
 
+    ensure_private_output_path(args.output)
     if args.command == "labels":
+        ensure_private_output_path(args.sheet)
         for target in (args.output, args.sheet):
             if os.path.realpath(target).startswith(os.path.realpath(REPO) + os.sep):
                 parser.error(f"{target}: holds book text, write it outside the repo")
@@ -619,6 +635,7 @@ def main(argv=None):
     if args.command == "labels":
         write_sheet(doc["rows"], args.sheet)
     doc["provenance"] = provenance(__file__, args)
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(doc, handle, indent=1, ensure_ascii=False)
     print(json.dumps(doc.get("summary") or {"rows": len(doc["rows"])}, indent=1))

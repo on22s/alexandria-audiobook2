@@ -67,18 +67,18 @@ class StructuralRegressionTest(unittest.TestCase):
 
     def test_the_exact_shape_that_broke_chunk_10(self):
         """A line that opens speech and ends in a substituted dash."""
-        text = f"{OPEN}This means a life debt, my Florice{LAST_RESORT}\n"
+        text = f"{OPEN}This makes us even, my dear Tilde{LAST_RESORT}\n"
         found = structural_regressions(text)
         self.assertEqual(1, found["open_quote_ended_with_dash"])
 
     def test_a_line_closing_speech_it_never_opened(self):
-        text = f"{LAST_RESORT}{LAST_RESORT}More men to die.{CLOSE}\n"
+        text = f"{LAST_RESORT}{LAST_RESORT}More sails to mend.{CLOSE}\n"
         found = structural_regressions(text)
         self.assertEqual(1, found["close_quote_started_with_dash"])
 
     def test_correctly_repaired_dialogue_has_no_regressions(self):
-        text = (f"{OPEN}This means a life debt, my Florice{LAST_RESORT}{CLOSE}\n"
-                f"{OPEN}{LAST_RESORT}More men to die.{CLOSE}\n")
+        text = (f"{OPEN}This makes us even, my dear Tilde{LAST_RESORT}{CLOSE}\n"
+                f"{OPEN}{LAST_RESORT}More sails to mend.{CLOSE}\n")
         found = structural_regressions(text)
         self.assertEqual(0, found["open_quote_ended_with_dash"])
         self.assertEqual(0, found["close_quote_started_with_dash"])
@@ -92,8 +92,8 @@ class RepairPreservesStructureTest(unittest.TestCase):
         This is the case the first version got wrong, and it is the reason the
         repairer closes speech before substituting anything.
         """
-        damaged = (f"{FFFD}This means a life debt, my Florice{FFFD}{FFFD}\n\n"
-                   f"{FFFD}Wait, what?!{FFFD}{FFFD}\n")
+        damaged = (f"{FFFD}This makes us even, my dear Tilde{FFFD}{FFFD}\n\n"
+                   f"{FFFD}Hold on, what?!{FFFD}{FFFD}\n")
         repaired, applied, _examples = repair(damaged)
         self.assertNotIn(FFFD, repaired)
         found = structural_regressions(repaired)
@@ -139,7 +139,7 @@ class RepetitionTrapTest(unittest.TestCase):
     both kinds are collapsed.
 
     The line the tests must NOT touch is the author's own elongation:
-    "three feet deeeeeeeeeeeeeeep" is style, not damage.
+    "two feet deeeeeeeeeeeeeeep" is style, not damage.
     """
 
     def test_a_damaged_repeated_pair_is_collapsed(self):
@@ -157,7 +157,7 @@ class RepetitionTrapTest(unittest.TestCase):
 
     def test_authorial_elongation_is_left_alone(self):
         """A repeated LETTER is style; only punctuation runs are damage."""
-        text = "That river is only three feet deeeeeeeeeeeeeeeeeeep!!\n"
+        text = "This bucket is only two feet deeeeeeeeeeeeeeeeeeep!!\n"
         repaired, _applied, _examples = repair(text)
         self.assertIn("deeeeeeeeeeeeeeeeeeep", repaired,
                       "the author's elongated word must survive")
@@ -179,12 +179,12 @@ class RepetitionTrapTest(unittest.TestCase):
 class InlineQuotePairingTest(unittest.TestCase):
     """A quoted phrase mid-sentence is not speech at a line boundary.
 
-    "dodging one or two ?cannon shots,? he couldn't rest easy" is a quoted
+    "passing three or four ?paper boats,? she wouldn't slow down" is a quoted
     phrase inside narration. None of the positional rules match it - there is
     no sentence punctuation before the marker and no line break after it - so
     the opener fell through to a dash, leaving
 
-        dodging one or two -cannon shots," he couldn't
+        passing three or four -paper boats," he couldn't
 
     which combines a quote delimiter with narration. setcx18's three-pass arm
     failed pass 1 on chunk 98 of 164 for exactly that, and 45 lines had the
@@ -196,9 +196,9 @@ class InlineQuotePairingTest(unittest.TestCase):
     """
 
     def test_a_mid_sentence_quoted_phrase_gets_its_opener(self):
-        damaged = f"dodging one or two {FFFD}cannon shots,{FFFD} he could not rest\n"
+        damaged = f"passing three or four {FFFD}paper boats,{FFFD} he could not rest\n"
         repaired, _applied, _examples = repair(damaged)
-        self.assertIn(f"{OPEN}cannon shots,{CLOSE}", repaired,
+        self.assertIn(f"{OPEN}paper boats,{CLOSE}", repaired,
                       f"expected a paired quote, got {repaired!r}")
 
     def test_narration_without_any_closing_quote_is_left_to_other_rules(self):

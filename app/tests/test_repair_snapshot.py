@@ -21,7 +21,7 @@ class RepairSnapshotTests(unittest.TestCase):
     def test_real_previews_use_one_snapshot_when_script_replaced_after_first_read(self):
         original = [{'speaker': 'NARRATOR', 'text': 'Take саге.', 'instruct': ' Calm. '},
                     {'speaker': 'ALICE', 'text': 'Come here.', 'instruct': ' Neutral. '},
-                    {'speaker': 'SUBARU', 'text': 'Subaru looked toward the door.', 'instruct': 'Calm.'}]
+                    {'speaker': 'VUNARO', 'text': 'Vunaro looked toward the door.', 'instruct': 'Calm.'}]
         replacement = [{'speaker': 'BOB', 'text': 'A different version.', 'instruct': 'neutral'}]
         api = FastAPI()
         api.include_router(scripts_library.router)

@@ -50,9 +50,9 @@ class VerbalizationTest(unittest.TestCase):
 
     def test_surrounding_words_survive_intact(self):
         """The words either side of a dropped symbol must not be damaged."""
-        spoken = normalize_for_speech("Haruhiro ♪ shouted at Ranta")
-        self.assertIn("Haruhiro", spoken)
-        self.assertIn("Ranta", spoken)
+        spoken = normalize_for_speech("Velloran ♪ shouted at Tovin")
+        self.assertIn("Velloran", spoken)
+        self.assertIn("Tovin", spoken)
         self.assertIn("shouted", spoken)
 
     def test_cjk_and_accented_letters_are_left_alone(self):

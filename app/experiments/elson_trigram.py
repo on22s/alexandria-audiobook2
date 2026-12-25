@@ -252,6 +252,8 @@ def main():
                         help="categories whose implied speaker overrides the "
                              "model; the rest are classified and reported only")
     args = parser.parse_args()
+    from experiments.private_data_guard import ensure_private_output_path
+    ensure_private_output_path(args.out)
     applied = set(args.apply)
 
     with open(args.artifact, encoding="utf-8") as handle:
