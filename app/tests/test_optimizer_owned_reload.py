@@ -64,7 +64,7 @@ class OptimizerOwnershipTests(unittest.TestCase):
         state = copy.deepcopy(core.process_state)
         for value in state.values():
             value['running'] = False
-        for owner, name, value in ((core, 'process_state', state), (system, 'process_state', state),
+        for owner, name, value in ((core, 'DATA_DIR', directory), (core, 'process_state', state), (system, 'process_state', state),
                                    (core, '_task_claims', {}), (core, '_gpu_leases', {})):
             stack.enter_context(patch.object(owner, name, value))
         stack.enter_context(patch.object(core, 'acquire_gpu_lock', side_effect=lambda: acquire_gpu_lock(str(lock))))

@@ -62,7 +62,8 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             app.include_router(scripts_library.router)
             app.include_router(editor.router)
 
-            with patch.object(scripts_library, "DATA_DIR", tmp), \
+            with patch.object(core, "DATA_DIR", tmp), \
+                    patch.object(scripts_library, "DATA_DIR", tmp), \
                     patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
                     patch.object(scripts_library, "SCRIPT_PATH", str(root / "annotated_script.json")), \
                     patch.object(scripts_library, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
@@ -105,6 +106,15 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 self.assertIn("no longer exists", save_resp.json()["detail"])
                 self._assert_no_path_leak(save_resp, str(root), "chunks.json")
 
+    def test_3591_script_load_ignores_real_task_lock_on_checkout_data_dir(self):
+        from task_ownership import acquire_task_lease
+        with tempfile.TemporaryDirectory() as shared_tmp:
+            with patch.object(core, "DATA_DIR", shared_tmp), \
+                    patch.object(editor, "DATA_DIR", shared_tmp), \
+                    patch.object(scripts_library, "DATA_DIR", shared_tmp):
+                with acquire_task_lease(core.DATA_DIR, "audio", ["audio"]):
+                    self.test_3591_take_snapshot_action_after_script_load_with_absent_chunks_does_not_leak_path()
+
     def test_3591_take_snapshot_action_succeeds_when_chunks_absent_and_snapshot_exists(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -121,7 +131,8 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                 )
             ])
             app = self._editor_app()
-            with patch.object(editor, "DATA_DIR", tmp), \
+            with patch.object(core, "DATA_DIR", tmp), \
+                    patch.object(editor, "DATA_DIR", tmp), \
                     patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
                     patch.object(editor, "project_manager", manager), \
                     TestClient(app, raise_server_exceptions=False) as client:
@@ -162,7 +173,8 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             token = books.get_book_operation_token(tmp)
             app = self._editor_app()
 
-            with patch.object(editor, "DATA_DIR", tmp), \
+            with patch.object(core, "DATA_DIR", tmp), \
+                    patch.object(editor, "DATA_DIR", tmp), \
                     patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
                     patch.object(editor, "project_manager", manager), \
                     TestClient(app, raise_server_exceptions=False) as client:

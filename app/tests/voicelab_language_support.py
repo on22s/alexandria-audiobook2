@@ -116,6 +116,7 @@ class LanguageLab:
         shared = {"LORA_MODELS_DIR": str(self.models), "LORA_MODELS_MANIFEST": str(self.manifest),
                   "LORA_DATASETS_DIR": str(self.datasets), "CONFIG_PATH": str(self.config)}
         for module, values in (
+            (core, {"DATA_DIR": str(self.root)}),
             (voicelab_router, {**shared, "DATA_DIR": str(self.root), "_load_voicelab_config": lambda: self.cfg,
                                "_probe_voicelab_interpreter": Mock(return_value=probe)}),
             (lora_router, {**shared, "BUILTIN_LORA_DIR": str(self.root / "builtin"),
