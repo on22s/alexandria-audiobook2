@@ -24056,6 +24056,11 @@
     , "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_status_probe_errors_preserve_the_real_unavailable_gpu_warning"
     , "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_workbench_uses_actual_status_to_clear_false_mps_warning"
   ]
+  , "test_system_stats_poller_timeout_js": [
+    "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_hung_fetch_aborts_after_deadline_releases_guard_and_recovers_all_notices"
+    , "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_hung_response_json_and_error_body_both_time_out_and_recover"
+    , "tests.test_system_stats_poller_timeout_js.SystemStatsPollerTimeoutJsTests.test_init_interval_recovers_after_abort_rejecting_fetch_without_unhandled_rejection"
+  ]
   , "test_system_version": [
     "tests.test_system_version.VersionEndpointTests.test_version_endpoint_returns_runtime_info"
   ]
