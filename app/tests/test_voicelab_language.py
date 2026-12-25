@@ -23,7 +23,7 @@ from routers import voicelab as voicelab_router
 from voice_dataset_merge import merge_voice_datasets
 import voicelab_language as vl
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
-from tests.test_support import write_test_serving_adapter
+from tests.test_support import create_test_symlink_or_skip, write_test_serving_adapter
 from tests.voicelab_language_support import get_speaker_model_modules, get_wav_bytes, load_script
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -567,6 +567,347 @@ class VoiceLabAndTrainingRouteAndPageTests(unittest.TestCase):
             self.assertEqual("auto", req_auto.language)
             with self.assertRaises(ValidationError):
                 lora_router.LoraTrainingRequest(name="v1", dataset_id="ja_set", language="englsh")
+
+
+_MALFORMED_JSON_VALUES = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(-10, 10),
+    st.text(max_size=12),
+    st.lists(st.text(max_size=6), max_size=3),
+    st.dictionaries(st.text(max_size=4), st.text(max_size=4), max_size=2),
+)
+
+
+class VoiceLabLanguageSafetyTests(unittest.TestCase):
+    """Issue #4104: malformed metadata shapes, deep JSON recursion parity, bounded reads, and symlink safety."""
+
+    @given(
+        output_audio=_MALFORMED_JSON_VALUES,
+        audio_filepath=_MALFORMED_JSON_VALUES,
+        source_zip=_MALFORMED_JSON_VALUES,
+        text=_MALFORMED_JSON_VALUES,
+        language=_MALFORMED_JSON_VALUES,
+    )
+    @example(output_audio=["x"], audio_filepath="train/a.wav", source_zip="n/a.zip", text="Hello there.", language="en")
+    @example(output_audio="train/a.wav", audio_filepath=["x"], source_zip="n/a.zip", text="Hello there.", language="en")
+    @example(output_audio={"k": "v"}, audio_filepath={"k": "v"}, source_zip="n/a.zip", text="Hello there.", language="en")
+    @example(output_audio=None, audio_filepath=None, source_zip="n/a.zip", text="Hello there.", language="en")
+    @example(output_audio=123, audio_filepath=True, source_zip="n/a.zip", text="Hello there.", language="en")
+    def test_property_merged_metadata_never_crashes_on_arbitrary_json_values(
+        self, output_audio, audio_filepath, source_zip, text, language
+    ):
+        manifest = {
+            "sources": [{"path": "narrator/vol1.zip"}, {"path": output_audio}, "not-a-dict"],
+            "provenance": [
+                {"output_audio": output_audio, "source_zip": source_zip},
+                "not-a-dict",
+            ],
+        }
+        rows = [{"audio_filepath": audio_filepath, "text": text, "language": language}]
+        result = vl._resolve_merged(rows, manifest, {}, None, None)
+        self.assertIsInstance(result, vl.DatasetLanguageResolution)
+        labels = vl._get_merged_sources(manifest)
+        self.assertIsInstance(labels, list)
+        self.assertTrue(all(isinstance(item, str) and item for item in labels))
+
+    def test_merged_zip_with_unhashable_and_non_string_paths_does_not_crash(self):
+        english_line = "The old man walked slowly along the quiet road before the rain started."
+        cases = (
+            ("output_audio_list", "train/a.wav", ["x"]),
+            ("output_audio_dict", "train/a.wav", {"bad": 1}),
+            ("output_audio_int", "train/a.wav", 123),
+            ("output_audio_bool", "train/a.wav", True),
+            ("output_audio_none", "train/a.wav", None),
+            ("audio_filepath_list", ["x"], "train/a.wav"),
+            ("audio_filepath_dict", {"bad": 1}, "train/a.wav"),
+            ("audio_filepath_int", 123, "train/a.wav"),
+            ("audio_filepath_bool", True, "train/a.wav"),
+            ("audio_filepath_none", None, "train/a.wav"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, audio_filepath, output_audio in cases:
+                with self.subTest(case=name):
+                    archive = Path(tmp) / f"{name}.zip"
+                    with zipfile.ZipFile(archive, "w") as zf:
+                        zf.writestr(
+                            "metadata.jsonl",
+                            json.dumps({"audio_filepath": audio_filepath, "text": english_line}) + "\n"
+                            + "[1, 2, 3]\n"
+                            + '"scalar"\n',
+                        )
+                        zf.writestr(
+                            "merge_manifest.json",
+                            json.dumps({
+                                "sources": [{"path": "reader/vol1.zip"}],
+                                "provenance": [
+                                    {"output_audio": output_audio, "source_zip": "reader/vol1.zip"},
+                                    {"source_zip": "reader/dup.zip", "duplicate_of": "train/a.wav"},
+                                ],
+                            }),
+                        )
+                    res = vl.resolve_dataset_language(archive)
+                    self.assertEqual("detected", res.source)
+                    self.assertEqual("english", res.training_language)
+
+    def test_duplicate_provenance_without_output_audio_never_matches_missing_filepath(self):
+        german = "Am frühen Morgen war der ruhige Hafen noch im grauen Nebel und wir gingen los."
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "dup_none.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr(
+                    "metadata.jsonl",
+                    json.dumps({"text": german, "language": "de"}) + "\n",
+                )
+                zf.writestr(
+                    "merge_manifest.json",
+                    json.dumps({
+                        "sources": [{"path": "reader/dup.zip"}],
+                        "provenance": [{"source_zip": "reader/dup.zip", "duplicate_of": "train/a.wav"}],
+                    }),
+                )
+            # Choice is for reader/dup.zip, but the row has no audio_filepath so it must NOT match None.
+            res = vl.resolve_dataset_language(archive, choices={"reader/dup.zip": "japanese"})
+            self.assertEqual("recorded", res.source)
+            self.assertEqual("german", res.training_language)
+
+    def test_deep_nested_json_handled_consistently_without_recursion_error(self):
+        deep_array = "[" * 1500 + "0" + "]" * 1500
+        deep_object = '{"a":' * 1500 + "1" + "}" * 1500
+        german = "Am frühen Morgen war der ruhige Hafen noch im grauen Nebel und wir gingen los."
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Deep training_meta.json returns default English or manifest fallback.
+            for idx, payload in enumerate((deep_array, deep_object)):
+                adapter = root / f"adapter_{idx}"
+                adapter.mkdir()
+                (adapter / "training_meta.json").write_text(payload, encoding="utf-8")
+                voice = vl.resolve_adapter_language(adapter)
+                self.assertEqual(("english", "english", "trained"),
+                                 (voice.dataset_language, voice.training_language, voice.source))
+                fallback_voice = vl.resolve_adapter_language(adapter, {"language": "korean"})
+                self.assertEqual(("korean", "korean", "trained"),
+                                 (fallback_voice.dataset_language, fallback_voice.training_language, fallback_voice.source))
+
+            # 2. Deep metadata.jsonl skips malformed deep rows cleanly without RecursionError or ValueError.
+            for idx, payload in enumerate((deep_array, deep_object)):
+                z_deep = root / f"deep_meta_{idx}.zip"
+                with zipfile.ZipFile(z_deep, "w") as zf:
+                    zf.writestr("metadata.jsonl", payload + "\n")
+                res = vl.resolve_dataset_language(z_deep)
+                self.assertEqual("uncertain", res.source)
+                self.assertIsNone(res.training_language)
+
+                # Valid row alongside deep row still resolves cleanly.
+                z_mixed = root / f"deep_meta_mixed_{idx}.zip"
+                with zipfile.ZipFile(z_mixed, "w") as zf:
+                    zf.writestr(
+                        "metadata.jsonl",
+                        payload + "\n" + json.dumps({"audio_filepath": "a.wav", "text": german, "language": "de"}) + "\n",
+                    )
+                res_mixed = vl.resolve_dataset_language(z_mixed)
+                self.assertEqual(("recorded", "german"), (res_mixed.source, res_mixed.training_language))
+
+            # 3. Deep merge_manifest.json falls back to non-merged resolution cleanly.
+            for idx, payload in enumerate((deep_array, deep_object)):
+                z_mm = root / f"deep_manifest_{idx}.zip"
+                with zipfile.ZipFile(z_mm, "w") as zf:
+                    zf.writestr("metadata.jsonl", json.dumps({"audio_filepath": "a.wav", "text": german, "language": "de"}) + "\n")
+                    zf.writestr("merge_manifest.json", payload)
+                res_mm = vl.resolve_dataset_language(z_mm)
+                self.assertEqual(("recorded", "german"), (res_mm.source, res_mm.training_language))
+                self.assertEqual([], vl.get_merged_source_labels(z_mm))
+
+            # 4. Simulate RecursionError directly so Python 3.14 exercises the except clause too.
+            adapter_sim = root / "adapter_sim"
+            adapter_sim.mkdir()
+            (adapter_sim / "training_meta.json").write_text('{"language": "japanese"}', encoding="utf-8")
+            with patch.object(vl.json, "loads", side_effect=RecursionError("simulated depth")):
+                voice_sim = vl.resolve_adapter_language(adapter_sim, {"language": "french"})
+                self.assertEqual(("french", "french", "trained"),
+                                 (voice_sim.dataset_language, voice_sim.training_language, voice_sim.source))
+                self.assertEqual([], vl._parse_jsonl_bytes(b'{"text": "hi"}\n'))
+
+    def test_oversized_zip_members_and_files_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Compressed bomb exceeding MAX_DATASET_METADATA_BYTES for metadata.jsonl.
+            bomb_meta = root / "bomb_meta.zip"
+            with zipfile.ZipFile(bomb_meta, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("metadata.jsonl", b" " * (vl.MAX_DATASET_METADATA_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "limit"):
+                vl.resolve_dataset_language(bomb_meta)
+
+            # Compressed bomb exceeding MAX_DATASET_METADATA_BYTES for merge_manifest.json
+            # must be rejected (not silently swallowed as empty manifest).
+            bomb_manifest = root / "bomb_manifest.zip"
+            with zipfile.ZipFile(bomb_manifest, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("metadata.jsonl", json.dumps({"text": "OK.", "language": "en"}) + "\n")
+                zf.writestr("merge_manifest.json", b" " * (vl.MAX_DATASET_METADATA_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "limit"):
+                vl.resolve_dataset_language(bomb_manifest)
+
+            # Stream overrun (declared file_size lies as small, stream yields > cap)
+            # is capped at max_bytes + 1 bytes and rejected.
+            spoofed = root / "spoofed.zip"
+            with zipfile.ZipFile(spoofed, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("metadata.jsonl", b"{}\n")
+            read_sizes: list[int] = []
+
+            class LyingStream(io.BytesIO):
+                def read(self, size=-1):
+                    read_sizes.append(size)
+                    return super().read(size)
+
+            with patch.object(vl, "MAX_DATASET_METADATA_BYTES", 1024), \
+                 patch.object(zipfile.ZipFile, "open", return_value=LyingStream(b" " * 4096)):
+                with self.assertRaisesRegex(ValueError, "limit"):
+                    vl.resolve_dataset_language(spoofed)
+            self.assertEqual([1025], read_sizes)
+
+            # Exact-boundary valid metadata (size == limit) still succeeds for ZIP, directory, and adapter.
+            exact_line = (json.dumps({"text": "OK.", "language": "de"}) + "\n").encode("utf-8")
+            exact_zip = root / "exact.zip"
+            with zipfile.ZipFile(exact_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("metadata.jsonl", exact_line)
+            with patch.object(vl, "MAX_DATASET_METADATA_BYTES", len(exact_line)):
+                self.assertEqual("german", vl.resolve_dataset_language(exact_zip).training_language)
+
+            # Directory metadata file exceeding byte cap is rejected; exact limit passes.
+            big_dir = root / "big_dir"
+            big_dir.mkdir()
+            (big_dir / "metadata.jsonl").write_bytes(exact_line)
+            with patch.object(vl, "MAX_DATASET_METADATA_BYTES", len(exact_line)):
+                self.assertEqual("german", vl.resolve_dataset_language(big_dir).training_language)
+            with patch.object(vl, "MAX_DATASET_METADATA_BYTES", len(exact_line) - 1):
+                with self.assertRaisesRegex(ValueError, "limit"):
+                    vl.resolve_dataset_language(big_dir)
+
+            # Oversized training_meta.json falls back cleanly; exact limit loads.
+            exact_meta = json.dumps({"language": "japanese"}).encode("utf-8")
+            big_adapter = root / "big_adapter"
+            big_adapter.mkdir()
+            (big_adapter / "training_meta.json").write_bytes(exact_meta)
+            with patch.object(vl, "MAX_TRAINING_META_BYTES", len(exact_meta)):
+                self.assertEqual("japanese", vl.resolve_adapter_language(big_adapter).training_language)
+            with patch.object(vl, "MAX_TRAINING_META_BYTES", len(exact_meta) - 1):
+                voice = vl.resolve_adapter_language(big_adapter, {"language": "german"})
+                self.assertEqual(("german", "german", "trained"),
+                                 (voice.dataset_language, voice.training_language, voice.source))
+
+    def test_zip_symlink_member_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "symlink_member.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                info = zipfile.ZipInfo("metadata.jsonl")
+                info.external_attr = (0o120777 << 16)
+                zf.writestr(info, "/etc/passwd")
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                vl.resolve_dataset_language(archive)
+
+    def test_invalid_utf8_and_utf8_bom_handling(self):
+        german = "Am frühen Morgen war der ruhige Hafen noch im grauen Nebel und wir gingen los."
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Invalid UTF-8 metadata.jsonl raises ValueError cleanly.
+            bad_utf8 = root / "bad_utf8.zip"
+            with zipfile.ZipFile(bad_utf8, "w") as zf:
+                zf.writestr("metadata.jsonl", b"\xff\xfe\x80\n")
+            with self.assertRaises(ValueError) as ctx:
+                vl.resolve_dataset_language(bad_utf8)
+            self.assertIs(type(ctx.exception), ValueError)
+
+            # Invalid UTF-8 merge_manifest.json degrades cleanly to non-merged.
+            bad_mm = root / "bad_mm.zip"
+            with zipfile.ZipFile(bad_mm, "w") as zf:
+                zf.writestr("metadata.jsonl", json.dumps({"text": german, "language": "de"}) + "\n")
+                zf.writestr("merge_manifest.json", b"\xff\xfe\x80")
+            res = vl.resolve_dataset_language(bad_mm)
+            self.assertEqual(("recorded", "german"), (res.source, res.training_language))
+
+            # Invalid UTF-8 training_meta.json degrades cleanly to fallback / English.
+            bad_adapter = root / "bad_adapter"
+            bad_adapter.mkdir()
+            (bad_adapter / "training_meta.json").write_bytes(b"\xff\xfe\x80")
+            self.assertEqual("english", vl.resolve_adapter_language(bad_adapter).training_language)
+
+            # Valid UTF-8 BOM metadata.jsonl, merge_manifest.json, and training_meta.json all load cleanly.
+            bom_zip = root / "bom.zip"
+            with zipfile.ZipFile(bom_zip, "w") as zf:
+                zf.writestr(
+                    "metadata.jsonl",
+                    b"\xef\xbb\xbf" + (json.dumps({"audio_filepath": "train/a.wav", "text": german, "language": "de"}) + "\n").encode("utf-8"),
+                )
+                zf.writestr(
+                    "merge_manifest.json",
+                    b"\xef\xbb\xbf" + json.dumps({
+                        "sources": [{"path": "reader/vol1.zip"}],
+                        "provenance": [{"output_audio": "train/a.wav", "source_zip": "reader/vol1.zip"}],
+                    }).encode("utf-8"),
+                )
+            bom_res = vl.resolve_dataset_language(bom_zip)
+            self.assertEqual(("recorded", "german"), (bom_res.source, bom_res.training_language))
+            self.assertEqual(["reader/vol1.zip"], vl.get_merged_source_labels(bom_zip))
+
+            bom_adapter = root / "bom_adapter"
+            bom_adapter.mkdir()
+            (bom_adapter / "training_meta.json").write_bytes(
+                b"\xef\xbb\xbf" + json.dumps({"language": "japanese"}).encode("utf-8")
+            )
+            self.assertEqual("japanese", vl.resolve_adapter_language(bom_adapter).training_language)
+
+    def test_symlinked_datasets_metadata_and_adapters_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside_meta = root / "outside_metadata.jsonl"
+            outside_meta.write_text(json.dumps({"text": "OK.", "language": "ja"}) + "\n", encoding="utf-8")
+            outside_zip = _make_zip(root / "outside.zip", [{"audio_filepath": "a.wav", "text": "OK.", "language": "ja"}])
+            outside_dir = root / "outside_dir"
+            outside_dir.mkdir()
+            (outside_dir / "metadata.jsonl").write_text(json.dumps({"text": "OK.", "language": "ja"}) + "\n", encoding="utf-8")
+            outside_adapter = root / "outside_adapter"
+            outside_adapter.mkdir()
+            (outside_adapter / "training_meta.json").write_text(json.dumps({"language": "japanese"}), encoding="utf-8")
+
+            # 1. Symlinked ZIP file is refused.
+            link_zip = root / "link.zip"
+            create_test_symlink_or_skip(link_zip, outside_zip)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                vl.resolve_dataset_language(link_zip)
+
+            # 2. Symlinked dataset directory is refused.
+            link_dir = root / "link_dir"
+            create_test_symlink_or_skip(link_dir, outside_dir, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                vl.resolve_dataset_language(link_dir)
+
+            # 3. Symlinked metadata.jsonl inside a real dataset directory is refused.
+            ds_meta_link = root / "ds_meta_link"
+            ds_meta_link.mkdir()
+            create_test_symlink_or_skip(ds_meta_link / "metadata.jsonl", outside_meta)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                vl.resolve_dataset_language(ds_meta_link)
+
+            # 4. Symlinked train/ subdirectory inside a real dataset directory is refused.
+            ds_train_link = root / "ds_train_link"
+            ds_train_link.mkdir()
+            create_test_symlink_or_skip(ds_train_link / "train", outside_dir, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                vl.resolve_dataset_language(ds_train_link)
+
+            # 5. Symlinked training_meta.json and symlinked adapter_dir are ignored (never read target).
+            adapter_meta_link = root / "adapter_meta_link"
+            adapter_meta_link.mkdir()
+            create_test_symlink_or_skip(adapter_meta_link / "training_meta.json", outside_adapter / "training_meta.json")
+            self.assertEqual("english", vl.resolve_adapter_language(adapter_meta_link).training_language)
+
+            adapter_dir_link = root / "adapter_dir_link"
+            create_test_symlink_or_skip(adapter_dir_link, outside_adapter, target_is_directory=True)
+            self.assertEqual("english", vl.resolve_adapter_language(adapter_dir_link).training_language)
+
+    def test_validate_dataset_language_choices_rejects_non_mapping(self):
+        with self.assertRaises(ValueError):
+            vl.validate_dataset_language_choices(["not", "a", "mapping"])
 
 
 if __name__ == "__main__":

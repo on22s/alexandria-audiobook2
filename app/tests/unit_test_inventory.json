@@ -27639,6 +27639,15 @@
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_property_a_recorded_language_is_trained_tested_and_previewed"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_recorded_language_conflict_is_refused"
     , "tests.test_voicelab_language.VoiceLabLanguageCoreTests.test_transcript_detection_identifies_all_ten_languages_and_refuses_ambiguous"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_deep_nested_json_handled_consistently_without_recursion_error"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_duplicate_provenance_without_output_audio_never_matches_missing_filepath"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_invalid_utf8_and_utf8_bom_handling"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_merged_zip_with_unhashable_and_non_string_paths_does_not_crash"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_oversized_zip_members_and_files_are_rejected"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_property_merged_metadata_never_crashes_on_arbitrary_json_values"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_symlinked_datasets_metadata_and_adapters_are_refused"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_validate_dataset_language_choices_rejects_non_mapping"
+    , "tests.test_voicelab_language.VoiceLabLanguageSafetyTests.test_zip_symlink_member_is_rejected"
   ]
   , "test_voicelab_language_page": [
     "tests.test_voicelab_language_page.VoiceLabLanguagePageTests.test_the_menus_start_without_a_language"
