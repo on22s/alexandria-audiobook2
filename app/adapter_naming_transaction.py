@@ -293,6 +293,7 @@ def _write_naming_journal(journal, journal_path):
     atomic_json_write(
         journal,
         journal_path,
+        newline="\n",
         allow_nonatomic_fallback=False,
         encoder=_StrictJSONEncoder,
     )

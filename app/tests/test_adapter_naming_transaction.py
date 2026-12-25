@@ -744,6 +744,45 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                     [("a1", "a2")],
                 )
 
+            sub_sep = root / "public_sep_root_manifest"
+            sub_sep.mkdir()
+            models_sep, root_mf_sep = self._setup_models(sub_sep, with_aliases=False)
+            sep_mf = sub_sep / "separate_manifest.json"
+            sep_mf.write_bytes(root_mf_sep.read_bytes())
+            if hasattr(os, "mkfifo"):
+                root_mf_sep.unlink()
+                os.mkfifo(root_mf_sep)
+                hung, outcome = _run_without_fifo_hang(
+                    lambda: apply_adapter_naming_locked(
+                        str(models_sep), str(sep_mf),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    ),
+                    root_mf_sep,
+                )
+                self.assertFalse(hung, "apply_adapter_naming_locked hung on FIFO root manifest")
+                self.assertIsInstance(outcome.get("exc"), ValueError)
+                root_mf_sep.unlink()
+            if can_symlink():
+                ext_root = sub_sep / "external_root_manifest.json"
+                ext_root.write_bytes(sep_mf.read_bytes())
+                root_mf_sep.symlink_to(ext_root)
+                with self.assertRaises(ValueError):
+                    apply_adapter_naming_locked(
+                        str(models_sep), str(sep_mf),
+                        [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                        [("a1", "a2")],
+                    )
+                root_mf_sep.unlink()
+            root_mf_sep.write_text(_make_deep_json_text(1500), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                apply_adapter_naming_locked(
+                    str(models_sep), str(sep_mf),
+                    [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                    [("a1", "a2")],
+                )
+            self.assertEqual([], list(models_sep.glob(".naming-*")))
+
     def test_windows_reparse_points_open_flags_errnos_and_fd_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1053,6 +1092,26 @@ class NamingTransactionSafetyTests(unittest.TestCase):
                         [{"old": "a1", "new": "a2"}],
                     )
             self.assertTrue((models_g / "a1").is_dir())
+            self.assertFalse((models_g / NAMING_PUBLICATION_JOURNAL).exists())
+            self.assertEqual([], list(models_g.glob(".naming-*")))
+
+            # _write_naming_journal must pin LF newlines (newline="\n") so Windows default CRLF
+            # expansion cannot push a validated journal past MAX_NAMING_JOURNAL_BYTES during cleanup or rollback.
+            committed_sample = {**collect_sample, "phase": "committed"}
+            committed_len = len(json.dumps(committed_sample, indent=2, ensure_ascii=False).encode("utf-8"))
+            real_atomic_write = naming_tx.atomic_json_write
+            def windows_default_crlf_write(data, target_path, *args, **kwargs):
+                if kwargs.get("newline") is None:
+                    kwargs["newline"] = "\r\n"
+                return real_atomic_write(data, target_path, *args, **kwargs)
+            with patch.object(naming_tx, "MAX_NAMING_JOURNAL_BYTES", committed_len), \
+                 patch.object(naming_tx, "atomic_json_write", side_effect=windows_default_crlf_write):
+                _apply_adapter_changes_locked(
+                    str(models_g), str(manifest_g),
+                    [{"id": "a2", "loss": 0.5}, {"id": "other", "loss": 0.2}],
+                    [{"old": "a1", "new": "a2"}],
+                )
+            self.assertTrue((models_g / "a2").is_dir())
             self.assertFalse((models_g / NAMING_PUBLICATION_JOURNAL).exists())
             self.assertEqual([], list(models_g.glob(".naming-*")))
 
