@@ -665,17 +665,51 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'diagnostic_failures\[1\]\.chunk'):
             tp.validate_three_pass_checkpoint(dup, 4)
 
-        # segment_incomplete without any segment failure is refused.
-        missing_fail = {
+        # Zero and out-of-range failed segment chunk numbers are refused (I02, I03).
+        for bad_chunk in (0, 5):
+            with self.subTest(bad_segment_chunk=bad_chunk):
+                bad_seg = {
+                    'stage': 'segment_incomplete',
+                    'chunks_done': 4,
+                    'segmented': [self._row('First.'), self._row('Second.'),
+                                  self._row('Third.'), self._row('Fourth.')],
+                    'named': [],
+                    'annotated': [],
+                    'diagnostic_failures': [{'pass': 'segment', 'chunk': bad_chunk}],
+                }
+                with self.assertRaisesRegex(ValueError, r'diagnostic_failures\[0\]\.chunk'):
+                    tp.validate_three_pass_checkpoint(bad_seg, 6)
+
+        # Unsorted failed segment chunks still anchor diagnostic_segment_resume on min(failed_chunks) (I21).
+        unsorted_cp = {
             'stage': 'segment_incomplete',
-            'chunks_done': 2,
-            'segmented': [self._row('First.'), self._row('Second.')],
+            'chunks_done': 4,
+            'segment_chunk_counts': [1, 0, 1, 0],
+            'segmented': [self._row('First.'), self._row('Third.')],
             'named': [],
             'annotated': [],
-            'diagnostic_failures': [],
+            'diagnostic_failures': [{'pass': 'segment', 'chunk': 4}, {'pass': 'segment', 'chunk': 2}],
+            'diagnostic_segment_resume': {'chunks_done': 1, 'segmented_entries': 1},
         }
-        with self.assertRaisesRegex(ValueError, 'segment_incomplete without segment diagnostic_failures'):
-            tp.validate_three_pass_checkpoint(missing_fail, 2)
+        tp.validate_three_pass_checkpoint(unsorted_cp, 4)
+        wrong_first = copy.deepcopy(unsorted_cp)
+        wrong_first['diagnostic_segment_resume'] = {'chunks_done': 3, 'segmented_entries': 2}
+        with self.assertRaisesRegex(ValueError, 'diagnostic_segment_resume first failed chunk'):
+            tp.validate_three_pass_checkpoint(wrong_first, 4)
+
+        # segment_incomplete without any segment failure is refused, even if another pass failed (I10).
+        for failures in ([], [{'pass': 'attribute'}]):
+            with self.subTest(segment_incomplete_failures=failures):
+                missing_fail = {
+                    'stage': 'segment_incomplete',
+                    'chunks_done': 2,
+                    'segmented': [self._row('First.'), self._row('Second.')],
+                    'named': [],
+                    'annotated': [],
+                    'diagnostic_failures': failures,
+                }
+                with self.assertRaisesRegex(ValueError, 'segment_incomplete without segment diagnostic_failures'):
+                    tp.validate_three_pass_checkpoint(missing_fail, 2)
 
         # Resolutions must agree with failed segment chunks when segment failures exist.
         for bad_res in (['clean', 'clean', 'clean', 'clean'], ['clean', 'fail', 'fail', 'clean']):
@@ -683,7 +717,7 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'resolutions failed chunks'):
                     tp.validate_three_pass_checkpoint(self._checkpoint_3916(2, resolutions=bad_res), 4)
 
-        # Only segment_failed may carry chunks_done + 1 resolutions, and the tail must be 'fail'.
+        # Only segment_failed may carry chunks_done + 1 resolutions, and the tail must be 'fail' (I14).
         seg_failed = {
             'stage': 'segment_failed',
             'chunks_done': 1,
@@ -701,22 +735,31 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                     tp.validate_three_pass_checkpoint(
                         {**seg_failed, 'stage': non_failed_stage, 'resolutions': ['clean', 'fail']},
                         1 if non_failed_stage == 'done' else 2)
+        with self.assertRaisesRegex(ValueError, 'invalid resolutions'):
+            tp.validate_three_pass_checkpoint(
+                self._checkpoint_3916(2, resolutions=['clean', 'clean', 'fail', 'clean', 'fail']), 5)
 
     def test_attribute_and_instruct_diagnostic_failure_entry_bounds(self):
-        row = self._row('Hello.')
-        named = [{'speaker': 'NARRATOR', 'text': 'Hello.'}]
-        annotated = [{'speaker': 'NARRATOR', 'text': 'Hello.', 'instruct': 'Neutral.'}]
+        # Use length 2 so True (1) and False (0) are in range as ints and only bool rejection refuses them (I06, I09).
+        segmented = [self._row('Hello.'), self._row('World.')]
+        named = [{'speaker': 'NARRATOR', 'text': 'Hello.'}, {'speaker': 'NARRATOR', 'text': 'World.'}]
+        annotated = [
+            {'speaker': 'NARRATOR', 'text': 'Hello.', 'instruct': 'Neutral.'},
+            {'speaker': 'NARRATOR', 'text': 'World.', 'instruct': 'Neutral.'},
+        ]
         base = {
             'stage': 'done', 'chunks_done': 1,
-            'segmented': [row], 'named': named, 'annotated': annotated,
+            'segmented': segmented, 'named': named, 'annotated': annotated,
             'resolutions': ['clean'], 'diagnostic_failures': [],
         }
         tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'attribute'}]}, 1)
         tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'attribute', 'entry': 0}]}, 1)
+        tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'attribute', 'entry': 1}]}, 1)
         tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'instruct'}]}, 1)
         tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'instruct', 'entry': 0}]}, 1)
+        tp.validate_three_pass_checkpoint({**base, 'diagnostic_failures': [{'pass': 'instruct', 'entry': 1}]}, 1)
         for pass_name in ('attribute', 'instruct'):
-            for bad_entry in (-1, 1, True, '0', None):
+            for bad_entry in (-1, 2, True, False, '0', None):
                 with self.subTest(pass_name=pass_name, entry=bad_entry):
                     with self.assertRaisesRegex(ValueError, r'diagnostic_failures\[0\]\.entry'):
                         tp.validate_three_pass_checkpoint(
@@ -724,8 +767,8 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
         # Instruct entry out of range of partial annotated list is refused.
         with self.assertRaisesRegex(ValueError, r'diagnostic_failures\[0\]\.entry'):
             tp.validate_three_pass_checkpoint(
-                {**base, 'stage': 'instruct', 'annotated': [],
-                 'diagnostic_failures': [{'pass': 'instruct', 'entry': 0}]}, 1)
+                {**base, 'stage': 'instruct', 'annotated': [annotated[0]],
+                 'diagnostic_failures': [{'pass': 'instruct', 'entry': 1}]}, 1)
 
     def test_run_three_pass_refuses_cleared_diagnostic_failures_with_zero_count_or_fail_resolution(self):
         source = 'First.\n\nSecond.\n\nThird.\n\nFourth.'
@@ -782,3 +825,147 @@ class DiagnosticSegmentResumeValidationTests(unittest.TestCase):
                               side_effect=lambda c, m, ch, p, **kw: [{'type': 'NARRATOR', 'text': ch}]):
                 resumed = tp.run_three_pass(delivery_client(), 'fixture', source, params, 8, output_path=output)
             self.assertEqual(['First.', 'Second.', 'Third.', 'Fourth.'], [r['text'] for r in resumed])
+
+    def test_explicit_null_segment_chunk_counts_and_legacy_wrong_resume_prefix_refuse(self):
+        # Explicit JSON null is not a legacy absent key.
+        null_counts = self._checkpoint_3916(2, chunk_counts=None)
+        null_counts['segment_chunk_counts'] = None
+        with self.assertRaisesRegex(ValueError, 'invalid segment_chunk_counts'):
+            tp.validate_three_pass_checkpoint(null_counts, 4)
+
+        def split_sentences(chunk):
+            return [{'type': 'NARRATOR', 'text': part.strip()}
+                    for part in re.split(r'(?<=\.)\s+', chunk) if part.strip()]
+
+        def run_legacy_probe(source, chunk_size, fail_index, mutator, *,
+                             context_length=None, expect_ok=False, seg_fn=None):
+            chunks = [r['text'] for r in tp.split_into_chunk_records(source, max_size=chunk_size)]
+            params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
+                                  context_length=context_length)
+            row_builder = seg_fn or split_sentences
+            with tempfile.TemporaryDirectory() as tmp:
+                output = str(Path(tmp) / 'book.json')
+
+                def first_run(client, model, chunk, call_params, **kwargs):
+                    if chunk == chunks[fail_index]:
+                        kwargs['failure_sink'].append({'low_source_token_recall'})
+                        return []
+                    return row_builder(chunk)
+
+                with contextlib.redirect_stdout(io.StringIO()), \
+                     patch.object(tp, 'segment_chunk_adaptively', side_effect=first_run):
+                    tp.run_three_pass(delivery_client(), 'fixture', source, params, chunk_size,
+                                      output_path=output, collect_all_failures=True)
+                cp_path = Path(tp.three_pass_checkpoint_path(output))
+                manifest_path = Path(tp.three_pass_manifest_path(output))
+                saved = json.loads(cp_path.read_text(encoding='utf-8'))
+                mutator(saved)
+                raw = json.dumps(saved)
+                cp_path.write_text(raw, encoding='utf-8')
+                manifest_before = manifest_path.read_text(encoding='utf-8')
+                started = []
+                if expect_ok:
+                    with contextlib.redirect_stdout(io.StringIO()), \
+                         patch.object(tp, 'segment_chunk_adaptively',
+                                      side_effect=lambda c, m, ch, p, **kw: row_builder(ch)):
+                        resumed = tp.run_three_pass(
+                            delivery_client(), 'fixture', source, params, chunk_size,
+                            output_path=output, collect_all_failures=True,
+                            on_run_start=lambda state, _plan: started.append(state))
+                    self.assertEqual(['recovered'], started)
+                    return resumed, chunks
+                with patch.object(tp, 'segment_chunk_adaptively') as segment:
+                    with self.assertRaisesRegex(RuntimeError, 'Invalid three-pass checkpoint'):
+                        tp.run_three_pass(
+                            delivery_client(), 'fixture', source, params, chunk_size,
+                            output_path=output, collect_all_failures=True,
+                            on_run_start=lambda state, _plan: started.append(state))
+                    segment.assert_not_called()
+                self.assertEqual([], started)
+                self.assertEqual(raw, cp_path.read_text(encoding='utf-8'))
+                self.assertEqual(manifest_before, manifest_path.read_text(encoding='utf-8'))
+                return None, chunks
+
+        # Legacy 4-chunk [2, 3, 0, 2] without segment_chunk_counts (context_length=None and 4096):
+        # 5 accepts; 4 (drops Two c.) and 6 (doubles Four a.) refuse before on_run_start and inference.
+        source_multi = 'One a. One b.\n\nTwo a. Two b. Two c.\n\nThree a.\n\nFour a. Four b.'
+        for ctx_len in (None, 4096):
+            for resume_entries in (5, 4, 6):
+                def mutate_multi(saved, entries=resume_entries):
+                    saved.pop('segment_chunk_counts', None)
+                    saved['diagnostic_segment_resume']['segmented_entries'] = entries
+
+                with self.subTest(case='legacy_multi_row', context_length=ctx_len, segmented_entries=resume_entries):
+                    resumed, chunks_multi = run_legacy_probe(
+                        source_multi, 22, 2, mutate_multi,
+                        context_length=ctx_len, expect_ok=(resume_entries == 5))
+                    if resume_entries == 5:
+                        expected = [row['text'] for chunk in chunks_multi for row in split_sentences(chunk)]
+                        self.assertEqual(expected, [row['text'] for row in resumed])
+
+        # Legacy 5-chunk [2, 1, 0, 1, 1] dropping Two a. (segmented_entries=2 vs true 3) refuses.
+        source_five = 'One a. One b.\n\nTwo a.\n\nThree a.\n\nFour a.\n\nFive a.'
+        run_legacy_probe(
+            source_five, 16, 2,
+            lambda saved: (saved.pop('segment_chunk_counts', None),
+                           saved['diagnostic_segment_resume'].update(segmented_entries=2)),
+            expect_ok=False)
+
+        # Legacy 4-chunk [1, 1, 0, 2] doubling Four a. (segmented_entries=3 vs true 2) refuses.
+        source_tail2 = 'First one.\n\nSecond one.\n\nThird one.\n\nFour a. Four b.'
+        run_legacy_probe(
+            source_tail2, 18, 2,
+            lambda saved: (saved.pop('segment_chunk_counts', None),
+                           saved['diagnostic_segment_resume'].update(segmented_entries=3)),
+            expect_ok=False)
+
+        # Legacy checkpoint with counts and resolutions stripped and widened diagnostic_failures [3, 4]
+        # would otherwise pass bounds at segmented_entries=3 and double Fourth.
+        source4 = 'First.\n\nSecond.\n\nThird.\n\nFourth.'
+        run_legacy_probe(
+            source4, 8, 2,
+            lambda saved: (saved.pop('segment_chunk_counts', None),
+                           saved.pop('resolutions', None),
+                           saved['diagnostic_failures'].append({'pass': 'segment', 'chunk': 4}),
+                           saved['diagnostic_segment_resume'].update(segmented_entries=3)),
+            expect_ok=False,
+            seg_fn=lambda ch: [{'type': 'NARRATOR', 'text': ch}])
+
+        # Legacy gate-accepted (non-exact) prefix resumes when resolutions is absent (is_missing_resolutions),
+        # but refuses when resolutions was emptied to [].
+        gate_para_a = (
+            'The lantern hung over the stone quay while the quiet harbor keeper checked every rope, '
+            'crate, barrel, and iron latch along the dark timber pier before midnight fell.'
+        )
+        gate_para_b = (
+            'Farther down the wet cobbles, a patient watchman counted the moored skiffs, folded his '
+            'heavy wool coat, and listened to the steady tide beneath the bridge.'
+        )
+        gate_para_c = 'Dawn broke softly over the eastern ridge.'
+        gate_source = '\n\n'.join((gate_para_a, gate_para_b, gate_para_c))
+
+        def gate_rows(chunk):
+            return [{'type': 'NARRATOR', 'text': chunk.replace(',', '', 1)}]
+
+        resumed, gate_chunks = run_legacy_probe(
+            gate_source, 170, 1,
+            lambda saved: (saved.pop('segment_chunk_counts', None), saved.pop('resolutions', None)),
+            expect_ok=True, seg_fn=gate_rows)
+        self.assertEqual(3, len(gate_chunks))
+        self.assertEqual(3, len(resumed))
+
+        run_legacy_probe(
+            gate_source, 170, 1,
+            lambda saved: (saved.pop('segment_chunk_counts', None), saved.update(resolutions=[])),
+            expect_ok=False, seg_fn=gate_rows)
+
+        # Counted checkpoint whose prefix chunk was accepted as a near_miss still resumes cleanly
+        # without being rejected by the legacy uncounted prefix gate check.
+        def near_miss_rows(chunk):
+            return [{'type': 'NARRATOR', 'text': ' '.join(chunk.split()[:4]) + '.'}]
+
+        resumed_counted, _ = run_legacy_probe(
+            gate_source, 170, 1,
+            lambda saved: saved['resolutions'].__setitem__(0, 'near_miss'),
+            expect_ok=True, seg_fn=near_miss_rows)
+        self.assertEqual(3, len(resumed_counted))

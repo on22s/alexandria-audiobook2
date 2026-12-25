@@ -4879,8 +4879,9 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
                 "resolutions failed chunks")
     if len(resolutions) > data["chunks_done"]:
         require(resolutions[-1] == "fail", "resolutions failed tail")
+    has_segment_chunk_counts = "segment_chunk_counts" in data
     segment_chunk_counts = data.get("segment_chunk_counts")
-    if segment_chunk_counts is not None:
+    if has_segment_chunk_counts:
         require(isinstance(segment_chunk_counts, list)
                 and len(segment_chunk_counts) == data["chunks_done"]
                 and all(is_cursor(value) for value in segment_chunk_counts)
@@ -5353,14 +5354,42 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     context_windows=context_windows)
             except ValueError as error:
                 raise RuntimeError(str(error)) from error
-        if state is not None and not any(
-                failure.get("pass") == "segment" for failure in state.get("diagnostic_failures", [])):
-            counts = state.get("segment_chunk_counts")
-            if ((isinstance(counts, list) and any(count == 0 for count in counts))
-                    or "fail" in state.get("resolutions", [])[:state["chunks_done"]]):
-                raise RuntimeError(
-                    "Invalid three-pass checkpoint: saved chunk counts or resolutions record a failed "
-                    "segment chunk without diagnostic_failures; saved progress was preserved.")
+        if state is not None:
+            has_segment_failure = any(
+                failure.get("pass") == "segment" for failure in state.get("diagnostic_failures", []))
+            if not has_segment_failure:
+                counts = state.get("segment_chunk_counts")
+                if ((isinstance(counts, list) and any(count == 0 for count in counts))
+                        or "fail" in state.get("resolutions", [])[:state["chunks_done"]]):
+                    raise RuntimeError(
+                        "Invalid three-pass checkpoint: saved chunk counts or resolutions record a failed "
+                        "segment chunk without diagnostic_failures; saved progress was preserved.")
+            else:
+                resume = state.get("diagnostic_segment_resume")
+                if (resume is not None and "segment_chunk_counts" not in state
+                        and resume["chunks_done"] > 0):
+                    resume_chunks = resume["chunks_done"]
+                    resume_entries = resume["segmented_entries"]
+                    controls = vars(params)
+                    quote_resolutions = get_step1_quote_resolutions(chunks, controls, resume_chunks)
+                    saved_resolutions = state.get("resolutions")
+                    effective_resolutions = (
+                        get_missing_resolutions(quote_resolutions)
+                        if is_missing_resolutions(state)
+                        else saved_resolutions[:resume_chunks]
+                        if isinstance(saved_resolutions, list) else saved_resolutions)
+                    if not is_completed_prefix_matching(
+                            state["segmented"][:resume_entries], chunks, resume_chunks,
+                            auto_quote_roles=get_segment_auto_quote_policy(controls),
+                            bracket_roles=controls.get("bracket_roles"),
+                            model_system=is_model_system_allowed(controls),
+                            segment_controls=controls,
+                            quote_resolutions=quote_resolutions,
+                            resolutions=effective_resolutions,
+                            segment_chunk_counts=None):
+                        raise RuntimeError(
+                            "Invalid three-pass checkpoint: saved diagnostic_segment_resume "
+                            "prefix does not match completed source chunks; saved progress was preserved.")
     if on_run_start is not None:
         # The checkpoint and cut plan this run actually uses (#2729). Failures
         # an earlier attempt left in the checkpoint are retried, below.
