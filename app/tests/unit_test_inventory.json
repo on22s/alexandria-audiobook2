@@ -17377,6 +17377,12 @@
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_same_text_twice_gives_same_result"
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_uses_shared_hypothesis_profile"
   ]
+  , "test_property_voice_suggestion_apply": [
+    "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_any_non_bool_value_for_bool_fields_fails_request_validation"
+    , "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_any_non_string_value_for_string_fields_fails_request_validation"
+    , "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_property_tests_use_shared_profile"
+    , "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_valid_typed_fields_with_extra_ui_keys_round_trip_without_mutation"
+  ]
   , "test_property_voice_workflow": [
     "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_a_failed_preview_names_each_spelling_without_a_voice"
     , "tests.test_property_voice_workflow.VoiceWorkflowPropertyTests.test_a_new_card_goes_on_with_the_details_of_another_spelling"
@@ -27894,6 +27900,20 @@
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_cuda_device_index_reaches_mem_get_info_and_name"
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_out_of_range_index_reports_clear_blocker"
     , "tests.test_voicelab_vram_preflight_2103_2108.VoiceLabVramPreflight2103And2108Tests.test_2108_probe_and_identity_are_device_specific"
+  ]
+  , "test_voices_apply_and_personas": [
+    "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_409_from_schedule_leaves_cancel_engine_and_manual_flag_untouched"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_accepted_request_clears_cancel_unloads_engine_and_runs_command"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_concurrent_requests_admit_one_and_loser_cannot_clear_winners_cancel"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_post_claim_exception_releases_pending_claim_and_preserves_manual_flag"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_409_when_local_tts_engine_is_busy_leaves_cancel_and_engine_untouched"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_race_between_unlocked_check_and_claim_does_not_mutate_active_persona_cancel_or_engine"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_bulk_apply_rejects_second_malformed_entry_with_422_before_any_write"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_bool_flag_fields_return_422_on_single_and_bulk_apply"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_dict_suggestion_containers_return_422"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_string_fields_return_422_on_single_and_bulk_apply"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_priority_parity_allows_int_and_keeps_nan_400_refusal"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_valid_ui_payload_optional_nulls_and_empty_dict_preserve_parity"
   ]
   , "test_voices_page_cards_fixes": [
     "tests.test_voices_page_cards_fixes.BuiltinAdapterGenderTests.test_non_binary_unknown_or_missing_gender_builtin_adapters_survive_unedited_save"
