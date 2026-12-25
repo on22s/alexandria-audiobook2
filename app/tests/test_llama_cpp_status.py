@@ -310,19 +310,31 @@ class LlamaCppStatusTests(unittest.TestCase):
             "http://[::1/v1",
             "http://user:pass@127.0.0.1:8080/v1",
             "http://127.0.0.1\\@evil.invalid/v1",
+            "http://127.0.0.1\\evil.invalid/v1",
+            "http://127.0.0.1%0d%0a:8080/v1",
+            "http://127.0.0.1%20:8080/v1",
+            "http://127.0.0.1%3a0/v1",
+            "http://127.0.0.1%3a8080/v1",
+            "http://127.0.0.1%40evil.invalid:8080/v1",
+            "http://127.0.0.1%5cevil.invalid:8080/v1",
             "http://127.0.0.1:8080\r\n/v1",
             "http://127.0.0.1:8080/v1\nX-Injected: 1",
             "http://127.0.0.1:8080\t/v1",
             "http://127.0.0.1:8080/\x00v1",
+            "http://127.0.0.1:8080/\x07v1",
             "http://127.0.0.1:8080/\x7fv1",
+            "http://127.0.0.1:8080/\x9fv1",
+            "http://127.0.0.1:8080/v1\u00a0",
             "http://bad host:8080/v1",
             " http://127.0.0.1:8080/v1",
             "http://127.0.0.1:8080/v1 ",
         )
-        with patch.object(ls, "open_no_redirect") as opener:
+        with (patch.object(ls, "open_no_redirect") as opener,
+              patch("llm_provider.resolve_authorization_value",
+                    side_effect=AssertionError("must not resolve credentials for invalid URL"))):
             for bad_url in invalid_urls:
                 with self.subTest(bad_url=bad_url):
-                    self.assertIsNone(ls.get_llama_cpp_status(bad_url, "qwen3-14b"))
+                    self.assertIsNone(ls.get_llama_cpp_status(bad_url, "qwen3-14b", api_key="env:UNSET"))
         opener.assert_not_called()
         self.assertEqual({}, ls._props_miss)
 

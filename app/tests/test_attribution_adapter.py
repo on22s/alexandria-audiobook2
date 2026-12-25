@@ -314,11 +314,21 @@ class AdapterTransportTest(unittest.TestCase):
             'http://[::1/v1',
             'http://user:pass@127.0.0.1:8080/v1',
             'http://127.0.0.1\\@evil.invalid/v1',
+            'http://127.0.0.1\\evil.invalid/v1',
+            'http://127.0.0.1%0d%0a:8080/v1',
+            'http://127.0.0.1%20:8080/v1',
+            'http://127.0.0.1%3a0/v1',
+            'http://127.0.0.1%3a8080/v1',
+            'http://127.0.0.1%40evil.invalid:8080/v1',
+            'http://127.0.0.1%5cevil.invalid:8080/v1',
             'http://127.0.0.1:8080\r\n/v1',
             'http://127.0.0.1:8080/v1\nX-Injected: 1',
             'http://127.0.0.1:8080\t/v1',
             'http://127.0.0.1:8080/\x00v1',
+            'http://127.0.0.1:8080/\x07v1',
             'http://127.0.0.1:8080/\x7fv1',
+            'http://127.0.0.1:8080/\x9fv1',
+            'http://127.0.0.1:8080/v1\u00a0',
             'http://bad host:8080/v1',
             ' http://127.0.0.1:8080/v1',
             'http://127.0.0.1:8080/v1 ',
@@ -328,6 +338,8 @@ class AdapterTransportTest(unittest.TestCase):
                 with self.subTest(bad_url=bad_url):
                     self.assertIsNone(served_adapters(bad_url))
         build_opener.assert_not_called()
+        self.assertIsNone(served_adapters('http://127.0.0.1%0d%0a:8080/v1'))
+        self.assertFalse(check_adapter(CFG, 'http://127.0.0.1%0d%0a:8080/v1')[0])
 
     def test_strips_trailing_v1_only_on_path_and_normalizes_uppercase_scheme(self):
         import io, json
@@ -390,10 +402,29 @@ class AdapterTransportTest(unittest.TestCase):
                 'http://127.0.0.1:8080/lora\t',
                 'http://bad host/lora-adapters',
             )
+            unsafe_targets = unsafe_targets + (
+                'http://127.0.0.1%0d%0a:8080/lora-adapters',
+                'http://127.0.0.1%3a8080/lora-adapters',
+            )
             for target in unsafe_targets:
                 with self.subTest(direct_target=target):
                     self.assertIsNone(handler.redirect_request(req, None, 302, 'Found', {}, target))
                     self.assertIsNone(handler.redirect_request(auth_req, None, 302, 'Found', {}, target))
+            invalid_source_req = urllib.request.Request(
+                'file:///tmp/lora-adapters',
+                headers={'Authorization': 'Bearer fixture-key'},
+            )
+            self.assertIsNone(handler.redirect_request(
+                invalid_source_req, None, 302, 'Found', {}, 'http://127.0.0.1:8080/alt'))
+            https_req = urllib.request.Request(
+                'https://example.com/lora-adapters',
+                headers={'Authorization': 'Bearer fixture-key'},
+            )
+            same_https = handler.redirect_request(
+                https_req, None, 302, 'Found', {}, 'https://EXAMPLE.COM:443/alt?q=1')
+            self.assertIsNotNone(same_https)
+            self.assertEqual('https://EXAMPLE.COM:443/alt?q=1', same_https.full_url)
+            self.assertEqual('Bearer fixture-key', same_https.get_header('Authorization'))
 
             for location in (
                 file_target,
@@ -402,6 +433,7 @@ class AdapterTransportTest(unittest.TestCase):
                 'http:///lora-adapters',
                 'http://127.0.0.1:0/lora-adapters',
                 'http://127.0.0.1:99999/lora-adapters',
+                'http://127.0.0.1%0d%0a:8080/lora-adapters',
             ):
                 with self.subTest(http_redirect=location):
                     source, _ = self.start_server(b'', redirect=location)

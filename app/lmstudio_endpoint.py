@@ -21,7 +21,8 @@ def parse_http_probe_url(url):
         scheme = parsed.scheme.lower()
         if scheme not in ('http', 'https'):
             return None
-        if not parsed.hostname or '\\' in parsed.netloc or '@' in parsed.netloc:
+        if (not parsed.hostname or '\\' in parsed.netloc
+                or '@' in parsed.netloc or '%' in parsed.netloc):
             return None
         port = parsed.port
     except ValueError:
