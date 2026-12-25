@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from bracket_html import _parse_tag, get_html_lines, get_html_tag, is_damaged_html_tag
+from bracket_html import _TagParser, _parse_tag, get_html_lines, get_html_tag, is_damaged_html_tag
 from bracket_roles import _get_whole_bracket_shape, get_bracket_paragraphs
 from pass_quality import iter_chunk_quote_analyses
 
@@ -311,8 +311,28 @@ class OversizedNumericCharrefTests(unittest.TestCase):
 
         with patch.object(html.parser, "unescape", side_effect=recording_unescape):
             self.assertEqual(("a", {"href": "\ufffd"}), get_html_tag('<a href="&#x' + "f" * 5000 + ';">'))
-        self.assertTrue(seen_unescape_args)
+            self.assertEqual(("a", {"href": "\ufffd"}), get_html_tag('<a href="&#X' + "F" * 5000 + ';">'))
+            self.assertEqual(
+                ("a", {"href": ""}),
+                get_html_tag('<a href="&#X' + "0" * 5000 + '10FFFF;">'),
+            )
+        self.assertEqual(3, len(seen_unescape_args))
         self.assertTrue(all(len(arg) < 32 for arg in seen_unescape_args), seen_unescape_args)
+
+        # Clamped parse_starttag works when the tag starts at i > 0 and restores rawdata on error.
+        offset_raw = f'a <a href="{dec_5000}" title="&#{"0" * 5000}128;">suffix'
+        offset_parser = _TagParser()
+        offset_parser.rawdata = offset_raw
+        self.assertEqual(offset_raw.index(">") + 1, offset_parser.parse_starttag(2))
+        self.assertEqual(offset_raw, offset_parser.rawdata)
+        self.assertEqual(("a", {"href": "\ufffd", "title": "\u20ac"}), offset_parser.tag)
+
+        raising_parser = _TagParser()
+        raising_parser.rawdata = offset_raw
+        with patch.object(raising_parser, "handle_starttag", side_effect=RuntimeError("boom")):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                raising_parser.parse_starttag(2)
+        self.assertEqual(offset_raw, raising_parser.rawdata)
 
     def test_guard_holds_even_at_minimum_int_max_str_digits(self):
         if not hasattr(sys, "set_int_max_str_digits"):
