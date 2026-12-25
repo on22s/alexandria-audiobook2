@@ -31,8 +31,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 APP_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_TIMEOUT = 25
-STARTUP_TIMEOUT = 30.0
+# Both waits end when the worker is done or ready. A run took over 25 s at a load
+# of 52, and a start took 17 s on a third of a processor core (#3969).
+DEFAULT_TIMEOUT = 180.0
+STARTUP_TIMEOUT = 120.0
 
 
 def _legacy_factory(fixtures, payloads, fail=(), calls=None, failover_used=False):

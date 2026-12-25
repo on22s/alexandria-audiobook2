@@ -24,6 +24,7 @@ import routers.voices as voices_router
 from book_state_transaction import apply_book_input_selection
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED
 from script_selection_binding import capture_generation_selection
+from tests.test_support import HANG_SECONDS
 from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
 from tts import TTSEngine, UnsupportedVoiceBackendError
 
@@ -327,7 +328,7 @@ class Bug1CompletedOtherSelectionCheckpointTests(unittest.TestCase):
             self.assertNotIn(RECOVERY_CAST_INVALIDATED, updated_state)
 
     def _start_and_wait(self, root, uploads, script_path, book_b, *,
-                        start_over, run_background=True, wait_timeout=5.0):
+                        start_over, run_background=True, wait_timeout=HANG_SECONDS):
         started_event = threading.Event()
 
         def fake_run_process(*_args, **_kwargs):

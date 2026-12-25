@@ -7,6 +7,7 @@ import threading
 import unittest
 
 from character_roster_import import get_roster_import_reconciliation
+from tests.test_support import HANG_SECONDS
 
 
 class CharacterRosterUiTests(unittest.TestCase):
@@ -41,7 +42,7 @@ class CharacterRosterUiTests(unittest.TestCase):
                         result = subprocess.run(
                             ['node', str(Path(__file__).with_name('character_roster_ui_fixture.js')),
                              str(root), action, reconcile_url],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=HANG_SECONDS)
                         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                         self.assertTrue(json.loads(result.stdout)['passed'])
             finally:

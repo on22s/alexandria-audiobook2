@@ -1,5 +1,5 @@
 """Execute measurement chains with isolated CPU generator and audio fixtures."""
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import HANG_SECONDS, get_isolated_git_environment
 import json
 import os
 from pathlib import Path
@@ -85,7 +85,7 @@ elif name=='measure_pauses.py':
                        check=True, capture_output=True, env=get_isolated_git_environment())
         result = subprocess.run(['bash', str(self.root / 'run_chains' / name)],
                                 cwd=self.root, env=self.env, capture_output=True,
-                                text=True, timeout=20)
+                                text=True, timeout=HANG_SECONDS)
         self.assertEqual(expected_status, result.returncode, result.stdout + result.stderr)
         return result
 

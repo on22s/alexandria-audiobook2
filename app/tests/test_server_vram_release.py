@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from tests.test_owned_server_cleanup import cleanup_fixture
 from tests.test_gpu_lock_owner import run_owned_cpu_chain
-from tests.test_support import requires_linux_queue_tools
+from tests.test_support import HANG_SECONDS, requires_linux_queue_tools
 
 ROOT=Path(__file__).resolve().parents[2]
 CHAIN='qwen_local_rightsclean_budget_20260917.sh'
@@ -68,7 +68,7 @@ class ServerVramReleaseTests(unittest.TestCase):
             with self.subTest(policy=policy,ignored=ignored,worker_rc=worker_rc),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);script,env=self.fixture(root,policy,ignored,worker_rc)
                 try:
-                    result=run_owned_cpu_chain(['bash',str(script)],root,env=env,capture_output=True,text=True,timeout=8)
+                    result=run_owned_cpu_chain(['bash',str(script)],root,env=env,capture_output=True,text=True,timeout=HANG_SECONDS)
                     self.assertEqual(expected,result.returncode,result.stdout+result.stderr)
                     pid=int((root/'server.pid').read_text())
                     self.assertFalse(Path('/proc',str(pid)).exists(),'child not reaped before campaign exit')
@@ -83,7 +83,7 @@ class ServerVramReleaseTests(unittest.TestCase):
                         self.assertIn('VRAM release unknown',output);self.assertNotIn('VRAM reclaimed',output)
                     else:
                         self.assertIn('VRAM still occupied',output);self.assertNotIn('VRAM reclaimed',output)
-                    if ignored:self.assertIn('escalating',output)
+                    if ignored:self.assertIn('escalating after 1s',output)
                     else:self.assertTrue((root/'term_seen').exists())
                     if worker_rc:self.assertIn('FAILED: 4 of 4 stages',output)
                     self.assertEqual(b'CPU model not loaded',(root/'model.gguf').read_bytes())

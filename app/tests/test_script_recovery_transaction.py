@@ -19,7 +19,7 @@ from generation_checkpoint_deltas import GenerationCheckpointDeltas
 from generation_checkpoint_shards import get_generation_checkpoint_artifacts
 from routers import script
 from tests.test_script_recovery import _write_first_chunk_failed_run, _write_run_receipt, SOURCE
-from tests.test_support import capture_script_worker_starts, intercept_book_publications
+from tests.test_support import HANG_SECONDS, capture_script_worker_starts, intercept_book_publications
 from pass_quality import split_outer_quote_regions
 
 
@@ -417,11 +417,11 @@ print(json.dumps(asyncio.run(script.generate_script_recovery())))
         for boundary,point in [('publish',n) for n in (1,2)]+[('journal',1),('journal',2)]:
             with self.subTest(boundary=boundary,point=point),self.fixture() as (root,path):
                 before=self.pair(path)
-                result=subprocess.run([sys.executable,'-c',worker,str(root),path,boundary,str(point)],capture_output=True,text=True,timeout=15)
+                result=subprocess.run([sys.executable,'-c',worker,str(root),path,boundary,str(point)],capture_output=True,text=True,timeout=HANG_SECONDS)
 
                 self.assertEqual(77,result.returncode,result.stderr)
                 for repeat in range(2):
-                    result=subprocess.run([sys.executable,'-c',recovery,str(root),path],capture_output=True,text=True,timeout=15)
+                    result=subprocess.run([sys.executable,'-c',recovery,str(root),path],capture_output=True,text=True,timeout=HANG_SECONDS)
                     self.assertEqual(0,result.returncode,result.stderr)
                 if boundary=='journal' and point==2:
                     checkpoint=json.loads(Path(script.three_pass_checkpoint_path(path)).read_text())
