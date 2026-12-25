@@ -75,8 +75,8 @@ else
         --arm space=respelling_space_allrows \
         --arm dot=respelling_dot_allrows \
         --arm hyphen_wide=respelling_hyphen_allrows \
-        --out "$runtime/experiments/respelling_pauses_allrows_4arm.json"
-    stage_commit_artifacts pauses_four_arms "$REPO" "$runtime/experiments/respelling_pauses_allrows_4arm.json"
+        --out "$runtime/local_only/experiments/respelling_pauses_allrows_4arm.json"
+    # The rows name words from private books, so they stay on this machine.
 
     run_stage selectivity_all 30m -- \
         "$python" -u "$REPO/app/experiments/respelling_selectivity.py" \

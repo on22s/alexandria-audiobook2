@@ -103,9 +103,9 @@ SUNG_HINT = "Sung rather than spoken."
 SET_APART_HINT = "Set apart from the surrounding narration - a distinct voice."
 
 # Angle brackets wrap a span that is delivered differently: a precognition
-# vision in seriesa16 ("<I saw the figure of a person.>"), a public
-# announcement elsewhere in the library ("<Today's temperature stands at
-# -7C...>"). The brackets themselves are never spoken. Requires real content
+# vision in seriesa16 ("<I heard the bell of a ship.>"), a public
+# announcement elsewhere in the library ("<The north gate closes at
+# nine...>"). The brackets themselves are never spoken. Requires real content
 # between them so a stray comparison or an emoticon is not mistaken for a span.
 _BRACKETED_SPAN = re.compile(r"<([^<>]{4,300})>")
 

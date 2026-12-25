@@ -71,6 +71,6 @@ class VerdictShapeTest(unittest.TestCase):
     def test_the_real_ordering_that_motivated_the_seconds_exclusion(self):
         """f0 separates these speakers; clip length barely does."""
         f0 = {"NARRATOR": [130.0, 132.0, 129.0],
-              "SUBARU": [264.0, 266.0, 263.0]}
-        seconds = {"NARRATOR": [6.4, 2.0, 11.0], "SUBARU": [4.9, 1.5, 9.5]}
+              "VUNARO": [264.0, 266.0, 263.0]}
+        seconds = {"NARRATOR": [6.4, 2.0, 11.0], "VUNARO": [4.9, 1.5, 9.5]}
         self.assertGreater(f_ratio(f0), f_ratio(seconds) * 10)

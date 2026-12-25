@@ -13,13 +13,13 @@ class RejectUnattestedSpeakerTest(unittest.TestCase):
     """The roster gate filters what goes IN; nothing filtered what came OUT.
     The model invented FUTURE_ME - the protagonist's future self, which the
     book never names - and shipped it on 250 entries, 13% of one book. WEARING,
-    MAILMAN, ARUMANFI and SWORD_GOD_GARU_FARION came through the same hole:
+    MAILMAN, ARUVENDA and SWORD_GOD_VELU_MANTEL came through the same hole:
     279 entries, 14.6% of the book, attributed to names not in the text."""
 
     # Long enough to clear MIN_SOURCE_FOR_ATTESTATION: the gate deliberately
     # stands down on fragments, where a real name may appear only once.
-    SOURCE = (("Roxy smiled at Rudi. Roxy and Eris spoke, and Eris laughed. "
-               "Rudi looked at Roxy again. ") * 90
+    SOURCE = (("Vela smiled at Zavi. Vela and Teva spoke, and Teva laughed. "
+               "Zavi looked at Vela again. ") * 90
               + "I remembered what my future me had written. " * 4)
 
     def _report(self, speaker):
@@ -35,7 +35,7 @@ class RejectUnattestedSpeakerTest(unittest.TestCase):
                             for f in report["findings"]))
 
     def test_real_character_passes(self):
-        self.assertTrue(self._report("ROXY")["passed"], self._report("ROXY"))
+        self.assertTrue(self._report("VELA")["passed"], self._report("VELA"))
 
     def test_common_word_is_rejected(self):
         # "wearing"-class inventions: a word from the prose, not a name.
@@ -55,11 +55,11 @@ class RejectUnattestedSpeakerTest(unittest.TestCase):
 
 
 class HonorificSuffixTest(unittest.TestCase):
-    """Translated works name characters "Bri-chan", "Zodiac-kun", "Ako-san".
+    """Translated works name characters "Kel-chan", "Zeldin-kun", "Ako-san".
 
-    str.title() capitalises after every non-letter, so "BRI-CHAN".title() is
-    "Bri-Chan" and never matched the book's "Bri-chan". That rejected three real
-    seriesb03 characters as inventions - Bri-chan alone is named 55 times - and
+    str.title() capitalises after every non-letter, so "KEL-CHAN".title() is
+    "Kel-Chan" and never matched the book's "Kel-chan". That rejected three real
+    seriesb03 characters as inventions - Kel-chan alone is named 55 times - and
     would reject every honorific-suffixed name in any translated book.
     """
 
@@ -69,7 +69,7 @@ class HonorificSuffixTest(unittest.TestCase):
 
     def test_punctuation_ending_names_pass_both_shared_attestation_callers(self):
         from three_pass_generate import build_roster
-        for name in ("J.R.R.", "Prince?", "Bri-chan"):
+        for name in ("J.R.R.", "Prince?", "Kel-chan"):
             with self.subTest(name=name):
                 source = self._book(*(f"{name} spoke at the door." for _ in range(3)))
                 label = name.upper()
@@ -89,16 +89,16 @@ class HonorificSuffixTest(unittest.TestCase):
                 self.assertFalse(is_attested_name(label, self._book(text, text, text)))
 
     def test_a_hyphenated_honorific_name_is_attested(self):
-        source = self._book("Bri-chan drew his sword.", "Bri-chan laughed again.")
-        self.assertTrue(is_attested_name("BRI-CHAN", source))
+        source = self._book("Kel-chan drew his sword.", "Kel-chan laughed again.")
+        self.assertTrue(is_attested_name("KEL-CHAN", source))
 
     def test_a_misspelling_of_a_real_name_is_still_rejected(self):
-        # BARABARA-SENSEI (doubled 'ba') is not BARBARA-SENSEI, and shipped 18
-        # times on seriesb03.
-        source = self._book("Barbara-sensei drew her sword.",
-                            "Barbara-sensei laughed again.")
-        self.assertTrue(is_attested_name("BARBARA-SENSEI", source))
-        self.assertFalse(is_attested_name("BARABARA-SENSEI", source))
+        # MARARA-SENSEI (doubled 'ra') is not MARA-SENSEI, mirroring a spelling
+        # drift observed 18 times on seriesb03.
+        source = self._book("Mara-sensei drew her sword.",
+                            "Mara-sensei laughed again.")
+        self.assertTrue(is_attested_name("MARA-SENSEI", source))
+        self.assertFalse(is_attested_name("MARARA-SENSEI", source))
 
     def test_a_lowercase_phrase_is_not_a_name_however_it_is_hyphenated(self):
         source = self._book("He thought of his future-self often.",
@@ -249,7 +249,7 @@ class UncasedScriptAttestationTest(unittest.TestCase):
 
     def test_cased_mixed_script_and_letterless_controls_unchanged(self):
         source = (
-            "Roxy smiled at Rudi. Roxy laughed. "
+            "Vela smiled at Zavi. Vela laughed. "
             "I remembered what my future me wrote. " * 4
             + "Dr. 太郎 arrived. 太郎は歩いた。太郎が言った。太郎は笑った。太郎は見た。"
             + "Mr. 王明 arrived. 王明走了。王明说了。王明笑了。王明看了。"

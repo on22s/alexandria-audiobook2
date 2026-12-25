@@ -142,9 +142,11 @@ def main():
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--work", default=os.path.join(
         REPO, "ab_test_runtime", "reference_intervention"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "reference_intervention.json"))
+    from experiments.private_data_guard import ensure_private_output_path, get_private_output_path
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/reference_intervention.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     from retrain_honest import dataset_of, find_zip
     from library_voice_fidelity import extract_val, ecapa_pairs

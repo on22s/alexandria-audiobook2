@@ -34,6 +34,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 APP = REPO + "/app/"
 sys.path.insert(0, APP)
+from experiments.private_data_guard import (
+    ensure_private_output_path, get_private_output_path,
+    require_private_file, require_private_json,
+)
 from experiments.scoring import alias_groups, normalize, same_speaker
 from three_pass_generate import build_roster
 
@@ -48,9 +52,17 @@ LEAD_SHARE = 0.05
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 
 def book_context(book):
-    gold = json.load(open(APP + f"fixtures/attribution_gold_{book}.json"))
-    src = open(M + f"inputs/{book}.txt", encoding="utf-8").read()
-    cp = load_generation_delta_checkpoint(M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json")
+    gold = require_private_json(
+        APP + f"fixtures/attribution_gold_{book}.json",
+        require_list_key="entries", reject_synthetic=True,
+        label=f"{book} attribution gold",
+    )
+    src = require_private_file(M + f"inputs/{book}.txt", label=f"{book} source text").read_text(encoding="utf-8")
+    cp_path = require_private_file(
+        M + INPUT_RUN + f"/{book}/result.json.threepass_checkpoint.json",
+        label=f"{book} checkpoint",
+    )
+    cp = load_generation_delta_checkpoint(str(cp_path))
     roster = [r.upper() for r in
               build_roster([e for e in (cp.get("named") or []) if e], src)]
     roster = sorted(set(roster) | {n.upper() for n in
@@ -87,8 +99,10 @@ def main():
     ap.add_argument("--artifact",
                     default=LEDGER + "/lora_serving_eval__local-rocm-lora.json")
     ap.add_argument("--arm", default="lora")
-    ap.add_argument("--out", default=LEDGER + "/residual_errors.json")
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/residual_errors.json")))
     args = ap.parse_args()
+    ensure_private_output_path(args.out)
 
     paths = sorted(glob.glob(LEDGER + "/lora_serving_eval__*.json"))
     if not paths:
@@ -102,7 +116,8 @@ def main():
     examples = collections.defaultdict(list)
     scored = 0
     for path in paths:
-        doc = json.load(open(path))
+        doc = require_private_json(path, require_list_key="rows",
+                                   label="lora serving eval artifact")
         for row in doc["rows"]:
             if row["arm"] != args.arm:
                 continue
@@ -153,10 +168,12 @@ def main():
           f"{kinds['lead confusion']} lead confusions "
           f"({kinds['lead confusion']/scored*100:.1f}% of all rows).")
 
-    json.dump({"arm": args.arm, "scored": scored, "errors": errors,
-               "kinds": dict(kinds),
-               "per_book": {b: dict(c) for b, c in per_book.items()}},
-              open(args.out, "w"), indent=1)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump({"arm": args.arm, "scored": scored, "errors": errors,
+                   "kinds": dict(kinds),
+                   "per_book": {b: dict(c) for b, c in per_book.items()}},
+                  handle, indent=1)
     print("\nwrote", args.out)
 
 

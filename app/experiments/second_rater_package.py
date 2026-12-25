@@ -42,6 +42,9 @@ import wave
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "app"))
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, get_private_output_path, require_private_file,
+)
 from experiments.provenance import file_sha256, provenance  # noqa: E402
 
 # (adapter, shipped ECAPA, rebuilt ECAPA) from guarded__<name>__{shipped,rebuilt}
@@ -72,6 +75,8 @@ def _ok(path):
 
 
 def build(package_dir, public_path, key_path, seed, lines, data_root):
+    ensure_private_output_path(public_path)
+    ensure_private_output_path(key_path)
     for path in (package_dir, public_path, key_path):
         if os.path.exists(path):
             raise PackageError(f"refusing to overwrite existing {path}")
@@ -92,7 +97,10 @@ def build(package_dir, public_path, key_path, seed, lines, data_root):
         return os.path.join(base, f"check_{index}.wav")
 
     def text(adapter, index):
-        meta = os.path.join(holdout, adapter, "val", "metadata.jsonl")
+        meta = require_private_file(
+            os.path.join(holdout, adapter, "val", "metadata.jsonl"),
+            label="holdout metadata",
+        )
         with open(meta, encoding="utf-8") as handle:
             rows = [json.loads(l) for l in handle if l.strip()]
         return rows[index].get("text") or ""
@@ -110,17 +118,16 @@ def build(package_dir, public_path, key_path, seed, lines, data_root):
             if kind == "test":
                 options = [("shipped", arm(adapter, "shipped", line)),
                            ("rebuilt", arm(adapter, "rebuilt", line))]
-                shown_text = text(adapter, line)
             else:
                 # BOTH candidates are a DIFFERENT sentence from the reference,
                 # so content cannot say which is the same person.
                 same_line = (line + 7) % 20
                 options = [("same_person", human(adapter, same_line)),
                            ("other_person", human(OTHER, (line + 3) % 20))]
-                shown_text = ""
             for _, path in [("ref", ref)] + options:
                 if not _ok(path):
                     raise PackageError(f"unusable clip {path}")
+            shown_text = text(adapter, line) if kind == "test" else ""
             rng.shuffle(options)
             set_id = f"set_{index:02d}"
             folder = os.path.join(tmp, set_id)
@@ -186,10 +193,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--package-dir", default=os.path.join(
         REPO, "ab_test_runtime", "second_rater_package"))
-    ap.add_argument("--out", default=os.path.join(
-        REPO, "ab_test_runtime", "experiments", "second_rater_listening.json"))
-    ap.add_argument("--key", default=os.path.join(
-        REPO, "ab_test_runtime", "second_rater_concealed_key.json"))
+    ap.add_argument("--out", default=str(
+        get_private_output_path("experiments/second_rater_listening.json")))
+    ap.add_argument("--key", default=str(
+        get_private_output_path("second_rater_concealed_key.json")))
     ap.add_argument("--data-root", default=REPO,
                     help="checkout holding the generated audio; a worktree has "
                          "none, since those directories are not tracked")

@@ -66,8 +66,8 @@ def parse_decisions(text):
     # THE MODEL OFTEN ANSWERS IN JSON, and this used to throw it away. On
     # 2026-09-04 the stage1_only arm scored 0 of 88 in BOTH arms and wrote
     # UNKNOWN on every line - not because the model failed but because it
-    # emitted `[{"n": 0, "speaker": "CARISSA"}, ...]`, clean and plausible,
-    # while this parser looked only for `ENTRY 0: CARISSA`. Every batch was
+    # emitted `[{"n": 0, "speaker": "TAGAL"}, ...]`, clean and plausible,
+    # while this parser looked only for `ENTRY 0: TAGAL`. Every batch was
     # "accepted", every row carried a prediction, and the artifact validated
     # "ok": a whole diagnostic answered nothing and said so nowhere.
     #

@@ -83,7 +83,7 @@ class ReasoningOverflowTest(unittest.TestCase):
     def test_truncated_visible_output_is_not_overflow(self):
         from generate_script import classify_length_finish
         self.assertEqual(
-            classify_length_finish(content='[{"n": 0, "speaker": "ARARAGI"}',
+            classify_length_finish(content='[{"n": 0, "speaker": "FENRO"}',
                                    reasoning_tokens=0, already_escalated=False),
             "truncated_output")
 
