@@ -13336,10 +13336,27 @@
   , "test_linux_termination_grace": [
     "tests.test_linux_termination_grace.ClosedOwnerChannelTest.test_a_command_that_ends_at_its_limit_is_a_timeout"
     , "tests.test_linux_termination_grace.ClosedOwnerChannelTest.test_only_the_exit_of_a_closing_owner_ends_the_stop"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_closing_the_channel_stops_a_worker_whose_owner_was_killed"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_applies_to_term_on_disconnect"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_explicit_grace_escalates_a_term_ignoring_child"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_is_cleaned_up_by_capture_and_release"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_still_tracks_and_stops_worker"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_post_leader_reparented_same_pgrp_grandchild"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_reparented_same_pgrp_grandchild"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_stops_term_ignoring_worker_and_grandchildren"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_wakes_paused_worker_and_stops_it"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_external_sigkill_to_owner_without_prior_wait_and_direct_signal"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_forced_stop_waits_for_the_orphans_even_without_a_caller_grace"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_group_members_get_a_signal_once"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_group_scan_continues_past_a_process_that_vanished"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_interrupt_wakes_a_paused_worker_whose_owner_was_killed"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_invalid_grace_is_refused_before_launch"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_member_that_left_the_group_but_not_the_session_is_stopped"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_non_utf8_comm_in_descendant_does_not_crash_owner_exceptional_cleanup"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_non_utf8_comm_name_with_parentheses_does_not_break_proc_stat_or_stop"
     , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_omitted_grace_keeps_cooperative_term"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_parallel_tasks_with_sigkill_owners_have_no_zombies_hangs_or_crosstalk"
+    , "tests.test_linux_termination_grace.LinuxTerminationGraceTest.test_worker_sigkill_and_recycled_pid_never_signal_unrelated_processes"
   ]
   , "test_listening_critic": [
     "tests.test_listening_critic.LoadTests.test_each_artifact_row_keeps_its_own_asr_flag"
@@ -25028,6 +25045,30 @@
     "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_exec_rejection_is_distinct_from_uncertain_io_failure"
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_missing_sigkill_does_not_break_non_linux_worker_admission"
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_standalone_deployment_runs_owned_child_without_optional_identity_helper"
+  ]
+  , "test_subprocess_ownership_proc_stat": [
+    "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_dead_state_rechecks_and_force_after_grace_orphan_wait_floor"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_killpg_rechecks_leader_identity_and_wakes_group_before_term"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_non_linux_and_normal_exits_skip_proc_orphan_checks"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_permission_error_on_worker_stat_propagates_loudly"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_refresh_discovers_same_pgrp_members_after_leader_exit_only_with_live_witness"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_refresh_tracks_reused_pids_by_identity_across_pgrp_descendants_and_worker_pid"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_send_subprocess_signal_falls_back_on_broken_pipe_to_orphaned_worker"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_send_subprocess_signal_routes_live_orphan_before_control_and_raises_esrch"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_start_owned_subprocess_rejects_bool_and_zero_worker_pids"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_stop_owned_subprocess_handles_graceful_and_force_channel_close_races"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_tracked_worker_group_validation_rejects_invalid_values"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_verified_pid_signal_rejects_recycled_pid_and_closes_fd"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_wait_for_orphaned_worker_group_raises_timeout_if_worker_stays_live"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_zombie_and_mismatched_identity_are_never_treated_as_live_or_signaled"
+    , "tests.test_subprocess_ownership_proc_stat.ProcStatParsingTests.test_children_reads_specify_utf8_with_safe_error_handling"
+    , "tests.test_subprocess_ownership_proc_stat.ProcStatParsingTests.test_malformed_proc_stat_raises_value_error"
+    , "tests.test_subprocess_ownership_proc_stat.ProcStatParsingTests.test_non_utf8_and_special_comm_names_parse_cleanly"
+  ]
+  , "test_subprocess_ownership_properties": [
+    "tests.test_subprocess_ownership_properties.SubprocessOwnershipPropertyTests.test_any_comm_bytes_preserve_ppid_and_starttime"
+    , "tests.test_subprocess_ownership_properties.SubprocessOwnershipPropertyTests.test_invalid_worker_group_metadata_is_always_rejected"
+    , "tests.test_subprocess_ownership_properties.SubprocessOwnershipPropertyTests.test_properties_use_shared_hypothesis_profile"
   ]
   , "test_subset_run_receipts": [
     "tests.test_subset_run_receipts.SubsetRunReceiptTests.test_both_completion_receipts_preserve_full_zip_name_and_actual_size"
