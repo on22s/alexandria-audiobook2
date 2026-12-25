@@ -9886,6 +9886,13 @@
     , "tests.test_generate_personas.RosterAmbiguityTest.test_a_married_couple_is_detected"
     , "tests.test_generate_personas.RosterAmbiguityTest.test_an_ordinary_roster_is_not"
     , "tests.test_generate_personas.RosterAmbiguityTest.test_empty_and_none_are_safe"
+    , "tests.test_generate_personas.SimilarLabelPropertyTest.test_conflicting_headword_pairs_never_resolve_to_each_other"
+    , "tests.test_generate_personas.SimilarLabelPropertyTest.test_stopword_invariance_preserves_jaccard_and_resolution"
+    , "tests.test_generate_personas.SimilarLabelPropertyTest.test_stopword_only_labels_never_score_positive_in_jaccard"
+    , "tests.test_generate_personas.SimilarLabelPropertyTest.test_the_shared_profile_is_in_force"
+    , "tests.test_generate_personas.SimilarLabelResolutionTest.test_opposite_cases_and_non_conflicting_variants_still_resolve"
+    , "tests.test_generate_personas.SimilarLabelResolutionTest.test_similar_labels_with_conflicting_headwords_or_shared_stopwords_do_not_merge"
+    , "tests.test_generate_personas.SimilarLabelResolutionTest.test_stopword_only_and_empty_labels_never_match_via_jaccard"
   ]
   , "test_generate_script_timeout": [
     "tests.test_generate_script_timeout.LlmClientTimeoutTest.test_every_caller_shares_one_definition_of_how_long_is_too_long"
@@ -23455,6 +23462,7 @@
     , "tests.test_state_personas.StatePersonaPipelineTests.test_failed_target_is_reported_but_successful_targets_are_already_published"
     , "tests.test_state_personas.StatePersonaPipelineTests.test_foreign_state_samples_and_source_indices_are_rejected"
     , "tests.test_state_personas.StatePersonaPipelineTests.test_real_cli_compilation_and_preview_artifacts_are_separated_by_state"
+    , "tests.test_state_personas.StatePersonaPipelineTests.test_unselected_similar_speaker_labels_do_not_attach_to_selected_character"
     , "tests.test_state_personas.StatePersonaTests.test_generation_targets_versions_and_preserves_base_and_manual_versions"
     , "tests.test_state_personas.StatePersonaTests.test_one_band_and_short_noise_preserve_existing_state_rules"
     , "tests.test_state_personas.StatePersonaTests.test_publication_keeps_concurrent_sibling_edit_and_refuses_target_overwrite"

@@ -26,6 +26,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import tests.hypothesis_profile as hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from generate_personas import (_resolve_to_canonical, _token_jaccard,
@@ -1344,6 +1348,156 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
         self.assertFalse(personas.is_fold_only_claim_on_configured_name(
             "MRS HÁRVILLE", "Mrs. Harville", {"Mrs. Harville": ryan}))
         self.assertFalse(personas.is_fold_only_claim_on_configured_name("JOSÉ", "JOSE", {"ANNA": ryan}))
+
+
+class SimilarLabelResolutionTest(unittest.TestCase):
+    """Step 3 Jaccard must ignore stopwords and reject conflicting headwords (#3675)."""
+
+    def test_similar_labels_with_conflicting_headwords_or_shared_stopwords_do_not_merge(self):
+        rejected_pairs = (
+            ("A MAN IN THE YARD", "A WOMAN IN THE YARD"),
+            ("THE FATHER OF THE BOYS", "THE MOTHER OF THE BOYS"),
+            ("THE FIRST MAN IN THE YARD", "THE FIRST WOMAN IN THE YARD"),
+            ("THE BOY IN THE NORTH YARD", "THE GIRL IN THE NORTH YARD"),
+            ("THE OLD GUARD AT THE NORTH GATE", "THE YOUNG GUARD AT THE NORTH GATE"),
+            ("THE ELDER BROTHER OF THE KING", "THE YOUNGER BROTHER OF THE KING"),
+            ("THE SENIOR OFFICER AT THE GATE", "THE JUNIOR OFFICER AT THE GATE"),
+            ("THE FIRST GUARD AT THE NORTH GATE", "THE SECOND GUARD AT THE NORTH GATE"),
+            ("GUARD 1 AT THE NORTH GATE", "GUARD 2 AT THE NORTH GATE"),
+            ("THE FIRST MAN IN THE LINE", "THE LAST MAN IN THE LINE"),
+            ("THE TALL FATHER OF THE BOYS", "THE TALL UNCLE OF THE BOYS"),
+            ("THE TALL MOTHER OF THE HOUSE", "THE TALL DAUGHTER OF THE HOUSE"),
+            ("THE LORD OF THE NORTH TOWER", "THE LADY OF THE NORTH TOWER"),
+            ("THE OLDEST OF THE COLTS", "ONE OF THE COLTS"),
+            ("A CLERK IN THE OFFICE", "A DRIVER IN THE OFFICE"),
+            ("A GUARD FOR THE KING", "A BAKER FOR THE KING"),
+            ("EL HOMBRE EN EL PATIO", "LA MUJER EN EL PATIO"),
+            ("EL PADRE DE LOS NIÑOS", "LA MADRE DE LOS NIÑOS"),
+        )
+        for raw, canonical in rejected_pairs:
+            with self.subTest(raw=raw, canonical=canonical):
+                self.assertIsNone(_resolve_to_canonical(raw, [canonical]))
+                self.assertIsNone(_resolve_to_canonical(canonical, [raw]))
+        self.assertEqual(0.0, _token_jaccard("Miss Darcy of Pemberley", "MRS DARCY OF PEMBERLEY", strip_honorifics=False))
+        self.assertIsNone(_resolve_to_canonical("A MAN IN THE YARD", ["A WOMAN IN THE YARD"], threshold=0.0))
+
+    def test_stopword_only_and_empty_labels_never_match_via_jaccard(self):
+        for a, b in (("THE OF", "THE OF"), ("A THE OF", "THE OF AT"), ("THE OF", "THE GUARD"), ("", "EMILIA")):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(0.0, _token_jaccard(a, b))
+        for raw, roster in (
+            ("A THE OF", ["THE OF AT"]),
+            ("THE OF IN", ["A THE IN"]),
+            ("...", ["EMILIA"]),
+            ("「」", ["太郎"]),
+        ):
+            with self.subTest(raw=raw, roster=roster):
+                self.assertIsNone(_resolve_to_canonical(raw, roster))
+        self.assertEqual("THE", _resolve_to_canonical("THE", ["THE"]))
+
+    def test_opposite_cases_and_non_conflicting_variants_still_resolve(self):
+        cases = (
+            ("GUARD AT GATE", ["THE GUARD AT THE GATE"], "THE GUARD AT THE GATE"),
+            ("THE GUARD AT THE GATE", ["GUARD BY THE GATE"], "GUARD BY THE GATE"),
+            ("THE GUARD IN THE YARD", ["THE TALL GUARD IN THE YARD"], "THE TALL GUARD IN THE YARD"),
+            ("THE MOTHER OF THE BOYS", ["MOTHER OF THE BOYS"], "MOTHER OF THE BOYS"),
+            ("THE FATHER OF THE GIRL", ["FATHER OF THE GIRL IN RED"], "FATHER OF THE GIRL IN RED"),
+            ("FIRST GUARD AT THE GATE", ["1ST GUARD AT THE GATE"], "1ST GUARD AT THE GATE"),
+            ("GUARD 01 AT THE NORTH GATE", ["GUARD 1 AT THE NORTH GATE"], "GUARD 1 AT THE NORTH GATE"),
+            ("Capt. Ben", ["BEN"], "BEN"),
+            ("Capt. Ben Smith", ["CAPTAIN BEN SMITH"], "CAPTAIN BEN SMITH"),
+            ("CAPTAIN OF THE GUARD", ["CAPTAIN OF GUARD"], "CAPTAIN OF GUARD"),
+            ("THE LORD OF NORTH TOWER", ["LORD OF THE NORTH TOWER"], "LORD OF THE NORTH TOWER"),
+            ("Ann", ["ANNA"], "ANNA"),
+            ("GUARDIA EN PUERTA", ["EL GUARDIA EN LA PUERTA"], "EL GUARDIA EN LA PUERTA"),
+            ("José", ["JOSÉ"], "JOSÉ"),
+            ("門の番人", ["門の番人"], "門の番人"),
+            ("ヤードの男", ["ヤードの女"], None),
+            ("小明", ["小红"], None),
+            ("GUARD ² AT GATE", ["GUARD ³ AT GATE"], "GUARD ³ AT GATE"),
+        )
+        for raw, roster, expected in cases:
+            with self.subTest(raw=raw, roster=roster):
+                self.assertEqual(expected, _resolve_to_canonical(raw, roster))
+        self.assertIsNone(_resolve_to_canonical(f"GUARD {'9' * 5000} AT NORTH GATE", ["GUARD 1 AT NORTH GATE"]))
+        self.assertEqual(1.0, _token_jaccard("GUARD AT GATE", "THE GUARD AT THE GATE"))
+
+
+_PROP_STOPWORDS = ("A", "AN", "THE", "OF", "IN", "ON", "AT", "BY", "FOR", "WITH", "TO", "FROM")
+_PROP_NEUTRAL = ("YARD", "GATE", "NORTH", "TOWER", "HARBOR", "BRIDGE", "LANTERN", "GARDEN", "TALL", "CLOAK", "MARKET", "HALL")
+_PROP_CONFLICTS = (
+    ("MAN", "WOMAN"),
+    ("FATHER", "MOTHER"),
+    ("BOY", "GIRL"),
+    ("OLD", "YOUNG"),
+    ("ELDER", "YOUNGER"),
+    ("SENIOR", "JUNIOR"),
+    ("FIRST", "SECOND"),
+    ("THIRD", "FOURTH"),
+    ("1", "2"),
+    ("FATHER", "SON"),
+    ("FATHER", "UNCLE"),
+    ("LORD", "LADY"),
+    ("HOMBRE", "MUJER"),
+)
+
+
+def _interleave_stopwords(words, stopwords):
+    parts = []
+    for idx, word in enumerate(words):
+        if idx < len(stopwords):
+            parts.append(stopwords[idx])
+        parts.append(word)
+    parts.extend(stopwords[len(words):])
+    return " ".join(parts)
+
+
+class SimilarLabelPropertyTest(unittest.TestCase):
+    @example(pair=("MAN", "WOMAN"), shared=("YARD",), stops=("A", "IN", "THE"))
+    @example(pair=("FATHER", "MOTHER"), shared=("BOYS",), stops=("THE", "OF", "THE"))
+    @example(pair=("OLD", "YOUNG"), shared=("GUARD", "GATE"), stops=("THE", "AT", "THE"))
+    @example(pair=("FIRST", "SECOND"), shared=("GUARD", "NORTH", "GATE"), stops=("THE", "AT", "THE"))
+    @example(pair=("1", "2"), shared=("SOLDIER", "TOWER"), stops=("IN", "THE"))
+    @given(
+        pair=st.sampled_from(_PROP_CONFLICTS),
+        shared=st.lists(st.sampled_from(_PROP_NEUTRAL), min_size=1, max_size=4, unique=True),
+        stops=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=0, max_size=4),
+    )
+    def test_conflicting_headword_pairs_never_resolve_to_each_other(self, pair, shared, stops):
+        left = _interleave_stopwords([pair[0], *shared], stops)
+        right = _interleave_stopwords([pair[1], *shared], stops)
+        self.assertEqual(0.0, _token_jaccard(left, right))
+        self.assertIsNone(_resolve_to_canonical(left, [right]))
+        self.assertIsNone(_resolve_to_canonical(right, [left]))
+
+    @example(content=("GUARD", "GATE"), stops_a=("AT",), stops_b=("THE", "AT", "THE"))
+    @example(content=("CAPTAIN", "ROYAL", "GUARD"), stops_a=("OF",), stops_b=("THE", "OF", "THE"))
+    @given(
+        content=st.lists(st.sampled_from(_PROP_NEUTRAL), min_size=1, max_size=4, unique=True),
+        stops_a=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=0, max_size=4),
+        stops_b=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=0, max_size=4),
+    )
+    def test_stopword_invariance_preserves_jaccard_and_resolution(self, content, stops_a, stops_b):
+        left = _interleave_stopwords(content, stops_a)
+        right = _interleave_stopwords(content, stops_b)
+        self.assertEqual(1.0, _token_jaccard(left, right))
+        self.assertEqual(right, _resolve_to_canonical(left, [right]))
+        self.assertEqual(left, _resolve_to_canonical(right, [left]))
+
+    @example(stops_a=("A", "THE", "OF"), stops_b=("THE", "OF", "AT"))
+    @example(stops_a=("THE", "OF"), stops_b=("THE", "OF"))
+    @given(
+        stops_a=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=1, max_size=5),
+        stops_b=st.lists(st.sampled_from(_PROP_STOPWORDS), min_size=1, max_size=5),
+    )
+    def test_stopword_only_labels_never_score_positive_in_jaccard(self, stops_a, stops_b):
+        self.assertEqual(0.0, _token_jaccard(" ".join(stops_a), " ".join(stops_b)))
+
+    def test_the_shared_profile_is_in_force(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual(3, len(configured))
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
 
 if __name__ == "__main__":

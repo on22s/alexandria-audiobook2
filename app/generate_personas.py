@@ -438,21 +438,103 @@ def honorifics_are_distinguishing(allowed):
     return bool(collided)
 
 
+_JACCARD_STOPWORDS = frozenset("a an the of in on at by for with to from".split())
+
+_CONFLICTING_HEADWORD_PAIRS = (
+    # Gendered nouns, kinship terms, titles, and pronouns
+    (
+        frozenset(
+            "man men male boy boys lad lads gentleman gentlemen father fathers dad daddy papa "
+            "son sons brother brothers husband husbands uncle uncles nephew nephews "
+            "grandfather grandpa grandson king kings prince princes duke dukes lord lords "
+            "baron emperor sir mr mister master landlord widower bridegroom monk he him his "
+            "hombre padre niño chico señor hermano hijo abuelo".split()
+        ),
+        frozenset(
+            "woman women female girl girls lass lasses lady ladies mother mothers mom mommy "
+            "mum mummy mama daughter daughters sister sisters wife wives aunt aunts niece nieces "
+            "grandmother grandma granddaughter queen queens princess princesses duchess duchesses "
+            "baroness empress madam maam mrs ms miss mistress landlady widow bride nun she her hers "
+            "mujer madre niña chica señora señorita hermana hija abuela".split()
+        ),
+    ),
+    # Unmarried vs married honorifics when honorifics are kept
+    (frozenset({"miss"}), frozenset({"mrs"})),
+    # Age oppositions
+    (
+        frozenset("old older oldest elder elderly senior aged".split()),
+        frozenset("young younger youngest junior youth child children kid boy boys girl girls lad lass infant baby".split()),
+    ),
+    # First vs last / other
+    (frozenset("first 1st one".split()), frozenset("last final other another".split())),
+)
+
+_KINSHIP_ROLES = {
+    **dict.fromkeys("father fathers dad daddy papa mother mothers mom mommy mum mummy mama parent".split(), "parent"),
+    **dict.fromkeys("son sons daughter daughters child children".split(), "child"),
+    **dict.fromkeys("brother brothers sister sisters sibling".split(), "sibling"),
+    **dict.fromkeys("uncle uncles aunt aunts".split(), "aunt_uncle"),
+    **dict.fromkeys("nephew nephews niece nieces".split(), "niece_nephew"),
+    **dict.fromkeys("grandfather grandpa grandmother grandma".split(), "grandparent"),
+    **dict.fromkeys("grandson granddaughter".split(), "grandchild"),
+    **dict.fromkeys("cousin cousins".split(), "cousin"),
+}
+
+_ORDINAL_RANKS = {
+    word: str(rank)
+    for rank, words in enumerate((
+        "first 1st one", "second 2nd two", "third 3rd three", "fourth 4th four", "fifth 5th five",
+        "sixth 6th six", "seventh 7th seven", "eighth 8th eight", "ninth 9th nine", "tenth 10th ten",
+    ), start=1)
+    for word in words.split()
+}
+
+
+def _get_jaccard_tokens(name: str, strip_honorifics: bool = True) -> frozenset[str]:
+    norm = normalize_speaker_name(name, strip_honorifics=strip_honorifics)
+    if not norm:
+        return frozenset()
+    return frozenset(tok for tok in norm.split() if tok not in _JACCARD_STOPWORDS)
+
+
+def _get_ordinal_rank(token: str) -> str | None:
+    if token.isascii() and token.isdigit():
+        return token.lstrip("0") or "0"
+    return _ORDINAL_RANKS.get(token)
+
+
+def _is_conflicting_token_pair(tokens_a: frozenset[str], tokens_b: frozenset[str]) -> bool:
+    only_a = tokens_a - tokens_b
+    only_b = tokens_b - tokens_a
+    if not only_a or not only_b:
+        return False
+    for left, right in _CONFLICTING_HEADWORD_PAIRS:
+        if (only_a & left and only_b & right) or (only_a & right and only_b & left):
+            return True
+    roles_a = {role for tok in only_a if (role := _KINSHIP_ROLES.get(tok)) is not None}
+    roles_b = {role for tok in only_b if (role := _KINSHIP_ROLES.get(tok)) is not None}
+    if roles_a and roles_b and roles_a.isdisjoint(roles_b):
+        return True
+    ranks_a = {rank for tok in only_a if (rank := _get_ordinal_rank(tok)) is not None}
+    ranks_b = {rank for tok in only_b if (rank := _get_ordinal_rank(tok)) is not None}
+    return bool(ranks_a and ranks_b and ranks_a.isdisjoint(ranks_b))
+
+
 def _token_jaccard(a: str, b: str, strip_honorifics=True) -> float:
-    """Jaccard similarity on normalized name tokens.
+    """Jaccard similarity on normalized content tokens.
 
     Takes the same honorific decision as its caller. With it stripped,
     'Miss Darcy' and 'MR DARCY' both reduce to {darcy} and score 1.0 - which
     is how a third character resolved onto the first Darcy in the roster even
-    after step 1 was fixed.
+    after step 1 was fixed. Strips articles/prepositions so glue words do not
+    inflate scores, guards empty content sets against 1.0/zero-division, and
+    rejects conflicting gender/kinship/age/ordinal headwords (#3675).
     """
-    norm_a = normalize_speaker_name(a, strip_honorifics=strip_honorifics)
-    norm_b = normalize_speaker_name(b, strip_honorifics=strip_honorifics)
-    if not norm_a or not norm_b:
-        return 0.0
-    tokens_a = set(norm_a.split())
-    tokens_b = set(norm_b.split())
+    tokens_a = _get_jaccard_tokens(a, strip_honorifics=strip_honorifics)
+    tokens_b = _get_jaccard_tokens(b, strip_honorifics=strip_honorifics)
     if not tokens_a or not tokens_b:
+        return 0.0
+    if _is_conflicting_token_pair(tokens_a, tokens_b):
         return 0.0
     intersection = tokens_a.intersection(tokens_b)
     union = tokens_a.union(tokens_b)
@@ -522,13 +604,15 @@ def _resolve_to_canonical(raw_name: str, allowed: list, threshold=0.4) -> str | 
     best_score = 0.0
     for name in allowed:
         score = _token_jaccard(raw_name, name, strip_honorifics=not keep)
+        if score <= 0.0:
+            continue
         if score > best_score:
             best_score = score
             matches = [name]
         elif score == best_score:
             matches.append(name)
 
-    if best_score >= threshold:
+    if best_score >= threshold and matches:
         return unique_identity(matches)
 
     return None
