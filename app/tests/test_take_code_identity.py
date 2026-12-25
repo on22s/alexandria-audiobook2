@@ -907,6 +907,7 @@ import ast
 import functools
 import hashlib
 import importlib
+import inspect
 import json
 from pathlib import Path
 import re
@@ -950,14 +951,19 @@ def fingerprint(value, depth=0, seen=frozenset()):
     if isinstance(value, (staticmethod, classmethod)):
         return f'{type(value).__name__}:{fingerprint(value.__func__, depth, seen)}'
     if isinstance(value, property):
+        next_seen = seen | {id(value)}
+        cls_part = None if type(value) is property else fingerprint(type(value), 0, next_seen)
         payload = repr((
-            fingerprint(value.fget, depth + 1, seen),
-            fingerprint(value.fset, depth + 1, seen),
-            fingerprint(value.fdel, depth + 1, seen),
+            cls_part,
+            fingerprint(value.fget, depth + 1, next_seen),
+            fingerprint(value.fset, depth + 1, next_seen),
+            fingerprint(value.fdel, depth + 1, next_seen),
         ))
         return digest_text('property', payload)
     if isinstance(value, functools.cached_property):
-        payload = repr((value.attrname, fingerprint(value.func, depth + 1, seen)))
+        next_seen = seen | {id(value)}
+        cls_part = None if type(value) is functools.cached_property else fingerprint(type(value), 0, next_seen)
+        payload = repr((cls_part, value.attrname, fingerprint(value.func, depth + 1, next_seen)))
         return digest_text('cached_property', payload)
     if isinstance(value, types.CodeType):
         consts = [fingerprint(item, depth + 1, seen) for item in value.co_consts]
@@ -982,6 +988,15 @@ def fingerprint(value, depth=0, seen=frozenset()):
             closure,
         ))
         return digest_text('function', payload)
+    if isinstance(value, types.MethodType):
+        if id(value) in seen:
+            return f'method-cycle:{value.__qualname__}'
+        next_seen = seen | {id(value)}
+        payload = repr((
+            fingerprint(value.__func__, depth + 1, next_seen),
+            fingerprint(value.__self__, depth + 1, next_seen),
+        ))
+        return digest_text('method', payload)
     if isinstance(value, type):
         if depth >= 1 or id(value) in seen:
             return f'class:{value.__module__}.{value.__qualname__}'
@@ -989,7 +1004,7 @@ def fingerprint(value, depth=0, seen=frozenset()):
         members = {
             name: fingerprint(member, depth + 1, next_seen)
             for name, member in sorted(vars(value).items())
-            if not name.startswith('__')
+            if name not in _SKIP_CLASS_DUNDERS
         }
         return digest_text(f'class:{value.__module__}.{value.__qualname__}', json.dumps(members, sort_keys=True))
     if isinstance(value, dict):
@@ -1021,7 +1036,22 @@ def fingerprint(value, depth=0, seen=frozenset()):
     return digest_text(f'{type(value).__module__}.{type(value).__qualname__}', text)
 
 
-_SKIP_VOLATILE_ATTR_RE = re.compile(r'(sys|os)\.(modules|environ|argv|path|std\w+)(?:$|\.)')
+_MISSING = object()
+_SKIP_CLASS_DUNDERS = frozenset((
+    '__annotations__',
+    '__annotate_func__',
+    '__dict__',
+    '__doc__',
+    '__firstlineno__',
+    '__module__',
+    '__orig_bases__',
+    '__parameters__',
+    '__qualname__',
+    '__slots__',
+    '__static_attributes__',
+    '__weakref__',
+))
+_SKIP_VOLATILE_ATTR_RE = re.compile(r'(?:sys\.(?:modules|argv|path|std\w+)|os\.environ)(?:$|\.)')
 
 
 def capture_snapshot():
@@ -1031,34 +1061,59 @@ def capture_snapshot():
         if mod_name not in sys.modules or rest == '<import>':
             continue
         if '.' not in rest:
-            values[key] = fingerprint(getattr(sys.modules[mod_name], rest, '<missing>'))
+            raw_mod = vars(sys.modules[mod_name]).get(rest, _MISSING)
+            values[key] = '<missing>' if raw_mod is _MISSING else fingerprint(raw_mod)
         else:
             cls_name, _, attr_name = rest.partition('.')
-            cls = getattr(sys.modules[mod_name], cls_name, None)
+            cls = vars(sys.modules[mod_name]).get(cls_name)
             if cls is not None:
-                raw = cls.__dict__.get(attr_name, getattr(cls, attr_name, '<missing>'))
+                raw = inspect.getattr_static(cls, attr_name, '<missing>')
                 values[key] = fingerprint(raw)
     for mod_name, mod_info in code.modules.items():
         if mod_info is None or mod_name not in sys.modules:
             continue
-        nodes = (part for key, defs in code.found.items() if key.startswith(mod_name + '.')
-                 for node in defs for part in ast.walk(node))
-        for node in nodes:
-            if not isinstance(node, ast.Attribute):
+        mod_dict = vars(sys.modules[mod_name])
+        used_names = set()
+        attr_nodes = []
+        for key, defs in code.found.items():
+            if not key.startswith(mod_name + '.'):
                 continue
+            for node in defs:
+                for part in ast.walk(node):
+                    if isinstance(part, ast.Name):
+                        used_names.add(part.id)
+                    elif isinstance(part, ast.Attribute):
+                        attr_nodes.append(part)
+        for bound, targets in sorted(mod_info.imports.items()):
+            if bound not in used_names:
+                continue
+            if targets and all(attr is not None and _SKIP_VOLATILE_ATTR_RE.match(f'{mod}.{attr}')
+                               for mod, attr in targets):
+                continue
+            raw_import = mod_dict.get(bound, _MISSING)
+            values[f'import:{mod_name}:{bound}'] = (
+                '<missing>' if raw_import is _MISSING else fingerprint(raw_import, 0)
+            )
+        for node in attr_nodes:
             attr_path = ast.unparse(node)
             if not re.fullmatch(r'\w+(\.\w+)+', attr_path):
                 continue
             if _SKIP_VOLATILE_ATTR_RE.match(attr_path):
                 continue
             parts = attr_path.split('.')
-            root = getattr(sys.modules[mod_name], parts[0], None)
+            root = mod_dict.get(parts[0])
             if not isinstance(root, types.ModuleType):
                 continue
             current = root
             found_attr = True
             for part in parts[1:]:
-                if hasattr(current, part):
+                if isinstance(current, type):
+                    nxt = inspect.getattr_static(current, part, _MISSING)
+                    if nxt is _MISSING:
+                        found_attr = False
+                        break
+                    current = nxt
+                elif hasattr(current, part):
                     current = getattr(current, part)
                 else:
                     found_attr = False
@@ -1176,11 +1231,19 @@ elif mode == 'descriptor_test':
     tts = sys.modules['tts']
     audio_pcm_producer = sys.modules['audio_pcm_producer']
     speech_policy = sys.modules['speech_policy']
+    speech_text = sys.modules['speech_text']
     argparse = importlib.import_module('argparse')
+    os_mod = importlib.import_module('os')
+    pathlib_mod = importlib.import_module('pathlib')
     orig_mode = tts.TTSEngine.__dict__['mode']
+    orig_seed_step = tts.__dict__['SEED_STEP']
+    orig_scene_break = speech_text.__dict__['get_scene_break_text']
     orig_frame_width = audio_pcm_producer.PCMSourceRange.__dict__['frame_width']
     orig_symbols = dict(speech_policy.SPOKEN_SYMBOLS)
     orig_parse_args = argparse.ArgumentParser.__dict__['parse_args']
+    orig_ap_init = argparse.ArgumentParser.__dict__['__init__']
+    orig_os_path_join = os_mod.path.join
+    orig_path_read_bytes = pathlib_mod.Path.__dict__['read_bytes']
 
     def run_diff(mutate, restore):
         try:
@@ -1214,6 +1277,58 @@ elif mode == 'descriptor_test':
     def restore_argparse_method():
         argparse.ArgumentParser.parse_args = orig_parse_args
 
+    def mutate_argparse_dunder_init():
+        argparse.ArgumentParser.__init__ = lambda self, *a, **k: None
+
+    def restore_argparse_dunder_init():
+        argparse.ArgumentParser.__init__ = orig_ap_init
+
+    def mutate_imported_binding():
+        vars(tts)['SEED_STEP'] = 999
+
+    def restore_imported_binding():
+        vars(tts)['SEED_STEP'] = orig_seed_step
+
+    def mutate_imported_function():
+        vars(speech_text)['get_scene_break_text'] = lambda *a, **k: 'hijacked'
+
+    def restore_imported_function():
+        vars(speech_text)['get_scene_break_text'] = orig_scene_break
+
+    def mutate_imported_class_method():
+        pathlib_mod.Path.read_bytes = lambda self: b'hijacked'
+
+    def restore_imported_class_method():
+        pathlib_mod.Path.read_bytes = orig_path_read_bytes
+
+    def mutate_os_path_join():
+        os_mod.path.join = lambda *a: 'hijacked'
+
+    def restore_os_path_join():
+        os_mod.path.join = orig_os_path_join
+
+    class _NoGetProperty(property):
+        def __get__(self, obj, objtype=None):
+            raise RuntimeError('__get__ must not be invoked during snapshot')
+
+    class _InheritedBase:
+        guarded = _NoGetProperty(lambda self: 1)
+
+    class _InheritedSub(_InheritedBase):
+        pass
+
+    class _BoundTarget:
+        def first(self):
+            return 1
+
+        def second(self):
+            return 2
+
+    bound_target = _BoundTarget()
+
+    def mutate_tts_mode_subclass():
+        tts.TTSEngine.mode = _NoGetProperty(orig_mode.fget, orig_mode.fset, orig_mode.fdel)
+
     try:
         speech_policy.SPOKEN_SYMBOLS[('a', 'b')] = 'x'
         tuple_snap_a = capture_snapshot()['values']['speech_policy.SPOKEN_SYMBOLS']
@@ -1224,13 +1339,20 @@ elif mode == 'descriptor_test':
         speech_policy.SPOKEN_SYMBOLS.clear()
         speech_policy.SPOKEN_SYMBOLS.update(orig_symbols)
 
+    inherited_desc = inspect.getattr_static(_InheritedSub, 'guarded')
     result = {
         'cases': {
             'tts_property_fget': run_diff(mutate_tts_mode_fget, restore_tts_mode),
             'tts_property_fset': run_diff(mutate_tts_mode_fset, restore_tts_mode),
             'tts_property_fdel': run_diff(mutate_tts_mode_fdel, restore_tts_mode),
             'pcm_property_fget': run_diff(mutate_pcm_frame_width, restore_pcm_frame_width),
+            'descriptor_no_get': run_diff(mutate_tts_mode_subclass, restore_tts_mode),
+            'imported_binding': run_diff(mutate_imported_binding, restore_imported_binding),
+            'imported_function': run_diff(mutate_imported_function, restore_imported_function),
+            'imported_class_method': run_diff(mutate_imported_class_method, restore_imported_class_method),
             'library_class_method': run_diff(mutate_argparse_method, restore_argparse_method),
+            'library_class_dunder': run_diff(mutate_argparse_dunder_init, restore_argparse_dunder_init),
+            'os_path_attr': run_diff(mutate_os_path_join, restore_os_path_join),
         },
         'tuple_dict_keys': {
             'distinct': tuple_snap_a != tuple_snap_b,
@@ -1241,9 +1363,20 @@ elif mode == 'descriptor_test':
             fingerprint(functools.cached_property(lambda self: 1))
             != fingerprint(functools.cached_property(lambda self: 2))
         ),
+        'inherited_descriptor_distinct': (
+            isinstance(inherited_desc, _NoGetProperty)
+            and fingerprint(inherited_desc) != fingerprint(property(lambda self: 1))
+        ),
+        'bound_method_distinct': (
+            fingerprint(bound_target.first) != fingerprint(bound_target.second)
+        ),
         'skip_regex': {
             path: bool(_SKIP_VOLATILE_ATTR_RE.match(path))
-            for path in ('os.path', 'os.path.join', 'sys.modules', 'sys.stdout', 'os.pathlike', 'sys.path_hooks')
+            for path in (
+                'os.path', 'os.path.join', 'os.environ', 'os.environ.get',
+                'sys.path', 'sys.path.append', 'sys.modules', 'sys.stdout',
+                'os.pathlike', 'sys.path_hooks',
+            )
         },
     }
 else:
@@ -1293,7 +1426,11 @@ Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', 
              'tts.TTSEngine._save_wav',
              'tts.TTSEngine.mode',
              'audio_pcm_producer.PCMSourceRange.frame_width',
+             'import:tts:SEED_STEP',
+             'import:speech_text:get_scene_break_text',
+             'import:audio_export:Path',
              'lib:tts:sf.read',
+             'lib:audio_validation:os.path.join',
              'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'},
             set(render_values),
         )
@@ -1353,7 +1490,13 @@ Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', 
             ('tts_property_fset', 'tts.TTSEngine.mode'),
             ('tts_property_fdel', 'tts.TTSEngine.mode'),
             ('pcm_property_fget', 'audio_pcm_producer.PCMSourceRange.frame_width'),
+            ('descriptor_no_get', 'tts.TTSEngine.mode'),
+            ('imported_binding', 'import:tts:SEED_STEP'),
+            ('imported_function', 'import:speech_text:get_scene_break_text'),
+            ('imported_class_method', 'import:audio_export:Path'),
             ('library_class_method', 'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'),
+            ('library_class_dunder', 'lib:adapter_checkpoint_transaction:argparse.ArgumentParser'),
+            ('os_path_attr', 'lib:audio_validation:os.path.join'),
         ):
             with self.subTest(label):
                 self.assertIn(key, cases[label])
@@ -1362,10 +1505,16 @@ Path(out_path).write_text(json.dumps(result, sort_keys=True), encoding='utf-8', 
             data['tuple_dict_keys'],
         )
         self.assertTrue(data['cached_property_distinct'])
+        self.assertTrue(data['inherited_descriptor_distinct'])
+        self.assertTrue(data['bound_method_distinct'])
         self.assertEqual(
             {
-                'os.path': True,
-                'os.path.join': True,
+                'os.path': False,
+                'os.path.join': False,
+                'os.environ': True,
+                'os.environ.get': True,
+                'sys.path': True,
+                'sys.path.append': True,
                 'sys.modules': True,
                 'sys.stdout': True,
                 'os.pathlike': False,
