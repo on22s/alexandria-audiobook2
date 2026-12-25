@@ -18,6 +18,7 @@ import soundfile as sf
 from audio_take_history import AudioTakeHistory, RETIRED_HISTORY_DIR
 from book_state_transaction import (BOOK_STATE_BUSY_DETAIL, get_book_operation_token,
                                     reuse_book_state)
+import core
 import delivery_review
 import editor_take_history
 from project import ProjectManager
@@ -182,6 +183,7 @@ class RetiredTakeHistoryTests(unittest.TestCase):
 
     def _patch_library(self, data_dir: Path, scripts_dir: Path):
         return [
+            patch.object(core, 'DATA_DIR', str(data_dir)),
             patch.object(scripts_library, 'DATA_DIR', str(data_dir)),
             patch.object(scripts_library, 'SCRIPTS_DIR', str(scripts_dir)),
             patch.object(scripts_library, 'SCRIPT_PATH', str(data_dir / 'annotated_script.json')),
@@ -729,6 +731,7 @@ class RetiredTakeHistoryTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(scripts_library.router)
             with TestClient(app) as client, \
+                 patch.object(core, 'DATA_DIR', str(root)), \
                  patch.object(scripts_library, 'DATA_DIR', str(root)), \
                  patch.object(scripts_library, 'SCRIPTS_DIR', str(scripts)), \
                  patch.object(scripts_library, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
@@ -1798,7 +1801,8 @@ class ContentRepairDeadlineTests(unittest.TestCase):
                 'direction_changes': [{'entry_number': 1, 'expected_instruct': ' Neutral. ',
                                        'new_instruct': 'Neutral.'}],
             }
-            with patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
+            with patch.object(core, 'DATA_DIR', str(data_dir)), \
+                 patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
                  patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
                 with scripts_library.ensure_book_state(str(data_dir)):
                     started = time.monotonic()
@@ -1828,7 +1832,8 @@ class ContentRepairDeadlineTests(unittest.TestCase):
                 'direction_changes': [{'entry_number': 1, 'expected_instruct': ' Neutral. ',
                                        'new_instruct': 'Neutral.'}],
             }
-            with patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
+            with patch.object(core, 'DATA_DIR', str(data_dir)), \
+                 patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
                  patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
                 # 1. Persistent saved_book_state lock refuses near 1.0 s (kills M12)
                 with scripts_library.ensure_saved_book_state(str(data_dir), str(root)):
@@ -1892,7 +1897,8 @@ class ContentRepairDeadlineTests(unittest.TestCase):
             holder.start()
             self.assertTrue(acquired.wait(5))
             try:
-                with patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
+                with patch.object(core, 'DATA_DIR', str(data_dir)), \
+                 patch.object(scripts_library, 'DATA_DIR', str(data_dir)), \
                      patch.object(scripts_library, 'SCRIPTS_DIR', str(root)):
                     resp = client.post('/api/scripts/book/repair/content/apply', json=body)
             finally:

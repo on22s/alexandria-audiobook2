@@ -227,6 +227,7 @@ class ReviewFailureStatusTests(unittest.TestCase):
         stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
         stack.enter_context(patch.object(script, 'SCRIPT_PATH', str(source)))
         stack.enter_context(patch.object(script, 'CONFIG_PATH', str(config)))
+        stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
         stack.enter_context(patch.object(script, 'DATA_DIR', tmp))
         stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(scripts_dir)))
         stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))

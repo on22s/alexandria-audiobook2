@@ -48,7 +48,8 @@ class RuntimeTests(unittest.TestCase):
             state = core_module.process_state["lora_training"]
             was_running = state["running"]
             try:
-                with patch.object(lora_module, "LORA_DATASETS_DIR", root):
+                with patch.object(core_module, "DATA_DIR", root), \
+                     patch.object(lora_module, "LORA_DATASETS_DIR", root):
                     state["running"] = True
                     with self.assertRaises(HTTPException) as raised:
                         asyncio.run(lora_module.lora_delete_dataset("book"))
@@ -322,7 +323,8 @@ class RuntimeTests(unittest.TestCase):
             async def upload_both():
                 return await asyncio.gather(upload(), upload())
 
-            with patch.object(script_module, "UPLOADS_DIR", uploads), \
+            with patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(script_module, "UPLOADS_DIR", uploads), \
                  patch.object(script_module, "DATA_DIR", tmp):
                 results = asyncio.run(upload_both())
 
@@ -340,7 +342,8 @@ class RuntimeTests(unittest.TestCase):
                 source.filename = filename
                 return await script_module.upload_file(source)
 
-            with patch.object(script_module, "UPLOADS_DIR", uploads), \
+            with patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(script_module, "UPLOADS_DIR", uploads), \
                  patch.object(script_module, "DATA_DIR", tmp):
                 first = asyncio.run(upload("book.txt"))
                 second = asyncio.run(upload("book.txt"))
@@ -357,7 +360,8 @@ class RuntimeTests(unittest.TestCase):
             Path(uploads, "book.txt").write_text("book", encoding="utf-8")
             Path(uploads, "ignore.epub").write_bytes(b"archive")
 
-            with patch.object(script_module, "UPLOADS_DIR", uploads), \
+            with patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(script_module, "UPLOADS_DIR", uploads), \
                  patch.object(script_module, "DATA_DIR", tmp):
                 listed = script_module._get_reusable_uploads()
                 selected = script_module._select_upload("book.txt")
@@ -391,7 +395,8 @@ class RuntimeTests(unittest.TestCase):
                 "samples": [{"status": "done", "text": "Missing audio"}],
             }), encoding="utf-8")
 
-            with patch.object(dataset_builder_module, "DATASET_BUILDER_DIR", builder_root), \
+            with patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(dataset_builder_module, "DATASET_BUILDER_DIR", builder_root), \
                  patch.object(dataset_builder_module, "LORA_DATASETS_DIR", datasets_root):
                 with self.assertRaises(HTTPException) as raised:
                     asyncio.run(dataset_builder_module.dataset_builder_save(
@@ -710,7 +715,9 @@ class RuntimeTests(unittest.TestCase):
     def test_voice_design_claims_gpu_before_engine_initialization(self):
         core_module.process_state["audio"]["running"] = True
         try:
-            with patch.object(core_module.project_manager, "get_engine") as get_engine:
+            with tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(core_module, "DATA_DIR", tmp), \
+                 patch.object(core_module.project_manager, "get_engine") as get_engine:
                 with self.assertRaises(HTTPException) as raised:
                     asyncio.run(voice_design_module.voice_design_preview(
                         voice_design_module.VoiceDesignPreviewRequest(
@@ -724,6 +731,8 @@ class RuntimeTests(unittest.TestCase):
         request = voice_design_module.VoiceDesignPreviewRequest(
             description="voice", sample_text="text", language="english")
         with use_private_cpu_fixture_lock(), \
+             tempfile.TemporaryDirectory() as tmp, \
+             patch.object(core_module, "DATA_DIR", tmp), \
              patch.object(core_module.project_manager, "get_engine",
                           side_effect=RuntimeError("internal model path")), \
              patch.object(voice_design_module.logger, "exception") as log_exception:
@@ -780,7 +789,9 @@ class RuntimeTests(unittest.TestCase):
         }
         core_module.GPU_TASKS.add(key)
         try:
-            with use_private_cpu_fixture_lock():
+            with tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(core_module, "DATA_DIR", tmp), \
+                 use_private_cpu_fixture_lock():
                 core_module.claim_gpu_task(key)
                 self.assertFalse(core_module.process_state[key]["cancel"])
                 core_module.process_state[key]["cancel"] = True

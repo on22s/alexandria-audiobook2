@@ -255,7 +255,7 @@ class ObservedServingEvidenceTests(unittest.TestCase):
                 state = copy.deepcopy(core.process_state)
                 for row in state.values():
                     row["running"] = False
-                for owner, key, value in ((core, "project_manager", manager),
+                for owner, key, value in ((core, "DATA_DIR", tmp), (core, "project_manager", manager),
                         (lora, "project_manager", manager), (core, "process_state", state),
                         (lora, "process_state", state), (core, "_task_claims", {}),
                         (core, "_gpu_leases", {}), (lora, "LORA_MODELS_DIR", str(models)),
