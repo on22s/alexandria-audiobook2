@@ -1490,7 +1490,13 @@ class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "regular file"):
                     promote_adapters._load_json_file(str(sample))
 
-            # Pre/post-open identity changes and O_NOFOLLOW/O_NONBLOCK/ELOOP/ENXIO failures.
+            # Pre/post-open identity changes, pre-open size cap, and O_NOFOLLOW/O_NONBLOCK/ELOOP/ENXIO failures.
+            oversized = models / "oversized.json"
+            oversized.write_text('{"num_samples": 7}', encoding="utf-8")
+            with patch.object(promote_adapters.os, "open", side_effect=AssertionError("must not open oversized file")):
+                with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                    promote_adapters._load_json_file(str(oversized), max_bytes=4)
+
             seen_flags = []
             real_os_open = os.open
             def capture_open(path, flags, *args, **kwargs):
