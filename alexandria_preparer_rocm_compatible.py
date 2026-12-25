@@ -105,16 +105,21 @@ os.environ["PYTORCH_HIP_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["HSA_ENABLE_SDMA"] = "0"
 os.environ["GPU_MAX_HW_QUEUES"] = "2"
+# Transformers 5 otherwise downloads compiled code for a model on a GPU, and fails offline.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 import argparse
 import bisect
+import contextlib
 import gc
+import inspect
 import math
 import time
 import logging
 import json
 import re
 import subprocess
+import threading
 import difflib
 from numbers import Real
 from pathlib import Path
@@ -126,6 +131,7 @@ from pathlib import Path
 import alexandria_alignment as alignment
 sys.path.append(os.path.join(script_dir, "app"))
 from audio_channels import get_validated_audio_channel_filter
+from preparer_numeric_settings import DEFAULT_MIN_SNR, OLD_DEFAULT_MIN_SNR
 from preparer_speaker_packages import get_missing_speaker_packages
 from voicelab_language import normalize_language_code
 from whisper_cpp_runtime import get_whisper_cpp_runtime, get_coalesced_whisper_cpp_segments
@@ -133,7 +139,7 @@ from alexandria_zip_publication import apply_zip_volume_set, ensure_zip_output_r
 from alexandria_run_manifest import (
     LOCK_ENV, LOCK_HANDLE_ENV, RunStateError, acquire_run_lock, cleanup_run_artifacts,
     ensure_own_work, ensure_run_manifest, run_phase_with_lock, sync_run_directory,
-    get_run_identity, get_sample_path, is_verified_artifact, mark_artifact_complete,
+    get_run_identity, get_sample_path, get_saved_work, is_verified_artifact, mark_artifact_complete,
     validate_scratch_path, write_json_atomic, get_file_identity,
 )
 import zipfile
@@ -243,7 +249,11 @@ def log_torch_info():
 # Check available ASR options
 WHISPERX_AVAILABLE = False
 TRANSFORMERS_WHISPER_AVAILABLE = False
-WAV2VEC2_MODEL_REVISION = "f6b48018ad95afcf85637f433dc0fc4f4672ce34"
+_MODEL_REVISIONS = json.loads(
+    (Path(script_dir) / "app" / "model_revisions.json").read_text(encoding="utf-8")
+)
+WAV2VEC2_MODEL_REVISION = _MODEL_REVISIONS["facebook/wav2vec2-large-960h"]
+DIARIZATION_MODEL_REVISION = _MODEL_REVISIONS["pyannote/speaker-diarization-community-1"]
 
 _whisper_runtime = get_whisper_cpp_runtime(script_dir)
 WHISPER_CPP_BIN = _whisper_runtime['binary']
@@ -832,6 +842,34 @@ def validate_inputs(args):
         logger.info(f"Audio file: {samplerate}Hz, {duration:.2f}s, {channels}ch (via ffmpeg)")
         return duration
 
+WHISPERX_REPORT_SECONDS = 60
+
+
+@contextlib.contextmanager
+def report_whisperx_steps(step):
+    """Log a line a minute while WhisperX works, but only after its model has finished a piece of the audio.
+
+    WhisperX is silent while it looks for speech. Its alignment prints every percentage before it starts to work, and
+    then nothing. Both take hours for a long book, and the batch stops a silent worker (#3944).
+    """
+    started = last = time.monotonic()
+
+    def report(*_):
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= WHISPERX_REPORT_SECONDS:
+            last = now
+            logger.info(f"  ↳ {step}: still working after {format_duration(now - started)}")
+
+    with _lazy_import_torch().nn.modules.module.register_module_forward_hook(report):
+        yield
+
+
+def get_whisperx_progress_option(function):
+    """Without this option, a long book prints nothing for hours. A few old copies of WhisperX do not have it."""
+    return {"print_progress": True} if "print_progress" in inspect.signature(function).parameters else {}
+
+
 def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") -> tuple:
     """Transcribe using WhisperX on CPU (stable, no GPU conflicts)."""
     if not WHISPERX_AVAILABLE:
@@ -849,7 +887,9 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
         logger.info("✓ WhisperX model loaded")
 
         logger.info("Transcribing audio (this may take a while on CPU)...")
-        result = model.transcribe(audio_16k, batch_size=1, language=language)
+        with report_whisperx_steps("Transcription"):
+            result = model.transcribe(audio_16k, batch_size=1, language=language,
+                                      **get_whisperx_progress_option(model.transcribe))
         detected_lang = result.get("language", language)
         logger.info(f"✓ Transcription complete, detected language: {detected_lang}")
 
@@ -864,14 +904,15 @@ def transcribe_with_whisperx_cpu(audio_16k: np.ndarray, language: str = "en") ->
         logger.info("✓ Alignment model loaded")
 
         logger.debug("Running word-level alignment...")
-        aligned = whisperx_alignment.align(
-            result["segments"],
-            model_a,
-            metadata_a,
-            audio_16k,
-            device,
-            return_char_alignments=False
-        )
+        with report_whisperx_steps("Alignment"):
+            aligned = whisperx_alignment.align(
+                result["segments"],
+                model_a,
+                metadata_a,
+                audio_16k,
+                device,
+                return_char_alignments=False
+            )
         logger.info("✓ Word-level alignment complete")
 
         del model_a
@@ -1128,6 +1169,21 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
 
 
 
+def log_whisper_cpp_progress(lines, audio_duration, last_lines):
+    """Log how far whisper.cpp is, once for every ten minutes of audio. Keep its last lines for an error message."""
+    logged = 0
+    for line in lines:
+        last_lines.append(line)
+        end = re.match(r"\[[\d:.]+ --> (\d+):(\d+):(\d+)", line)
+        if end is None:
+            continue
+        hours, minutes, seconds = map(int, end.groups())
+        done = hours * 3600 + minutes * 60 + seconds
+        if done >= logged + 600:
+            logged = done
+            logger.info(f"  ↳ Progress: {format_duration(done)} of {format_duration(audio_duration)} transcribed")
+
+
 def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
                                 language: str = "en") -> tuple:
     """Transcribe with the persistent whisper.cpp installation."""
@@ -1164,13 +1220,23 @@ def transcribe_with_whisper_cpp(audio_16k: np.ndarray,
             "--no-prints",
         ]
         started = time.monotonic()
-        result = subprocess.run(
-            command, capture_output=True, encoding="utf-8", errors="replace",
-            timeout=max(3600, math.ceil(audio_duration * 2)),
-            check=False)
+        # Read the transcript while whisper.cpp prints it. For a long book, this step takes hours.
+        read_end, write_end = os.pipe()
+        last_lines = deque(maxlen=20)
+        with open(read_end, encoding="utf-8", errors="replace") as lines:
+            reader = threading.Thread(target=log_whisper_cpp_progress, args=(lines, audio_duration, last_lines))
+            reader.start()
+            try:
+                result = subprocess.run(
+                    command, stdout=write_end, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                    timeout=max(3600, math.ceil(audio_duration * 2)),
+                    check=False)
+            finally:
+                os.close(write_end)
+                reader.join()
         elapsed = time.monotonic() - started
         if result.returncode:
-            detail = (result.stderr or result.stdout or "").strip()[-2000:]
+            detail = (result.stderr or "".join(last_lines)).strip()[-2000:]
             raise RuntimeError(
                 f"whisper.cpp exited with code {result.returncode}: {detail}")
         if not os.path.isfile(output_path):
@@ -1208,7 +1274,10 @@ def _load_diarization_pipeline(hf_token: str, device: str):
         return None
 
     logger.info(f"▶ Initializing pyannote.audio diarization (device={device})...")
-    pipeline = Pipeline.from_pretrained(DIARIZATION_MODEL_ID, token=hf_token)
+    # revision pinned via app/model_revisions.json.
+    pipeline = Pipeline.from_pretrained(  # nosec B615
+        DIARIZATION_MODEL_ID, revision=DIARIZATION_MODEL_REVISION, token=hf_token
+    )
     if pipeline is None:
         raise ValueError("Failed to load pyannote pipeline. Check your token and model permissions.")
 
@@ -2470,7 +2539,7 @@ def get_average_word_confidence(word_segments):
 def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     resume=False, audio_source_path=None, fallback_model_path=None,
                     source_state=None, source_threshold=0.65, keep_unaligned=False,
-                    min_chunk_duration=2.0, min_confidence=0.85, min_snr=15,
+                    min_chunk_duration=2.0, min_confidence=0.85, min_snr=DEFAULT_MIN_SNR,
                     book_title=None, character=None, narrator_style=None,
                     batch_size=1, run_identity=None, summary_output=None,
                     language=None):
@@ -3123,7 +3192,8 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     chunk_times.append(time.monotonic() - chunk_t0)
 
                     # Dynamic ETA from rolling average
-                    if (segment_idx + 1) % 10 == 0:
+                    # Without a graphics card, one chunk can take many minutes.
+                    if (segment_idx + 1) % 10 == 0 or chunk_times[-1] >= 60:
                         avg_chunk_s = sum(chunk_times) / len(chunk_times)
                         elapsed_s = time.monotonic() - annotation_start_time
                         remaining_chunks = max(0, estimated_chunks_total - segment_idx - 1)
@@ -3769,7 +3839,10 @@ def main():
     parser.add_argument("--chunk-size", type=float, default=10.0)
     parser.add_argument("--min-chunk-duration", type=float, default=2.0, help="Minimum duration for an audio chunk to be kept (default: 2.0s)")
     parser.add_argument("--min-confidence", type=float, default=0.85, help="Minimum average word confidence for a chunk to be kept (default: 0.85)")
-    parser.add_argument("--min-snr", type=int, default=15, help="Minimum Signal-to-Noise Ratio (SNR) in dB for a chunk to be kept (default: 15)")
+    parser.add_argument("--min-snr", type=int,
+                        help="Minimum Signal-to-Noise Ratio (SNR) in dB for a chunk to be kept "
+                             f"(default: {DEFAULT_MIN_SNR}; unfinished work that began with {OLD_DEFAULT_MIN_SNR}, "
+                             "the default before, goes on with it)")
     parser.add_argument("--batch-size", type=int, default=1,
                         help="Number of chunks to annotate per LLM call (default: 1). "
                              "Higher values (3-5) reduce LLM overhead by ~30-50%% but "
@@ -3844,6 +3917,9 @@ def main():
     parser.add_argument("--enrich-emotional-tone", action="store_true", help="Instruct LLM to extract emotional tone.")
 
     args = parser.parse_args()
+    uses_default_snr = args.min_snr is None  # Not in args: every option there is part of the run's record.
+    if uses_default_snr:
+        args.min_snr = DEFAULT_MIN_SNR
     log_file = ensure_preparer_logging()
     logger.info("=== Alexandria Master Preparer Started ===")
     logger.info(f"Log file: {log_file}")
@@ -3949,10 +4025,22 @@ def main():
                 # This phase always transcribes everything, so --resume has nothing to go on with. With it,
                 # a retry of run_with_restart.sh would put the clips of the old transcription beside the new one.
                 needs_work = args.resume = False
-            found_work, messages = ensure_own_work('dataset_temp', run_identity, resume=needs_work, force=args.force,
-                                                   again=again)
+            old_identity = None
+            if uses_default_snr and not (again or args.force):
+                # Unfinished work goes on with the limit that it began with: the work in the run folder first,
+                # then the work with the most clips.
+                old_options = {**run_identity.get('options', {}), 'min_snr': OLD_DEFAULT_MIN_SNR}
+                old_identity = {**run_identity, 'options': old_options}
+            found_work, messages = ensure_own_work('dataset_temp', run_identity, also=old_identity, resume=needs_work,
+                                                   force=args.force, again=again)
+            if found_work and old_identity is not None and get_saved_work('dataset_temp').is_same_run(old_identity):
+                run_identity, args.min_snr = old_identity, OLD_DEFAULT_MIN_SNR
             for message in messages:
                 logger.warning(f"⚠ {message}")
+            if args.min_snr == OLD_DEFAULT_MIN_SNR and uses_default_snr:
+                logger.warning(f"⚠ This work began with a noise limit of {OLD_DEFAULT_MIN_SNR} dB, the default before, "
+                               f"so the run goes on with --min-snr {OLD_DEFAULT_MIN_SNR}. For a new dataset with the "
+                               f"new default, stop, then use --min-snr {DEFAULT_MIN_SNR}. The old work then waits.")
             args.resume = args.resume or found_work
         start_fresh = (args.phase is None or args.phase == 'asr') and not args.resume
         ensure_run_manifest('dataset_temp', run_identity, fresh=start_fresh)
@@ -3961,6 +4049,9 @@ def main():
 
     def run_phase(command):
         return run_phase_with_lock(command, run_lock_fd)
+
+    # The phases don't look for work, so they get the limit that this process chose.
+    phase_options = sys.argv[1:] + (['--min-snr', str(args.min_snr)] if uses_default_snr else [])
 
     # ── Phase Orchestration ──────────────────────────────────────────────────
     # ROCm HIP contexts from PyTorch (Wav2Vec2) and llama-cpp often conflict
@@ -3980,7 +4071,7 @@ def main():
 
         if should_run_asr:
             ensure_transcription_can_run()
-            asr_cmd = build_phase_command('asr', sys.argv[1:], output=args.output, resume=args.resume)
+            asr_cmd = build_phase_command('asr', phase_options, output=args.output, resume=args.resume)
 
             logger.info("▶ Launching ASR Phase...")
             res = run_phase(asr_cmd)
@@ -4003,7 +4094,7 @@ def main():
 
             ensure_annotation_model_exists()
             # Run enrichment as a subprocess to reuse the same chunking logic
-            enrich_cmd = build_phase_command('enrich', sys.argv[1:], output=args.output, resume=args.resume)
+            enrich_cmd = build_phase_command('enrich', phase_options, output=args.output, resume=args.resume)
 
             logger.info("▶ Launching LLM Enrichment Phase...")
             res = run_phase(enrich_cmd)
@@ -4012,7 +4103,7 @@ def main():
                 sys.exit(res.returncode)
 
         # 3. Run Annotation Phase
-        ann_cmd = build_phase_command('annotate', sys.argv[1:], output=args.output, resume=args.resume)
+        ann_cmd = build_phase_command('annotate', phase_options, output=args.output, resume=args.resume)
 
         logger.info("▶ Launching Annotation Phase...")
         res = run_phase(ann_cmd)

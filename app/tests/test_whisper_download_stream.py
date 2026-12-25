@@ -18,9 +18,10 @@ class WhisperDownloadStreamTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);target=root/'models/whisper-base';target.mkdir(parents=True);(target/'old').write_bytes(b'prior')
             module=self.load(root);observed={};block=b'known fixture weights'*4096
-            def stream(repo_id,local_dir,allow_patterns):
+            def stream(repo_id,local_dir,allow_patterns,revision=None):
                 self.assertEqual(b'prior',(target/'old').read_bytes())
-                observed.update(repo=repo_id,patterns=allow_patterns,stage=local_dir)
+                self.assertEqual(module.get_whisper_base_revision(),revision)
+                observed.update(repo=repo_id,patterns=allow_patterns,stage=local_dir,revision=revision)
                 stage=Path(local_dir);(stage/'config.json').write_text(json.dumps({'model_type':'whisper'}))
                 (stage/'preprocessor_config.json').write_text('{}')
                 (stage/'tokenizer_config.json').write_text('{}')
@@ -51,7 +52,9 @@ class WhisperDownloadStreamTests(unittest.TestCase):
             with self.subTest(missing=missing),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);target=root/'models/whisper-base';target.mkdir(parents=True);(target/'old').write_bytes(b'prior')
                 module=self.load(root)
-                def stream(repo_id,local_dir,allow_patterns):
+                expected_rev=module.get_whisper_base_revision()
+                def stream(repo_id,local_dir,allow_patterns,revision=None,expected_rev=expected_rev,missing=missing):
+                    self.assertEqual(expected_rev,revision)
                     stage=Path(local_dir)
                     if missing!='config.json':(stage/'config.json').write_text('{}')
                     if missing!='model.safetensors':(stage/'model.safetensors').write_bytes(b'' if missing=='empty_weights' else b'weights')

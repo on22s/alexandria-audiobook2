@@ -257,6 +257,8 @@ class ChanceJoinTests(unittest.TestCase):
         rows = [("THE OLD MAN", ["MR. BARLOW", "THE FAT BAKER"]), ("THE OLD MAN", ["MR. LADD", "THE THIN BAKER"])]
         self.assert_cast({"THE OLD MAN": [], "MR. BARLOW": ["THE FAT BAKER"], "MR. LADD": ["THE THIN BAKER"]},
                          [rows], text + " So the fat baker and the thin baker sat.")
+        rows = [("THE OLD MAN", ["MR. B."]), ("THE OLD MAN", ["MR. D."])]      # The dot is not a last name.
+        self.assert_cast({"THE OLD MAN": [], "MR. B.": [], "MR. D.": []}, [rows], write_passage(["Mr. B.", "Mr. D."], ["the old man"]))
 
     def test_a_first_name_and_the_full_name_stay_together(self):
         text = write_passage(["Tom", "Tom Barlow", "Harry"], ["the old man"])

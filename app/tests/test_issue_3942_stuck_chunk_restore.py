@@ -12,6 +12,8 @@ from hypothesis import example, given, strategies as st
 import app as app_module
 import publication_chunks
 from publication_chunks import get_interrupted_chunk_status
+from speech_policy import SIGNS_OF_3768
+from speech_text import get_speech_normalization
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests import test_take_publication as publication_cases
 
@@ -214,6 +216,25 @@ class InterruptedRerenderRestoreTests(unittest.TestCase):
                     with self.subTest(category=category, file=label):
                         self.assertEqual("pending", self._get_status_after_restart(
                             change, voice=voice, category=category))
+
+    def test_a_take_with_the_words_from_before_the_newer_sign_rules_is_never_done(self):
+        """A render of the line says "heart" for "❤️" since #3881, so it would not make the old take again."""
+        def get_saved_reading(text, *_):
+            return get_speech_normalization(text, SIGNS_OF_3768)
+
+        for text, status in (("She waited by the gate.", "done"),
+                             ("She wrote that I ❤️ you, and I waited by the gate.", "pending")):
+            for saved_by_main, expected in ((False, "done"), (True, status)):
+                with self.subTest(text=text, saved_by_main=saved_by_main), \
+                     _HELPER.fixture(False) as (root, manager, _, _), _HELPER.owner():
+                    manager.save_chunks([{**manager.load_chunks()[0], "text": text}])
+                    reading = get_saved_reading if saved_by_main else get_speech_normalization
+                    with patch("project.get_speech_normalization", reading), \
+                         patch("take_history_fixture.get_speech_normalization", reading):
+                        _publish_proven_row(root, manager)
+                    rows = manager.load_chunks()
+                    rows[0]["status"] = "generating"
+                    self.assertEqual(expected, get_interrupted_chunk_status(manager, rows, 0))
 
     def test_a_proof_without_a_seed_is_never_done(self):
         manager = object()
