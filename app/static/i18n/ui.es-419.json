@@ -6908,5 +6908,5 @@
   "preparer.start.unconfirmed": "No se confirmó el inicio del preparador",
   "preparer.start.unconfirmed-recovery": "Comprueba el estado de la tarea del preparador y los archivos de salida antes de volver a iniciar. Revisa abajo cualquier rechazo de entrada o configuración.",
   "script.docx.invalid-preview": "Respuesta no válida de la vista previa de DOCX; vuelve a previsualizar este archivo.",
-  "workbench.dataset.active-unavailable": "El proyecto activo del generador de conjuntos de datos no está disponible"
+  "workbench.dataset.active-unavailable": "El proyecto activo del Constructor de conjuntos de datos no está disponible"
 }

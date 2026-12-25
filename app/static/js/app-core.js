@@ -1476,7 +1476,7 @@
                 const deadline = new Promise((resolve, reject) => {
                     timer = setTimeout(() => {
                         reject(new Error(timeoutMessage));
-                        controller.abort();
+                        try { controller?.abort(); } catch {}
                     }, timeoutMs);
                 });
                 return Promise.race([requestFactory(controller.signal), deadline])
@@ -10452,7 +10452,7 @@
             }
         }
 
-        function ensureChunkRefresh(forceFullRedraw = false, {timeoutMs = null} = {}) {
+        function ensureChunkRefresh(forceFullRedraw = false, {timeoutMs = 10000} = {}) {
             chunkRefreshForced = chunkRefreshForced || forceFullRedraw;
             if (chunkRefreshPromise) {
                 chunkRefreshAgain = true;

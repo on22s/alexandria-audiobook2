@@ -998,7 +998,7 @@ async function decodeEditorWaveformPeaks(src) {
                 new Promise((_, reject) => {
                     timer = setTimeout(() => {
                         reject(new Error(t('editor.waveform.timeout', 'Waveform audio request timed out.')));
-                        controller?.abort();
+                        try { controller?.abort(); } catch {}
                     }, 10000);
                 }),
             ])

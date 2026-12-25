@@ -501,6 +501,8 @@ assert(getEl('speaker-review-status').textContent.includes('unavailable'));
 releaseStale();
 await turn();
 
+// Verify finally clears any timer before arming the next 2000 ms poll (app-speaker-review.js:283).
+assert(/finally\s*\{[\s\S]*?state\.polling\s*=\s*false;\s*syncControls\(\);\s*stopPolling\(\);\s*if\s*\(active\(\)\)\s*\{\s*state\.timer\s*=\s*setTimeout\(refreshStatus,\s*2000\);/.test(sr), 'refreshStatus finally must call stopPolling() before arming state.timer');
 // Next scheduled poll recovers to completed.
 statusMode = 'recover';
 const nextPoll = [...fake.timers.values()].find(t => t.delay === 2000);
@@ -608,12 +610,91 @@ const callerChecks = [
     ['app-training.js', "_startPolling('lora_training', () => API.get('/api/status/lora_training', {timeoutMs: 10000})"],
     ['app-voicelab.js', "_startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true', {timeoutMs: 10000})"],
     ['app-workbench.js', "dsbPolling = _startPolling(`dataset_builder:${name}`, () => datasetFetchStatus(name, { timeoutMs: 10000 })"],
+    ['app-workbench.js', "const refresh = datasetFetchStatus(name, { timeoutMs: 10000 }).then(fresh => {"],
     ['app-workbench.js', "stopPolling = _startPolling(`reattach:${taskName}`, () => API.get(`/api/status/${encodeURIComponent(taskName)}`, {timeoutMs: 10000})"],
     ['app-workbench.js', "_startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000})"],
 ];
 for (const [file, snippet] of callerChecks) {
     const src = fs.readFileSync(path.join(JS_DIR, file), 'utf8');
     assert(src.includes(snippet), `${file} is missing timed poller call: ${snippet}`);
+}
+
+// Runtime check: an untimed-caller ensureChunkRefresh(false) (as in loadChunks)
+// must still time out when render_batch joins it with {timeoutMs: 10000}.
+{
+    const chunkFake = makeFakeTimers();
+    let chunkCalls = 0;
+    let chunkMode = 'hang';
+    const chunkCtx = {
+        AbortController,
+        DOMException,
+        URLSearchParams,
+        console: { log() {}, error() {} },
+        setTimeout: chunkFake.setTimeout,
+        clearTimeout: chunkFake.clearTimeout,
+        currentBookFilename: 'b1',
+        window: {},
+        document: { getElementById: () => ({ children: [{ children: [{}] }], innerHTML: '' }), querySelector: () => null, querySelectorAll: () => [] },
+        t: (_k, e) => e,
+        escapeHtml: s => String(s),
+        fetch: (_url, options) => {
+            chunkCalls++;
+            if (chunkMode === 'hang') {
+                return new Promise((_resolve, reject) => {
+                    options?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+                });
+            }
+            return Promise.resolve({
+                ok: true,
+                json: async () => ({ book_token: 'tok', revision: 'r1', full: true, total: 0, changed_ids: [], chunks: [] }),
+            });
+        },
+    };
+    chunkCtx.window = chunkCtx;
+    vm.createContext(chunkCtx);
+    vm.runInContext(sliceBetween(core, 'const API = {', 'function getTaskLogUpdate('), chunkCtx);
+    vm.runInContext(
+        'let chunkRefreshPromise = null, chunkRefreshAgain = false, chunkRefreshForced = false;'
+        + 'let cachedChunks = [], chunkSnapshotBookToken = null, chunkSnapshotBook = "b1", chunkSnapshotRevision = null, loadChunksTimer = null;'
+        + 'window._bookSelectionEpoch = 0; window._editorVoiceChangeEpoch = 0;'
+        + 'function renderTexturedProgress() {} function cacheChunkSnapshot(c) { cachedChunks = c; }'
+        + sliceBetween(core, 'function ensureChunkRefresh(', 'let deliveryReviewView =')
+        + sliceBetween(core, 'async function refreshChunkSnapshot(', 'function finishRenderDeliveryRefresh('),
+        chunkCtx,
+    );
+    const untimedLead = chunkCtx.ensureChunkRefresh(false);
+    const timedJoiner = chunkCtx.ensureChunkRefresh(false, { timeoutMs: 10000 });
+    assert.strictEqual(untimedLead, timedJoiner);
+    const chunkTimer = [...chunkFake.timers.values()].find(t => t.delay === 10000);
+    assert(chunkTimer, 'ensureChunkRefresh default timeout must arm 10000 ms deadline so untimed callers cannot deadlock render_batch');
+    chunkTimer.fn();
+    let chunkErr = null;
+    try { await bounded(timedJoiner, 'ensureChunkRefresh hung untimed leader'); } catch (err) { chunkErr = err; }
+    assert(chunkErr && /timed out/i.test(chunkErr.message));
+    assert.strictEqual(chunkFake.timers.size, 0);
+    assert.strictEqual(vm.runInContext('chunkRefreshPromise', chunkCtx), null);
+    chunkMode = 'ok';
+    const recovered = await bounded(chunkCtx.ensureChunkRefresh(false, { timeoutMs: 10000 }), 'ensureChunkRefresh retry');
+    assert.deepStrictEqual(recovered, []);
+    assert.strictEqual(chunkCalls, 2);
+
+    // Timeout callback in API._withDeadline must swallow synchronous controller.abort() errors.
+    const origAbortController = chunkCtx.AbortController;
+    chunkCtx.AbortController = class extends origAbortController {
+        abort() { super.abort(); throw new Error('abort failed'); }
+    };
+    chunkMode = 'hang';
+    const pAbortThrow = vm.runInContext('API', chunkCtx)._withDeadline(signal => new Promise((_r, rej) => {
+        signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
+    }), 10000, 'deadline hit');
+    const tAbort = [...chunkFake.timers.values()].find(t => t.delay === 10000);
+    assert(tAbort);
+    assert.doesNotThrow(() => tAbort.fn(), 'API._withDeadline timeout callback must catch abort() throws');
+    let abortThrowErr = null;
+    try { await bounded(pAbortThrow, '_withDeadline abort throw'); } catch (err) { abortThrowErr = err; }
+    assert(abortThrowErr && abortThrowErr.message === 'deadline hit');
+    assert.strictEqual(chunkFake.timers.size, 0);
+    chunkCtx.AbortController = origAbortController;
 }
 ''')
 
@@ -716,6 +797,35 @@ assert.strictEqual(fake.timers.size, 0);
 assert.strictEqual(vm.runInContext('uiCatalogLoads.has("ja")', ctx), false);
 const j2 = await bounded(ctx.loadUiCatalog('ja'), 'ja retry');
 assert.strictEqual(j2.messages['setup.finder.label'], '設定を検索');
+
+// Identity-checked eviction: if a newer entry replaces uiCatalogLoads before pending settles, finally must keep it.
+const sentinel = Promise.resolve(null);
+let releaseOld;
+ctx.fetch = () => new Promise(resolve => { releaseOld = () => resolve({ ok: true, json: async () => ({ _meta: { locale: 'ja' } }) }); });
+vm.runInContext('uiCatalogs.delete("ja");', ctx);
+const pOld = ctx.loadUiCatalog('ja');
+ctx._sentinel = sentinel;
+vm.runInContext('uiCatalogLoads.set("ja", _sentinel);', ctx);
+releaseOld();
+await bounded(pOld, 'loadUiCatalog identity guard');
+assert.strictEqual(vm.runInContext('uiCatalogLoads.get("ja")', ctx), sentinel, 'stale finally must not delete replacement entry');
+vm.runInContext('uiCatalogLoads.delete("ja");', ctx);
+
+// Timeout callback in loadUiCatalog must swallow synchronous controller.abort() errors.
+const origI18nAbort = ctx.AbortController;
+ctx.AbortController = class extends origI18nAbort {
+    abort() { super.abort(); throw new Error('abort failed'); }
+};
+ctx.fetch = () => new Promise(() => {});
+vm.runInContext('uiCatalogs.delete("ja");', ctx);
+const pAbortThrow = ctx.loadUiCatalog('ja');
+const tAbort = [...fake.timers.values()].find(t => t.delay === 10000);
+assert(tAbort);
+assert.doesNotThrow(() => tAbort.fn(), 'loadUiCatalog timeout callback must catch abort() throws');
+assert.strictEqual(await bounded(pAbortThrow, 'loadUiCatalog abort throw'), null);
+assert.strictEqual(fake.timers.size, 0);
+assert.strictEqual(vm.runInContext('uiCatalogLoads.has("ja")', ctx), false);
+ctx.AbortController = origI18nAbort;
 ''')
 
     def test_decode_editor_waveform_peaks_times_out_aborts_evicts_and_recovers(self):
@@ -847,9 +957,30 @@ assert.strictEqual(calls[2].options.signal.aborted, true);
 assert.strictEqual(fake.timers.size, 0);
 assert.strictEqual(vm.runInContext('editorWaveformLoads.size', ctx), 0);
 assert.strictEqual(vm.runInContext('editorWaveformFailures.has("u2:/api/audio/2.wav")', ctx), false, 'abandoned line timeout must not pin failure cache');
-mode = 'ok';
-await bounded(ctx.renderEditorLineWaveform(activeTarget), 'return to line 2 recovery');
+mode = 'hang-fetch';
+const pLine2Recover = ctx.renderEditorLineWaveform(activeTarget);
+await turn();
+vm.runInContext('editorWaveformFailures.set("u2:/api/audio/2.wav", "stale error");', ctx);
+releaseStale();
+await bounded(pLine2Recover, 'return to line 2 recovery');
+assert.strictEqual(vm.runInContext('editorWaveformFailures.has("u2:/api/audio/2.wav")', ctx), false, 'successful load must clear stale failure entry');
 assert.strictEqual(getEl('editor-line-waveform').hidden, false);
+
+// Timeout callback in decodeEditorWaveformPeaks must swallow synchronous controller.abort() errors.
+const origWfAbort = ctx.AbortController;
+ctx.AbortController = class extends origWfAbort {
+    abort() { super.abort(); throw new Error('abort failed'); }
+};
+mode = 'hang-fetch';
+const pWfAbortThrow = ctx.decodeEditorWaveformPeaks('/api/audio/abort-throw.wav');
+const tWfAbort = [...fake.timers.values()].find(t => t.delay === 10000);
+assert(tWfAbort);
+assert.doesNotThrow(() => tWfAbort.fn(), 'decodeEditorWaveformPeaks timeout callback must catch abort() throws');
+let wfAbortErr = null;
+try { await bounded(pWfAbortThrow, 'decodeEditorWaveformPeaks abort throw'); } catch (err) { wfAbortErr = err; }
+assert(wfAbortErr && /timed out/i.test(wfAbortErr.message));
+assert.strictEqual(fake.timers.size, 0);
+ctx.AbortController = origWfAbort;
 ''')
 
 
@@ -1152,8 +1283,14 @@ vm.runInContext(fs.readFileSync(path.join(JS_DIR, 'app-publication-validation.js
 vm.runInContext(fs.readFileSync(path.join(JS_DIR, 'app-sound-mix-cover.js'), 'utf8'), context);
 vm.runInContext(fs.readFileSync(path.join(JS_DIR, 'app-sound-mixes.js'), 'utf8'), context);
 context.fetch = async () => errResponse(409);
+const origDescribe = context.describeApiError;
+let seenSoundMixError = null;
+context.describeApiError = err => { seenSoundMixError = err; return origDescribe(err); };
 await vm.runInContext('SoundMixes.refresh()', context);
+context.describeApiError = origDescribe;
 assert.strictEqual(document.getElementById('sound-mixes-status').textContent, expectedEs, 'SoundMixes dropped message_values/translation on 409');
+assert.deepStrictEqual(seenSoundMixError && seenSoundMixError.messageValues, payload.message_values, 'SoundMixes dropped messageValues on 409');
+assert.deepStrictEqual(seenSoundMixError && seenSoundMixError.data, payload.data, 'SoundMixes dropped data on 409');
 
 // 2. app-sound-cues.js
 for (const id of ['sound-cues-content', 'sound-cues-status', 'sound-cues-refresh']) {

@@ -280,7 +280,7 @@ function loadUiCatalog(locale) {
             new Promise((_, reject) => {
                 timer = setTimeout(() => {
                     reject(new Error('timeout'));
-                    controller?.abort();
+                    try { controller?.abort(); } catch {}
                 }, UI_CATALOG_LOAD_TIMEOUT_MS);
             }),
         ])
