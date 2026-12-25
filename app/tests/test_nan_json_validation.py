@@ -10,6 +10,7 @@ Keeps zero top-level hypothesis imports so bare Python CI runs cleanly.
 
 import asyncio
 import collections.abc
+import decimal
 from decimal import Decimal
 import io
 import json
@@ -22,7 +23,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
-from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.datastructures import Headers, UploadFile as StarletteUploadFile
 from starlette.requests import Request
 
 import app as app_module
@@ -166,16 +167,82 @@ class NanJsonValidationTests(unittest.TestCase):
         self.assertEqual(r"\xff\xfe\xfd", app_module._sanitize_validation_detail(memoryview(b"\xff\xfe\xfd")))
         self.assertEqual("<memoryview>", app_module._sanitize_validation_detail(released))
         self.assertEqual("<BytesIO>", app_module._sanitize_validation_detail(io.BytesIO(b"\xff\xfe")))
+        exact_bytes = b"a" * app_module._MAX_VALIDATION_BYTES
+        self.assertEqual("a" * app_module._MAX_VALIDATION_BYTES, app_module._sanitize_validation_detail(exact_bytes))
         self.assertTrue(
-            app_module._sanitize_validation_detail(b"a" * (app_module._MAX_VALIDATION_BYTES + 10)).endswith("...<truncated>")
+            app_module._sanitize_validation_detail(b"a" * (app_module._MAX_VALIDATION_BYTES + 1)).endswith("...<truncated>")
         )
-        self.assertEqual("<truncated>", app_module._sanitize_validation_detail(list(range(25000)))[-1])
+        self.assertTrue(
+            app_module._sanitize_validation_detail(bytearray(b"b" * (app_module._MAX_VALIDATION_BYTES + 1))).endswith("...<truncated>")
+        )
+        self.assertTrue(
+            app_module._sanitize_validation_detail(memoryview(b"c" * (app_module._MAX_VALIDATION_BYTES + 1))).endswith("...<truncated>")
+        )
+        for buffer in (bytes, bytearray, lambda raw: memoryview(bytes(raw))):
+            preview = app_module._sanitize_validation_detail(buffer(b"a" * (app_module._MAX_VALIDATION_BYTES + 10)))
+            self.assertEqual("a" * app_module._MAX_VALIDATION_BYTES + "...<truncated>", preview)
+        wide_list_out = app_module._sanitize_validation_detail(list(range(25000)))
+        self.assertEqual("<truncated>", wide_list_out[-1])
+        self.assertLessEqual(len(wide_list_out), app_module._MAX_VALIDATION_NODES)
+        yielded_pairs = [0]
+
+        class _CountingWideMapping(collections.abc.Mapping):
+            def __getitem__(self, key):
+                return key
+
+            def __iter__(self):
+                return iter(range(25000))
+
+            def __len__(self):
+                return 25000
+
+            def items(self):
+                for idx in range(25000):
+                    yielded_pairs[0] += 1
+                    yield idx, idx
+
+        wide_dict_out = app_module._sanitize_validation_detail(_CountingWideMapping())
+        self.assertEqual("<truncated>", wide_dict_out["<truncated>"])
+        self.assertLessEqual(len(wide_dict_out), app_module._MAX_VALIDATION_NODES)
+        self.assertLess(yielded_pairs[0], 25000)
         with patch.object(app_module, "_MAX_VALIDATION_NODES", 2):
             self.assertEqual({"<truncated>": "value"}, app_module._sanitize_validation_detail({1: "value"}))
+        self.assertEqual("NaN", app_module._sanitize_validation_detail(Decimal("NaN")))
         self.assertEqual("NaN", app_module._sanitize_validation_detail(Decimal("sNaN")))
+        self.assertEqual("Infinity", app_module._sanitize_validation_detail(Decimal("Infinity")))
+        self.assertEqual("-Infinity", app_module._sanitize_validation_detail(Decimal("-Infinity")))
         self.assertEqual("Infinity", app_module._sanitize_validation_detail(Decimal("1e5000")))
+        self.assertEqual("-Infinity", app_module._sanitize_validation_detail(Decimal("-1e5000")))
         self.assertEqual(5, app_module._sanitize_validation_detail(Decimal("5")))
         self.assertEqual(1.5, app_module._sanitize_validation_detail(Decimal("1.5")))
+
+        class _BrokenStr(str):
+            def encode(self, *args, **kwargs):
+                raise RuntimeError("boom in str.encode")
+
+        class _BrokenBytesLen(bytes):
+            def __len__(self):
+                raise RuntimeError("boom in bytes.__len__")
+
+        class _BrokenBytesSlice(bytes):
+            def __getitem__(self, key):
+                raise RuntimeError("boom in bytes.__getitem__")
+
+        class _BrokenBytesDecode(bytes):
+            def decode(self, *args, **kwargs):
+                raise RuntimeError("boom in bytes.decode")
+
+        class _SurrogateBytesDecode(bytes):
+            def decode(self, *args, **kwargs):
+                return "\ud800"
+
+        class _NanBytesDecode(bytes):
+            def decode(self, *args, **kwargs):
+                return float("nan")
+
+        class _BrokenBytearraySlice(bytearray):
+            def __getitem__(self, key):
+                raise RuntimeError("boom in bytearray.__getitem__")
 
         class _BrokenList(list):
             def __iter__(self):
@@ -197,6 +264,14 @@ class NanJsonValidationTests(unittest.TestCase):
             def as_tuple(self):
                 raise RuntimeError("boom in Decimal.as_tuple")
 
+        class _BrokenDecimalInvalidOp(Decimal):
+            def as_tuple(self):
+                raise decimal.InvalidOperation("boom in Decimal.as_tuple")
+
+        class _BrokenDecimalZeroDiv(Decimal):
+            def is_nan(self):
+                raise ZeroDivisionError("boom in Decimal.is_nan")
+
         class _BrokenUpload(StarletteUploadFile):
             @property
             def size(self):
@@ -207,16 +282,36 @@ class NanJsonValidationTests(unittest.TestCase):
                 pass
 
         for bad_sub in (
+            _BrokenStr("ok\ud800"),
+            _BrokenBytesLen(b"abc"),
+            _BrokenBytesSlice(b"a" * (app_module._MAX_VALIDATION_BYTES + 10)),
+            _BrokenBytesDecode(b"abc"),
+            _SurrogateBytesDecode(b"abc"),
+            _NanBytesDecode(b"abc"),
+            _BrokenBytearraySlice(b"abc"),
             _BrokenList([1]),
             _BrokenTuple((1,)),
             _BrokenInt(5),
             _BrokenFloat(1.5),
             _BrokenDecimal("1.5"),
+            _BrokenDecimalInvalidOp("1.5"),
+            _BrokenDecimalZeroDiv("1.5"),
             _BrokenUpload(io.BytesIO(b"x"), filename="a.bin"),
         ):
             with self.subTest(bad_sub=type(bad_sub).__name__):
                 out = app_module._sanitize_validation_detail(bad_sub)
                 _parse_strict_json(json.dumps(out, ensure_ascii=False, allow_nan=False))
+                wrapped = app_module._sanitize_validation_detail(
+                    [{"type": "value_error", "loc": ("body",), "msg": "bad", "input": bad_sub}]
+                )
+                self.assertIsInstance(wrapped[0], dict)
+                self.assertEqual("value_error", wrapped[0]["type"])
+                _parse_strict_json(json.dumps(wrapped, ensure_ascii=False, allow_nan=False))
+
+    def test_sanitize_keeps_a_container_that_two_errors_share(self):
+        shared_list, shared_dict = [1], {"a": 1}
+        self.assertEqual([[1], [1]], app_module._sanitize_validation_detail([shared_list, shared_list]))
+        self.assertEqual([{"a": 1}, {"a": 1}], app_module._sanitize_validation_detail([shared_dict, shared_dict]))
 
     def test_sanitize_stops_cyclic_containers_immediately(self):
         one_branch = []
@@ -241,12 +336,19 @@ class NanJsonValidationTests(unittest.TestCase):
 
     def test_upload_file_in_validation_error_is_not_read_and_returns_422(self):
         stream = io.BytesIO(b"ab")
-        upload = StarletteUploadFile(stream, filename="bad\ud800.bin")
+        upload = StarletteUploadFile(
+            stream,
+            filename="bad\ud800.bin",
+            size=2,
+            headers=Headers({"content-type": "application/octet-stream"}),
+        )
         sanitized = app_module._sanitize_validation_detail(upload)
         encoded = json.dumps(sanitized, ensure_ascii=False, allow_nan=False).encode("utf-8")
         decoded = _parse_strict_json(encoded.decode("utf-8"))
         self.assertIsInstance(decoded, dict)
         self.assertEqual("bad\\ud800.bin", decoded["filename"])
+        self.assertEqual("application/octet-stream", decoded["content_type"])
+        self.assertEqual(2, decoded["size"])
         self.assertNotIn("file", decoded)
         self.assertEqual(0, stream.tell())
 
@@ -301,6 +403,18 @@ class NanJsonValidationTests(unittest.TestCase):
         self.assertEqual("-Infinity", entry["input"]["neg_inf"])
         self.assertEqual(r"bad \ud800", entry["ctx"]["error"])
 
+    def test_error_list_past_the_node_budget_still_holds_only_error_objects(self):
+        fake_request = Request({"type": "http", "method": "POST", "path": "/synthetic", "headers": []})
+        error = RequestValidationError(errors=[
+            {"type": "missing", "loc": ("body", index), "msg": "Field required", "input": None}
+            for index in range(5000)
+        ])
+        response = asyncio.run(app_module.handle_validation_failure(fake_request, error))
+        detail = _parse_strict_json(response.body.decode("utf-8"))["detail"]
+        self.assertLess(len(detail), 5000)
+        self.assertTrue(all(isinstance(entry, dict) for entry in detail))
+        self.assertEqual("truncated", detail[-1]["type"])
+
     def test_valid_validation_errors_preserve_exact_fastapi_422_status_and_structure(self):
         class _SampleModel(BaseModel):
             name: str
@@ -325,6 +439,7 @@ class NanJsonValidationTests(unittest.TestCase):
             {"name": "ok", "count": 0, "ratio": 0.5},
             {"name": "ok", "count": "not-an-int", "ratio": 2.5, "tags": [1, 2]},
             {"name": 123, "count": -5, "ratio": -0.25, "tags": "nope"},
+            {"name": "ok", "count": 1, "ratio": 0.5, "tags": list(range(300))},
         )
         for payload in payloads:
             with self.subTest(payload=payload):

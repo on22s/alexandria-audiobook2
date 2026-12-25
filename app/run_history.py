@@ -32,6 +32,15 @@ def _has_surrogate(text):
     return False
 
 
+def _safe_log_name(path):
+    name = os.path.basename(os.fspath(path))
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return name.encode("utf-8", "backslashreplace").decode("utf-8")
+    return name
+
+
 def _is_safe_run_id(run_id):
     if not isinstance(run_id, str) or not run_id or "\x00" in run_id:
         return False
@@ -122,7 +131,7 @@ def _read_run_file_bytes(path):
         return None
     except OSError as error:
         logger.warning("Skipping unreadable run history file %s (%s)",
-                       os.path.basename(os.fspath(path)), type(error).__name__)
+                       _safe_log_name(path), type(error).__name__)
         return None
 
 
@@ -178,20 +187,20 @@ def _load_run_record(path, *, content=None, expected_id=None):
     else:
         if len(content) > MAX_RUN_RECORD_BYTES:
             logger.warning("Skipping oversized run history file %s",
-                           os.path.basename(os.fspath(path)))
+                           _safe_log_name(path))
             return {}
         raw = content
     try:
         record = safe_load_json(path, default={}, content=raw)
     except RecursionError:
         logger.warning("Skipping deeply nested run history file %s",
-                       os.path.basename(os.fspath(path)))
+                       _safe_log_name(path))
         return {}
     if not record:
         return {}
     if not _is_valid_run_record(record, expected_id=expected_id):
         logger.warning("Skipping damaged run history file %s",
-                       os.path.basename(os.fspath(path)))
+                       _safe_log_name(path))
         return {}
     return record
 
@@ -335,7 +344,9 @@ def _get_run_with_version(path, *, expected_id=None):
     try:
         _check_run_file_lstat(path)
         payload, version = utils.read_file_snapshot(path, opener=_open_run_file_bounded)
-    except OSError:
+    except OSError as error:
+        logger.warning("Skipping unreadable run history file %s (%s)",
+                       _safe_log_name(path), type(error).__name__)
         return {}, None
     return _load_run_record(path, content=payload, expected_id=expected_id), version
 
@@ -432,6 +443,10 @@ def mark_interrupted_runs(history_dir):
         except (OSError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
             logger.warning("Skipping run history record %s during startup recovery (%s)",
                            run_id, type(error).__name__)
+            # The caller no longer sees this error, so keep its evidence here.
+            from review_startup import record_failure
+            record_failure("startup_recovery_skipped", error, task="startup",
+                           operation="run_history_recovery", resource=run_id, level=logging.WARNING)
             continue
         if updated is not None:
             changed.append(updated)

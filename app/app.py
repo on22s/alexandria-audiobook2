@@ -294,7 +294,7 @@ _FALLBACK_SANITIZE_ERRORS = (
     ValueError,
     UnicodeError,
     RecursionError,
-    OverflowError,
+    ArithmeticError,
     AttributeError,
     LookupError,
     OSError,
@@ -337,9 +337,10 @@ def _sanitize_validation_int(value):
 
 
 def _sanitize_validation_bytes(raw):
-    if len(raw) > _MAX_VALIDATION_BYTES:
-        return raw[:_MAX_VALIDATION_BYTES].decode("utf-8", "backslashreplace") + "...<truncated>"
-    return raw.decode("utf-8", "backslashreplace")
+    plain = raw if type(raw) is bytes else bytes.__getitem__(raw, slice(None, _MAX_VALIDATION_BYTES + 1))
+    if len(plain) > _MAX_VALIDATION_BYTES:
+        return plain[:_MAX_VALIDATION_BYTES].decode("utf-8", "backslashreplace") + "...<truncated>"
+    return plain.decode("utf-8", "backslashreplace")
 
 
 def _sanitize_validation_key(key, depth, seen, budget):
@@ -376,7 +377,7 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
         return plain_float
     if isinstance(value, decimal.Decimal):
         try:
-            if value.is_nan() or value.is_snan():
+            if value.is_nan():
                 return "NaN"
             if value.is_infinite():
                 return "-Infinity" if value.is_signed() else "Infinity"
@@ -398,7 +399,8 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
     if isinstance(value, bytes):
         return _sanitize_validation_bytes(value)
     if isinstance(value, bytearray):
-        return _sanitize_validation_bytes(bytes(value[:_MAX_VALIDATION_BYTES + 1]))
+        raw = bytes(bytearray.__getitem__(value, slice(None, _MAX_VALIDATION_BYTES + 1)))
+        return _sanitize_validation_bytes(raw)
     if isinstance(value, memoryview):
         try:
             raw = bytes(value.cast("B")[:_MAX_VALIDATION_BYTES + 1])
@@ -474,6 +476,9 @@ def _sanitize_validation_detail(value, _depth=0, _seen=None, _budget=None):
 async def handle_validation_failure(_request, error):
     """Return HTTP 422 even when bad input contains NaN, Infinity, lone surrogates, unserializable objects, or deep nesting."""
     detail = _sanitize_validation_detail(error.errors())
+    if isinstance(detail, list) and detail and detail[-1] == "<truncated>":
+        # Clients read every entry as an error object.
+        detail[-1] = {"type": "truncated", "loc": [], "msg": "More errors were left out", "input": None}
     return JSONResponse(status_code=422, content={"detail": detail})
 
 

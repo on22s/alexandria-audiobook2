@@ -7,7 +7,9 @@ Python CI runs cleanly.
 import asyncio
 import contextlib
 import errno
+import io
 import json
+import logging
 import os
 from pathlib import Path
 import stat
@@ -77,13 +79,23 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
             "run_artifacts_str.json": b'{"id":"run_artifacts_str","status":"running","started_at":"2026-01-01T00:00:00+00:00","artifacts":"bad"}',
             "run_artifacts_elem.json": b'{"id":"run_artifacts_elem","status":"running","started_at":"2026-01-01T00:00:00+00:00","artifacts":[123]}',
             "run_nan.json": b'{"id":"run_nan","status":"running","started_at":"2026-01-01T00:00:00+00:00","progress":NaN}',
+            "run_nan_in_list.json": b'{"id":"run_nan_in_list","status":"running","started_at":"2026-01-01T00:00:00+00:00","x":[[NaN]]}',
             "run_inf.json": b'{"id":"run_inf","status":"running","started_at":"2026-01-01T00:00:00+00:00","progress":Infinity}',
             "run_neginf.json": b'{"id":"run_neginf","status":"running","started_at":"2026-01-01T00:00:00+00:00","progress":-Infinity}',
             "run_overflow_float.json": b'{"id":"run_overflow_float","status":"running","started_at":"2026-01-01T00:00:00+00:00","progress":1e400}',
             "run_surrogate_val.json": b'{"id":"run_surrogate_val","status":"running","started_at":"2026-01-01T00:00:00+00:00","error":"bad \\ud800"}',
             "run_surrogate_key.json": b'{"id":"run_surrogate_key","status":"running","started_at":"2026-01-01T00:00:00+00:00","k\\ud800":1}',
             "run_bad_started_at.json": b'{"id":"run_bad_started_at","status":"running","started_at":12345}',
+            "run_bad_finished_at.json": b'{"id":"run_bad_finished_at","status":"running","finished_at":12345}',
+            "run_bad_task.json": b'{"id":"run_bad_task","status":"running","task":12345}',
+            "run_bad_error.json": b'{"id":"run_bad_error","status":"running","error":["x"]}',
             "run_bad_status.json": b'{"id":"run_bad_status","status":123,"started_at":"2026-01-01T00:00:00+00:00"}',
+            "run_list_nan.json": b'{"id":"run_list_nan","status":"running","started_at":"2026-01-01T00:00:00+00:00","artifacts":[{"score":NaN}]}',
+            "run_list_surrogate.json": b'{"id":"run_list_surrogate","status":"running","started_at":"2026-01-01T00:00:00+00:00","items":["bad \\ud800"]}',
+            "run_list_deep.json": (
+                '{"id":"run_list_deep","status":"running","started_at":"2026-01-01T00:00:00+00:00","items":'
+                + "[" * 70 + "1" + "]" * 70 + "}"
+            ).encode("utf-8"),
         }
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,6 +134,21 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
             self.assertIn(valid_done, pruned)
             # Newest failed/interrupted run survives pruning.
             self.assertIsNotNone(run_history.get_run(str(history_dir), valid_running))
+
+            # Exact inclusive depth boundary: leaf at depth MAX_RUN_RECORD_DEPTH is accepted, +1 rejected.
+            nested_ok = 1
+            for _ in range(run_history.MAX_RUN_RECORD_DEPTH - 1):
+                nested_ok = [nested_ok]
+            (history_dir / "run_depth_exact.json").write_text(
+                json.dumps({"id": "run_depth_exact", "status": "completed", "items": nested_ok}),
+                encoding="utf-8",
+            )
+            (history_dir / "run_depth_over.json").write_text(
+                json.dumps({"id": "run_depth_over", "status": "completed", "items": [nested_ok]}),
+                encoding="utf-8",
+            )
+            self.assertIsNotNone(run_history.get_run(str(history_dir), "run_depth_exact"))
+            self.assertIsNone(run_history.get_run(str(history_dir), "run_depth_over"))
 
     def test_symlink_fifo_and_oversized_run_files_are_refused_without_hanging(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -200,11 +227,16 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                 ) as exc:
                     outcome["error"] = exc
 
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-            thread.join(timeout=5.0)
+            with self.assertLogs(run_history.logger, level="WARNING") as captured:
+                thread = threading.Thread(target=worker, daemon=True)
+                thread.start()
+                thread.join(timeout=5.0)
             if thread.is_alive():
                 self.fail("run_history reader hung on FIFO or special file")
+            # Startup recovery reads first, so its skip is the first line about this file.
+            first = next(line for line in captured.output if "run_oversized.json" in line)
+            self.assertIn("Skipping unreadable run history file run_oversized.json (OSError)", first)
+            self.assertGreaterEqual(sum("run_oversized.json" in line for line in captured.output), 3)
             if "error" in outcome:
                 raise outcome["error"]
             self.assertIn("result", outcome)
@@ -247,11 +279,59 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                     run_history._open_run_file_bounded(str(valid_path), "rb")
             self.assertEqual(errno.ENOMEM, ctx_ebadf.exception.errno)
 
-            # Verify prune_runs checks lstat before os.unlink and refuses symlinks.
+            # Exact inclusive size boundary: == MAX_RUN_RECORD_BYTES accepted, +1 refused.
+            exact_prefix = '{"id":"run_exact_cap","status":"completed","pad":"'
+            exact_suffix = '"}'
+            exact_payload = (
+                exact_prefix + "x" * (4096 - len(exact_prefix) - len(exact_suffix)) + exact_suffix
+            ).encode("utf-8")
+            self.assertEqual(4096, len(exact_payload))
+            exact_path = history_dir / "run_exact_cap.json"
+            exact_path.write_bytes(exact_payload)
+            with patch.object(run_history, "MAX_RUN_RECORD_BYTES", 4096):
+                self.assertIsNotNone(run_history.get_run(str(history_dir), "run_exact_cap"))
+                self.assertEqual(
+                    "run_exact_cap",
+                    run_history._load_run_record(
+                        str(exact_path), content=exact_payload, expected_id="run_exact_cap"
+                    )["id"],
+                )
+            exact_path.unlink()
+
+            # Non-UTF-8 (surrogateescape) filename logging never raises on strict UTF-8 handlers.
+            if os.name == "posix":
+                surrogate_dir = root / "surrogate_history"
+                surrogate_dir.mkdir()
+                raw_surrogate = os.fsencode(str(surrogate_dir)) + b"/run_surrogate\xff.json"
+                with open(raw_surrogate, "wb") as handle:
+                    handle.write(b'{"id":"run_other","status":"running"}')
+                buf = io.BytesIO()
+                strict_stream = io.TextIOWrapper(buf, encoding="utf-8", errors="strict")
+                handler = logging.StreamHandler(strict_stream)
+                run_history.logger.addHandler(handler)
+                try:
+                    self.assertEqual([], run_history.mark_interrupted_runs(str(surrogate_dir)))
+                    strict_stream.flush()
+                finally:
+                    run_history.logger.removeHandler(handler)
+                    strict_stream.detach()
+                log_output = buf.getvalue().decode("utf-8")
+                self.assertIn("run_surrogate", log_output)
+
+            # Verify prune_runs checks lstat before os.unlink, refuses symlinks, and continues pruning later files.
             if symlink_created:
                 expired_id = run_history.start_run(str(history_dir), "audio")
                 expired_path = history_dir / f"{expired_id}.json"
                 run_history.update_run(str(history_dir), expired_id, {"status": "completed"})
+                second_expired_id = run_history.start_run(str(history_dir), "audio")
+                second_expired_path = history_dir / f"{second_expired_id}.json"
+                run_history.update_run(str(history_dir), second_expired_id, {"status": "completed"})
+                for rid, ts in ((expired_id, "2026-01-02T00:00:00+00:00"),
+                                (second_expired_id, "2026-01-01T00:00:00+00:00")):
+                    rec_path = history_dir / f"{rid}.json"
+                    data = json.loads(rec_path.read_text(encoding="utf-8"))
+                    data["started_at"] = ts
+                    atomic_json_write(data, str(rec_path))
                 real_iter = run_history._iter_run_records
 
                 def iter_then_swap(hdir):
@@ -263,6 +343,8 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                 with patch.object(run_history, "_iter_run_records", side_effect=iter_then_swap):
                     removed = run_history.prune_runs(str(history_dir), max_count=0, max_age_days=0)
                 self.assertNotIn(expired_id, removed)
+                self.assertIn(second_expired_id, removed)
+                self.assertFalse(second_expired_path.exists())
                 self.assertTrue(expired_path.is_symlink())
                 self.assertEqual(outside_payload, outside.read_bytes())
 
@@ -305,7 +387,45 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                     with run_history._open_run_file_bounded(str(path), "rb") as reader:
                         reader.read()
                 self.assertEqual(errno.EFBIG, ctx.exception.errno)
+                # Multi-chunk streaming reads (as in utils.read_file_snapshot) also enforce the cumulative cap.
+                with self.assertRaises(OSError) as ctx_chunked:
+                    with run_history._open_run_file_bounded(str(path), "rb") as reader:
+                        while reader.read(128):
+                            pass
+                self.assertEqual(errno.EFBIG, ctx_chunked.exception.errno)
                 self.assertIsNone(run_history.get_run(tmp, "run_growing"))
+
+            exact_chunk_path = Path(tmp) / "run_chunk_exact.json"
+            exact_chunk_path.write_bytes(b"a" * 512)
+            with patch.object(run_history, "MAX_RUN_RECORD_BYTES", 512):
+                with run_history._open_run_file_bounded(str(exact_chunk_path), "rb") as reader:
+                    chunks = []
+                    while True:
+                        part = reader.read(128)
+                        if not part:
+                            break
+                        chunks.append(part)
+                self.assertEqual(512, len(b"".join(chunks)))
+
+            requested_sizes = []
+
+            class _RecordingStream:
+                def __init__(self, data):
+                    self._inner = io.BytesIO(data)
+
+                def read(self, n=-1):
+                    requested_sizes.append(n)
+                    return self._inner.read(n)
+
+                def close(self):
+                    self._inner.close()
+
+            with run_history._BoundedFileReader(_RecordingStream(b"a" * 2048), 512) as bounded:
+                self.assertEqual(128, len(bounded.read(128)))
+                with self.assertRaises(OSError) as ctx_cap:
+                    bounded.read(10000)
+                self.assertEqual(errno.EFBIG, ctx_cap.exception.errno)
+            self.assertEqual([128, 385], requested_sizes)
 
     def test_per_file_lock_timeout_does_not_abort_other_running_records(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,12 +438,36 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                     raise TimeoutError("lock held by another process")
                 return real_apply(history_dir, run_id, get_updates)
 
-            with patch.object(run_history, "_apply_run_update", side_effect=flaky_apply):
+            with patch.object(run_history, "_apply_run_update", side_effect=flaky_apply), \
+                 patch("review_startup.record_failure") as diagnostic, \
+                 self.assertLogs(run_history.logger, level="WARNING") as captured:
                 changed = run_history.mark_interrupted_runs(tmp)
+
+            self.assertIn(first_id, "\n".join(captured.output))
+            # The skipped record leaves the same saved diagnostic as any other skipped startup step.
+            diagnostic.assert_called_once()
+            self.assertEqual("startup_recovery_skipped", diagnostic.call_args.args[0])
+            self.assertIsInstance(diagnostic.call_args.args[1], TimeoutError)
+            self.assertEqual("run_history_recovery", diagnostic.call_args.kwargs["operation"])
+            self.assertEqual(first_id, diagnostic.call_args.kwargs["resource"])
 
             self.assertEqual([second_id], [row["id"] for row in changed])
             self.assertEqual("running", run_history.get_run(tmp, first_id)["status"])
             self.assertEqual("interrupted", run_history.get_run(tmp, second_id)["status"])
+
+    def test_nested_valid_record_is_kept_and_a_damaged_one_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nested = 1
+            for _ in range(60):
+                nested = {"a": nested}
+            run_id = run_history.start_run(tmp, "voicelab")
+            run_history.update_run(tmp, run_id, {"preflight": nested})
+            (Path(tmp) / "run_damaged.json").write_bytes(b'{"id":"run_other","status":"completed"}')
+            with self.assertLogs(run_history.logger, level="WARNING") as captured:
+                listed = run_history.list_runs(tmp)
+            self.assertEqual([run_id], [row["id"] for row in listed])
+            self.assertEqual(nested, listed[0]["preflight"])
+            self.assertIn("run_damaged.json", "\n".join(captured.output))
 
     def test_mismatched_id_cannot_modify_or_delete_another_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -351,6 +495,12 @@ class RunHistoryStartupSafetyTests(unittest.TestCase):
                 "artifacts": [],
             }).encode("utf-8")
             missing_target_path.write_bytes(missing_target_payload)
+
+            # Cold-cache list_runs must reject mismatched-id files directly and cache valid=False.
+            cold_listed = run_history.list_runs(tmp)
+            self.assertEqual([victim_id], [row["id"] for row in cold_listed])
+            _, sort_cache = run_history._get_run_sort_cache(os.path.abspath(tmp))
+            self.assertFalse(sort_cache["run_attacker.json"][2])
 
             self.assertEqual([], run_history.mark_interrupted_runs(tmp))
             self.assertEqual(victim_before, victim_path.read_bytes())
