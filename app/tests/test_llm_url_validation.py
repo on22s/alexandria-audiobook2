@@ -75,6 +75,17 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("local_surrogate", "http://127.0.0.1:8080/v1\ud800"),
         ("local_space_in_path", "http://127.0.0.1:8080/v1/my path"),
         ("local_unicode_ws", "\u2028http://127.0.0.1:8080/v1"),
+        ("local_trailing_nbsp", "http://127.0.0.1:8080/v1\u00a0"),
+        ("local_leading_nbsp", "\u00a0http://127.0.0.1:8080/v1"),
+        # Dot-only hosts and trailing-dot IP literals
+        ("root_dot_host", "http://./v1"),
+        ("root_dot_port", "http://.:8080/v1"),
+        ("root_dot_https", "https://./v1"),
+        ("double_dot_host", "http://../v1"),
+        ("trailing_dot_ipv4_loopback", "http://127.0.0.1.:8080/v1"),
+        ("trailing_dot_ipv4_any", "http://0.0.0.0.:8080/v1"),
+        ("trailing_dot_ipv4_alt", "http://127.0.0.2.:8080/v1"),
+        ("double_dot_localhost", "http://localhost..:1234/v1"),
         ("thunder_tab_in_path", "https://sub.thundercompute.net:8000/v1\t"),
         ("thunder_crlf_in_path", "https://sub.thundercompute.net:8000/v1\r\n"),
         ("thunder_nul_in_path", "https://sub.thundercompute.net:8000/v1\x00"),
@@ -88,6 +99,8 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("thunder_trailing_hyphen", "https://foo-.thundercompute.net/v1"),
         ("thunder_underscore", "https://foo_bar.thundercompute.net/v1"),
         ("thunder_percent_label", "https://foo%2ebar.thundercompute.net/v1"),
+        ("thunder_trailing_dot", "https://abc-8000.thundercompute.net./v1"),
+        ("thunder_apex_trailing_dot", "https://thundercompute.net./v1"),
         ("thunder_label_64_chars", "https://" + ("a" * 64) + ".thundercompute.net/v1"),
         ("thunder_fqdn_over_253", "https://" + ("a" * 60 + ".") * 4 + "thundercompute.net/v1"),
         # Schemes and ports
@@ -100,6 +113,7 @@ class LlmUrlValidationTests(unittest.TestCase):
 
     VALID_LOCAL_AND_THUNDER_URLS = (
         ("localhost_default", "http://localhost:11434/v1"),
+        ("localhost_trailing_dot", "http://localhost.:1234/v1"),
         ("loopback_ipv4", "http://127.0.0.1:1234/v1"),
         ("loopback_ipv4_trailing_slash", "http://127.0.0.2:1234/v1/"),
         ("loopback_ipv4_no_path", "http://127.0.0.1:8080"),
@@ -116,7 +130,6 @@ class LlmUrlValidationTests(unittest.TestCase):
         ("thunder_subdomain_port_no_path", "https://instance.thundercompute.net:1234"),
         ("thunder_nested_subdomain", "https://a.b.thundercompute.net:8000/v1"),
         ("thunder_apex", "https://thundercompute.net/v1"),
-        ("thunder_trailing_dot", "https://abc-8000.thundercompute.net./v1"),
         ("thunder_padded_spaces", "  https://abc-8000.thundercompute.net/v1  "),
         ("openai_hosted", "https://api.openai.com/v1"),
         ("deepseek_hosted", "https://api.deepseek.com/v1"),
@@ -131,6 +144,8 @@ class LlmUrlValidationTests(unittest.TestCase):
             "thunder_trailing_hyphen",
             "thunder_underscore",
             "thunder_percent_label",
+            "thunder_trailing_dot",
+            "thunder_apex_trailing_dot",
             "thunder_label_64_chars",
             "thunder_fqdn_over_253",
         }
@@ -139,8 +154,26 @@ class LlmUrlValidationTests(unittest.TestCase):
                 if label not in host_policy_only:
                     self.assertIsNone(settings.normalize_llm_endpoint(url))
                     self.assertFalse(settings.is_usable_llm_endpoint(url))
-                with self.assertRaises(core.LLMConfigError):
+                with self.assertRaises(core.LLMConfigError) as raised:
                     core._validate_local_llm_base_url(url)
+                # Userinfo passwords must never be echoed back in error text.
+                self.assertNotIn("user:pass", str(raised.exception))
+
+        # Dot-only hosts and trailing-dot IP literals must not classify as local endpoints.
+        for bad_local in (
+            "http://./v1",
+            "http://.:8080/v1",
+            "https://./v1",
+            "http://../v1",
+            "http://127.0.0.1.:8080/v1",
+            "http://0.0.0.0.:8080/v1",
+            "http://127.0.0.2.:8080/v1",
+            "http://localhost..:1234/v1",
+        ):
+            with self.subTest(not_local=bad_local):
+                self.assertFalse(settings.is_local_llm_endpoint(bad_local))
+        self.assertTrue(settings.is_local_llm_endpoint("http://localhost.:1234/v1"))
+        self.assertTrue(settings.is_local_llm_endpoint(""))
 
     def test_valid_local_thunder_and_hosted_urls_remain_accepted(self):
         for label, url in self.VALID_LOCAL_AND_THUNDER_URLS:

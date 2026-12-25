@@ -6,9 +6,11 @@ import hashlib
 import json
 import logging
 import math
+import ntpath
 import os
 from pathlib import Path
 import shutil
+import stat
 import time
 import threading
 import subprocess
@@ -26,6 +28,7 @@ from core import (
     UPLOADS_DIR,
     check_disk_space,
     DESIGNED_VOICES_DIR,
+    _get_listable_voice_rows,
     _load_manifest,
     _require_safe_filename,
     _safe_subpath,
@@ -36,6 +39,7 @@ from core import (
     project_manager,
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
+from link_check import is_link_or_junction
 from utils import atomic_json_write, file_lock, get_unique_id
 from voice_file_removal import finish_interrupted_removals, get_files_aside, set_files_aside
 from voice_storage import translate_disk_full, translate_voice_storage_errors
@@ -412,14 +416,19 @@ def _save_voice_design(request):
                 raise HTTPException(status_code=404, detail="Designed voice to update not found")
             voice_id = existing["id"]
             if not isinstance(voice_id, str) or not voice_id.strip():
-                raise HTTPException(status_code=400, detail="Invalid voice asset filename")
+                _raise_invalid_voice_asset_filename()
             raw_filename = existing.get("filename")
-            if raw_filename is None or raw_filename == "":
-                dest_path = _safe_subpath(DESIGNED_VOICES_DIR, f"{voice_id}.wav")
-            else:
-                dest_path = get_voice_asset_path(DESIGNED_VOICES_DIR, existing)
-            if os.path.normcase(os.path.dirname(dest_path)) != os.path.normcase(os.path.realpath(DESIGNED_VOICES_DIR)):
-                raise HTTPException(status_code=400, detail="Invalid voice asset filename")
+            target_entry = (
+                {"filename": f"{voice_id}.wav"}
+                if raw_filename is None or raw_filename == ""
+                else existing
+            )
+            dest_path = get_voice_asset_path(
+                DESIGNED_VOICES_DIR,
+                target_entry,
+                direct_child=True,
+                require_regular_file=True,
+            )
             dest_filename = os.path.basename(dest_path)
         else:
             voice_id = get_unique_id(safe_name)
@@ -506,14 +515,81 @@ def _save_voice_design(request):
 @router.get("/api/voice_design/list")
 async def voice_design_list():
     """List all saved designed voices."""
-    return _load_manifest(DESIGNED_VOICES_MANIFEST)
+    return _get_listable_voice_rows(DESIGNED_VOICES_MANIFEST)
 
-def get_voice_asset_path(base_dir, entry):
-    """Resolve a stored voice filename within its asset directory."""
+
+_RESERVED_VOICE_ASSET_NAMES = frozenset({"manifest.json", "manifest.json.lock"})
+_RESERVED_DESIGNED_VOICE_DIRS = frozenset({"previews", "persona"})
+_MAX_VOICE_ASSET_FILENAME_BYTES = 220
+
+
+def _raise_invalid_voice_asset_filename(cause=None):
+    raise HTTPException(status_code=400, detail="Invalid voice asset filename") from cause
+
+
+def get_voice_asset_path(base_dir, entry, *, direct_child=False, require_regular_file=False):
+    """Resolve a stored voice filename safely within its asset directory.
+
+    Edit and cleanup-publication paths enforce a direct regular-file child.
+    Delete paths allow a voice stored in a non-reserved subfolder and let
+    ``set_files_aside().hide`` refuse directories without deleting them,
+    keeping real-app deletion guarantees (#3837) intact.
+    """
     name = entry.get("filename")
-    if not isinstance(name, str) or not name.strip():
-        raise HTTPException(status_code=400, detail="Invalid voice asset filename")
-    return _safe_subpath(base_dir, name)
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or name != name.strip()
+        or "\x00" in name
+        or "\\" in name
+        or ntpath.splitdrive(name)[0]
+        or os.path.isabs(name)
+        or len(name.encode("utf-8")) > _MAX_VOICE_ASSET_FILENAME_BYTES
+    ):
+        _raise_invalid_voice_asset_filename()
+    if direct_child and "/" in name:
+        _raise_invalid_voice_asset_filename()
+    parts = name.split("/")
+    if any(
+        not part
+        or part != part.strip()
+        or part.lstrip().startswith(".")
+        or part.lower() in _RESERVED_VOICE_ASSET_NAMES
+        for part in parts
+    ):
+        _raise_invalid_voice_asset_filename()
+    base_real = os.path.realpath(base_dir)
+    if (
+        os.path.normcase(base_real) == os.path.normcase(os.path.realpath(DESIGNED_VOICES_DIR))
+        and parts[0].lower() in _RESERVED_DESIGNED_VOICE_DIRS
+    ):
+        _raise_invalid_voice_asset_filename()
+    current = base_real
+    for part in parts:
+        current = os.path.normpath(os.path.join(current, part))
+        if current == base_real or os.path.islink(current) or is_link_or_junction(current):
+            _raise_invalid_voice_asset_filename()
+    dest_path = _safe_subpath(base_dir, name)
+    expected_path = os.path.normpath(os.path.join(base_real, *parts))
+    if os.path.normcase(dest_path) != os.path.normcase(expected_path):
+        _raise_invalid_voice_asset_filename()
+    if direct_child and (
+        os.path.normcase(os.path.dirname(dest_path)) != os.path.normcase(base_real)
+        or os.path.normcase(os.path.basename(dest_path)) != os.path.normcase(name)
+    ):
+        _raise_invalid_voice_asset_filename()
+    try:
+        info = os.lstat(dest_path)
+    except FileNotFoundError:
+        info = None
+    except OSError as exc:
+        if exc.errno in (errno.ENAMETOOLONG, errno.ENOTDIR):
+            _raise_invalid_voice_asset_filename(exc)
+        raise
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        if require_regular_file or not stat.S_ISDIR(info.st_mode):
+            _raise_invalid_voice_asset_filename()
+    return dest_path
 
 
 def _get_listed_filenames(manifest):
@@ -665,7 +741,8 @@ def _is_busy_error(error):
 def _raise_cleanup_error(error):
     if isinstance(error, TimeoutError) or _is_busy_error(error):
         raise HTTPException(status_code=503, detail="Cleanup is temporarily unavailable; try again shortly.") from error
-    raise HTTPException(status_code=400, detail=str(error)) from error
+    status_code = 409 if isinstance(error, ManifestStorageError) else 400
+    raise HTTPException(status_code=status_code, detail=str(error)) from error
 
 
 def _cleanup_root():
@@ -778,7 +855,7 @@ def _find_cleanup_publication(publication_id, manifest=None):
     if not publication_id:
         return None
     if manifest is None:
-        manifest = _load_voice_manifest_for_update(CLONE_VOICES_MANIFEST)
+        manifest = _load_manifest(CLONE_VOICES_MANIFEST, for_update=True)
     for entry in manifest:
         receipt = entry.get("cleanup_receipt") if isinstance(entry, dict) else None
         if isinstance(receipt, dict) and receipt.get("publication_id") == publication_id:
@@ -954,6 +1031,14 @@ def _accept_cleanup_sync(cleanup_token, provenance, digest, echoes, cancelled):
         directory, session = _load_cleanup_session(cleanup_token)
         existing = _find_cleanup_publication(session.get("publication_id", ""))
         if existing is not None:
+            if not isinstance(existing.get("id"), str) or not existing["id"].strip():
+                _raise_invalid_voice_asset_filename()
+            get_voice_asset_path(
+                CLONE_VOICES_DIR,
+                existing,
+                direct_child=True,
+                require_regular_file=True,
+            )
             shutil.rmtree(directory, ignore_errors=True)
             return {"status": "accepted", "voice_id": existing["id"], "filename": existing["filename"],
                     "measures": {k: existing[k] for k in ("duration_s", "sample_rate", "peak", "silence_ratio", "clipping_ratio", "sha256") if k in existing},
@@ -1056,7 +1141,7 @@ def _accept_cleanup_sync(cleanup_token, provenance, digest, echoes, cancelled):
             if lineage_created and lineage_root.is_dir():
                 try:
                     published = _find_cleanup_publication(session.get("publication_id", "")) is not None
-                except (ManifestStorageError, HTTPException):
+                except ManifestStorageError:
                     published = True
                 if not published:
                     shutil.rmtree(lineage_root, ignore_errors=True)
@@ -1140,7 +1225,7 @@ async def delete_audio_channel_stage(token: str):
 @router.get("/api/clone_voices/list")
 async def clone_voices_list():
     """List all uploaded clone voices."""
-    return _load_manifest(CLONE_VOICES_MANIFEST)
+    return _get_listable_voice_rows(CLONE_VOICES_MANIFEST)
 
 @router.post("/api/clone_voices/upload")
 async def clone_voices_upload(file: Optional[UploadFile] = File(None),

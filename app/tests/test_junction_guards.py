@@ -859,6 +859,55 @@ class DatasetDeleteJunctionTests(JunctionCase):
             rmtree.assert_not_called()
         self.assertEqual({'state.json': b'{"samples":[]}'}, get_files(other_builder))
 
+        # 5. Retargeting a linked root from dir_a to dir_b while dir_a stays in place
+        # isolates the root-realpath parent recheck in lora.py (M17) and dataset_builder.py (M18).
+        retarget_lora_a = self.make_folder('retarget_lora_a', {})
+        retarget_lora_a_ds = self.make_folder('retarget_lora_a/ds_ok', {'metadata.jsonl': b'keep_a\n'})
+        retarget_lora_b = self.make_folder('retarget_lora_b', {})
+        retarget_lora_b_ds = self.make_folder('retarget_lora_b/ds_ok', {'metadata.jsonl': b'keep_b\n'})
+        lora_root_link = self.make_junction(self.root / 'retarget_lora_link', retarget_lora_a)
+
+        def retarget_lora_root_on_claim(_task):
+            os.unlink(lora_root_link)
+            self.make_junction(lora_root_link, retarget_lora_b)
+            return 'owner'
+
+        with patch.object(lora, 'LORA_DATASETS_DIR', str(lora_root_link)), \
+                patch.object(lora, 'claim_gpu_task', side_effect=retarget_lora_root_on_claim), \
+                patch.object(lora, 'release_gpu_task_claim') as release, \
+                patch.object(lora.shutil, 'rmtree') as rmtree:
+            with self.assertRaises(HTTPException) as raised:
+                asyncio.run(lora.lora_delete_dataset('ds_ok'))
+            self.assertEqual(400, raised.exception.status_code)
+            rmtree.assert_not_called()
+            release.assert_called_once_with('lora_training', 'owner')
+        self.assertEqual({'metadata.jsonl': b'keep_a\n'}, get_files(retarget_lora_a_ds))
+        self.assertEqual({'metadata.jsonl': b'keep_b\n'}, get_files(retarget_lora_b_ds))
+        os.unlink(lora_root_link)
+
+        retarget_builder_a = self.make_folder('retarget_builder_a', {})
+        retarget_builder_a_proj = self.make_folder('retarget_builder_a/proj_ok', {'state.json': b'{"a":1}'})
+        retarget_builder_b = self.make_folder('retarget_builder_b', {})
+        retarget_builder_b_proj = self.make_folder('retarget_builder_b/proj_ok', {'state.json': b'{"b":2}'})
+        builder_root_link = self.make_junction(self.root / 'retarget_builder_link', retarget_builder_a)
+
+        @contextmanager
+        def retarget_builder_root_in_lock(_project_name, _message):
+            os.unlink(builder_root_link)
+            self.make_junction(builder_root_link, retarget_builder_b)
+            yield
+
+        with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(builder_root_link)), \
+                patch.object(dataset_builder, 'ensure_builder_project_mutation', side_effect=retarget_builder_root_in_lock), \
+                patch.object(dataset_builder.shutil, 'rmtree') as rmtree:
+            with self.assertRaises(HTTPException) as raised:
+                dataset_builder._dataset_builder_delete_sync('proj_ok')
+            self.assertEqual(400, raised.exception.status_code)
+            rmtree.assert_not_called()
+        self.assertEqual({'state.json': b'{"a":1}'}, get_files(retarget_builder_a_proj))
+        self.assertEqual({'state.json': b'{"b":2}'}, get_files(retarget_builder_b_proj))
+        os.unlink(builder_root_link)
+
 
 if __name__ == '__main__':
     unittest.main()

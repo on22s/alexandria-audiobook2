@@ -16,7 +16,7 @@ import soundfile as sf
 
 import core
 from routers import lora
-from tests.test_support import use_private_cpu_fixture_lock
+from tests.test_support import can_symlink, use_private_cpu_fixture_lock
 
 
 class LoraRouteSafetyTests(unittest.TestCase):
@@ -68,6 +68,48 @@ class LoraRouteSafetyTests(unittest.TestCase):
                     self.assertEqual(['fixture'], [r['id'] for r in json.loads(manifest.read_text())])
                 else:
                     self.assertFalse(manifest.exists(), 'failed training must not publish the adapter')
+
+    @use_private_cpu_fixture_lock()
+    def test_training_keeps_every_library_row_that_json_accepts(self):
+        """An older app wrote `NaN` as a final_loss. One such row must not hide or erase the others (#4076)."""
+        from fastapi import BackgroundTasks
+        nested = 1
+        for _ in range(130):
+            nested = {'a': nested}
+        for label, extra in (('nan', {'final_loss': float('nan')}), ('infinity', {'best_loss': float('inf')}),
+                             ('nested', {'notes': nested}), ('symlink', {})):
+            if label == 'symlink' and not can_symlink():
+                continue
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                root = Path(tmp); datasets = root / 'datasets'; models = root / 'models'
+                (datasets / 'dataset').mkdir(parents=True); models.mkdir()
+                manifest = models / 'manifest.json'
+                before = json.dumps([{'id': 'first'}, {'id': 'second', **extra}, {'id': 'third'}])
+                stored = root / 'shared.json' if label == 'symlink' else manifest
+                stored.write_text(before, encoding='utf-8')
+                if label == 'symlink':
+                    manifest.symlink_to(stored)
+                state = self.get_state()
+                stack.enter_context(patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)))
+                stack.enter_context(patch.object(lora, 'LORA_MODELS_DIR', str(models)))
+                stack.enter_context(patch.object(lora, 'LORA_MODELS_MANIFEST', str(manifest)))
+                stack.enter_context(patch.object(lora, 'process_state', state))
+                stack.enter_context(patch.object(core, 'process_state', state))
+                stack.enter_context(patch.object(lora, 'project_manager', SimpleNamespace(engine=None)))
+                stack.enter_context(patch.object(lora, 'check_global_gpu_lock'))
+                stack.enter_context(patch.object(lora, 'claim_gpu_task'))
+                stack.enter_context(patch.object(lora, 'get_unique_id', return_value='fixture'))
+                def train(_command, _task, models=models):
+                    (models / 'fixture/training_meta.json').write_text(json.dumps({'epochs': 1, 'num_samples': 2}))
+                    return 0
+                stack.enter_context(patch.object(lora, 'run_process', side_effect=train))
+                background = BackgroundTasks()
+                asyncio.run(lora.lora_start_training(
+                    lora.LoraTrainingRequest(name='Voice', dataset_id='dataset', language='english'), background))
+                asyncio.run(background())
+                rows = json.loads(manifest.read_text(encoding='utf-8'))
+                self.assertEqual(['first', 'second', 'third', 'fixture'], [row['id'] for row in rows])
+                self.assertEqual(before, json.dumps(rows[:3]))
 
     @use_private_cpu_fixture_lock()
     def test_adapter_delete_holds_gpu_claim_and_unloads_engine_before_removing_files(self):

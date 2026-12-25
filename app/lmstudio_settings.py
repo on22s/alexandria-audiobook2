@@ -178,8 +178,18 @@ def is_local_llm_endpoint(base_url):
     if not base_url:
         return True
     try:
-        host = (urlparse(base_url).hostname or "").lower().removesuffix(".")
+        raw_host = (urlparse(base_url).hostname or "").lower()
     except ValueError:
+        return False
+    if not raw_host:
+        return True
+    has_trailing_dot = raw_host.endswith(".")
+    host = raw_host.removesuffix(".")
+    if not host or not host.strip("."):
+        return False
+    if host == "localhost":
+        return True
+    if has_trailing_dot:
         return False
     if host in _LOCAL_HOSTS:
         return True
@@ -222,8 +232,17 @@ def normalize_llm_endpoint(base_url):
         parsed = urlparse(candidate)
         host = parsed.hostname
         scheme_at = candidate.find("://")
-        if parsed.scheme not in ("http", "https") or not host or scheme_at < 0:
+        if parsed.scheme not in ("http", "https") or not host or not host.strip(".") or scheme_at < 0:
             return None
+        if host.endswith("."):
+            if host.endswith(".."):
+                return None
+            try:
+                ipaddress.ip_address(host.removesuffix("."))
+            except ValueError:
+                pass
+            else:
+                return None
         authority = candidate[scheme_at + 3:].split("/", 1)[0]
         if authority.startswith("["):
             close_bracket = authority.find("]")

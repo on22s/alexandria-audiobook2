@@ -95,7 +95,7 @@ def get_app_error_with_status(exc: AppError, status_code: int) -> AppError:
     headers = dict(exc.headers) if isinstance(exc.headers, Mapping) and exc.headers else None
     return AppError(
         status_code,
-        exc.detail,
+        copy.deepcopy(exc.detail),
         key=exc.message_key,
         values=copy.deepcopy(exc.message_values) if exc.message_values else None,
         headers=headers,
@@ -219,26 +219,28 @@ def _load_manifest(path, *, for_update=False, record_diagnostics=True):
                 "Voice manifest is unreadable or corrupt; repair it before making changes."
             )
     else:
-        try:
-            raw = _open_regular_manifest_bytes(path)
-        except FileNotFoundError:
-            entries = []
-        except (OSError, ValueError) as error:
-            _warn_corrupted_json("voice manifest", path, "using empty list", error)
-            entries = []
-        else:
-            try:
-                entries = safe_load_json(path, default=[], content=raw, record_diagnostics=record_diagnostics)
-            except RecursionError as error:
-                _warn_corrupted_json("voice manifest", path, "using empty list", error)
-                entries = []
-        if _has_invalid_manifest_json(entries):
-            logger.warning("Ignoring malformed voice manifest %s", get_safe_file_name(path))
-            entries = []
+        # The LoRA library loads its list here, adds a row and saves it. An empty
+        # answer for a list that json accepts would erase every other voice.
+        entries = safe_load_json(path, default=[], record_diagnostics=record_diagnostics)
     valid = [entry for entry in entries if isinstance(entry, dict)]
     if len(valid) != len(entries):
         logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
     return valid
+
+
+def _get_listable_voice_rows(path):
+    """-> the rows of a voice manifest that a list route can send. Never save this answer."""
+    try:
+        entries = safe_load_json(path, default=[], content=_open_regular_manifest_bytes(path))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError) as error:
+        _warn_corrupted_json("voice manifest", path, "using empty list", error)
+        return []
+    rows = [entry for entry in entries if isinstance(entry, dict) and not _has_invalid_manifest_json(entry)]
+    if len(rows) != len(entries):
+        logger.warning("Ignoring malformed entries in manifest %s", get_safe_file_name(path))
+    return rows
 
 
 def _load_builtin_lora_manifest(*, refresh=True):
@@ -3147,7 +3149,9 @@ def _validate_local_llm_base_url(base_url: str) -> None:
     # userinfo, query, fragment, or raw control characters is refused before dialing.
     normalized = normalize_llm_endpoint(base_url)
     if normalized is None:
-        raise LLMConfigError(f"LLM base_url '{base_url}' is not local. Only local/trusted LLM endpoints are permitted.")
+        raise LLMConfigError(
+            "LLM base_url is invalid. Use an http(s) URL without credentials, query, fragment, or control characters."
+        )
     parsed = urlparse(normalized)
     if (
         parsed.username is not None
@@ -3156,7 +3160,9 @@ def _validate_local_llm_base_url(base_url: str) -> None:
         or parsed.fragment
         or parsed.params
     ):
-        raise LLMConfigError(f"LLM base_url '{base_url}' is not local. Only local/trusted LLM endpoints are permitted.")
+        raise LLMConfigError(
+            "LLM base_url is invalid. Use an http(s) URL without credentials, query, fragment, or control characters."
+        )
     if is_local_llm_endpoint(normalized):
         return
     from llm_provider import is_official_openai_endpoint
@@ -3165,17 +3171,14 @@ def _validate_local_llm_base_url(base_url: str) -> None:
     if is_official_openai_endpoint(normalized):
         return
     hostname = (parsed.hostname or "").lower()
-    thunder_host = hostname.removesuffix(".")
     # Thunder Compute forwards instance ports via *.thundercompute.net, so allow
     # that trusted remote host for running LM Studio on a Thunder GPU instance.
     if (
-        thunder_host == "thundercompute.net"
+        hostname == "thundercompute.net"
         or (
-            thunder_host.endswith(".thundercompute.net")
-            and len(thunder_host) <= 253
-            and not thunder_host.startswith(".")
-            and ".." not in thunder_host
-            and all(_THUNDER_LABEL_RE.fullmatch(label) for label in thunder_host.split("."))
+            hostname.endswith(".thundercompute.net")
+            and len(hostname) <= 253
+            and all(_THUNDER_LABEL_RE.fullmatch(label) for label in hostname.split("."))
         )
     ):
         return
@@ -3190,7 +3193,7 @@ def _validate_local_llm_base_url(base_url: str) -> None:
                 and not parsed.query and not parsed.fragment
                 and parsed.path.rstrip("/") in hosted_paths[hostname]):
             return
-    raise LLMConfigError(f"LLM base_url '{base_url}' is not local. Only local/trusted LLM endpoints are permitted.")
+    raise LLMConfigError(f"LLM base_url '{normalized}' is not local. Only local/trusted LLM endpoints are permitted.")
 
 
 # LLM client cache to avoid creating new HTTP sessions for every request.

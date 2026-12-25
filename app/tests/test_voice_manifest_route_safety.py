@@ -279,12 +279,16 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
             self.assertEqual(404, edit_resp.status_code, edit_resp.text)
             self._assert_no_path_leak(edit_resp.text)
 
-        # Cleanup publication lookup & accept on corrupt clone manifest returns clean 409 without path leak.
+        # Cleanup publication lookup & accept on corrupt clone manifest raises ManifestStorageError
+        # (a ValueError subclass for strict fail-closed callers) and maps to HTTP 409 without path leak.
         for label, raw in (("non_dict", b"[123]"), ("invalid_utf8", b"\xff\xfe")):
             with self.subTest(case=label):
                 self.clones_manifest.write_bytes(raw)
-                with self.assertRaises(vd.HTTPException) as raised:
+                with self.assertRaises(core.ManifestStorageError) as refused:
                     vd._find_cleanup_publication("pub-123")
+                self.assertIsInstance(refused.exception, ValueError)
+                with self.assertRaises(vd.HTTPException) as raised:
+                    vd._raise_cleanup_error(refused.exception)
                 self.assertEqual(409, raised.exception.status_code)
                 self._assert_no_path_leak(str(raised.exception.detail))
                 self.assertEqual(raw, self.clones_manifest.read_bytes())
@@ -292,14 +296,33 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
     def test_edit_mode_rejects_bad_traversal_or_subdir_filenames_without_500_or_leak(self):
         outside_target = self.secret_dir / "secret.wav"
         outside_target.write_bytes(b"RIFFoutside")
+        sub_dir = self.designs_dir / "sub"
+        sub_dir.mkdir()
+        sub_victim = sub_dir / "victim.wav"
+        sub_victim.write_bytes(b"RIFFsub")
+        aside_victim = self.designs_dir / ".del-other.wav"
+        aside_victim.write_bytes(b"RIFFaside")
         preview_before = self.preview_wav.read_bytes()
         bad_rows = (
             ("non_string_int", [{"id": "v1", "filename": 123}], "v1"),
             ("traversal_filename", [{"id": "v1", "filename": "../secret.wav"}], "v1"),
-            ("subdir_filename", [{"id": "v1", "filename": "previews/preview.wav"}], "v1"),
+            ("subdir_previews", [{"id": "v1", "filename": "previews/preview.wav"}], "v1"),
+            ("subdir_nested", [{"id": "v1", "filename": "sub/victim.wav"}], "v1"),
+            ("directory_previews", [{"id": "v1", "filename": "previews"}], "v1"),
+            ("directory_sub", [{"id": "v1", "filename": "sub"}], "v1"),
+            ("manifest_overwrite", [{"id": "v1", "filename": "manifest.json"}], "v1"),
+            ("manifest_lock_overwrite", [{"id": "v1", "filename": "manifest.json.lock"}], "v1"),
+            ("aside_prefix", [{"id": "v1", "filename": ".del-other.wav"}], "v1"),
+            ("nul_filename", [{"id": "v1", "filename": "a\x00b.wav"}], "v1"),
+            ("nul_voice_id_empty_filename", [{"id": "v1\x00", "filename": ""}], "v1\x00"),
+            ("overlong_230_staging", [{"id": "v1", "filename": ("a" * 226) + ".wav"}], "v1"),
+            ("overlong_filename", [{"id": "v1", "filename": ("a" * 300) + ".wav"}], "v1"),
+            ("overlong_voice_id_empty_filename", [{"id": "a" * 300, "filename": ""}], "a" * 300),
             ("whitespace_filename", [{"id": "v1", "filename": "   "}], "v1"),
+            ("padded_filename", [{"id": "v1", "filename": " v1.wav "}], "v1"),
             ("whitespace_voice_id", [{"id": "   ", "filename": "v1.wav"}], "   "),
             ("traversal_voice_id_empty_filename", [{"id": "../secret", "filename": ""}], "../secret"),
+            ("file_as_dir_enotdir", [{"id": "v1", "filename": "v1.wav/child.wav"}], "v1"),
         )
         with TestClient(self.app, raise_server_exceptions=False) as client:
             for label, rows, voice_id in bad_rows:
@@ -321,6 +344,8 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
                     self.assertEqual(raw, self.designs_manifest.read_bytes())
                     self.assertEqual(b"RIFFoutside", outside_target.read_bytes())
                     self.assertEqual(preview_before, self.preview_wav.read_bytes())
+                    self.assertEqual(b"RIFFsub", sub_victim.read_bytes())
+                    self.assertEqual(b"RIFFaside", aside_victim.read_bytes())
 
             # Valid edit with omitted filename still falls back safely to <voice_id>.wav.
             self.designs_manifest.write_text(json.dumps([{"id": "v1"}]), encoding="utf-8")
@@ -337,9 +362,145 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
             self.assertEqual(200, ok_resp.status_code, ok_resp.text)
             self.assertEqual("v1.wav", json.loads(self.designs_manifest.read_text(encoding="utf-8"))[0]["filename"])
 
+    def test_delete_routes_reject_nul_reserved_previews_overlong_fifo_and_link_filenames(self):
+        persona_file = self.designs_dir / "persona" / "book" / "sp" / "preview.wav"
+        persona_file.parent.mkdir(parents=True)
+        persona_file.write_bytes(b"RIFFpersona")
+        preview_before = self.preview_wav.read_bytes()
+        outside_dir = self.secret_dir / "outside_dir"
+        outside_dir.mkdir()
+        outside_victim = outside_dir / "victim.wav"
+        outside_victim.write_bytes(b"RIFFoutside")
+
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            for base_dir, manifest_path, route in (
+                (self.designs_dir, self.designs_manifest, "/api/voice_design/v1"),
+                (self.clones_dir, self.clones_manifest, "/api/clone_voices/v1"),
+            ):
+                aside_file = base_dir / ".del-other.wav"
+                aside_file.write_bytes(b"RIFFaside")
+                cases = [
+                    ("nul_filename", "v1\x00.wav"),
+                    ("manifest_file", "manifest.json"),
+                    ("manifest_upper", "MANIFEST.JSON"),
+                    ("manifest_lock", "manifest.json.lock"),
+                    ("aside_prefix", ".del-other.wav"),
+                    ("overlong_300", ("a" * 300) + ".wav"),
+                    ("backslash_sep", "sub\\victim.wav"),
+                    ("drive_prefix", "C:v1.wav"),
+                    ("padded_filename", " v1.wav"),
+                    ("file_as_dir_enotdir", "v1.wav/child.wav"),
+                ]
+                if base_dir == self.designs_dir:
+                    cases.extend([
+                        ("previews_file", "previews/preview.wav"),
+                        ("previews_dir", "previews"),
+                        ("persona_file", "persona/book/sp/preview.wav"),
+                    ])
+                if can_symlink():
+                    link_dir = base_dir / "linkdir"
+                    if not link_dir.exists() and not link_dir.is_symlink():
+                        link_dir.symlink_to(outside_dir, target_is_directory=True)
+                    cases.append(("symlinked_parent_dir", "linkdir/victim.wav"))
+                if hasattr(os, "mkfifo"):
+                    fifo = base_dir / "fifo.wav"
+                    if not fifo.exists():
+                        os.mkfifo(fifo)
+                    cases.append(("fifo_asset", "fifo.wav"))
+
+                for label, bad_name in cases:
+                    with self.subTest(route=route, case=label):
+                        raw = json.dumps([{"id": "v1", "filename": bad_name}]).encode("utf-8")
+                        manifest_path.write_bytes(raw)
+                        resp = client.delete(route)
+                        self.assertEqual(400, resp.status_code, f"{route} {label}: {resp.text}")
+                        self._assert_no_path_leak(resp.text)
+                        self.assertEqual(raw, manifest_path.read_bytes())
+                        self.assertEqual(b"RIFFaside", aside_file.read_bytes())
+                        self.assertEqual(b"RIFFoutside", outside_victim.read_bytes())
+                        self.assertEqual(preview_before, self.preview_wav.read_bytes())
+                        self.assertEqual(b"RIFFpersona", persona_file.read_bytes())
+
+    def test_cleanup_accept_already_accepted_validates_id_and_filename_before_deleting_session(self):
+        import hashlib
+        import threading
+        import time
+
+        pub_id = "c" * 32
+        wav_bytes = fixtures._wav_bytes(fixtures._tone(5.0))
+        wav_sha = hashlib.sha256(wav_bytes).hexdigest()
+        plan = vd.validate_cleanup_plan(1.0, False)
+        provenance = {
+            "ref_text": "Synthetic sentence.",
+            "source_title": "",
+            "source_url": "",
+            "rights_basis": "",
+            "rights_confirmed": True,
+        }
+        plan_dig = vd.plan_digest(plan)
+        prov_dig = vd.provenance_digest(provenance)
+        measures = {
+            "duration_s": 5.0,
+            "sample_rate": 24000,
+            "peak": 0.5,
+            "silence_ratio": 0.05,
+            "clipping_ratio": 0.0,
+            "sha256": wav_sha,
+        }
+        bad_existing_rows = (
+            ("missing_id", {"filename": "v1.wav", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("blank_id", {"id": "   ", "filename": "v1.wav", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("missing_filename", {"id": "v1", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("traversal_filename", {"id": "v1", "filename": "../escape.wav", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("subdir_filename", {"id": "v1", "filename": "sub/victim.wav", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("manifest_filename", {"id": "v1", "filename": "manifest.json", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("nul_filename", {"id": "v1", "filename": "v1\x00.wav", "cleanup_receipt": {"publication_id": pub_id}}),
+            ("overlong_filename", {"id": "v1", "filename": ("a" * 300) + ".wav", "cleanup_receipt": {"publication_id": pub_id}}),
+        )
+        for index, (label, row) in enumerate(bad_existing_rows):
+            with self.subTest(case=label):
+                token = f"{index:032x}"
+                cleanup_dir = self.uploads_dir / ".reference-cleanup" / token
+                cleanup_dir.mkdir(parents=True, exist_ok=True)
+                for fname in ("source.wav", "original.wav", "candidate.wav"):
+                    (cleanup_dir / fname).write_bytes(wav_bytes)
+                session = {
+                    "token": token,
+                    "created": time.time(),
+                    "consumed": False,
+                    "plan": plan,
+                    "plan_digest": plan_dig,
+                    "audio_channel": "mix",
+                    "publication_id": pub_id,
+                    "provenance": provenance,
+                    "provenance_digest": prov_dig,
+                    "source_filename": "sample.wav",
+                    "source_channels": 1,
+                    "raw_source_sha256": wav_sha,
+                    "normalized_original_sha256": wav_sha,
+                    "candidate_sha256": wav_sha,
+                    "original_measures": measures,
+                    "candidate_measures": measures,
+                    "verification": {},
+                }
+                (cleanup_dir / "session.json").write_text(json.dumps(session), encoding="utf-8")
+                self.clones_manifest.write_text(json.dumps([row]), encoding="utf-8")
+                with self.assertRaises(vd.HTTPException) as raised:
+                    vd._accept_cleanup_sync(
+                        token,
+                        provenance,
+                        prov_dig,
+                        (wav_sha, wav_sha, wav_sha, plan_dig, prov_dig, "mix"),
+                        threading.Event(),
+                    )
+                self.assertEqual(400, raised.exception.status_code)
+                self._assert_no_path_leak(str(raised.exception.detail))
+                self.assertTrue(cleanup_dir.is_dir(), "session dir must survive invalid existing manifest row")
+
     def test_nonfinite_floats_and_lone_surrogates_in_manifests_never_500(self):
         payloads = (
             ("nan", b'[{"id":"v1","filename":"v1.wav","duration_s":NaN}]'),
+            ("nan_in_list", b'[{"id":"v1","filename":"v1.wav","scores":[NaN]}]'),
             ("pos_inf", b'[{"id":"v1","filename":"v1.wav","duration_s":Infinity}]'),
             ("neg_inf", b'[{"id":"v1","filename":"v1.wav","duration_s":-Infinity}]'),
             ("overflow_pos", b'[{"id":"v1","filename":"v1.wav","duration_s":1e400}]'),
@@ -367,6 +528,16 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
                         self.assertEqual([], listed.json())
                         self._assert_no_path_leak(listed.text)
 
+                    # One bad row hides only itself on the list routes.
+                    healthy = b'[{"id":"ok","filename":"ok.wav"},' + raw[1:]
+                    for manifest, route in (
+                        (self.designs_manifest, "/api/voice_design/list"),
+                        (self.clones_manifest, "/api/clone_voices/list"),
+                    ):
+                        manifest.write_bytes(healthy)
+                        self.assertEqual([{"id": "ok", "filename": "ok.wav"}], client.get(route).json())
+                        manifest.write_bytes(raw)
+
                     saved = client.post("/api/voice_design/save", json=save_payload)
                     self.assertEqual(409, saved.status_code, f"{label} save: {saved.text}")
                     self._assert_no_path_leak(saved.text)
@@ -388,7 +559,7 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
             if hasattr(os, "mkfifo"):
                 self.designs_manifest.unlink(missing_ok=True)
                 os.mkfifo(self.designs_manifest)
-                self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+                self.assertEqual([], core._get_listable_voice_rows(str(self.designs_manifest)))
                 with self.assertRaises(core.ManifestStorageError) as raised:
                     core._load_manifest(str(self.designs_manifest), for_update=True)
                 self._assert_no_path_leak(str(raised.exception))
@@ -432,11 +603,11 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
         with patch.object(core.os, "fstat", return_value=fake_fifo):
             with self.assertRaises(core.ManifestStorageError):
                 core._load_manifest(str(self.designs_manifest), for_update=True)
-            self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+            self.assertEqual([], core._get_listable_voice_rows(str(self.designs_manifest)))
         with patch.object(core, "is_link_or_junction", return_value=True):
             with self.assertRaises(core.ManifestStorageError):
                 core._load_manifest(str(self.designs_manifest), for_update=True)
-            self.assertEqual([], core._load_manifest(str(self.designs_manifest)))
+            self.assertEqual([], core._get_listable_voice_rows(str(self.designs_manifest)))
 
     def test_finish_interrupted_voice_deletions_ignores_non_string_and_unhashable_ids(self):
         # Kills P11: non-string and unhashable IDs must neither crash nor match numeric .del-123.
@@ -525,12 +696,9 @@ class VoiceManifestRouteSafetyTests(unittest.TestCase):
         self.clones_manifest.write_text("[]", encoding="utf-8")
 
         real_loader = vd._load_voice_manifest_for_update
-        calls = {"n": 0}
 
         def corrupt_on_publish(path):
-            calls["n"] += 1
-            if calls["n"] >= 2:
-                self.clones_manifest.write_bytes(b"[123]")
+            self.clones_manifest.write_bytes(b"[123]")
             return real_loader(path)
 
         with patch.object(vd, "_load_voice_manifest_for_update", side_effect=corrupt_on_publish), \

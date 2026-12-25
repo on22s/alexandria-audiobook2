@@ -292,6 +292,12 @@ class AppError409PreservationTests(unittest.TestCase):
                 self.assertEqual(409, safe_copy.status_code)
                 self.assertIsNone(safe_copy.headers)
 
+        # Structured mutable detail is also deep-copied so mutations do not leak back.
+        structured = core.AppError(400, {"message": "Busy", "items": [1]}, key="error.task.already_running")
+        structured_copy = core.get_app_error_with_status(structured, 409)
+        structured_copy.detail["items"].append(2)
+        self.assertEqual({"message": "Busy", "items": [1]}, structured.detail)
+
 
 if __name__ == "__main__":
     unittest.main()

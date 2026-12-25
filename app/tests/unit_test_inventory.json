@@ -1592,6 +1592,8 @@
     "tests.test_b1_5_properties.AppErrorPreservationPropertyTests.test_sound_candidate_busy_rewrite_preserves_every_apperror_field"
     , "tests.test_b1_5_properties.DatasetJunctionPropertyTests.test_linked_dataset_delete_never_deletes_target_directory"
     , "tests.test_b1_5_properties.LlmUrlPropertyTests.test_any_userinfo_query_fragment_or_control_char_is_rejected"
+    , "tests.test_b1_5_properties.LlmUrlPropertyTests.test_dot_only_hosts_and_trailing_dot_ipv4_are_rejected"
+    , "tests.test_b1_5_properties.VoiceManifestPropertyTests.test_a_library_read_returns_every_row_that_json_accepts"
     , "tests.test_b1_5_properties.VoiceManifestPropertyTests.test_corrupt_manifests_never_leak_parent_path"
     , "tests.test_b1_5_properties.VoiceManifestPropertyTests.test_delete_routes_never_keyerror_on_rows_missing_id"
   ]
@@ -14244,6 +14246,7 @@
     , "tests.test_lora_route_safety.LoraRouteSafetyTests.test_checkpoint_routes_already_reject_other_gpu_tasks"
     , "tests.test_lora_route_safety.LoraRouteSafetyTests.test_failed_preview_cannot_publish_partial_cache_and_next_attempt_recovers"
     , "tests.test_lora_route_safety.LoraRouteSafetyTests.test_legacy_invalid_preview_is_rebuilt_instead_of_served"
+    , "tests.test_lora_route_safety.LoraRouteSafetyTests.test_training_keeps_every_library_row_that_json_accepts"
     , "tests.test_lora_route_safety.LoraRouteSafetyTests.test_training_registers_metadata_only_after_successful_uncancelled_subprocess"
     , "tests.test_lora_route_safety.LoraTestAudioPublicationTests.test_rejected_and_partial_test_generations_do_not_return_or_reuse_a_saved_url"
   ]
@@ -28310,12 +28313,14 @@
     , "tests.test_voice_load_requests_js.VoiceLoadRequestsJsTests.test_save_failure_and_concurrent_edit_never_replace_voice_cards"
   ]
   , "test_voice_manifest_route_safety": [
-    "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_and_design_edit_handle_corrupt_and_missing_id_manifests"
+    "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_already_accepted_validates_id_and_filename_before_deleting_session"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_and_design_edit_handle_corrupt_and_missing_id_manifests"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_cleanup_accept_rollback_preserves_lineage_when_manifest_corrupts_mid_publish"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_delete_translates_lock_timeout_and_enospc"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_clone_upload_on_corrupt_manifest_returns_409_and_leaves_no_orphan_wav"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_corrupt_manifests_return_409_without_path_leak_on_save_and_delete"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_delete_routes_handle_missing_id_rows_without_keyerror_500"
+    , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_delete_routes_reject_nul_reserved_previews_overlong_fifo_and_link_filenames"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_edit_mode_rejects_bad_traversal_or_subdir_filenames_without_500_or_leak"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_fifo_and_symlink_manifests_are_refused_without_hang_or_escape"
     , "tests.test_voice_manifest_route_safety.VoiceManifestRouteSafetyTests.test_finish_interrupted_voice_deletions_ignores_non_string_and_unhashable_ids"

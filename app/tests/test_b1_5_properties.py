@@ -68,6 +68,28 @@ class LlmUrlPropertyTests(unittest.TestCase):
             self.assertEqual(url, settings.normalize_llm_endpoint(url))
             core._validate_local_llm_base_url(url)
 
+    @example(".")
+    @example("..")
+    @example("127.0.0.1.")
+    @example("0.0.0.0.")
+    @given(
+        host=st.one_of(
+            st.text(alphabet=".", min_size=1, max_size=4),
+            st.tuples(
+                st.integers(0, 255),
+                st.integers(0, 255),
+                st.integers(0, 255),
+                st.integers(0, 255),
+            ).map(lambda octets: f"{octets[0]}.{octets[1]}.{octets[2]}.{octets[3]}."),
+        )
+    )
+    def test_dot_only_hosts_and_trailing_dot_ipv4_are_rejected(self, host):
+        url = f"http://{host}:8080/v1"
+        self.assertIsNone(settings.normalize_llm_endpoint(url), repr(url))
+        self.assertFalse(settings.is_local_llm_endpoint(url), repr(url))
+        with self.assertRaises(core.LLMConfigError, msg=repr(url)):
+            core._validate_local_llm_base_url(url)
+
 
 class VoiceManifestPropertyTests(unittest.TestCase):
     @example(b"[123]")
@@ -105,6 +127,24 @@ class VoiceManifestPropertyTests(unittest.TestCase):
                 core._load_manifest(str(manifest), for_update=True)
             self.assertNotIn(str(secret_dir), str(raised.exception))
             self.assertNotIn("prop_secret_host_dir", str(raised.exception))
+
+    @example([{"id": "a"}, {"id": "b", "final_loss": float("nan")}])
+    @given(
+        st.lists(
+            st.dictionaries(
+                st.text(max_size=6),
+                st.one_of(st.floats(), st.text(max_size=6), st.none()),
+                max_size=3,
+            ),
+            max_size=5,
+        )
+    )
+    def test_a_library_read_returns_every_row_that_json_accepts(self, rows):
+        """The LoRA library saves what this read returns, so a missing row is a lost voice."""
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.json"
+            manifest.write_text(json.dumps(rows), encoding="utf-8")
+            self.assertEqual(json.dumps(rows), json.dumps(core._load_manifest(str(manifest))))
 
     @example([{"name": "noid"}], "v1")
     @given(
