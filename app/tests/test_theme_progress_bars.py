@@ -38,6 +38,7 @@ PIXEL_ART_CSS_PATH = STATIC / "css" / "pixel-art.css"
 MASK_DIR = STATIC / "img" / "progress"
 MASK_TOOL = ROOT / "tools" / "progress_bars" / "make_masks.py"
 CORE_JS = STATIC / "js" / "app-core.js"
+VOICELAB_JS = STATIC / "js" / "app-voicelab.js"
 WORKBENCH_JS = STATIC / "js" / "app-workbench.js"
 TRAINING_JS = STATIC / "js" / "app-training.js"
 
@@ -74,6 +75,13 @@ def _luminance(hex_color: str) -> float:
         for c in channels
     ]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _mix_hex(c1: str, weight1: float, c2: str) -> str:
+    rgb1 = [int(c1[i : i + 2], 16) for i in (1, 3, 5)]
+    rgb2 = [int(c2[i : i + 2], 16) for i in (1, 3, 5)]
+    out = [round(a * weight1 + b * (1.0 - weight1)) for a, b in zip(rgb1, rgb2, strict=True)]
+    return f"#{out[0]:02x}{out[1]:02x}{out[2]:02x}"
 
 
 def _contrast(c1: str, c2: str) -> float:
@@ -149,7 +157,7 @@ class SevenBarMarkupAndCompactSitesTests(unittest.TestCase):
         wb_hits = wb.count("tp tp-dither tp-sm tp-indeterminate")
         self.assertEqual(3, core_hits, "app-core.js must keep all 3 inline tp-sm sites")
         self.assertEqual(1, wb_hits, "app-workbench.js must keep its inline tp-sm site")
-        css = CSS_PATH.read_text(encoding="utf-8")
+        css = _strip_comments(CSS_PATH.read_text(encoding="utf-8"))
         self.assertIn(".tp.tp-sm {", css)
         self.assertIn("height: 20px;", css)
         self.assertIn(".tp.tp-sm.tp-indeterminate::after", css)
@@ -194,7 +202,17 @@ class MaskDeterminismAndServingTests(unittest.TestCase):
 
 class ContrastAndPc98NativeTests(unittest.TestCase):
     def test_all_eight_themes_meet_wcag_contrast_and_light_surface_rules(self):
-        css = CSS_PATH.read_text(encoding="utf-8")
+        css = _strip_comments(CSS_PATH.read_text(encoding="utf-8"))
+        # VFD blended ground strength keeps 4-layer VFD composite >= 3.0:1 vs track
+        tool = _load_mask_tool()
+        vfd_masks = tool.build_vfd_masks(tool.make_blue_noise_32())
+        vfd_cell, vfd_rms, vfd_peak = vfd_masks["vfd_cell"], vfd_masks["vfd_rms"], vfd_masks["vfd_peak"]
+        n_vfd = len(vfd_cell) * len(vfd_cell[0])
+        w_peak = sum(vfd_peak[y][x] for y in range(len(vfd_cell)) for x in range(len(vfd_cell[0]))) / n_vfd
+        w_rms = sum((1 - vfd_peak[y][x]) and vfd_rms[y][x] for y in range(len(vfd_cell)) for x in range(len(vfd_cell[0]))) / n_vfd
+        w_cell = sum((1 - vfd_peak[y][x]) and (1 - vfd_rms[y][x]) and vfd_cell[y][x] for y in range(len(vfd_cell)) for x in range(len(vfd_cell[0]))) / n_vfd
+        w_ground = 1.0 - w_peak - w_rms - w_cell
+
         for theme in THEMES:
             tokens = _extract_theme_tokens(css, theme)
             with self.subTest(theme=theme):
@@ -202,11 +220,11 @@ class ContrastAndPc98NativeTests(unittest.TestCase):
                 # Compact pill text >= 4.5:1
                 pill_ratio = _contrast(tokens["--tp-pill-fg"], tokens["--tp-pill-bg"])
                 self.assertGreaterEqual(pill_ratio, 4.5, f"{theme} pill {pill_ratio:.2f}")
-                # VFD bay readout >= 4.5:1 and ruler ticks >= 3.0:1
+                # VFD bay readout >= 4.5:1 and ruler text >= 4.5:1
                 bay_ratio = _contrast(tokens["--tp-b-bay-fg"], tokens["--tp-b-bay-bg"])
                 self.assertGreaterEqual(bay_ratio, 4.5, f"{theme} bay {bay_ratio:.2f}")
                 tick_ratio = _contrast(tokens["--tp-b-tick"], tokens["--tp-b-ruler-bg"])
-                self.assertGreaterEqual(tick_ratio, 3.0, f"{theme} tick {tick_ratio:.2f}")
+                self.assertGreaterEqual(tick_ratio, 4.5, f"{theme} tick {tick_ratio:.2f}")
                 # Zero dark troughs on light cards
                 if theme in ("light", "bread", "pc98"):
                     for fam in ("a", "b", "c", "d"):
@@ -215,6 +233,38 @@ class ContrastAndPc98NativeTests(unittest.TestCase):
                             _luminance(track),
                             0.70,
                             f"{theme} family {fam} track {track} is too dark for a light card",
+                        )
+                if not theme.startswith("pc98"):
+                    b_ground_pct = float(tokens["--tp-b-ground-pct"].rstrip("%")) / 100.0
+                    b_cell_pct = float(tokens["--tp-b-cell-pct"].rstrip("%")) / 100.0
+                    self.assertGreaterEqual(
+                        b_ground_pct,
+                        0.45,
+                        f"{theme} --tp-b-ground-pct too low ({b_ground_pct:.2f})",
+                    )
+                    b_track = tokens["--tp-b-track"]
+                    for state in ("run", "done", "pause", "fail"):
+                        ink0 = tokens[f"--tp-b-{state}-0"]
+                        ink1 = tokens[f"--tp-b-{state}-1"]
+                        ink2 = tokens[f"--tp-b-{state}-2"]
+                        ground_hex = _mix_hex(ink0, b_ground_pct, b_track)
+                        cell_hex = _mix_hex(ink0, b_cell_pct, b_track)
+                        # Area-weighted 4-layer VFD composite contrast
+                        comp_rgb = [
+                            round(
+                                w_ground * int(ground_hex[i : i + 2], 16)
+                                + w_cell * int(cell_hex[i : i + 2], 16)
+                                + w_rms * int(ink1[i : i + 2], 16)
+                                + w_peak * int(ink2[i : i + 2], 16)
+                            )
+                            for i in (1, 3, 5)
+                        ]
+                        comp_hex = f"#{comp_rgb[0]:02x}{comp_rgb[1]:02x}{comp_rgb[2]:02x}"
+                        vfd_ratio = _contrast(comp_hex, b_track)
+                        self.assertGreaterEqual(
+                            vfd_ratio,
+                            3.0,
+                            f"{theme} VFD {state} composite {comp_hex} vs {b_track} = {vfd_ratio:.2f}",
                         )
                 # Every family x every state primary fill inks >= 3.0:1 against its track
                 for fam in ("a", "b", "c", "d"):
@@ -268,11 +318,87 @@ class ContrastAndPc98NativeTests(unittest.TestCase):
 
 class AccessibilityPreservationAndJsContractTests(unittest.TestCase):
     def test_reduced_motion_forced_colors_dppx_pa_hidden_and_pixel_art_preservation(self):
-        css = CSS_PATH.read_text(encoding="utf-8")
+        # Exact stylesheet load order in index.html
+        markup = INDEX_PATH.read_text(encoding="utf-8")
+        pc98_pos = markup.index("/static/css/pc98-theme.css?v=__APP_BUILD__")
+        prog_pos = markup.index("/static/css/progress-bars.css?v=__APP_BUILD__")
+        pa_pos = markup.index("/static/css/pixel-art.css?v=__APP_BUILD__")
+        self.assertLess(pc98_pos, prog_pos, "progress-bars.css must load after pc98-theme.css")
+        self.assertLess(prog_pos, pa_pos, "progress-bars.css must load before pixel-art.css")
+
+        css = _strip_comments(CSS_PATH.read_text(encoding="utf-8"))
+
+        # Core frame, honest 0% fill box, world-origin masks, and compact fill default
+        frame_rule = re.search(
+            r'\.tp\[class\*="tp-craft-"\],\s*\.tp\.tp-sm\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(frame_rule)
+        self.assertIn("overflow: hidden;", frame_rule.group(1))
+        self.assertIn("border-radius: 0;", frame_rule.group(1))
+        self.assertIn("image-rendering: pixelated;", frame_rule.group(1))
+
+        fill_rule = re.search(
+            r'\.tp\[class\*="tp-craft-"\]\s+\.tp-fill,\s*\.tp\.tp-sm\s+\.tp-fill\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(fill_rule)
+        self.assertIn("width: 0;", fill_rule.group(1))
+        self.assertIn("padding: 0;", fill_rule.group(1))
+        self.assertIn("margin: 0;", fill_rule.group(1))
+        self.assertIn("overflow: hidden;", fill_rule.group(1))
+        self.assertIn("background-color: var(--tp-fill-base, transparent);", fill_rule.group(1))
+
+        bg_override = re.search(
+            r'\.tp\[class\*="tp-craft-"\]\s+\.tp-fill:is\(\.bg-info,\s*\.bg-success,\s*\.bg-warning,\s*\.bg-danger\)\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(bg_override)
+        self.assertIn("background-color: var(--tp-fill-base, transparent) !important;", bg_override.group(1))
+
+        sm_fill_rule = re.search(r"\}\n\.tp\.tp-sm\s+\.tp-fill\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(sm_fill_rule)
+        self.assertIn("--tp-fill-base: var(--tp-b-cell);", sm_fill_rule.group(1))
+
+        layer_rule = re.search(r'\.tp\s+\.tp-layer\s*\{([^}]*)\}', css)
+        self.assertIsNotNone(layer_rule)
+        self.assertIn("-webkit-mask-position: 0 0;", layer_rule.group(1))
+        self.assertIn("mask-position: 0 0;", layer_rule.group(1))
+
+        # VFD well inner height (19px minus 1px border-bottom) matches 18px VFD masks
+        vfd_grid = re.search(r"\.tp-craft-vfd\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(vfd_grid)
+        self.assertIn("grid-template-rows: 19px 11px;", vfd_grid.group(1))
+        vfd_well = re.search(r"\.tp-vfd-well\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(vfd_well)
+        self.assertIn("height: 19px;", vfd_well.group(1))
+        self.assertIn("border-bottom: 1px solid", vfd_well.group(1))
+        vfd_cell_raw = (MASK_DIR / "vfd_cell.png").read_bytes()
+        _, vfd_h = struct.unpack(">II", vfd_cell_raw[16:24])
+        self.assertEqual(18, vfd_h)
+
+        # Risograph wet-ink frontier mask feathers track paper in toward the right edge
+        tool = _load_mask_tool()
+        riso_edge = tool.build_risograph_masks(tool.make_blue_noise_32(), tool.make_bayer8())["riso_edge"]
+        left_paper = sum(row[x] for row in riso_edge for x in range(8))
+        right_paper = sum(row[x] for row in riso_edge for x in range(8, 16))
+        self.assertLess(left_paper, right_paper, "riso_edge must fade into track paper on the right")
+
         self.assertIn("@media (min-resolution: 1.15dppx) and (max-resolution: 1.375dppx)", css)
         self.assertIn("--tp-px: 0.8px;", css)
-        self.assertIn("html.pa-hidden .tp[class*=\"tp-craft-\"] .tp-fill", css)
-        self.assertIn("animation-play-state: paused !important;", css)
+
+        pa_hidden_rule = re.search(r"(html\.pa-hidden[^{]+)\{([^}]*)\}", css)
+        self.assertIsNotNone(pa_hidden_rule)
+        for selector in (
+            'html.pa-hidden .tp[class*="tp-craft-"] .tp-fill',
+            'html.pa-hidden .tp[class*="tp-craft-"] .tp-frontier',
+            'html.pa-hidden .tp[class*="tp-craft-"] .tp-frontier::after',
+            'html.pa-hidden .tp[class*="tp-craft-"] .tp-peak',
+            'html.pa-hidden .tp[class*="tp-craft-"] .tp-vfd-led',
+            "html.pa-hidden .tp.tp-sm.tp-indeterminate::after",
+        ):
+            self.assertIn(selector, pa_hidden_rule.group(1))
+        self.assertIn("animation-play-state: paused !important;", pa_hidden_rule.group(2))
 
         rm_block = css[css.index("@media (prefers-reduced-motion: reduce)") :]
         self.assertIn("animation: none !important;", rm_block)
@@ -289,6 +415,12 @@ class AccessibilityPreservationAndJsContractTests(unittest.TestCase):
             2,
             "both VFD LED and bar fills must opt out of forced-color stripping",
         )
+        self.assertIn(
+            '.tp[class*="tp-craft-"] .tp-fill:is(.bg-info, .bg-success, .bg-warning, .bg-danger)',
+            fc_block,
+            "forced-colors Highlight rule must match LoRA .bg-* override specificity",
+        )
+        self.assertIn("border-color: Highlight !important;", fc_block)
 
         # Preservation guards: pixel-art.css triggers and app-training.js classes intact
         pa_css = PIXEL_ART_CSS_PATH.read_text(encoding="utf-8")
@@ -397,6 +529,28 @@ assert.strictEqual(bare.innerText, '60%');
             timeout=20,
         )
         self.assertEqual(0, proc.returncode, proc.stderr or proc.stdout)
+
+    def test_js_callsites_wire_semantic_state_for_full_script_preparer_and_voicelab(self):
+        core_js = CORE_JS.read_text(encoding="utf-8")
+        vl_js = VOICELAB_JS.read_text(encoding="utf-8")
+        wb_js = WORKBENCH_JS.read_text(encoding="utf-8")
+
+        def _call_snippet(src: str, bar_id: str) -> str:
+            needle = f"renderTexturedProgress(document.getElementById('{bar_id}')"
+            idx = src.index(needle)
+            return src[idx : idx + 520]
+
+        full_call = _call_snippet(core_js, "full-progress-bar")
+        self.assertRegex(full_call, r"state\s*:\s*total\s*>\s*0\s*&&\s*completed\s*===\s*total\s*\?\s*'done'\s*:\s*'running'")
+
+        script_call = _call_snippet(core_js, "script-progress-bar")
+        self.assertRegex(script_call, r"state\s*:\s*status\.paused\s*\?\s*'paused'\s*:\s*null")
+
+        vl_call = _call_snippet(vl_js, "vl-progress-bar")
+        self.assertRegex(vl_call, r"state\s*:\s*s\.paused\s*\?\s*'paused'\s*:\s*null")
+
+        prep_call = _call_snippet(wb_js, "preparer-progress-bar")
+        self.assertRegex(prep_call, r"state\s*:\s*state\.paused\s*\?\s*'paused'\s*:\s*null")
 
 
 if __name__ == "__main__":
