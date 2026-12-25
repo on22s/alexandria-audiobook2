@@ -960,7 +960,13 @@
     , "tests.test_audacity_export_quality.AudacityExportQualityTests.test_zip64_old_and_new_python_end_locations_with_and_without_prefix"
   ]
   , "test_audio_channels": [
-    "tests.test_audio_channels.AudioChannelTests.test_actual_preview_import_and_asr_stream_select_same_channel"
+    "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_create_stage_writes_metadata_atomically_and_cleans_up_failed_writes"
+    , "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_http_endpoints_return_400_on_corrupt_stage_metadata"
+    , "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_open_stage_and_remove_stage_reject_symlinks_and_non_regular_files"
+    , "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_open_stage_rejects_corrupt_metadata_without_leaking_paths"
+    , "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_remove_expired_tolerates_corrupt_siblings_and_prunes_stale_entries"
+    , "tests.test_audio_channels.AudioChannelStagingSafetyTests.test_valid_stage_roundtrip_preserves_metadata_and_bytes"
+    , "tests.test_audio_channels.AudioChannelTests.test_actual_preview_import_and_asr_stream_select_same_channel"
     , "tests.test_audio_channels.AudioChannelTests.test_batch_http_consumes_previews_once_and_dispatches_selected_channel"
     , "tests.test_audio_channels.AudioChannelTests.test_cancelled_preview_stops_owned_child_before_returning"
     , "tests.test_audio_channels.AudioChannelTests.test_malformed_ffprobe_output_preserves_the_parse_cause"
