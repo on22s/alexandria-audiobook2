@@ -1400,6 +1400,7 @@
     , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_non_string_harness_sha256_is_rejected_without_type_error"
     , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_top_level_non_dict_json_types_are_classified_exploratory"
     , "tests.test_audit_experiment_artifacts.ClassifyArtifactTypeSafetyTests.test_valid_provenance_seed_precedence_and_meta_controls"
+    , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_bom_invalid_utf8_and_oversized_int_are_rejected_as_unreadable"
     , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_build_audit_combines_valid_malformed_deep_and_non_finite_artifacts"
     , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_depth_1200_json_is_unreadable_identically_across_runtimes"
     , "tests.test_audit_experiment_artifacts.JsonDepthAndNonFiniteTests.test_exact_depth_boundary_and_wide_shallow_structures"

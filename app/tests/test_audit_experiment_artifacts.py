@@ -244,6 +244,16 @@ class ClassifyArtifactTypeSafetyTests(unittest.TestCase):
                 self.assertIsNone(row["commit"])
                 self.assertEqual("exploratory", row["classification"])
 
+        for contract, payload in (
+            ("provenance", {"provenance": {"git": {"commit": "", "harness_sha256": "0" * 64}}}),
+            ("meta", {"meta": {"git": {"commit": ""}}}),
+        ):
+            with self.subTest(contract=contract, commit=""):
+                path = self._write_json(f"{contract}_empty_commit.json", payload)
+                row = audit.classify_artifact(path)
+                self.assertEqual("", row["commit"])
+                self.assertEqual("exploratory", row["classification"])
+
     def test_top_level_non_dict_json_types_are_classified_exploratory(self):
         list_row = audit.classify_artifact(self._write_json("top_list.json", [1, 2, 3]))
         self.assertEqual("exploratory", list_row["classification"])
@@ -319,8 +329,7 @@ class JsonDepthAndNonFiniteTests(unittest.TestCase):
 
     def test_exact_depth_boundary_and_wide_shallow_structures(self):
         limit = audit.MAX_JSON_DEPTH
-        self.assertGreaterEqual(limit, 32)
-        self.assertLessEqual(limit, 256)
+        self.assertEqual(100, limit)
 
         for label, builder in (
             ("list", _nested_list_text),
@@ -345,6 +354,64 @@ class JsonDepthAndNonFiniteTests(unittest.TestCase):
         wide_row = audit.classify_artifact(wide_path)
         self.assertEqual("provisional", wide_row["classification"])
         self.assertEqual(limit + 50, wide_row["row_count"])
+
+        # Deep child must be caught regardless of sibling position (first/middle/last).
+        deep_inner = json.loads(_nested_list_text(limit))
+        for label, payload in (
+            ("dict_first", {"deep": deep_inner, "m": 0, "z": 1}),
+            ("dict_middle", {"a": 0, "deep": deep_inner, "z": 1}),
+            ("dict_last", {"a": 0, "m": 1, "deep": deep_inner}),
+            ("list_first", [deep_inner, 0, 1]),
+            ("list_middle", [0, deep_inner, 1]),
+            ("list_last", [0, 1, deep_inner]),
+        ):
+            with self.subTest(position=label):
+                pos_path = self._write_raw(f"{label}.json", json.dumps(payload))
+                pos_row = audit.classify_artifact(pos_path)
+                self.assertEqual("exploratory", pos_row["classification"])
+                self.assertEqual("unknown", pos_row["completeness"])
+                self.assertEqual("unreadable JSON: ValueError", pos_row["reason"])
+
+        # Escaped quotes, backslashes, and brackets inside strings do not count as nesting.
+        esc_doc = {
+            'key"[[{\\': '\\"[{]}' * 150 + '"' + "[[" * 200,
+            "meta": {"git": {"commit": "abc1234"}},
+        }
+        esc_path = self._write_raw("escaped_strings.json", json.dumps(esc_doc))
+        esc_row = audit.classify_artifact(esc_path)
+        self.assertEqual("provisional", esc_row["classification"])
+        self.assertNotIn("unreadable JSON", esc_row["reason"])
+
+    def test_bom_invalid_utf8_and_oversized_int_are_rejected_as_unreadable(self):
+        cases = (
+            ("bom", b'\xef\xbb\xbf{"rows": []}', "JSONDecodeError"),
+            ("invalid_utf8_header", b'\xff\xfe{"rows": []}', "UnicodeDecodeError"),
+            ("invalid_utf8_body", b'{"a": "\x80"}', "UnicodeDecodeError"),
+            ("huge_int_4301", ('{"a": ' + "9" * 4301 + "}").encode("utf-8"), "ValueError"),
+        )
+        sample_audit = {
+            "scope": "structural audit only; classifications do not validate scientific conclusions",
+            "summary": {"artifacts_that_generated_nothing": 0},
+            "artifacts": [],
+        }
+        for label, raw_bytes, expected_exc in cases:
+            with self.subTest(case=label):
+                path = self.root / f"{label}.json"
+                path.write_bytes(raw_bytes)
+                row = audit.classify_artifact(str(path))
+                self.assertEqual("exploratory", row["classification"])
+                self.assertEqual("unknown", row["completeness"])
+                self.assertIsNone(row["identity_contract"])
+                self.assertFalse(row["has_rows"])
+                self.assertEqual(f"unreadable JSON: {expected_exc}", row["reason"])
+
+                argv = ["audit_experiment_artifacts.py", "--out", str(path), "--check"]
+                with patch.object(audit, "build_audit", return_value=sample_audit), \
+                        patch.object(audit, "indexable_artifacts", return_value=([], [])), \
+                        patch.object(sys, "argv", argv):
+                    with self.assertRaises(SystemExit) as caught:
+                        audit.main()
+                self.assertIn("structural audit is unreadable", str(caught.exception))
 
     def test_depth_1200_json_is_unreadable_identically_across_runtimes(self):
         for label, raw_text in (
