@@ -182,7 +182,7 @@ def main() -> int:
         existing = {}
         try:
             existing = json.loads(report_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
         if not args.overwrite and is_reusable_report(existing, fingerprint):
             report = existing

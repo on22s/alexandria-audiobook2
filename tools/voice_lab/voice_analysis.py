@@ -205,7 +205,7 @@ def get_completed_analysis_phase(path):
     import json
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         if path.exists():
             print(f"Warning: unreadable phase evidence {get_safe_file_name(path)}: {type(exc).__name__}")
         return {}
@@ -256,6 +256,7 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
                                            ensure_zip_archive_readable)
     def apply_unique_copy(source, destination, expected):
         from contextlib import suppress
+        import errno
         destination = Path(destination)
         with ensure_zip_archive_readable(source, expected):
             fd, temporary_name = tempfile.mkstemp(
@@ -277,12 +278,28 @@ def run_dedup(model, device, zips2_root, output_dir, seed=42):
                 shutil.copystat(source, temporary)
                 os.replace(temporary, destination)
                 replaced = True
-                with suppress(OSError, AttributeError):
-                    dir_fd = os.open(destination.parent, os.O_RDONLY)
+                if os.name != "nt":
+                    unsupported_dir_fsync = (
+                        errno.EINVAL,
+                        getattr(errno, "ENOTSUP", errno.EINVAL),
+                        getattr(errno, "EOPNOTSUPP", errno.EINVAL),
+                        getattr(errno, "ENOSYS", errno.EINVAL),
+                        getattr(errno, "ENOTTY", errno.EINVAL),
+                    )
+                    open_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                     try:
-                        os.fsync(dir_fd)
-                    finally:
-                        os.close(dir_fd)
+                        dir_fd = os.open(destination.parent, open_flags)
+                    except OSError as exc:
+                        if exc.errno not in unsupported_dir_fsync:
+                            raise
+                    else:
+                        try:
+                            os.fsync(dir_fd)
+                        except OSError as exc:
+                            if exc.errno not in unsupported_dir_fsync:
+                                raise
+                        finally:
+                            os.close(dir_fd)
             finally:
                 if not replaced:
                     with suppress(OSError):

@@ -182,6 +182,8 @@ class ApplyUniqueCopySafetyTests(unittest.TestCase):
             self.assertEqual(1, len(created_temps), "apply_unique_copy must stage via mkstemp")
             if mode == "fdopen":
                 self.assertEqual(1, len(closed_fds), "unowned mkstemp fd must be closed before unlink")
+            else:
+                self.assertEqual([], closed_fds, "owned fdopen descriptor must not be double-closed")
             self.assertFalse(created_temps[0].exists(), "staged temp file leaked on failure")
             self.assertFalse(dest_path.with_suffix(dest_path.suffix + ".tmp").exists())
             self.assertEqual(prior_bytes, dest_path.read_bytes())
@@ -205,9 +207,16 @@ class ApplyUniqueCopySafetyTests(unittest.TestCase):
             events: list[tuple[str, str]] = []
             mkstemp_calls: list[dict] = []
             real_mkstemp = tempfile.mkstemp
+            real_fdopen = os.fdopen
+            real_open = os.open
+            real_close = os.close
             real_fsync = os.fsync
             real_replace = os.replace
             staged_info: dict[str, object] = {}
+            active_dir_fds: set[int] = set()
+            dir_closed: list[int] = []
+            original_mtime = 1_700_000_123
+            os.utime(zip_path, (original_mtime, original_mtime))
 
             def track_mkstemp(*args, **kwargs):
                 fd, path = real_mkstemp(*args, **kwargs)
@@ -218,10 +227,38 @@ class ApplyUniqueCopySafetyTests(unittest.TestCase):
                     staged_info["active"] = True
                 return fd, path
 
+            def track_fdopen(fd, *args, **kwargs):
+                stream = real_fdopen(fd, *args, **kwargs)
+                if staged_info.get("active") and fd == staged_info.get("fd"):
+                    real_flush = stream.flush
+
+                    def track_flush():
+                        if staged_info.get("active"):
+                            events.append(("flush", str(staged_info["path"])))
+                        return real_flush()
+
+                    stream.flush = track_flush
+                return stream
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if Path(path) == deduped:
+                    active_dir_fds.add(fd)
+                return fd
+
+            def track_close(fd):
+                if fd in active_dir_fds:
+                    active_dir_fds.remove(fd)
+                    dir_closed.append(fd)
+                    events.append(("dir_close", str(deduped)))
+                return real_close(fd)
+
             def track_fsync(fd):
                 if staged_info.get("active") and fd == staged_info.get("fd"):
                     events.append(("fsync", str(staged_info["path"])))
                     staged_info["active"] = False
+                elif fd in active_dir_fds:
+                    events.append(("dir_fsync", str(deduped)))
                 return real_fsync(fd)
 
             def track_replace(src, dst):
@@ -234,6 +271,9 @@ class ApplyUniqueCopySafetyTests(unittest.TestCase):
                               side_effect=lambda wav, sr, m, d: np.array([float(wav[0]), float(sr)])), \
                  patch.object(voice_analysis, "tqdm", side_effect=lambda items, **_kw: items), \
                  patch.object(tempfile, "mkstemp", side_effect=track_mkstemp), \
+                 patch.object(os, "fdopen", side_effect=track_fdopen), \
+                 patch.object(os, "open", side_effect=track_open), \
+                 patch.object(os, "close", side_effect=track_close), \
                  patch.object(os, "fsync", side_effect=track_fsync), \
                  patch.object(os, "replace", side_effect=track_replace), \
                  redirect_stdout(io.StringIO()):
@@ -247,9 +287,131 @@ class ApplyUniqueCopySafetyTests(unittest.TestCase):
             self.assertTrue(prefix and len(prefix) <= 16, f"expected short fixed prefix, got {prefix!r}")
             self.assertNotIn(dest_path.stem[:20], temp_path.name)
             self.assertLessEqual(len(temp_path.name), 32)
-            self.assertEqual([("fsync", str(temp_path)), ("replace", str(temp_path))], events)
+            expected_events = [("flush", str(temp_path)), ("fsync", str(temp_path)), ("replace", str(temp_path))]
+            if os.name != "nt":
+                expected_events += [("dir_fsync", str(deduped)), ("dir_close", str(deduped))]
+                self.assertEqual(1, len(dir_closed))
+                self.assertEqual(set(), active_dir_fds)
+            self.assertEqual(expected_events, events)
+            self.assertEqual(zip_path.read_bytes(), dest_path.read_bytes())
+            self.assertAlmostEqual(original_mtime, dest_path.stat().st_mtime, places=2)
+            self.assertEqual({dest_path.name}, {p.name for p in deduped.iterdir()})
+
+    def _assert_dir_fsync_case(self, label: str, code: int, should_raise: bool) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zips, dedup_out, zip_path, deduped, dest_path = self._setup_single_zip_tree(root)
+            model = make_fixture_model(root)
+            real_open, real_close, real_fsync = os.open, os.close, os.fsync
+            active_dir_fds: set[int] = set()
+            closed_dir_fds: list[int] = []
+            dir_open_flags: list[int] = []
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if Path(path) == deduped:
+                    active_dir_fds.add(fd)
+                    dir_open_flags.append(flags)
+                return fd
+
+            def track_close(fd):
+                if fd in active_dir_fds:
+                    active_dir_fds.remove(fd)
+                    closed_dir_fds.append(fd)
+                return real_close(fd)
+
+            def fail_dir_fsync(fd):
+                if fd in active_dir_fds:
+                    raise OSError(code, label)
+                return real_fsync(fd)
+
+            with patch.object(voice_analysis, "extract_embedding",
+                              side_effect=lambda wav, sr, m, d: np.array([float(wav[0]), float(sr)])), \
+                 patch.object(voice_analysis, "tqdm", side_effect=lambda items, **_kw: items), \
+                 patch.object(os, "open", side_effect=track_open), \
+                 patch.object(os, "close", side_effect=track_close), \
+                 patch.object(os, "fsync", side_effect=fail_dir_fsync), \
+                 redirect_stdout(io.StringIO()):
+                if should_raise and os.name != "nt":
+                    with self.assertRaises(OSError) as ctx:
+                        voice_analysis.run_dedup(model, "cpu", zips, dedup_out)
+                    self.assertEqual(code, ctx.exception.errno)
+                else:
+                    voice_analysis.run_dedup(model, "cpu", zips, dedup_out)
+
+            if os.name != "nt":
+                self.assertEqual(1, len(closed_dir_fds))
+                self.assertEqual(set(), active_dir_fds)
+                if hasattr(os, "O_DIRECTORY"):
+                    self.assertEqual(1, len(dir_open_flags))
+                    self.assertTrue(dir_open_flags[0] & os.O_DIRECTORY)
             self.assertEqual(zip_path.read_bytes(), dest_path.read_bytes())
             self.assertEqual({dest_path.name}, {p.name for p in deduped.iterdir()})
+
+    def test_apply_unique_copy_dir_fsync_ignores_unsupported_and_propagates_eio(self):
+        cases = [
+            ("einval", errno.EINVAL, False),
+            ("eio", errno.EIO, True),
+            ("enospc", errno.ENOSPC, True),
+        ]
+        for label, attr in (("enotsup", "ENOTSUP"), ("enosys", "ENOSYS")):
+            code = getattr(errno, attr, None)
+            if code is not None:
+                cases.append((label, code, False))
+        for label, code, should_raise in cases:
+            with self.subTest(case=label):
+                self._assert_dir_fsync_case(label, code, should_raise)
+
+    def test_apply_unique_copy_unlink_permission_error_retries_after_chmod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zips, dedup_out, _zip_path, deduped, dest_path = self._setup_single_zip_tree(root)
+            model = make_fixture_model(root)
+            created: list[Path] = []
+            chmod_modes: list[int] = []
+            unlink_attempts = [0]
+            real_mkstemp = tempfile.mkstemp
+            real_replace = os.replace
+            real_unlink = Path.unlink
+            real_chmod = os.chmod
+
+            def track_mkstemp(*args, **kwargs):
+                fd, path = real_mkstemp(*args, **kwargs)
+                if Path(path).parent == deduped:
+                    created.append(Path(path))
+                return fd, path
+
+            def fail_replace(src, dst):
+                if Path(dst) == dest_path:
+                    raise OSError(errno.EXDEV, "force cleanup")
+                return real_replace(src, dst)
+
+            def flaky_unlink(self_path, *args, **kwargs):
+                if self_path in created and unlink_attempts[0] == 0:
+                    unlink_attempts[0] += 1
+                    raise PermissionError(errno.EACCES, "read-only temp")
+                return real_unlink(self_path, *args, **kwargs)
+
+            def track_chmod(path, mode, *args, **kwargs):
+                if Path(path) in created:
+                    chmod_modes.append(mode)
+                return real_chmod(path, mode, *args, **kwargs)
+
+            with patch.object(voice_analysis, "extract_embedding",
+                              side_effect=lambda wav, sr, m, d: np.array([float(wav[0]), float(sr)])), \
+                 patch.object(voice_analysis, "tqdm", side_effect=lambda items, **_kw: items), \
+                 patch.object(tempfile, "mkstemp", side_effect=track_mkstemp), \
+                 patch.object(os, "replace", side_effect=fail_replace), \
+                 patch.object(Path, "unlink", flaky_unlink), \
+                 patch.object(os, "chmod", side_effect=track_chmod), \
+                 redirect_stdout(io.StringIO()):
+                with self.assertRaises(OSError):
+                    voice_analysis.run_dedup(model, "cpu", zips, dedup_out)
+
+            self.assertEqual(1, len(created))
+            self.assertEqual(1, unlink_attempts[0])
+            self.assertIn(0o600, chmod_modes)
+            self.assertFalse(created[0].exists())
 
     def test_apply_unique_copy_concurrent_writers_use_distinct_temp_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -361,6 +523,10 @@ class BoundedZipReadTests(unittest.TestCase):
                 with zipfile.ZipFile(path) as archive:
                     with self.assertRaisesRegex(ValueError, f"exceeds {limit}-byte limit"):
                         voice_analysis.load_wav_from_zip(str(path), "train/clip.wav", archive=archive)
+            with patch.object(zipfile.ZipFile, "open",
+                              side_effect=AssertionError("must reject oversize member before decompression")):
+                with self.assertRaisesRegex(ValueError, f"exceeds {limit}-byte limit"):
+                    voice_analysis.load_wav_from_zip(str(path), "train/clip.wav", max_bytes=limit)
 
     def test_load_wav_from_zip_caps_spoofed_header_zip_bomb(self):
         source = io.BytesIO(b"x" * 2048)
@@ -604,16 +770,23 @@ class AuditAtomicWriteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _archive, report_path = self._make_dataset_root(root)
-            report_path.write_bytes(b"\xff\xfe\x00not-utf8")
+            for payload in (b"\xff\xfe\x00not-utf8", b"{", ("[" * 1500 + "]" * 1500).encode("utf-8")):
+                with self.subTest(prefix=payload[:12]):
+                    report_path.write_bytes(payload)
+                    with patch.object(sys, "argv", ["audit_voice_datasets.py", "--zips2", str(root)]), \
+                         redirect_stdout(io.StringIO()):
+                        rc = audit_datasets.main()
+                    self.assertEqual(0, rc)
+                    rebuilt = json.loads(report_path.read_text(encoding="utf-8"))
+                    self.assertEqual(audit_datasets.REPORT_VERSION, rebuilt["version"])
+                    self.assertEqual(1, rebuilt["clip_count"])
 
-            with patch.object(sys, "argv", ["audit_voice_datasets.py", "--zips2", str(root)]), \
-                 redirect_stdout(io.StringIO()):
-                rc = audit_datasets.main()
-
-            self.assertEqual(0, rc)
-            rebuilt = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(audit_datasets.REPORT_VERSION, rebuilt["version"])
-            self.assertEqual(1, rebuilt["clip_count"])
+    def test_completed_analysis_phase_ignores_deeply_nested_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            phase_path = Path(tmp) / "phase_state.json"
+            phase_path.write_text("[" * 1500 + "]" * 1500, encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual({}, voice_analysis.get_completed_analysis_phase(phase_path))
 
 
 class BoundedWavPropertyTests(unittest.TestCase):
