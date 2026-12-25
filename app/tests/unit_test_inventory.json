@@ -27594,6 +27594,15 @@
     , "tests.test_voicelab_diagnostics.RedactionTests.test_unicode_is_preserved"
     , "tests.test_voicelab_diagnostics.RedactionTests.test_url_credentials_in_values_are_stripped"
   ]
+  , "test_voicelab_error_path_redaction": [
+    "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_config_post_and_get_redact_paths_and_preserve_valid_saves"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_inspect_redacts_paths_across_relative_posix_windows_and_forbidden_inputs"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_preflight_and_start_redact_forbidden_paths_and_profiler_errors"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_revalidate_voicelab_runtime_redacts_all_four_error_paths"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_run_profiler_preflight_scrubs_oserror_stderr_and_report_paths"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_safe_path_label_handles_posix_windows_unc_and_degenerate_inputs"
+    , "tests.test_voicelab_error_path_redaction.VoiceLabErrorPathRedactionTests.test_validate_voicelab_path_omits_full_forbidden_directory_path"
+  ]
   , "test_voicelab_health": [
     "tests.test_voicelab_health.ProfilerPreflightIdentityTests.test_changed_interpreter_rejects_old_preflight_before_claims"
     , "tests.test_voicelab_health.ProfilerPreflightIdentityTests.test_changed_profile_inputs_reject_old_preflight_before_gpu_claim"
