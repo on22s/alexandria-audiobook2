@@ -2597,6 +2597,20 @@
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_the_script_runs_and_exits_with_its_code"
     , "tests.test_book_state_recovery_command.RecoveryCommandTests.test_wait_takes_the_lock_once_it_is_released"
   ]
+  , "test_book_state_snapshot_safety": [
+    "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_deep_nested_json_raises_value_error_not_recursion_error"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_non_finite_json_tokens"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_enforces_byte_caps_and_refuses_growth_while_reading"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_fifo_without_hanging_and_refuses_directory"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlink_and_inode_swap_races_at_open"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_refuses_symlinks_for_state_script_and_voices"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_valid_snapshot_and_operation_identity_parity"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_malformed_placeholder_identity_never_raises_type_error"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_non_string_active_book_id_is_always_refused"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_valid_snapshot_inputs_round_trip_and_produce_tokens"
+  ]
   , "test_book_state_streaming": [
     "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_anchors_relative_root_before_finalization"
     , "tests.test_book_state_streaming.BookStateStreamingTests.test_adapter_bundle_checks_cancellation_after_final_lstat"
@@ -6377,6 +6391,9 @@
   ]
   , "test_dialogue_spans": [
     "tests.test_dialogue_spans.AhoCorasickMatchPositionsTests.test_suffix_failure_links_and_repeated_needles_exact_positions"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_and_korean_glued_straight_closers_certify_in_auto"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_cjk_korean_glued_closer_property"
+    , "tests.test_dialogue_spans.CjkKoreanStraightCloserTests.test_saved_books_keep_the_earlier_reading_and_worker_certifies_later_reading"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_cjk_speech_clauses_and_first_person_are_not_reporting_tags"
     , "tests.test_dialogue_spans.CjkReportingTagIssues3869And3202Tests.test_long_chinese_and_japanese_speeches_keep_voice_before_reporting_tags"
     , "tests.test_dialogue_spans.ConventionTest.test_a_script_style_label_is_recognised"
@@ -27908,10 +27925,12 @@
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_post_claim_exception_releases_pending_claim_and_preserves_manual_flag"
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_409_when_local_tts_engine_is_busy_leaves_cancel_and_engine_untouched"
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_race_between_unlocked_check_and_claim_does_not_mutate_active_persona_cancel_or_engine"
+    , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_ref_text_clears_manual_flag_before_gc_and_restores_on_failure"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_bulk_apply_rejects_second_malformed_entry_with_422_before_any_write"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_bool_flag_fields_return_422_on_single_and_bulk_apply"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_dict_suggestion_containers_return_422"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_string_fields_return_422_on_single_and_bulk_apply"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_nonfinite_and_lone_surrogate_validation_errors_return_422_not_500"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_priority_parity_allows_int_and_keeps_nan_400_refusal"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_valid_ui_payload_optional_nulls_and_empty_dict_preserve_parity"
   ]
