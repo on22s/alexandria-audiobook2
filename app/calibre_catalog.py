@@ -36,7 +36,10 @@ Security contracts:
   own original credentials, with results discarded if the config changed.
 """
 import copy
+import json
 import os
+import stat
+import tempfile
 import threading
 import time
 import uuid
@@ -105,6 +108,8 @@ def _display_url(url):
 CONFIG_NAME = "calibre_catalog_config.json"
 CREDENTIAL_SERVICE = "alexandria-calibre-opds"
 
+_MAX_CONFIG_BYTES = 64 * 1024
+_MAX_PENDING_BYTES = 64 * 1024
 _DEFAULT_SESSION_TTL = 600.0
 _DEFAULT_MAX_SESSIONS = 50
 _DEFAULT_MAX_NAV_TOKENS = 200
@@ -162,6 +167,73 @@ def _check_secure_backend(keyring):
             "Configure a secure OS keyring backend, then retry.", 503)
 
 
+def _is_password_delete_error(exc):
+    try:
+        from keyring.errors import PasswordDeleteError
+        if isinstance(exc, PasswordDeleteError):
+            return True
+    except ImportError:
+        pass
+    return type(exc).__name__ == "PasswordDeleteError"
+
+
+def _delete_keyring_password(keyring, account):
+    try:
+        keyring.delete_password(CREDENTIAL_SERVICE, account)
+    except Exception as exc:
+        if _is_password_delete_error(exc) and keyring.get_password(CREDENTIAL_SERVICE, account) is None:
+            return
+        raise
+
+
+def _fsync_dir(directory):
+    try:
+        dir_fd = os.open(directory or ".", os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except (OSError, AttributeError):
+        pass
+
+
+def _read_small_regular_file(path, max_bytes):
+    """Read a small regular file without following symlinks or blocking on FIFOs."""
+    try:
+        lst = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(lst.st_mode) or lst.st_size > max_bytes:
+        return None
+    flags = (os.O_RDONLY
+             | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(8192, max_bytes + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def _validate_root_url(value):
     """Configured root: http/https, no embedded credentials, no query/fragment.
 
@@ -214,6 +286,9 @@ class CalibreCatalogService:
         self._sessions, self._nav_tokens, self._previews, self._reviews = {}, {}, {}, {}
         self._config = self._load_config()  # file read only: no network, no vault
         self._recovery_required = os.path.lexists(self._recovery_path())
+        self._pending_accounts = (
+            self._read_pending_accounts() if self._recovery_required else set()
+        )
 
     # --- Config (pure file persistence; no outgoing requests) ----------------
 
@@ -223,20 +298,79 @@ class CalibreCatalogService:
     def _recovery_path(self):
         return self._config_path() + '.credential-pending'
 
-    def _begin_credential_change(self):
-        # Persist intent before touching the vault; a crash or rollback failure
-        # must remain visible when a new service instance loads the old config.
-        self._recovery_required = True
+    def _validate_regular_target(self, path, error_message):
         try:
+            lst = os.lstat(path)
+        except FileNotFoundError:
+            return
+        except OSError:
+            raise CatalogError(error_message, 503) from None
+        if not stat.S_ISREG(lst.st_mode):
+            raise CatalogError(error_message, 503)
+
+    def _read_pending_accounts(self):
+        raw_bytes = _read_small_regular_file(self._recovery_path(), _MAX_PENDING_BYTES)
+        if raw_bytes is None:
+            return set()
+        try:
+            data = json.loads(raw_bytes.decode("utf-8-sig"))
+        except (ValueError, RecursionError):
+            return set()
+        if not isinstance(data, dict):
+            return set()
+        raw_accounts = data.get("accounts")
+        if not isinstance(raw_accounts, list):
+            return set()
+        accounts = set()
+        for item in raw_accounts:
+            if isinstance(item, str) and item.strip():
+                try:
+                    accounts.add(_validate_root_url(item))
+                except CatalogError:
+                    continue
+        return accounts
+
+    def _begin_credential_change(self, accounts=()):
+        # Persist intent (and affected keyring accounts) before touching the
+        # vault; a crash or rollback failure must remain visible when a new
+        # service instance loads the old config.
+        recovery_path = self._recovery_path()
+        try:
+            try:
+                lst = os.lstat(recovery_path)
+            except FileNotFoundError:
+                lst = None
+            if lst is not None and not stat.S_ISREG(lst.st_mode):
+                raise OSError("Recovery marker is not a regular file")
+            merged = {account for account in accounts if account}
+            payload = json.dumps(
+                {
+                    "accounts": sorted(merged),
+                    "note": "Credential update pending; save configuration to recover.",
+                },
+                sort_keys=True,
+            ).encode("utf-8") + b"\n"
             os.makedirs(self._data_dir, exist_ok=True)
-            with open(self._recovery_path(), 'xb') as pending:
-                pending.write(b'Credential update pending; save configuration to recover.\n')
-                pending.flush()
-                os.fsync(pending.fileno())
-        except FileExistsError:
-            pass  # an earlier unresolved transaction already gates browsing
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=".tmp_cred_", suffix=".pending", dir=self._data_dir
+            )
+            try:
+                with os.fdopen(fd, "wb") as pending:
+                    pending.write(payload)
+                    pending.flush()
+                    os.fsync(pending.fileno())
+                os.replace(tmp_path, recovery_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
+            _fsync_dir(self._data_dir)
         except OSError:
             raise CatalogError('Could not record credential recovery state; no password was changed.', 503) from None
+        self._pending_accounts = merged
+        self._recovery_required = True
 
     def _finish_credential_change(self):
         try:
@@ -245,6 +379,8 @@ class CalibreCatalogService:
             pass
         except OSError:
             raise CatalogError('Could not clear credential recovery state. Save the catalog again to recover.', 503) from None
+        _fsync_dir(self._data_dir)
+        self._pending_accounts = set()
         self._recovery_required = False
 
     def _require_credentials_consistent(self):
@@ -252,9 +388,14 @@ class CalibreCatalogService:
             raise CatalogError('Credential configuration requires recovery. Save the catalog again before browsing.', 503)
 
     def _load_config(self):
-        from utils import safe_load_json
         default = {"root_url": "", "username": "", "revision": 0}
-        raw = safe_load_json(self._config_path(), {})
+        raw_bytes = _read_small_regular_file(self._config_path(), _MAX_CONFIG_BYTES)
+        if raw_bytes is None:
+            return default
+        try:
+            raw = json.loads(raw_bytes.decode("utf-8-sig"))
+        except (ValueError, RecursionError):
+            return default
         if not isinstance(raw, dict):
             return default
         root, username = raw.get("root_url"), raw.get("username")
@@ -280,9 +421,10 @@ class CalibreCatalogService:
         """Pure read of the non-secret config (never touches vault/network)."""
         with self._lock:
             cfg = dict(self._config)
+            recovering = self._recovery_required or os.path.lexists(self._recovery_path())
         result = {"root_url": cfg["root_url"], "username": cfg["username"],
                   "configured": bool(cfg["root_url"]), "revision": cfg["revision"]}
-        if self._recovery_required or os.path.lexists(self._recovery_path()):
+        if recovering:
             result['recovery_required'] = True
         return result
 
@@ -321,34 +463,63 @@ class CalibreCatalogService:
             user = _validate_username(username)
         with self._lock:
             was_recovering = self._recovery_required or os.path.lexists(self._recovery_path())
-            if was_recovering and user and password is None:
-                raise CatalogError('Supply the password again to recover the catalog configuration.', 503)
+            if was_recovering and password is None:
+                raise CatalogError(
+                    'Supply the password again or clear the stored password to recover the catalog configuration.',
+                    503,
+                )
+            self._validate_regular_target(
+                self._config_path(),
+                "Could not persist the catalog configuration. The previous configuration was retained.",
+            )
             prior_vault = {}
             keyring = None
             if password is not None:
                 keyring = self._resolve_keyring()
-                accounts = {root}
-                if self._config["root_url"]:
-                    accounts.add(self._config["root_url"])
+                old_root = self._config["root_url"]
+                pending_accounts = (
+                    set(self._pending_accounts) | self._read_pending_accounts()
+                    if was_recovering else set()
+                )
+                if password == "":
+                    delete_accounts = sorted({
+                        acct for acct in (root, old_root, *pending_accounts) if acct
+                    })
+                    accounts = list(delete_accounts)
+                else:
+                    delete_accounts = sorted({
+                        acct for acct in (old_root, *pending_accounts)
+                        if was_recovering and acct and acct != root
+                    })
+                    accounts = [root] + delete_accounts
                 for account in accounts:
                     try:
                         prior_vault[account] = keyring.get_password(CREDENTIAL_SERVICE, account)
                     except Exception:
                         raise CatalogError(
                             "The OS credential store is unavailable, so the password was not changed.", 503) from None
-                self._begin_credential_change()
+                self._begin_credential_change(accounts)
+                vault_ok = False
                 try:
-                    if password == "":
-                        keyring.delete_password(CREDENTIAL_SERVICE, root)
-                    else:
+                    if password != "":
                         keyring.set_password(CREDENTIAL_SERVICE, root, str(password))
+                    for account in delete_accounts:
+                        _delete_keyring_password(keyring, account)
+                    vault_ok = True
                 except Exception:
                     raise CatalogError(
                         "Could not store the password in the OS credential store. Is it locked or "
                         "unavailable? Save the catalog again to recover before browsing.", 503) from None
+                finally:
+                    if not vault_ok:
+                        self._sessions.clear()
+                        self._nav_tokens.clear()
+                        self._previews.clear()
+                        self._reviews.clear()
             revision = self._config["revision"] + 1
             config = {"root_url": root, "username": user, "revision": revision}
             try:
+                os.makedirs(self._data_dir, exist_ok=True)
                 atomic_json_write(config, self._config_path(), allow_nonatomic_fallback=False)
             except Exception:
                 rollback_ok = True
@@ -383,7 +554,7 @@ class CalibreCatalogService:
             self._nav_tokens.clear()
             self._previews.clear()
             self._reviews.clear()
-            if keyring is not None or was_recovering:
+            if keyring is not None:
                 self._finish_credential_change()
         return {"root_url": root, "username": user, "configured": bool(root), "revision": revision}
 
@@ -481,6 +652,7 @@ class CalibreCatalogService:
     def browse_root_page(self, cancel_event=None, should_cancel=None):
         """Fetch the configured root (never a caller URL). One page only."""
         with self._lock:
+            self._require_credentials_consistent()
             if not self._config["root_url"]:
                 raise CatalogError("No catalog configured. Save a catalog root first.", 400)
             now = self._clock()
