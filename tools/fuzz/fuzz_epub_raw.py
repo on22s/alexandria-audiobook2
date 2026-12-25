@@ -20,6 +20,7 @@ from _common import (
     EPUB_INSTRUMENT_MODULES,
     configure_sys_path,
     default_fuzz_argv,
+    disarm_alarm_on_crash,
     is_expected_epub_extract_value_error,
     is_expected_missing_member_key_error,
     is_expected_zip_bz2_error,
@@ -102,7 +103,7 @@ def test_one_input(data: bytes) -> None:
 
 def main() -> None:
     argv = default_fuzz_argv(sys.argv, corpus_name="epub_raw")
-    atheris.Setup(argv, test_one_input)
+    atheris.Setup(argv, disarm_alarm_on_crash(test_one_input))
     atheris.Fuzz()
 
 
