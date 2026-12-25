@@ -99,8 +99,10 @@ def send_subprocess_signal(proc_or_pid, sig, termination_grace=SUBPROCESS_TERMIN
 
     Accepts a Popen or a bare pid. Raises ProcessLookupError/OSError like
     proc.send_signal so existing callers' handlers still catch an already-exited
-    process. Windows review workers first receive their private cooperative
-    cancel file; other Windows termination retains the job/taskkill operation.
+    process. BrokenPipeError means that a task owner closed its channel, which
+    does not prove that it ended (see is_owner_channel_closed). Windows review
+    workers first receive their private cooperative cancel file; other Windows
+    termination retains the job/taskkill operation.
     Other signals and unresolved POSIX groups retain direct-process dispatch."""
     cancel_path = getattr(proc_or_pid, '_alexandria_cancel_path', None)
     if (sys.platform == 'win32' and sig == signal.SIGTERM
@@ -148,6 +150,16 @@ def is_subprocess_tree_running(process):
         return False
 
 
+def is_owner_channel_closed(process, error):
+    """Whether a signal failed because a POSIX owner closed its channel (#3821).
+
+    The owner does that after it reaped its work, shortly before it exits. An
+    owner that got stuck looks the same, so the caller must wait for the exit.
+    """
+    return (isinstance(error, (BrokenPipeError, ConnectionResetError)) and sys.platform != 'win32'
+            and getattr(process, '_alexandria_control', None) is not None)
+
+
 def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_grace=False):
     """Stop owned work, retaining the caller's grace and forced-tail policy."""
     graceful_signal = signal.SIGINT if interrupt and sys.platform != 'win32' else signal.SIGTERM
@@ -160,12 +172,14 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
             except ProcessLookupError:
                 pass
             except OSError as error:
-                if not force_after_grace and not (
-                        sys.platform == 'win32'
-                        and getattr(process, '_alexandria_windows_owner', None) is not None):
-                    raise
-                log_subprocess_stop_fallback(
-                    error, 'Graceful subprocess stop unavailable; retaining forced cleanup')
+                # The wait below gives a closing owner its grace to exit.
+                if not is_owner_channel_closed(process, error):
+                    if not force_after_grace and not (
+                            sys.platform == 'win32'
+                            and getattr(process, '_alexandria_windows_owner', None) is not None):
+                        raise
+                    log_subprocess_stop_fallback(
+                        error, 'Graceful subprocess stop unavailable; retaining forced cleanup')
         if force_after_grace:
             deadline = time.monotonic() + timeout
         while is_subprocess_tree_running(process) and time.monotonic() < deadline:
@@ -179,17 +193,15 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
                     send_subprocess_signal(process, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            except BrokenPipeError:
-                if sys.platform == 'win32' or getattr(process, '_alexandria_control', None) is None:
+            except OSError as error:
+                # A failed force tail must reach the owner's cleanup recovery.
+                if not is_owner_channel_closed(process, error):
                     raise
                 # The POSIX owner may finish and close its channel before the
                 # force tail arrives. Only its bounded, confirmed exit proves
                 # descendant cleanup; a live owner must still fail loudly.
                 process.wait(timeout=timeout)
                 owner_reaped = True
-            except OSError:
-                # A failed force tail must reach the owner's cleanup recovery.
-                raise
     if not owner_reaped:
         if force_after_grace:
             process.wait()
