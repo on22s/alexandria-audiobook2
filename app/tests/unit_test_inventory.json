@@ -1204,6 +1204,7 @@
     , "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_rejects_invalid_and_empty_ports"
     , "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_rejects_malformed_ipv6_and_nfkc_with_delivery_error_400"
     , "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_rejects_userinfo_backslash_missing_host_query_and_fragment"
+    , "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_value_error_paths_do_not_retain_raw_url_credentials"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_abandon_during_verify_cannot_allow_a_third_send"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_accepted_blocks_duplicate_until_verified"
     , "tests.test_audiobookshelf_delivery.DeliveryTests.test_auth_failure_is_failed_not_unknown"

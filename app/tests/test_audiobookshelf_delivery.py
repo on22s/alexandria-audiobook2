@@ -2044,6 +2044,8 @@ class BaseUrlValidationTests(unittest.TestCase):
         with self.assertRaises(delivery.DeliveryError) as caught:
             delivery._validate_base_url(value)
         self.assertEqual(400, caught.exception.status)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertIsNone(caught.exception.__context__)
 
     def test_rejects_malformed_ipv6_and_nfkc_with_delivery_error_400(self):
         for bad in (
@@ -2059,6 +2061,25 @@ class BaseUrlValidationTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad):
                 self._assert_rejected_400(bad)
+
+    def test_value_error_paths_do_not_retain_raw_url_credentials(self):
+        secret = 'url-secret-token'
+        for bad in (
+            f'http://u:{secret}@foo\u2100.com:8000',
+            f'https://u:{secret}\u2100@example.com',
+            f'http://[u:{secret}]:8000',
+            f'http://u:{secret}\uff20127.0.0.1:8000',
+            f'http://u:{secret}@[:8000',
+            'http://127.0.0.1:' + '9' * 5000,
+        ):
+            with self.subTest(bad=bad[:60]):
+                with self.assertRaises(delivery.DeliveryError) as caught:
+                    delivery._validate_base_url(bad)
+                error = caught.exception
+                self.assertEqual(400, error.status)
+                self.assertNotIn(secret, str(error))
+                self.assertIsNone(error.__cause__)
+                self.assertIsNone(error.__context__)
 
     def test_rejects_control_chars_and_whitespace(self):
         for bad in (
@@ -2155,12 +2176,16 @@ class BaseUrlValidationTests(unittest.TestCase):
     @example(raw='http://127.0.0.1:99999')
     @example(raw='https://example.com:abc')
     @example(raw='http://127.0.0.1:')
+    @example(raw='http://u:secret@foo\u2100.com:8000')
+    @example(raw='http://[u:secret]:8000')
     @given(raw=st.text(max_size=80))
     def test_property_arbitrary_text_never_crashes_and_outputs_are_valid(self, raw):
         try:
             normalized = delivery._validate_base_url(raw)
         except delivery.DeliveryError as caught:
             self.assertEqual(400, caught.status)
+            self.assertIsNone(caught.__cause__)
+            self.assertIsNone(caught.__context__)
             return
         self.assertFalse(any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw))
         self.assertFalse(any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in normalized))

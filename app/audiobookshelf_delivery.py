@@ -251,11 +251,15 @@ def _validate_base_url(value):
         raise DeliveryError('Enter the Audiobookshelf server URL.', 400)
     if any(ch.isspace() for ch in raw):
         raise DeliveryError('The server URL must not contain control characters or whitespace.', 400)
+    parsed = None
+    hostname = None
     try:
         parsed = urlparse(raw)
         hostname = parsed.hostname
-    except ValueError as error:
-        raise DeliveryError('The server URL is not valid.', 400) from error
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise DeliveryError('The server URL is not valid.', 400)
     if parsed.scheme not in ('http', 'https') or not hostname:
         raise DeliveryError('The server URL must start with http:// or https://.', 400)
     if '@' in parsed.netloc:
@@ -267,11 +271,13 @@ def _validate_base_url(value):
         port_text = host_rest.split(':', 1)[1]
         if not (port_text.isascii() and port_text.isdigit()):
             raise DeliveryError('The server URL port must be between 1 and 65535.', 400)
+    port = None
+    port_valid = True
     try:
         port = parsed.port
-    except ValueError as error:
-        raise DeliveryError('The server URL port must be between 1 and 65535.', 400) from error
-    if port is not None and not (1 <= port <= 65535):
+    except ValueError:
+        port_valid = False
+    if not port_valid or (port is not None and not (1 <= port <= 65535)):
         raise DeliveryError('The server URL port must be between 1 and 65535.', 400)
     if '?' in raw or '#' in raw:
         raise DeliveryError('The server URL must not contain a query string or fragment.', 400)
