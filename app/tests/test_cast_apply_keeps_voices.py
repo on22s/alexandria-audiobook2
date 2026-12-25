@@ -1065,3 +1065,130 @@ class WholeBookTests(ApplyCase):
             response = self.apply({"ANNA": "anna"}, ["one"])
         self.assertNotIn('"applied":["ANNA"]', response.text)
         self.assertEqual(before, self.saved_file().read_bytes())
+
+
+class LabelProvenanceTests(ApplyCase):
+    """Remembering applied character labels stays inside the pool that supplied the voice (#3915)."""
+    VIVIAN, SERENA = custom("Vivian"), custom("Serena")
+
+    @staticmethod
+    def member(label, voice):
+        return {"name": label, "known_as": [label], "config": voice}
+
+    def write_pools(self, members, shared):
+        utils.atomic_json_write({
+            "shared": shared, "favorites": [], "casts": {"series": {"members": members}},
+        }, str(self.library))
+
+    def read_library(self):
+        return json.loads(self.library.read_text(encoding="utf-8"))
+
+    def apply_with_mid_mutation(self, where, mapping, speakers, mutate, after_book="two"):
+        self.write_book({}, speakers)
+        self.save_book("one", {}, speakers)
+        self.save_book("two", {}, speakers)
+        if where == "open":
+            orig = voice_library._apply_cast_to_current_book
+            def hook(*args):
+                result = orig(*args)
+                mutate()
+                return result
+            with patch.object(voice_library, "_apply_cast_to_current_book", hook):
+                response = self.apply(mapping)
+            self.assertEqual(200, response.status_code, response.text)
+            return response.json(), [self.read_voices()]
+        orig = voice_library._apply_cast_to_saved_book
+        def hook_saved(name, *args):
+            result = orig(name, *args)
+            if name == after_book:
+                mutate()
+            return result
+        with patch.object(voice_library, "_apply_cast_to_saved_book", hook_saved):
+            response = self.apply(mapping, ["one", "two"])
+        self.assertEqual(200, response.status_code, response.text)
+        return response.json(), [json.loads(self.saved_file(b).read_text(encoding="utf-8")) for b in ("one", "two")]
+
+    def test_deleting_a_cast_voice_during_apply_never_labels_a_shared_voice(self):
+        for where, drop_cast in (("open", False), ("open", True), ("bulk", False)):
+            with self.subTest(where=where, drop_cast=drop_cast):
+                self.write_pools(
+                    {"ada": self.member("Ada", self.VIVIAN)},
+                    {"ada": self.member("Ada", self.SERENA), "ben": self.member("Ben", RYAN)},
+                )
+                def mutate(drop_cast=drop_cast):
+                    lib = self.read_library()
+                    if drop_cast:
+                        lib["casts"].pop("series", None)
+                    else:
+                        lib["casts"]["series"]["members"].pop("ada", None)
+                    utils.atomic_json_write(lib, str(self.library))
+                body, books = self.apply_with_mid_mutation(where, {"ADELE": "ada", "BENJAMIN": "ben"}, ["ADELE", "BENJAMIN"], mutate)
+                self.assertEqual([], body["warnings"])
+                for voices in books:
+                    self.assertEqual(("Vivian", "Ryan"), (voices["ADELE"]["voice"], voices["BENJAMIN"]["voice"]))
+                lib = self.read_library()
+                self.assertEqual(["Ada"], lib["shared"]["ada"]["known_as"])
+                self.assertEqual(["Ben", "BENJAMIN"], lib["shared"]["ben"]["known_as"])
+
+    def test_adding_a_cast_voice_during_apply_never_steals_a_shared_label(self):
+        for where, remove_shared in (("open", True), ("open", False), ("bulk", True), ("bulk", False)):
+            with self.subTest(where=where, remove_shared=remove_shared):
+                self.write_pools({}, {"ada": self.member("Ada", self.SERENA)})
+                def mutate(remove_shared=remove_shared):
+                    lib = self.read_library()
+                    if remove_shared:
+                        lib["shared"].pop("ada", None)
+                    lib["casts"]["series"]["members"]["ada"] = self.member("Ada", self.VIVIAN)
+                    utils.atomic_json_write(lib, str(self.library))
+                _, books = self.apply_with_mid_mutation(where, {"ADELE": "ada"}, ["ADELE"], mutate)
+                for voices in books:
+                    self.assertEqual("Serena", voices["ADELE"]["voice"])
+                lib = self.read_library()
+                self.assertEqual(["Ada"], lib["casts"]["series"]["members"]["ada"]["known_as"])
+                if remove_shared:
+                    self.assertNotIn("ada", lib["shared"])
+                else:
+                    self.assertEqual(["Ada", "ADELE"], lib["shared"]["ada"]["known_as"])
+
+    def test_normal_apply_updates_only_the_applied_pool(self):
+        for where in ("open", "bulk"):
+            with self.subTest("shared_only", where=where):
+                self.write_pools({}, {"ada": self.member("Ada", self.SERENA)})
+                self.apply_with_mid_mutation(where, {"ADELE": "ada"}, ["ADELE"], lambda: None)
+                self.assertEqual(["Ada", "ADELE"], self.read_library()["shared"]["ada"]["known_as"])
+            with self.subTest("cast_overrides_shared", where=where):
+                self.write_pools({"ada": self.member("Ada", self.VIVIAN)}, {"ada": self.member("Ada", self.SERENA)})
+                self.apply_with_mid_mutation(where, {"ADELE": "ada"}, ["ADELE"], lambda: None)
+                lib = self.read_library()
+                self.assertEqual(["Ada", "ADELE"], lib["casts"]["series"]["members"]["ada"]["known_as"])
+                self.assertEqual(["Ada"], lib["shared"]["ada"]["known_as"])
+
+    def test_bulk_apply_skips_label_when_books_resolved_different_pools(self):
+        self.write_pools(
+            {"ada": self.member("Ada", self.VIVIAN)},
+            {"ada": self.member("Ada", self.SERENA), "ben": self.member("Ben", RYAN)},
+        )
+        def drop_cast():
+            lib = self.read_library()
+            lib["casts"]["series"]["members"].pop("ada", None)
+            utils.atomic_json_write(lib, str(self.library))
+        _, books = self.apply_with_mid_mutation(
+            "bulk", {"ADELE": "ada", "BENJAMIN": "ben"}, ["ADELE", "BENJAMIN"], drop_cast, after_book="one")
+        self.assertEqual(["Vivian", "Serena"], [voices["ADELE"]["voice"] for voices in books])
+        lib = self.read_library()
+        self.assertEqual(["Ada"], lib["shared"]["ada"]["known_as"])
+        self.assertEqual(["Ben", "BENJAMIN"], lib["shared"]["ben"]["known_as"])
+
+    def test_remember_applied_labels_keeps_legacy_lookup_and_skips_missing_source(self):
+        self.write_pools(
+            {"ada": self.member("Ada", self.VIVIAN)},
+            {"ada": self.member("Ada", self.SERENA), "ben": self.member("Ben", RYAN)},
+        )
+        voice_library._remember_applied_labels("series", {"ADELE": "ada", "BENJAMIN": "ben"}, ["ADELE", "BENJAMIN"], {})
+        lib = self.read_library()
+        self.assertEqual((["Ada"], ["Ada"], ["Ben"]), (
+            lib["casts"]["series"]["members"]["ada"]["known_as"], lib["shared"]["ada"]["known_as"], lib["shared"]["ben"]["known_as"]))
+        voice_library._remember_applied_labels("series", {"ADELE": "ada", "BENJAMIN": "ben"}, ["ADELE", "BENJAMIN"])
+        lib = self.read_library()
+        self.assertEqual((["Ada", "ADELE"], ["Ada"], ["Ben", "BENJAMIN"]), (
+            lib["casts"]["series"]["members"]["ada"]["known_as"], lib["shared"]["ada"]["known_as"], lib["shared"]["ben"]["known_as"]))

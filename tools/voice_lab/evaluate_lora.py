@@ -3,11 +3,15 @@
 
 import argparse
 import contextlib
+import errno
 import gc
 import json
+import math
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import sys
 import time
 import uuid
@@ -46,6 +50,179 @@ from voicelab_language import (
 EVALUATION_VERSION = EVALUATION_EVIDENCE_VERSION
 PROBES = PROBES_BY_LANGUAGE["english"]
 EVALUATION_SEED = 20260717
+MAX_JSON_DEPTH = 100
+MAX_JSON_BYTES = 16 * 1024 * 1024
+_JSON_TOKEN_RE = re.compile(r'\\.|["{}\[\]]', re.DOTALL)
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
+def _reject_nonfinite_json_constant(token: str):
+    raise ValueError(f"Non-finite JSON constant is not allowed: {token}")
+
+
+def _parse_finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON float is not allowed")
+    return value
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("JSON object contains duplicate keys")
+        result[key] = value
+    return result
+
+
+def _json_text_nesting_exceeds(raw_text: str, limit: int = MAX_JSON_DEPTH) -> bool:
+    """Return whether raw JSON text nests containers deeper than limit."""
+    depth = 0
+    in_string = False
+    for match in _JSON_TOKEN_RE.finditer(raw_text):
+        token = match.group(0)
+        if in_string:
+            if token == '"':
+                in_string = False
+        elif token == '"':
+            in_string = True
+        elif token in ("{", "["):
+            depth += 1
+            if depth > limit:
+                return True
+        elif token in ("}", "]"):
+            depth -= 1
+            if depth < 0:
+                return False
+    return False
+
+
+def _json_nesting_exceeds(value, limit: int = MAX_JSON_DEPTH) -> bool:
+    """Return whether container nesting in value exceeds limit."""
+    if not isinstance(value, (dict, list, tuple)):
+        return False
+    if limit < 1:
+        return True
+    stack = [(value, 1)]
+    while stack:
+        current, depth = stack.pop()
+        children = current.values() if isinstance(current, dict) else current
+        for item in children:
+            if isinstance(item, (dict, list, tuple)):
+                next_depth = depth + 1
+                if next_depth > limit:
+                    return True
+                stack.append((item, next_depth))
+    return False
+
+
+def _has_lone_surrogate(value) -> bool:
+    """Return whether any string key or value contains an unpaired UTF-16 surrogate."""
+    if isinstance(value, str):
+        return bool(_LONE_SURROGATE_RE.search(value))
+    if not isinstance(value, (dict, list, tuple)):
+        return False
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str) and _LONE_SURROGATE_RE.search(key):
+                    return True
+                if isinstance(item, str):
+                    if _LONE_SURROGATE_RE.search(item):
+                        return True
+                elif isinstance(item, (dict, list, tuple)):
+                    stack.append(item)
+        else:
+            for item in current:
+                if isinstance(item, str):
+                    if _LONE_SURROGATE_RE.search(item):
+                        return True
+                elif isinstance(item, (dict, list, tuple)):
+                    stack.append(item)
+    return False
+
+
+def _read_regular_json_bytes(path: str, max_bytes: int = MAX_JSON_BYTES) -> bytes:
+    """Read bounded bytes from a regular file without following links or blocking on FIFOs."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+        raise ValueError("JSON byte limit must be a positive integer")
+    if is_link_or_junction(path):
+        raise OSError(errno.ELOOP, "JSON file must not be a symlink or junction", path)
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        raise OSError(errno.ELOOP, "JSON file must not be a symlink", path)
+    if stat.S_ISDIR(info.st_mode):
+        raise OSError(errno.EISDIR, "JSON path is a directory", path)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(errno.EINVAL, "JSON file must be a regular file", path)
+    if info.st_size > max_bytes:
+        raise ValueError("JSON file exceeds size limit")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        opened = os.fstat(handle.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            raise OSError(errno.EINVAL, "JSON file must be a regular file", path)
+        if opened.st_size > max_bytes:
+            raise ValueError("JSON file exceeds size limit")
+        chunks = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = handle.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    raw_bytes = b"".join(chunks)
+    if len(raw_bytes) > max_bytes:
+        raise ValueError("JSON file exceeds size limit")
+    return raw_bytes
+
+
+def _load_json_file(
+    path: str,
+    *,
+    expected_type=None,
+    max_depth: int = MAX_JSON_DEPTH,
+    max_bytes: int = MAX_JSON_BYTES,
+):
+    """Load one bounded regular UTF-8 JSON file with depth, finite float, and shape checks."""
+    raw_bytes = _read_regular_json_bytes(path, max_bytes=max_bytes)
+    try:
+        raw_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("JSON file is not valid UTF-8") from error
+    if _json_text_nesting_exceeds(raw_text, max_depth):
+        raise ValueError("JSON nesting depth exceeds limit")
+    try:
+        data = json.loads(
+            raw_text,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_nonfinite_json_constant,
+            parse_float=_parse_finite_json_float,
+        )
+    except RecursionError as error:
+        raise ValueError("JSON nesting depth exceeds limit") from error
+    if _json_nesting_exceeds(data, max_depth):
+        raise ValueError("JSON nesting depth exceeds limit")
+    if _has_lone_surrogate(data):
+        raise ValueError("JSON string contains a lone surrogate")
+    if expected_type is not None and not isinstance(data, expected_type):
+        raise ValueError(f"Expected JSON {expected_type.__name__}, got {type(data).__name__}")
+    return data
 
 
 def apply_evaluation_seed(seed: int) -> None:
@@ -207,7 +384,9 @@ def build_not_tested_evaluation(adapter_dir: str, language: str, reason: str,
 def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=None,
                            expected_serving_identity=None, *,
                            probes=PROBES, expected_language: str | None = None) -> bool:
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or _json_nesting_exceeds(result):
+        return False
+    if type(result.get("version")) is not int or result.get("version") != EVALUATION_VERSION:
         return False
     if probes is None:
         if result.get("status") != "not_tested":
@@ -233,9 +412,11 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
         if "metrics" in probe:
             if not isinstance(probe["metrics"], dict):
                 return False
+            if any(isinstance(value, (bool, np.bool_)) for value in probe["metrics"].values()):
+                return False
             try:
                 validate_finite_audio_values(list(probe["metrics"].values()), "cached evaluation metrics")
-            except ValueError:
+            except (ValueError, OverflowError):
                 return False
     if "candidate_recommendation" in result:
         recommendation = result["candidate_recommendation"]
@@ -253,8 +434,10 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
                 return False
             if recommended != "production":
                 candidate_dir = get_evaluation_directory(os.path.join(adapter_dir, "candidates"), recommended)
-                with open(os.path.join(candidate_dir, "evaluation.json"), encoding="utf-8") as handle:
-                    candidate_result = json.load(handle)
+                candidate_result = _load_json_file(
+                    os.path.join(candidate_dir, "evaluation.json"),
+                    expected_type=dict,
+                )
                 if not is_complete_evaluation(
                         candidate_result, candidate_dir, settings, expected_serving_identity,
                         probes=probes, expected_language=expected_language):
@@ -270,7 +453,7 @@ def is_complete_evaluation(result: dict, adapter_dir: str, synthesis_settings=No
             and [item.get("id") for item in result.get("probes", [])]
             == [probe_id for probe_id, _text in probes]
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
 
 
@@ -295,12 +478,27 @@ class HistoricalEvaluationPreserved(ValueError):
 
 def remove_unpublished_probe_audio(result, adapter_dir):
     try:
-        with open(os.path.join(adapter_dir, "evaluation.json"), encoding="utf-8") as handle:
-            published = json.load(handle)
-        retained = {probe["audio_file"] for probe in published["probes"]}
+        published = _load_json_file(
+            os.path.join(adapter_dir, "evaluation.json"),
+            expected_type=dict,
+        )
+        probes = published.get("probes")
+        if not isinstance(probes, list):
+            retained = set()
+        else:
+            retained = set()
+            for probe in probes:
+                if not isinstance(probe, dict):
+                    retained = set()
+                    break
+                audio_file = probe.get("audio_file")
+                if not isinstance(audio_file, str):
+                    retained = set()
+                    break
+                retained.add(audio_file)
     except FileNotFoundError:
         retained = set()
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, RecursionError):
         retained = set()
     for probe in result["probes"]:
         if probe["audio_file"] not in retained:
@@ -362,9 +560,16 @@ def evaluate_adapter(entry: dict, models_dir: str, engine: TTSEngine,
             if probe_index == 0:
                 serving_identity = observed_identity
                 if (serving_identity is None and not allow_historical_replacement
-                        and os.path.exists(os.path.join(adapter_dir, "evaluation.json"))):
-                    with open(os.path.join(adapter_dir, "evaluation.json"), encoding="utf-8") as handle:
-                        existing = json.load(handle)
+                        and os.path.lexists(os.path.join(adapter_dir, "evaluation.json"))):
+                    try:
+                        existing = _load_json_file(
+                            os.path.join(adapter_dir, "evaluation.json"),
+                            expected_type=dict,
+                        )
+                    except (ValueError, RecursionError) as error:
+                        raise ValueError(
+                            "Unobserved evaluation cannot replace an existing report without --overwrite"
+                        ) from error
                     if get_evidence_error(existing, adapter_dir) is None:
                         raise HistoricalEvaluationPreserved(
                             "Serving mode unobserved; existing report retained as historical. "
@@ -463,10 +668,16 @@ def cleanup_candidates(adapter_dir: str, keep_candidate: str | None,
 
 def get_retained_candidate_records(records: list[dict], recommended: str,
                                    skipped_candidates: list[dict] = ()) -> list[dict]:
-    retained = {item["id"] for item in skipped_candidates}
-    if recommended != "production":
+    retained = {
+        item["id"]
+        for item in (skipped_candidates if isinstance(skipped_candidates, (list, tuple)) else ())
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    if isinstance(recommended, str) and recommended and recommended != "production":
         retained.add(recommended)
-    return [record for record in records if record.get("id") in retained]
+    if not isinstance(records, (list, tuple)):
+        return []
+    return [record for record in records if isinstance(record, dict) and record.get("id") in retained]
 
 
 def main() -> int:
@@ -480,9 +691,10 @@ def main() -> int:
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
-    with open(args.manifest, encoding="utf-8") as handle:
-        manifest = json.load(handle)
+    manifest = _load_json_file(args.manifest, expected_type=list)
     for entry in manifest:
+        if not isinstance(entry, dict):
+            raise ValueError("manifest entries must be JSON objects")
         if entry.get("id") != "":
             get_evaluation_directory(args.models_dir, entry.get("id"))
     device = resolve_device(args.device)
@@ -537,9 +749,8 @@ def main() -> int:
         adapter_language = plan["language"]
         existing = {}
         try:
-            with open(result_path, encoding="utf-8") as handle:
-                existing = json.load(handle)
-        except (OSError, json.JSONDecodeError):
+            existing = _load_json_file(result_path, expected_type=dict)
+        except (OSError, ValueError, RecursionError):
             pass
         expected_identity = get_engine_lora_serving_identity(engine) if adapter_probes is not None else None
         if not args.overwrite and is_complete_evaluation(
@@ -553,8 +764,10 @@ def main() -> int:
                 entry["evaluation"]["language"] = existing["language"]
             if existing.get("reason"):
                 entry["evaluation"]["reason"] = existing["reason"]
-            recommendation = existing.get("candidate_recommendation") or {}
-            if recommendation.get("recommended"):
+            recommendation = existing.get("candidate_recommendation")
+            if (isinstance(recommendation, dict)
+                    and isinstance(recommendation.get("recommended"), str)
+                    and recommendation["recommended"]):
                 entry["evaluation"]["recommended_candidate"] = recommendation["recommended"]
                 entry["evaluation_candidates"] = get_retained_candidate_records(
                     entry.get("evaluation_candidates", []), recommendation["recommended"],

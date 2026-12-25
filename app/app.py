@@ -6,11 +6,15 @@ if __name__ == "__main__":
 
 import asyncio
 import logging
+import math
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from request_origin import get_request_refusal
 from fastapi.staticfiles import StaticFiles
 from fastapi.exception_handlers import http_exception_handler
@@ -277,6 +281,51 @@ async def handle_request_failure(request, error):
     return apply_security_headers(PlainTextResponse('Internal Server Error', status_code=500))
 
 
+_MAX_VALIDATION_DETAIL_DEPTH = 32
+
+
+def _sanitize_validation_detail(value, _depth=0):
+    """Make Pydantic validation errors strict-JSON, UTF-8, and recursion safe (#4077)."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, str):
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+            return value.encode("utf-8", "backslashreplace").decode("utf-8")
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "backslashreplace")
+    if isinstance(value, dict):
+        if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
+            return "<nested>"
+        return {
+            _sanitize_validation_detail(k, _depth + 1): _sanitize_validation_detail(v, _depth + 1)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
+            return "<nested>"
+        return [_sanitize_validation_detail(item, _depth + 1) for item in value]
+    if _depth >= _MAX_VALIDATION_DETAIL_DEPTH:
+        return "<nested>"
+    encoded = str(value) if isinstance(value, BaseException) else jsonable_encoder(value)
+    if encoded is value:
+        return _sanitize_validation_detail(str(value), _depth + 1)
+    return _sanitize_validation_detail(encoded, _depth + 1)
+
+
+async def handle_validation_failure(_request, error):
+    """Return HTTP 422 even when bad input contains NaN, Infinity, lone surrogates, or deep nesting."""
+    detail = _sanitize_validation_detail(error.errors())
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+app.add_exception_handler(RequestValidationError, handle_validation_failure)
 app.add_exception_handler(AppError, handle_http_failure)
 app.add_exception_handler(StarletteHTTPException, handle_http_failure)
 app.add_exception_handler(OSError, handle_file_failure)
