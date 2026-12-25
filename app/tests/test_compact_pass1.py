@@ -8,9 +8,13 @@ does not change the run identity. All text is synthetic.
 """
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from tests import hypothesis_profile
+from hypothesis import example, given, strategies as st
 
 import compact_pass1 as cp
 import three_pass_generate as tp
@@ -62,6 +66,124 @@ class ParseCompactTest(unittest.TestCase):
         self.assertIn("duplicate_n", problems)
         self.assertIn("bad_label_or_n", problems)
 
+    def test_rejects_deep_json_and_preserves_string_brackets(self):
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact("[" * 1500 + "]" * 1500, 1))
+        deep_extra = '[{"n": 1, "type": "SPOKEN", "x": ' + "[" * 1500 + "]" * 1500 + "}]"
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact(deep_extra, 1))
+
+        # Depth 64 (root array + row object + 62 nested containers) is accepted; 65 is rejected.
+        at_limit = '[{"n": 1, "type": "SPOKEN", "x": ' + "[" * 62 + "]" * 62 + "}]"
+        over_limit_arr = '[{"n": 1, "type": "SPOKEN", "x": ' + "[" * 63 + "]" * 63 + "}]"
+        over_limit_obj = '[{"n": 1, "type": "SPOKEN", "x": ' + '{"a":' * 63 + "1" + "}" * 63 + "}]"
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact(at_limit, 1))
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact(over_limit_arr, 1))
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact(over_limit_obj, 1))
+
+        # Sibling nested values (both arrays and objects) do not accumulate depth once closed.
+        sibling_arrays = (
+            '[{"n": 1, "type": "SPOKEN", "a": ' + "[" * 62 + "]" * 62
+            + ', "b": ' + "[" * 62 + "]" * 62 + "}]"
+        )
+        sibling_objects = (
+            '[{"n": 1, "type": "SPOKEN", "a": ' + '{"k":' * 62 + "1" + "}" * 62
+            + ', "b": ' + '{"k":' * 62 + "1" + "}" * 62 + "}]"
+        )
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact(sibling_arrays, 1))
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact(sibling_objects, 1))
+
+        # Brackets inside JSON strings (including escaped quotes and backslashes) do not count.
+        string_brackets = '[{"n": 1, "type": "SPOKEN", "note": "' + "[" * 200 + "{" * 200 + '"}]'
+        escaped_quote_stays_in_str = '[{"n": 1, "type": "SPOKEN", "note": "a\\\\\\"' + "[" * 200 + '"}]'
+        escaped_backslash_closes_str = (
+            '[{"n": 1, "type": "SPOKEN", "note": "a\\\\", "x": ' + "[" * 63 + "]" * 63 + "}]"
+        )
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact(string_brackets, 1))
+        self.assertEqual((["SPOKEN"], []), cp.parse_compact(escaped_quote_stays_in_str, 1))
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact(escaped_backslash_closes_str, 1))
+        self.assertTrue(cp._exceeds_json_depth("}" * 10 + "[" * (cp._MAX_JSON_DEPTH + 1)))
+
+    def test_catches_recursion_error_from_json_loads(self):
+        with patch.object(cp.json, "loads", side_effect=RecursionError("deep")):
+            self.assertEqual(([None], ["bad_json"]), cp.parse_compact('[{"n": 1, "type": "SPOKEN"}]', 1))
+
+    def test_rejects_boolean_float_and_string_row_numbers(self):
+        bad_payloads = (
+            '[{"n": true, "type": "SPOKEN"}]',
+            '[{"n": false, "type": "SPOKEN"}]',
+            '[{"n": 1.0, "type": "SPOKEN"}]',
+            '[{"n": 1.9, "type": "SPOKEN"}]',
+            '[{"n": -1.0, "type": "SPOKEN"}]',
+            '[{"n": "1", "type": "SPOKEN"}]',
+            '[{"n": " 1 ", "type": "SPOKEN"}]',
+            '[{"n": null, "type": "SPOKEN"}]',
+            '[{"n": [1], "type": "SPOKEN"}]',
+            '[{"n": {}, "type": "SPOKEN"}]',
+        )
+        for payload in bad_payloads:
+            with self.subTest(payload=payload):
+                self.assertEqual(([None], ["bad_row", "missing_units"]), cp.parse_compact(payload, 1))
+
+        for bad_n in (0, -1, 2):
+            with self.subTest(bad_n=bad_n):
+                payload = json.dumps([{"n": bad_n, "type": "SPOKEN"}])
+                self.assertEqual(([None], ["bad_label_or_n", "missing_units"]), cp.parse_compact(payload, 1))
+
+    def test_rejects_non_finite_json_constants(self):
+        for payload in (
+            '[{"n": NaN, "type": "SPOKEN"}]',
+            '[{"n": Infinity, "type": "SPOKEN"}]',
+            '[{"n": -Infinity, "type": "SPOKEN"}]',
+            '[{"n": 1, "type": "SPOKEN", "score": NaN}]',
+            '[{"n": 1, "type": "SPOKEN", "score": Infinity}]',
+            '[{"n": 1, "type": "SPOKEN", "score": -Infinity}]',
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(([None], ["bad_json"]), cp.parse_compact(payload, 1))
+
+    def test_rejects_duplicate_json_keys(self):
+        for payload in (
+            '[{"n": 1, "type": "NARRATOR", "type": "SPOKEN"}]',
+            '[{"n": 2, "n": 1, "type": "SPOKEN"}]',
+            '[{"n": true, "n": 1, "type": "SPOKEN"}]',
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(([None], ["bad_json"]), cp.parse_compact(payload, 1))
+
+    def test_rejects_non_dict_rows_non_string_types_confusables_and_huge_ints(self):
+        for payload in (
+            "[1]",
+            '["SPOKEN"]',
+            "[null]",
+            '[[1, "SPOKEN"]]',
+            '[{"n": 1, "type": 123}]',
+            '[{"n": 1, "type": null}]',
+            '[{"n": 1, "type": true}]',
+            '[{"n": 1, "type": ["SPOKEN"]}]',
+            '[{"n": 1}]',
+            '[{"type": "SPOKEN"}]',
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(([None], ["bad_row", "missing_units"]), cp.parse_compact(payload, 1))
+
+        # U+017F (long s) uppercases to "S" in Python, so "ſpoken" must not pass as SPOKEN.
+        self.assertEqual(
+            ([None], ["bad_label_or_n", "missing_units"]),
+            cp.parse_compact('[{"n": 1, "type": "\\u017fpoken"}]', 1),
+        )
+        for bad_content in (None, 123, [{"n": 1, "type": "SPOKEN"}]):
+            with self.subTest(bad_content=bad_content):
+                self.assertEqual(([None], ["no_json_array"]), cp.parse_compact(bad_content, 1))
+        self.assertEqual(([None], ["bad_json"]), cp.parse_compact('[{"n": ' + "9" * 5000 + ', "type": "SPOKEN"}]', 1))
+        self.assertEqual(
+            ([None], ["bad_label_or_n", "missing_units"]),
+            cp.parse_compact('[{"n": ' + "9" * 1000 + ', "type": "SPOKEN"}]', 1),
+        )
+
+    def test_respects_model_system_opt_in(self):
+        payload = '[{"n": 1, "type": "system"}]'
+        self.assertEqual(([None], ["bad_label_or_n", "missing_units"]), cp.parse_compact(payload, 1))
+        self.assertEqual((["SYSTEM"], []), cp.parse_compact(payload, 1, params={"model_system": True}))
+
 
 class EntriesFromLabelsTest(unittest.TestCase):
     def test_strips_quote_delimiters_and_merges_narration(self):
@@ -81,6 +203,46 @@ class EntriesFromLabelsTest(unittest.TestCase):
         out = cp.get_compact_entries([{"n": 1, "type": "SPOKEN"}], ["A.", "B."], analyze_outer_quote_regions)
         self.assertEqual([], out["entries"])
         self.assertIn("missing_units", out["unresolved"])
+
+    def test_get_compact_entries_rejects_malformed_python_rows(self):
+        deep_list = []
+        cursor = deep_list
+        for _ in range(1500):
+            nxt = []
+            cursor.append(nxt)
+            cursor = nxt
+        circular = []
+        circular.append(circular)
+
+        for label, rows in (
+            ("wrapper_dict", {"x": [{"n": 1, "type": "SPOKEN"}]}),
+            ("none_rows", None),
+            ("tuple_rows", ({"n": 1, "type": "SPOKEN"},)),
+            ("deep_list", deep_list),
+            ("circular", circular),
+            ("nan_n", [{"n": float("nan"), "type": "SPOKEN"}]),
+            ("inf_n", [{"n": float("inf"), "type": "SPOKEN"}]),
+            ("neg_inf_extra", [{"n": 1, "type": "SPOKEN", "x": float("-inf")}]),
+            ("non_serializable", [{"n": 1, "type": "SPOKEN", "x": object()}]),
+            ("huge_int", [{"n": 10**5000, "type": "SPOKEN"}]),
+        ):
+            with self.subTest(label=label):
+                out = cp.get_compact_entries(rows, ["Hello."], analyze_outer_quote_regions)
+                self.assertEqual({"entries": [], "unresolved": ["bad_json"]}, out)
+
+        for label, rows in (
+            ("bool_n", [{"n": True, "type": "SPOKEN"}]),
+            ("float_n", [{"n": 1.9, "type": "SPOKEN"}]),
+            ("str_n", [{"n": "1", "type": "SPOKEN"}]),
+        ):
+            with self.subTest(label=label):
+                out = cp.get_compact_entries(rows, ["Hello."], analyze_outer_quote_regions)
+                self.assertEqual({"entries": [], "unresolved": ["bad_row", "missing_units"]}, out)
+
+        with patch.object(cp, "parse_compact") as mock_parse:
+            out = cp.get_compact_entries([{"n": float("nan"), "type": "SPOKEN"}], ["Hello."], analyze_outer_quote_regions)
+            self.assertEqual({"entries": [], "unresolved": ["bad_json"]}, out)
+            mock_parse.assert_not_called()
 
 
 def _client(content):
@@ -114,7 +276,14 @@ class SegmentChunkCompactTest(unittest.TestCase):
         self.assertTrue(attempts and all(a.get("pass") == "segment_compact" for a in attempts))
 
     def test_unusable_reply_returns_empty_for_fallback(self):
-        for reply in ("not json", json.dumps([{"n": 1, "type": "NARRATOR"}])):
+        for reply in (
+            "not json",
+            json.dumps([{"n": 1, "type": "NARRATOR"}]),
+            '[{"n": true, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}]',
+            '[{"n": 1.9, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}]',
+            '[{"n": 1.0, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}]',
+            '[{"n": Infinity, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}]',
+        ):
             with self.subTest(reply=reply):
                 self.assertEqual([], cp.segment_chunk_compact(
                     _client(reply), "m", self.CHUNK, LLMGenParams(max_tokens=500, temperature=0.1)))
@@ -225,6 +394,90 @@ class SettingsTest(unittest.TestCase):
         with open(tp.__file__, encoding="utf-8") as handle:
             self.assertIn("--pass1-format", handle.read())
         self.assertEqual(("ordinary", "compact"), tp.PASS1_FORMATS)
+
+
+class ParseCompactPropertyTest(unittest.TestCase):
+    def test_property_tests_use_the_shared_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(configured)
+        for name, item in configured.items():
+            self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item, name)
+
+    @given(
+        labels=st.lists(
+            st.sampled_from(("SPOKEN", "spoken", "Spoken", "NARRATOR", "narrator", "Narrator")),
+            min_size=1,
+            max_size=12,
+        ),
+        notes=st.lists(st.text(alphabet='abc[]{}()\\"\' ', max_size=24), min_size=1, max_size=12),
+        with_think=st.booleans(),
+        with_fence=st.booleans(),
+    )
+    @example(labels=["NARRATOR", "spoken"], notes=['[{{}}]"\\', "plain"], with_think=True, with_fence=True)
+    def test_valid_compact_payloads_round_trip(self, labels, notes, with_think, with_fence):
+        rows = [
+            {"n": idx, "type": label, "note": notes[(idx - 1) % len(notes)]}
+            for idx, label in enumerate(labels, 1)
+        ]
+        body = json.dumps(rows, ensure_ascii=False)
+        if with_fence:
+            body = f"```json\n{body}\n```"
+        if with_think:
+            body = f"<think>reasoning [{{}}]</think>\n{body}"
+        types, problems = cp.parse_compact(body, len(labels))
+        self.assertEqual([label.upper() for label in labels], types)
+        self.assertEqual([], problems)
+
+    @given(
+        bad_n=st.one_of(
+            st.booleans(),
+            st.floats(allow_nan=True, allow_infinity=True),
+            st.text(alphabet="0123456789 +-.", max_size=8),
+            st.none(),
+            st.lists(st.integers(min_value=1, max_value=3), max_size=3),
+            st.dictionaries(st.text(alphabet="ab", max_size=3), st.integers(min_value=1, max_value=2), max_size=2),
+        ),
+        label=st.sampled_from(("SPOKEN", "NARRATOR")),
+    )
+    @example(bad_n=True, label="SPOKEN")
+    @example(bad_n=False, label="SPOKEN")
+    @example(bad_n=1.0, label="SPOKEN")
+    @example(bad_n=1.9, label="SPOKEN")
+    @example(bad_n=float("nan"), label="SPOKEN")
+    @example(bad_n=float("inf"), label="SPOKEN")
+    @example(bad_n="1", label="SPOKEN")
+    def test_non_int_row_numbers_are_always_rejected(self, bad_n, label):
+        payload = json.dumps([{"n": bad_n, "type": label}], allow_nan=True)
+        types, problems = cp.parse_compact(payload, 1)
+        self.assertEqual([None], types)
+        self.assertTrue(problems)
+        self.assertTrue("bad_row" in problems or "bad_json" in problems, problems)
+
+    @given(
+        depth=st.integers(min_value=65, max_value=1600),
+        count=st.integers(min_value=1, max_value=4),
+    )
+    @example(depth=65, count=1)
+    @example(depth=1500, count=1)
+    def test_over_depth_json_always_returns_bad_json(self, depth, count):
+        payload = "[" * depth + "]" * depth
+        self.assertEqual(([None] * count, ["bad_json"]), cp.parse_compact(payload, count))
+
+    @given(
+        content=st.one_of(
+            st.text(alphabet='[]{}"\\:,nt10truefalsNaNIySpok ', max_size=120),
+            st.integers(min_value=65, max_value=1600).map(lambda d: "[" * d + "]" * d),
+        ),
+        count=st.integers(min_value=1, max_value=5),
+    )
+    @example(content="[" * 1500 + "]" * 1500, count=1)
+    @example(content='[{"n": 1, "type": "NARRATOR", "type": "SPOKEN"}]', count=1)
+    def test_arbitrary_payloads_never_raise(self, content, count):
+        types, problems = cp.parse_compact(content, count)
+        self.assertEqual(count, len(types))
+        self.assertIsInstance(problems, list)
+        for item in types:
+            self.assertIn(item, (None, "SPOKEN", "NARRATOR"))
 
 
 if __name__ == "__main__":
