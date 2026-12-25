@@ -933,7 +933,7 @@ subiendo con 16:
 | Máximo asignado (`torch`, muestra de 48 líneas) | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
 
 Esos picos son `torch.cuda.max_memory_allocated()` en esa muestra de 48 líneas (4 líneas en
-una NVIDIA L4 llegaron a 5.08 GB). Las líneas largas rellenan a las cortas del mismo lote,
+una NVIDIA L4 llegaron a 5.08 GB). Las líneas largas rellenan las cortas del mismo lote,
 así que **Configuración automática** calcula a partir de `app/tts_vram_benchmark.py` con
 fragmentos de longitud mixta de 40-500 caracteres en la RX 9070 XT (códec sin compilar),
 donde el modelo ocupa unos 4.2-4.3 GB en `bfloat16` y los lotes de 4, 8 y 16 líneas alcanzan
