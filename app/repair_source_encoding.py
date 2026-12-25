@@ -500,7 +500,7 @@ def main():
     out_path = args.out or f"{stem}.repaired{extension}"
     report_path = args.report or f"{stem}.repair_report.json"
     try:
-        validate_repair_paths(args.source, out_path, report_path)
+        validate_repair_paths(args.source, out_path, report_path, writes_output=args.apply)
     except ValueError as exc:
         parser.error(str(exc))
 

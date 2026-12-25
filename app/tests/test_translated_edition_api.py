@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import ExitStack
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from routers import translated_edition as router_module
+from tests.test_support import create_test_symlink_or_skip
 from tests.test_translated_edition import PAIR, get_book, get_bytes
 
 
@@ -281,6 +283,47 @@ class TranslatedEditionAPITests(unittest.TestCase):
                 f"/api/translated_edition/proposals/{proposal['proposal_id']}")
         self.assertEqual(409, read.status_code, read.text)
         self.assertIn("busy", read.json()["detail"])
+
+    def test_trailing_newline_symlink_and_deep_or_nonfinite_proposals_return_409_not_500(self):
+        good = self.client.post('/api/translated_edition/proposals', json={
+            "source_language": "en", "target_language": "fr"}).json()
+
+        bad_lang = self.client.post('/api/translated_edition/proposals', json={
+            "source_language": "en\n", "target_language": "fr"})
+        self.assertEqual(409, bad_lang.status_code, bad_lang.text)
+
+        proposals_dir = self.root / "translation_proposals"
+        outside_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+
+        link_id = "1" * 32
+        outside_file = outside_dir / "escape.json"
+        outside_payload = dict(good, proposal_id=link_id)
+        outside_payload.pop("stale", None)
+        outside_file.write_text(json.dumps(outside_payload), encoding="utf-8")
+        create_test_symlink_or_skip(proposals_dir / f"{link_id}.json", outside_file)
+
+        deep_id = "2" * 32
+        (proposals_dir / f"{deep_id}.json").write_text(
+            '{"a":' * 1500 + "1" + "}" * 1500, encoding="utf-8")
+
+        nan_id = "3" * 32
+        nan_payload = dict(good, proposal_id=nan_id)
+        nan_payload.pop("stale", None)
+        nan_text = json.dumps(nan_payload)[:-1] + ',"extra":NaN}'
+        (proposals_dir / f"{nan_id}.json").write_text(nan_text, encoding="utf-8")
+
+        for pid in (link_id, deep_id, nan_id):
+            resp = self.client.get(f"/api/translated_edition/proposals/{pid}")
+            self.assertEqual(409, resp.status_code, resp.text)
+
+        latest = self.client.get('/api/translated_edition/latest-proposal')
+        self.assertEqual(200, latest.status_code, latest.text)
+        self.assertEqual(good["proposal_id"], latest.json()["proposal"]["proposal_id"])
+        self.assertEqual(
+            sorted([f"{link_id}.json", f"{deep_id}.json", f"{nan_id}.json"]),
+            sorted(latest.json()["malformed_proposals"]),
+        )
 
 
 if __name__ == "__main__":

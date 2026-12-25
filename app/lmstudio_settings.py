@@ -26,7 +26,8 @@ from urllib.parse import urlparse
 
 from review_startup import get_safe_model_name
 from utils import run_rocm_smi_json
-from lmstudio_endpoint import get_lmstudio_endpoint_status, open_no_redirect
+from lmstudio_endpoint import (get_http_probe_root, get_lmstudio_endpoint_status,
+                               open_no_redirect)
 
 # Distinguishes an omitted legacy argument from an explicitly resolved None:
 # None is authoritative ("send no credential"), omission is just old-call shape.
@@ -1341,7 +1342,9 @@ def get_llama_cpp_status(base_url, model_name, timeout=5, api_key=None, authoriz
     import urllib.error
     import urllib.request
 
-    root = base_url.rsplit("/v1", 1)[0].rstrip("/")
+    root = get_http_probe_root(base_url)
+    if root is None:
+        return None
     # An endpoint that is not llama.cpp stays not-llama.cpp: the Setup tab
     # polls status every ~30 s per open tab, and against an OpenAI-compatible
     # gateway every poll was a fresh GET /props answered 404 - hundreds in a

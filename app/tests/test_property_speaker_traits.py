@@ -40,6 +40,40 @@ def _distant_age_pairs():
     ])
 
 
+def _arbitrary_trait_values():
+    return st.one_of(
+        st.sampled_from((*ALL_GENDERS, *ALL_AGES, "ancient", "FEMALE", "Young-Child", "ADULT", "", "   ")),
+        st.text(max_size=16),
+        st.none(),
+        st.booleans(),
+        st.integers(min_value=-10, max_value=100),
+        st.lists(st.text(max_size=8), max_size=3),
+        st.dictionaries(st.text(max_size=8), st.integers(min_value=0, max_value=3), max_size=2),
+    )
+
+
+def _malformed_script_entries():
+    trait_val = _arbitrary_trait_values()
+    speaker_val = st.one_of(
+        st.sampled_from(("ALICE", "BOB", "NARRATOR", "", "   ", "\u200b")),
+        st.none(),
+        st.integers(min_value=0, max_value=5),
+        st.lists(st.text(max_size=6), max_size=2),
+    )
+    entry_dict = st.dictionaries(
+        keys=st.sampled_from(("speaker", "type", "text", "speaker_gender", "speaker_age_group", "speaker_ageless", "extra")),
+        values=st.one_of(trait_val, speaker_val),
+        max_size=6,
+    )
+    non_dict = st.one_of(
+        st.none(),
+        st.integers(min_value=-5, max_value=5),
+        st.sampled_from(("speaker_gender", "speaker_age_group", "", "alice")),
+        st.lists(st.sampled_from(("speaker_gender", "speaker_age_group", "x")), max_size=3),
+    )
+    return st.lists(st.one_of(entry_dict, non_dict), max_size=40)
+
+
 class SpeakerTraitsPropertyTests(unittest.TestCase):
     def test_property_tests_use_the_shared_profile(self):
         import sys
@@ -189,6 +223,87 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
         for ((g1, a1), _), ((g2, a2), _) in zip(states[:-1], states[1:], strict=True):
             if g1 == g2 and a1 in KNOWN_AGES and a2 in KNOWN_AGES:
                 self.assertGreaterEqual(traits.get_age_distance(a1, a2), traits.STATE_CHANGE_BANDS)
+
+    @given(entries=_malformed_script_entries())
+    @example(entries=[{"speaker": "ALICE", "speaker_gender": "female"}])
+    @example(entries=(
+        [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * traits.PERSIST_LINES
+        + [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "ancient"}] * traits.PERSIST_LINES
+    ))
+    @example(entries=[{"speaker": "ALICE", "speaker_age_group": "adult"}])
+    @example(entries=[
+        None, 123, "speaker_gender", ["speaker_gender"],
+        {"speaker": "ALICE", "speaker_gender": ["female"], "speaker_age_group": {"x": 1}},
+    ])
+    @example(entries=[{"speaker": "ALICE", "speaker_gender": ["female"], "speaker_age_group": "adult"}])
+    @example(entries=(
+        [{"speaker": "ALICE", "speaker_gender": "female", "speaker_age_group": "child"}] * traits.PERSIST_LINES
+        + [{"speaker": "ALICE", "speaker_age_group": "adult"}] * traits.PERSIST_LINES
+    ))
+    def test_malformed_entries_never_crash_summary_timeline_or_established_traits(self, entries):
+        summary = traits.get_speaker_trait_summary(entries)
+        expected_traited = sum(1 for entry in entries if isinstance(entry, dict) and "speaker_gender" in entry)
+        if expected_traited == 0:
+            self.assertIsNone(summary)
+        else:
+            self.assertIsNotNone(summary)
+            self.assertEqual(expected_traited, summary["lines"])
+            self.assertIsInstance(summary["gender"], str)
+            self.assertTrue(summary["gender"])
+            self.assertIn(summary["age_group"], ALL_AGES)
+            self.assertIsInstance(summary["current"]["gender"], str)
+            self.assertTrue(summary["current"]["gender"])
+            self.assertIn(summary["current"]["age_group"], ALL_AGES)
+            for state in summary["states"]:
+                self.assertIsInstance(state["gender"], str)
+                self.assertTrue(state["gender"])
+                self.assertIn(state["age_group"], ALL_AGES)
+
+        timeline = traits.get_state_timeline(entries)
+        self.assertIsInstance(timeline, dict)
+        for speaker, rows in timeline.items():
+            self.assertIsInstance(speaker, str)
+            self.assertGreater(len(rows), 1)
+            for row in rows:
+                self.assertGreaterEqual(row["from_entry"], 0)
+                self.assertLess(row["from_entry"], len(entries))
+                self.assertIsInstance(row["gender"], str)
+                self.assertTrue(row["gender"])
+                self.assertIn(row["age_group"], ALL_AGES)
+
+        established = traits.get_established_traits(entries)
+        self.assertIsInstance(established, dict)
+        for speaker, label in established.items():
+            self.assertIsInstance(speaker, str)
+            self.assertIsInstance(label, str)
+
+    @given(
+        first=_arbitrary_trait_values(),
+        second=_arbitrary_trait_values(),
+        prev_gender=_arbitrary_trait_values(),
+        curr_gender=_arbitrary_trait_values(),
+    )
+    @example(first="ancient", second="adult", prev_gender=["male"], curr_gender="female")
+    @example(first=None, second=[], prev_gender=123, curr_gender={})
+    def test_arbitrary_values_never_crash_normalizers_distance_or_reveal(
+        self, first, second, prev_gender, curr_gender
+    ):
+        self.assertIn(traits.get_normalized_gender(first), ALL_GENDERS)
+        self.assertIn(traits.get_normalized_age_group(first), ALL_AGES)
+        self.assertIn(traits.get_library_age_group(first), ALL_AGES)
+        distance = traits.get_age_distance(first, second)
+        self.assertIsInstance(distance, int)
+        self.assertGreaterEqual(distance, 0)
+        self.assertEqual(distance, traits.get_age_distance(second, first))
+        reveal = traits.is_possible_gender_reveal(
+            {"gender": prev_gender, "age_group": first},
+            {"gender": curr_gender, "age_group": second},
+        )
+        self.assertIsInstance(reveal, bool)
+        parsed = traits.get_traits_from_answer({"gender": prev_gender, "age_group": first, "ageless": second})
+        self.assertIn(parsed["speaker_gender"], ALL_GENDERS)
+        self.assertIn(parsed["speaker_age_group"], ALL_AGES)
+        self.assertIsInstance(parsed["speaker_ageless"], bool)
 
 
 if __name__ == "__main__":

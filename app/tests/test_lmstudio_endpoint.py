@@ -4,8 +4,10 @@ from http.server import ThreadingHTTPServer as HTTPServer
 import json
 import threading
 import unittest
+from unittest.mock import patch
 from tests.test_support import FramedHttpFixtureHandler
 
+import lmstudio_endpoint
 from lmstudio_endpoint import get_lmstudio_endpoint_status, get_native_model_status
 
 V1 = {'models': [{'type': 'llm', 'key': 'model-key', 'publisher': 'fixture',
@@ -92,3 +94,40 @@ class NativeEndpointTests(unittest.TestCase):
             document = copy.deepcopy(V1)
             document['models'][0]['loaded_instances'][0]['config']['context_length'] = value
             self.assertIsNone(get_native_model_status(document, 'alias', 1))
+
+    def test_rejects_unsafe_urls_before_opening_and_normalizes_v1_path(self):
+        invalid_urls = (
+            'file:///tmp/models',
+            'ftp://127.0.0.1/v1',
+            'data://text/plain,{}',
+            'http:///v1',
+            'http://127.0.0.1:0/v1',
+            'http://127.0.0.1:99999/v1',
+            'http://127.0.0.1:abc/v1',
+            'http://127.0.0.1:1234\r\n/v1',
+            'http://127.0.0.1:1234/\x07v1',
+            'http://127.0.0.1:1234/\x9fv1',
+            'http://127.0.0.1:1234/v1\u00a0',
+            'http://127.0.0.1\\evil.invalid/v1',
+            'http://127.0.0.1%0d%0a:1234/v1',
+            'http://127.0.0.1%3a1234/v1',
+            'http://bad host:1234/v1',
+        )
+        with patch.object(lmstudio_endpoint, 'open_no_redirect') as opener:
+            for bad_url in invalid_urls:
+                with self.subTest(bad_url=bad_url):
+                    self.assertIsNone(get_lmstudio_endpoint_status(bad_url, 'alias'))
+        opener.assert_not_called()
+        self.assertIsNone(get_lmstudio_endpoint_status('http://127.0.0.1%0d%0a:1234/v1', 'alias'))
+        self.assertEqual('http://v1.example.com:8080',
+                         lmstudio_endpoint.get_http_probe_root('http://v1.example.com:8080'))
+        self.assertEqual('http://v1.example.com:8080',
+                         lmstudio_endpoint.get_http_probe_root('HTTP://v1.example.com:8080/v1/'))
+        self.assertEqual('http://127.0.0.1:8080/api',
+                         lmstudio_endpoint.get_http_probe_root('http://127.0.0.1:8080/api/v1?q=1#frag'))
+        self.assertEqual('http://127.0.0.1:8080/api',
+                         lmstudio_endpoint.get_http_probe_root('http://127.0.0.1:8080/api//v1'))
+        with self.assertRaises(ValueError):
+            lmstudio_endpoint.open_no_redirect('file:///etc/passwd', timeout=1)
+        with self.assertRaises(ValueError):
+            lmstudio_endpoint.open_no_redirect('file://localhost/etc/passwd', timeout=1)

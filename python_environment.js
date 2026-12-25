@@ -171,7 +171,7 @@ print(json.dumps({"version": "%d.%d" % sys.version_info[:2] + final,
 // A package can crash Python, so there is an answer after each step. llama_cpp
 // is built for one processor and is the likeliest to crash: it is last.
 const get_capability_probe = ({ packages, user, ready }) => `
-import importlib, json, os, subprocess, sys, tempfile, threading
+import importlib, json, os, signal, subprocess, sys, tempfile, threading
 found = {}
 def check(name, works):
     try:
@@ -193,22 +193,40 @@ def loads(name):
     return True
 def program_starts():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
+        extra = {"start_new_session": True} if os.name != "nt" else {}
         server = subprocess.Popen(
             [sys.executable, *sys.argv[2:]], cwd=sys.argv[1], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace",
-            env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"))
-        limit = threading.Timer(180, server.kill)
-        limit.start()
+            env=dict(os.environ, ALEXANDRIA_DATA_DIR=data, ALEXANDRIA_HOST="127.0.0.1", ALEXANDRIA_PORT="0"),
+            **extra)
+        def stop_server():
+            if os.name != "nt":
+                try:
+                    os.killpg(server.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                server.kill()
+            except OSError:
+                pass
+        def on_term(signum, frame):
+            raise SystemExit(128 + signum)
+        limit = threading.Timer(180, stop_server)
+        prev_term = None
         lines = []
         try:
+            prev_term = signal.signal(signal.SIGTERM, on_term)
+            limit.start()
             for line in server.stdout:
                 lines.append(line)
                 if ${JSON.stringify(ready)} in line:
                     return True
         finally:
             limit.cancel()
-            server.kill()
+            stop_server()
             server.wait()
+            if prev_term is not None:
+                signal.signal(signal.SIGTERM, prev_term)
         print("${user} does not start:", *lines[-15:])
         return False
 def gpu_calculates():
@@ -232,13 +250,44 @@ const get_lost = (checks, before, after, hasGpu) => checks.filter(name => !after
 
 const get_gigabytes = bytes => Math.ceil(bytes / 1e9)
 
+// Windows ends a process at once and without its children. The app that the check
+// started would then stay and keep the folder in use. taskkill finds them only while
+// their parent runs, so it does all of it. If it fails, the check ends by itself.
+const end_probe = (child, controller) => process.platform === "win32" && child?.pid
+  ? execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {})
+  : controller.abort()
+
 // Returns null for an environment that does not run. The exit code does not
 // count: a package can crash Python after the answer.
-async function run_probe(folder, probe, args, ondata) {
+async function run_probe(folder, probe, args, ondata, run, kernel) {
+  if (is_over(run, kernel)) {
+    return null
+  }
   const python = path.join(folder, process.platform === "win32" ? "Scripts/python.exe" : "bin/python")
-  const result = await runFile(python, ["-c", probe, ...args], {
-    cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true
-  }).catch(error => error)
+  const controller = new AbortController()
+  const answer = runFile(python, ["-c", probe, ...args], {
+    cwd: folder, timeout: 600000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: controller.signal
+  })
+  const watcher = kernel ? setInterval(() => {
+    if (is_over(run, kernel)) {
+      clearInterval(watcher)
+      end_probe(answer.child, controller)
+    }
+  }, 100) : null
+  if (watcher && watcher.unref) {
+    watcher.unref()
+  }
+  let result
+  try {
+    result = await answer.catch(error => error)
+  } finally {
+    if (watcher) {
+      clearInterval(watcher)
+    }
+  }
+  if (is_over(run, kernel)) {
+    return null
+  }
   const lines = (result.stdout || "").trim().split("\n")
   const answers = lines.filter(line => line.startsWith('{"version"'))
   const log = lines.filter(line => line && !answers.includes(line))
@@ -256,39 +305,72 @@ function ensure_run(kernel) {
   local[installer] = local[installer] || {}
   return local[installer]
 }
-const is_over = (run, kernel) => kernel.memory.local[installer] !== run
+const is_over = (run, kernel) => Boolean(kernel) && kernel.memory?.local?.[installer] !== run
 
-const get_state = ({ folder, renewed }, environment) =>
-  run_probe(environment, environmentProbe, [folder, environment, ...renewed])
-const get_current = async place => fs.existsSync(place.live) ? get_state(place, place.live) : null
-const get_capabilities = (place, environment, ondata) =>
-  run_probe(environment, get_capability_probe(place), place.program, ondata)
+const get_state = ({ folder, renewed }, environment, run, kernel) =>
+  run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
+const get_current = async (place, run, kernel) =>
+  !is_over(run, kernel) && fs.existsSync(place.live) ? get_state(place, place.live, run, kernel) : null
+const get_capabilities = (place, environment, ondata, run, kernel) =>
+  run_probe(environment, get_capability_probe(place), place.program, ondata, run, kernel)
 
-async function remove_folder(folder, ondata) {
+async function remove_folder(folder, ondata, run, kernel) {
+  if (is_over(run, kernel)) {
+    return false
+  }
   if (!fs.existsSync(folder)) {
     return true
   }
   const name = get_name(folder)
   ondata({ raw: `Removing ${name}...\r\n` })
+  if (is_over(run, kernel)) {
+    return false
+  }
   try {
     await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 })
     return true
   } catch (error) {
-    ondata({ raw: `Could not remove ${name}: ${error.message}\r\n` })
+    if (!is_over(run, kernel)) {
+      ondata({ raw: `Could not remove ${name}: ${error.message}\r\n` })
+    }
     return false
   }
 }
 
 // On Windows, a virus scanner can hold a file of a new folder for a moment.
-async function rename_folder(from, to) {
+async function rename_folder(from, to, run, kernel) {
   for (let attempt = 1; ; attempt++) {
+    if (is_over(run, kernel)) {
+      return false
+    }
     try {
-      return await fs.promises.rename(from, to)
+      await fs.promises.rename(from, to)
+      return true
     } catch (error) {
+      if (is_over(run, kernel)) {
+        return false
+      }
       if (attempt === 10) {
         throw error
       }
       await new Promise(resolve => setTimeout(resolve, 500))
+    }
+  }
+}
+
+// A Stop between the two renames of a swap leaves no environment, and then the app
+// does not start. If there is a newer run, its select() puts the old one back.
+async function put_back(live, previous, kernel) {
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    if (kernel.memory?.local?.[installer] || fs.existsSync(live) || !fs.existsSync(previous)) {
+      return
+    }
+    try {
+      return await fs.promises.rename(previous, live)
+    } catch (_) {
+      if (attempt < 10) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
     }
   }
 }
@@ -312,30 +394,55 @@ const get_plan = ({ python: wanted, torch, older }, venv, python, fallback, agai
 
 // After an error or a Stop in a child script, Pinokio still counts it as running.
 // script.start then skips it without an error until Pinokio starts again.
-async function stop_children(kernel) {
+async function stop_children(kernel, run) {
   for (const name of ["torch.js", "llama_cpp.js"]) {
+    if (run && is_over(run, kernel)) {
+      return
+    }
     await kernel.api.stop({ params: { uri: path.join(__dirname, name) } })
   }
 }
 
 class PythonEnvironment {
   async select(req, ondata, kernel) {
-    await stop_children(kernel)
+    const run = ensure_run(kernel)
+    await stop_children(kernel, run)
+    if (is_over(run, kernel)) {
+      return
+    }
     const place = environments[req.params.environment]
     const { live, next, previous, wait, user } = place
     const computer = get_computer(kernel)
     // The Preparer gets the Python that the app has now, and so the same PyTorch.
     // An update then downloads it once.
     let wanted = req.params.python || computer.python
-    let current = await get_current(place)
-    if (fs.existsSync(previous) && !(current && current.torch) && await remove_folder(live, ondata)) {
-      // The last install stopped between its two renames. If the app was started
-      // after that, Pinokio made an empty app/env.
-      await rename_folder(previous, live)
-      current = await get_current(place)
+    let current = await get_current(place, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
+    if (fs.existsSync(previous) && !(current && current.torch)) {
+      const removed = await remove_folder(live, ondata, run, kernel)
+      if (is_over(run, kernel)) {
+        return
+      }
+      if (removed) {
+        // The last install stopped between its two renames. If the app was started
+        // after that, Pinokio made an empty app/env.
+        await rename_folder(previous, live, run, kernel)
+        if (is_over(run, kernel)) {
+          return
+        }
+        current = await get_current(place, run, kernel)
+        if (is_over(run, kernel)) {
+          return
+        }
+      }
     }
     // An unfinished environment can hold half a package that looks complete.
-    const cleared = await remove_folder(next, ondata)
+    const cleared = await remove_folder(next, ondata, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
     const older = current && current.torch && wanted === computer.python && is_older_left(place, current.version)
     if (older) {
       wanted = OLDER_PYTHON
@@ -350,12 +457,18 @@ class PythonEnvironment {
     const keep = get_plan(computer, get_venv(live), current.version, false)
     // If the app has an older Python, it is the newest that the Preparer can get.
     if (current.version === wanted || wanted !== computer.python && !is_older(current.version, wanted)) {
-      await remove_folder(previous, ondata)
+      await remove_folder(previous, ondata, run, kernel)
+      if (is_over(run, kernel)) {
+        return
+      }
       return keep
     }
     const stay = `${capitalize(user)} keeps Python ${current.version} and works as before. `
     // Found here, a folder that cannot go costs no download.
-    const stuck = !cleared ? next : !await remove_folder(previous, ondata) && previous
+    const stuck = !cleared ? next : !await remove_folder(previous, ondata, run, kernel) && previous
+    if (is_over(run, kernel)) {
+      return
+    }
     if (stuck) {
       show_result(stay + `To move to Python ${wanted}, delete the folder ${get_name(stuck)} and run Update again.`, ondata)
       return keep
@@ -391,24 +504,31 @@ class PythonEnvironment {
 
   // Python is a download too. Without the wanted one, there is nothing to build on.
   async confirm(req, ondata, kernel) {
+    const run = ensure_run(kernel)
     const { environment, venv, python, fallback } = req.params
     const place = environments[environment]
     const plan = get_plan(get_computer(kernel), venv, python, fallback)
     if (venv === get_venv(place.live)) {
       return plan
     }
-    const made = await get_state(place, place.next)
+    const made = await get_state(place, place.next, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
     if (made && made.version === python) {
       return plan
     }
     return this.give_up(place, plan, `Python ${python} could not be downloaded or does not run. `,
-      "Check the internet connection and the log, then run Update again.", ondata, kernel)
+      "Check the internet connection and the log, then run Update again.", ondata, kernel, false, run)
   }
 
   // Puts the finished environment in place of the old one.
   async activate(req, ondata, kernel) {
     const run = ensure_run(kernel)
-    await stop_children(kernel)
+    await stop_children(kernel, run)
+    if (is_over(run, kernel)) {
+      return
+    }
     const { environment, venv, python, fallback } = req.params
     const place = environments[environment]
     const { live, next, wait, user } = place
@@ -418,9 +538,12 @@ class PythonEnvironment {
       return plan
     }
     ondata({ raw: "Checking the new environment. This can take a few minutes.\r\n" })
-    const old = fs.existsSync(live) ? await get_capabilities(place, live) : null
+    const old = fs.existsSync(live) ? await get_capabilities(place, live, null, run, kernel) : null
+    if (is_over(run, kernel)) {
+      return
+    }
     const before = old && old.works.torch ? old.works : null
-    const after = (await get_capabilities(place, next, ondata) || { works: {} }).works
+    const after = (await get_capabilities(place, next, ondata, run, kernel) || { works: {} }).works
     if (is_over(run, kernel)) {
       // The app may run again, or the next installation removes the folder that was checked.
       return
@@ -443,17 +566,23 @@ class PythonEnvironment {
     }
     if (!problem) {
       try {
-        await this.replace_live(place, ondata)
+        await this.replace_live(place, ondata, run, kernel)
       } catch (error) {
+        if (is_over(run, kernel)) {
+          return
+        }
         if (!before || !fs.existsSync(live)) {
           throw error
         }
         problem = `The new environment could not take its place (${error.message}). ` +
           "Close programs that use the app folder. "
       }
+      if (is_over(run, kernel)) {
+        return
+      }
     }
     if (problem) {
-      return this.give_up(place, plan, problem, "Check the log, then run Update again.", ondata, kernel, waits)
+      return this.give_up(place, plan, problem, "Check the log, then run Update again.", ondata, kernel, waits, run)
     }
     if (python !== computer.python && fs.existsSync(wait)) {
       // The older set has done its part. Who goes back to the old Python now wants to stay on it.
@@ -471,10 +600,19 @@ class PythonEnvironment {
   // chip that is the same set, and a stopped download can work the second time.
   // "waits" means that this computer cannot use the new set. The older one can
   // still replace a Python that is no longer supported.
-  async give_up(place, plan, problem, advice, ondata, kernel, waits = false) {
+  async give_up(place, plan, problem, advice, ondata, kernel, waits = false, run = ensure_run(kernel)) {
+    if (is_over(run, kernel)) {
+      return
+    }
     const computer = get_computer(kernel)
-    const cleared = await remove_folder(place.next, ondata)
-    const current = await get_current(place)
+    const cleared = await remove_folder(place.next, ondata, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
+    const current = await get_current(place, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
     const try_older = fallback => {
       show_result(`${problem}The ${current ? "update" : "installer"} tries once more, with Python ${OLDER_PYTHON} for ${place.user}. ` +
         "This can download PyTorch again.", ondata)
@@ -503,21 +641,44 @@ class PythonEnvironment {
     return try_older(false)
   }
 
-  async replace_live({ live, next, previous }, ondata) {
+  async replace_live({ live, next, previous }, ondata, run, kernel) {
+    if (is_over(run, kernel)) {
+      return
+    }
     if (!fs.existsSync(live)) {
       // A link to a disk that is gone stops the rename.
-      await fs.promises.rm(live, { force: true })
-      return rename_folder(next, live)
+      try {
+        await fs.promises.rm(live, { force: true })
+      } catch (error) {
+        if (is_over(run, kernel)) {
+          return
+        }
+        throw error
+      }
+      if (is_over(run, kernel)) {
+        return
+      }
+      await rename_folder(next, live, run, kernel)
+      return
     }
-    if (!await remove_folder(previous, ondata)) {
+    const removed = await remove_folder(previous, ondata, run, kernel)
+    if (is_over(run, kernel)) {
+      return
+    }
+    if (!removed) {
       throw new Error(`${get_name(previous)} is in use`)
     }
-    await rename_folder(live, previous)
+    await rename_folder(live, previous, run, kernel)
     try {
-      await rename_folder(next, live)
+      await rename_folder(next, live, run, kernel)
     } catch (error) {
-      await rename_folder(previous, live)
-      throw error
+      await rename_folder(previous, live, run, kernel)
+      if (!is_over(run, kernel)) {
+        throw error
+      }
+    }
+    if (is_over(run, kernel)) {
+      await put_back(live, previous, kernel)
     }
   }
 }

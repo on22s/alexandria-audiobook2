@@ -17358,7 +17358,8 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
     return {"kind": "unresolved"}
 
 
-_COMMA_ADJUNCT_RE = re.compile(r"(?:,\s*[^,]+\s*)+,")
+_COMMA_ADJUNCT_RE = re.compile(r"(?:,[^,]+)+,")
+_LEADING_COMMA_ADJUNCT_RE = re.compile(rf"^{_COMMA_ADJUNCT_RE.pattern}\s*")
 _ASSERTIVE_THAT_CLAUSE_RE = re.compile(r"\bthat\b", re.IGNORECASE)
 _LEADING_EPISTEMIC_ADV_COMMA_RE = re.compile(
     r"^\s*(?:perhaps|maybe|possibly|probably|apparently|supposedly|presumably)\s*,",
@@ -17476,7 +17477,7 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
                 rel_word = rel_subj.group("rel").casefold()
                 after_rel = rel_subj.group("after_rel").strip()
                 after_rel_clean = (
-                    re.sub(r"^(?:,\s*[^,]+\s*)+,\s*", "", after_rel).strip()
+                    _LEADING_COMMA_ADJUNCT_RE.sub("", after_rel).strip()
                     if rel_word == "that" else after_rel
                 )
                 if rel_word == "that" and _has_explicit_clause_subject(after_rel_clean):

@@ -28,7 +28,16 @@ SVG_NS = "http://www.w3.org/2000/svg"
 MATH_NS = "http://www.w3.org/1998/Math/MathML"
 
 _INVALID_XML_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
-_XML_PREFIXES = ' xmlns:epub="http://www.idpf.org/2007/ops" xmlns:xlink="http://www.w3.org/1999/xlink"'
+_XML_NAMESPACE_PREFIXES = {
+    "epub": "http://www.idpf.org/2007/ops",
+    "xlink": "http://www.w3.org/1999/xlink",
+}
+_XML_NAMESPACES = {
+    "xml": "http://www.w3.org/XML/1998/namespace",
+    **_XML_NAMESPACE_PREFIXES,
+}
+_XML_PREFIXES = "".join(f' xmlns:{prefix}="{uri}"' for prefix, uri in _XML_NAMESPACE_PREFIXES.items())
+_INVALID_XML_NAME_CHAR_RE = re.compile(r"""[\s="'<>/\x00-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]""")
 # XHTML readers would take the text in these for markup, or not show it.
 _TEXT_TAGS = {"xmp": "pre", "plaintext": "pre", "iframe": "span", "noembed": "span",
               "noframes": "span", "textarea": "span", "aa2-foreign": "span"}
@@ -64,12 +73,22 @@ def _read(stream, size):
 @lru_cache(maxsize=1000)
 def _is_xml_name(name):
     """Say whether an attribute may have the name in XML. HTML allows more."""
+    if not isinstance(name, str) or not name or _INVALID_XML_NAME_CHAR_RE.search(name):
+        return False
+    prefix, sep, local = name.partition(":")
+    if sep:
+        namespace = _XML_NAMESPACES.get(prefix)
+        if namespace is None or not local or ":" in local:
+            return False
+        expected = f"{{{namespace}}}{local}"
+    else:
+        expected = name
     try:
         # The parser gets one empty element, and no entities.
-        ET.fromstring(f'<a{_XML_PREFIXES} {name}=""/>')  # nosec B314
+        element = ET.fromstring(f'<a{_XML_PREFIXES} {name}=""/>')  # nosec B314
     except ET.ParseError:
         return False
-    return True
+    return element.tag == "a" and len(element.attrib) == 1 and element.attrib.get(expected) == ""
 
 
 def get_xml_text(text):

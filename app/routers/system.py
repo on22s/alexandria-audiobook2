@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
 from starlette.requests import ClientDisconnect
 
 from config_settings import (AppConfig, GenerationConfig, LLMConfig, PromptConfig, PromptVariant,
-                             TTSConfig, backup_damaged_app_config, load_app_config,
-                             load_app_config_result)
+                             TTSConfig, _MAX_CONFIG_JSON_DEPTH, backup_damaged_app_config,
+                             load_app_config, load_app_config_result)
 from export_limits import MAX_PAUSE_MS
 import file_access
 from external_tts_client import (ExternalTTSClient, get_clone_delivery_state, get_external_tts_urls,
@@ -1522,7 +1522,7 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
 
 
 # Leave room for the config model and profile around a nested provider body.
-_MAX_SETTINGS_JSON_DEPTH = 250
+_MAX_SETTINGS_JSON_DEPTH = _MAX_CONFIG_JSON_DEPTH
 
 
 def _validate_settings_json(value, depth=0):
@@ -1532,9 +1532,13 @@ def _validate_settings_json(value, depth=0):
     if isinstance(value, float) and not math.isfinite(value):
         raise HTTPException(status_code=400, detail="Settings contain a non-finite JSON number; use finite values only.")
     if isinstance(value, dict):
+        if depth + 1 > _MAX_SETTINGS_JSON_DEPTH:
+            refuse_invalid_request_body()
         for item in value.values():
             _validate_settings_json(item, depth + 1)
     elif isinstance(value, (list, tuple)):
+        if depth + 1 > _MAX_SETTINGS_JSON_DEPTH:
+            refuse_invalid_request_body()
         for item in value:
             _validate_settings_json(item, depth + 1)
 

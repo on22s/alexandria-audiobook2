@@ -1,12 +1,84 @@
 """Completed review evidence, separate from resumable checkpoints."""
 import hashlib
 import json
+import math
 import os
+import stat
 from utils import atomic_json_write, file_lock, is_same_review_file
 
 VERSION = 1
 REVIEW_ALGORITHM_VERSION = 11
 REVIEW_SOURCE_SPAN_ALGORITHM_VERSION = 13
+MAX_RECEIPT_BYTES = 16 * 1024 * 1024
+MAX_REVIEW_OUTPUT_BYTES = 512 * 1024 * 1024
+MAX_RECEIPT_JSON_DEPTH = 100
+
+
+def _reject_json_constant(value):
+    raise ValueError(f'Invalid JSON constant: {value}')
+
+
+def _parse_finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f'Non-finite JSON float: {value}')
+    return number
+
+
+def _is_json_nesting_exceeded(value, limit=MAX_RECEIPT_JSON_DEPTH):
+    """Return whether a decoded JSON value nests deeper than ``limit``."""
+    if not isinstance(value, (dict, list)):
+        return False
+    frames = [iter((value,))]
+    while frames:
+        try:
+            item = next(frames[-1])
+        except StopIteration:
+            frames.pop()
+            continue
+        if isinstance(item, dict):
+            children = iter(item.values())
+        elif isinstance(item, list):
+            children = iter(item)
+        else:
+            continue
+        if len(frames) > limit:
+            return True
+        frames.append(children)
+    return False
+
+
+def _read_bounded_json_file(path, *, max_bytes, max_depth=MAX_RECEIPT_JSON_DEPTH):
+    """Read and decode a bounded regular JSON file without following aliases or blocking."""
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError('Review JSON path must be a regular file')
+    flags = (os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+             | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+    descriptor = os.open(path, flags)
+    try:
+        stream = os.fdopen(descriptor, 'rb')
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with stream:
+        opened = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(opened.st_mode)
+                or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino)):
+            raise ValueError('Review JSON path must be a regular file')
+        if opened.st_size > max_bytes:
+            raise ValueError('Review JSON file exceeds size limit')
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError('Review JSON file exceeds size limit')
+    document = json.loads(
+        raw.decode('utf-8'),
+        parse_constant=_reject_json_constant,
+        parse_float=_parse_finite_float,
+    )
+    if _is_json_nesting_exceeded(document, max_depth):
+        raise ValueError('Review JSON exceeds maximum nesting depth')
+    return document
 
 
 def get_review_entries_fingerprint(entries):
@@ -37,7 +109,7 @@ def get_review_receipt_path(output_path):
 
 def _receipt_path_matches(recorded, candidate):
     """Compare a recorded path by physical identity when both files exist."""
-    if not isinstance(recorded, str) or not candidate:
+    if not isinstance(recorded, str) or not recorded or '\x00' in recorded or not candidate:
         return False
     if os.path.exists(recorded) and os.path.exists(candidate):
         return is_same_review_file(recorded, candidate)
@@ -61,17 +133,18 @@ def read_validated_completed_review(input_path, output_path, input_sha256, finge
                 else {'aliases': None, 'voice': None}}
     path = get_review_receipt_path(output_path)
     try:
-        with open(path, encoding='utf-8') as stream:
-            receipt = json.load(stream)
+        receipt = _read_bounded_json_file(
+            path, max_bytes=MAX_RECEIPT_BYTES, max_depth=MAX_RECEIPT_JSON_DEPTH)
         if (not isinstance(receipt, dict) or type(receipt.get('version')) is not int
                 or receipt['version'] != VERSION):
             return False, 'unsupported completed-review receipt', identity
         if (not _receipt_path_matches(receipt.get('input_path'), input_path)
                 or not _receipt_path_matches(receipt.get('output_path'), output_path)
+                or not isinstance(receipt.get('fingerprint'), str)
                 or receipt.get('fingerprint') not in acceptable):
             return False, 'completed-review settings changed', identity
-        with open(output_path, encoding='utf-8') as stream:
-            output = json.load(stream)
+        output = _read_bounded_json_file(
+            output_path, max_bytes=MAX_REVIEW_OUTPUT_BYTES, max_depth=MAX_RECEIPT_JSON_DEPTH)
         if not isinstance(output, list) or not output:
             return False, 'completed-review output is invalid', identity
         output_sha = get_review_entries_fingerprint(output)
@@ -86,7 +159,7 @@ def read_validated_completed_review(input_path, output_path, input_sha256, finge
         identity['input_sha256'] = expected
         identity['output_entry_count'] = len(output)
         return True, 'No changes since the completed review; use --force-review to rerun.', identity
-    except (OSError, ValueError, TypeError) as error:
+    except (OSError, ValueError, TypeError, RecursionError) as error:
         return False, f'completed-review receipt unavailable: {type(error).__name__}', identity
 
 
@@ -151,9 +224,9 @@ def is_sha256(value):
 
 def _read_receipt_unlocked(path):
     try:
-        with open(path, encoding='utf-8') as stream:
-            document = json.load(stream)
-    except (OSError, ValueError, TypeError):
+        document = _read_bounded_json_file(
+            path, max_bytes=MAX_RECEIPT_BYTES, max_depth=MAX_RECEIPT_JSON_DEPTH)
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     return document if isinstance(document, dict) else None
 
@@ -164,7 +237,7 @@ def load_review_receipt_document(output_path):
 
 def _absolute_string_path(value):
     """Normalise a path field, returning None on anything but a real string."""
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value or '\x00' in value:
         return None
     try:
         return os.path.abspath(value)
@@ -290,8 +363,8 @@ def save_durable_review_fact(output_path, direction, fact, *, top_level=None):
         if top_level:
             document.update(top_level)
         facts = document.get('facts')
-        if not isinstance(facts, dict):
-            facts = document['facts'] = {}
+        facts = dict(facts) if isinstance(facts, dict) else {}
+        document['facts'] = facts
         stored = dict(fact)
         stored['direction'] = direction
         facts[direction] = stored
@@ -309,13 +382,13 @@ def invalidate_flat_review_receipt(output_path, direction='forward'):
     """
     path = get_review_receipt_path(output_path)
     with file_lock(path):
-        document = _read_receipt_unlocked(path)
         if direction == 'forward':
             try:
                 os.remove(path)
             except FileNotFoundError:
                 pass
             return
+        document = _read_receipt_unlocked(path)
         forward = get_durable_review_fact(document, 'forward')
         supported = (isinstance(document, dict) and type(document.get('version')) is int
                      and document['version'] == VERSION)

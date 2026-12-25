@@ -32,16 +32,47 @@ set -uo pipefail
 # unresolved in front of you - which is worse than not having the script.
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)"
 [ -n "${REPO:-}" ] || { echo "not inside a git repository" >&2; exit 1; }
-GENERATED='^(RESULTS_INDEX\.md|results_index\.csv|LEGACY_ATTRIBUTION_AUDIT_.*\.md|ab_test_runtime/audit/.*\.json|app/tests/unit_test_inventory\.json)$'
 
-conflicted=$(git -C "$REPO" diff --name-only --diff-filter=U)
+conflicted=$(git -C "$REPO" diff --name-only --diff-filter=U) || exit 1
 [ -n "$conflicted" ] || { echo "nothing is conflicted"; exit 0; }
 
-real=$(printf '%s\n' "$conflicted" | grep -vE "$GENERATED" || true)
+# Derive the generated set from tools/regen_derived.sh --paths (Rule 15),
+# which answers without an interpreter so real-conflict refusal works in any
+# checkout (Rule 26a).
+paths=$("$REPO/tools/regen_derived.sh" --paths) || {
+    echo "resolve_generated: could not read derived file paths" >&2
+    exit 1
+}
+source "$REPO/tools/stage_derived.sh" || exit 1
+if ! read_derived_paths "$paths"; then
+    echo "resolve_generated: derived file paths were empty" >&2
+    exit 1
+fi
+
+real_paths=()
+while IFS= read -r entry; do
+    entry="${entry%$'\r'}"
+    [ -n "$entry" ] || continue
+    is_derived=0
+    for derived in "${derived_paths[@]}"; do
+        if [ "$entry" = "$derived" ]; then
+            is_derived=1
+            break
+        fi
+    done
+    if [ "$is_derived" = 0 ]; then
+        real_paths+=("$entry")
+    fi
+done <<< "$conflicted"
+
+real=""
+if [ "${#real_paths[@]}" -gt 0 ]; then
+    real=$(printf '%s\n' "${real_paths[@]}")
+fi
 # GOALS.md is a special case: it conflicts on a DERIVED line number that a test
 # recomputes, but it also carries real prose. Only its pointer hunk is safe.
 goals_only_pointer=0
-if printf '%s\n' "$real" | grep -qx "GOALS.md"; then
+if printf '%s\n' "$real" | grep -Fqx -- "GOALS.md"; then
     cr=$'\r'
     hunks=$(grep -c '^<<<<<<<' "$REPO/GOALS.md" || true)
     closes=$(grep -c '^>>>>>>>' "$REPO/GOALS.md" || true)
@@ -68,7 +99,7 @@ if printf '%s\n' "$real" | grep -qx "GOALS.md"; then
             && printf '%s\n' "$left" | grep -q 'met goals begin at line' \
             && [ "$left_normalized" = "$right_normalized" ]; then
         goals_only_pointer=1
-        real=$(printf '%s\n' "$real" | grep -vx "GOALS.md" || true)
+        real=$(printf '%s\n' "$real" | grep -Fvx -- "GOALS.md" || true)
     fi
 fi
 
@@ -78,17 +109,10 @@ if [ -n "$(printf '%s' "$real" | tr -d '[:space:]')" ]; then
     exit 2
 fi
 
-# Resolve the shared interpreter and derived set once, after conflict refusal.
-metadata=$("$REPO/tools/regen_derived.sh" --metadata) || exit 1
-python=${metadata%%$'\n'*}
-python="${python%$'\r'}"
-source "$REPO/tools/stage_derived.sh" || exit 1
-if [[ "$metadata" != *$'\n'* ]] || ! read_derived_paths "${metadata#*$'\n'}"; then
-    echo "resolve_generated: derived file paths were empty" >&2
-    exit 1
-fi
-
 if [ "$goals_only_pointer" = 1 ]; then
+    python=$("$REPO/tools/regen_derived.sh" --python) || exit 1
+    python="${python%$'\r'}"
+    [ -n "$python" ] || { echo "resolve_generated: interpreter path was empty" >&2; exit 1; }
     derived_paths+=("GOALS.md")
     echo "resolving GOALS.md's line pointer (recomputed below)"
     "$python" - "$REPO/GOALS.md" <<'PYEOF' || exit 2
@@ -131,7 +155,7 @@ fi
 
 "$REPO/tools/stage_derived.sh" resolve_generated "${derived_paths[@]}" >/dev/null || exit 1
 
-still=$(git -C "$REPO" diff --name-only --diff-filter=U)
+still=$(git -C "$REPO" diff --name-only --diff-filter=U) || exit 1
 if [ -n "$still" ]; then
     echo "STILL CONFLICTED:" >&2
     printf '%s\n' "$still" | sed 's/^/   /' >&2

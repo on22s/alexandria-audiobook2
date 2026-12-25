@@ -32,6 +32,7 @@ from core import (
     VOICELAB_DEFAULTS,
     _batch_cancel_helper,
     _compute_eta,
+    _get_safe_voicelab_path_label,
     _init_batch_state,
     _init_task_log,
     _load_manifest,
@@ -112,7 +113,10 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=400, detail="Voice profiler preflight timed out after 30 seconds.")
     except OSError as e:
-        raise HTTPException(status_code=400, detail=f"Voice profiler preflight could not start: {e}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Voice profiler preflight could not start: {get_safe_error(e)}",
+        ) from e
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     report = {}
     for line in reversed(lines):
@@ -129,7 +133,8 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
             else f"process exited with code {result.returncode}" if result.returncode > 0
             else "unknown preflight failure"
         )
-        detail = "; ".join(report.get("errors", [])) or result.stderr.strip() or exit_hint
+        raw_detail = "; ".join(str(item) for item in (report.get("errors") or [])) or result.stderr.strip() or exit_hint
+        detail = get_path_free_text(raw_detail)
         raise HTTPException(status_code=400, detail=f"Voice profiler is not ready: {detail}")
     return report
 
@@ -837,12 +842,14 @@ async def voicelab_save_config(request: VoiceLabConfig):
             if updates.get("rocm_python"):
                 path = updates["rocm_python"]
                 if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+                    label = _get_safe_voicelab_path_label(path, "rocm_python")
                     raise HTTPException(status_code=400,
-                                        detail=f"rocm_python must be an existing, executable file: {path}")
+                                        detail=f"rocm_python must be an existing, executable file: {label}")
             if updates.get("profiler_model"):
                 if not os.path.isfile(updates["profiler_model"]):
+                    label = _get_safe_voicelab_path_label(updates["profiler_model"], "profiler_model")
                     raise HTTPException(status_code=400,
-                                        detail=f"profiler_model must be an existing file: {updates['profiler_model']}")
+                                        detail=f"profiler_model must be an existing file: {label}")
             if "epub_dirs" in updates:
                 updates["epub_dirs"] = [path.strip() for path in updates["epub_dirs"] if path.strip()]
 
@@ -874,11 +881,11 @@ async def voicelab_inspect(zips_dir: Optional[str] = None, dedup: bool = False):
 
     ``dedup`` says that the run will deduplicate first: the datasets are then the source ZIPs."""
     cfg = _load_voicelab_config()
-    root = (zips_dir or cfg["zips_dir"]).strip()
-    if not root:
+    raw_root = (zips_dir or cfg["zips_dir"]).strip()
+    if not raw_root:
         with mark_expected_probe_response(expected=zips_dir is None):
             raise HTTPException(status_code=400, detail="zips_dir is not configured. Set it in Voice Lab settings.")
-    root = _resolve_zips_dir(root)
+    root = _resolve_zips_dir(raw_root)
     # Don't enumerate the app's own upload/generated dirs (consistent with the
     # exec-path guard); an external operator-chosen dataset folder is expected.
     _validate_voicelab_path(root, "zips_dir")
@@ -892,8 +899,9 @@ async def voicelab_inspect(zips_dir: Optional[str] = None, dedup: bool = False):
                 missing_default = True
             except OSError:
                 pass  # An inaccessible default is still a diagnostic failure.
+        folder_label = _get_safe_voicelab_path_label(raw_root, "zips_dir")
         with mark_expected_probe_response(expected=missing_default):
-            raise HTTPException(status_code=400, detail=f"Folder not found: {root}")
+            raise HTTPException(status_code=400, detail=f"Folder not found: {folder_label}")
 
     narrators = []
     for name in sorted(os.listdir(root)):
@@ -1021,17 +1029,21 @@ def _revalidate_voicelab_runtime(zips_dir: str, rocm_python: str,
         return error
     if any(stage in stages for stage in ("quality", "dedup", "train", "evaluate", "profile")) and not (
             os.path.isfile(rocm_python) and os.access(rocm_python, os.X_OK)):
+        label = _get_safe_voicelab_path_label(rocm_python, "rocm_python")
         return HTTPException(status_code=400,
-                             detail=f"ROCm interpreter not found or not executable: {rocm_python}")
+                             detail=f"ROCm interpreter not found or not executable: {label}")
     if "profile" in stages and not os.path.isfile(profiler_model):
+        label = _get_safe_voicelab_path_label(profiler_model, "profiler_model")
         return HTTPException(status_code=400,
-                             detail=f"profiler_model not found: {profiler_model}")
+                             detail=f"profiler_model not found: {label}")
     if "dedup" in stages and not os.path.isdir(zips_dir):
-        return HTTPException(status_code=400, detail=f"Input folder not found: {zips_dir}")
+        label = _get_safe_voicelab_path_label(zips_dir, "zips_dir")
+        return HTTPException(status_code=400, detail=f"Input folder not found: {label}")
     if "train" in stages and "dedup" not in stages and not os.path.isdir(
             os.path.join(zips_dir, "_deduped")):
+        label = _get_safe_voicelab_path_label(zips_dir, "zips_dir")
         return HTTPException(status_code=400,
-                             detail=f"No _deduped folder in {zips_dir}; run dedup first.")
+                             detail=f"No _deduped folder in {label}; run dedup first.")
     return None
 
 

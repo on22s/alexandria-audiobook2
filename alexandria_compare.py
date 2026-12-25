@@ -60,14 +60,49 @@ RESET  = "\033[0m"
 SEP    = "─" * 72
 
 
+def _reject_json_constant(token: str):
+    raise ValueError(f"invalid JSON constant {token}")
+
+
 # ── JSONL loader ──────────────────────────────────────────────────────────────
 def load_jsonl(path: str) -> list:
     entries = []
-    with open(path, encoding='utf-8') as f:
-        for line in f:
-            s = line.strip()
-            if s:
-                entries.append(json.loads(s))
+    try:
+        with open(path, 'rb') as f:
+            # bytes.splitlines() ends lines at \n, \r\n and \r, as text mode does.
+            for line_no, raw in enumerate(f.read().splitlines(), 1):
+                try:
+                    line = raw.decode('utf-8')
+                except UnicodeDecodeError as e:
+                    sys.exit(
+                        f"Invalid UTF-8 in JSONL {get_terminal_text(path)} at line {line_no}: "
+                        f"{get_terminal_text(e.reason)}."
+                    )
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    entry = json.loads(s, parse_constant=_reject_json_constant)
+                except (json.JSONDecodeError, RecursionError, ValueError) as e:
+                    detail = (f"{e.msg} (column {e.colno})"
+                              if isinstance(e, json.JSONDecodeError) else str(e))
+                    sys.exit(
+                        f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
+                        f"{get_terminal_text(detail)}."
+                    )
+                if not isinstance(entry, dict):
+                    sys.exit(
+                        f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
+                        f"expected a JSON object, got {type(entry).__name__}."
+                    )
+                if not isinstance(entry.get('text', ''), str):
+                    sys.exit(
+                        f"Invalid JSONL in {get_terminal_text(path)} at line {line_no}: "
+                        f"expected 'text' to be a string, got {type(entry['text']).__name__}."
+                    )
+                entries.append(entry)
+    except OSError as e:
+        sys.exit(f"Cannot read JSONL {get_terminal_text(path)}: {get_terminal_text(e)}.")
     return entries
 
 
@@ -102,7 +137,10 @@ def color_diff(a: list, b: list) -> tuple:
     return ' '.join(a_out), ' '.join(b_out)
 
 def fmt_time(s: float) -> str:
-    m, sec = divmod(int(s), 60)
+    try:
+        m, sec = divmod(int(s), 60)
+    except (TypeError, ValueError, OverflowError):
+        return '?'
     h, m   = divmod(m, 60)
     if h:
         return f"{h}h {m:02d}m {sec:02d}s"
@@ -133,25 +171,85 @@ def get_word_list_identity(words: list) -> dict:
             'words_sha256': hashlib.sha256(json.dumps(words).encode('ascii')).hexdigest()}
 
 
+VALID_DECISION_ACTIONS = frozenset(('keep', 'accept', 'merge', 'edit', 'skip'))
+TEXT_REQUIRED_ACTIONS = frozenset(('accept', 'merge', 'edit'))
+
+
+def is_nonneg_int(value) -> bool:
+    """Return True for a non-negative plain int (rejecting bools)."""
+    return type(value) is int and value >= 0
+
+
+def is_valid_decision_key(key) -> bool:
+    """Return True for a canonical non-negative ASCII decimal entry key."""
+    if not (isinstance(key, str)
+            and key.isascii()
+            and key.isdecimal()
+            and (key == '0' or not key.startswith('0'))):
+        return False
+    try:
+        int(key)
+    except ValueError:
+        return False
+    return True
+
+
+def is_valid_decision_entry(decision) -> bool:
+    """Return True if a stored decision dict has the shape compare expects."""
+    if not isinstance(decision, dict):
+        return False
+    action = decision.get('action')
+    # A JSON list or object cannot be looked up in a set (TypeError).
+    if not isinstance(action, str) or action not in VALID_DECISION_ACTIONS:
+        return False
+    if action in TEXT_REQUIRED_ACTIONS and 'text' not in decision:
+        return False
+    if 'text' in decision and not isinstance(decision['text'], str):
+        return False
+    for field in ('cursor_after', 'cursor_before'):
+        if field in decision and not is_nonneg_int(decision[field]):
+            return False
+    for flag in ('auto', 'pre_anchor'):
+        if flag in decision and not isinstance(decision[flag], bool):
+            return False
+    return True
+
+
 def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
     cp = checkpoint_path(jsonl_path)
     if cp.exists():
         try:
             saved = json.loads(cp.read_text(encoding='utf-8'))
-            if (not isinstance(saved, dict)
-                    or not isinstance(saved.get('decisions', {}), dict)
-                    or not isinstance(saved.get('cursor', 0), int)):
+            if not isinstance(saved, dict):
+                raise ValueError('invalid checkpoint structure')
+            decisions = saved.get('decisions', {})
+            cursor = saved.get('cursor', 0)
+            if not isinstance(decisions, dict) or not is_nonneg_int(cursor):
                 raise ValueError('invalid checkpoint structure')
             if identity is not None and saved.get('identity') != identity:
                 sys.exit(f"Checkpoint {get_terminal_text(cp)} belongs to different or older inputs. "
                          "Use --reset to start a new review, or restore the original inputs.")
-            return load_decision_journal(jsonl_path, saved)
-        except (json.JSONDecodeError, ValueError, OSError) as e:
+            # After the identity check: a session of other inputs is refused, never replaced.
+            if any(not is_valid_decision_key(k) or not is_valid_decision_entry(v)
+                   for k, v in decisions.items()):
+                raise ValueError('invalid checkpoint structure')
+            normalized = dict(saved, decisions=decisions, cursor=cursor)
+            return load_decision_journal(jsonl_path, normalized)
+        except (json.JSONDecodeError, ValueError, RecursionError, OSError) as e:
             if checkpoint_journal_path(jsonl_path).exists():
                 sys.exit(f"Cannot recover checkpoint {get_terminal_text(cp)} with its journal: {get_terminal_text(e)}. Files preserved.")
             # Don't let a truncated/corrupt checkpoint crash the whole session
             # (it's saved after every decision, so a crash mid-write is likely).
-            print(f"WARNING: checkpoint {get_terminal_text(cp.name)} is unreadable ({get_terminal_text(e)}); starting fresh.")
+            # The next save replaces this file, so copy the old decisions beside it.
+            try:
+                damaged = cp.read_bytes()
+                kept = cp.with_name(f'{cp.name}.damaged-{hashlib.sha256(damaged).hexdigest()[:8]}')
+                kept.write_bytes(damaged)
+            except OSError as copy_error:
+                sys.exit(f"Checkpoint {get_terminal_text(cp)} is unreadable ({get_terminal_text(e)}) and could "
+                         f"not be copied ({get_terminal_text(copy_error)}). Nothing was changed.")
+            print(f"WARNING: checkpoint {get_terminal_text(cp.name)} is unreadable ({get_terminal_text(e)}); "
+                  f"starting fresh. The old file is kept as {get_terminal_text(kept.name)}.")
     if checkpoint_journal_path(jsonl_path).exists():
         sys.exit(f"Checkpoint {get_terminal_text(cp)} is missing but its decision journal exists. Files preserved; use --reset explicitly.")
     return {"decisions": {}, "cursor": 0}
@@ -168,7 +266,7 @@ def load_decision_journal(jsonl_path, saved):
     generation = saved.get('generation')
     if not isinstance(generation, str) or not generation:
         sys.exit(f"Checkpoint {get_terminal_text(journal)} has no journal generation. Files preserved.")
-    recovered = dict(saved, decisions=dict(saved['decisions']))
+    recovered = dict(saved, decisions=dict(saved.get('decisions', {})))
     with journal.open('rb') as stream:
         for number, line in enumerate(stream, 1):
             if not line.endswith(b'\n'):
@@ -181,12 +279,11 @@ def load_decision_journal(jsonl_path, saved):
                 if record['generation'] != generation:
                     continue
                 key, decision, cursor = record.get('key'), record.get('decision'), record.get('cursor')
-                if (not isinstance(key, str) or not key.isdecimal()
-                        or not isinstance(decision, dict)
-                        or decision.get('action') not in ('keep', 'accept', 'merge', 'edit', 'skip')
-                        or type(cursor) is not int or cursor < 0):
+                if (not is_valid_decision_key(key)
+                        or not is_valid_decision_entry(decision)
+                        or not is_nonneg_int(cursor)):
                     raise ValueError('invalid decision record')
-            except (ValueError, UnicodeDecodeError) as exc:
+            except (ValueError, UnicodeDecodeError, RecursionError) as exc:
                 sys.exit(f"Invalid decision journal {get_terminal_text(journal)} record {number}: {get_terminal_text(exc)}. Files preserved.")
             recovered['decisions'][key] = decision
             recovered['cursor'] = cursor
@@ -260,26 +357,28 @@ def remove_log_entries(log_path: Path, indices: set) -> int:
     if not log_path.exists():
         return 0
     kept, removed = [], 0
-    with open(log_path, encoding='utf-8') as f:
-        for line in f:
-            line = line.rstrip('\n')
+    with open(log_path, 'rb') as f:
+        for raw_line in f:
+            line = raw_line.rstrip(b'\n')
             if not line:
                 continue
             try:
-                rec = json.loads(line)
-                if rec.get('entry_idx') in indices:
-                    removed += 1
-                    continue
-            except json.JSONDecodeError:
+                rec = json.loads(line.decode('utf-8'))
+                if isinstance(rec, dict):
+                    entry_idx = rec.get('entry_idx')
+                    if type(entry_idx) is int and entry_idx in indices:
+                        removed += 1
+                        continue
+            except (UnicodeDecodeError, ValueError, RecursionError):
                 pass
             kept.append(line)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=log_path.parent,
+        with tempfile.NamedTemporaryFile('wb', dir=log_path.parent,
                                          prefix=f'.{log_path.name}.', suffix='.tmp', delete=False) as f:
             temporary = Path(f.name)
             for line in kept:
-                f.write(line + '\n')
+                f.write(line + b'\n')
             f.flush()
             os.fsync(f.fileno())
         temporary.replace(log_path)
@@ -329,9 +428,17 @@ def parse_reset_spec(reset_entry: str, reset_from: int, reset_range: str,
             lo_s, hi_s = reset_range.split(':', 1)
             lo, hi = int(lo_s), int(hi_s)
         except ValueError:
-            sys.exit(f"--reset-range: expected N:M, got {reset_range!r}")
+            sys.exit(f"--reset-range: expected N:M, got {get_terminal_text(repr(reset_range))}")
+        if lo < 0:
+            sys.exit(f"--reset-range: start index must be ≥ 0, got {lo}")
         if lo > hi:
             sys.exit(f"--reset-range: lo > hi ({lo} > {hi})")
+        if total_entries <= 0:
+            sys.exit("--reset-range: JSONL has no entries; nothing to reset")
+        if lo >= total_entries:
+            sys.exit(f"--reset-range: start index {lo} is past the last entry "
+                     f"({total_entries - 1}); nothing to reset")
+        hi = min(hi, total_entries - 1)
         for i in range(lo, hi + 1):
             indices.add(i)
     return indices
@@ -779,7 +886,7 @@ def run(
         print(f"  Checkpoint removed (all entries decided).")
 
     if log_path.exists():
-        with open(log_path, encoding='utf-8') as _lf:
+        with open(log_path, 'rb') as _lf:
             n_logged = sum(1 for _ in _lf)
         print(f"  Review log : {get_terminal_text(log_path)} ({n_logged} manual decisions)")
 
@@ -843,7 +950,10 @@ def main():
     )
     log_path = review_log_path(output_path)
 
-    checkpoint_identity = get_checkpoint_identity(jsonl_path, args.source, output_path)
+    try:
+        checkpoint_identity = get_checkpoint_identity(jsonl_path, args.source, output_path)
+    except OSError as e:
+        sys.exit(f"Cannot read inputs: {get_terminal_text(e)}.")
 
     print(f"Loading JSONL   : {get_terminal_text(jsonl_path)}")
     entries = load_jsonl(jsonl_path)

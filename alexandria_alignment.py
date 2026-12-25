@@ -1397,6 +1397,7 @@ _RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG = 'ruby', 'rt', 'rp'
 # ``<!--->`` are empty comments.
 _HTML5_COMMENT_END_RE = re.compile(r'--!?>')
 _HTML5_COMMENT_ABRUPT_END_RE = re.compile(r'-?>')
+_HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # An entity that the end of the file cuts. lxml reads it differently (#3759).
 _HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z')
 
@@ -2184,6 +2185,34 @@ def _parse_html_soup(markup):
 _HTML5_SHORT_COMMENT_RE = re.compile(rb'<!--(-?)>')
 
 
+def _element_has_visible_text(element) -> bool:
+    """Return whether an lxml subtree holds non-whitespace text outside skipped tags."""
+    stack = [element]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node.tag, str) or node.tag.lower() in HTML_SKIPPED_TAGS:
+            continue
+        if node.text and node.text.strip():
+            return True
+        for child in node:
+            if child.tail and child.tail.strip():
+                return True
+            stack.append(child)
+    return False
+
+
+def _has_visible_after_body(body, siblings) -> bool:
+    """Return whether ``body.tail`` or any post-body sibling carries visible text."""
+    if body.tail and body.tail.strip():
+        return True
+    for sibling in siblings:
+        if sibling.tail and sibling.tail.strip():
+            return True
+        if _element_has_visible_text(sibling):
+            return True
+    return False
+
+
 def _get_epub_item_content(item):
     """Return what ``load_epub`` hands ``html.parser`` for one spine item.
 
@@ -2193,10 +2222,12 @@ def _get_epub_item_content(item):
     the comment (#2707). A space after ``<!--`` keeps such a comment whole;
     elsewhere (CDATA, a PI or a DOCTYPE) lxml still ends the construct at
     the same ``>`` and reads the same text after it.
-    Serialize ``body`` directly with ``pretty_print=False`` and
-    ``with_tail=False`` instead of calling ``EpubHtml.get_content()``:
-    EbookLib's method drops ``body.text`` (#3704) and inserts pretty-print
-    newlines between adjacent inline tags (#3705).
+    Serialize ``body`` directly with ``pretty_print=False`` instead of calling
+    ``EpubHtml.get_content()``: EbookLib's method drops ``body.text`` (#3704)
+    and inserts pretty-print newlines between adjacent inline tags (#3705).
+    Keep ``body.tail`` and post-``body`` siblings when they hold visible text
+    (#3952), while omitting whitespace-only or non-visible trailers so
+    well-formed chapters stay byte-identical.
     """
     if isinstance(item, epub.EpubHtml) and isinstance(item.content, bytes):
         from ebooklib.utils import parse_html_string
@@ -2209,10 +2240,25 @@ def _get_epub_item_content(item):
         body = html_tree.find('body')
         if body is None:
             return b''
-        return etree.tostring(
+        # lxml puts what follows </html> in a second root element.
+        siblings = [*body.itersiblings(), *html_tree.itersiblings()]
+        if not _has_visible_after_body(body, siblings):
+            return etree.tostring(
+                body, pretty_print=False, encoding='utf-8',
+                xml_declaration=True, with_tail=False,
+            )
+        parts = [etree.tostring(
             body, pretty_print=False, encoding='utf-8',
-            xml_declaration=True, with_tail=False,
+            xml_declaration=True, with_tail=True,
+        )]
+        parts.extend(
+            etree.tostring(
+                sibling, pretty_print=False, encoding='utf-8',
+                xml_declaration=False, with_tail=True,
+            )
+            for sibling in siblings
         )
+        return b''.join(parts)
     return item.get_content()
 
 
@@ -4145,7 +4191,14 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             name, namespace, xhtml_root=xhtml_root, in_body=bool(body_depth))
         if local in _NONSPOKEN_TAGS and skipped_name:
             non_spoken.add(len(ns_stack))
-        is_skip = local in skip_set and (skipped_name or local not in HTML_SKIPPED_TAGS)
+        # In alignment's foreign-projection pass, prefixed skipped names outside
+        # <body> (e.g. <f:template> after </body> under an XHTML root) must be
+        # cut here because BeautifulSoup's HTML_SKIPPED_TAGS only matches
+        # unprefixed local names (#3952).
+        is_skip = (
+            local in skip_set and (skipped_name or local not in HTML_SKIPPED_TAGS)
+            or project_foreign and not body_depth and bool(prefix) and skipped_name
+        )
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:
@@ -5022,6 +5075,11 @@ def _load_epub(path, html5_reader):
             html = _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
             if not html:
                 decoded_text = get_tolerant_xhtml_markup(decoded_text)
+                if not HtmlFlowParser.needs_aria_projection(decoded_text):
+                    # The importer ends the line at every heading end tag, also
+                    # at one that closes no heading. A break does the same and
+                    # leaves the rest of the chapter as it is (#3952).
+                    decoded_text = _HTML_HEADING_END_RE.sub(r'\g<0><br/>', decoded_text)
             folded = decoded_text.lower()
             projected = (HtmlFlowParser.needs_aria_projection(decoded_text) or '<svg' in folded
                          or html and '<![CDATA[' in decoded_text)
@@ -5105,7 +5163,7 @@ def _load_epub(path, html5_reader):
             # removed non-whitespace text and no visible text remains after the
             # cut. "Visible" is the shared walker's answer on the substituted
             # XML, not ebooklib's body-only text: flow content outside <body>
-            # is visible (origin/main's load just cannot narrate it) and a
+            # is visible (load_epub keeps post-body content too, #3952) and a
             # head <title> is not. An empty visible chapter, a hidden body
             # beside visible siblings, or a document with only hidden void
             # elements (<br hidden/>, <img hidden/>) keeps origin/main's

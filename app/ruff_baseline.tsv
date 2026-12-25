@@ -1193,6 +1193,7 @@ app/verify_release.py	BLE001	00b290cb640a8a78	read_output - Boundary reports fai
 app/voice_clustering.py	B905	5c286cd03d677bd3	Preserve zip truncation until input lengths are checked.
 app/voice_drift.py	B905	fd34771d11cd6ee7	Preserve zip truncation until input lengths are checked.
 app/voice_reference.py	B905	bc45a60d9c74895f	Preserve zip truncation until input lengths are checked.
+app/voice_analysis_cache.py	BLE001	b9062c3aed11aeb3	_load_voice_analysis_pickle_file - A damaged pickle can raise any type; the file is kept as .corrupt.
 app/voice_reference_import.py	BLE001	c926af48e052764d	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/voice_reference_import.py	S110	3ddc2915fd210c09	normalize_reference_audio - A second audio reader or decoder handles the input.
 app/windows_export_staging_retirement.py	B904	ad602aed4755a2db ad602aed4755a2db	Preserve exception chains and existing error reporting.

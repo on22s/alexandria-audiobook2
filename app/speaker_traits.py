@@ -61,22 +61,54 @@ TRAITS_RULE = (
 
 
 def get_normalized_gender(value):
-    value = str(value or "").strip().lower()
+    if not isinstance(value, str):
+        return "unknown"
+    value = value.strip().lower()
     return value if value in GENDERS else "unknown"
 
 
 def get_normalized_age_group(value):
-    value = str(value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if not isinstance(value, str):
+        return "unknown"
+    value = value.strip().lower().replace(" ", "_").replace("-", "_")
     return value if value in AGE_GROUP_NAMES else "unknown"
 
 
 def get_normalized_ageless(value):
-    return value is True or str(value).strip().lower() in ("true", "yes", "1")
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return isinstance(value, int) and not isinstance(value, bool) and value == 1
+
+
+def _get_entry_gender(entry):
+    if not isinstance(entry, dict):
+        return "unknown"
+    value = entry.get("speaker_gender")
+    if not isinstance(value, str):
+        return "unknown"
+    stripped = value.strip()
+    if not stripped:
+        return "unknown"
+    lowered = stripped.lower()
+    return lowered if lowered in GENDERS else stripped
+
+
+def _get_entry_age_group(entry):
+    return get_normalized_age_group(entry.get("speaker_age_group")) if isinstance(entry, dict) else "unknown"
+
+
+def _get_entry_traits(entry):
+    return (_get_entry_gender(entry), _get_entry_age_group(entry))
 
 
 def get_traits_from_answer(item):
     """The three per-line fields from one pass-2 answer object, normalised.
     A value outside the lists becomes unknown - never a retry."""
+    if not isinstance(item, dict):
+        return {"speaker_gender": "unknown", "speaker_age_group": "unknown",
+                "speaker_ageless": False}
     return {"speaker_gender": get_normalized_gender(item.get("gender")),
             "speaker_age_group": get_normalized_age_group(item.get("age_group")),
             "speaker_ageless": get_normalized_ageless(item.get("ageless"))}
@@ -95,6 +127,8 @@ def get_traits_response_schema(base_schema):
 
 
 def get_age_distance(first, second):
+    first = get_normalized_age_group(first)
+    second = get_normalized_age_group(second)
     if "unknown" in (first, second):
         return 0
     return abs(AGE_GROUP_NAMES.index(first) - AGE_GROUP_NAMES.index(second))
@@ -152,7 +186,7 @@ def _is_state_different(first, second):
 
 def _is_refuted_by_own_lines(state, entries):
     """True when most lines of a state name another gender or a far age: the other trait only settled late."""
-    gender, age = _get_modal_state([(e["speaker_gender"], e["speaker_age_group"]) for e in entries])
+    gender, age = _get_modal_state([_get_entry_traits(e) for e in entries])
     return gender not in ("unknown", state[0]) or get_age_distance(age, state[1]) >= STATE_CHANGE_BANDS
 
 
@@ -163,14 +197,15 @@ def _get_settled_states(lines):
     at the first of those lines. Gender and age settle independently so one
     noisy or missing trait cannot stall the other (#3902). The one
     implementation behind the card, the roster and the voice timeline (Rule 15)."""
-    known = [(index, entry) for index, entry in enumerate(lines) if "speaker_gender" in entry
-             and (entry["speaker_gender"], entry["speaker_age_group"]) != ("unknown", "unknown")]
+    known = [(index, entry) for index, entry in enumerate(lines)
+             if isinstance(entry, dict) and "speaker_gender" in entry
+             and _get_entry_traits(entry) != ("unknown", "unknown")]
     if not known:
         return []
     gender_states = _get_settled_trait(
-        known, lambda entry: entry["speaker_gender"], lambda first, second: first != second)
+        known, _get_entry_gender, lambda first, second: first != second)
     age_states = _get_settled_trait(
-        known, lambda entry: entry["speaker_age_group"],
+        known, _get_entry_age_group,
         lambda first, second: get_age_distance(first, second) >= STATE_CHANGE_BANDS)
     start = known[0][0]
     current_gender, current_age = gender_states[0][0], age_states[0][0]
@@ -220,11 +255,10 @@ def get_speaker_trait_summary(lines):
     of STATE_CHANGE_BANDS age bands. `current` is the last settled state - what
     a later batch is told (get_established_traits) and what a voice follows.
     """
-    traited = [entry for entry in lines if "speaker_gender" in entry]
+    traited = [entry for entry in lines if isinstance(entry, dict) and "speaker_gender" in entry]
     if not traited:
         return None
-    raw = [(e["speaker_gender"], e["speaker_age_group"]) for e in traited
-           if (e["speaker_gender"], e["speaker_age_group"]) != ("unknown", "unknown")]
+    raw = [pair for e in traited if (pair := _get_entry_traits(e)) != ("unknown", "unknown")]
     states = [state for state, _ in _get_settled_states(lines)]
     overall = _get_modal_state(raw)
     current = states[-1] if states else ("unknown", "unknown")
@@ -237,13 +271,17 @@ def get_speaker_trait_summary(lines):
 
 def is_possible_gender_reveal(previous, current):
     """A known gender change without an established large age jump needs review."""
-    if (previous.get("gender") not in {"male", "female"}
-            or current.get("gender") not in {"male", "female"}
-            or previous["gender"] == current["gender"]):
+    if not isinstance(previous, dict) or not isinstance(current, dict):
         return False
-    prev_age = previous.get("age_group")
-    curr_age = current.get("age_group")
-    if prev_age in AGE_GROUP_NAMES[:-1] and curr_age in AGE_GROUP_NAMES[:-1]:
+    prev_gender = get_normalized_gender(previous.get("gender"))
+    curr_gender = get_normalized_gender(current.get("gender"))
+    if (prev_gender not in {"male", "female"}
+            or curr_gender not in {"male", "female"}
+            or prev_gender == curr_gender):
+        return False
+    prev_age = get_normalized_age_group(previous.get("age_group"))
+    curr_age = get_normalized_age_group(current.get("age_group"))
+    if prev_age != "unknown" and curr_age != "unknown":
         return get_age_distance(prev_age, curr_age) < STATE_CHANGE_BANDS
     return True
 
@@ -286,7 +324,7 @@ def get_segment_sha256(script_entries, speaker, start, end):
     for index in range(start, end):
         entry = script_entries[index]
         name = get_entry_speaker(entry)
-        if name == speaker or is_narrator_label(name):
+        if isinstance(entry, dict) and (name == speaker or is_narrator_label(name)):
             rows.append([index, name, entry.get("text"), entry.get("speaker_gender"),
                          entry.get("speaker_age_group")])
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -438,6 +476,7 @@ LIBRARY_AGE_GROUPS = {"infant": "child", "toddler": "child", "young_child": "chi
 
 
 def get_library_age_group(age_group):
+    age_group = get_normalized_age_group(age_group)
     return LIBRARY_AGE_GROUPS.get(age_group, age_group)
 
 
@@ -462,7 +501,7 @@ def get_established_traits(named_entries):
     attributed so far. Speakers with nothing settled are left out."""
     by_speaker = collections.defaultdict(list)
     for entry in named_entries:
-        if (entry and "speaker_gender" in entry and entry.get("speaker")
+        if (isinstance(entry, dict) and "speaker_gender" in entry and entry.get("speaker")
                 and get_normalized_speaker_label(entry["speaker"])):
             by_speaker[str(entry["speaker"]).strip().upper()].append(entry)
     out = {}
