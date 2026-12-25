@@ -26,6 +26,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -105,12 +106,187 @@ def retrain_sources(gate_prefix=None):
 
 MIN_ECAPA = 0.45
 
+# Bound JSON file size and container nesting so Python 3.10 and Python 3.14
+# enforce the same limits before json.loads() or copy.deepcopy() can recurse.
+MAX_JSON_DEPTH = 64
+MAX_JSON_BYTES = 16 * 1024 * 1024
+_JSON_STRUCT_TOKEN_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*|[{\[\]}]',
+    re.DOTALL,
+)
+_TRAINING_META_INT_FIELDS = ("epochs_run", "sample_count", "num_samples", "lora_r")
+_TRAINING_META_FLOAT_FIELDS = ("final_loss", "best_loss", "lr")
+_TRAINING_META_FIELDS = (
+    "epochs_run", "epoch_losses", "final_loss",
+    "best_loss", "sample_count", "lora_r", "lr",
+)
+
 # Only the model itself and its provenance move. Files a promotion must NOT
 # carry over are excluded by listing what it copies rather than what it skips:
 # a shipped directory can hold sample renders whose filenames encode the old
 # training run, and copying those would attach stale provenance to new weights.
 PROMOTE_FILES = ("adapter_config.json", "adapter_model.safetensors",
                  "training_meta.json", "README.md", "ref_sample.wav")
+
+
+def _reject_json_constant(value):
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
+def _parse_finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"non-finite JSON float: {value}")
+    return number
+
+
+def _unique_json_object_pairs(pairs):
+    mapping = {}
+    for key, value in pairs:
+        if key in mapping:
+            raise ValueError(f"duplicate JSON object key: {key!r}")
+        mapping[key] = value
+    return mapping
+
+
+def _check_json_nesting_depth(text, max_depth=None):
+    """Reject JSON text whose container nesting exceeds max_depth before decode."""
+    limit = MAX_JSON_DEPTH if max_depth is None else max_depth
+    depth = 0
+    for match in _JSON_STRUCT_TOKEN_RE.finditer(text):
+        token = match.group(0)
+        if token in ("{", "["):
+            depth += 1
+            if depth > limit:
+                raise ValueError(f"JSON nesting depth exceeds limit ({limit})")
+        elif token in ("}", "]"):
+            if depth > 0:
+                depth -= 1
+
+
+def _ensure_json_container_depth(value, max_depth=None):
+    """Iteratively reject decoded JSON containers nested deeper than max_depth."""
+    limit = MAX_JSON_DEPTH if max_depth is None else max_depth
+    if not isinstance(value, (dict, list)):
+        return
+    frames = [iter((value,))]
+    while frames:
+        try:
+            item = next(frames[-1])
+        except StopIteration:
+            frames.pop()
+            continue
+        if isinstance(item, dict):
+            children = iter(item.values())
+        elif isinstance(item, list):
+            children = iter(item)
+        else:
+            continue
+        if len(frames) > limit:
+            raise ValueError(f"JSON nesting depth exceeds limit ({limit})")
+        frames.append(children)
+
+
+def _read_bounded_json_text(path, *, max_bytes=None):
+    limit = MAX_JSON_BYTES if max_bytes is None else max_bytes
+    chunks = []
+    total = 0
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError(f"JSON file exceeds size limit ({limit} bytes)")
+            chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8")
+
+
+def _load_json_file(path, *, max_depth=None, max_bytes=None,
+                    reject_nonfinite=True, reject_duplicates=True):
+    """Read and decode a bounded UTF-8 JSON file with strict safety checks."""
+    text = _read_bounded_json_text(path, max_bytes=max_bytes)
+    _check_json_nesting_depth(text, max_depth=max_depth)
+    kwargs = {}
+    if reject_nonfinite:
+        kwargs["parse_constant"] = _reject_json_constant
+        kwargs["parse_float"] = _parse_finite_float
+    if reject_duplicates:
+        kwargs["object_pairs_hook"] = _unique_json_object_pairs
+    try:
+        return json.loads(text, **kwargs)
+    except RecursionError as exc:
+        raise ValueError("JSON nesting depth exceeds recursion limit") from exc
+
+
+def _validate_gate_file_json(path):
+    """Bound gate JSON size/depth and duplicate keys; score finiteness is checked by check()."""
+    if os.path.exists(path):
+        _load_json_file(path, reject_nonfinite=False, reject_duplicates=True)
+
+
+def _get_adapter_id_map_locked():
+    try:
+        return get_adapter_id_map_locked(MODELS)
+    except RecursionError as exc:
+        raise ValueError("adapter identity metadata exceeds recursion limit") from exc
+
+
+def _load_manifest_entries_locked(path):
+    raw_entries = _load_json_file(path)
+    if (not isinstance(raw_entries, list)
+            or any(not isinstance(row, dict) for row in raw_entries)):
+        raise ValueError("manifest must be a JSON list of objects")
+    try:
+        return get_resolved_adapter_manifest_rows_locked(MODELS, raw_entries)
+    except RecursionError as exc:
+        raise ValueError("manifest metadata exceeds recursion limit") from exc
+
+
+def _load_training_meta(path):
+    meta = _load_json_file(path)
+    if not isinstance(meta, dict):
+        raise ValueError("training_meta.json must be a JSON object")
+    for field in _TRAINING_META_INT_FIELDS:
+        if field in meta and meta[field] is not None and type(meta[field]) is not int:
+            raise ValueError(f"training_meta.json field {field!r} must be an integer")
+    for field in _TRAINING_META_FLOAT_FIELDS:
+        if field in meta and meta[field] is not None and not is_finite_score(meta[field]):
+            raise ValueError(f"training_meta.json field {field!r} must be a finite number")
+    if "epoch_losses" in meta and meta["epoch_losses"] is not None:
+        losses = meta["epoch_losses"]
+        if isinstance(losses, list):
+            if any(item is not None and not is_finite_score(item) for item in losses):
+                raise ValueError("training_meta.json field 'epoch_losses' must contain finite numbers")
+        elif isinstance(losses, dict):
+            if any(not isinstance(k, str) or (v is not None and not is_finite_score(v))
+                   for k, v in losses.items()):
+                raise ValueError("training_meta.json field 'epoch_losses' must map strings to finite numbers")
+        else:
+            raise ValueError("training_meta.json field 'epoch_losses' must be a list or object")
+    return meta
+
+
+def _load_receipt_previous_scores(receipt_path):
+    receipt = _load_json_file(receipt_path)
+    if not isinstance(receipt, dict):
+        raise ValueError("promotion receipt must be a JSON object")
+    adapters = receipt.get("adapters", [])
+    if not isinstance(adapters, list):
+        raise ValueError("promotion receipt adapters must be a list")
+    previous = {}
+    for row in adapters:
+        if not isinstance(row, dict):
+            raise ValueError("promotion receipt adapter row must be an object")
+        adapter = row.get("adapter")
+        if not isinstance(adapter, str) or not adapter:
+            raise ValueError("promotion receipt adapter name must be a non-empty string")
+        shipped = row.get("shipped_ecapa")
+        if shipped is not None and not is_finite_score(shipped):
+            raise ValueError("promotion receipt shipped_ecapa must be a finite number")
+        previous[adapter] = shipped
+    return previous
 
 
 def get_adapter_source(name, gate=None):
@@ -125,8 +301,12 @@ def get_adapter_source(name, gate=None):
         return None
 
     gate = gate_result(name) if gate is None else gate
+    if gate is not None and not isinstance(gate, dict):
+        return None
     gated_path = gate.get("adapter") if gate else None
-    if gated_path:
+    if gated_path is not None and gated_path != "":
+        if not isinstance(gated_path, str) or "\x00" in gated_path:
+            return None
         return get_permitted_path(gated_path if os.path.isabs(gated_path)
                                   else os.path.join(REPO, gated_path))
     for root in roots:
@@ -143,7 +323,7 @@ def get_adapter_source(name, gate=None):
 
 def get_publication_adapter_names_locked(names):
     """Resolve destinations, retaining original gate/backup names; caller locks root."""
-    aliases = get_adapter_id_map_locked(MODELS)
+    aliases = _get_adapter_id_map_locked()
     mapping = {}
     for name in names:
         _validate_component(name)
@@ -157,21 +337,47 @@ def shipped_scores():
     """Adapter -> best recorded score for the weights currently shipped."""
     path = os.path.join(GATES, "library_voice_fidelity_n10.json")
     try:
-        with open(path, encoding="utf-8") as handle:
-            scores = {r["adapter"]: r.get("ecapa")
-                      for r in json.load(handle)["results"]}
+        fidelity = _load_json_file(path)
+        if not isinstance(fidelity, dict):
+            raise ValueError("fidelity evidence must be a JSON object")
+        results = fidelity.get("results")
+        if not isinstance(results, list):
+            raise ValueError("fidelity evidence results must be a list")
+        scores = {}
+        for row in results:
+            if not isinstance(row, dict):
+                raise ValueError("fidelity evidence row must be an object")
+            adapter = row.get("adapter")
+            if not isinstance(adapter, str) or not adapter:
+                raise ValueError("fidelity evidence adapter name must be a non-empty string")
+            ecapa = row.get("ecapa")
+            if ecapa is not None and not is_finite_score(ecapa):
+                raise ValueError("fidelity evidence ecapa must be a finite number")
+            scores[adapter] = ecapa
         manifest = os.path.join(MODELS, "manifest.json")
         if os.path.exists(manifest):
-            with open(manifest, encoding="utf-8") as handle:
-                for entry in json.load(handle):
-                    if entry.get("gate_ecapa") is not None:
-                        aliases = get_adapter_id_map_locked(MODELS)
-                        current = aliases.get(os.path.normcase(entry["id"]), entry["id"])
-                        scores[current] = entry["gate_ecapa"]
-                        for old, target in aliases.items():
-                            if os.path.normcase(target) == os.path.normcase(current):
-                                scores[old] = entry["gate_ecapa"]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            entries = _load_json_file(manifest)
+            if not isinstance(entries, list):
+                raise ValueError("manifest must be a JSON list")
+            aliases = None
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise ValueError("manifest row must be an object")
+                gate_ecapa = entry.get("gate_ecapa")
+                if gate_ecapa is not None:
+                    if not is_finite_score(gate_ecapa):
+                        raise ValueError("manifest gate_ecapa must be a finite number")
+                    entry_id = entry.get("id")
+                    if not isinstance(entry_id, str) or not entry_id:
+                        raise ValueError("manifest row id must be a non-empty string")
+                    if aliases is None:
+                        aliases = _get_adapter_id_map_locked()
+                    current = aliases.get(os.path.normcase(entry_id), entry_id)
+                    scores[current] = gate_ecapa
+                    for old, target in aliases.items():
+                        if os.path.normcase(target) == os.path.normcase(current):
+                            scores[old] = gate_ecapa
+    except (OSError, ValueError) as exc:
         print(f"Cannot read shipped-score evidence: {exc}", file=sys.stderr)
         return None
     return scores
@@ -182,8 +388,13 @@ def get_gate_evidence(path):
     if not os.path.exists(path):
         return None
     try:
-        return get_campaign_gate_evidence(path)
-    except (OSError, ValueError) as exc:
+        _validate_gate_file_json(path)
+        gate = get_campaign_gate_evidence(path)
+        if not isinstance(gate, dict):
+            raise ValueError("gate evidence must be a JSON object")
+        _ensure_json_container_depth(gate)
+        return gate
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"Cannot read gate evidence {path}: {exc}", file=sys.stderr)
         return None
 
@@ -206,9 +417,10 @@ def shipped_unseen_score(name):
 
 
 def get_shipped_unseen_score(gate):
-    if gate is None:
+    if not isinstance(gate, dict):
         return None
-    if gate.get("generation_failures"):
+    failures = gate.get("generation_failures")
+    if failures is not None and (type(failures) is not int or failures != 0):
         return None
     return gate.get("median_ecapa", gate.get("ecapa"))
 
@@ -228,6 +440,8 @@ def check(name, before, destination=None, gate=None, shipped_gate=None):
     gate = gate_result(name) if gate is None else gate
     if gate is None:
         return False, None, "no gate artifact - run verify_adapter_identity"
+    if not isinstance(gate, dict):
+        return False, None, "gate artifact must be a JSON object"
     score = gate.get("median_ecapa", gate.get("ecapa"))
     if score is None:
         return False, None, "gate artifact carries no score"
@@ -247,7 +461,13 @@ def check(name, before, destination=None, gate=None, shipped_gate=None):
                              f"{gate.get('threshold', '?')}"
     # An identity check that could not generate every line measured a median
     # over the survivors. That is not the held-out evidence promotion claims.
-    failures = gate.get("generation_failures") or 0
+    raw_failures = gate.get("generation_failures")
+    if raw_failures is None:
+        failures = 0
+    elif type(raw_failures) is not int or raw_failures < 0:
+        return False, score, "gate generation_failures must be a non-negative integer"
+    else:
+        failures = raw_failures
     if failures:
         return False, score, f"gate had {failures} generation failure(s)"
     if score < MIN_ECAPA:
@@ -257,7 +477,7 @@ def check(name, before, destination=None, gate=None, shipped_gate=None):
         if old is None:
             return False, score, "no shipped arm on the same unseen clips"
     else:
-        old = before.get(name)
+        old = before.get(name) if isinstance(before, dict) else None
         if old is None:
             return False, score, "no shipped score to compare against"
     if not is_finite_score(old):
@@ -299,9 +519,12 @@ def _recover_publication_locked():
     path = os.path.join(MODELS, CLI_PUBLICATION_JOURNAL)
     if not os.path.lexists(path):
         return False
-    with open(path, encoding="utf-8") as handle:
-        journal = json.load(handle)
-    if (not isinstance(journal, dict) or journal.get("version") != 1
+    if os.path.islink(path):
+        raise ValueError("invalid publication recovery journal")
+    journal = _load_json_file(path)
+    if (not isinstance(journal, dict)
+            or type(journal.get("version")) is not int
+            or journal["version"] != 1
             or journal.get("operation") not in ("promotion", "rollback")
             or journal.get("status") not in ("pending", "committed", "recovered")
             or journal.get("backup_root") != os.path.realpath(BACKUPS)):
@@ -311,10 +534,12 @@ def _recover_publication_locked():
     if not journal["workspace"].startswith(".promotion-"):
         raise ValueError("invalid publication recovery workspace")
     names = journal.get("names")
-    if not isinstance(names, list) or len(set(names)) != len(names):
+    if not isinstance(names, list):
         raise ValueError("invalid publication recovery names")
     for name in names:
         _validate_component(name)
+    if len(set(names)) != len(names):
+        raise ValueError("invalid publication recovery names")
     workspace = os.path.join(MODELS, journal["workspace"])
     if is_link_or_junction(workspace):
         raise ValueError("invalid publication recovery workspace")
@@ -331,10 +556,12 @@ def _recover_publication_locked():
             raise ValueError("invalid publication manifest snapshot")
         with open(snapshot, "rb") as handle:
             original = handle.read()
-        if hashlib.sha256(original).hexdigest() != journal.get("manifest_sha256"):
+        manifest_sha = journal.get("manifest_sha256")
+        if not isinstance(manifest_sha, str) or hashlib.sha256(original).hexdigest() != manifest_sha:
             raise ValueError("publication manifest snapshot is corrupt")
         hashes = journal.get("original_bundle_sha256")
-        if not isinstance(hashes, dict) or set(hashes) != set(names):
+        if (not isinstance(hashes, dict) or set(hashes) != set(names)
+                or any(not isinstance(digest, str) or not digest for digest in hashes.values())):
             raise ValueError("invalid publication recovery bundle hashes")
         for name in names:
             target = os.path.join(MODELS, name)
@@ -546,19 +773,23 @@ def promote(names, stamp, dry_run):
             _validate_component(name)
             try:
                 gate_path = get_gate_result_path(name)
+                _validate_gate_file_json(gate_path)
                 gate, digest = get_campaign_gate_evidence_snapshot(gate_path)
+                _ensure_json_container_depth(gate)
                 gate_records[name] = {"path": os.path.realpath(gate_path), "sha256": digest}
                 shipped_gate = None
                 if GATE_PREFIX == UNSEEN_PREFIX:
                     shipped_path = os.path.join(GATES, f"{UNSEEN_PREFIX}{name}__shipped.json")
+                    _validate_gate_file_json(shipped_path)
                     shipped_gate, shipped_digest = get_campaign_gate_evidence_snapshot(shipped_path)
+                    _ensure_json_container_depth(shipped_gate)
                     shipped_gates[name] = {"path": os.path.realpath(shipped_path), "sha256": shipped_digest,
                                            "ecapa": get_shipped_unseen_score(shipped_gate)}
                 ok, score, reason = check(name, before, destination=destinations[name],
                                           gate=gate, shipped_gate=shipped_gate)
                 if ok:
                     source_paths[destinations[name]] = get_adapter_source(name, gate=gate)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, RecursionError) as error:
                 print(f"Cannot read gate evidence: {error}", file=sys.stderr)
                 ok, score, reason = False, None, f"unreadable gate provenance: {error}"
             (plan if ok else refused).append((name, score, reason))
@@ -600,20 +831,22 @@ def promote(names, stamp, dry_run):
 def update_manifest(promoted, stamp, source_paths=None):
     """Record on each entry that its weights were replaced, and by what."""
     path = os.path.join(MODELS, "manifest.json")
-    with open(path, encoding="utf-8") as handle:
-        entries = get_resolved_adapter_manifest_rows_locked(MODELS, json.load(handle))
+    entries = _load_manifest_entries_locked(path)
     for entry in entries:
-        score = promoted.get(entry.get("id"))
+        entry_id = entry.get("id")
+        if not isinstance(entry_id, str):
+            continue
+        score = promoted.get(entry_id)
         if score is None:
             continue
-        source = (source_paths.get(entry["id"]) if source_paths is not None
-                  else get_adapter_source(entry["id"]))
+        if not is_finite_score(score):
+            raise ValueError(f"promoted score must be a finite real number: {entry_id!r}")
+        source = (source_paths.get(entry_id) if source_paths is not None
+                  else get_adapter_source(entry_id))
         meta = os.path.join(source, "training_meta.json") if source else ""
-        if os.path.exists(meta):
-            with open(meta, encoding="utf-8") as handle:
-                fresh = json.load(handle)
-            for field in ("epochs_run", "epoch_losses", "final_loss",
-                          "best_loss", "sample_count", "lora_r", "lr"):
+        if meta and os.path.exists(meta):
+            fresh = _load_training_meta(meta)
+            for field in _TRAINING_META_FIELDS:
                 if field in fresh:
                     entry[field] = fresh[field]
             if "num_samples" in fresh:
@@ -646,30 +879,25 @@ def revert_manifest(names, stamp, backup_names=None):
     previous = {}
     if os.path.exists(receipt_path):
         try:
-            with open(receipt_path, encoding="utf-8") as handle:
-                previous = {row["adapter"]: row.get("shipped_ecapa")
-                            for row in json.load(handle).get("adapters", [])}
-        except (OSError, ValueError, KeyError, TypeError):
+            previous = _load_receipt_previous_scores(receipt_path)
+        except (OSError, ValueError):
             previous = {}
-    with open(path, encoding="utf-8") as handle:
-        entries = get_resolved_adapter_manifest_rows_locked(MODELS, json.load(handle))
+    entries = _load_manifest_entries_locked(path)
     reverted = 0
     for entry in entries:
         name = entry.get("id")
-        if name not in names:
+        if not isinstance(name, str) or name not in names:
             continue
         backup_name = (backup_names or {}).get(name, name)
         meta = os.path.join(backup_dir(stamp), backup_name, "training_meta.json")
         if os.path.exists(meta):
             original_loaded = True
             try:
-                with open(meta, encoding="utf-8") as handle:
-                    original = json.load(handle)
+                original = _load_training_meta(meta)
             except (OSError, ValueError):
                 original = {}
                 original_loaded = False
-            for field in ("epochs_run", "epoch_losses", "final_loss",
-                          "best_loss", "sample_count", "lora_r", "lr"):
+            for field in _TRAINING_META_FIELDS:
                 if field in original:
                     entry[field] = original[field]
                 elif original_loaded:

@@ -16900,6 +16900,16 @@
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_symlinked_explicit_gate_source_never_falls_back_to_same_name"
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_unavailable_gated_weights_cannot_change_production_or_publish_backup"
     , "tests.test_promote_adapters.GatedAdapterIdentityTests.test_unusable_explicit_gate_source_never_falls_back_to_same_name"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_depth_size_string_braces_and_valid_training_meta_parity"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_gate_evidence_promote_check_and_source_handle_deep_duplicate_and_bad_types"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_recover_publication_locked_rejects_deep_nonfinite_bool_and_unhashable_journals"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_recursion_error_symlinks_and_pending_journal_hashes_and_promote_rollback"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_revert_manifest_handles_malformed_and_non_dict_receipts"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_revert_manifest_handles_malformed_and_non_dict_training_meta"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_shipped_scores_rejects_malformed_deep_nonfinite_and_duplicate_inputs"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_update_and_revert_manifest_reject_malformed_manifests"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_update_manifest_rejects_malformed_training_meta_and_preserves_manifest"
+    , "tests.test_promote_adapters.PromoteAdaptersJsonSafetyTests.test_update_manifest_rejects_nonfinite_and_bool_scores"
     , "tests.test_promote_adapters.RollbackMissingMetadataTests.test_revert_removes_promoted_fields_missing_from_original_metadata"
     , "tests.test_promote_adapters.RollbackRevertsManifestTests.test_a_missing_receipt_drops_the_score_rather_than_keeping_it"
     , "tests.test_promote_adapters.RollbackRevertsManifestTests.test_rollback_rejects_non_directory_backup_before_replacement"
@@ -17188,6 +17198,14 @@
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_opening_page_or_recovering_state_preserves_saved_voice"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_persona_run_gives_at_most_one_new_voice_per_person"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_the_shared_profile_is_in_force"
+  ]
+  , "test_property_promote_adapters": [
+    "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_preparse_and_decoded_depth_guards_match_exact_container_depth"
+    , "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_profile_is_active_for_all_properties"
+    , "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_revert_manifest_never_crashes_on_arbitrary_receipt_or_training_meta"
+    , "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_shipped_scores_and_recover_publication_never_leak_raw_errors"
+    , "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_update_manifest_accepts_all_valid_training_meta_objects"
+    , "tests.test_property_promote_adapters.PromoteAdaptersPropertyTests.test_update_manifest_always_raises_value_error_on_non_dict_training_meta"
   ]
   , "test_property_quote_seams": [
     "tests.test_property_quote_seams.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"

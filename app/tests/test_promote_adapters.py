@@ -697,5 +697,735 @@ class RollbackMissingMetadataTests(unittest.TestCase):
                 self.assertEqual(prior_receipt, receipt.read_bytes())
 
 
+class PromoteAdaptersJsonSafetyTests(unittest.TestCase):
+    """Strict JSON depth, finiteness, key uniqueness, and shape guards (#4128)."""
+
+    def test_revert_manifest_handles_malformed_and_non_dict_receipts(self):
+        deep_65 = "[" * 65 + "]" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '{"ok": [1], "deep": ' + "[" * 64 + "]" * 64 + "}"
+        bad_receipts = (
+            "[]",
+            "123",
+            "true",
+            "false",
+            "null",
+            '"receipt"',
+            '{"adapters": "bad"}',
+            '{"adapters": null}',
+            '{"adapters": [123]}',
+            '{"adapters": [{"adapter": 123, "shipped_ecapa": 0.5}, {"adapter": "voice", "shipped_ecapa": 0.6}]}',
+            '{"adapters": [{"adapter": "", "shipped_ecapa": 0.5}, {"adapter": "voice", "shipped_ecapa": 0.6}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": true}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": false}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": "0.5"}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": NaN}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": Infinity}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": -Infinity}]}',
+            '{"adapters": [{"adapter": "voice", "shipped_ecapa": 1e309}]}',
+            '{"adapters": [], "adapters": [{"adapter": "voice", "shipped_ecapa": 0.6}]}',
+            deep_65,
+            deep_1200,
+            deep_behind_shallow,
+        )
+        for idx, payload in enumerate(bad_receipts):
+            with self.subTest(case=idx, payload=payload[:60]), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                backups = Path(tmp, "backups")
+                models.mkdir()
+                backups.mkdir()
+                manifest = models / "manifest.json"
+                untouched = {"id": "other", "gate_ecapa": 0.55}
+                manifest.write_text(json.dumps([
+                    {"id": "voice", "gate_ecapa": 0.88, "retrained_at": "stamp"},
+                    untouched,
+                ]), encoding="utf-8")
+                (backups / "stamp.json").write_text(payload, encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    self.assertEqual(1, promote_adapters.revert_manifest({"voice"}, "stamp"))
+                entries = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual({"id": "voice"}, entries[0])
+                self.assertEqual(untouched, entries[1])
+                with self.assertRaises(ValueError):
+                    promote_adapters._load_receipt_previous_scores(str(backups / "stamp.json"))
+
+    def test_revert_manifest_handles_malformed_and_non_dict_training_meta(self):
+        deep_65 = "{" * 65 + "}" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '{"ok": [1], "deep": ' + "[" * 64 + "]" * 64 + "}"
+        bad_metas = (
+            "123",
+            "[]",
+            '["lr"]',
+            '"lr"',
+            "true",
+            "false",
+            "null",
+            '{"epochs_run": true}',
+            '{"sample_count": false}',
+            '{"num_samples": 1.5}',
+            '{"lora_r": "8"}',
+            '{"final_loss": true}',
+            '{"best_loss": "2.5"}',
+            '{"lr": []}',
+            '{"epoch_losses": 123}',
+            '{"epoch_losses": [true]}',
+            '{"epoch_losses": {"1": "bad"}}',
+            '{"final_loss": NaN}',
+            '{"best_loss": Infinity}',
+            '{"lr": 1e309}',
+            '{"num_samples": 10, "num_samples": 20}',
+            deep_65,
+            deep_1200,
+            deep_behind_shallow,
+        )
+        for idx, payload in enumerate(bad_metas):
+            with self.subTest(case=idx, payload=payload[:60]), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                backups = Path(tmp, "backups")
+                models.mkdir()
+                (backups / "stamp" / "voice").mkdir(parents=True)
+                manifest = models / "manifest.json"
+                manifest.write_text(json.dumps([
+                    {"id": "voice", "gate_ecapa": 0.88, "retrained_at": "stamp",
+                     "sample_count": 120, "lr": 0.001},
+                ]), encoding="utf-8")
+                (backups / "stamp.json").write_text(json.dumps({
+                    "adapters": [{"adapter": "voice", "shipped_ecapa": 0.61}],
+                }), encoding="utf-8")
+                (backups / "stamp" / "voice" / "training_meta.json").write_text(
+                    payload, encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    self.assertEqual(1, promote_adapters.revert_manifest({"voice"}, "stamp"))
+                entries = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    {"id": "voice", "gate_ecapa": 0.61, "sample_count": 120, "lr": 0.001},
+                    entries[0],
+                )
+
+    def test_update_manifest_rejects_malformed_training_meta_and_preserves_manifest(self):
+        deep_65 = "[" * 65 + "]" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '{"ok": [1], "deep": ' + "[" * 64 + "]" * 64 + "}"
+        bad_metas = (
+            "123",
+            "[]",
+            '["lr"]',
+            '"lr"',
+            "true",
+            "false",
+            "null",
+            '{"epochs_run": true}',
+            '{"sample_count": 1.5}',
+            '{"num_samples": false}',
+            '{"lora_r": "8"}',
+            '{"final_loss": true}',
+            '{"best_loss": "2.5"}',
+            '{"lr": []}',
+            '{"epoch_losses": 123}',
+            '{"epoch_losses": [true]}',
+            '{"epoch_losses": {"1": false}}',
+            '{"final_loss": NaN}',
+            '{"best_loss": Infinity}',
+            '{"lr": -1e309}',
+            '{"num_samples": 10, "num_samples": 20}',
+            deep_65,
+            deep_1200,
+            deep_behind_shallow,
+        )
+        for idx, payload in enumerate(bad_metas):
+            with self.subTest(case=idx, payload=payload[:60]), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                source = Path(tmp, "source")
+                models.mkdir()
+                source.mkdir()
+                manifest = models / "manifest.json"
+                manifest.write_text(json.dumps([
+                    {"id": "voice", "sample_count": 200},
+                ]), encoding="utf-8")
+                before = manifest.read_bytes()
+                (source / "training_meta.json").write_text(payload, encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(models)):
+                    with self.assertRaises(ValueError):
+                        promote_adapters.update_manifest(
+                            {"voice": 0.9}, "stamp", source_paths={"voice": str(source)})
+                self.assertEqual(before, manifest.read_bytes())
+
+    def test_update_manifest_rejects_nonfinite_and_bool_scores(self):
+        for bad_score in (True, False, float("nan"), float("inf"), float("-inf"), "0.9", 10 ** 400):
+            with self.subTest(score=bad_score), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                models.mkdir()
+                manifest = models / "manifest.json"
+                manifest.write_text(json.dumps([{"id": "voice"}]), encoding="utf-8")
+                before = manifest.read_bytes()
+                with patch.object(promote_adapters, "MODELS", str(models)):
+                    with self.assertRaises(ValueError):
+                        promote_adapters.update_manifest(
+                            {"voice": bad_score}, "stamp", source_paths={})
+                self.assertEqual(before, manifest.read_bytes())
+
+    def test_update_and_revert_manifest_reject_malformed_manifests(self):
+        deep_65 = "[" * 65 + "]" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '[{"id": "voice", "ok": [1], "deep": ' + "[" * 63 + "]" * 63 + "}]"
+        bad_manifests = (
+            "{}",
+            "123",
+            "true",
+            "null",
+            '"manifest"',
+            "[123]",
+            '["voice"]',
+            '[{"id": "voice", "gate_ecapa": NaN}]',
+            '[{"id": "voice", "gate_ecapa": Infinity}]',
+            '[{"id": "voice", "gate_ecapa": 1e309}]',
+            '[{"id": "voice", "id": "other"}]',
+            deep_65,
+            deep_1200,
+            deep_behind_shallow,
+        )
+        for idx, payload in enumerate(bad_manifests):
+            with self.subTest(case=idx, payload=payload[:60]), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                backups = Path(tmp, "backups")
+                models.mkdir()
+                backups.mkdir()
+                manifest = models / "manifest.json"
+                manifest.write_text(payload, encoding="utf-8")
+                before = manifest.read_bytes()
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    with self.assertRaises(ValueError):
+                        promote_adapters.update_manifest({"voice": 0.9}, "stamp", source_paths={})
+                    with self.assertRaises(ValueError):
+                        promote_adapters.revert_manifest({"voice"}, "stamp")
+                self.assertEqual(before, manifest.read_bytes())
+
+        # When adapter_id_aliases.json exists, get_adapter_id_map_locked() skips manifest.json,
+        # so _load_manifest_entries_locked() must still reject non-list and non-dict rows with ValueError.
+        for payload in ("{}", "123", "[123]"):
+            with self.subTest(aliases_present_manifest=payload), tempfile.TemporaryDirectory() as tmp:
+                models = Path(tmp, "models")
+                backups = Path(tmp, "backups")
+                models.mkdir()
+                backups.mkdir()
+                (models / "adapter_id_aliases.json").write_text(
+                    json.dumps({"version": 1, "aliases": {}}), encoding="utf-8")
+                manifest = models / "manifest.json"
+                manifest.write_text(payload, encoding="utf-8")
+                with patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)):
+                    with self.assertRaises(ValueError):
+                        promote_adapters.update_manifest({"voice": 0.9}, "stamp", source_paths={})
+                    with self.assertRaises(ValueError):
+                        promote_adapters.revert_manifest({"voice"}, "stamp")
+
+    def test_shipped_scores_rejects_malformed_deep_nonfinite_and_duplicate_inputs(self):
+        import contextlib
+        import io
+        deep_65 = "[" * 65 + "]" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '{"ok": [1], "results": [], "deep": ' + "[" * 64 + "]" * 64 + "}"
+        bad_fidelities = (
+            "[]",
+            "123",
+            "true",
+            "null",
+            '{"results": "abc"}',
+            '{"results": ""}',
+            '{"results": {}}',
+            '{"results": {"voice": 0.4}}',
+            '{"results": [123]}',
+            '{"results": [{"adapter": 123, "ecapa": 0.4}]}',
+            '{"results": [{"adapter": "", "ecapa": 0.4}]}',
+            '{"results": [{"adapter": "voice", "ecapa": true}]}',
+            '{"results": [{"adapter": "voice", "ecapa": false}]}',
+            '{"results": [{"adapter": "voice", "ecapa": "0.4"}]}',
+            '{"results": [{"adapter": "voice", "ecapa": NaN}]}',
+            '{"results": [{"adapter": "voice", "ecapa": Infinity}]}',
+            '{"results": [{"adapter": "voice", "ecapa": 1e309}]}',
+            '{"results": [], "results": [{"adapter": "voice", "ecapa": 0.4}]}',
+            deep_65,
+            deep_1200,
+            deep_behind_shallow,
+        )
+        for idx, payload in enumerate(bad_fidelities):
+            with self.subTest(kind="fidelity", case=idx, payload=payload[:60]), \
+                 tempfile.TemporaryDirectory() as tmp:
+                gates = Path(tmp, "gates")
+                models = Path(tmp, "models")
+                gates.mkdir()
+                models.mkdir()
+                (gates / "library_voice_fidelity_n10.json").write_text(payload, encoding="utf-8")
+                stderr = io.StringIO()
+                with patch.object(promote_adapters, "GATES", str(gates)), \
+                     patch.object(promote_adapters, "MODELS", str(models)), \
+                     contextlib.redirect_stderr(stderr):
+                    self.assertIsNone(promote_adapters.shipped_scores())
+                self.assertIn("shipped-score evidence", stderr.getvalue())
+
+        bad_manifests = (
+            "{}",
+            "123",
+            "[123]",
+            '[{"id": 123, "gate_ecapa": 0.7}]',
+            '[{"id": "", "gate_ecapa": 0.7}]',
+            '[{"id": "voice", "gate_ecapa": true}]',
+            '[{"id": "voice", "gate_ecapa": false}]',
+            '[{"id": "voice", "gate_ecapa": "0.7"}]',
+            '[{"id": "voice", "gate_ecapa": NaN}]',
+            '[{"id": "voice", "gate_ecapa": Infinity}]',
+            '[{"id": "voice", "gate_ecapa": 1e309}]',
+            '[{"id": "voice", "gate_ecapa": 0.7, "gate_ecapa": 0.2}]',
+            deep_65,
+            deep_1200,
+            '[{"id": "voice", "ok": [1], "deep": ' + "[" * 63 + "]" * 63 + "}]",
+        )
+        for idx, payload in enumerate(bad_manifests):
+            with self.subTest(kind="manifest", case=idx, payload=payload[:60]), \
+                 tempfile.TemporaryDirectory() as tmp:
+                gates = Path(tmp, "gates")
+                models = Path(tmp, "models")
+                gates.mkdir()
+                models.mkdir()
+                (gates / "library_voice_fidelity_n10.json").write_text(
+                    json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}),
+                    encoding="utf-8")
+                (models / "manifest.json").write_text(payload, encoding="utf-8")
+                stderr = io.StringIO()
+                with patch.object(promote_adapters, "GATES", str(gates)), \
+                     patch.object(promote_adapters, "MODELS", str(models)), \
+                     contextlib.redirect_stderr(stderr):
+                    self.assertIsNone(promote_adapters.shipped_scores())
+                self.assertIn("shipped-score evidence", stderr.getvalue())
+
+        with self.subTest(kind="deep_aliases"), tempfile.TemporaryDirectory() as tmp:
+            gates = Path(tmp, "gates")
+            models = Path(tmp, "models")
+            gates.mkdir()
+            models.mkdir()
+            (gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}),
+                encoding="utf-8")
+            (models / "manifest.json").write_text(
+                json.dumps([{"id": "voice", "gate_ecapa": 0.7}]),
+                encoding="utf-8")
+            (models / "adapter_id_aliases.json").write_text(deep_1200, encoding="utf-8")
+            stderr = io.StringIO()
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)), \
+                 contextlib.redirect_stderr(stderr):
+                self.assertIsNone(promote_adapters.shipped_scores())
+            self.assertIn("shipped-score evidence", stderr.getvalue())
+
+        # With a valid alias registry present, empty or non-string manifest ids must still be rejected.
+        for bad_manifest in ('[{"id": "", "gate_ecapa": 0.7}]', '[{"id": 123, "gate_ecapa": 0.7}]'):
+            with self.subTest(kind="manifest_with_aliases", payload=bad_manifest), \
+                 tempfile.TemporaryDirectory() as tmp:
+                gates = Path(tmp, "gates")
+                models = Path(tmp, "models")
+                gates.mkdir()
+                models.mkdir()
+                (gates / "library_voice_fidelity_n10.json").write_text(
+                    json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}),
+                    encoding="utf-8")
+                (models / "adapter_id_aliases.json").write_text(
+                    json.dumps({"version": 1, "aliases": {}}), encoding="utf-8")
+                (models / "manifest.json").write_text(bad_manifest, encoding="utf-8")
+                stderr = io.StringIO()
+                with patch.object(promote_adapters, "GATES", str(gates)), \
+                     patch.object(promote_adapters, "MODELS", str(models)), \
+                     contextlib.redirect_stderr(stderr):
+                    self.assertIsNone(promote_adapters.shipped_scores())
+                self.assertIn("shipped-score evidence", stderr.getvalue())
+
+    def test_recover_publication_locked_rejects_deep_nonfinite_bool_and_unhashable_journals(self):
+        deep_65 = "[" * 65 + "]" * 65
+        deep_1200 = "[" * 1200 + "]" * 1200
+        deep_behind_shallow = '{"ok": [1], "deep": ' + "[" * 64 + "]" * 64 + "}"
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp, "models")
+            backups = Path(tmp, "backups")
+            models.mkdir()
+            backups.mkdir()
+            valid_base = {
+                "version": 1,
+                "operation": "promotion",
+                "status": "committed",
+                "stamp": "stamp",
+                "workspace": ".promotion-abc",
+                "backup_root": os.path.realpath(str(backups)),
+                "names": ["voice"],
+                "manifest_present": True,
+                "manifest_sha256": "0" * 64,
+                "original_bundle_sha256": {"voice": "1" * 64},
+            }
+            bad_journals = (
+                deep_65,
+                deep_1200,
+                deep_behind_shallow,
+                "[]",
+                "123",
+                "null",
+                '"journal"',
+                json.dumps({**valid_base, "version": True}),
+                json.dumps({**valid_base, "names": [[]]}),
+                json.dumps({**valid_base, "names": [{}]}),
+                json.dumps({**valid_base, "names": [123]}),
+                json.dumps({**valid_base, "extra": float("nan")}),
+                json.dumps({**valid_base, "extra": float("inf")}),
+                '{"version": 1, "version": 1, "operation": "promotion", "status": "committed", '
+                f'"stamp": "stamp", "workspace": ".promotion-abc", "backup_root": {json.dumps(os.path.realpath(str(backups)))}, '
+                '"names": ["voice"]}',
+                '{"version": 1, "operation": "promotion", "status": "committed", "stamp": "stamp", '
+                f'"workspace": ".promotion-abc", "backup_root": {json.dumps(os.path.realpath(str(backups)))}, '
+                '"names": ["voice"], "extra": 1e309}',
+            )
+            journal_path = models / promote_adapters.CLI_PUBLICATION_JOURNAL
+            for idx, payload in enumerate(bad_journals):
+                with self.subTest(case=idx, payload=payload[:60]):
+                    journal_path.write_text(payload, encoding="utf-8")
+                    before = journal_path.read_bytes()
+                    with patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)):
+                        with self.assertRaises(ValueError):
+                            promote_adapters._recover_publication_locked()
+                    self.assertEqual(before, journal_path.read_bytes())
+
+    def test_gate_evidence_promote_check_and_source_handle_deep_duplicate_and_bad_types(self):
+        import contextlib
+        import io
+        deep_65 = '{"passed": true, "median_ecapa": 0.9, "junk": ' + "[" * 64 + "]" * 64 + "}"
+        deep_1200 = '{"passed": true, "median_ecapa": 0.9, "junk": ' + "[" * 1200 + "]" * 1200 + "}"
+        duplicate_keys = '{"passed": false, "passed": true, "median_ecapa": 0.9, "generation_failures": 0}'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gates = root / "gates"
+            models = root / "models"
+            source = root / "source"
+            backups = root / "backups"
+            gates.mkdir()
+            (models / "voice").mkdir(parents=True)
+            write_test_adapter(models / "voice", value=1)
+            write_test_adapter(source, value=2)
+            (models / "manifest.json").write_text(
+                json.dumps([{"id": "voice", "gate_ecapa": 0.4}]), encoding="utf-8")
+            (gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
+            manifest_before = (models / "manifest.json").read_bytes()
+            for label, payload in (("deep_65", deep_65), ("deep_1200", deep_1200),
+                                   ("duplicate_keys", duplicate_keys)):
+                with self.subTest(label=label):
+                    gate_file = gates / "gate_promote__voice.json"
+                    gate_file.write_text(payload, encoding="utf-8")
+                    stderr = io.StringIO()
+                    with patch.object(promote_adapters, "GATES", str(gates)), \
+                         patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                         patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                         patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                         contextlib.redirect_stderr(stderr), \
+                         contextlib.redirect_stdout(io.StringIO()):
+                        self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+                        self.assertEqual(1, promote_adapters.promote(["voice"], "stamp", False))
+                    self.assertEqual(manifest_before, (models / "manifest.json").read_bytes())
+                    self.assertFalse(backups.exists())
+
+            legacy = root / "legacy"
+            (legacy / "voice" / "adapter").mkdir(parents=True)
+            with patch.object(promote_adapters, "SOURCE", str(legacy)), \
+                 patch.object(promote_adapters, "retrain_sources", return_value=(str(legacy),)):
+                for bad_gate in ([], 123, {"adapter": 123}, {"adapter": True}, {"adapter": False},
+                                 {"adapter": 0}, {"adapter": ["x"]}, {"adapter": "bad\x00path"}):
+                    with self.subTest(bad_gate=bad_gate):
+                        self.assertIsNone(promote_adapters.get_adapter_source("voice", gate=bad_gate))
+
+            for bad_gate in ([], 123, "gate"):
+                with self.subTest(check_gate=bad_gate):
+                    ok, score, _reason = promote_adapters.check("voice", {"voice": 0.4}, gate=bad_gate)
+                    self.assertFalse(ok)
+                    self.assertIsNone(score)
+                    self.assertIsNone(promote_adapters.get_shipped_unseen_score(bad_gate))
+
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(source)):
+                ok_valid, _score, _reason = promote_adapters.check(
+                    "voice", {"voice": 0.4},
+                    gate={"passed": True, "median_ecapa": 0.8, "generation_failures": 0})
+                self.assertTrue(ok_valid)
+                for bad_failures in (True, False, -1, "0", 0.5, []):
+                    gate = {"passed": True, "median_ecapa": 0.8, "generation_failures": bad_failures}
+                    with self.subTest(bad_failures=bad_failures):
+                        ok, _score, reason = promote_adapters.check("voice", {"voice": 0.4}, gate=gate)
+                        self.assertFalse(ok)
+                        self.assertIn("non-negative integer", reason)
+                        self.assertIsNone(promote_adapters.get_shipped_unseen_score(gate))
+
+            ok, _score, _reason = promote_adapters.check(
+                "voice", [], gate={"passed": True, "median_ecapa": 0.8, "generation_failures": 0})
+            self.assertFalse(ok)
+
+    def test_depth_size_string_braces_and_valid_training_meta_parity(self):
+        self.assertEqual(64, promote_adapters.MAX_JSON_DEPTH)
+        self.assertEqual(16 * 1024 * 1024, promote_adapters.MAX_JSON_BYTES)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp, "models")
+            source = Path(tmp, "source")
+            backups = Path(tmp, "backups")
+            gates = Path(tmp, "gates")
+            for folder in (models, source, backups, gates):
+                folder.mkdir()
+
+            # Depth 64 is accepted (1 outer dict + 63 nested lists = 64 containers),
+            # while depth 65 is rejected. Brackets inside strings do not count.
+            depth_64 = '{"num_samples": 42, "str": "' + "[" * 300 + '\\"{{{", "nest": ' + "[" * 63 + "]" * 63 + "}"
+            depth_65_after_escaped_backslash = '{"num_samples": 42, "s": "ok\\\\", "nest": ' + "[" * 64 + "]" * 64 + "}"
+            manifest = models / "manifest.json"
+            manifest.write_text(json.dumps([
+                {"note": "no-id-row"},
+                {"id": "voice", "sample_count": 10},
+            ]), encoding="utf-8")
+
+            (source / "training_meta.json").write_text(depth_64, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)):
+                promote_adapters.update_manifest({"voice": 0.85}, "stamp", source_paths={"voice": str(source)})
+            rows = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual({"note": "no-id-row"}, rows[0])
+            self.assertEqual(42, rows[1]["sample_count"])
+
+            before = manifest.read_bytes()
+            (source / "training_meta.json").write_text(depth_65_after_escaped_backslash, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)):
+                with self.assertRaises(ValueError):
+                    promote_adapters.update_manifest({"voice": 0.85}, "stamp", source_paths={"voice": str(source)})
+            self.assertEqual(before, manifest.read_bytes())
+
+            # File size boundary: exact limit accepted, limit + 1 rejected.
+            manifest_size = len(manifest.read_bytes())
+            exact_limit = max(manifest_size, 64) + 32
+            base_meta = json.dumps({"num_samples": 12}).encode("utf-8")
+            exact_meta = base_meta + b" " * (exact_limit - len(base_meta))
+            self.assertEqual(exact_limit, len(exact_meta))
+            (source / "training_meta.json").write_bytes(exact_meta)
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", exact_limit):
+                promote_adapters.update_manifest({"voice": 0.86}, "stamp", source_paths={"voice": str(source)})
+            self.assertEqual(12, json.loads(manifest.read_text(encoding="utf-8"))[1]["sample_count"])
+
+            (source / "training_meta.json").write_bytes(exact_meta + b" ")
+            before = manifest.read_bytes()
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "MAX_JSON_BYTES", exact_limit):
+                with self.assertRaises(ValueError):
+                    promote_adapters.update_manifest({"voice": 0.87}, "stamp", source_paths={"voice": str(source)})
+            self.assertEqual(before, manifest.read_bytes())
+
+            # Very deep JSON (60,000 levels) fails before json.loads on both Python 3.10 and 3.14.
+            very_deep = "[" * 60000 + "]" * 60000
+            (source / "training_meta.json").write_text(very_deep, encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)):
+                with self.assertRaises(ValueError):
+                    promote_adapters.update_manifest({"voice": 0.87}, "stamp", source_paths={"voice": str(source)})
+            self.assertEqual(before, manifest.read_bytes())
+
+            # Valid list and dict epoch_losses, None optional fields, and fidelity null ecapa stay accepted.
+            for meta_doc in (
+                {"epochs_run": None, "epoch_losses": {"1": 2.5, "2": 2.1},
+                 "final_loss": None, "best_loss": 2.1, "lora_r": 16, "lr": 1e-4, "num_samples": 50},
+                {"epochs_run": 3, "epoch_losses": [3.0, 2.4, 2.0],
+                 "final_loss": 2.0, "best_loss": 2.0, "sample_count": 50, "lora_r": 8, "lr": 5e-5},
+            ):
+                with self.subTest(meta_doc=meta_doc):
+                    (source / "training_meta.json").write_text(json.dumps(meta_doc), encoding="utf-8")
+                    with patch.object(promote_adapters, "MODELS", str(models)):
+                        promote_adapters.update_manifest(
+                            {"voice": 0.88}, "stamp", source_paths={"voice": str(source)})
+                    updated = json.loads(manifest.read_text(encoding="utf-8"))[1]
+                    self.assertEqual(meta_doc["epoch_losses"], updated["epoch_losses"])
+                    self.assertEqual(50, updated["sample_count"])
+
+            (gates / "library_voice_fidelity_n10.json").write_text(json.dumps({
+                "results": [{"adapter": "voice", "ecapa": None}, {"adapter": "other", "ecapa": 0.45}],
+            }), encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)):
+                scores = promote_adapters.shipped_scores()
+            self.assertEqual({"voice": 0.88, "other": 0.45}, scores)
+
+    def test_recursion_error_symlinks_and_pending_journal_hashes_and_promote_rollback(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "models"
+            source = root / "source"
+            gates = root / "gates"
+            backups = root / "backups"
+            for folder in (models, source, gates, backups):
+                folder.mkdir()
+
+            manifest = models / "manifest.json"
+            manifest.write_text(json.dumps([{"id": "voice", "gate_ecapa": 0.4}]), encoding="utf-8")
+            gate_file = gates / "gate_promote__voice.json"
+            gate_file.write_text(json.dumps({"passed": True, "median_ecapa": 0.8}), encoding="utf-8")
+
+            # Simulated RecursionError inside json.loads, voice_manifest, and gate_campaign converts cleanly.
+            with patch.object(promote_adapters.json, "loads", side_effect=RecursionError("simulated")):
+                with self.assertRaises(ValueError):
+                    promote_adapters._load_json_file(str(manifest))
+
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "get_adapter_id_map_locked",
+                              side_effect=RecursionError("simulated")):
+                with self.assertRaises(ValueError):
+                    promote_adapters.get_publication_adapter_names_locked(["voice"])
+
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "get_resolved_adapter_manifest_rows_locked",
+                              side_effect=RecursionError("simulated")):
+                with self.assertRaises(ValueError):
+                    promote_adapters.update_manifest({"voice": 0.8}, "stamp", source_paths={})
+
+            write_test_adapter(models / "voice", value=1)
+            write_test_adapter(source, value=2)
+            deep_nest = []
+            cursor = deep_nest
+            for _ in range(63):
+                nxt = []
+                cursor.append(nxt)
+                cursor = nxt
+            # Scalar before deep sibling kills continue->break bugs in _ensure_json_container_depth.
+            deep_passing_gate = {
+                "passed": True,
+                "median_ecapa": 0.9,
+                "generation_failures": 0,
+                "adapter": str(source),
+                "extra": deep_nest,
+            }
+            deep_shipped_gate = {
+                "median_ecapa": 0.4,
+                "generation_failures": 0,
+                "extra": deep_nest,
+            }
+            with self.assertRaises(ValueError):
+                promote_adapters._ensure_json_container_depth(deep_passing_gate)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                with patch.object(promote_adapters, "get_campaign_gate_evidence",
+                                  side_effect=RecursionError("simulated")):
+                    self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+                with patch.object(promote_adapters, "get_campaign_gate_evidence",
+                                  return_value=[]):
+                    self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+                with patch.object(promote_adapters, "get_campaign_gate_evidence",
+                                  return_value=deep_passing_gate):
+                    self.assertIsNone(promote_adapters.get_gate_evidence(str(gate_file)))
+
+            # promote() catches RecursionError and deep passing dicts from get_campaign_gate_evidence_snapshot.
+            (gates / "library_voice_fidelity_n10.json").write_text(
+                json.dumps({"results": [{"adapter": "voice", "ecapa": 0.4}]}), encoding="utf-8")
+            for mode in ("recursion", "deep_gate", "deep_unseen"):
+                with self.subTest(mode=mode), \
+                     patch.object(promote_adapters, "GATES", str(gates)), \
+                     patch.object(promote_adapters, "MODELS", str(models)), \
+                     patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                     patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                     contextlib.redirect_stderr(io.StringIO()), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    if mode == "recursion":
+                        with patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                             patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                                          side_effect=RecursionError("simulated")):
+                            self.assertEqual(1, promote_adapters.promote(["voice"], "s1", False))
+                    elif mode == "deep_gate":
+                        with patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                             patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                                          return_value=(deep_passing_gate, "0" * 64)):
+                            self.assertEqual(1, promote_adapters.promote(["voice"], "s2", False))
+                    else:
+                        (gates / "unseen_gate__voice__clean.json").write_text(
+                            json.dumps({"passed": True, "median_ecapa": 0.8}), encoding="utf-8")
+                        (gates / "unseen_gate__voice__shipped.json").write_text(
+                            json.dumps({"median_ecapa": 0.4}), encoding="utf-8")
+                        with patch.object(promote_adapters, "GATE_PREFIX", promote_adapters.UNSEEN_PREFIX), \
+                             patch.object(promote_adapters, "get_campaign_gate_evidence_snapshot",
+                                          side_effect=[
+                                              ({"passed": True, "median_ecapa": 0.9,
+                                                "generation_failures": 0, "adapter": str(source)}, "0" * 64),
+                                              (deep_shipped_gate, "1" * 64),
+                                          ]):
+                            self.assertEqual(1, promote_adapters.promote(["voice"], "s3", False))
+
+            # Symlinked valid committed journal and pending journal with non-string hashes are refused.
+            journal_path = models / promote_adapters.CLI_PUBLICATION_JOURNAL
+            journal_path.write_text(json.dumps({
+                "version": 1,
+                "operation": "promotion",
+                "status": "committed",
+                "stamp": "stamp",
+                "workspace": ".promotion-ws",
+                "backup_root": os.path.realpath(str(backups)),
+                "names": ["voice"],
+            }), encoding="utf-8")
+            with patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                 patch.object(promote_adapters.os.path, "islink", return_value=True):
+                with self.assertRaisesRegex(ValueError, "invalid publication recovery journal"):
+                    promote_adapters._recover_publication_locked()
+
+            workspace = models / ".promotion-ws"
+            for sub in ("originals", "failed", "staged"):
+                (workspace / sub).mkdir(parents=True, exist_ok=True)
+            snap_bytes = manifest.read_bytes()
+            (workspace / "manifest.before").write_bytes(snap_bytes)
+            import hashlib as _hashlib
+            snap_sha = _hashlib.sha256(snap_bytes).hexdigest()
+            for bad_field, pattern in (
+                ({"manifest_sha256": 123, "original_bundle_sha256": {"voice": "a"}}, "manifest snapshot"),
+                ({"manifest_sha256": snap_sha, "original_bundle_sha256": {"voice": ""}}, "bundle hashes"),
+                ({"manifest_sha256": snap_sha, "original_bundle_sha256": {"voice": 123}}, "bundle hashes"),
+            ):
+                with self.subTest(bad_field=bad_field):
+                    journal_path.write_text(json.dumps({
+                        "version": 1,
+                        "operation": "promotion",
+                        "status": "pending",
+                        "stamp": "stamp",
+                        "workspace": ".promotion-ws",
+                        "backup_root": os.path.realpath(str(backups)),
+                        "names": ["voice"],
+                        "manifest_present": True,
+                        **bad_field,
+                    }), encoding="utf-8")
+                    with patch.object(promote_adapters, "MODELS", str(models)), \
+                         patch.object(promote_adapters, "BACKUPS", str(backups)):
+                        with self.assertRaisesRegex(ValueError, pattern):
+                            promote_adapters._recover_publication_locked()
+            journal_path.unlink()
+
+            # End-to-end promote() with integer training_meta.json rolls back live weights and manifest.
+            (source / "training_meta.json").write_text("123", encoding="utf-8")
+            weights_before = (models / "voice" / "adapter_model.safetensors").read_bytes()
+            manifest_before = manifest.read_bytes()
+            gate_file.write_text(json.dumps({
+                "passed": True, "median_ecapa": 0.9, "generation_failures": 0, "adapter": str(source),
+            }), encoding="utf-8")
+            with patch.object(promote_adapters, "GATES", str(gates)), \
+                 patch.object(promote_adapters, "MODELS", str(models)), \
+                 patch.object(promote_adapters, "BACKUPS", str(backups)), \
+                 patch.object(promote_adapters, "GATE_PREFIX", "gate_promote__"), \
+                 patch.object(promote_adapters, "get_adapter_source", return_value=str(source)), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(ValueError):
+                    promote_adapters.promote(["voice"], "badmeta", False)
+            self.assertEqual(weights_before, (models / "voice" / "adapter_model.safetensors").read_bytes())
+            self.assertEqual(manifest_before, manifest.read_bytes())
+            self.assertFalse((backups / "badmeta.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
