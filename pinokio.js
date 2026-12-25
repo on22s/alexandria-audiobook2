@@ -7,8 +7,9 @@ const runFile = promisify(execFile)
 const APP_ENV_READY_TOKEN = "ALEXANDRIA_APP_ENV_OK"
 const APP_ENV_PROBE = [
   "import fastapi, importlib.util, sys, uvicorn",
-  "required = ('fastapi', 'uvicorn', 'starlette', 'pydantic', 'aiofiles', 'requests', 'openai', 'numpy', 'soundfile', 'pydub')",
-  "if all(importlib.util.find_spec(name) is not None for name in required):",
+  "required = ('fastapi', 'uvicorn', 'starlette', 'pydantic', 'aiofiles', 'requests', 'openai', 'numpy', 'soundfile', 'pydub', 'rapidfuzz', 'h11', 'httpcore2', 'httpx2')",
+  "specs = [importlib.util.find_spec(name) for name in required]",
+  "if all(spec is not None and spec.loader is not None and spec.origin not in (None, 'namespace') for spec in specs):",
   `    print(${JSON.stringify(APP_ENV_READY_TOKEN)})`,
   "else:",
   "    sys.exit(1)"
@@ -158,7 +159,7 @@ module.exports = {
         const { stdout } = await runFile(
           path.resolve(__dirname, envPython),
           ["-I", "-B", "-c", APP_ENV_PROBE],
-          { cwd: path.resolve(__dirname, "app"), timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true }
+          { cwd: path.resolve(__dirname, "app"), timeout: 10000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true }
         )
         return (stdout || "").split(/\r?\n/).some(line => line.trim() === APP_ENV_READY_TOKEN)
       } catch (_) {

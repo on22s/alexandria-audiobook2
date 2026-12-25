@@ -22,6 +22,10 @@ REQUIRED_APP_MODULES = (
     "numpy",
     "soundfile",
     "pydub",
+    "rapidfuzz",
+    "h11",
+    "httpcore2",
+    "httpx2",
 )
 
 
@@ -374,6 +378,89 @@ launcher.menu({}, info).then(
                 actual = [(item["text"], item["href"], bool(item.get("default"))) for item in menu]
                 self.assertEqual(expected, actual)
         self.assertFalse(marker.exists())
+
+    def test_empty_namespace_dir_rejects_start_default(self) -> None:
+        self._write_file(self.root / "app" / ".whisper-install-pending", "pending\n")
+        for empty_pkg in ("numpy", "rapidfuzz"):
+            with self.subTest(empty_pkg=empty_pkg):
+                remaining = tuple(name for name in REQUIRED_APP_MODULES if name != empty_pkg)
+                env_dir = self._make_venv(modules=remaining)
+                (_site_packages(env_dir) / empty_pkg).mkdir(parents=True, exist_ok=True)
+                self._assert_repair_first_no_default(self._run_menu())
+
+    def test_exec_file_options_and_win32_python_path(self) -> None:
+        self._write_file(self.root / "app" / ".whisper-install-pending", "pending\n")
+        script = r"""
+const cp = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const { promisify } = require('util');
+const [root, platform] = process.argv.slice(1);
+let captured = null;
+const fakeExecFile = (file, args, opts, cb) => {
+  captured = { file, args, opts };
+  cb(null, 'ALEXANDRIA_APP_ENV_OK\n', '');
+};
+fakeExecFile[promisify.custom] = async (file, args, opts) => {
+  captured = { file, args, opts };
+  return { stdout: 'ALEXANDRIA_APP_ENV_OK\n', stderr: '' };
+};
+cp.execFile = fakeExecFile;
+Object.defineProperty(process, 'platform', { value: platform });
+const modulePath = path.join(root, 'pinokio.js');
+delete require.cache[require.resolve(modulePath)];
+const launcher = require(modulePath);
+const info = {
+  exists: rel => fs.existsSync(path.join(root, rel)),
+  running: () => false,
+  local: () => null,
+};
+launcher.menu({}, info).then(items => {
+  process.stdout.write(JSON.stringify({ captured, items }));
+}, err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        # POSIX python path and execFile hardening options.
+        posix_py = self._write_file(self.root / "app" / "env" / "bin" / "python", "stub", executable=True)
+        out = subprocess.check_output(
+            ["node", "-e", script, str(self.root), "linux"],
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        posix_res = json.loads(out)
+        self.assertEqual(posix_py.resolve(), Path(posix_res["captured"]["file"]).resolve())
+        self.assertEqual(["-I", "-B", "-c"], posix_res["captured"]["args"][:3])
+        self.assertEqual(10000, posix_res["captured"]["opts"]["timeout"])
+        self.assertEqual("SIGKILL", posix_res["captured"]["opts"]["killSignal"])
+        self.assertEqual(1024 * 1024, posix_res["captured"]["opts"]["maxBuffer"])
+        self.assertIs(True, posix_res["captured"]["opts"]["windowsHide"])
+        self._assert_start_default_repair_second(posix_res["items"], "Repair bundled Whisper installation")
+
+        # win32 rejects bin/python-only env and accepts Scripts/python.exe.
+        out_missing = subprocess.check_output(
+            ["node", "-e", script, str(self.root), "win32"],
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        missing_res = json.loads(out_missing)
+        self.assertIsNone(missing_res["captured"])
+        self._assert_repair_first_no_default(missing_res["items"])
+
+        win_py = self._write_file(self.root / "app" / "env" / "Scripts" / "python.exe", "stub", executable=True)
+        out_win = subprocess.check_output(
+            ["node", "-e", script, str(self.root), "win32"],
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        win_res = json.loads(out_win)
+        self.assertEqual(win_py.resolve(), Path(win_res["captured"]["file"]).resolve())
+        self.assertEqual("SIGKILL", win_res["captured"]["opts"]["killSignal"])
+        self._assert_start_default_repair_second(win_res["items"], "Repair bundled Whisper installation")
 
 
 if __name__ == "__main__":
