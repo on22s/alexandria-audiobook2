@@ -378,6 +378,7 @@ async function refreshBookWorkspace() {
     const data = book.value;
     if (!isWorkspaceSnapshotValid(data)) {
         document.getElementById('workspace-feedback').textContent = t('safety.home.status.incomplete', 'Book status was incomplete. Continue is unavailable; refresh before proceeding.');
+        await showBookRecoveryHint(request);
         return null;
     }
     workspaceBookSnapshot = data;

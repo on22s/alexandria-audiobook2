@@ -240,13 +240,14 @@ def _get_export_record_notice(*, recover):
     The caller holds the book. This reads only the records, so Workspace can
     name one even if it can't read the book itself."""
     fault = get_export_record_fault(DATA_DIR, recover=recover)
-    if isinstance(fault, ExportTransactionError):
-        return {"files": list(fault.files), "reason": fault.reason}
-    waiting = get_waiting_export_fault(DATA_DIR)
+    waiting = get_waiting_export_fault(DATA_DIR)  # It names each record that is left, also one beside a damaged one.
     if waiting is None:
         return None
-    # Any other fault: the system refused the record itself, for example because another program holds it open.
-    return {"files": list(waiting.files), "reason": waiting.reason if fault is None else "folder"}
+    if isinstance(fault, ExportTransactionError):
+        reason = fault.reason
+    else:  # Any other fault: the system refused the record itself, for example because another program holds it open.
+        reason = waiting.reason if fault is None else "folder"
+    return {"files": list(waiting.files), "reason": reason}
 
 
 def _get_book_workspace_sync():

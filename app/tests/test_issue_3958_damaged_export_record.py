@@ -559,6 +559,59 @@ class AnswerTests(unittest.TestCase):
                         self.assertIsNone(client.get("/api/book/recovery").json()["export_record"])
                     self.open_other_book()
 
+    def read_page(self):
+        """-> what the user reads: the real answers in the real page."""
+        paths = {"DATA_DIR": str(self.root), "AUDIOBOOK_PATH": str(self.root / "cloned_audiobook.mp3")}
+        answers = {}
+        with patch.multiple("routers.scripts_library", **paths):
+            client = TestClient(app_module.app)
+            for path in ("/api/workspace", "/api/book/recovery"):
+                answer = client.get(path)
+                answers[path] = answer.json() if answer.status_code == 200 else None
+        shown = self.root.parent / f"{self.root.name}.page"
+        self.addCleanup(shown.unlink, missing_ok=True)
+        workspace_page.BookWorkspaceJsTests.run_js(self, "const answers=" + json.dumps(answers) + ",shown=" + json.dumps(str(shown)) + r''';
+(async()=>{
+ for(const [path,answer] of Object.entries(answers)){responses[path]=answer||new Error('409');}
+ await context.refreshBookWorkspace();fs.writeFileSync(shown,elements('workspace-feedback').textContent);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+''')
+        return shown.read_text(encoding="utf-8")
+
+    def test_the_user_reads_the_name_of_the_record_beside_an_exported_file(self):
+        """The page used to refuse the whole answer, because the server sent an output status that it did not declare."""
+        self.assertIn("Book status updated", self.read_page())
+        target = self.stop_set_export()
+        for name in RECORDS:
+            for content in (b"{bad", b"", NEWER):
+                with self.subTest(record=name, content=content):
+                    (self.root / SET).unlink(missing_ok=True)
+                    (self.root / name).write_bytes(content)
+                    self.assertTrue(target.exists())
+                    text = self.read_page()
+                    self.assertTrue(text.startswith("You can read and listen") and name in text, text)
+                    (self.root / name).unlink()
+        target.write_bytes(b"ID3 the older export")
+        exports.record_export_publication(self.root, target)
+        self.open_other_book()  # The exported file of the book before is no fault either.
+        self.assertIn("Book status updated", self.read_page())
+
+    def test_the_question_after_a_failed_read_changes_no_file_and_a_busy_book_is_no_fault(self):
+        self.stop_set_export()
+        before = get_files(self.root)
+        with patch("routers.scripts_library.DATA_DIR", str(self.root)):
+            client = TestClient(app_module.app, raise_server_exceptions=False)
+            self.assertEqual({"files": [SET], "reason": "waiting"}, client.get("/api/book/recovery").json()["export_record"])
+            self.assertEqual(before, get_files(self.root))
+            with books.book_operator_locked(self.root):  # A running export has a record too.
+                answer = client.get("/api/book/recovery")
+        self.assertEqual((200, True, None), (answer.status_code, answer.json()["locked"], answer.json()["export_record"]))
+
+    def test_a_waiting_record_beside_a_damaged_one_is_named_too(self):
+        self.stop_set_export().write_bytes(b"ID3 retagged by a music player")
+        (self.root / SINGLE).write_bytes(b"{bad")
+        self.assertEqual({"files": list(RECORDS), "reason": "damaged"}, self.get_named_record())
+
     def test_a_record_that_the_system_refuses_to_open_is_named_too(self):
         """Another program holds it open, for example. The refusal has a text of its own, and Workspace must not be silent."""
         self.stop_set_export()
@@ -648,7 +701,13 @@ class WorkspaceTests(unittest.TestCase):
  responses['/api/book/recovery']={status:'clean',commands:[],export_record:{files:both,reason:'waiting'}};
  assert.equal(await context.refreshBookWorkspace(),null);
  assert(feedback().startsWith("Alexandria can't read the open book.")&&both.every(name=>feedback().includes(name)),feedback());
+ responses['/api/book/recovery'].status='pending';await context.refreshBookWorkspace();  // The stopped book switch comes first.
+ assert(feedback().startsWith('An interrupted book save'),feedback());responses['/api/book/recovery'].status='clean';
+ responses['/api/workspace']={...snapshot(),name:7};await context.refreshBookWorkspace();
+ assert(feedback().startsWith("Alexandria can't read the open book.")&&both.every(name=>feedback().includes(name)),feedback());
  responses['/api/book/recovery']={status:'clean',commands:[],export_record:null};await context.refreshBookWorkspace();
+ assert(feedback().startsWith('Book status was incomplete'),feedback());
+ responses['/api/workspace']=new Error('409');await context.refreshBookWorkspace();
  assert(feedback().includes('earlier reading'),feedback());
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
