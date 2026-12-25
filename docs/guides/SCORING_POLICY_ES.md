@@ -43,16 +43,16 @@ por sí mismo, y medirlo bien si alguna vez guía una decisión.
 **Recomendación: los alias se declaran por fixture, se comparan sin distinguir mayúsculas,
 nunca se infieren.**
 
-Un personaje nombrado de dos formas es un personaje: `RUDI` y `RUDEUS` costaban 14 de 147
-líneas antes de que el puntuador entendiera esto. Los alias viven en el fixture, donde un
-lector puede comprobarlos contra el texto, no en el código.
+Declara los alias en el conjunto de prueba para poder verificarlos en el texto.
+Por ejemplo, los nombres ficticios `ZAVI` y `ZAVION` solo representan al mismo
+personaje si el conjunto de prueba los vincula.
 
-Nunca `str.title()`. Pone mayúscula después de cada carácter que no sea letra, convirtiendo `BRI-CHAN`
-en `Bri-Chan`, y ha causado tres defectos distintos en este repositorio en un solo
+Nunca `str.title()`. Pone mayúscula después de cada carácter que no sea letra, convirtiendo `KEL-CHAN`
+en `Kel-Chan`, y ha causado tres defectos distintos en este repositorio en un solo
 día. La comparación no distingue mayúsculas en todo el proceso.
 
 Un nombre inventado nunca es un alias. `FUTURE_ME` es una respuesta incorrecta, no una forma de
-`RUDEUS`, y un test asegura que ningún fixture publicado lo declare.
+`ZAVION`, y un test asegura que ningún fixture publicado lo declare.
 
 ## 4. Aceptar una respuesta respaldada por el `book`
 

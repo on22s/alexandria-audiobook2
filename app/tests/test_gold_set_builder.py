@@ -18,9 +18,9 @@ def _segmented():
     return [
         {"type": "NARRATOR", "text": "The room was cold."},
         {"type": "SPOKEN", "text": "Tell me the truth."},
-        {"type": "NARRATOR", "text": "Roxy shook her head."},
+        {"type": "NARRATOR", "text": "Vela shook her head."},
         {"type": "SPOKEN", "text": "Sorry."},
-        {"type": "NARRATOR", "text": "Eris looked away."},
+        {"type": "NARRATOR", "text": "Teva looked away."},
         {"type": "SPOKEN", "text": "Sorry."},
         {"type": "SPOKEN", "text": "I will not say it again."},
         {"type": "SPOKEN", "text": "ok"},
@@ -50,8 +50,8 @@ class AdaptiveWindowTest(unittest.TestCase):
     """
 
     def _book(self):
-        # Roxy is named once, far above the line being judged.
-        rows = [{"type": "NARRATOR", "text": "Roxy stepped into the room."}]
+        # Vela is named once, far above the line being judged.
+        rows = [{"type": "NARRATOR", "text": "Vela stepped into the room."}]
         rows += [{"type": "NARRATOR", "text": f"Filler line {n}."}
                  for n in range(12)]
         rows += [{"type": "SPOKEN", "text": "I will not say it again."}]
@@ -62,10 +62,10 @@ class AdaptiveWindowTest(unittest.TestCase):
         book = self._book()
         target = len(book) - 1
         narrow, _ = context(book, target, before=2, after=1)
-        self.assertNotIn("Roxy", narrow)
+        self.assertNotIn("Vela", narrow)
         wide, _ = context(book, target, before=2, after=1,
-                          names={"ROXY"}, min_names=1)
-        self.assertIn("Roxy", wide)
+                          names={"VELA"}, min_names=1)
+        self.assertIn("Vela", wide)
 
     def test_expansion_is_capped(self):
         from gold_set_builder import context
@@ -76,15 +76,15 @@ class AdaptiveWindowTest(unittest.TestCase):
         self.assertLessEqual(len(before.split("\n\n")), 5)
 
     def test_names_match_case_insensitively(self):
-        # BRI-CHAN vs the book's "Bri-chan": str.title() has broken this
+        # KEL-CHAN vs the book's "Kel-chan": str.title() has broken this
         # project three times, so the window search must not depend on case.
         from gold_set_builder import context
-        book = [{"type": "NARRATOR", "text": "Bri-chan waved."},
+        book = [{"type": "NARRATOR", "text": "Kel-chan waved."},
                 {"type": "NARRATOR", "text": "Filler."},
                 {"type": "SPOKEN", "text": "Move out."}]
         wide, _ = context(book, 2, before=1, after=0,
-                          names={"BRI-CHAN"}, min_names=1)
-        self.assertIn("Bri-chan", wide)
+                          names={"KEL-CHAN"}, min_names=1)
+        self.assertIn("Kel-chan", wide)
 
     def test_no_names_given_means_a_fixed_window(self):
         from gold_set_builder import context
@@ -97,8 +97,8 @@ class AdaptiveWindowTest(unittest.TestCase):
 class ContextTest(unittest.TestCase):
     def test_context_comes_from_the_segmented_entries_in_order(self):
         before, after = context(_segmented(), 3, before=2, after=2)
-        self.assertIn("Roxy shook her head.", before)
-        self.assertIn("Eris looked away.", after)
+        self.assertIn("Vela shook her head.", before)
+        self.assertIn("Teva looked away.", after)
         self.assertNotIn("Sorry.", before)
 
     def test_context_is_clamped_at_the_book_edges(self):
@@ -151,7 +151,7 @@ class ValidationTest(unittest.TestCase):
                               if "invented" in p])
 
     def test_answers_for_unknown_ids_are_reported(self):
-        problems = validate({"b-99999": {"answer": "ROXY", "reasoning": ""}},
+        problems = validate({"b-99999": {"answer": "VELA", "reasoning": ""}},
                             self._batches())
         self.assertTrue(any("unknown ids" in p for p in problems))
 
@@ -160,20 +160,20 @@ class MergeTest(unittest.TestCase):
     def test_fixture_matches_the_shape_the_scorer_expects(self):
         batches = build(_segmented(), "b", count=2, batch_size=5)[0]
         gold_id = batches[0]["rows"][0]["id"]
-        fixture = merge({gold_id: {"answer": "ROXY", "reasoning": "tag"}},
-                        batches, "b", "run", "judge", [["RUDEUS", "RUDI"]])
+        fixture = merge({gold_id: {"answer": "VELA", "reasoning": "tag"}},
+                        batches, "b", "run", "judge", [["ZAVION", "ZAVY"]])
         entry = fixture["entries"][0]
         self.assertEqual({"id", "book", "entry_index", "line",
                           "expected_speaker", "judged_by", "reasoning"},
                          set(entry))
-        self.assertEqual([["RUDEUS", "RUDI"]], fixture["aliases"])
+        self.assertEqual([["ZAVION", "ZAVY"]], fixture["aliases"])
 
     def test_blank_answers_are_dropped_not_merged_as_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "f.json")
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump({"rows": [{"id": "b-1", "ANSWER": "  ", "reasoning": ""},
-                                    {"id": "b-2", "ANSWER": "ROXY", "reasoning": ""}]},
+                                    {"id": "b-2", "ANSWER": "VELA", "reasoning": ""}]},
                           handle)
             self.assertEqual(["b-2"], sorted(read_filled([path])))
 
@@ -183,23 +183,23 @@ class AgreementTest(unittest.TestCase):
     human only sees where they differ."""
 
     def test_only_disagreements_are_returned(self):
-        first = {"a": {"answer": "ROXY"}, "b": {"answer": "ERIS"}}
-        second = {"a": {"answer": "ROXY"}, "b": {"answer": "NINA"}}
+        first = {"a": {"answer": "VELA"}, "b": {"answer": "TEVA"}}
+        second = {"a": {"answer": "VELA"}, "b": {"answer": "NINA"}}
         agreed, differ = agreement(first, second)
         self.assertEqual(1, agreed)
-        self.assertEqual([("b", "ERIS", "NINA")], differ)
+        self.assertEqual([("b", "TEVA", "NINA")], differ)
 
     def test_alias_forms_count_as_agreement(self):
-        # RUDI and RUDEUS are one character; scoring them as a disagreement
+        # ZAVI and ZAVION are one character; scoring them as a disagreement
         # cost 14 of 147 lines when the scorer lacked alias support.
-        first = {"a": {"answer": "RUDI"}}
-        second = {"a": {"answer": "RUDEUS"}}
-        agreed, differ = agreement(first, second, [["RUDEUS", "RUDI"]])
+        first = {"a": {"answer": "ZAVY"}}
+        second = {"a": {"answer": "ZAVION"}}
+        agreed, differ = agreement(first, second, [["ZAVION", "ZAVY"]])
         self.assertEqual((1, []), (agreed, differ))
 
     def test_lines_only_one_judge_saw_are_ignored(self):
-        agreed, differ = agreement({"a": {"answer": "ROXY"}},
-                                   {"b": {"answer": "ERIS"}})
+        agreed, differ = agreement({"a": {"answer": "VELA"}},
+                                   {"b": {"answer": "TEVA"}})
         self.assertEqual((0, []), (agreed, differ))
 
 
@@ -217,16 +217,16 @@ class SupportClassificationTest(unittest.TestCase):
 
     ROW = {"passage_before": "She turned away.", "line": "I said no.",
            "passage_after": "The door closed."}
-    BOOK = "Roxy walked in. She turned away. I said no. The door closed."
+    BOOK = "Vela walked in. She turned away. I said no. The door closed."
 
     def test_a_name_printed_in_the_window_is_window_supported(self):
         from gold_set_builder import support_for
-        row = dict(self.ROW, passage_after="Roxy shook her head.")
-        self.assertEqual("window", support_for("ROXY", row, self.BOOK))
+        row = dict(self.ROW, passage_after="Vela shook her head.")
+        self.assertEqual("window", support_for("VELA", row, self.BOOK))
 
     def test_a_name_only_in_the_wider_book_is_inferred_not_invented(self):
         from gold_set_builder import support_for
-        self.assertEqual("book", support_for("ROXY", self.ROW, self.BOOK))
+        self.assertEqual("book", support_for("VELA", self.ROW, self.BOOK))
 
     def test_a_name_absent_from_the_book_is_invented(self):
         from gold_set_builder import support_for
@@ -239,7 +239,7 @@ class SupportClassificationTest(unittest.TestCase):
 
     def test_validation_accepts_a_wider_context_name_when_given_the_book(self):
         batches = [{"rows": [dict(self.ROW, id="b-1", entry_index=1)]}]
-        answers = {"b-1": {"answer": "ROXY", "reasoning": ""}}
+        answers = {"b-1": {"answer": "VELA", "reasoning": ""}}
         self.assertEqual([], validate(answers, batches, self.BOOK))
 
     def test_validation_still_refuses_an_invented_name(self):
@@ -252,7 +252,7 @@ class SupportClassificationTest(unittest.TestCase):
         from gold_set_builder import support_summary
         batches = [{"rows": [dict(self.ROW, id="b-1", entry_index=1),
                              dict(self.ROW, id="b-2", entry_index=2)]}]
-        answers = {"b-1": {"answer": "ROXY", "reasoning": ""},
+        answers = {"b-1": {"answer": "VELA", "reasoning": ""},
                    "b-2": {"answer": "AMBIGUOUS", "reasoning": ""}}
         counts, book_only = support_summary(answers, batches, self.BOOK)
         self.assertEqual(1, counts["book"])
@@ -297,7 +297,7 @@ class RejudgeSelectionTest(unittest.TestCase):
     def test_a_different_answer_is_not_re_emitted(self):
         from gold_set_builder import rows_to_rejudge
         old, new = self._rows("narrow", "wider")
-        self.assertEqual([], rows_to_rejudge(old, new, {"x": {"answer": "ROXY"}}))
+        self.assertEqual([], rows_to_rejudge(old, new, {"x": {"answer": "VELA"}}))
 
     def test_the_rebuilt_passage_is_returned_not_the_stale_one(self):
         from gold_set_builder import rows_to_rejudge

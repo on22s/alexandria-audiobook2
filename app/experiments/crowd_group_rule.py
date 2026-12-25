@@ -1,6 +1,6 @@
 """#653: can a listed group answer for its anonymous members?
 
-On the reporter's light-novel chapter (Academy's Weakest ch. 3) his own cast
+On the reporter's light-novel chapter (a private book) his own cast
 list named THE STUDENTS, yet all seven crowd lines stayed UNKNOWN - the model
 itself answered UNKNOWN (its raw replies), nothing rejected the group. The
 inference is rule 7 of the pass-2 prompt ("If the speaker is genuinely

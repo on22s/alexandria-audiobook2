@@ -91,8 +91,8 @@ that the approach works; shipping it is a separate call.
 
 **The most serious finding, and the one that is squarely an error rather than
 an oversight.** The docstring said two constructions "cannot float to another
-referent". They can. The review reproduced it exactly: `"Subaru watched Emilia
-raise her hand."` ×3 returns `('female', 'medium', 3 feminine)` for Subaru. The
+referent". They can. The review reproduced it exactly: `"Vunaro watched Nelora
+raise her hand."` ×3 returns `('female', 'medium', 3 feminine)` for Vunaro. The
 code was proximity wearing the vocabulary of grammar.
 
 **Fix — an intervening-name rule.** A match is discarded when another known
@@ -105,11 +105,11 @@ in a test rather than left as a silent surprise.
 
 | character | before | after |
 | --- | --- | --- |
-| Subaru | 90/12 male | 83/11 male |
-| Reinhard | 14/2 male | 14/1 male |
+| Vunaro | 90/12 male | 83/11 male |
+| Tervalin | 14/2 male | 14/1 male |
 | ROM | 9/1 male | 9/0 male |
-| Emilia | 0/9 female | 0/9 female |
-| SATELLA | 5/13 — abstained | **3/12 female** |
+| Nelora | 0/9 female | 0/9 female |
+| LODVERA | 5/13 — abstained | **3/12 female** |
 
 Removing contamination resolved a character that previously could not be
 called.
@@ -151,8 +151,8 @@ four-chunk repro now returns index 0.
 default path, so a book-specific map was silently discarded. Now reads
 `args.aliases`.
 
-**8 — alias lookup missed mixed-case keys.** `aliases_for('SUBARU',
-{'Subaru': 'NATSUKI SUBARU'})` returned an empty set, so evidence was not
+**8 — alias lookup missed mixed-case keys.** `aliases_for('VUNARO',
+{'Vunaro': 'VENTARI VUNARO'})` returned an empty set, so evidence was not
 pooled across spellings. The whole mapping is casefolded once and looked up in
 both directions, returning the original spellings because those are what the
 narration contains. Both directions verified.
@@ -172,7 +172,7 @@ narration contains. Both directions verified.
 3. `test_llm_traits_replace_local_traits_only_with_stronger_authority` did not
    merely hold a stale expectation — **it encoded the defect as correct
    behaviour.** It gave a character named "Hero" the line *"She was an old woman
-   who entered quietly"* and asserted Hero was therefore female and elderly,
+   who kept a shop"* and asserted Hero was therefore female and elderly,
    which is precisely the inverted dialogue inference removed in `88d3ac7`.
    Rewritten around a neutral label so local traits are `unknown`, preserving
    the test's real subject — the authority ordering between local and LLM

@@ -19,7 +19,7 @@ bills its thinking tokens to `usage.completion_tokens` but returns them in
 ```
 usage: completion_tokens=218, completion_tokens_details.reasoning_tokens=197
 message keys: [role, content, reasoning_content, tool_calls]
-content: '```json\n[{"n":0,"speaker":"Araragi"}]\n```'   (41 chars)
+content: '```json\n[{"n":0,"speaker":"Fenro"}]\n```'   (41 chars)
 ```
 
 90% of the billed completion was invisible to any logic reading `content`.

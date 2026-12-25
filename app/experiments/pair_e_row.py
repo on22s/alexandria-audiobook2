@@ -38,6 +38,9 @@ BASELINE = os.path.join(REPO, "ab_test_runtime", "experiments",
 # way every other duplicated question in this repo has (Rule 15).
 sys.path.insert(0, os.path.join(REPO, "app"))
 from experiments.manifest import completeness  # noqa: E402
+from experiments.private_data_guard import (  # noqa: E402
+    ensure_private_output_path, require_private_json,
+)
 from experiments.stats import exact_mcnemar  # noqa: E402
 
 def load(path):
@@ -49,8 +52,9 @@ def load(path):
     artifact that contained one. A paired comparison needs a pair; a row with
     one half is dropped and counted, never half-counted.
     """
-    with open(path, encoding="utf-8") as fh:
-        results = json.load(fh)["results"]
+    doc = require_private_json(path, required_keys=("results",),
+                               label="respelling measurement artifact")
+    results = doc["results"]
     def complete(row):
         return ("plain_recovers_word" in row
                 and "respelled_recovers_word" in row)
@@ -168,6 +172,7 @@ def main():
     for result in results:
         print(render(result))
     if args.out:
+        ensure_private_output_path(args.out)
         # WHICH baseline, by hash. This is DVC's `deps` idea in miniature -
         # record the inputs a stage consumed, by content, so a later reader can
         # tell whether the copy they hold is the one that produced the number -

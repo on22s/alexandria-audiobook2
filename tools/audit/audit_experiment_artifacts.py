@@ -84,6 +84,55 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+# What a counts-only summary may still say about the run behind its scores.
+SCORE_RUN_FIELDS = ("experiment", "model", "env_tag", "host", "backend", "ctx", "parallel", "kv",
+                    "seed", "dirty", "commit", "elapsed_s", "finished", "endpoint")
+
+
+def _is_numbers_only(value):
+    if isinstance(value, dict):
+        return all(_is_numbers_only(item) for item in value.values())
+    return type(value) in (int, float, bool)
+
+
+def get_score_groups(doc):
+    """Validate and return historical count-only score groups, or None."""
+    if not isinstance(doc, dict) or "score_groups" not in doc:
+        return None
+    counts = doc.get("counts")
+    groups = doc.get("score_groups")
+    run = doc.get("run", {})
+    if (not isinstance(run, dict) or not set(run) <= set(SCORE_RUN_FIELDS)
+            or any(not isinstance(v, str) or len(v.split()) > 4 or len(v) > 200 for v in run.values())):
+        raise ValueError("invalid run details")
+    if not all(_is_numbers_only(doc.get(key, {})) for key in ("summary", "strict")):
+        raise ValueError("invalid summary numbers")
+    if (set(doc) - {"run", "summary", "strict"} != {"counts", "score_groups"} or not isinstance(groups, list)
+            or not groups or not isinstance(counts, dict)
+            or set(counts) != {"rows", "correct", "answered"}
+            or any(type(v) is not int or v < 0 for v in counts.values())
+            or counts["answered"] > counts["rows"]):
+        raise ValueError("invalid score summary")
+    seen = set()
+    for group in groups:
+        if (not isinstance(group, dict)
+                or set(group) != {"book", "arm", "n", "correct", "accuracy_pct"}
+                or any(not isinstance(group[k], str) or not group[k].strip()
+                       for k in ("book", "arm"))):
+            raise ValueError("invalid score group")
+        key = group["book"], group["arm"]
+        n, correct = group["n"], group["correct"]
+        if (key in seen or type(n) is not int or n <= 0 or type(correct) is not int
+                or not 0 <= correct <= n or type(group["accuracy_pct"]) not in (int, float)
+                or group["accuracy_pct"] != round(correct / n * 100, 1)):
+            raise ValueError("duplicate or inconsistent score group")
+        seen.add(key)
+    if (sum(g["n"] for g in groups) != counts["rows"]
+            or sum(g["correct"] for g in groups) != counts["correct"]):
+        raise ValueError("score groups disagree with totals")
+    return groups
+
+
 def classify_artifact(path):
     row = {"artifact": os.path.basename(path), "bytes": None, "sha256": None}
     try:
@@ -133,10 +182,15 @@ def classify_artifact(path):
     records = doc.get("rows")
     if not isinstance(records, list):
         records = doc.get("results")
-    row.update({"seed": None, "status": doc.get("status"),
+    row.update({"seed": doc.get("seed") if isinstance(doc.get("counts"), dict) else None, "status": doc.get("status"),
                 "row_count": len(records) if isinstance(records, list) else None,
                 "has_rows": bool(isinstance(records, list) and records)})
-    if isinstance(provenance, dict):
+    groups = get_score_groups(doc)
+    if groups:
+        row.update({"score_group_count": len(groups), "row_count": doc["counts"]["rows"],
+                    "identity_contract": "none", "classification": "exploratory",
+                    "reason": "Historical counts only. Source rows are private."})
+    elif isinstance(provenance, dict):
         git = _as_dict(provenance.get("git"))
         args = _as_dict(provenance.get("args"))
         raw_commit = git.get("commit")

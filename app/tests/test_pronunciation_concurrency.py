@@ -14,8 +14,8 @@ class PronunciationConcurrencyTests(unittest.TestCase):
     def test_other_book_loading_between_load_and_snapshot_cannot_change_output(self):
         with tempfile.TemporaryDirectory() as directory:
             a, b = (Path(directory) / name for name in ('a.json', 'b.json'))
-            a.write_text(json.dumps({'Subaru': 'First'}))
-            b.write_text(json.dumps({'Subaru': 'Second'}))
+            a.write_text(json.dumps({'Vunaro': 'First'}))
+            b.write_text(json.dumps({'Vunaro': 'Second'}))
             ready, proceed, b_started, b_finished = [threading.Event() for _ in range(4)]
             actual_load = pronunciation.load_lexicon
 
@@ -29,12 +29,12 @@ class PronunciationConcurrencyTests(unittest.TestCase):
 
             def apply_b():
                 b_started.set()
-                result = pronunciation.apply_pronunciation('Subaru', str(b))
+                result = pronunciation.apply_pronunciation('Vunaro', str(b))
                 b_finished.set()
                 return result
 
             with patch.object(pronunciation, 'load_lexicon', side_effect=load), ThreadPoolExecutor(2) as pool:
-                first = pool.submit(pronunciation.apply_pronunciation, 'Subaru', str(a))
+                first = pool.submit(pronunciation.apply_pronunciation, 'Vunaro', str(a))
                 try:
                     self.assertTrue(ready.wait(3))
                     second = pool.submit(apply_b)
@@ -43,21 +43,21 @@ class PronunciationConcurrencyTests(unittest.TestCase):
                     b_finished.wait(0.2)
                 finally:
                     proceed.set()
-                self.assertEqual(('First', [{'name': 'Subaru', 'spoken': 'First'}]), first.result(3))
-                self.assertEqual(('Second', [{'name': 'Subaru', 'spoken': 'Second'}]), second.result(3))
+                self.assertEqual(('First', [{'name': 'Vunaro', 'spoken': 'First'}]), first.result(3))
+                self.assertEqual(('Second', [{'name': 'Vunaro', 'spoken': 'Second'}]), second.result(3))
 
     def test_concurrent_valid_missing_and_malformed_books_keep_results_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             valid, malformed, missing = [root / name for name in ('valid.json', 'bad.json', 'missing.json')]
-            valid.write_text(json.dumps({'Subaru': 'Soo-bah-roo', 'Natsuki Subaru': 'Full name'}))
+            valid.write_text(json.dumps({'Vunaro': 'Voo-nah-roh', 'Ventari Vunaro': 'Full name'}))
             malformed.write_text('{broken')
-            cases = [(str(valid), ('Full name met Soo-bah-roo', [
-                {'name': 'Natsuki Subaru', 'spoken': 'Full name'},
-                {'name': 'Subaru', 'spoken': 'Soo-bah-roo'}])),
-                (str(malformed), ('Natsuki Subaru met Subaru', [])),
-                (str(missing), ('Natsuki Subaru met Subaru', []))] * 40
+            cases = [(str(valid), ('Full name met Voo-nah-roh', [
+                {'name': 'Ventari Vunaro', 'spoken': 'Full name'},
+                {'name': 'Vunaro', 'spoken': 'Voo-nah-roh'}])),
+                (str(malformed), ('Ventari Vunaro met Vunaro', [])),
+                (str(missing), ('Ventari Vunaro met Vunaro', []))] * 40
             with ThreadPoolExecutor(6) as pool:
                 results = list(pool.map(lambda case: pronunciation.apply_pronunciation(
-                    'Natsuki Subaru met Subaru', case[0]), cases))
+                    'Ventari Vunaro met Vunaro', case[0]), cases))
             self.assertEqual([case[1] for case in cases], results)
