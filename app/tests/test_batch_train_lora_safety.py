@@ -141,7 +141,7 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                         f"sub/{nested_name}": b"from_sub",
                     },
                 )
-                with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+                with self.assertRaisesRegex(ValueError, rf"conflicts with root archive entries: {nested_name}"):
                     batch_train.extract_zip(str(archive), str(dest))
                 self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
                 self.assertEqual(b"prior", (dest / "prior.txt").read_bytes())
@@ -161,7 +161,7 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                     "sub/data/a.wav": b"from_sub",
                 },
             )
-            with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+            with self.assertRaisesRegex(ValueError, "conflicts with root archive entries: data"):
                 batch_train.extract_zip(str(archive), str(dest))
             self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
             self.assertEqual(b"prior", (dest / "prior.txt").read_bytes())
@@ -262,7 +262,7 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                         f"sub/{nested_name}/payload.txt": b"conflict",
                     },
                 )
-                with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+                with self.assertRaisesRegex(ValueError, rf"conflicts with root archive entries: {nested_name}"):
                     batch_train.extract_zip(str(archive), str(dest))
                 self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
                 self._assert_no_staging_leftovers(root)
@@ -315,7 +315,22 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
             self.assertEqual(ds_store, (dest / ".DS_Store").read_bytes())
             self._assert_no_staging_leftovers(root)
 
-        for nested_ds in (".DS_Store", ".ds_store"):
+        with self.subTest(case="ds-store-at-root-and-inside"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "dest"
+            meta = '{"audio_filepath":"clip.wav","text":"hello"}\n'
+            archive = _write_zip(
+                root / "ds_store_twice.zip",
+                {".DS_Store": b"root", "sub/.DS_Store": b"nested",
+                 "sub/metadata.jsonl": meta, "sub/clip.wav": b"audio"},
+            )
+            batch_train.extract_zip(str(archive), str(dest))
+            self.assertEqual(meta, (dest / "metadata.jsonl").read_text(encoding="utf-8"))
+            self.assertEqual(b"audio", (dest / "clip.wav").read_bytes())
+            self.assertEqual(b"nested", (dest / ".DS_Store").read_bytes())
+            self._assert_no_staging_leftovers(root)
+
+        for nested_ds, expected_name in ((".DS_Store/x", r"\.DS_Store"), (".ds_store", r"\.ds_store")):
             with self.subTest(case=f"ds-store-collision-{nested_ds}"), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 dest = root / "dest"
@@ -329,10 +344,24 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                         f"sub/{nested_ds}": b"nested",
                     },
                 )
-                with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+                with self.assertRaisesRegex(ValueError, rf"conflicts with root archive entries: {expected_name}"):
                     batch_train.extract_zip(str(archive), str(dest))
                 self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
                 self._assert_no_staging_leftovers(root)
+
+        with self.subTest(case="ds-store-kept-when-other-conflict-fails"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            (staging / "__MACOSX").mkdir(parents=True)
+            (staging / ".DS_Store").write_bytes(b"root-ds")
+            (staging / "sub" / "__MACOSX").mkdir(parents=True)
+            (staging / "sub" / ".DS_Store").write_bytes(b"nested-ds")
+            (staging / "sub" / "metadata.jsonl").write_text('{"audio_filepath":"clip.wav","text":"hi"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "conflicts with root archive entries: __MACOSX"):
+                batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self.assertEqual(b"root-ds", (staging / ".DS_Store").read_bytes())
+            self._assert_no_staging_leftovers(parent)
 
         with self.subTest(case="ds-store-dir-not-ignored"), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -393,6 +422,23 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
             (sub / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "sole top-level archive entry"):
                 batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self._assert_no_staging_leftovers(parent)
+
+        with self.subTest(case="symlinked-nested-ds-store"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            staging = parent / "stage"
+            outside_file = root / "outside.bin"
+            sub = staging / "sub"
+            sub.mkdir(parents=True)
+            outside_file.write_bytes(b"external-ds")
+            (staging / ".DS_Store").write_bytes(b"root-ds")
+            os.symlink(outside_file, sub / ".DS_Store")
+            (sub / "metadata.jsonl").write_text('{"audio_filepath":"a.wav","text":"hi"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"conflicts with root archive entries: \.DS_Store"):
+                batch_train._apply_nested_dataset_flattening(str(staging), str(parent))
+            self.assertEqual(b"root-ds", (staging / ".DS_Store").read_bytes())
+            self.assertEqual(b"external-ds", outside_file.read_bytes())
             self._assert_no_staging_leftovers(parent)
 
         for label in ("symlinked-metadata", "dangling-metadata"):
@@ -498,7 +544,7 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
                     "sub/train/x.wav": b"x",
                 },
             )
-            with self.assertRaisesRegex(ValueError, "conflicts with root archive entries"):
+            with self.assertRaisesRegex(ValueError, "conflicts with root archive entries: train"):
                 batch_train.extract_zip(str(archive), str(dest))
             self.assertFalse(dest.exists())
             self._assert_no_staging_leftovers(root)
@@ -550,6 +596,26 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
             self.assertEqual(["prior.txt"], [p.name for p in dest.iterdir()])
             self._assert_no_staging_leftovers(root)
 
+    def test_flatten_temp_folder_stays_on_the_dataset_volume(self):
+        """os.replace cannot cross filesystems, and the system temp folder is often another one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "volume"
+            archive = _write_zip(
+                root / "wrapper.zip",
+                {"sub/metadata.jsonl": '{"audio_filepath":"clip.wav","text":"hi"}\n', "sub/clip.wav": b"audio"},
+            )
+            real_replace = os.replace
+
+            def refuse_other_volume(src, dst):
+                for path in (src, dst):
+                    self.assertTrue(Path(path).is_relative_to(parent), path)
+                return real_replace(src, dst)
+
+            with patch.object(batch_train.os, "replace", side_effect=refuse_other_volume):
+                batch_train.extract_zip(str(archive), str(parent / "dest"))
+            self.assertEqual(b"audio", (parent / "dest" / "clip.wav").read_bytes())
+
     def test_root_metadata_archive_with_nested_subdirectory_is_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -587,7 +653,42 @@ class ExtractZipFlatteningSafetyTests(unittest.TestCase):
             self.assertEqual([], report["datasets"])
             self.assertEqual(1, len(report["errors"]))
             self.assertEqual("bad_nested.zip", report["errors"][0]["archive"])
-            self.assertIn("conflicts with root archive entries", report["errors"][0]["error"])
+            self.assertIn("conflicts with root archive entries: clip.wav", report["errors"][0]["error"])
+
+
+    def test_split_dataset_that_passes_preflight_also_trains(self):
+        """Preflight and train_one must agree: a split ZIP without root metadata is one dataset."""
+        pcm = _make_pcm_wav_bytes()
+        train = {"train/metadata.jsonl": '{"audio_filepath":"train/a.wav","text":"One."}\n', "train/a.wav": pcm}
+        val = {"val/metadata.jsonl": '{"audio_filepath":"val/v.wav","text":"Two."}\n', "val/v.wav": pcm}
+        for label, members in (("train-first", {**train, **val}), ("val-first", {**val, **train}),
+                               ("root-reference", {"ref.wav": pcm, **train, **val})):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                archive = _write_zip(root / "speaker.zip", members)
+                report = batch_train.get_batch_archive_preflight([str(archive)])
+                self.assertEqual([], report["errors"])
+                self.assertTrue(report["datasets"][0]["used_split"])
+                args = _make_train_args(root)
+                output = Path(args.models_dir) / "speaker_100"
+
+                class FakeTrainer:
+                    def __init__(self, command, **kwargs):
+                        write_test_adapter(output)
+                        self.stdout = io.StringIO("[EPOCH] 1/2 avg_loss=2.5000\n")
+                        self.returncode = 0
+
+                    def wait(self):
+                        return 0
+
+                    def poll(self):
+                        return 0
+
+                logs = io.StringIO()
+                with patch.object(batch_train.subprocess, "Popen", FakeTrainer), redirect_stdout(logs):
+                    result = batch_train.train_one(str(archive), "speaker", "speaker_100", args)
+                self.assertIsNotNone(result, logs.getvalue())
+                self.assertEqual(1, result["metadata_count"])
 
 
 class BatchOutputPreflightRootGuardTests(unittest.TestCase):

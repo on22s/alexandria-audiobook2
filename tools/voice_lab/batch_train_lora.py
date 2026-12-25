@@ -254,18 +254,37 @@ def _apply_nested_dataset_flattening(staging: str, parent: str) -> None:
                 continue
             nested = os.path.join(staging, entry)
             other_entries = {name.casefold() for name in top_entries if name != entry}
-            if any(item.casefold() in other_entries for item in os.listdir(nested)):
-                raise ValueError("Nested dataset conflicts with root archive entries")
+            conflicts = sorted(item for item in os.listdir(nested) if item.casefold() in other_entries)
+            if conflicts:
+                raise ValueError(
+                    "Nested dataset conflicts with root archive entries: " + ", ".join(conflicts)
+                )
         raise ValueError("Nested dataset directory must be the sole top-level archive entry")
     wrapper = nested_dirs[0]
     nested = os.path.join(staging, wrapper)
     nested_meta = os.path.join(nested, "metadata.jsonl")
     if is_link_or_junction(nested_meta) or not os.path.isfile(nested_meta):
         raise ValueError("Nested dataset metadata must be a regular file")
-    other_entries = {name.casefold() for name in top_entries if name != wrapper}
     items = os.listdir(nested)
-    if any(item.casefold() in other_entries for item in items):
-        raise ValueError("Nested dataset conflicts with root archive entries")
+    nested_store = os.path.join(nested, ".DS_Store")
+    replace_root_ds_store = (
+        ".DS_Store" in top_entries
+        and not is_link_or_junction(nested_store)
+        and os.path.isfile(nested_store)
+    )
+    other_entries = {
+        name.casefold()
+        for name in top_entries
+        if name != wrapper and not (replace_root_ds_store and name == ".DS_Store")
+    }
+    conflicts = sorted(item for item in items if item.casefold() in other_entries)
+    if conflicts:
+        raise ValueError(
+            "Nested dataset conflicts with root archive entries: " + ", ".join(conflicts)
+        )
+    if replace_root_ds_store:
+        # Finder writes this file in every folder it opened; the wrapper's copy replaces the root one.
+        os.unlink(os.path.join(staging, ".DS_Store"))
     moved_wrapper = tempfile.mkdtemp(prefix=".batch-dataset-flatten-", dir=parent)
     os.rmdir(moved_wrapper)
     try:
@@ -469,6 +488,8 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
 
     # Verify metadata
     meta_path = os.path.join(dataset_dir, "metadata.jsonl")
+    if not os.path.exists(meta_path):  # a split dataset may carry only the per-split files
+        meta_path = os.path.join(dataset_dir, "train", "metadata.jsonl")
     if not os.path.exists(meta_path):
         fail("no metadata.jsonl after extraction")
         return None
