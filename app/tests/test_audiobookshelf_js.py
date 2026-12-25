@@ -1851,99 +1851,160 @@ console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')
 
-    def test_stale_save_config_does_not_overwrite_saved_selection(self):
+    def test_edit_during_save_keeps_the_stored_selection_and_a_newer_save_wins(self):
         self._run(_HARNESS + r'''
-async function staleOverExisting(){
+const base='http://abs.test:13378';
+function makePanel(){
   const h=makeContext();
-  const good='http://good.test:13378';
-  const stale='http://stale.test:13378';
-  let resolveStale=null;
-  h.ctx.API.get=async url=>{
-    h.calls.push(['GET',url]);
-    if(url==='/api/abs/config'){return {base_url:good,has_key:true,library_id:'lib_2',folder_id:'fol_3'};}
-    const target=decodeURIComponent(url.split('base_url=')[1]);
-    if(target===good){
-      return {base_url:good,libraries:[
-        {id:'lib_1',name:'G1',folders:[{id:'fol_1'}]},
-        {id:'lib_2',name:'G2',folders:[{id:'fol_3'}]}]};
-    }
-    return {base_url:stale,libraries:[
-      {id:'lib_1',name:'S1',folders:[{id:'fol_1'}]},
-      {id:'lib_stale',name:'S2',folders:[{id:'fol_stale'}]}]};
-  };
-  h.ctx.API.post=(url,body)=>{
-    h.calls.push(['POST',url,body]);
-    return new Promise(resolve=>{resolveStale=resolve;});
-  };
-  await h.ctx.loadAbsSavedConfig();
-  h.el('abs-server-url').value=stale;
-  h.el('abs-api-key').value='secret-kept';
-  const pending=h.ctx.saveAbsConfig();
-  h.ctx.resetAbsPreview();
-  h.el('abs-status').textContent='after-reset';
-  resolveStale({base_url:stale,has_key:true,key_store:null,library_id:'lib_stale',folder_id:'fol_stale'});
-  await pending;
-  assert.strictEqual(h.el('abs-api-key').value,'secret-kept','stale save must not clear api key input');
-  assert.strictEqual(h.el('abs-status').textContent,'after-reset','stale save must not overwrite status');
-  h.el('abs-server-url').value=good;
-  await h.ctx.loadAbsLibraries();
-  assert.strictEqual(h.el('abs-library').value,'lib_2','existing saved library survives stale save');
-  assert.strictEqual(h.el('abs-folder').value,'fol_3','existing saved folder survives stale save');
-  h.el('abs-server-url').value=stale;
-  await h.ctx.loadAbsLibraries();
-  assert.strictEqual(h.el('abs-library').value,'lib_1','stale server selection was not saved');
-}
-async function staleOverEmpty(){
-  const h=makeContext();
-  const stale='http://stale.test:13378';
-  let resolveStale=null;
-  h.ctx.API.get=async url=>({base_url:stale,libraries:[
-    {id:'lib_1',name:'S1',folders:[{id:'fol_1'}]},
-    {id:'lib_stale',name:'S2',folders:[{id:'fol_stale'}]}]});
-  h.ctx.API.post=()=>new Promise(resolve=>{resolveStale=resolve;});
-  h.el('abs-server-url').value=stale;
-  const pending=h.ctx.saveAbsConfig();
-  h.ctx.resetAbsPreview();
-  resolveStale({base_url:stale,has_key:true,key_store:null,library_id:'lib_stale',folder_id:'fol_stale'});
-  await pending;
-  assert.strictEqual(vm.runInContext('absSavedSelection',h.ctx),null,'stale save leaves absSavedSelection null');
-  await h.ctx.loadAbsLibraries();
-  assert.strictEqual(h.el('abs-library').value,'lib_1','first library chosen when no selection was saved');
+  h.settle=[];
+  h.ctx.API.get=async url=>url==='/api/abs/config'
+    ?{base_url:base,has_key:true,library_id:'lib_1',folder_id:'fol_1'}
+    :{base_url:base,libraries:[
+      {id:'lib_1',name:'Main',folders:[{id:'fol_1'}]},
+      {id:'lib_2',name:'Kids',folders:[{id:'fol_2'}]},
+      {id:'lib_3',name:'Pods',folders:[{id:'fol_3'}]}]};
+  h.ctx.API.post=(url,body)=>new Promise(resolve=>{
+    h.settle.push(()=>resolve({base_url:body.base_url,has_key:true,key_store:null,library_id:body.library_id,folder_id:body.folder_id}));});
+  return h;
 }
 (async()=>{
-await staleOverExisting();
-await staleOverEmpty();
+{
+  const h=makePanel();
+  await h.ctx.loadAbsSavedConfig();
+  await h.ctx.loadAbsLibraries();
+  h.change('abs-library','lib_2');
+  h.el('abs-api-key').value='typed-key';
+  const pending=h.ctx.saveAbsConfig();
+  h.change('abs-title','Next book');
+  h.el('abs-status').textContent='after-edit';
+  h.settle[0]();
+  await pending;
+  assert.strictEqual(h.el('abs-status').textContent,'after-edit','a reply after an edit must not overwrite the status');
+  assert.strictEqual(h.el('abs-api-key').value,'typed-key','a reply after an edit must not clear the key field');
+  await h.ctx.loadAbsLibraries();
+  assert.strictEqual(h.el('abs-library').value,'lib_2','Load preselects the library that the app stored, not the one before it');
+  assert.strictEqual(h.el('abs-folder').value,'fol_2');
+}
+{
+  const h=makePanel();
+  await h.ctx.loadAbsSavedConfig();
+  await h.ctx.loadAbsLibraries();
+  h.change('abs-library','lib_2');
+  const older=h.ctx.saveAbsConfig();
+  h.change('abs-library','lib_3');
+  const newer=h.ctx.saveAbsConfig();
+  h.settle[1]();
+  await newer;
+  assert.match(h.el('abs-status').textContent,/Server saved/);
+  h.settle[0]();
+  await older;
+  await h.ctx.loadAbsLibraries();
+  assert.strictEqual(h.el('abs-library').value,'lib_3','a late reply to an older save must not replace the newer save');
+  assert.strictEqual(h.el('abs-folder').value,'fol_3');
+}
 console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')
 
-    def test_load_deliveries_handles_missing_or_non_array_deliveries(self):
+    def test_edit_during_verify_discard_or_cancel_keeps_the_outcome(self):
         self._run(_HARNESS + r'''
-async function checkEmpty(payload,label){
+const base='http://abs.test:13378';
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const preview={preview_id:'p1',output_bytes:100,base_url:base,library_id:'lib_1',folder_id:'fol_1',export_file:'cloned_audiobook.mp3',sha256:'s',input_revision:'r',title:'Book',author:'',series:''};
+function makePanel(){
+  const h=makeContext();
+  h.errors=[];h.status='unknown';h.settle=null;
+  h.ctx.showActionError=title=>{h.errors.push(title);};
+  h.ctx.showConfirm=async()=>true;
+  h.el('abs-server-url').value=base;
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.API.get=async()=>({deliveries:[{id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:h.status,output_bytes:100,sha256:'s'}]});
+  h.ctx.API.post=url=>{
+    if(url==='/api/abs/preview'){return Promise.resolve(preview);}
+    if(url==='/api/abs/send'){return new Promise(()=>{});}
+    return new Promise((resolve,reject)=>{h.settle={resolve,reject};});
+  };
+  h.row=()=>h.el('abs-deliveries').children[0].children[0].textContent;
+  return h;
+}
+const edits={
+  'edits the title':h=>h.change('abs-title','Next book'),
+  'previews again':h=>h.ctx.previewAbsSend(),
+};
+(async()=>{
+for (const [name,edit] of Object.entries(edits)) {
+  for (const [action,done,shown,failure] of [
+    ['reconcileAbsDelivery','sent',/Delivered/,'Reconciliation failed'],
+    ['discardAbsDelivery','failed',/failed/,'Could not abandon the send'],
+  ]) {
+    const ok=makePanel();
+    await ok.ctx.loadAbsDeliveries();
+    const pending=ok.ctx[action]('d1');
+    await tick();
+    await edit(ok);
+    ok.status=done;
+    ok.settle.resolve({status:done,output_bytes:100,sha256:'s'});
+    await pending;await tick();
+    assert.match(ok.row(),shown,action+': the row shows the outcome when the user '+name);
+    const bad=makePanel();
+    const failing=bad.ctx[action]('d1');
+    await tick();
+    await edit(bad);
+    bad.settle.reject(new Error('refused'));
+    await failing;
+    assert.deepStrictEqual(bad.errors,[failure],action+': the failure is reported when the user '+name);
+  }
+}
+const h=makePanel();
+await h.ctx.previewAbsSend();
+h.el('abs-right-to-share').checked=true;
+h.ctx.updateAbsSendEnabled();
+h.ctx.sendAbsExport();
+const failing=h.ctx.cancelAbsSend();
+h.change('abs-title','Next book');
+h.settle.reject(new Error('refused'));
+await failing;
+assert.deepStrictEqual(h.errors,['Could not cancel the send'],'a failed cancel is reported while its upload still runs');
+const accepted=h.ctx.cancelAbsSend();
+h.change('abs-title','Another book');
+h.settle.resolve({cancelling:true});
+await accepted;
+assert.match(h.el('abs-status').textContent,/Cancel requested/,'an accepted cancel is reported while its upload still runs');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_load_deliveries_reports_missing_or_non_array_deliveries(self):
+        self._run(_HARNESS + r'''
+async function checkRefused(payload,label){
   const h=makeContext();
   const errors=[];
-  h.ctx.showActionError=(title,err)=>{errors.push([title,String(err)]);};
+  h.ctx.showActionError=(title,err)=>{errors.push([title,err.message]);};
   h.ctx.API.get=async()=>payload;
   h.el('abs-deliveries').appendChild({textContent:'old-row'});
   await h.ctx.loadAbsDeliveries();
-  assert.deepStrictEqual(errors,[],'loadAbsDeliveries must not throw or call showActionError for '+label);
-  assert.strictEqual(h.el('abs-deliveries').children.length,0,'container cleared for '+label);
-  assert.match(h.el('abs-status').textContent,/No deliveries recorded/,'empty message shown for '+label);
+  assert.deepStrictEqual(errors,[['Could not load delivery status','Invalid Audiobookshelf deliveries response']],label);
+  assert.strictEqual(h.el('abs-deliveries').children.length,1,'known rows stay for '+label);
+  assert.doesNotMatch(h.el('abs-status').textContent,/No deliveries recorded/,'an unreadable reply is not an empty list for '+label);
 }
 (async()=>{
-await checkEmpty({},'empty object');
-await checkEmpty(null,'null');
-await checkEmpty(undefined,'undefined');
-await checkEmpty({deliveries:null},'deliveries: null');
-await checkEmpty({deliveries:'bad'},'deliveries: string');
-await checkEmpty({deliveries:42},'deliveries: number');
-await checkEmpty({deliveries:{}},'deliveries: object');
-await checkEmpty({deliveries:[null,'bad',7,[]]},'deliveries: non-object entries');
+await checkRefused({},'empty object');
+await checkRefused(null,'null');
+await checkRefused(undefined,'undefined');
+await checkRefused([],'array');
+await checkRefused({deliveries:null},'deliveries: null');
+await checkRefused({deliveries:'bad'},'deliveries: string');
+await checkRefused({deliveries:42},'deliveries: number');
+await checkRefused({deliveries:{}},'deliveries: object');
 const h=makeContext();
 const errors=[];
 h.ctx.showActionError=(title,err)=>{errors.push([title,String(err)]);};
 h.ctx.API.get=async()=>({deliveries:[
   null,
+  'bad',
   [],
   {id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:'sent',output_bytes:100,sha256:'s'},
 ]});
@@ -1964,7 +2025,8 @@ async function checkMalformedLibraries(payload,label){
   h.el('abs-server-url').value='http://abs.test:13378';
   h.ctx.API.get=async()=>payload;
   await h.ctx.loadAbsLibraries();
-  assert.deepStrictEqual(errors,[],'loadAbsLibraries must not throw for '+label);
+  const refused=!payload||!Array.isArray(payload.libraries);
+  assert.deepStrictEqual(errors,refused?[['Could not load libraries','TypeError: Invalid Audiobookshelf libraries response']]:[],label);
   assert.strictEqual(Array.isArray(vm.runInContext('absLibraries',h.ctx)),true,'absLibraries remains an Array for '+label);
   h.ctx.fillAbsFolders();
   assert.strictEqual(h.el('abs-folder').children.length,0,'fillAbsFolders does not crash for '+label);
@@ -1994,15 +2056,14 @@ await checkMalformedLibraries({libraries:[{id:'lib_1',name:'Main',folders:[null,
   assert.strictEqual(h.el('abs-library').children.length,1);
   assert.strictEqual(h.el('abs-folder').children.length,1);
   assert.strictEqual(h.el('abs-folder').value,'fol_1');
-  // Malformed library reply after valid load resets absListingBaseUrl to null even with saved selection.
-  vm.runInContext('absSavedSelection = {base_url:"http://abs.test:13378",library_id:"lib_1",folder_id:"fol_1"};',h.ctx);
+  // An unreadable reply after a valid load is reported and keeps the valid listing.
   for (const bad of [null,'bad',[]]) {
     const errors=[];
     h.ctx.showActionError=(title)=>{errors.push(title);};
     h.ctx.API.get=async()=>bad;
     await h.ctx.loadAbsLibraries();
-    assert.deepStrictEqual(errors,[],'malformed libraries reply after valid load must not throw for '+String(bad));
-    assert.strictEqual(vm.runInContext('absListingBaseUrl',h.ctx),null,'absListingBaseUrl reset to null for '+String(bad));
+    assert.deepStrictEqual(errors,['Could not load libraries'],String(bad));
+    assert.strictEqual(h.el('abs-library').value,'lib_1','the valid listing stays for '+String(bad));
   }
 }
 
@@ -2097,7 +2158,7 @@ for (const bad of [null, 'bad', []]) {
   assert.deepStrictEqual(errors,[],'missing cancel button does not fail send');
 }
 
-// Verify stale cancel/reconcile/discard (resolve and reject) after epoch change do not overwrite status, toast, or post stale discard.
+// Verify stale cancel/reconcile/discard (resolve and reject) after a book switch do not overwrite status, toast, or post stale discard.
 {
   const h=makeContext();
   let resolveCancel=null,resolveReconcile=null,resolveConfirm=null,resolveDiscardPost=null;
@@ -2138,6 +2199,7 @@ for (const bad of [null, 'bad', []]) {
   const pReconcileOk=h.ctx.reconcileAbsDelivery('d1');
   const pReconcileErr=h.ctx.reconcileAbsDelivery('d2');
   const pDiscardPreConfirm=h.ctx.discardAbsDelivery('d3');
+  h.ctx.chunkSnapshotBookToken='b'.repeat(64);
   h.ctx.resetAbsPreview();
   h.el('abs-status').textContent='new-book-status';
   resolveCancel({});
@@ -2149,7 +2211,7 @@ for (const bad of [null, 'bad', []]) {
   resolveConfirm(true);
   await Promise.all([pCancelOk,pCancelErr,pReconcileOk,pReconcileErr,pDiscardPostOk,pDiscardPostErr,pDiscardPreConfirm]);
   assert.strictEqual(h.el('abs-status').textContent,'new-book-status','stale cancel/reconcile/discard must not overwrite status');
-  assert.strictEqual(discardPosts,2,'stale discard confirmation after epoch change must not POST');
+  assert.strictEqual(discardPosts,2,'stale discard confirmation after a book switch must not POST');
   assert.strictEqual(deliveryGets,0,'stale reconcile/discard must not refresh deliveries');
   assert.strictEqual(actionErrors,0,'stale cancel/reconcile/discard rejections must not show error toasts');
 }

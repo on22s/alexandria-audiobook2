@@ -10,6 +10,7 @@ let absLibraries = [];
 let absSending = false;
 let absSendingPreviewId = null;
 let absSendToken = 0;
+let absSaveToken = 0;
 let absProgressTimer = null;
 let absSavedSelection = null;
 let absListingBaseUrl = null;
@@ -182,6 +183,7 @@ async function saveAbsConfig() {
             folderId = null;
         }
     }
+    const saveToken = ++absSaveToken;
     try {
         const result = await API.post('/api/abs/config', {
             base_url: url,
@@ -189,7 +191,9 @@ async function saveAbsConfig() {
             library_id: libraryId,
             folder_id: folderId,
         });
-        if (epoch !== absEpoch) { return; }
+        // The reply is what the app has stored, so an edit made while it was
+        // saving must not discard it. Only a newer save may.
+        if (epoch !== absEpoch && saveToken !== absSaveToken) { return; }
         if (!isAbsPlainObject(result)) {
             throw new TypeError('Invalid Audiobookshelf config response');
         }
@@ -198,6 +202,7 @@ async function saveAbsConfig() {
             library_id: result.library_id || '',
             folder_id: result.folder_id || '',
         };
+        if (epoch !== absEpoch) { return; }
         absSetConfigStatus('');
         document.getElementById('abs-api-key').value = '';
         // A stored key that cannot be read back is not an unavailable store:
@@ -242,10 +247,11 @@ async function loadAbsLibraries() {
     try {
         const result = await API.get(`/api/abs/libraries?base_url=${encodeURIComponent(url)}`);
         if (epoch !== absEpoch) { return; }
-        const resultObj = isAbsPlainObject(result) ? result : null;
-        const rawLibraries = Array.isArray(resultObj && resultObj.libraries) ? resultObj.libraries : [];
-        absLibraries = rawLibraries.filter(isAbsPlainObject);
-        absListingBaseUrl = resultObj ? resultObj.base_url : null;
+        if (!isAbsPlainObject(result) || !Array.isArray(result.libraries)) {
+            throw new TypeError('Invalid Audiobookshelf libraries response');
+        }
+        absLibraries = result.libraries.filter(isAbsPlainObject);
+        absListingBaseUrl = result.base_url;
         const librarySelect = document.getElementById('abs-library');
         const folderSelect = document.getElementById('abs-folder');
         librarySelect.replaceChildren();
@@ -405,12 +411,14 @@ async function cancelAbsSend() {
     const wasSending = absSending;
     const previewId = absSendingPreviewId || (absPreview && absPreview.preview_id);
     if (!previewId) { return; }
+    // While that upload still runs, an edit must not hide a failed cancel.
+    const isCurrent = () => (wasSending ? absSendingPreviewId === previewId : epoch === absEpoch);
     try {
         await API.post('/api/abs/cancel', { preview_id: previewId });
-        if (epoch !== absEpoch || (wasSending && !absSending)) { return; }
+        if (!isCurrent()) { return; }
         renderUiSafety(document.getElementById('abs-status'), 'safety.abs.cancel-requested', 'Cancel requested. If the server already received the bytes, the outcome stays unknown until you verify delivery.');
     } catch (error) {
-        if (epoch === absEpoch && (!wasSending || absSending)) {
+        if (isCurrent()) {
             showActionError(t('abs.error.cancel', 'Could not cancel the send'), error, t('abs.error.cancel-recovery', 'Check delivery status, then reconcile.'), 'error');
         }
     }
@@ -426,11 +434,12 @@ async function loadAbsDeliveries() {
     try {
         const result = await API.get(`/api/abs/deliveries?expected_book_token=${encodeURIComponent(book)}`);
         if (epoch !== absEpoch || book !== getAbsBookToken()) { return; }
+        if (!isAbsPlainObject(result) || !Array.isArray(result.deliveries)) {
+            throw new TypeError('Invalid Audiobookshelf deliveries response');
+        }
         const container = document.getElementById('abs-deliveries');
         container.replaceChildren();
-        const resultObj = isAbsPlainObject(result) ? result : null;
-        const rawDeliveries = Array.isArray(resultObj && resultObj.deliveries) ? resultObj.deliveries : [];
-        const deliveries = rawDeliveries.filter(isAbsPlainObject);
+        const deliveries = result.deliveries.filter(isAbsPlainObject);
         if (!deliveries.length) {
             absSetStatus(t('abs.deliveries.none', 'No deliveries recorded for this book yet.'));
             return;
@@ -489,10 +498,12 @@ async function loadAbsDeliveries() {
 }
 
 async function reconcileAbsDelivery(deliveryId) {
-    const epoch = absEpoch;
+    // This can download the whole file. The outcome belongs to the book, so an
+    // edit or a new preview meanwhile (absEpoch) must not hide it.
+    const book = getAbsBookToken();
     try {
         const entry = await API.post('/api/abs/reconcile', { delivery_id: deliveryId });
-        if (epoch !== absEpoch) { return; }
+        if (book !== getAbsBookToken()) { return; }
         if (!isAbsPlainObject(entry)) {
             throw new TypeError('Invalid Audiobookshelf reconciliation response');
         }
@@ -509,25 +520,25 @@ async function reconcileAbsDelivery(deliveryId) {
         }
         loadAbsDeliveries();
     } catch (error) {
-        if (epoch === absEpoch) {
+        if (book === getAbsBookToken()) {
             showActionError(t('abs.error.reconcile', 'Reconciliation failed'), error, t('abs.error.reconcile-recovery', 'Check the server is reachable, then retry.'), 'error');
         }
     }
 }
 
 async function discardAbsDelivery(deliveryId) {
-    const epoch = absEpoch;
+    const book = getAbsBookToken();
     const confirmed = await showConfirm(
         formatUiSafetyText('safety.abs.discard', 'Abandon this send? Check the server first. If the file did arrive, or arrives late, sending again can create a duplicate library item. The local export is unchanged; only this delivery record is marked failed so a new send is allowed.'),
         {title: t('abs.discard.title', 'Abandon this send?'), actionLabel: t('abs.discard.action', 'Abandon this send'), danger: true});
-    if (!confirmed || epoch !== absEpoch) { return; }
+    if (!confirmed || book !== getAbsBookToken()) { return; }
     try {
         await API.post('/api/abs/discard', {delivery_id: deliveryId, confirm: true});
-        if (epoch !== absEpoch) { return; }
+        if (book !== getAbsBookToken()) { return; }
         absSetStatus(t('safety.abs.discard.done', 'Send abandoned. Preview and send again if you need to retry; a send that is unknown or already delivered is still blocked by the normal duplicate check.'));
         loadAbsDeliveries();
     } catch (error) {
-        if (epoch === absEpoch) {
+        if (book === getAbsBookToken()) {
             showActionError(t('abs.error.discard', 'Could not abandon the send'), error, t('abs.error.discard-recovery', 'Refresh the delivery status, then check the current state.'), 'error');
         }
     }
