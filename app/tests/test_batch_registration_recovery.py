@@ -1,4 +1,5 @@
 """Native adapter registration retries preserve completed weights and provenance."""
+import ast
 import contextlib
 import io
 import os
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from lora_evidence import get_file_sha256
+from review_startup import get_safe_error
 from tests.test_support import write_test_adapter
 from tests.test_voicelab_pipeline_scripts import batch_train
 from tests import test_lora_batch_preflight as fixtures
@@ -56,7 +58,7 @@ class BatchRegistrationRecoveryTests(unittest.TestCase):
             # An interrupted result without a frozen receipt has no inherited
             # POSIX trainer lease on Windows. Preserve the fail-closed contract.
             self.assertEqual(1, self.run_batch())
-            self.assertIn('Unowned legacy/unsupported batch intent', self.last_log.getvalue())
+            self.assertIn('Unowned legacy or unsupported batch intent', self.last_log.getvalue())
             self.assertEqual(record, registration.get_batch_registration_intent(str(self.models), 'synthetic'))
             self.assertEqual(1, len(self.calls))
             self.assertFalse(self.manifest.exists())
@@ -101,6 +103,33 @@ class BatchRegistrationRecoveryTests(unittest.TestCase):
                 self.assertEqual(before, path.read_bytes())
                 self.assertEqual(1, len(self.calls))
                 self.assertFalse(self.manifest.exists())
+
+    def test_the_log_keeps_every_word_about_an_unowned_registration(self):
+        # #3855: the path rule took "legacy/unsupported" for a path and cut it to "unsupported".
+        import batch_adapter_registration as registration
+        self.assertEqual(1, self.run_batch(True))
+        path = Path(registration.get_batch_registration_path(str(self.models), 'synthetic'))
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'ownership': None, 'entry': None}))
+        before = path.read_bytes()
+        self.assertEqual(1, self.run_batch())
+        self.assertIn('ValueError (Unowned legacy or unsupported batch intent: confirm the original trainer is stopped '
+                      'before manual recovery)', self.last_log.getvalue())
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual(1, len(self.calls))
+
+    def test_the_path_rule_leaves_every_fixed_batch_message_whole(self):
+        import batch_adapter_registration as registration
+        checked = 0
+        for source in (batch_train.__file__, registration.__file__):
+            for node in ast.walk(ast.parse(Path(source).read_text(encoding='utf-8'))):
+                if not isinstance(node, ast.Raise) or not isinstance(node.exc, ast.Call):
+                    continue
+                for message in node.exc.args:
+                    if isinstance(message, ast.Constant) and isinstance(message.value, str):
+                        checked += 1
+                        with self.subTest(file=Path(source).name, line=node.lineno):
+                            self.assertEqual(f'ValueError ({message.value})', get_safe_error(ValueError(message.value)))
+        self.assertGreater(checked, 5)
 
     def test_manifest_committed_before_cleanup_failure_retries_once_without_duplicate_row(self):
         with patch.object(batch_train, 'clear_batch_registration_intent', side_effect=OSError('Synthetic cleanup failure')):
